@@ -74,6 +74,9 @@
  *   trades too), and the holding checks / exits; a status line says the holding, the last judged bar and why new buys are
  *   stopped. Zoom, hover dock, pinning and the linked crosshair work as before
  * - [2026-11-27] type=feat - Trade table: column widths adjustable by dragging a header edge (useColWidths)
+ * - [2026-11-30] type=fix - Edge AI / VWAP buy-judgement chart stayed empty on the live day: the trace answer came after the next
+ *   snapshot (2 s) had cancelled its request, every time. Answers are now kept while the same day / method / symbol is shown, one
+ *   read at a time. The "no trace" note says why (nothing judged yet today - real buys from 09:00 - or none for this symbol)
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -340,23 +343,43 @@ export function TimelineView() {
   const [evalRes, setEvalRes] = useState<{ key: string; rows: StrategyEvalRowX[]; total: number } | null>(null);
   const [paperRes, setPaperRes] = useState<{ key: string; rows: PaperTrade[] } | null>(null);
   const sideKey = sideKind && selected && dayX ? `${dayX}/${sideKind}/${selected}` : '';
+  // [2026-11-30] fix: an answer is kept while the tab still shows the same day / method / symbol (sideKeyRef), not only while the
+  // effect that asked is the current one. The trace read waits in the main process' file queue behind the price reads and took
+  // longer than one snapshot (2 s in local mode): every answer came after the next snapshot had cancelled it, so the buy-judgement
+  // chart stayed empty. One read per key at a time (no pile-up in the queue); a newer answer is never replaced by an older one
+  const sideKeyRef = useRef(sideKey);
+  sideKeyRef.current = sideKey;
+  const evalBusy = useRef('');
+  const paperBusy = useRef('');
   useEffect(() => {
     if (!sideKind || !selected || !dayX) return;
-    let alive = true;
     const key = sideKey;
-    void window.api.getStrategyEvals(dayX, sideKind, selected).then((r) => {
-      if (alive && r.ok) setEvalRes({ key, rows: r.rows, total: r.total || 0 });
-    });
+    if (evalBusy.current !== key) {
+      evalBusy.current = key;
+      void window.api
+        .getStrategyEvals(dayX, sideKind, selected)
+        .then((r) => {
+          if (r.ok && sideKeyRef.current === key) setEvalRes({ key, rows: r.rows, total: r.total || 0 });
+        })
+        .finally(() => {
+          if (evalBusy.current === key) evalBusy.current = '';
+        });
+    }
     const pk = `paper:${sideKind}:${dayX}`;
     const kept = peek<{ day: string; ok: boolean; trades: PaperTrade[] }>(pk);
-    if (kept?.ok) setPaperRes({ key, rows: kept.trades });
-    void window.api.getPaper(dayX, sideKind).then((r) => {
-      if (r.ok) put(pk, { day: dayX, ...r });
-      if (alive && r.ok) setPaperRes({ key, rows: r.trades });
-    });
-    return () => {
-      alive = false;
-    };
+    if (kept?.ok) setPaperRes((cur) => (cur && cur.key === key ? cur : { key, rows: kept.trades }));
+    if (paperBusy.current !== key) {
+      paperBusy.current = key;
+      void window.api
+        .getPaper(dayX, sideKind)
+        .then((r) => {
+          if (r.ok) put(pk, { day: dayX, ...r });
+          if (r.ok && sideKeyRef.current === key) setPaperRes({ key, rows: r.trades });
+        })
+        .finally(() => {
+          if (paperBusy.current === key) paperBusy.current = '';
+        });
+    }
   }, [sideKey, tickX, status.conn]); // eslint-disable-line react-hooks/exhaustive-deps
   const evalRows = evalRes && evalRes.key === sideKey ? evalRes.rows : null;
   const sideTl = useMemo(() => (sideKind ? sideTimeline(sideKind, sideEvents, evalRows || [], replayX) : null), [sideKind, sideEvents, evalRows, replayX]);
@@ -586,8 +609,12 @@ export function TimelineView() {
             </span>
           )}
           {selected && evalRows && !sideTl.traced && (
-            <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 새 버전의 봇(r003)이 기록합니다 (strategy_eval 파일). 그 전 시간 / 날짜는 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
-              ⓘ 봉별 단계 기록 없음 (봇을 새 버전으로 재시작한 뒤부터 쌓임) - 지금은 신호 · 주문 · 보유 · 청산 기록만 표시
+            // [2026-11-30] the reason the bot gave no rows: none at all for the method today (e.g. real VWAP / Edge AI buys are
+            // judged in the regular session only - before 09:00 nothing is written) or none for this symbol
+            <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에만 하고, 가상 매매는 NXT 시간에도 판정합니다. 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
+              {evalRes && evalRes.key === sideKey && evalRes.total === 0
+                ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? ' - 실제 매수 판정은 정규장(09:00~)부터' : ''}`
+                : `ⓘ 이 종목은 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 없습니다 (이 방식의 대상 종목이 아니거나 아직 판정 전)`}
             </span>
           )}
         </>

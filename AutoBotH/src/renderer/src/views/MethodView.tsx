@@ -17,6 +17,8 @@
  *   useMethodSwitch.setUnit). 모드 / 상태 / 대상 / 오늘 / 기록 are ONE common panel that follows the tile picked: a unit's own
  *   values, or for 종합 현황 the day's totals of the six (real and paper never added together). The day's rule records belong to
  *   the rule unit in use (methodUnits.activeRuleUnit) - the other rule tile says so instead of repeating the numbers.
+ * - [2026-11-30] type=fix - the last-judged-bar read is kept while the same key is shown (a slow read was dropped whenever the next
+ *   refresh came first), one read at a time
  */
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -76,13 +78,26 @@ function useSideData(side: SideStrategy, day: string | undefined, replayX: numbe
   const [evalRes, setEvalRes] = useState<EvalRes | null>(null);
   const [paperRes, setPaperRes] = useState<(PaperRes & { key: string }) | null>(null);
   const [stRes, setStRes] = useState<(StatusRes & { key: string }) | null>(null);
+  // [2026-11-30] fix: an answer is kept while the page still shows the same key (keyRef) - a slow trace read (it waits behind the
+  // price reads in the main process) was dropped whenever the next refresh came first. One read per key at a time
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const evalBusy = useRef('');
   useEffect(() => {
     if (!day) return;
     let alive = true;
     const k = key;
-    void window.api.getStrategyEvalLatest(day, side, replayX).then((r) => {
-      if (alive) setEvalRes(r.ok ? { key: k, last: r.last, count: r.count, total: r.total } : null);
-    });
+    if (evalBusy.current !== k) {
+      evalBusy.current = k;
+      void window.api
+        .getStrategyEvalLatest(day, side, replayX)
+        .then((r) => {
+          if (keyRef.current === k) setEvalRes(r.ok ? { key: k, last: r.last, count: r.count, total: r.total } : null);
+        })
+        .finally(() => {
+          if (evalBusy.current === k) evalBusy.current = '';
+        });
+    }
     if (replayX !== null) return () => void (alive = false);
     const pk = `paper:${side}:${day}`;
     const kept = peek<PaperRes>(pk);
