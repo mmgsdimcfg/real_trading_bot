@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { NxtTag } from '../components/NxtTag';
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, LabelList } from 'recharts';
 import { useStore } from '../store';
+import { staysHere, syncCode } from '../showCode';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
@@ -583,7 +584,8 @@ export function TradesView() {
                 title={t.raw}
                 onClick={() => {
                   select(t.code);
-                  setTab('timeline');
+                  syncCode(t.code);
+                  if (!staysHere()) setTab('timeline');
                 }}
               >
                 <td className="mono">{fmtKstTime(t.ts)}</td>

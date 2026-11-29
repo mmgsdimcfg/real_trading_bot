@@ -480,7 +480,8 @@ export const useStore = create<State>()((set, get) => {
 
     followCode: (code) => {
       const s = get();
-      if (!s.wins.some((w) => SYMBOL_WINS.includes(w.type) && w.code !== code)) return;
+      // [2026-11-29] the toolbar's symbol box follows too, also when no symbol window is open
+      if (!s.wins.some((w) => SYMBOL_WINS.includes(w.type) && w.code !== code)) return void (s.lastCode !== code && commit({ lastCode: code }));
       commit({ wins: s.wins.map((w) => (SYMBOL_WINS.includes(w.type) ? { ...w, code } : w)), lastCode: code });
     },
     setCodeAll: (code) => {

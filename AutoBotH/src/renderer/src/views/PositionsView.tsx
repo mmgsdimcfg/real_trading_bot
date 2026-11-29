@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
+import { staysHere, syncCode } from '../showCode';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
 import { peek, put, storedAt } from '../dataCache';
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
@@ -288,7 +289,8 @@ export function PositionsView() {
                   key={r.code}
                   onClick={() => {
                     select(r.code);
-                    setTab('timeline');
+                    syncCode(r.code);
+                    if (!staysHere()) setTab('timeline');
                   }}
                 >
                   <td>

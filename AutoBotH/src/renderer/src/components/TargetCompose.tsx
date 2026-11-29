@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { staysHere, syncCode } from '../showCode';
 import { fmtInt } from '../lib';
 import { TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { METHOD_TARGET_KEYS, TARGET_SRC_KO, targetsApplied, type TargetsDoc } from '../../../shared/methodUnits';
@@ -24,6 +25,8 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
   const { method, enabled } = props;
   const [doc, setDoc] = useState<TargetsDoc | null>(null);
   const [err, setErr] = useState('');
+  // [2026-11-29] the row clicked last: the other windows show it (AutoBotHtsH)
+  const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -277,7 +280,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
                     const r = comp.rows[c];
                     if (!r) return null;
                     return (
-                      <tr key={c} className="nohover">
+                      <tr key={c} className={staysHere() ? (picked === c ? 'sel' : '') : 'nohover'} onClick={(e) => (e.target as HTMLElement).closest('button, input, select') || (setPicked(c), syncCode(c))} title={staysHere() ? '누르면 다른 창(차트 · 현재가 등)에 이 종목 표시' : undefined}>
                         <td className="num">{i + 1}</td>
                         <td className="mono">{c}</td>
                         <td>{r.name}</td>

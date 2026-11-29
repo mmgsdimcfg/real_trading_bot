@@ -87,7 +87,8 @@ export function listSortOf(opts: Record<string, unknown>): WatchSort | null {
 function useRowActions(win: Win) {
   const { setCode, open } = useStore.getState();
   return {
-    pick: (code: string) => setCode(win.id, code),
+    // [2026-11-29] a row picked in the ranking list is shown by every symbol window, like the watchlists (user)
+    pick: (code: string) => useStore.getState().setCodeAll(code),
     openChart: (code: string) => open('chart', { code, link: win.link }),
   };
 }

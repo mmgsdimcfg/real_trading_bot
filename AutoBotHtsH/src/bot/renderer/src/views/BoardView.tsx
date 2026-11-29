@@ -20,6 +20,7 @@ import { useMemo, useState } from 'react';
 import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
+import { staysHere, syncCode } from '../showCode';
 import { condTitle, fmtInt, fmtKrw, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import type { SymbolSummary } from '../../../shared/types';
@@ -158,7 +159,8 @@ export function BoardView() {
                   className={s.code === selected ? 'sel' : ''}
                   onClick={() => {
                     select(s.code);
-                    setTab('timeline');
+                    syncCode(s.code);
+                    if (!staysHere()) setTab('timeline');
                   }}
                 >
                   <td className="mono">{s.code}</td>

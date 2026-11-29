@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
+import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
 import { DatePicker } from '../components/DatePicker';
 import { fmtBytes, localYmd, parseTickCodes, type CollectorDetail, type CollectorPrune, type CollectorRole, type CollectorSymbol } from '../../../shared/control';
@@ -429,7 +430,7 @@ export function CollectorView() {
 
 function SymbolRow({ s, isToday }: { s: CollectorSymbol; isToday: boolean }) {
   return (
-    <tr className={`nohover${s.stale ? ' warn-row' : ''}`}>
+    <tr className={`${staysHere() ? '' : 'nohover'}${s.stale ? ' warn-row' : ''}`} onClick={() => syncCode(s.code)}>
       <td>
         <span className="mono">{s.code}</span> {s.name}
         {s.nxt_keep && <span className="code-tag" title="보유 종목 - 정규장에도 NXT 체결을 받습니다">NXT 유지</span>}

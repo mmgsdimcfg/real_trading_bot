@@ -13,7 +13,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { BOT_TABS, isBotWin, useStore, type BotTab, type Win } from '../store';
 import { setTabHandlers, useStore as useBot } from '../../../bot/renderer/src/store';
-import { setShowCodeHandler } from '../../../bot/renderer/src/showCode';
+import { setFollowCodeHandler, setShowCodeHandler } from '../../../bot/renderer/src/showCode';
 import { StatusBar } from '../../../bot/renderer/src/components/StatusBar';
 import { ConfirmDialog } from '../../../bot/renderer/src/components/ConfirmDialog';
 import { ReplayBar } from '../../../bot/renderer/src/components/ReplayBar';
@@ -60,6 +60,8 @@ export function linkBotTabs(): void {
     shown: (t) => useStore.getState().wins.some((w) => botTabOf(w) === t && !w.min),
   });
   setShowCodeHandler((code) => useStore.getState().setCodeAll(code));
+  // [2026-11-29] a symbol clicked in a bot list: the HTS symbol windows follow in the background (nothing opens, no focus change)
+  setFollowCodeHandler((code) => useStore.getState().followCode(code));
   useBot.subscribe((s, prev) => {
     if (s.selected && s.selected !== prev.selected && /^[0-9A-Z]{6}$/.test(s.selected)) useStore.getState().followCode(s.selected);
   });

@@ -58,7 +58,7 @@ import {
   type PaperBook,
 } from '../../../shared/paper';
 import { peek, put } from '../dataCache';
-import { showCode } from '../showCode';
+import { showCode, staysHere, syncCode } from '../showCode';
 
 /** [2026-11-20] the bot's per-order budget (r001 MAX_ORDER_AMOUNT_KRW) - virtual trades are sized like real ones for the KRW columns */
 export const ORDER_KRW_DEFAULT = 500_000;
@@ -226,9 +226,10 @@ export function PaperView() {
   const open = trades.filter((t) => t.exitTs === undefined);
   const closed = trades.filter((t) => t.exitTs !== undefined).sort((a, b) => (b.exitTs || 0) - (a.exitTs || 0));
   const go = (code: string) => {
+    syncCode(code); // [2026-11-29] the other windows follow in the background (AutoBotHtsH)
     if (snap?.symbols.some((s) => s.code === code)) {
       select(code);
-      setTab('timeline');
+      if (!staysHere()) setTab('timeline');
     }
   };
 

@@ -48,6 +48,8 @@ export function OrderWindow({ win }: { win: Win }) {
   const rtOn = useStore((s) => s.auth?.rt.status === 'on');
   const setOpts = useStore((s) => s.setOpts);
   const setCode = useStore((s) => s.setCode);
+  // [2026-11-29] a symbol picked in the fills / holdings lists is shown by every symbol window (user)
+  const setCodeAll = useStore((s) => s.setCodeAll);
   const openOrder = useStore((s) => s.openOrder);
   type Tab = 'open' | 'fills' | 'hold';
   const tab: Tab = win.opts.tab === 'hold' ? 'hold' : win.opts.tab === 'fills' ? 'fills' : 'open';
@@ -496,7 +498,7 @@ export function OrderWindow({ win }: { win: Win }) {
             </thead>
             <tbody>
               {(fills || []).map((f) => (
-                <tr key={f.no + f.side} className={f.code === code ? 'sel' : ''} onClick={() => setCode(win.id, f.code)} title="누르면 이 종목으로 바꿉니다">
+                <tr key={f.no + f.side} className={f.code === code ? 'sel' : ''} onClick={() => setCodeAll(f.code)} title="누르면 이 종목으로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)">
                   <td className="mono">{hms(f.time)}</td>
                   <td>
                     {f.name || f.code} <span className="mono muted">{f.code}</span>
@@ -536,7 +538,7 @@ export function OrderWindow({ win }: { win: Win }) {
             </thead>
             <tbody>
               {(bal?.holdings || []).map((h) => (
-                <tr key={h.code} className={h.code === code ? 'sel' : ''} onClick={() => setCode(win.id, h.code)} title="누르면 이 종목으로 바꿉니다">
+                <tr key={h.code} className={h.code === code ? 'sel' : ''} onClick={() => setCodeAll(h.code)} title="누르면 이 종목으로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)">
                   <td>
                     {h.name || h.code} <span className="mono muted">{h.code}</span>
                   </td>

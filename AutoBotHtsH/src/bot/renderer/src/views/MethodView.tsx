@@ -28,7 +28,7 @@ import { TargetCompose } from '../components/TargetCompose';
 import { condTitle, fmtInt, fmtKrw, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { peek, put } from '../dataCache';
-import { showCode } from '../showCode';
+import { showCode, staysHere, syncCode } from '../showCode';
 import { reasonKo } from '../../../shared/reasonKo';
 import { TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, sideExitKo, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, STAGE_ROWS, type SideStrategy } from '../../../shared/strategyEvents';
@@ -176,7 +176,12 @@ export function MethodView() {
   }, [rowsBy]);
 
   const inSnap = (code: string) => !!snap?.symbols.some((s) => s.code === code);
+  // [2026-11-29] AutoBotHtsH: a click selects and the other windows follow in the background - this window stays in front
   const go: Go = (code, m) => {
+    if (staysHere()) {
+      if (inSnap(code)) setTimelineMethod(m);
+      return syncCode(code);
+    }
     if (!inSnap(code)) return showCode(code);
     setTimelineMethod(m);
     select(code);
@@ -956,7 +961,7 @@ function MethodDetail(props: {
                   className={`${r.code === selected ? 'sel' : ''}${r.holdQty || r.paperEntry !== undefined ? ' row-held' : ''}${r.notTarget ? ' not-target' : ''}`}
                   onClick={() => (draft ? undefined : props.go(r.code, method))}
                   onDoubleClick={() => showCode(r.code)}
-                  title={draft ? undefined : props.inSnap(r.code) ? '누르면 타임라인 · 두 번 누르면 다른 창에 종목 표시' : '봇의 오늘 로그에 없는 종목이라 타임라인이 없습니다. 누르면 다른 창에 종목을 표시합니다'}
+                  title={draft ? undefined : staysHere() ? '누르면 다른 창(차트 · 현재가 · 타임라인 등)에 이 종목 표시' : props.inSnap(r.code) ? '누르면 타임라인 · 두 번 누르면 다른 창에 종목 표시' : '봇의 오늘 로그에 없는 종목이라 타임라인이 없습니다. 누르면 다른 창에 종목을 표시합니다'}
                 >
                   <td className="mono">{r.code}</td>
                   <td title={r.name}>

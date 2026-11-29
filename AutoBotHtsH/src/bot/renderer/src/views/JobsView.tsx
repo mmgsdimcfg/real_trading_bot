@@ -59,6 +59,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
 import { DatePicker, type DayMark } from '../components/DatePicker';
 import { JOB_STATE_LABEL, localYmd, nxtSessionOn, postcloseAt, type JobDataInfo, type JobList, type JobLog, type JobRun } from '../../../shared/control';
@@ -423,8 +424,8 @@ export function JobsView() {
                   className="pick-chip"
                   key={p.code}
                   disabled={running === 'postclose'}
-                  title={running === 'postclose' ? '파이프라인 실행 중 - 끝나면 차트로 볼 수 있습니다' : `${p.name} 차트 보기`}
-                  onClick={() => openChart(p.code)}
+                  title={running === 'postclose' ? '파이프라인 실행 중 - 끝나면 차트로 볼 수 있습니다' : staysHere() ? `${p.name} - 누르면 다른 창(차트 · 현재가 등)에 표시` : `${p.name} 차트 보기`}
+                  onClick={() => (staysHere() ? syncCode(p.code) : openChart(p.code))}
                 >
                   {p.name} <span className="mono">{p.code}</span>
                 </button>
