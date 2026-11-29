@@ -19,6 +19,12 @@ Overview
 - [2026-11-08] Renumbered `_001`..`_025` in evaluation order (numbers had drifted: added gates kept 25~31 and removed
   ones left gaps). Notes and update-log entries above this line use the numbers of their date - see the 2026-11-08 entry
   for the old -> new table.
+- [2026-11-30] type=feat owner=claude
+    summary: 사용자 요청 - `_v09_vwap_signal` 이 NXT 장전(r001 VWAP_LIVE_NXT_PRE, morning_nxt, NXT 종목)에도 판정: 장전 NXT 1분봉
+      (r022 nxt_raw_1min "nxt_pre")으로 VWAP 와 시가(첫 봉 시가)를 계산, 첫 봉이 VWAP_NXT_PRE_FIRST_BAR_BY 뒤면 NXT_PRE_LATE_START 반려.
+      trace 에 session=nxt_pre. 정규장 판정은 종전과 동일 (vwap_nxt_pre_session 신설).
+    impact: live (VWAP 실제 매매, r003 재시작 후)
+    compatibility: backward-compatible (정규장 불변, 장전은 r001 VWAP_LIVE_NXT_PRE 로 끔)
 - [2026-11-18] type=feat owner=claude
     summary: `_008` triple - r001 TRIPLE_1MIN_AGE_FROM_REGULAR_OPEN 이면 같은 날 정규장 전(NXT 장전) 1분 MA 크로스의 나이를 09:00 부터
       센다(r002 clamp_cross_age_to_regular_open). related_defines 에 키 추가.
@@ -1562,6 +1568,13 @@ def _vwap_tick_eval(code: str, now):
     return _VWAP_TICK_FEED.evaluate(code, now)
 
 
+def vwap_nxt_pre_session(session: str, nxt_tradeable: bool) -> bool:
+    """[2026-11-30] the VWAP live buy judges this turn in the NXT pre-market: r001 VWAP_LIVE_NXT_PRE on, the morning NXT session
+    (r003 classify_buy_session "morning_nxt") and an NXT symbol. NXT trading on (r003 nxt_trading_enabled) is checked by r003."""
+    import r001_define_config as _cfg
+    return bool(getattr(_cfg, "VWAP_LIVE_NXT_PRE", False)) and session == "morning_nxt" and bool(nxt_tradeable)
+
+
 def _v09_vwap_signal(ctx: BuyContext) -> bool:
     """[2026-11-27] VWAP trade live buy signal (user request): the same four steps as the paper runner (r029.vwap_signal) on the
     latest confirmed 1-minute bar of the regular session - above the day's VWAP, 1-minute MA5 or Bollinger middle rising, a
@@ -1574,7 +1587,11 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
         ctx.log(f"  [REJECT      ] {ctx.symbol_label} | VWAP_SIGNAL_{reason}")
         return False
 
-    if ctx.services.classify_buy_session(ctx.current_dt) != "regular":
+    # [2026-11-30] NXT pre-market (r001 VWAP_LIVE_NXT_PRE, user request): the session's own NXT bars give the VWAP and the open
+    # (the 08:00 bar); r003 only lets a VWAP buy reach here in that session when NXT trading is on for an NXT symbol
+    session = ctx.services.classify_buy_session(ctx.current_dt)
+    nxt_pre = vwap_nxt_pre_session(session, ctx.nxt_tradeable)
+    if session != "regular" and not nxt_pre:
         return reject("REGULAR_SESSION_ONLY")
     frame_1min = ctx.services.get_frame_1min(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
     if frame_1min is None or len(frame_1min) < 2:
@@ -1583,12 +1600,22 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
         import r001_define_config as _cfg
         import r011_edge_ai as r011
         import r029_vwap_trade as r029
-        raw = r011.session_raw_1min(frame_1min, ctx.current_dt.date())
+        if nxt_pre:
+            import r022_edge_only as r022
+            raw = r022.nxt_raw_1min(frame_1min, ctx.current_dt.date(), "nxt_pre")
+            first_by = getattr(_cfg, "VWAP_NXT_PRE_FIRST_BAR_BY", None)
+            if raw is not None and first_by is not None and pd.Timestamp(raw.index[0]).time() > first_by:
+                return reject("NXT_PRE_LATE_START")   # bars from the session start are missing: not the session's VWAP / open
+        else:
+            raw = r011.session_raw_1min(frame_1min, ctx.current_dt.date())
         if raw is None or len(raw) < r029.MIN_BARS:
             return reject("INSUFFICIENT_BARS")
-        if ctx.day_open is None or ctx.day_vwap is None:
+        if nxt_pre:
+            ctx.day_vwap = r029.session_vwap(raw)
+            ctx.day_open = float(raw["open"].iloc[0])
+        elif ctx.day_open is None or ctx.day_vwap is None:
             ctx.day_open, ctx.day_vwap = ctx.services.fetch_day_ref_prices(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
-        vwap = float(ctx.day_vwap) if ctx.day_vwap is not None and float(ctx.day_vwap) > 0 else None
+        vwap = float(ctx.day_vwap) if ctx.day_vwap is not None and math.isfinite(float(ctx.day_vwap)) and float(ctx.day_vwap) > 0 else None
         if vwap is None:
             return reject("NO_DAY_VWAP")
         params = r029.VwapParams.from_config(_cfg)
@@ -1604,6 +1631,8 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
         return reject(f"ERROR_{type(exc).__name__}: {exc}")
     try:                                          # [2026-11-27] for the timeline trace (record only; its own try - Codex round 2)
         ctx.side_eval = r029.trace_fields(stage, info)
+        if nxt_pre:
+            ctx.side_eval["session"] = "nxt_pre"  # [2026-11-30]
     except Exception:
         ctx.side_eval = None
     if not ok:

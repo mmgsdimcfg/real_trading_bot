@@ -190,6 +190,130 @@ class VwapLiveTest(unittest.TestCase):
                                                      strategy=strategy))
 
 
+class NxtPreSignalTest(unittest.TestCase):
+    """[2026-11-30] r005 _v09_vwap_signal in the NXT pre-market (r001 VWAP_LIVE_NXT_PRE): the session's NXT bars give the VWAP / open"""
+    def _bars(self, first="2026-11-30 08:01", n=25):
+        import pandas as pd
+        idx = pd.date_range(first, periods=n, freq="1min")
+        close = [10100.0 + 5 * i for i in range(n)]
+        return pd.DataFrame({"open": [c - 5 for c in close], "high": [c + 5 for c in close], "low": [c - 10 for c in close],
+                             "close": close, "volume": [1000.0] * n}, index=idx)
+
+    def _ctx(self, session="morning_nxt", nxt=True, frame=None, now=datetime(2026, 11, 30, 8, 25, 5)):
+        from types import SimpleNamespace
+        logs = []
+        bars = self._bars() if frame is None else frame
+        services = SimpleNamespace(classify_buy_session=lambda _now: session,
+                                   get_frame_1min=lambda code, _now, _nxt: bars,
+                                   fetch_day_ref_prices=mock.Mock(return_value=(None, None)),
+                                   fetch_prev_close=mock.Mock(return_value=9900.0))
+        ctx = SimpleNamespace(code="005930", symbol_label="005930_X", current_dt=now, nxt_tradeable=nxt, price=10225.0,
+                              prev_close=9900.0, day_open=None, day_vwap=None, services=services, log=logs.append, side_eval=None)
+        return ctx, logs
+
+    def test_the_pre_market_signal_uses_the_nxt_bars(self):
+        import r005_buy_conditions as r005
+        with mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True), mock.patch.object(r001, "VWAP_TRADE_TICK_TRIGGER", False), \
+                mock.patch.object(r001, "VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0):
+            ctx, logs = self._ctx()
+            self.assertTrue(r005._v09_vwap_signal(ctx), logs)
+            self.assertEqual(ctx.day_open, 10095.0)                         # the 08:00 bar's open, not the KRX quote
+            self.assertAlmostEqual(ctx.day_vwap, sum(10100.0 + 5 * i for i in range(25)) / 25)
+            ctx.services.fetch_day_ref_prices.assert_not_called()
+            self.assertEqual(ctx.side_eval["session"], "nxt_pre")
+            # an open gap under 1 % stays a no
+            ctx, logs = self._ctx()
+            ctx.prev_close = 10050.0
+            self.assertFalse(r005._v09_vwap_signal(ctx))
+            self.assertIn("LOW_GAP", logs[-1])
+            # bars that start after 08:10 are not the session's VWAP / open
+            ctx, logs = self._ctx(frame=self._bars("2026-11-30 08:12", 25), now=datetime(2026, 11, 30, 8, 37, 5))
+            self.assertFalse(r005._v09_vwap_signal(ctx))
+            self.assertIn("NXT_PRE_LATE_START", logs[-1])
+            # fewer than 21 bars: wait
+            ctx, logs = self._ctx(frame=self._bars(n=15), now=datetime(2026, 11, 30, 8, 15, 5))
+            self.assertFalse(r005._v09_vwap_signal(ctx))
+            self.assertIn("INSUFFICIENT_BARS", logs[-1])
+
+    def test_the_pre_market_needs_the_setting_and_an_nxt_symbol(self):
+        import r005_buy_conditions as r005
+        for flag, nxt, session in ((False, True, "morning_nxt"), (True, False, "morning_nxt"), (True, True, "afternoon_nxt")):
+            with mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", flag):
+                ctx, logs = self._ctx(session=session, nxt=nxt)
+                self.assertFalse(r005._v09_vwap_signal(ctx))
+                self.assertIn("REGULAR_SESSION_ONLY", logs[-1])
+
+
+@unittest.skipIf(r003 is None, "r003 import failed (broker SDK not available)")
+class NxtPreOrderTest(VwapLiveTest):
+    """[2026-11-30] r003: the pre-market window, the NXT buy and the NXT exits of a VWAP holding"""
+    PRE = datetime(2026, 11, 30, 8, 30, 0)
+
+    def test_the_pre_market_window_is_vwap_only(self):
+        with mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True):
+            self.assertTrue(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, True))
+            self.assertFalse(r003._vwap_nxt_pre_now(r023.EDGE, self.PRE, True))        # Edge AI live stays regular only
+            self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, False))       # KRX-only symbol
+            self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE.replace(minute=55), True))
+            self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE.replace(hour=16), True))   # afternoon NXT: no
+            with mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", False):
+                self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, True))
+        with mock.patch.object(r003, "nxt_trading_enabled", return_value=False), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True):
+            self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, True))
+        self.assertTrue(r003._vwap_nxt_pre_entry_open(self.PRE.replace(minute=0)))
+        self.assertTrue(r003._vwap_nxt_pre_entry_open(self.PRE.replace(minute=39, second=59)))
+        self.assertFalse(r003._vwap_nxt_pre_entry_open(self.PRE.replace(minute=40)))
+
+    def _nxt_buy(self, api, strategy, now, wall=None):
+        sent = []
+
+        def order(**kw):
+            sent.append(kw)
+            return {"rt_cd": "0", "odno": "0000401", "krx_fwdg_ord_orgno": "91"}
+        with mock.patch.object(api, "get_affordable_buy_qty", return_value=50), \
+                mock.patch.object(r003, "get_order_spec", return_value={"exchange": "NXT"}), \
+                mock.patch.object(r003, "_fetch_bid_ask_price", return_value=(10_000.0, 10_050.0)), \
+                mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True), \
+                mock.patch.object(r003, "_wall_now", return_value=wall or now), \
+                mock.patch.object(api, "_order_cash", side_effect=order), mock.patch.object(api, "persist_live_state"):
+            ok = api.place_buy_order("005930", 10_020.0, 50, now, True, "morning_nxt", buy_detail="x", code_name="삼성전자",
+                                     strategy=strategy)
+        return ok, sent
+
+    def test_the_pre_market_vwap_buy_goes_to_nxt_at_the_ask(self):
+        api = _api(r023.new_fill_state())
+        ok, sent = self._nxt_buy(api, r023.VWAP, self.PRE)
+        self.assertTrue(ok)
+        self.assertEqual((sent[0]["ord_dvsn"], sent[0]["ord_unpr"], sent[0]["ord_qty"]), ("00", "10050", "19"))
+        self.assertEqual(api.pending_orders["005930"]["strategy"], r023.VWAP)
+        # Edge AI: never to NXT; VWAP after 08:40 (wall clock or turn time): no
+        self.assertFalse(self._nxt_buy(_api(r023.new_fill_state()), r023.EDGE, self.PRE)[0])
+        self.assertFalse(self._nxt_buy(_api(r023.new_fill_state()), r023.VWAP, self.PRE, wall=self.PRE.replace(minute=40))[0])
+        self.assertFalse(self._nxt_buy(_api(r023.new_fill_state()), r023.VWAP, self.PRE.replace(minute=45))[0])
+
+    def test_a_vwap_holding_is_closed_in_the_pre_market_on_nxt(self):
+        pos = {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 10_000.0}}
+        with mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True):
+            for now, nxt, sells in ((self.PRE, True, True), (self.PRE, False, False), (self.PRE.replace(minute=55), True, False)):
+                api = _api(side_state(r023.VWAP), dict(pos))
+                with mock.patch.object(r003, "fetch_live_price", return_value=9_870.0) as px, \
+                        mock.patch.object(api, "_refresh_bot_fills", return_value=True), \
+                        mock.patch.object(api, "place_sell_order", return_value=True) as sell:
+                    r003._edge_live_manage(api, "005930", "삼성전자", now, nxt)
+                self.assertEqual(sell.call_count, 1 if sells else 0, (now, nxt))
+                if sells:
+                    args, kw = sell.call_args
+                    self.assertEqual((args[3], args[4], kw["strategy"]), ("VWAP_SL_1.27PCT", True, r023.VWAP))
+                    self.assertEqual(px.call_args[0][2], True)                   # the NXT price
+            # an Edge AI holding is not touched before 09:00
+            api = _api(side_state(r023.EDGE), dict(pos))
+            with mock.patch.object(r003, "fetch_live_price", return_value=9_000.0), \
+                    mock.patch.object(api, "_refresh_bot_fills", return_value=True), \
+                    mock.patch.object(api, "place_sell_order", return_value=True) as sell:
+                r003._edge_live_manage(api, "005930", "삼성전자", self.PRE, True)
+            self.assertEqual(sell.call_count, 0)
+
+
 class ControlRulesTest(unittest.TestCase):
     def test_r016_checks_the_ranges_and_what_switching_on_needs(self):
         import r016_control as r016

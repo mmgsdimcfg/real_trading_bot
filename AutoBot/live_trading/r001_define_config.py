@@ -1,6 +1,11 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-11-30] type=feat owner=claude
+#     summary: 사용자 요청 - VWAP_LIVE_NXT_PRE(True) / VWAP_LIVE_NXT_PRE_ENTRY_START(08:00) / _ENTRY_END(08:40) / VWAP_NXT_PRE_FIRST_BAR_BY(08:10)
+#       신설: VWAP 실제 매매를 NXT 장전에도 (장전 봉 VWAP / 08:00 시가, NXT 지정가 매수·매도, 08:50 잔량은 정규장으로).
+#     impact: live (VWAP_TRADE_LIVE_ORDERS=True 이고 NXT 자동매매일 때만, r003 재시작 후)
+#     compatibility: breaking (장전 매수 추가 방향. 롤백: VWAP_LIVE_NXT_PRE=False)
 # - [2026-11-25] type=feat owner=claude
 #     summary: 사용자 결정(매매 방식 조합: 규칙 매매 / Edge AI 가상 매매 / 반등 알림, Codex 검토) - RULE_BUY_ENABLED(True) 신설.
 #       False = 규칙 매매(r005 매수 조건)의 신규 매수 주문을 내지 않는다. 조건 평가·로그, 미체결 매수 정리, 보유 매도(AUTO_SELL_MODE),
@@ -1681,6 +1686,16 @@ VWAP_LIVE_MAX_ENTRIES_PER_DAY = 1      # 하루 매수 횟수
 VWAP_LIVE_DAILY_LOSS_KRW = 10_000      # 그날 VWAP 실현 손실(비용 포함)이 이 금액에 닿으면 신규 매수 중단
 VWAP_LIVE_UNFILLED_CANCEL_SECONDS = 20  # 매수 주문이 이 시간 안에 다 체결되지 않으면 잔량 취소
 VWAP_LIVE_ENTRY_END = dt_time(14, 50)
+# [2026-11-30] 사용자 요청 - VWAP 실제 매매를 NXT 장전(08:00~08:50)에도. VWAP_TRADE_LIVE_ORDERS 가 켜져 있고 NXT 자동매매
+#   (ENABLE_NXT_SESSION + ENABLE_NXT_TRADING) 이며 NXT 거래 가능 종목일 때만. 판정: 장전 NXT 1분봉으로 VWAP / 시가(08:00 첫 봉)를
+#   계산 (1분봉 21개가 쌓여야 판정 - 실제로는 08:21 무렵부터). 매수: NXT 매도1호가 지정가 1건(미체결 잔량은 VWAP_LIVE_UNFILLED_CANCEL_SECONDS
+#   뒤 취소), 한도는 정규장과 공용. 청산: 장전에도 익절 / 손절 / 보유 시간을 NXT 현재가로 판정해 NXT 지정가로 매도, 08:50 에 남은
+#   보유분은 정규장으로 넘겨 09:00 부터 종전대로 청산 (08:50~09:00 은 청산 불가 구간). 장후 NXT 는 신규 매수 마감(14:50) 뒤라 해당 없음.
+#   r003 재시작 후 적용. 롤백: False.
+VWAP_LIVE_NXT_PRE = True
+VWAP_LIVE_NXT_PRE_ENTRY_START = dt_time(8, 0)
+VWAP_LIVE_NXT_PRE_ENTRY_END = dt_time(8, 40)   # 이 시각부터 장전 신규 매수 없음 (보유분 청산은 08:50 까지 계속)
+VWAP_NXT_PRE_FIRST_BAR_BY = dt_time(8, 10)     # 장전 첫 1분봉이 이 시각까지 없으면 그날 장전 VWAP / 시가가 아니므로 판정 안 함
 EDGE_TP_PCT = 0.020             # edge 모드 익절 (라벨 tp 2.0%)
 EDGE_SL_PCT = 0.017             # edge 모드 손절 (라벨 sl 1.7%)
 EDGE_MAX_HOLD_MINUTES = 60      # edge 모드 보유 시간 상한 (라벨 horizon 60분)

@@ -20,6 +20,13 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-11-30] type=feat owner=claude
+    summary: 사용자 요청 - VWAP 실제 매매를 NXT 장전에도 (r001 VWAP_LIVE_NXT_PRE, 08:00~08:40 신규 매수): _edge_live_try_buy 가 VWAP 만
+      장전 진입 창에서 판정(_vwap_nxt_pre_now / _vwap_nxt_pre_entry_open), place_buy_order 가 그 주문을 NXT 매도1호가 지정가로 냄
+      (다른 보조 주문은 종전대로 KRX 만), _edge_live_manage 가 장전 VWAP 보유분을 NXT 현재가로 익절/손절/시간 판정해 NXT 지정가 매도
+      (nxt_tradeable 인자 추가). 08:50 잔량은 정규장으로 넘김. Edge AI 실매매는 정규장 전용 그대로.
+    impact: live (VWAP_TRADE_LIVE_ORDERS + NXT 자동매매일 때, r003 재시작 후)
+    compatibility: breaking (장전 매수 추가. 롤백: r001 VWAP_LIVE_NXT_PRE=False)
 - [2026-11-28] type=feat owner=claude
     summary: 사용자 요청 - 매매를 시작하기 전에 끝난 이유를 live_runtime/r003_last_exit.json 에 남김(_write_last_exit: market_closed /
       standby / already_running / auth_failed / no_watchlist). 휴장일에 앱에서 [실행]하면 2초 만에 끝나는데 앱은 "start 완료"만
@@ -6662,8 +6669,13 @@ class TradingAPI:
         # 참조). 수량이 1주뿐이면 분할해도 지정가 쪽에 남는 게 없어 무의미하므로 그대로
         # 시장가 1건으로 즉시 매수. 피라미딩은 기존과 동일하게 매수1호가 지정가 단일 주문.
         if edge:
-            if exchange != "KRX":
-                log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 정규장(KRX) 주문만")
+            # [2026-11-30] a VWAP buy in the NXT pre-market window goes to NXT (the same limit at the best ask, NX quote above);
+            # every other side order stays KRX only. The window is checked on the wall clock right before the order
+            nxt_pre = (exchange == "NXT" and _vwap_nxt_pre_now(strategy, now, nxt_tradeable)
+                       and _vwap_nxt_pre_entry_open(now) and _vwap_nxt_pre_entry_open(_wall_now()))
+            if exchange != "KRX" and not nxt_pre:
+                log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 정규장(KRX) 주문만"
+                    + (" (NXT 장전 신규 매수 시간 아님)" if strategy == r023.VWAP and exchange == "NXT" else ""))
                 return False
             if not (ask_price and ask_price > 0):
                 log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 매도1호가 없음")
@@ -7093,6 +7105,22 @@ def _side_spec(strategy):
         entry_end=EDGE_LIVE_ENTRY_END, exits=edge_exit_values, exclude_funds=bool(getattr(_c, "EDGE_ONLY_EXCLUDE_FUNDS", True)))
 
 
+def _vwap_nxt_pre_now(strategy: str, now: datetime, nxt_tradeable: bool) -> bool:
+    """[2026-11-30] a VWAP live buy / exit of this symbol runs in the NXT pre-market now: VWAP strategy, NXT trading on, morning NXT
+    session, NXT symbol, r001 VWAP_LIVE_NXT_PRE (r005 vwap_nxt_pre_session)"""
+    if strategy != r023.VWAP or not nxt_trading_enabled():
+        return False
+    import r005_buy_conditions as _r005
+    return _r005.vwap_nxt_pre_session(classify_buy_session(now), nxt_tradeable)
+
+
+def _vwap_nxt_pre_entry_open(now: datetime) -> bool:
+    """[2026-11-30] the pre-market window of new VWAP live buys (r001 VWAP_LIVE_NXT_PRE_ENTRY_START <= t < _END)"""
+    import r001_define_config as _c
+    t = now.time()
+    return _c.VWAP_LIVE_NXT_PRE_ENTRY_START <= t < _c.VWAP_LIVE_NXT_PRE_ENTRY_END
+
+
 def _vwap_live_config_ok() -> tuple[bool, str]:
     """[2026-11-27] (new VWAP live buys allowed by the settings, why not)"""
     import r001_define_config as _c
@@ -7113,6 +7141,7 @@ def _vwap_live_config_ok() -> tuple[bool, str]:
 
 def _vwap_live_setup(api: TradingAPI) -> dict:
     """[2026-11-27] the run's VWAP live state (the same shape as _edge_live_setup): on / off and its own signal state"""
+    import r001_define_config as _c
     ok, why = _vwap_live_config_ok()
     if ok and api.dry_run:
         ok, why = False, "dry-run"
@@ -7123,6 +7152,9 @@ def _vwap_live_setup(api: TradingAPI) -> dict:
     if ok or held:
         log(f"{sp.tag} 신규 매수 {'켜짐' if ok else '꺼짐'}" + (f" ({why})" if why else "")
             + (f" | 1회 {sp.order_krw:,.0f}원 동시 {sp.max_positions} 하루 {sp.max_entries}회 손실 한도 {sp.daily_loss:,.0f}원" if ok else "")
+            + ((" | NXT 장전 " + (f"{_c.VWAP_LIVE_NXT_PRE_ENTRY_START:%H:%M}~{_c.VWAP_LIVE_NXT_PRE_ENTRY_END:%H:%M} 매수"
+                                  if getattr(_c, "VWAP_LIVE_NXT_PRE", False) and nxt_trading_enabled() else "꺼짐"))
+               if ok else "")   # [2026-11-30]
             + (f" | VWAP 보유·주문 중: {', '.join(held)} (청산은 계속)" if held else ""))
     return {"enabled": ok, "bar_seen": {}, "confirm": {}, "age": {}, "signal_bar": {}}
 
@@ -7154,7 +7186,7 @@ def _edge_note(api: TradingAPI, code: str, key: str, msg: str, every_s: float = 
         log(msg)
 
 
-def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime) -> None:
+def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_tradeable: bool = False) -> None:
     """[2026-11-25] Everything r003 does with a symbol the edge strategy holds or is buying - the rule paths never see it.
     Exits use the current price only (no watchlist, no 3-minute bars, no "bought today"): stop loss / take profit / time limit
     (r006 edge_exit_values) and the 15:20 close, which is tried every turn until nothing is left. Quantity = the edge book's
@@ -7190,12 +7222,15 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime) -> N
     if auto_sell_mode() != "all":
         _edge_note(api, norm, "mode", f"{_sp.tag} {label} | AUTO_SELL_MODE={AUTO_SELL_MODE} 이지만 {_sp.ko} 보유 {qty_e}주는 "
                                       f"Edge 규칙(손절 / 익절 / 시간 / 15:20)으로 청산", 600.0)
-    if not is_regular_session(now):
+    # [2026-11-30] a VWAP holding is also checked in the NXT pre-market (r001 VWAP_LIVE_NXT_PRE): NXT price, NXT limit sell. What is
+    # left at 08:50 waits for the regular session (no market 08:50~09:00) and is checked from 09:00 on as before
+    nxt_pre = not is_regular_session(now) and _vwap_nxt_pre_now(_sp.key, now, nxt_tradeable)
+    if not is_regular_session(now) and not nxt_pre:
         return
     pos = api.positions.get(norm) or {}
     px, src = None, "live"
     try:
-        px = fetch_live_price(norm, now, False)
+        px = fetch_live_price(norm, now, nxt_pre)
     except Exception as exc:
         log(f"{_sp.tag} {label} | 현재가 조회 오류: {exc}")
     if px is None or px <= 0:
@@ -7236,7 +7271,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime) -> N
         return
     api.trade_lock_until.pop(norm, None)          # the buy's cooldown never delays an exit
     log(f"{_sp.tag} {label} | 청산 {reason} | qty={qty_e} 원가={avg:,.0f} 현재가={px:,.0f}({src}) 손익={pnl * 100:+.2f}%")
-    if api.place_sell_order(norm, qty_e, now, reason, False, price=px if px > 0 else None, code_name=name,
+    if api.place_sell_order(norm, qty_e, now, reason, nxt_pre, price=px if px > 0 else None, code_name=name,
                             strategy=_sp.key):
         if reason.startswith(f"{_sp.prefix}_SL"):
             day = r023.edge_day(st, now.strftime("%Y%m%d"), _sp.key)
@@ -7309,7 +7344,11 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
     the day's limits, then EDGE_BUY_CONDITIONS (the shared safety conditions, the model signal, quantity / price / order book)
     on the edge strategy's own signal state - the rule strategy's confirm / dedup state is not touched. The position slot
     (traded_today) is shared, so the total MAX_OPEN_POSITIONS counts both."""
-    if not edge_live.get("enabled") or not is_regular_session(current_dt):
+    if not edge_live.get("enabled"):
+        return False
+    # [2026-11-30] VWAP may also buy in the NXT pre-market window (r001 VWAP_LIVE_NXT_PRE); Edge AI stays regular-session only
+    if not is_regular_session(current_dt) and not (_vwap_nxt_pre_now(strategy, current_dt, nxt_tradeable)
+                                                   and _vwap_nxt_pre_entry_open(current_dt)):
         return False
     # [2026-11-27] strategy "vwap": the same path with the VWAP signal (VWAP_BUY_CONDITIONS), its limits and its book
     _sp = _side_spec(strategy)
@@ -8275,7 +8314,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 # price only) - none of the rule paths below (hold skips, sell conditions, shadows, rule buys) sees it
                 if getattr(api, "is_edge_symbol", lambda _c: False)(code) is True:
                     try:
-                        _edge_live_manage(api, code, name, current_dt)
+                        _edge_live_manage(api, code, name, current_dt, nxt_tradeable)
                     except Exception as exc:
                         log(f"  [EDGE LIVE   ] {symbol_label} error: {exc}")
                     continue
