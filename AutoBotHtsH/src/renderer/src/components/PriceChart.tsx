@@ -107,6 +107,15 @@ const signedPct = (v: number, ref: number) => `${v >= ref ? '+' : ''}${(((v - re
 /** [2026-11-29] slope of a trend line (user): the change from its left end to its right end, the bars between them and the
  *  change per bar - '+1.25% / 12봉 (봉당 +0.104%)'. Zoom does not change it (a screen angle would). `n` = bars between the ends
  *  (0 / unknown: the total change only) */
+/** [2026-11-29] angle of a trend line as drawn on the screen (user: '15°', '-25°'): left end -> right end, up = positive.
+ *  Screen pixels: (x1, y1) - (x2, y2) with y growing downwards. It follows the zoom (the same line is steeper on a narrower view) */
+export function angleText(x1: number, y1: number, x2: number, y2: number): string {
+  const [ax, ay, bx, by] = x1 <= x2 ? [x1, y1, x2, y2] : [x2, y2, x1, y1];
+  if (![ax, ay, bx, by].every(Number.isFinite) || (ax === bx && ay === by)) return '';
+  const deg = Math.round((Math.atan2(ay - by, bx - ax) * 180) / Math.PI);
+  return `${deg === 0 ? 0 : deg}°`;
+}
+
 export function slopeText(l: { t1: number; p1: number; t2: number; p2: number }, n: number | null): string {
   const [a, b] = l.t1 <= l.t2 ? [l.p1, l.p2] : [l.p2, l.p1];
   if (!(a > 0) || !Number.isFinite(b)) return '';
@@ -1025,7 +1034,7 @@ export function PriceChart(props: Props) {
               if (x1 === null || x2 === null) return null;
               const y1 = model.sy(l.p1);
               const y2 = model.sy(l.p2);
-              const txt = slopeText(l, barsBetween(l.t1, l.t2));
+              const txt = [angleText(x1, y1, x2, y2), slopeText(l, barsBetween(l.t1, l.t2))].filter(Boolean).join(' · ');
               const up = (l.t1 <= l.t2 ? l.p2 - l.p1 : l.p1 - l.p2) >= 0;
               return (
                 <g key={`t${i}`}>
@@ -1042,7 +1051,7 @@ export function PriceChart(props: Props) {
               const px = model.xAtTime(pending.t) ?? 0;
               const py = model.sy(pending.p);
               const cur = { t1: pending.t, p1: pending.p, t2: h.b.t, p2: model.py(hoverY) };
-              const txt = slopeText(cur, barsBetween(cur.t1, cur.t2));
+              const txt = [angleText(px, py, h.x, hoverY), slopeText(cur, barsBetween(cur.t1, cur.t2))].filter(Boolean).join(' · ');
               return (
                 <g>
                   <line x1={px} x2={h.x} y1={py} y2={hoverY} className="pc-tline pending" />

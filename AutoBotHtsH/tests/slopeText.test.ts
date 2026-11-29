@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { slopeText } from '../src/renderer/src/components/PriceChart';
+import { angleText, slopeText } from '../src/renderer/src/components/PriceChart';
 
 describe('slopeText', () => {
   it('total change, bars and change per bar', () => {
@@ -21,5 +21,16 @@ describe('slopeText', () => {
     expect(slopeText({ t1: 1, p1: 4000, t2: 13, p2: 4050 }, null)).toBe('+1.25%');
     expect(slopeText({ t1: 1, p1: 4000, t2: 1, p2: 4050 }, 0)).toBe('+1.25%');
     expect(slopeText({ t1: 1, p1: 0, t2: 2, p2: 10 }, 1)).toBe('');
+  });
+});
+
+describe('angleText (screen angle, y grows downwards)', () => {
+  it('up is positive, down negative, either click order', () => {
+    expect(angleText(0, 100, 100, 0)).toBe('45°');
+    expect(angleText(0, 0, 100, 100)).toBe('-45°');
+    expect(angleText(100, 0, 0, 100)).toBe('45°');
+    expect(angleText(0, 50, 200, 50)).toBe('0°');
+    expect(angleText(0, 100, 373, 0)).toBe('15°');
+    expect(angleText(5, 5, 5, 5)).toBe('');
   });
 });
