@@ -197,6 +197,9 @@ interface Props {
   viewCount?: number;
   /** the bar count after a wheel zoom; 0 = back to the default (double click) */
   onViewCount?: (count: number) => void;
+  /** [2026-11-29] the user panned / zoomed to the oldest loaded bar: the owner may load earlier bars (asked once per oldest bar).
+   *  Bars put in front keep the view where it is */
+  onReachStart?: () => void;
   /** a handle was dragged (or double clicked = that key removed): the new heights */
   onPaneHeights?: (h: Record<string, number>) => void;
   /** the x of a pane was clicked ('volume' or an indicator key) */
@@ -783,11 +786,30 @@ export function PriceChart(props: Props) {
     return () => el.removeEventListener('wheel', onWheel);
   }, [interactive, mode, vp, bars.length, L, W, view]);
   // live: a viewport that ends at the newest bar keeps following it
+  // [2026-11-29] earlier bars put in front (onReachStart): the view moves by their number, so the same bars stay on screen
   const prevLen = useRef(bars.length);
+  const prevFirst = useRef<number | undefined>(bars[0]?.t);
+  const firstT = bars[0]?.t;
   useEffect(() => {
-    if (view && view.end === prevLen.current && bars.length > prevLen.current) setView({ ...view, end: bars.length });
+    const was = prevFirst.current;
+    const added = was !== undefined && firstT !== undefined && firstT < was ? Math.max(0, bars.findIndex((b) => b.t === was)) : 0;
+    if (view) {
+      if (view.end === prevLen.current && bars.length > prevLen.current) setView({ ...view, end: bars.length });
+      else if (added > 0) setView({ ...view, end: view.end + added });
+    }
+    // a pan in progress keeps its grip on the same bar
+    if (added > 0 && drag.current) drag.current.end += added;
     prevLen.current = bars.length;
-  }, [bars.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    prevFirst.current = firstT;
+  }, [bars.length, firstT]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the oldest loaded bar is on screen after a pan / zoom of the user: ask for earlier bars, once per oldest bar
+  const askedFirst = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!interactive || mode !== 'index' || !view || !props.onReachStart || firstT === undefined) return;
+    if (vp.start > 0 || askedFirst.current === firstT) return;
+    askedFirst.current = firstT;
+    props.onReachStart();
+  }, [interactive, mode, view, vp.start, firstT]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // [2026-11-21] the handle above pane j moves the border between it and what is above (pane j - 1, or the price pane):
   // down = pane j smaller and the one above larger. Double click: pane j back to its default height

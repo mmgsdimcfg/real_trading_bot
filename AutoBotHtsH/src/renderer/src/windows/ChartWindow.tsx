@@ -71,6 +71,9 @@ const KINDS: [ChartKind, string][] = [
 const DAYS = [1, 2, 3, 5, 10, 20];
 /** minute charts: trading days loaded when the window has no saved choice (today + the two days before) */
 const DEFAULT_DAYS = 3;
+/** [2026-11-29] minute charts: the most trading days the server gives, and how many are added when the chart is moved to its oldest bar */
+const MAX_DAYS = 20;
+const MORE_DAYS = 3;
 const NO_BARS: Bar[] = [];
 const NO_TRADES: TradeTick[] = [];
 type Draw = { h: number[]; t: { t1: number; p1: number; t2: number; p2: number }[] };
@@ -204,6 +207,11 @@ export function ChartWindow({ win }: { win: Win }) {
 
   const [res, setRes] = useState<ChartRes & { at: number; key?: string }>({ bars: [], at: 0 });
   const reqKey = `${win.code}|${kind}|${n}|${days}`;
+  // [2026-11-29] earlier days loaded because the user moved the minute chart to its oldest bar (user 2026-11-29: zooming out showed at
+  // most the chosen days). Not stored: a new symbol / bar size / day choice starts from the chosen days again
+  const [more, setMore] = useState<{ key: string; days: number }>({ key: '', days: 0 });
+  const moreDays = more.key === reqKey ? more.days : 0;
+  const loadDays = kind === 'min' ? Math.min(MAX_DAYS, days + moreDays) : days;
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [chartKey, setChartKey] = useState(0);
@@ -232,7 +240,7 @@ export function ChartWindow({ win }: { win: Win }) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const load = async (refresh: boolean) => {
       if (!refresh) (setLoading(true), setErr(''));
-      const r = await window.hts.call<ChartRes>('chart', { code: win.code, kind, n, days, refresh });
+      const r = await window.hts.call<ChartRes>('chart', { code: win.code, kind, n, days: loadDays, refresh });
       if (!alive) return;
       setLoading(false);
       if (r.ok) setRes({ ...r.data, at: Date.now(), key: `${win.code}|${kind}|${n}|${days}` });
@@ -246,7 +254,7 @@ export function ChartWindow({ win }: { win: Win }) {
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [win.code, kind, n, days, rtOn]);
+  }, [win.code, kind, n, days, loadDays, rtOn]);
 
   // [2026-11-20] investor net buying for the 투자자 누적 pane (main process caches it; asked again every 5 minutes)
   const [inv, setInv] = useState<{ code: string; rows: InvestorDay[]; err: string }>({ code: '', rows: [], err: '' });
@@ -420,13 +428,18 @@ export function ChartWindow({ win }: { win: Win }) {
                 </option>
               ))}
             </select>
-            <select value={days} onChange={(e) => setOpts(win.id, { days: Number(e.target.value) })} title="불러올 거래일 수 (지난 날짜 분봉은 실전 서버에서만)">
+            <select value={days} onChange={(e) => setOpts(win.id, { days: Number(e.target.value) })} title={`불러올 거래일 수 (지난 날짜 분봉은 실전 서버에서만). 차트를 가장 오래된 봉까지 옮기면 이전 날짜를 ${MORE_DAYS}일씩 더 불러옵니다 (최대 ${MAX_DAYS}일)`}>
               {DAYS.map((v) => (
                 <option key={v} value={v}>
                   {v}일
                 </option>
               ))}
             </select>
+            {moreDays > 0 && (
+              <span className="muted small" title={`차트를 왼쪽 끝까지 옮겨 이전 날짜를 더 불러왔습니다 (최대 ${MAX_DAYS}일). 종목 · 봉 · 일수를 바꾸면 다시 ${days}일부터입니다`}>
+                {loading ? `이전 날짜 불러오는 중… (${loadDays}일)` : `${loadDays}일${loadDays >= MAX_DAYS ? ' (최대)' : ''}`}
+              </span>
+            )}
           </>
         )}
         <select value={o.style || 'candle'} onChange={(e) => setOpts(win.id, { style: e.target.value })} title="차트 형태">
@@ -518,6 +531,7 @@ export function ChartWindow({ win }: { win: Win }) {
             onPaneHeights={(m) => setOpts(win.id, { paneH: m })}
             viewCount={zoom[`${kind}/${n}`] || undefined}
             onViewCount={(c) => setZoom((z) => ({ ...z, [`${kind}/${n}`]: c }))}
+            onReachStart={kind === 'min' && loadDays < MAX_DAYS ? () => setMore({ key: reqKey, days: Math.min(MAX_DAYS - days, moreDays + MORE_DAYS) }) : undefined}
             onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k) }))}
             trades={[]}
             refClose={refQuote.data?.prevClose}
