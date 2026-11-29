@@ -943,7 +943,7 @@ export function ControlView() {
             )}
           </div>
         </div>
-        <div className="unit-cards tiles sw">
+        <div className="unit-cards tiles ctl">
           {units.map((u) => {
             const off = busy || !connected || modeBusy || !!u.locked || u.switchOn === null;
             const swTitle = UNIT_VARIANT[u.key]

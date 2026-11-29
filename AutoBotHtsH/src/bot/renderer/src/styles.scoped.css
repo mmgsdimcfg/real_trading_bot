@@ -1108,8 +1108,8 @@
 .bot-root .unit-card.sel { border-color: var(--m); box-shadow: 0 0 0 2px var(--m) inset; }
 /* [2026-11-29] compact tiles: 종합 현황 + six units (method board: status only; control tab: with the switch) */
 .bot-root .unit-cards.tiles { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.bot-root .unit-cards.tiles.sw { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); padding: 12px 16px 6px; }
-.bot-root .unit-cards.tiles.sw .unit-card { cursor: default; }
+.bot-root .unit-cards.tiles.ctl { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); padding: 12px 16px 6px; }
+.bot-root .unit-cards.tiles.ctl .unit-card { cursor: default; }
 .bot-root .unit-cards { --m-rule: #3d7fe0; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
 .bot-root .unit-card.all { --m: var(--accent); }
 .bot-root .unit-card.m-rule { --m: var(--m-rule); }
@@ -1143,7 +1143,7 @@
 .bot-root .ms-box > b { font-size: var(--fs); }
 .bot-root .ms-box.run { gap: 8px; flex: 0 1 auto; }
 .bot-root .ms-item { display: flex; flex-direction: column; gap: 1px; }
-.bot-root .ms-item span { font-size: var(--fs); color: var(--text-3); }
+.bot-root .ms-item > span { font-size: var(--fs); color: var(--text-3); }
 .bot-root .ms-item b { font-size: var(--fs); font-weight: 600; font-variant-numeric: tabular-nums; }
 .bot-root .ms-item b i { font-style: normal; font-size: var(--fs); font-weight: 500; }
 .bot-root .ms-item.paper { border-left: 1px dashed var(--border); padding-left: 16px; }
