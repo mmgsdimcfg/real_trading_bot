@@ -3,6 +3,8 @@
  *    price (user 2026-11-23): the last bar of the day before among the bars, else the last warm-up bar, else props.refClose (the
  *    quote's previous close). The price scale reaches it when it is within 15 % of the shown range)
  * Update log
+ * - [2026-11-30] type=fix - 전일 종가 line of tick / minute charts uses props.prevCloseOf (the official close) before the last bar of
+ *   the day before (the NXT 20:00 print for NXT symbols)
  * - [2026-11-30] type=fix - VWAP drawn over the candles as a solid 1.8 px line (it was a thin dashed line under the candles and
  *   disappeared in the narrow NXT pre-market stretch of the timeline's 08:00 - 20:00 axis)
  * - [2026-11-05] type=feat - Candlestick price chart for the timeline tab (custom SVG, one <path> per color so thousands of 1-tick
@@ -318,7 +320,9 @@ export function PriceChart(props: Props) {
   const { bars, warm = [], warmBot = [], kind, n, indicators, trades, buyPrice, date, xTicks = [], interactive = false, tooltip = true, onHover, drawKey, onResizePane } = props;
   const intraday = kind === 'tick' || kind === 'min';
   // [2026-11-23] previous trading day's close - the reference line of tick / minute charts
-  const refPrice = intraday ? (refCloseAt(bars, bars.length - 1, true) ?? (warm.length ? warm[warm.length - 1].c : undefined) ?? props.refClose) : undefined;
+  // [2026-11-30] the official previous close first (props.prevCloseOf: daily file / quote, = KRX close) - the last bar of the day
+  // before is the 20:00 NXT print for an NXT symbol
+  const refPrice = intraday ? (refCloseAt(bars, bars.length - 1, true, warm, props.prevCloseOf) ?? (warm.length ? warm[warm.length - 1].c : undefined) ?? props.refClose) : undefined;
   const mode = props.mode ?? (intraday ? 'time' : 'index');
   const axis = props.axis ?? 'left';
   const oscH = props.oscHeight ?? OSC_PANE_H;

@@ -4,6 +4,9 @@
 // - [2026-11-23] type=feat (Tick / minute charts draw the previous trading day's close as a dotted reference line with its
 //    price (user 2026-11-23): the last bar of the day before among the bars, else the last warm-up bar, else props.refClose (the
 //    quote's previous close). The price scale reaches it when it is within 15 % of the shown range)
+// - [2026-11-30] type=fix (The newest day's reference close is the quote's previous close (KRX base price) when that day is today -
+//   the last bar of the day before was the 20:00 NXT print for NXT symbols, so the last-price tag / legend / 전일 종가 line differed
+//   from the quote and watch-list windows)
 // - [2026-11-24] type=feat (Last-price tag on the right axis: price, then the change % on a second line (user 2026-11-24); colour by
 //   the sign against the previous close - red up, blue down, black flat)
  * Update log
@@ -351,7 +354,12 @@ export function PriceChart(props: Props) {
   const showSignals = props.signals ?? true;
   const intraday = kind === 'tick' || kind === 'min';
   // [2026-11-23] previous trading day's close - the reference line of tick / minute charts
-  const refPrice = intraday ? (refCloseAt(bars, bars.length - 1, true) ?? (warm.length ? warm[warm.length - 1].c : undefined) ?? props.refClose) : undefined;
+  // [2026-11-30] the newest day is today: the quote's previous close (KIS stck_sdpr = the KRX base price the quote / watch list
+  // windows count the change from) comes first - the last bar of the day before is the 20:00 NXT print for an NXT symbol
+  // (로보티즈: bars 304,000 vs base 302,500 -> the tag said +3.62 %, the quote +4.13 %)
+  const lastDayN = bars.length ? Math.floor((bars[bars.length - 1].t + KST) / 86400000) : NaN;
+  const quoteRef = props.refClose && props.refClose > 0 && lastDayN === Math.floor((Date.now() + KST) / 86400000) ? props.refClose : undefined;
+  const refPrice = intraday ? (quoteRef ?? refCloseAt(bars, bars.length - 1, true) ?? (warm.length ? warm[warm.length - 1].c : undefined) ?? props.refClose) : undefined;
   const mode = props.mode ?? (intraday ? 'time' : 'index');
   const axis = props.axis ?? 'left';
   // [2026-11-20] live values while a pane handle is dragged (committed through onVolRatio / onOscHeight on release)
@@ -857,7 +865,12 @@ export function PriceChart(props: Props) {
   const showLegend = axis === 'right';
   // [2026-11-19] the hovered (else the last) bar: when + OHLC + change vs the previous close, first line of the price legend
   const infoSlot = h || last;
-  const infoRef = infoSlot ? refCloseAt(bars, infoSlot.i, intraday) : undefined;
+  // [2026-11-30] a bar of the newest day: the same reference as the last-price tag (refPrice)
+  const infoRef = infoSlot
+    ? intraday && Math.floor((infoSlot.b.t + KST) / 86400000) === lastDayN && refPrice !== undefined
+      ? refPrice
+      : refCloseAt(bars, infoSlot.i, intraday)
+    : undefined;
   // [2026-11-29] reference of the drawn lines' change: the same one the last-price tag uses (intraday: the previous trading day's
   // close; D / W / M / Y: the bar before the last one)
   const drawRef = intraday ? refPrice : bars.length ? refCloseAt(bars, bars.length - 1, false) : undefined;
