@@ -11,7 +11,7 @@ import type { EditItem } from './components/ValuesEditor';
 import { condKeyOf } from '../../shared/mapping';
 
 export const PSEUDO_LABEL: Record<string, string> = {
-  PREP: '프레임 준비 (지표 워밍업)',
+  PREP: '준비 (봉 · 지표 상태 기록, 조건 평가 전)', // [2026-11-30] was '프레임 준비 (지표 워밍업)': [CHECK] lines are status, not a warm-up block
   ORDER: '주문',
   SESSION_CLOSE: '세션 종료 강제 청산',
   UNKNOWN: '알 수 없음',

@@ -77,6 +77,8 @@
  * - [2026-11-30] type=fix - Edge AI / VWAP buy-judgement chart stayed empty on the live day: the trace answer came after the next
  *   snapshot (2 s) had cancelled its request, every time. Answers are now kept while the same day / method / symbol is shown, one
  *   read at a time. The "no trace" note says why (nothing judged yet today - real buys from 09:00 - or none for this symbol)
+ * - [2026-11-30] type=feat - Rule tab: a symbol outside the rule trade's targets (r003 [TARGET] line, mapping NOT_RULE_TARGET) gets a
+ *   badge - its buy conditions are never evaluated, so only the 준비 ([CHECK]) dots follow
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -583,6 +585,12 @@ export function TimelineView() {
         ))}
       </div>
       {methodPick === 'auto' && <span className="muted small">자동 선택: {TRADE_STRATEGY_KO[method]}</span>}
+      {/* [2026-11-30] the rule trade does not evaluate this symbol's buy conditions (r003 [TARGET] line): only [CHECK] dots follow */}
+      {!sideKind && events.some((e) => e.reason === 'NOT_RULE_TARGET') && (
+        <span className="badge-warn" title="봇 로그 [TARGET] 'rule 대상 종목 아님 - 신규 매수 평가 안 함'. 매매 방식별 대상 종목은 대상 구성에서 정합니다. 이 종목은 다른 방식(Edge AI / VWAP) 탭에서 판정을 볼 수 있습니다">
+          규칙 매매 대상 종목 아님 - 신규 매수 조건을 평가하지 않음 (준비 줄만 표시)
+        </span>
+      )}
       {sideKind && sideTl && (
         <>
           {blockNote && (

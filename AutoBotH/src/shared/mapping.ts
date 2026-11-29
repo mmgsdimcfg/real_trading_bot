@@ -284,6 +284,12 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
       return ev({ side: 'buy', condKey: '_021', result: 'info', reason: firstSeg(rest) });
     case 'TICK TRIG':
       return ev({ side: 'buy', condKey: '_009', sub: 'trigger', result: 'info', reason: firstSeg(rest) });
+    case 'TARGET':
+      // [2026-11-30] "rule 대상 종목 아님 - 신규 매수 평가 안 함" (r003 _note_not_target, once a day per symbol): the rule trade never
+      // evaluates its buy conditions for the symbol, so only [CHECK] lines follow - shown on the PREP row. Other methods' lines
+      // belong to their own tabs (strategy events)
+      if (/^rule 대상 종목 아님/.test(rest.trim())) return ev({ side: 'buy', condKey: 'PREP', result: 'fail', reason: 'NOT_RULE_TARGET' });
+      return { kind: 'unknown', side: 'buy', reason: firstSeg(rest) };
     case 'BUY EVAL': {
       const m = /^OK\s+(\S+)/.exec(rest.trim());
       if (m) return ev({ side: 'buy', condKey: 'ORDER', sub: 'EVAL OK', result: 'pass', reason: m[1] });

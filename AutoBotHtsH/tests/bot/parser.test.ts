@@ -508,3 +508,15 @@ describe('timeline cap (2026-11-17)', () => {
     expect(classify('REG CLS DEFR', 'NXT_SESSION_CLOSE_AT 19:59:00')).toMatchObject({ kind: 'event', ev: { condKey: 'SESSION_CLOSE', result: 'info' } });
   });
 });
+
+describe('[2026-11-30] [TARGET] not-a-target line', () => {
+  it('rule line -> PREP fail NOT_RULE_TARGET; other methods stay unknown', () => {
+    expect(classify('TARGET', 'rule 대상 종목 아님 - 신규 매수 평가 안 함')).toMatchObject({ kind: 'event', ev: { side: 'buy', condKey: 'PREP', result: 'fail', reason: 'NOT_RULE_TARGET' } });
+    expect(classify('TARGET', 'vwap 대상 종목 아님 - 신규 매수 평가 안 함')).toMatchObject({ kind: 'unknown' });
+  });
+  it('a real log line reaches classify with tag TARGET', () => {
+    const p = parseMainLine('2026-11-30 08:03:31,820 [INFO]   [TARGET      ] 086520_에코프로   | rule 대상 종목 아님 - 신규 매수 평가 안 함');
+    expect(p).toBeTruthy();
+    expect(JSON.stringify(p)).toContain('TARGET');
+  });
+});
