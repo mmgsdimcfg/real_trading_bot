@@ -838,7 +838,7 @@
 .bot-root .chart-side .ticks .grid td { padding: 2px 4px; }
 .bot-root .price-chart.interactive svg { cursor: crosshair; }
 .bot-root .ind-toggles label.sep { margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--border); }
-.bot-root .ind-vwap { stroke: #a78bfa; stroke-dasharray: 5 3; }
+.bot-root .ind-vwap { stroke: #a78bfa; stroke-width: 1.8; } /* [2026-11-30] solid, drawn over the candles (was dashed 5 3 under them) */
 .bot-root .pc-dayline { stroke: var(--text-3); stroke-dasharray: 2 4; stroke-width: 1; }
 .bot-root .pc-legend { font-size: calc(var(--fs) - 2px); fill: var(--text-2); font-variant-numeric: tabular-nums; }
 .bot-root .pc-legend-name { font-weight: 600; fill: var(--text); }

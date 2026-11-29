@@ -619,9 +619,9 @@ export function TimelineView() {
           {selected && evalRows && !sideTl.traced && (
             // [2026-11-30] the reason the bot gave no rows: none at all for the method today (e.g. real VWAP / Edge AI buys are
             // judged in the regular session only - before 09:00 nothing is written) or none for this symbol
-            <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에만 하고, 가상 매매는 NXT 시간에도 판정합니다. 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
+            <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 하고 (VWAP 은 NXT 종목이면 장전 08:00~08:40 도), 가상 매매는 NXT 시간에도 판정합니다. 1분봉이 21개 쌓여야 판정하므로 장전 VWAP 은 08:21 무렵부터입니다. 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
               {evalRes && evalRes.key === sideKey && evalRes.total === 0
-                ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? ' - 실제 매수 판정은 정규장(09:00~)부터' : ''}`
+                ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? (sideKind === 'vwap' ? ' - 실제 매수 판정은 정규장(09:00~), NXT 종목은 장전 08:00~08:40 도' : ' - 실제 매수 판정은 정규장(09:00~)부터') : ''}`
                 : `ⓘ 이 종목은 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 없습니다 (이 방식의 대상 종목이 아니거나 아직 판정 전)`}
             </span>
           )}

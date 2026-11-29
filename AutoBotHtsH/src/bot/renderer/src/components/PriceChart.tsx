@@ -3,6 +3,8 @@
  *    price (user 2026-11-23): the last bar of the day before among the bars, else the last warm-up bar, else props.refClose (the
  *    quote's previous close). The price scale reaches it when it is within 15 % of the shown range)
  * Update log
+ * - [2026-11-30] type=fix - VWAP drawn over the candles as a solid 1.8 px line (it was a thin dashed line under the candles and
+ *   disappeared in the narrow NXT pre-market stretch of the timeline's 08:00 - 20:00 axis)
  * - [2026-11-05] type=feat - Candlestick price chart for the timeline tab (custom SVG, one <path> per color so thousands of 1-tick
  *   bars stay cheap). The plot area uses the same margins as the recharts charts around it (left 8 + 150 axis, right 24), so for
  *   tick / minute bars the x axis is the buy-evaluation chart's time domain and candles line up with the evaluation dots above.
@@ -273,6 +275,8 @@ interface PaneLine {
   cls?: string;
   color?: string;
   d: string;
+  /** [2026-11-30] drawn over the candles (VWAP) */
+  top?: boolean;
 }
 interface Legend {
   label: string;
@@ -496,7 +500,7 @@ export function PriceChart(props: Props) {
       bandPath = b.up + b.dn;
       overlay.push({ cls: 'ind-bb-mid', d: line(pts(S.bb.mid), sy) });
     }
-    if (S.vwap) overlay.push({ cls: 'ind-vwap', d: line(pts(S.vwap), sy) });
+    if (S.vwap) overlay.push({ cls: 'ind-vwap', d: line(pts(S.vwap), sy), top: true });   // [2026-11-30] over the candles
     if (S.ichimoku) {
       const k = S.ichimoku;
       const cp = [...slots.map((sl) => ({ x: sl.x, a: k.senkouA[sl.i], b: k.senkouB[sl.i] })), ...futureIdx.map((f) => ({ x: f.x, a: k.senkouA[f.idx], b: k.senkouB[f.idx] }))];
@@ -936,13 +940,17 @@ export function PriceChart(props: Props) {
                 <path d={model.cloudPaths.dn} className="ind-cloud-dn" />
               </>
             )}
-            {model.overlay.map((o, i) => (
+            {model.overlay.filter((o) => !o.top).map((o, i) => (
               <path key={i} d={o.d} className={`ind-line ${o.cls || ''}`} style={o.color ? { stroke: o.color } : undefined} />
             ))}
             <path d={model.upW} className="pc-up-line" />
             <path d={model.dnW} className="pc-dn-line" />
             <path d={model.upB} className="pc-up" />
             <path d={model.dnB} className="pc-dn" />
+            {/* [2026-11-30] VWAP over the candles: it runs through the bars' price range and was hidden under them (NXT pre-market) */}
+            {model.overlay.filter((o) => o.top).map((o, i) => (
+              <path key={`t${i}`} d={o.d} className={`ind-line ${o.cls || ''}`} style={o.color ? { stroke: o.color } : undefined} />
+            ))}
             {showVol && <path d={model.upV} className="pc-up vol" />}
             {showVol && <path d={model.dnV} className="pc-dn vol" />}
             {model.panes.map((p) => (

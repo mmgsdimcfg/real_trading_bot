@@ -845,7 +845,7 @@ table.sig td:first-child { color: var(--text-3); width: 90px; }
 .chart-side .ticks .grid td { padding: 2px 4px; }
 .price-chart.interactive svg { cursor: crosshair; }
 .ind-toggles label.sep { margin-left: 10px; padding-left: 12px; border-left: 1px solid var(--border); }
-.ind-vwap { stroke: #a78bfa; stroke-dasharray: 5 3; }
+.ind-vwap { stroke: #a78bfa; stroke-width: 1.8; } /* [2026-11-30] solid, drawn over the candles (was dashed 5 3 under them) */
 .pc-dayline { stroke: var(--text-3); stroke-dasharray: 2 4; stroke-width: 1; }
 .pc-legend { font-size: 11px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
 .pc-legend-name { font-weight: 600; fill: var(--text); }
