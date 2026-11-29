@@ -1108,7 +1108,9 @@
 .bot-root .unit-card.sel { border-color: var(--m); box-shadow: 0 0 0 2px var(--m) inset; }
 /* [2026-11-29] compact tiles: 종합 현황 + six units (method board: status only; control tab: with the switch) */
 .bot-root .unit-cards.tiles { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.bot-root .unit-cards.tiles.ctl { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); padding: 12px 16px 6px; }
+.bot-root .unit-cards.tiles.ctl { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); padding: 12px 16px 6px; }
+/* the 가상 / 실전 / Normal / Extended label and the switch keep their width on one line; a tile that does not fit moves to the next row */
+.bot-root .unit-card .uc-head .tl-mode { white-space: nowrap; flex: none; }
 .bot-root .unit-cards.tiles.ctl .unit-card { cursor: default; }
 .bot-root .unit-cards { --m-rule: #3d7fe0; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
 .bot-root .unit-card.all { --m: var(--accent); }
