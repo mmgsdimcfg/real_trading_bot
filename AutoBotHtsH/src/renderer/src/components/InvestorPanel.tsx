@@ -9,7 +9,14 @@ import { useStore, type Win } from '../store';
 import { useCall } from '../hooks';
 import type { InvestorDay, InvestorRow } from '../../../shared/market';
 import { CUM_MONTHS, cumLabel, investorSum, mergeInvestor } from '../../../shared/investor';
-import { fmtInt, upDown } from '../lib';
+import { fmtInt, fmtPct, upDown } from '../lib';
+
+/** [2026-11-29] change of the day against the previous close in % (user): from the close and its change; null when unknown */
+export function dayPct(r: { close?: number; change?: number }): number | null {
+  if (r.close === undefined || r.change === undefined) return null;
+  const prev = r.close - r.change;
+  return prev > 0 ? (r.change / prev) * 100 : null;
+}
 
 const ymd = (s?: string) => (s && s.length === 8 ? `${s.slice(2, 4)}.${s.slice(4, 6)}.${s.slice(6, 8)}` : s || '');
 const sign = (v: number | undefined) => upDown(Math.sign(v || 0));
@@ -21,6 +28,16 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
   const rows = useMemo(() => mergeInvestor(year.data, recent.data), [year.data, recent.data]);
   const cum = CUM_MONTHS.includes(win.opts.cum as never) ? (win.opts.cum as number) : win.opts.cum === 0 ? 0 : 1;
   const sum = useMemo(() => (cum ? investorSum(rows, cum) : null), [rows, cum]);
+  // [2026-11-29] the period's change: its newest close against the close before its first day
+  const sumPct = useMemo(() => {
+    if (!sum) return null;
+    const inRange = rows.filter((r) => r.date >= sum.from && r.date <= sum.to && r.close !== undefined);
+    if (!inRange.length) return null;
+    const newest = inRange.reduce((x, r) => (r.date > x.date ? r : x));
+    const oldest = inRange.reduce((x, r) => (r.date < x.date ? r : x));
+    const base = oldest.change !== undefined ? oldest.close! - oldest.change : 0;
+    return base > 0 ? ((newest.close! - base) / base) * 100 : null;
+  }, [rows, sum]);
   const err = !rows.length ? year.error || recent.error : '';
   return (
     <div className={`info-inv ${inTab ? 'in-tab' : ''}`}>
@@ -48,6 +65,7 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
             <tr>
               <th>일자</th>
               <th className="num">종가</th>
+              <th className="num" title="전일 종가 대비 등락률 (누적 줄: 그 기간의 등락률)">등락률</th>
               <th className="num">개인</th>
               <th className="num">외국인</th>
               <th className="num">기관</th>
@@ -60,6 +78,7 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
                   누적 {cumLabel(cum)} <small>{sum.days}일</small>
                 </th>
                 <th className="num muted">{ymd(sum.from)}~</th>
+                <th className={`num ${sign(sumPct ?? undefined)}`}>{fmtPct(sumPct)}</th>
                 <th className={`num ${sign(sum.person)}`}>{fmtInt(sum.person)}</th>
                 <th className={`num ${sign(sum.foreign)}`}>{fmtInt(sum.foreign)}</th>
                 <th className={`num ${sign(sum.institution)}`}>{fmtInt(sum.institution)}</th>
@@ -73,6 +92,7 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
               <tr key={r.date}>
                 <td className="mono">{ymd(r.date)}</td>
                 <td className={`num ${sign(r.change)}`}>{fmtInt(r.close)}</td>
+                <td className={`num ${sign(r.change)}`}>{fmtPct(dayPct(r))}</td>
                 <td className={`num ${sign(r.person)}`}>{fmtInt(r.person)}</td>
                 <td className={`num ${sign(r.foreign)}`}>{fmtInt(r.foreign)}</td>
                 <td className={`num ${sign(r.institution)}`}>{fmtInt(r.institution)}</td>
