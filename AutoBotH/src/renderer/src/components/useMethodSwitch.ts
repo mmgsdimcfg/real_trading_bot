@@ -6,6 +6,9 @@
  *   is applied by an r003 restart - nothing is ordered or judged here.
  * - [2026-11-28] type=feat - every handler resolves true when the change was stored (the method board chains "method on" and
  *   "real orders on" for its paper / real cards and must stop when the first step was cancelled)
+ * - [2026-11-29] type=feat - setUnit: the switch of one of the six units (user 2026-11-28: the on / off of the method board moves to
+ *   the control tab as it is). Moved here from MethodView unchanged for Edge AI / VWAP (paper and real: one of the two), plus the
+ *   rule pair 규칙 Normal / Extended (RULE_BUY_ENABLED + RULE_TRADE_VARIANT stored in one step, one of the two on)
  */
 
 import { useStore } from '../store';
@@ -15,6 +18,11 @@ import {
   comboChanges,
   EDGE_LIVE_KEY,
   EDGE_LIVE_ON_WARNING,
+  RULE_VARIANT_KEY,
+  RULE_VARIANT_KO,
+  RULE_VARIANT_NOTE,
+  ruleVariantOf,
+  type RuleVariant,
   TRADE_KIND_KO,
   tradeModeOf,
   VWAP_LIVE_KEY,
@@ -23,6 +31,9 @@ import {
   VWAP_STEPS,
   type EdgeModelInfo,
 } from '../../../shared/paper';
+
+import { TRADE_STRATEGY_KO } from '../../../shared/strategy';
+import { UNIT_VARIANT, type UnitInfo } from '../../../shared/methodUnits';
 
 export type ServerKind = 'rules' | 'paper';
 
@@ -42,6 +53,8 @@ export interface MethodSwitch {
   setEdgeLive: (on: boolean) => Promise<boolean>;
   setVwap: (on: boolean) => Promise<boolean>;
   setVwapLive: (on: boolean) => Promise<boolean>;
+  /** [2026-11-29] the switch of one unit card (rule Normal / Extended, a method's paper / real): one of a pair is on */
+  setUnit: (u: UnitInfo, on: boolean) => void;
 }
 
 /** `edgeModel`: undefined = not loaded (the server decides whether real Edge AI orders may be switched on) */
@@ -197,7 +210,71 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     }
     return false;
   };
+  // [2026-11-29] 규칙 Normal / Extended: ON = rule buys on with that variant (both keys in one stored step), OFF = rule buys off
+  const setRuleUnit = async (variant: RuleVariant, on: boolean): Promise<boolean> => {
+    if (!on) return setServerKind('rules', false);
+    const rv = control.ruleVariant;
+    const variantNow = ruleVariantOf(rv?.effective);
+    if (!rv && variant === 'extended') {
+      window.alert('서버가 규칙 매매 Extended 설정을 모릅니다 (서버 코드 갱신 후 선택할 수 있습니다).');
+      return false;
+    }
+    const changes: Record<string, string | boolean> = { ...(rulesOn ? {} : comboChanges({ rules: true, paper: paperOn }, { rules: false, paper: paperOn }, !!ruleBuy) || {}) };
+    if (!rulesOn && !Object.keys(changes).length) return false;
+    if (rv && variantNow !== variant) changes[RULE_VARIANT_KEY] = variant;
+    if (!Object.keys(changes).length) return false;
+    const lines = [
+      rulesOn ? `규칙 매매를 ${RULE_VARIANT_KO[variantNow]} 에서 ${RULE_VARIANT_KO[variant]} 로 바꿉니다 (둘 중 하나만 켜집니다).` : `규칙 매매를 ${RULE_VARIANT_KO[variant]} 조건값으로 켭니다. 규칙 매수 조건을 통과하면 실제 매수 주문을 냅니다.`,
+      `${RULE_VARIANT_KO[variant]}: ${RULE_VARIANT_NOTE[variant]}`,
+      ...(variant === 'extended' ? ['Extended 는 백테스트 초기값이며 수익성이 검증된 값이 아닙니다.'] : []),
+      'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요 - 재시작하면 미체결 주문 추적이 끊깁니다.',
+    ];
+    if (!window.confirm(`규칙 매매 ${RULE_VARIANT_KO[variant]}: 켬\n\n${lines.join('\n\n')}\n\n바꿀까요?`)) return false;
+    setModeBusy(true);
+    try {
+      const r = await window.api.ctlSet(changes);
+      const rej = Object.values(r.data?.rejected || {})[0];
+      if (!r.ok || rej) window.alert(`규칙 매매 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+      else {
+        bumpHistory();
+        return true;
+      }
+    } finally {
+      setModeBusy(false);
+    }
+    return false;
+  };
+  // [2026-11-28] a method's paper and real cards: one of the two runs (user 2026-11-28).
+  //   paper ON  = the method on, in paper: switches real orders off when they are on, else switches the method on
+  //   paper OFF = the method off
+  //   real ON   = real orders on (the method is switched on first when it is off - it stops there if that was not stored)
+  //   real OFF  = back to paper (the method stays on; the paper card switches it off)
+  const setUnit = (u: UnitInfo, on: boolean): void => {
+    const variant = UNIT_VARIANT[u.key];
+    if (variant) return void setRuleUnit(variant, on);
+    const edgeM = u.method === 'edge';
+    const methodOn = edgeM ? paperOn : vwapOn;
+    const methodLiveOn = edgeM ? liveOn : vwapLiveOn;
+    const setMethod = (v: boolean) => (edgeM ? setServerKind('paper', v) : setVwap(v));
+    const setLive = (v: boolean) => (edgeM ? setEdgeLive(v) : setVwapLive(v));
+    void (async () => {
+      if (u.mode === 'paper') {
+        if (!on) return void (await setMethod(false));
+        if (!methodOn) return void (await setMethod(true));
+        if (methodLiveOn) await setLive(false);
+        return;
+      }
+      if (!on) return void (await setLive(false));
+      if (!methodOn) {
+        // [Codex review] two stored steps: say so first - cancelling the second leaves the method on in paper
+        if (!window.confirm(`${TRADE_STRATEGY_KO[u.method]}가 꺼져 있습니다.\n\n먼저 이 방식을 켜고(가상 매매로 저장) 이어서 실제 매매를 켭니다.\n실제 매매 확인을 취소하거나 조건이 맞지 않으면 가상 매매로 켜진 상태로 남습니다.\n\n진행할까요?`)) return;
+        if (!(await setMethod(true))) return;
+      }
+      await setLive(true);
+    })();
+  };
   return {
+    setUnit,
     rulesOn,
     edgeOn: paperOn,
     edgeLiveOn: liveOn,

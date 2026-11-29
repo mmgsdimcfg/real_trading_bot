@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLOCK_NOTE_FRESH_MS, liveNotes, parseMethodTargets, runningUnits, targetListToStore, targetsInUse, unitInfos } from '../../src/bot/shared/methodUnits';
+import { BLOCK_NOTE_FRESH_MS, liveNotes, parseMethodTargets, runningUnits, targetListToStore, targetsInUse, unitInfos, activeRuleUnit } from '../../src/bot/shared/methodUnits';
 import { methodRows, methodTotals, filterMethodRows } from '../../src/bot/shared/methodBoard';
 import type { SymbolSummary } from '../../src/bot/shared/types';
 
@@ -11,7 +11,7 @@ const by = (us: ReturnType<typeof unitInfos>) => Object.fromEntries(us.map((u) =
 describe('unitInfos', () => {
   it('running bot: each unit says what the bot does, the paper unit of a method with real orders only closes', () => {
     const u = by(unitInfos(today, true));
-    expect(u.rule).toMatchObject({ switchOn: false, state: 'stop', entryRunning: false });
+    expect(u.rule_normal).toMatchObject({ switchOn: false, state: 'stop', entryRunning: false });
     expect(u.edge_paper).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
     expect(u.edge_live).toMatchObject({ switchOn: false, state: 'stop', locked: '' });
     expect(u.vwap_paper).toMatchObject({ switchOn: false, state: 'closing', entryRunning: false }); // real orders run: the paper card is off
@@ -22,7 +22,7 @@ describe('unitInfos', () => {
   it('a stored switch is not a running state: bot off / no status / an unreported value never read "실행 중"', () => {
     const off = by(unitInfos(today, false));
     expect(off.vwap_live).toMatchObject({ switchOn: true, state: 'botoff', entryRunning: null });
-    expect(off.rule.state).toBe('stop');
+    expect(off.rule_normal.state).toBe('stop');
     expect(runningUnits(Object.values(off))).toBe(0);
     const none = by(unitInfos(today, null));
     expect(none.vwap_live.state).toBe('unknown');
@@ -33,7 +33,7 @@ describe('unitInfos', () => {
 
   it('stored differs from running: pending, both ways', () => {
     const on = by(unitInfos({ ...today, ruleBuy: m('true', 'false') }, true));
-    expect(on.rule).toMatchObject({ switchOn: true, state: 'pending', entryRunning: false, stateKo: '적용 대기 · 재시작 후 켜짐' });
+    expect(on.rule_normal).toMatchObject({ switchOn: true, state: 'pending', entryRunning: false, stateKo: '적용 대기 · 재시작 후 켜짐' });
     const offNext = by(unitInfos({ ...today, vwapLive: m('false', 'true') }, true));
     expect(offNext.vwap_live).toMatchObject({ switchOn: false, state: 'pending', entryRunning: true, stateKo: '실행 중 · 재시작 후 꺼짐' });
   });
@@ -43,7 +43,7 @@ describe('unitInfos', () => {
     expect(methodOff.vwap_live).toMatchObject({ switchOn: false, locked: '' }); // can be switched on (the method goes on first)
     expect(methodOff.vwap_paper).toMatchObject({ switchOn: false, locked: '', state: 'stop' });
     const edgeOnly = by(unitInfos({ ...today, strategy: m('edge') }, true));
-    expect(edgeOnly.rule.locked).toBe('Edge AI 단독 모드');
+    expect(edgeOnly.rule_normal.locked).toBe('Edge AI 단독 모드');
     expect(edgeOnly.edge_live.locked).toBe('단독 모드 · 실전');
     expect(edgeOnly.edge_live.entryRunning).toBe(true);
     expect([edgeOnly.edge_paper.switchOn, edgeOnly.edge_live.switchOn]).toEqual([false, true]); // the mode itself is the real trade
@@ -88,6 +88,35 @@ describe('what the bot itself said overrides the settings', () => {
     const u = by(unitInfos({ ...today, paper: m('off'), edgeLive: m('true') }, true));
     expect(u.edge_live.entryRunning).toBe(false);
     expect(u.edge_live).toMatchObject({ switchOn: false, locked: '' });
+  });
+});
+
+describe('rule units: Normal / Extended (2026-11-29)', () => {
+  const base = { ...today, ruleBuy: m('true') };
+  it('one of the two is on: the stored variant', () => {
+    const n = by(unitInfos({ ...base, ruleVariant: m('normal') }, true));
+    expect(n.rule_normal).toMatchObject({ switchOn: true, state: 'run', entryRunning: true, locked: '' });
+    expect(n.rule_ext).toMatchObject({ switchOn: false, state: 'stop', entryRunning: false, locked: '' });
+    const e = by(unitInfos({ ...base, ruleVariant: m('extended') }, true));
+    expect(e.rule_normal).toMatchObject({ switchOn: false, state: 'stop' });
+    expect(e.rule_ext).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
+    expect(activeRuleUnit({ ruleVariant: m('extended') }, true)).toBe('rule_ext');
+  });
+  it('a variant change waits for the restart: the running one runs, the stored one is pending', () => {
+    const u = by(unitInfos({ ...base, ruleVariant: m('extended', 'normal') }, true));
+    expect(u.rule_normal).toMatchObject({ switchOn: false, state: 'pending', entryRunning: true });
+    expect(u.rule_ext).toMatchObject({ switchOn: true, state: 'pending', entryRunning: false });
+    expect(activeRuleUnit({ ruleVariant: m('extended', 'normal') }, true)).toBe('rule_normal');
+    expect(activeRuleUnit({ ruleVariant: m('extended', 'normal') }, false)).toBe('rule_ext');
+  });
+  it('rule buys off: both off; a server without the variant key: Extended is locked', () => {
+    const off = by(unitInfos({ ...today, ruleVariant: m('extended') }, true));
+    expect(off.rule_normal.switchOn).toBe(false);
+    expect(off.rule_ext).toMatchObject({ switchOn: false, state: 'stop' });
+    const old = by(unitInfos(base, true));
+    expect(old.rule_normal).toMatchObject({ switchOn: true, state: 'run', locked: '' });
+    expect(old.rule_ext).toMatchObject({ switchOn: false, locked: '서버가 이 설정을 모릅니다' });
+    expect(activeRuleUnit({}, true)).toBe('rule_normal');
   });
 });
 

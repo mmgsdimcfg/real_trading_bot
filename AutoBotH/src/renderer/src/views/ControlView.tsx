@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-11-29] type=feat - 매매 방식 card (user 2026-11-28): the six units on top (규칙 Normal · Extended, Edge AI 가상 · 실전,
+ *   VWAP 가상 · 실전) with the on / off switches that were on the method board (useMethodSwitch.setUnit - same confirmations; of
+ *   each pair one is on) and the running bot's state beside the stored switch; 매매 시간 (정규장만 / 프리 · 애프터 + 정규장 =
+ *   server ENABLE_NXT_TRADING, switching the monitoring hours on with it when needed). Charts / quotes do not follow it.
  * - [2026-11-28] type=feat - 봇 상태 card: "마지막 실행 종료" line while the bot is stopped and r016 status.last_exit is set (why the
  *   last start ended before trading - closed day, standby, another r003, KIS login, empty watchlist; lastExitText)
  * - [2026-11-05] type=feat - Control tab (guide 2.1): r003 service state (running/PID/start time/restarts/mode/profile), risk
@@ -65,6 +69,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, VWAP_EXIT_NOTE, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitChanges, paperExitInput, type PaperExitKind, type PaperExitState, comboChanges, comboLabel, TRADE_KIND_KO, type TradeKind, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, EDGE_LIVE_EXIT_NOTE, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
+import { UNIT_KO, UNIT_TAG, UNIT_VARIANT, unitInfos } from '../../../shared/methodUnits';
 import { peek, put } from '../dataCache';
 import type { RunMode } from '../../../shared/types';
 import {
@@ -72,6 +77,8 @@ import {
   fmtValue,
   historyText,
   lastExitText,
+  NXT_KEY,
+  NXT_TRADE_KEY,
   pctHint,
   pendingCount,
   RISK_PROFILES,
@@ -583,7 +590,39 @@ export function ControlView() {
     };
   }, [connected, isLocal]);
   // [2026-11-27] the method on / off handlers live in useMethodSwitch (shared with the method board, MethodView)
-  const { setServerKind, setVwap, setVwapLive, setEdgeLive } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
+  const { setServerKind, setVwap, setVwapLive, setEdgeLive, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
+  // [2026-11-29] the six units: what is stored (the switch) and what the running bot does (the state line)
+  const units = useMemo(() => unitInfos(control, st ? !!st.running : null, { dryRun: !!st?.dry_run }), [control, st]);
+  // [2026-11-29] 매매 시간: orders in the NXT sessions too (ENABLE_NXT_TRADING, needs the monitoring hours ENABLE_NXT_SESSION)
+  const nxt = control.nxt;
+  const nxtTrade = nxt?.trade;
+  const hoursAll = !!nxt?.effective && (nxtTrade ? nxtTrade.effective : true);
+  const hoursRunning = nxt && nxt.running !== null ? nxt.running && (nxtTrade ? nxtTrade.running !== false : true) : null;
+  const hoursPending = !!nxt && !!st?.running && hoursRunning !== null && hoursRunning !== hoursAll;
+  const setHours = async (all: boolean) => {
+    if (!nxt || all === hoursAll) return;
+    if (!all && !nxtTrade) return void window.alert('서버가 매매 시간 설정(ENABLE_NXT_TRADING)을 모릅니다. 서버 코드 갱신 후 바꿀 수 있습니다.');
+    const text = all
+      ? '프리 / 애프터(NXT 08:00~08:50, 15:30~20:00)와 정규장 모두에서 매매합니다.\n'
+        + 'NXT 거래 가능 종목은 19:59:50 에, 나머지는 15:20 에 당일 청산합니다.'
+        + (nxt.effective ? '' : '\n\n모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).')
+      : '정규장(09:00~15:30)에서만 매매합니다. NXT 시간에는 주문이 나가지 않고, 당일 매수분은 15:20 에 청산합니다.\n'
+        + '15:20 에 청산되지 않고 남은 보유분은 NXT 시간에 손절도 나가지 않으니 직접 처리해야 합니다.\n\n'
+        + '차트 · 현재가 등 조회 화면과 모니터링 시간은 그대로입니다.';
+    if (!window.confirm(`매매 시간: ${all ? '프리 / 애프터 + 정규장' : '정규장만'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
+    setModeBusy(true);
+    try {
+      const changes: Record<string, boolean> = {};
+      if (nxtTrade) changes[NXT_TRADE_KEY] = all;
+      if (all && !nxt.effective) changes[NXT_KEY] = true;
+      const r = await window.api.ctlSet(changes);
+      const rej = Object.values(r.data?.rejected || {})[0];
+      if (!r.ok || rej) window.alert(`매매 시간을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+      else bumpHistory();
+    } finally {
+      setModeBusy(false);
+    }
+  };
   // [2026-11-12] AUTO_SELL_MODE: which sells the bot makes by itself (all / only the net -2% stop / none)
   const autoSell = control.autoSell;
   const autoSellMode = autoSellOf(autoSell?.effective);
@@ -904,6 +943,50 @@ export function ControlView() {
             )}
           </div>
         </div>
+        <div className="unit-cards tiles sw">
+          {units.map((u) => {
+            const off = busy || !connected || modeBusy || !!u.locked || u.switchOn === null;
+            const swTitle = UNIT_VARIANT[u.key]
+              ? `규칙 매매 ${UNIT_TAG[u.key]} 조건값으로 신규 매수 (Normal / Extended 중 하나만 켜집니다 · 끄면 규칙 매매 전체가 꺼집니다 · r003 재시작 후 적용)`
+              : u.mode === 'paper'
+                ? `${UNIT_KO[u.key]} 가상 매매 (켜면 실전은 꺼집니다 · 끄면 이 방식 전체가 꺼집니다 · r003 재시작 후 적용)`
+                : `${UNIT_KO[u.key]} 실제 주문 (켜면 가상은 꺼집니다 · 끄면 가상 매매로 돌아갑니다 · 확인 창 2회, r003 재시작 후 적용)`;
+            return (
+              <div key={u.key} className={`unit-card m-${u.method} ${u.mode}`}>
+                <div className="uc-head">
+                  <b>{UNIT_KO[u.key]}</b>
+                  <i className={`tl-mode ${UNIT_VARIANT[u.key] ? 'var' : u.mode === 'live' ? 'live' : 'paper'}`}>{UNIT_TAG[u.key]}</i>
+                  <label className={`uc-switch ${u.switchOn ? 'on' : ''} ${off ? 'dis' : ''}`} title={u.locked ? `${swTitle}\n잠김: ${u.locked}` : swTitle}>
+                    <input type="checkbox" checked={!!u.switchOn} disabled={off} onChange={(e) => setUnit(u, e.target.checked)} />
+                    <span>{u.switchOn === null ? '-' : u.switchOn ? 'ON' : 'OFF'}</span>
+                  </label>
+                </div>
+                <p className={`uc-state ust-${u.state}`} title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
+                  {u.stateKo}
+                  {u.locked ? <span className="muted"> · {u.locked}</span> : null}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+        <div className="tm-hours">
+          <b>매매 시간</b>
+          <span className="seg" title="서버 ENABLE_NXT_TRADING (프리 / 애프터 포함은 모니터링 시간 ENABLE_NXT_SESSION 도 필요)">
+            <button type="button" className={nxt && !hoursAll ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(false)}>
+              정규장만
+            </button>
+            <button type="button" className={hoursAll ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(true)}>
+              프리 / 애프터 + 정규장
+            </button>
+          </span>
+          {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {hoursRunning ? '프리 / 애프터 + 정규장' : '정규장만'})</span>}
+          <span className="muted small">
+            {hoursAll ? '08:00~20:00 매매 (NXT 가능 종목 19:59:50 청산, 그 외 15:20)' : '09:00~15:30 매매 (15:20 청산)'} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
+          </span>
+        </div>
+        <p className="muted small tm-units-note">
+          규칙 매매의 Normal · Extended, Edge AI / VWAP 매매의 가상 · 실전은 각각 둘 중 하나만 켜집니다. 스위치는 저장되는 설정이고 r003 재시작 후 적용됩니다. 아래 카드는 방식별 청산 · 한도 설정입니다.
+        </p>
         {(normalMode || (tradeMode === 'edge' && control.paperExit)) && (
           <div className="tm-grid">
             {normalMode && (

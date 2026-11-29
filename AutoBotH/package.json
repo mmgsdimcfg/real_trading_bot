@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-11-29] type=feat - v2.3.59_001: 매매 방식 현황 창을 현황 전용으로 변경 - 종합 현황 + 6개 방식(규칙 Normal · Extended, Edge AI 가상 · 실전, VWAP 가상 · 실전) 칸, 칸을 누르면 공통 현황(모드 / 상태 / 대상 / 오늘 / 기록)이 그 방식으로 바뀜, 켜기 / 끄기 스위치와 방식 탭 삭제 / 제어 창 매매 방식 카드에 6개 방식 스위치 추가 (각 쌍은 둘 중 하나만 켜짐) / 제어 창에 매매 시간(정규장만, 프리 · 애프터 + 정규장) 설정 추가",
     "[2026-11-28] type=feat - v2.3.58_004: 실행 / 재시작 직후 봇이 바로 종료하면 '마지막 동작'에 이유를 표시 (휴장일, 역할 standby, 다른 r003 실행 중, KIS 인증 실패, 감시목록 없음) / 봇이 꺼져 있는 동안 봇 상태 카드에 '마지막 실행 종료' 줄 표시",
     "[2026-11-28] type=fix - v2.3.58_003: 장 마감 파이프라인 단계 이름을 '선정 병행 기록(g061)' 으로 변경 (감시 종목 선정 기본값이 s1 이 되어, 따로 기록하는 쪽은 이전 방식 v0)",
     "[2026-11-28] type=feat - v2.3.58_002: 장 마감 파이프라인 단계 표시에 's1 병행 기록(g061)' 추가 (g002 단순 프로파일 s1 의 선정을 따로 기록, 감시목록 / 주문 영향 없음)",
@@ -177,7 +178,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.58",
+  "version": "2.3.59",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -225,7 +226,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "004",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

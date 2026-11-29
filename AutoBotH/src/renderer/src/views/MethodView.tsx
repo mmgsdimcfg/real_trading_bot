@@ -12,14 +12,18 @@
  *   cannot read is shown (no strategy version names, no "conditions met n/m", no measured values per condition). Controls are
  *   locked while a past day / replay is shown.
  * - [2026-11-27] type=feat - 대상 구성 card on a method tab (components/TargetCompose): the composition from the scan, its edits and apply
+ * - [2026-11-29] type=feat - status only (user 2026-11-28): six unit tiles (규칙 Normal · Extended, Edge AI 가상 · 실전, VWAP 가상 ·
+ *   실전) beside a 종합 현황 tile; the on / off switches and the method tabs are gone (the switches are on the control tab now -
+ *   useMethodSwitch.setUnit). 모드 / 상태 / 대상 / 오늘 / 기록 are ONE common panel that follows the tile picked: a unit's own
+ *   values, or for 종합 현황 the day's totals of the six (real and paper never added together). The day's rule records belong to
+ *   the rule unit in use (methodUnits.activeRuleUnit) - the other rule tile says so instead of repeating the numbers.
  */
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../store';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, type ColWidths } from '../components/useColWidths';
 import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
-import { useMethodSwitch } from '../components/useMethodSwitch';
 import { TargetCompose } from '../components/TargetCompose';
 import { condTitle, fmtInt, fmtKrw, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
@@ -42,7 +46,7 @@ import {
   type PaperTrade,
 } from '../../../shared/paper';
 import { METHOD_FILTER_KO, METHOD_SRC_KO, filterMethodRows, methodRows, methodTotals, type MethodRow, type MethodRowFilter, type MethodTotals } from '../../../shared/methodBoard';
-import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_SHORT, runningUnits, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, BLOCK_NOTE_FRESH_MS, liveNotes } from '../../../shared/methodUnits';
+import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnits, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes } from '../../../shared/methodUnits';
 
 const REFRESH_MS = 15000;
 const FILTERS: MethodRowFilter[] = ['all', 'target', 'recorded', 'active', 'holding'];
@@ -133,22 +137,8 @@ export function MethodView() {
   const tick = status.live && snap ? Math.floor(snap.generatedAt / REFRESH_MS) : 0;
   const hostKey = `${status.mode}/${status.conn}`;
 
-  // on / off: the control tab's own handlers (same confirmations)
-  const [swBusy, setSwBusy] = useState(false);
-  const [edgeModel, setEdgeModel] = useState<EdgeModelInfo | null | undefined>(() => peek<EdgeModelInfo | null>('control:edge'));
-  useEffect(() => {
-    if (!connected) return setEdgeModel(undefined);
-    let alive = true;
-    void window.api.getEdgeModel().then((r) => {
-      if (r.ok) put('control:edge', r.model);
-      if (alive) setEdgeModel(r.ok ? r.model : peek<EdgeModelInfo | null>('control:edge'));
-    });
-    return () => {
-      alive = false;
-    };
-  }, [connected, status.mode]);
-  const sw = useMethodSwitch({ setBusy: setSwBusy, edgeModel });
-  const swOff = !connected || swBusy || !liveNow;
+  // [2026-11-29] status only: the on / off switches are on the control tab. The target lists below are still stored from here
+  const swBusy = false;
 
   const modes = useMemo(() => strategyModes(control), [control]);
   const botRunning = control.status ? !!control.status.running : null;
@@ -193,34 +183,27 @@ export function MethodView() {
     setTab('timeline');
   };
 
-  // [2026-11-28] a method's paper and real cards: one of the two runs (user 2026-11-28).
-  //   paper ON  = the method on, in paper: switches real orders off when they are on, else switches the method on
-  //   paper OFF = the method off
-  //   real ON   = real orders on (the method is switched on first when it is off - it stops there if that was not stored)
-  //   real OFF  = back to paper (the method stays on; the paper card switches it off)
-  const setUnit = (u: UnitInfo, on: boolean) => {
-    if (u.key === 'rule') return void sw.setServerKind('rules', on);
-    const edgeM = u.method === 'edge';
-    const methodOn = edgeM ? sw.edgeOn : sw.vwapOn;
-    const liveOn = edgeM ? sw.edgeLiveOn : sw.vwapLiveOn;
-    const setMethod = (v: boolean) => (edgeM ? sw.setServerKind('paper', v) : sw.setVwap(v));
-    const setLive = (v: boolean) => (edgeM ? sw.setEdgeLive(v) : sw.setVwapLive(v));
-    void (async () => {
-      if (u.mode === 'paper') {
-        if (!on) return void (await setMethod(false));
-        if (!methodOn) return void (await setMethod(true));
-        if (liveOn) await setLive(false);
-        return;
-      }
-      if (!on) return void (await setLive(false));
-      if (!methodOn) {
-        // [Codex review] two stored steps: say so first - cancelling the second leaves the method on in paper
-        if (!window.confirm(`${TRADE_STRATEGY_KO[u.method]}가 꺼져 있습니다.\n\n먼저 이 방식을 켜고(가상 매매로 저장) 이어서 실제 매매를 켭니다.\n실제 매매 확인을 취소하거나 조건이 맞지 않으면 가상 매매로 켜진 상태로 남습니다.\n\n진행할까요?`)) return;
-        if (!(await setMethod(true))) return;
-      }
-      await setLive(true);
-    })();
+  // [2026-11-29] the tile picked: 종합 현황 or one of the six units (the store keeps the method - other pages open it by method)
+  const [unitPick, setUnitPick] = useState<UnitKey | null>(null);
+  const ruleUnit = activeRuleUnit(control, botRunning);
+  const unitOfTab = (m: TradeStrategy): UnitKey => {
+    if (unitPick && UNIT_METHOD[unitPick] === m) return unitPick;
+    if (m === 'rule') return ruleUnit;
+    const us = units.filter((u) => u.method === m);
+    return (us.find((u) => u.entryRunning) || us.find((u) => u.switchOn) || us[0]).key;
   };
+  const sel: UnitKey | 'all' = tab === 'all' ? 'all' : unitOfTab(tab);
+  const pickUnit = (k: UnitKey) => {
+    setUnitPick(k);
+    setTabM(UNIT_METHOD[k]);
+  };
+  /** the day's records of a unit: the rule records belong to the rule unit in use (the other one has none of its own) */
+  const ownsData = (k: UnitKey) => !UNIT_VARIANT[k] || k === ruleUnit;
+  const watchedN = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of TRADE_STRATEGIES) for (const r of rowsBy[m]) if (r.watched) set.add(r.code);
+    return set.size;
+  }, [rowsBy]);
 
   // recent records: the last thing the bot wrote per symbol and method + the real fills
   const logItems = useMemo(() => {
@@ -242,17 +225,7 @@ export function MethodView() {
     <DayCtx.Provider value={dayKo}>
     <div className="method-view">
       <div className="toolbar method-pick">
-        <div className="seg mtabs" title="전체 현황 또는 매매 방식 하나">
-          <button type="button" className={tab === 'all' ? 'on' : ''} onClick={() => setTabM('all')}>
-            전체 현황
-          </button>
-          {TRADE_STRATEGIES.map((m) => (
-            <button key={m} type="button" className={`m-${m} ${tab === m ? 'on' : ''}`} onClick={() => setTabM(m)}>
-              {TRADE_STRATEGY_KO[m]}
-              <i className={`tl-mode ${modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off'}`}>{strategyModeKo(modes[m]).replace(' 매매', '')}</i>
-            </button>
-          ))}
-        </div>
+        <b>매매 방식 현황</b>
         <span className={`run-dot ${liveNow ? 'on' : ''}`} />
         <span className="muted small">
           {ymd(day)}
@@ -271,28 +244,40 @@ export function MethodView() {
         </span>
       </div>
 
-      <div className="unit-cards">
+      <div className="unit-cards tiles">
+        <div className={`unit-card all ${sel === 'all' ? 'sel' : ''}`} onClick={() => setTabM('all')} title="여섯 매매 방식의 합계와 종목별 현황">
+          <div className="uc-head">
+            <b>종합 현황</b>
+          </div>
+          <p className="uc-state">
+            실행 중 {runningUnits(units)} / {units.length}
+          </p>
+        </div>
         {units.map((u) => (
-          <UnitCard
-            key={u.key}
-            u={u}
-            selected={method === u.method}
-            totals={totalsBy[u.method]}
-            lastTs={lastTsBy[u.method]}
-            targets={targetsInUse(control.targets?.[u.method], botRunning)}
-            disabled={swOff}
-            onSelect={() => setTabM(u.method)}
-            onSwitch={(on) => setUnit(u, on)}
-          />
+          <div key={u.key} className={`unit-card m-${u.method} ${u.mode} ${sel === u.key ? 'sel' : ''}`} onClick={() => pickUnit(u.key)} title="누르면 아래 공통 현황과 상세가 이 방식으로 바뀝니다 (매매를 켜거나 끄지 않습니다)">
+            <div className="uc-head">
+              <b>{UNIT_KO[u.key]}</b>
+              <i className={`tl-mode ${UNIT_VARIANT[u.key] ? 'var' : u.mode === 'live' ? 'live' : 'paper'}`}>{UNIT_TAG[u.key]}</i>
+            </div>
+            <p className={`uc-state ust-${u.state}`}>{u.stateKo}</p>
+          </div>
         ))}
       </div>
-      {!liveNow ? null : !connected ? (
-        <p className="muted small method-line">연결되어 있지 않아 스위치를 바꿀 수 없습니다.</p>
-      ) : (
-        <p className="muted small method-line">
-          스위치는 저장되는 설정입니다 (확인 창 뒤 저장, r003 재시작 후 적용 - 재시작은 제어 탭). 카드를 누르면 그 방식의 상세로 이동합니다. 한 방식의 가상 · 실전은 둘 중 하나만 켜집니다 (실전을 켜면 가상은 꺼지고, 실전을 끄면 가상으로 돌아갑니다. 방식을 완전히 끄려면 가상 카드를 끕니다).
-        </p>
-      )}
+      <CommonPanel
+        sel={sel}
+        units={units}
+        totalsBy={totalsBy}
+        rowsBy={rowsBy}
+        lastTsBy={lastTsBy}
+        watched={watchedN}
+        ownsData={ownsData}
+        ruleUnit={ruleUnit}
+        targetsOf={(m) => targetsInUse(control.targets?.[m], botRunning)}
+      />
+      <p className="muted small method-line">
+        이 창은 현황만 보여 줍니다. 매매 방식을 켜고 끄는 것은 제어 창의 "매매 방식"에서 합니다 (r003 재시작 후 적용).
+        {!liveNow ? ' 지난 날짜 · 리플레이에서는 방식의 상태 · 대상이 지금 설정 기준입니다.' : ''}
+      </p>
 
       {tab === 'all' ? (
         <Overview units={units} rowsBy={rowsBy} totalsBy={totalsBy} allFilter={allFilter} setAllFilter={setAllFilter} cols={allCols} selected={selected} go={go} />
@@ -340,63 +325,90 @@ export function MethodView() {
   );
 }
 
-// ---- unit card ----------------------------------------------------------------------------------------------------------------
+// ---- common panel: 모드 / 상태 / 대상 / 오늘 / 기록 of the tile picked ------------------------------------------------------------------
 
-function UnitCard(props: {
-  u: UnitInfo;
-  selected: boolean;
-  totals: MethodTotals;
-  lastTs: number;
-  targets: { list: string[]; from: 'running' | 'stored' | 'none' | 'unknown' };
-  disabled: boolean;
-  onSelect: () => void;
-  onSwitch: (on: boolean) => void;
+function CommonPanel(props: {
+  sel: UnitKey | 'all';
+  units: UnitInfo[];
+  totalsBy: Record<TradeStrategy, MethodTotals>;
+  rowsBy: Record<TradeStrategy, MethodRow[]>;
+  lastTsBy: Record<TradeStrategy, number>;
+  watched: number;
+  ownsData: (k: UnitKey) => boolean;
+  ruleUnit: UnitKey;
+  targetsOf: (m: TradeStrategy) => { list: string[]; from: 'running' | 'stored' | 'none' | 'unknown' };
 }) {
-  const { u, totals: t } = props;
   const dayKo = useContext(DayCtx);
-  const off = props.disabled || !!u.locked || u.switchOn === null;
-  const swTitle =
-    u.key === 'rule'
-      ? '규칙 매매 신규 매수 (저장되는 설정, r003 재시작 후 적용)'
-      : u.mode === 'paper'
-        ? `${UNIT_KO[u.key]} 가상 매매 (켜면 실전은 꺼집니다 · 끄면 이 방식 전체가 꺼집니다 · r003 재시작 후 적용)`
-        : `${UNIT_KO[u.key]} 실제 주문 (켜면 가상은 꺼집니다 · 끄면 가상 매매로 돌아갑니다 · 확인 창 2회, r003 재시작 후 적용)`;
-  return (
-    <div className={`unit-card m-${u.method} ${u.mode} ${props.selected ? 'sel' : ''}`} onClick={props.onSelect} title="누르면 이 방식의 상세 (매매를 켜거나 끄지 않습니다)">
-      <div className="uc-head">
-        <b>{UNIT_KO[u.key]}</b>
-        {u.key !== 'rule' && <i className={`tl-mode ${u.mode === 'live' ? 'live' : 'paper'}`}>{u.mode === 'live' ? '실전' : '가상'}</i>}
-        <label className={`uc-switch ${u.switchOn ? 'on' : ''} ${off ? 'dis' : ''}`} title={u.locked ? `${swTitle}\n잠김: ${u.locked}` : swTitle} onClick={(e) => e.stopPropagation()}>
-          <input type="checkbox" checked={!!u.switchOn} disabled={off} onChange={(e) => props.onSwitch(e.target.checked)} />
-          <span>{u.switchOn === null ? '-' : u.switchOn ? 'ON' : 'OFF'}</span>
-        </label>
+  const { sel, totalsBy: tb, rowsBy } = props;
+  const item = (k: string, v: ReactNode, title?: string, cls = '') => (
+    <div className={`ms-item ${cls}`} title={title}>
+      <span>{k}</span>
+      <b>{v}</b>
+    </div>
+  );
+  if (sel === 'all') {
+    const real = TRADE_STRATEGIES.reduce((a, s) => ({ buys: a.buys + tb[s].buys, sells: a.sells + tb[s].sells, pnl: a.pnl + tb[s].realizedKrw, hold: a.hold + tb[s].holding }), { buys: 0, sells: 0, pnl: 0, hold: 0 });
+    const paper = (['edge', 'vwap'] as const).reduce((a, s) => ({ buys: a.buys + tb[s].paperBuys, sells: a.sells + tb[s].paperSells, hold: a.hold + tb[s].paperHolding, net: a.net + rowsBy[s].reduce((x, r) => x + r.paperNetPct, 0) }), { buys: 0, sells: 0, hold: 0, net: 0 });
+    const lastTs = Math.max(0, ...TRADE_STRATEGIES.map((s) => props.lastTsBy[s]));
+    const nRun = runningUnits(props.units);
+    return (
+      <div className="method-sum common">
+        <div className="ms-box">
+          <b>종합 현황 ({dayKo})</b>
+          {item('모드', '여섯 방식 합계', '실제 매매와 가상 매매는 더하지 않고 따로 보여 줍니다')}
+          {item('상태', `실행 중 ${nRun} / ${props.units.length}`, '실행 중인 봇이 신규 진입을 확인해 준 방식 수')}
+          {item('대상', `감시 ${props.watched}종목`, 'r003 이 감시하는 종목 (방식이 겹쳐도 한 번만 셉니다)')}
+          {item(`${dayKo} 실전`, <>매수 {real.buys} · 매도 {real.sells} · 보유 {real.hold}</>, '실제 체결 (봇 거래 로그 기준, 규칙 · Edge AI · VWAP 합)')}
+          {item('실현 손익 (실전)', <span className={pnlClass(real.sells ? real.pnl : undefined)}>{real.sells ? fmtKrw(real.pnl) : '-'}</span>, '실제 매매의 실현 손익 합 (가상 매매와 더하지 않습니다)')}
+          {item(
+            `${dayKo} 가상`,
+            <>
+              매수 {paper.buys} · 청산 {paper.sells} · 보유 {paper.hold}
+              {paper.sells ? <i className={pnlClass(paper.net)}> 순수익률 합 {sp(paper.net)}</i> : null}
+            </>,
+            '가상 매매: 매수 / 청산 건수와 청산 건의 순수익률 합 (금액이 아니며 실전 손익과 더하지 않습니다)',
+            'paper',
+          )}
+          {item('기록', <span className="mono">{lastTs ? fmtKstTime(lastTs) : '-'}</span>, '봇이 마지막으로 남긴 기록 시각')}
+        </div>
       </div>
-      <dl>
-        <dt>모드</dt>
-        <dd>{u.mode === 'live' ? '실전 매매' : '가상 매매'}</dd>
-        <dt>상태</dt>
-        <dd className={`ust-${u.state}`} title="실행 중인 봇이 알려 준 값 기준 (봇이 꺼져 있거나 알려 주지 않으면 실행 중으로 표시하지 않습니다)">
-          {u.stateKo}
-          {u.locked ? <span className="muted small"> · {u.locked}</span> : null}
-        </dd>
-        <dt>대상</dt>
-        <dd title={props.targets.from === 'running' ? '실행 중인 봇의 대상 종목 설정' : props.targets.from === 'stored' ? '저장된 대상 종목 설정 (봇 꺼짐)' : props.targets.from === 'unknown' ? '실행 중인 봇의 대상 종목 설정을 확인할 수 없습니다 (감시 종목 수만 표시)' : '대상 종목 설정을 읽지 못했습니다'}>
-          {t.targets}종목{props.targets.list.length ? ` (지정 ${props.targets.list.length})` : ''}
-        </dd>
-        <dt>{dayKo}</dt>
-        {u.mode === 'live' ? (
-          <dd>
-            매수 {t.buys} · 매도 {t.sells} · 보유 {t.holding}
-            {t.sells ? <b className={pnlClass(t.realizedKrw)}> {fmtKrw(t.realizedKrw)}</b> : null}
-          </dd>
-        ) : (
-          <dd>
-            가상 매수 {t.paperBuys} · 청산 {t.paperSells} · 보유 {t.paperHolding}
-          </dd>
+    );
+  }
+  const u = props.units.find((x) => x.key === sel)!;
+  const t = tb[u.method];
+  const owns = props.ownsData(u.key);
+  const tg = props.targetsOf(u.method);
+  const tgTitle = tg.from === 'running' ? '실행 중인 봇의 대상 종목 설정' : tg.from === 'stored' ? '저장된 대상 종목 설정 (봇 꺼짐)' : tg.from === 'unknown' ? '실행 중인 봇의 대상 종목 설정을 확인할 수 없습니다 (감시 종목 수만 표시)' : '대상 종목 설정을 읽지 못했습니다';
+  return (
+    <div className="method-sum common">
+      <div className={`ms-box m-${u.method}`}>
+        <b>
+          {UNIT_KO[u.key]} <i className={`tl-mode ${UNIT_VARIANT[u.key] ? 'var' : u.mode === 'live' ? 'live' : 'paper'}`}>{UNIT_TAG[u.key]}</i>
+        </b>
+        {item('모드', UNIT_VARIANT[u.key] ? `실전 매매 · ${UNIT_TAG[u.key]} 조건값` : u.mode === 'live' ? '실전 매매' : '가상 매매')}
+        {item(
+          '상태',
+          <span className={`ust-${u.state}`}>
+            {u.stateKo}
+            {u.locked ? <i className="muted"> · {u.locked}</i> : null}
+          </span>,
+          '실행 중인 봇이 알려 준 값 기준 (봇이 꺼져 있거나 알려 주지 않으면 실행 중으로 표시하지 않습니다)',
         )}
-        <dt>기록</dt>
-        <dd className="mono">{props.lastTs ? fmtKstTime(props.lastTs) : '-'}</dd>
-      </dl>
+        {item('대상', `${t.targets}종목${tg.list.length ? ` (지정 ${tg.list.length})` : ''}`, tgTitle)}
+        {!owns
+          ? item(dayKo, <span className="muted">{UNIT_SHORT[props.ruleUnit]} 쪽에 기록</span>, '규칙 매매는 Normal / Extended 중 하나만 돌고, 로그는 둘을 구분하지 않습니다. 그날의 규칙 매매 기록은 쓰이는 쪽 칸에 모읍니다.')
+          : u.mode === 'live'
+            ? item(
+                dayKo,
+                <>
+                  매수 {t.buys} · 매도 {t.sells} · 보유 {t.holding}
+                  {t.sells ? <i className={pnlClass(t.realizedKrw)}> {fmtKrw(t.realizedKrw)}</i> : null}
+                </>,
+                '실제 체결 (봇 거래 로그 기준)',
+              )
+            : item(dayKo, <>가상 매수 {t.paperBuys} · 청산 {t.paperSells} · 보유 {t.paperHolding}</>, '가상 매매 장부 기준 (실제 주문 없음)')}
+        {item('기록', <span className="mono">{owns && props.lastTsBy[u.method] ? fmtKstTime(props.lastTsBy[u.method]) : '-'}</span>, '봇이 이 방식에 대해 마지막으로 남긴 기록 시각')}
+      </div>
     </div>
   );
 }
@@ -471,34 +483,6 @@ function Overview(props: {
   return (
     <>
       <div className="method-sum">
-        <div className="ms-box">
-          <b>종합 현황 ({dayKo})</b>
-          <div className="ms-item" title="r003 이 지금 감시하는 종목 (방식이 겹쳐도 한 번만 셉니다)">
-            <span>감시 종목</span>
-            <b>{watched}</b>
-          </div>
-          <div className="ms-item" title="실제 체결 (봇 거래 로그 기준, 세 방식 합)">
-            <span>실전 체결</span>
-            <b>
-              매수 {real.buys} · 매도 {real.sells}
-            </b>
-          </div>
-          <div className="ms-item" title="실제 매매의 실현 손익 합 (가상 매매와 더하지 않습니다)">
-            <span>실현 손익 (실전)</span>
-            <b className={pnlClass(real.sells ? real.pnl : undefined)}>{real.sells ? fmtKrw(real.pnl) : '-'}</b>
-          </div>
-          <div className="ms-item">
-            <span>보유 (실전)</span>
-            <b>{real.hold}종목</b>
-          </div>
-          <div className="ms-item paper" title="가상 매매: 매수 / 청산 건수와 청산 건의 순수익률 합 (금액이 아니며 실전 손익과 더하지 않습니다)">
-            <span>가상 매매</span>
-            <b>
-              매수 {paper.buys} · 청산 {paper.sells}
-              {paper.sells ? <i className={pnlClass(paper.net)}> 순수익률 합 {sp(paper.net)}</i> : null}
-            </b>
-          </div>
-        </div>
         <div className="ms-box run">
           <b title="실행 중인 봇이 신규 진입을 확인해 준 실행 단위 수">
             실행 중인 매매 방식 {nRun} / {props.units.length}
