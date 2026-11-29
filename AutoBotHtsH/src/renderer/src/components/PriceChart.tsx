@@ -861,6 +861,25 @@ export function PriceChart(props: Props) {
   // [2026-11-29] reference of the drawn lines' change: the same one the last-price tag uses (intraday: the previous trading day's
   // close; D / W / M / Y: the bar before the last one)
   const drawRef = intraday ? refPrice : bars.length ? refCloseAt(bars, bars.length - 1, false) : undefined;
+  // [2026-11-29] the days on screen of a tick / minute chart, each with the close of the day before it (the newest day: refPrice,
+  // which also knows the warm-up bars and the quote's previous close; an older day: the last loaded bar before it)
+  const daySegs = useMemo(() => {
+    const out: { day: number; x0: number; x1: number; ref?: number }[] = [];
+    if (!intraday || !model || model.empty) return out;
+    for (const sl of model.slots) {
+      const day = Math.floor((sl.b.t + KST) / 86400000);
+      const last = out[out.length - 1];
+      if (last && last.day === day) last.x1 = sl.x + sl.w / 2;
+      else out.push({ day, x0: Math.max(L, sl.x - sl.w / 2), x1: sl.x + sl.w / 2, ref: refCloseAt(bars, sl.i, true) });
+    }
+    if (out.length) {
+      const newest = out[out.length - 1];
+      const lastDay = Math.floor((bars[bars.length - 1].t + KST) / 86400000);
+      if (newest.day === lastDay) newest.ref = refPrice ?? newest.ref;
+      if (out[0].ref === undefined && out.length > 1 && warm.length) out[0].ref = warm[warm.length - 1].c;
+    }
+    return out;
+  }, [model, bars, intraday, refPrice, warm, L]);
   /** bars between two bar times (null: one of them is not among the loaded bars) */
   const barsBetween = (ta: number, tb: number): number | null => {
     const ia = bars.findIndex((b) => b.t === ta);
@@ -1138,14 +1157,31 @@ export function PriceChart(props: Props) {
           })}
 
           {/* position + fills */}
-          {refPrice && refPrice > model.lo && refPrice < model.hi && (
-            <g>
-              <line x1={L} x2={L + W} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
-              <text x={L + 4} y={model.sy(refPrice) - 3} className="pc-label pc-ref-label">
-                전일 종가 {fmtInt(refPrice)}
-              </text>
-            </g>
-          )}
+          {/* [2026-11-29] several days on screen (user): each day has its own previous close, drawn over that day only. One day: the
+              line across the pane as before */}
+          {daySegs.length > 1
+            ? daySegs.map((g, k) =>
+                g.ref && g.ref > model.lo && g.ref < model.hi ? (
+                  <g key={`ref${g.day}`}>
+                    <line x1={g.x0} x2={k === daySegs.length - 1 ? L + W : g.x1} y1={model.sy(g.ref)} y2={model.sy(g.ref)} className="pc-ref" />
+                    {(k === daySegs.length - 1 ? L + W : g.x1) - g.x0 > 96 ? (
+                      <text x={g.x0 + 4} y={model.sy(g.ref) - 3} className="pc-label pc-ref-label">
+                        전일 종가 {fmtInt(g.ref)}
+                      </text>
+                    ) : (
+                      <title>전일 종가 {fmtInt(g.ref)}</title>
+                    )}
+                  </g>
+                ) : null,
+              )
+            : refPrice && refPrice > model.lo && refPrice < model.hi && (
+                <g>
+                  <line x1={L} x2={L + W} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
+                  <text x={L + 4} y={model.sy(refPrice) - 3} className="pc-label pc-ref-label">
+                    전일 종가 {fmtInt(refPrice)}
+                  </text>
+                </g>
+              )}
           {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (
             <g>
               <line x1={L} x2={L + W} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />
