@@ -1,4 +1,6 @@
 // Update log
+// - [2026-11-29] type=feat (showCurrent (user 2026-11-29): the box shows the symbol in use - name and code - while it is not focused;
+//   focusing it empties it for typing, with the history list and the search exactly as before)
 // - [2026-11-26] type=feat (History (user 2026-11-26): with an empty box the list shows the last 20 symbols picked or shown (newest first,
 //   shared by every symbol box - symHistory.ts); arrow keys + Enter pick as in the search list, ✕ removes one entry, "모두 지우기" all)
 // - [2026-11-06] type=feat (Symbol search box: code, name or Korean initial consonants (ㅅㅅㅈㅈ) against the KIS stock master; arrow keys +
@@ -9,12 +11,17 @@ import { NxtMark } from './NxtTag';
 import type { MasterItem } from '../../../shared/kis';
 import { GROUP_LABEL } from '../../../shared/kis';
 import { clearSymHistory, forgetSymbol, rememberSymbol, useSymHistory } from '../symHistory';
+import { useSymbol } from '../hooks';
 
 /** master entries of the history codes (asked once per code and session; a code the master does not know stays code-only) */
 const histCache = new Map<string, MasterItem | null>();
 
-export function SymbolSearch({ value, onPick, placeholder = '종목명 / 코드 / 초성', compact }: { value?: string; onPick: (code: string) => void; placeholder?: string; compact?: boolean }) {
+export function SymbolSearch({ value, onPick, placeholder = '종목명 / 코드 / 초성', compact, showCurrent }: { value?: string; onPick: (code: string) => void; placeholder?: string; compact?: boolean; showCurrent?: boolean }) {
   const [q, setQ] = useState('');
+  const [focused, setFocused] = useState(false);
+  const cur = useSymbol(showCurrent && value ? value : '');
+  /** what the unfocused box shows: the symbol in use */
+  const shown = showCurrent && value && !focused && !q ? `${cur?.name ? `${cur.name}  ` : ''}${value}` : null;
   const [items, setItems] = useState<MasterItem[]>([]);
   const [open, setOpen] = useState(false);
   const [sel, setSel] = useState(0);
@@ -73,10 +80,12 @@ export function SymbolSearch({ value, onPick, placeholder = '종목명 / 코드 
   return (
     <div className={`sym-search ${compact ? 'compact' : ''}`} ref={box}>
       <input
-        value={q}
+        className={shown !== null ? 'cur' : ''}
+        value={shown ?? q}
         placeholder={value ? `${value}  ·  ${placeholder}` : placeholder}
         spellCheck={false}
-        onFocus={() => (setOpen(true), setSel(0))}
+        onFocus={() => (setFocused(true), setOpen(true), setSel(0))}
+        onBlur={() => setFocused(false)}
         onMouseDown={() => setOpen(true)}
         onChange={(e) => {
           setQ(e.target.value);

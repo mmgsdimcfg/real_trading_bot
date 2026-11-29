@@ -197,12 +197,13 @@ export function TitleBar({ onSettings }: { onSettings: () => void }) {
 
 function OpenWinItem({ win, front }: { win: Win; front: boolean }) {
   const sym = useSymbol(SYMBOL_WINS.includes(win.type) ? win.code : '');
-  const label = `${WIN_TITLE[win.type]}${sym?.name ? ` ${sym.name}` : ''}`;
+  // [2026-11-29] the tab says the window kind only (user): the symbol shown is in the search box on the left; the tooltip keeps it
+  const label = WIN_TITLE[win.type];
   return (
     <button
       type="button"
       className={`ow-item ${front ? 'on' : ''} ${win.min ? 'min' : ''}`}
-      title={`${label}${win.min ? ' (최소화됨)' : ''} - 누르면 앞으로, 앞에 있는 창을 누르면 최소화`}
+      title={`${label}${sym?.name ? ` ${sym.name}` : ''}${win.min ? ' (최소화됨)' : ''} - 누르면 앞으로, 앞에 있는 창을 누르면 최소화`}
       onClick={() => (front ? useStore.getState().toggleMin(win.id) : useStore.getState().focus(win.id))}
     >
       {label}
@@ -245,6 +246,7 @@ export function Toolbar() {
     <div className="toolbar main-tb">
       <SymbolSearch
         value={active?.code || lastCode}
+        showCurrent
         onPick={(code) => {
           if (active && ['chart', 'quote', 'order', 'info', 'news'].includes(active.type)) setCode(active.id, code);
           else open('chart', { code });

@@ -104,6 +104,20 @@ function barWhen(b: Bar, kind: ChartKind): string {
 const tone = (v: number, ref: number | undefined) => (ref === undefined ? '' : v > ref ? 'pc-legend-up' : v < ref ? 'pc-legend-dn' : '');
 const signedPct = (v: number, ref: number) => `${v >= ref ? '+' : ''}${(((v - ref) / ref) * 100).toFixed(2)}%`;
 
+/** [2026-11-29] slope of a trend line (user): the change from its left end to its right end, the bars between them and the
+ *  change per bar - '+1.25% / 12봉 (봉당 +0.104%)'. Zoom does not change it (a screen angle would). `n` = bars between the ends
+ *  (0 / unknown: the total change only) */
+export function slopeText(l: { t1: number; p1: number; t2: number; p2: number }, n: number | null): string {
+  const [a, b] = l.t1 <= l.t2 ? [l.p1, l.p2] : [l.p2, l.p1];
+  if (!(a > 0) || !Number.isFinite(b)) return '';
+  const total = ((b - a) / a) * 100;
+  const sign = (v: number) => (v >= 0 ? '+' : '');
+  const head = `${sign(total)}${total.toFixed(2)}%`;
+  if (!n || n <= 0) return head;
+  const per = total / n;
+  return `${head} / ${n}봉 (봉당 ${sign(per)}${per.toFixed(Math.abs(per) < 0.1 ? 3 : 2)}%)`;
+}
+
 interface Props {
   bars: Bar[];
   /** previous-day bars for MA lines / Ichimoku (not drawn) */
@@ -813,6 +827,15 @@ export function PriceChart(props: Props) {
   // [2026-11-19] the hovered (else the last) bar: when + OHLC + change vs the previous close, first line of the price legend
   const infoSlot = h || last;
   const infoRef = infoSlot ? refCloseAt(bars, infoSlot.i, intraday) : undefined;
+  // [2026-11-29] reference of the drawn lines' change: the same one the last-price tag uses (intraday: the previous trading day's
+  // close; D / W / M / Y: the bar before the last one)
+  const drawRef = intraday ? refPrice : bars.length ? refCloseAt(bars, bars.length - 1, false) : undefined;
+  /** bars between two bar times (null: one of them is not among the loaded bars) */
+  const barsBetween = (ta: number, tb: number): number | null => {
+    const ia = bars.findIndex((b) => b.t === ta);
+    const ib = bars.findIndex((b) => b.t === tb);
+    return ia < 0 || ib < 0 ? null : Math.abs(ib - ia);
+  };
   const infoY = showLegend ? 14 : 0;
 
   // [2026-11-24] line name tags: avoid the candles, the other lines, the legend block (top left) and the last-price tag
@@ -985,23 +1008,52 @@ export function PriceChart(props: Props) {
 
           {/* user drawings: horizontal lines (price) and trend lines (bar time + price) */}
           <g clipPath={`url(#pc-clip-${L}-${R})`}>
+            {/* [2026-11-29] the line's price with its change against the previous close, like the last-price tag (user) */}
             {(props.hlines || []).filter((p) => p > model.lo && p < model.hi).map((p, i) => (
               <g key={`h${i}`}>
                 <line x1={L} x2={L + W} y1={model.sy(p)} y2={model.sy(p)} className="pc-hline" />
                 <text x={L + 4} y={model.sy(p) - 3} className="pc-label">
                   {fmtInt(p)}
+                  {drawRef ? <tspan className={`pc-hline-pct ${p > drawRef ? 'up' : p < drawRef ? 'dn' : ''}`}>{` (${signedPct(p, drawRef)})`}</tspan> : null}
                 </text>
               </g>
             ))}
+            {/* [2026-11-29] a trend line says its slope at its middle (user): total change / bars / change per bar */}
             {(props.tlines || []).map((l, i) => {
               const x1 = model.xAtTime(l.t1);
               const x2 = model.xAtTime(l.t2);
               if (x1 === null || x2 === null) return null;
-              return <line key={`t${i}`} x1={x1} x2={x2} y1={model.sy(l.p1)} y2={model.sy(l.p2)} className="pc-tline" />;
+              const y1 = model.sy(l.p1);
+              const y2 = model.sy(l.p2);
+              const txt = slopeText(l, barsBetween(l.t1, l.t2));
+              const up = (l.t1 <= l.t2 ? l.p2 - l.p1 : l.p1 - l.p2) >= 0;
+              return (
+                <g key={`t${i}`}>
+                  <line x1={x1} x2={x2} y1={y1} y2={y2} className="pc-tline" />
+                  {txt ? (
+                    <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 6} textAnchor="middle" className={`pc-label pc-slope ${up ? 'up' : 'dn'}`}>
+                      {txt}
+                    </text>
+                  ) : null}
+                </g>
+              );
             })}
-            {pending && hoverY !== null && h && (
-              <line x1={model.xAtTime(pending.t) ?? 0} x2={h.x} y1={model.sy(pending.p)} y2={hoverY} className="pc-tline pending" />
-            )}
+            {pending && hoverY !== null && h && (() => {
+              const px = model.xAtTime(pending.t) ?? 0;
+              const py = model.sy(pending.p);
+              const cur = { t1: pending.t, p1: pending.p, t2: h.b.t, p2: model.py(hoverY) };
+              const txt = slopeText(cur, barsBetween(cur.t1, cur.t2));
+              return (
+                <g>
+                  <line x1={px} x2={h.x} y1={py} y2={hoverY} className="pc-tline pending" />
+                  {txt ? (
+                    <text x={(px + h.x) / 2} y={(py + hoverY) / 2 - 6} textAnchor="middle" className="pc-label pc-slope">
+                      {txt}
+                    </text>
+                  ) : null}
+                </g>
+              );
+            })()}
           </g>
 
           {/* [2026-11-23] rebound alert bells */}
