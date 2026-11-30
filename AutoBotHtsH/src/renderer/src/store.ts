@@ -49,7 +49,7 @@ async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Pro
   if (
     !window.confirm(
       `관심종목 탭의 변경을 봇의 매매 대상에도 저장할까요?\n\n${lines.join('\n')}\n\n` +
-        '저장하면 매일 장 마감 자동 구성에 계속 반영됩니다. 오늘 바로 쓰려면 봇 제어 탭의 대상 구성에서 [구성 적용] 뒤 r003 을 재시작하세요.\n' +
+        '저장하면 매일 장 마감 자동 구성에 계속 반영됩니다. 오늘 바로 쓰려면 이 탭의 [구성 적용]을 누르세요 (실행 중인 r003 재시작까지).\n' +
         '(취소하면 탭에서만 바뀝니다 - 다음 선별 때 탭은 새 목록으로 바뀝니다)',
     )
   )
