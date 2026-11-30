@@ -1,4 +1,6 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: 매수/매도 신호 and 선 이름 in the 지표 menu (user 2026-11-30) - the chart window's options,
+//   on at first, kept with the window (opts.idxSig / idxTags))
 // - [2026-11-30] type=feat (Index window: 기간 설정 (user 2026-11-30) - the chart window's period dialog (볼린저 / RSI / MACD / 일목 ...
 //   periods, RSI / ADX method), from a toolbar button and the 지표 menu. Kept with the window (opts.idxParams), HTS defaults at first)
 // - [2026-11-30] type=feat (Index window: a 지표 ▾ menu (user 2026-11-30) - the chart window's indicator list (overlays and 보조지표
@@ -577,6 +579,9 @@ export function IndexWindow({ win }: { win: Win }) {
   const vol = win.opts.idxVol !== false;
   /** [2026-11-30] indicator periods of this window (the chart window's dialog; HTS defaults until saved) */
   const params = useMemo(() => normalizeParams(win.opts.idxParams as Partial<IndicatorParams> | undefined), [win.opts.idxParams]);
+  /** [2026-11-30] buy / sell marks in the indicator panes and name tags on the price lines (the chart window's options, on at first) */
+  const sig = win.opts.idxSig !== false;
+  const tags = win.opts.idxTags !== false;
   const [panel, setPanel] = useState<'' | 'ind' | 'params'>('');
   const indRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
@@ -632,6 +637,12 @@ export function IndexWindow({ win }: { win: Win }) {
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
               <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={IDX_IND_KEYS} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} />
               <span className="ind-pop-foot">
+                <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
+                  <input type="checkbox" checked={sig} onChange={(e) => setOpts(win.id, { idxSig: e.target.checked })} /> 매수/매도 신호
+                </label>
+                <label className="check" title="이동평균·일목 등 가격 차트의 선마다 이름을 빈 곳에 표시">
+                  <input type="checkbox" checked={tags} onChange={(e) => setOpts(win.id, { idxTags: e.target.checked })} /> 선 이름
+                </label>
                 <button className="mini" onClick={() => setPanel('params')}>
                   기간 설정…
                 </button>
@@ -697,6 +708,8 @@ export function IndexWindow({ win }: { win: Win }) {
             n={n}
             indicators={ind}
             params={params}
+            signals={sig}
+            lineLabels={tags}
             volume={vol}
             paneHeights={win.opts.idxPaneH as Record<string, number> | undefined}
             onPaneHeights={(m) => setOpts(win.id, { idxPaneH: m })}
