@@ -58,6 +58,7 @@ export const REST_APIS = [
   'comp_program_trade_today',
   'inquire_index_category_price',
   'inquire_index_daily_price',
+  'near_new_highlow',
 ] as const;
 export type RestApi = (typeof REST_APIS)[number];
 
@@ -96,6 +97,8 @@ const EXTRA_SPEC: Record<string, { url: string; trIds: string[] }> = {
   inquire_index_category_price: { url: '/uapi/domestic-stock/v1/quotations/inquire-index-category-price', trIds: ['FHPUP02140000'] },
   // [2026-11-30] examples_llm/domestic_stock/inquire_index_daily_price (국내업종 일자별지수 v1_국내주식-065): the newest trading day + counts
   inquire_index_daily_price: { url: '/uapi/domestic-stock/v1/quotations/inquire-index-daily-price', trIds: ['FHPUP02120000'] },
+  // [2026-11-30] examples_llm/domestic_stock/near_new_highlow (국내주식 신고_신저근접종목 상위 v1_국내주식-105)
+  near_new_highlow: { url: '/uapi/domestic-stock/v1/ranking/near-new-highlow', trIds: ['FHPST01870000'] },
 };
 const EXTRA_PATHS = new Set(Object.values(EXTRA_SPEC).map((s) => s.url));
 

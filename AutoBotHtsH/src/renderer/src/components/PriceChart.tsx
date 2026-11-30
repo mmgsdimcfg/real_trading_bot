@@ -60,15 +60,22 @@
  *   invMonths (props programDays), minute bars the day's running total at each bar end (props programMinutes); pgmNote while empty
  * - [2026-11-30] type=feat - Pane 등락 종목 (index window): rising / falling stock counts and their difference - minute bars from the
  *   day's samples (breadthMinutes), day..year bars the last recorded day in the bar (breadthDays); brdNote while empty
+ * - [2026-11-30] type=feat - The app's market record as one prop (mkt: minutes of the day + recorded days, replaces breadthMinutes /
+ *   breadthDays) for the panes 등락 종목 / 상한·하한 / 신고·신저 / ADR (20 recorded days, day..year bars) and, on minute bars, 투자자 누적 =
+ *   today's recorded running totals (invP / invF / invO); mktNote while a pane of these has nothing to draw
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
 import { placeLineLabels, placeNoteBox, type Box, type LabelLine } from './lineLabels';
-import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, type BreadthRow, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
+import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, sampleDaily, sampleIntraday, MARKET_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
+
+/** [2026-11-30] fields of the app's market record (shared/market.ts BreadthMinute / BreadthDay) */
+type MktField = 'up' | 'down' | 'flat' | 'upLimit' | 'downLimit' | 'newHigh' | 'newLow' | 'invP' | 'invF' | 'invO';
+type MktVals = Partial<Record<MktField, number>>;
 
 /** must match the ScatterChart margins + YAxis width in TimelineView */
 export const PLOT_LEFT = 8 + 150;
@@ -204,10 +211,10 @@ interface Props {
   programMinutes?: ProgramMinuteRow[];
   /** shown in the 프로그램 pane while it has nothing to draw */
   pgmNote?: string;
-  /** [2026-11-30] rising / falling counts (pane 'breadth'): the day's minute samples, the recorded days */
-  breadthMinutes?: (BreadthRow & { t: number })[];
-  breadthDays?: (BreadthRow & { date: string })[];
-  brdNote?: string;
+  /** [2026-11-30] the app's market record (index window): the session day's minutes and the recorded days */
+  mkt?: { minutes: ({ t: number } & MktVals)[]; days: ({ date: string } & MktVals)[] };
+  /** shown in a market pane (등락 종목 / 상한·하한 / 신고·신저 / ADR) while it has nothing to draw */
+  mktNote?: string;
   /** heights (px) of the panes under the price pane by key ('volume' or an indicator key); a pane without one gets the default */
   paneHeights?: Record<string, number>;
   /** [2026-11-28] bars shown before the user zooms: this many wheel steps out of the default (each x 1.15) */
@@ -321,6 +328,24 @@ interface Legend {
 /** per-pane config: range, guide lines, lines, legend values at bar i */
 function paneOf(key: IndicatorKey, S: IndicatorSet, P: IndicatorParams, invMonths: InvMonths = 3, invUnit = '', intraday = false) {
   switch (key) {
+    case 'limits':
+      return {
+        label: intraday ? '상한가 · 하한가 수 (오늘)' : '상한가 · 하한가 수',
+        fixed: null,
+        min: 0,
+        guides: [],
+        series: S.limits ? [{ s: S.limits.up, cls: 'ind-br-up', name: '상한' }, { s: S.limits.down, cls: 'ind-br-down', name: '하한' }] : [],
+      };
+    case 'highlow':
+      return {
+        label: intraday ? '신고가 · 신저가 수 (오늘)' : '신고가 · 신저가 수',
+        fixed: null,
+        min: 0,
+        guides: [],
+        series: S.highlow ? [{ s: S.highlow.high, cls: 'ind-br-up', name: '신고가' }, { s: S.highlow.low, cls: 'ind-br-down', name: '신저가' }] : [],
+      };
+    case 'adr':
+      return { label: 'ADR 등락비율 (20일)', fixed: null, guides: [75, 100, 120], series: S.adr ? [{ s: S.adr, cls: 'ind-main', name: 'ADR' }] : [] };
     case 'breadth':
       return {
         label: intraday ? '등락 종목 수 (오늘)' : '등락 종목 수',
@@ -341,7 +366,7 @@ function paneOf(key: IndicatorKey, S: IndicatorSet, P: IndicatorParams, invMonth
       };
     case 'investor':
       return {
-        label: `투자자 누적 ${INV_MONTHS_LABEL[invMonths]}${invUnit ? ` (${invUnit})` : ''}`,
+        label: intraday ? `투자자 오늘 누계${invUnit ? ` (${invUnit})` : ''}` : `투자자 누적 ${INV_MONTHS_LABEL[invMonths]}${invUnit ? ` (${invUnit})` : ''}`,
         fixed: null,
         guides: [0],
         series: S.investor
@@ -459,17 +484,37 @@ export function PriceChart(props: Props) {
   const invMonths = props.invMonths ?? 3;
   const S = useMemo(() => {
     const s = computeIndicators(bars, indicators, { warm, warmBot }, P, intraday);
-    if (indicators.includes('investor') && props.investor?.length) s.investor = investorCum(bars, props.investor, invMonths);
+    if (indicators.includes('investor')) {
+      if (intraday && props.mkt?.minutes.length) {
+        const m = sampleIntraday(bars, props.mkt.minutes, ['invP', 'invF', 'invO'] as const);
+        if (m.invP.some((v) => !Number.isNaN(v))) s.investor = { person: m.invP, foreign: m.invF, institution: m.invO, start: '' };
+      } else if (!intraday && props.investor?.length) s.investor = investorCum(bars, props.investor, invMonths);
+    }
     if (indicators.includes('program')) {
       if (intraday && props.programMinutes?.length) s.program = programIntraday(bars, props.programMinutes);
       else if (!intraday && props.programDays?.length) s.program = programCum(bars, props.programDays, invMonths);
     }
-    if (indicators.includes('breadth')) {
-      if (intraday && props.breadthMinutes?.length) s.breadth = breadthIntraday(bars, props.breadthMinutes);
-      else if (!intraday && props.breadthDays?.length) s.breadth = breadthDaily(bars, props.breadthDays);
+    const mk = props.mkt;
+    if (mk && indicators.some((k) => MARKET_PANES.includes(k))) {
+      const rows = intraday ? mk.minutes : mk.days;
+      const pick = <F extends MktField>(f: readonly F[]) => (intraday ? sampleIntraday(bars, mk.minutes, f) : sampleDaily(bars, mk.days, f));
+      const any = (a: Series) => a.some((v) => !Number.isNaN(v));
+      if (rows.length && indicators.includes('breadth')) s.breadth = intraday ? breadthIntraday(bars, mk.minutes) : breadthDaily(bars, mk.days);
+      if (rows.length && indicators.includes('limits')) {
+        const v = pick(['upLimit', 'downLimit'] as const);
+        if (any(v.upLimit) || any(v.downLimit)) s.limits = { up: v.upLimit, down: v.downLimit };
+      }
+      if (rows.length && indicators.includes('highlow')) {
+        const v = pick(['newHigh', 'newLow'] as const);
+        if (any(v.newHigh) || any(v.newLow)) s.highlow = { high: v.newHigh, low: v.newLow };
+      }
+      if (!intraday && indicators.includes('adr')) {
+        const a = adrDays(mk.days, 20);
+        if (a.length) s.adr = sampleDaily(bars, a, ['adr'] as const).adr;
+      }
     }
     return s;
-  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes, props.breadthDays, props.breadthMinutes]);
+  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes, props.mkt]);
 
   // viewport: follow the newest bar unless the user zoomed/panned away from it
   const vp = useMemo(() => {
@@ -1074,9 +1119,14 @@ export function PriceChart(props: Props) {
                     {props.invNote}
                   </text>
                 )}
-                {p.key === 'breadth' && props.brdNote && !p.lines.some((l) => l.d) && (
+                {MARKET_PANES.includes(p.key) && p.key !== 'program' && props.mktNote && !p.lines.some((l) => l.d) && (
                   <text x={L + W / 2} y={p.top + p.h / 2 + 4} className="pc-axis" textAnchor="middle">
-                    {props.brdNote}
+                    {props.mktNote}
+                  </text>
+                )}
+                {p.key === 'investor' && intraday && props.mktNote && !p.lines.some((l) => l.d) && (
+                  <text x={L + W / 2} y={p.top + p.h / 2 + 4} className="pc-axis" textAnchor="middle">
+                    {props.mktNote}
                   </text>
                 )}
                 {p.key === 'program' && props.pgmNote && !p.lines.some((l) => l.d) && (
@@ -1405,7 +1455,7 @@ export function PriceChart(props: Props) {
   );
 }
 
-const key2digits = (k: IndicatorKey) => (k === 'obv' || k === 'investor' || k === 'program' || k === 'breadth' ? 0 : k === 'macd' || k === 'roc' ? 2 : k === 'trix' ? 3 : 1);
+const key2digits = (k: IndicatorKey) => (k === 'obv' || k === 'investor' || k === 'program' || k === 'breadth' || k === 'limits' || k === 'highlow' ? 0 : k === 'macd' || k === 'roc' ? 2 : k === 'trix' ? 3 : 1);
 
 function PriceTag({ x, y, text, cls, sub }: { x: number; y: number; text: string; cls: string; sub?: string }) {
   const w = Math.max(text.length, sub?.length ?? 0) * 7 + 10;

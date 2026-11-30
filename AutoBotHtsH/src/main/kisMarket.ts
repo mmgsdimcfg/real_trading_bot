@@ -54,6 +54,8 @@
 // - [2026-11-30] type=feat (indexBreadth(): rising / falling counts recorded by the app (KIS keeps no history): 국내업종 일자별지수
 //   FHPUP02120000 gives the newest trading day + the counts (reused 20 s); every index() answer of a domestic index (the cards ask every
 //   10 s) adds a sample too. Minutes of the session day + one count per day, on disk per index (brd_<code>), written at most every 30 s)
+// - [2026-11-30] type=feat (The record also takes 신고가 / 신저가 counts (신고·신저 근접 순위 FHPST01870000 twice a minute-ish: every 60 s
+//   from indexBreadth, at most 30 stocks a call) and the market's running investor totals (every indexInvestor answer with today's row))
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -75,8 +77,8 @@ import {
   type WatchRow,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount } from '../shared/market';
-import { INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample } from '../shared/market';
+import { HIGHLOW_CAP, highLowRowsOf, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -746,6 +748,9 @@ export class KisMarket implements MarketBackend {
           FID_INPUT_ISCD_2: code,
         });
         const rows = marketInvestorRowsToDays(rowsOf(r.output)).filter((d) => d.date <= today);
+        // [2026-11-30] today's running totals go into the market record (장중 투자자 추이)
+        const last = rows[rows.length - 1];
+        if (last && last.date === today) this.noteBreadth(code, { invP: last.person, invF: last.foreign, invO: last.institution });
         if (rows.length || !hit) this.idxInv.set(code, { at: Date.now(), rows });
         return rows.length || !hit ? rows : hit.rows;
       })()
@@ -884,11 +889,39 @@ export class KisMarket implements MarketBackend {
     }
     return b;
   }
-  private noteBreadth(code: string, c: BreadthCount): void {
+  private noteBreadth(code: string, c: MarketSample): void {
     if (!this.brdTradeDate) return;
     const b = this.brdOf(code);
     if (!noteBreadthSample(b.st, Date.now(), c, this.brdTradeDate)) return;
     if (Date.now() - b.savedAt >= 30_000) (b.savedAt = Date.now()), this.disk?.put(`${this.client.env}_brd_${code}`, b.st);
+  }
+  /** [2026-11-30] the stocks at a new high / low (two ranking calls), every 60 s per index */
+  private hlAt = new Map<string, number>();
+  private hl = new Map<string, HighLow>();
+  private async highLow(code: string): Promise<void> {
+    if (Date.now() - (this.hlAt.get(code) || 0) < 60_000) return;
+    this.hlAt.set(code, Date.now());
+    const ask = async (low: boolean) => {
+      const r = await this.client.get('near_new_highlow', {
+        FID_APLY_RANG_VOL: '1',
+        FID_COND_MRKT_DIV_CODE: 'J',
+        FID_COND_SCR_DIV_CODE: '20187',
+        FID_DIV_CLS_CODE: '0',
+        FID_INPUT_CNT_1: '0',
+        FID_INPUT_CNT_2: '0',
+        FID_PRC_CLS_CODE: low ? '1' : '0',
+        FID_INPUT_ISCD: code,
+        FID_TRGT_CLS_CODE: '0',
+        FID_TRGT_EXLS_CLS_CODE: '0',
+        FID_APLY_RANG_PRC_1: '',
+        FID_APLY_RANG_PRC_2: '',
+      });
+      return highLowRowsOf(rowsOf(r.output), low);
+    };
+    const highs = await ask(false);
+    const lows = await ask(true);
+    this.hl.set(code, { highs, lows, at: Date.now() });
+    this.noteBreadth(code, { newHigh: Math.min(HIGHLOW_CAP, highs.length), newLow: Math.min(HIGHLOW_CAP, lows.length) });
   }
   async indexBreadth(code: string): Promise<Breadth> {
     if (!(code in INDEX_INV_MARKET)) throw new Error(`등락 종목 수가 없는 지수: ${code}`);
@@ -904,7 +937,12 @@ export class KisMarket implements MarketBackend {
         if (!b.st.days.length) throw e;
       }
     }
-    return { date: b.st.date, minutes: [...b.st.minutes], days: [...b.st.days] };
+    try {
+      await this.highLow(code);
+    } catch {
+      // the counts still come; the lists stay as they were
+    }
+    return { date: b.st.date, minutes: [...b.st.minutes], days: [...b.st.days], highLow: this.hl.get(code) };
   }
 
   async info(code: string): Promise<InfoField[]> {

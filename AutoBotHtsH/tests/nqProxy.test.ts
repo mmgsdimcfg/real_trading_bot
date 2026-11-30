@@ -227,3 +227,41 @@ describe('[2026-11-30] market breadth recorded by the app', () => {
     expect(restEndpoint('inquire_index_daily_price')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/inquire-index-daily-price', trId: 'FHPUP02120000' });
   });
 });
+
+import { highLowRowsOf } from '../src/shared/market';
+import { adrDays, sampleDaily } from '../src/shared/indicators';
+
+describe('[2026-11-30] market record round 1: 신고·신저, investor minutes, ADR', () => {
+  const kst = (d: number, h: number, m: number) => Date.UTC(2026, 10, d, h - 9, m);
+  it('highLowRowsOf keeps traded stocks AT the high / low only', () => {
+    const r = (code: string, vol: string, hi: string, lo: string, sign = '2') => ({ mksc_shrn_iscd: code, hts_kor_isnm: `n${code}`, stck_prpr: '1000', prdy_vrss_sign: sign, prdy_ctrt: '3.5', acml_vol: vol, hprc_near_rate: hi, lwpr_near_rate: lo });
+    const rows = [r('000300', '0', '0.00', '-52.7'), r('005930', '68310', '0.00', '-10'), r('000660', '100', '0.38', '-5'), r('001570', '500', '5', '0.00', '5')];
+    expect(highLowRowsOf(rows, false).map((x) => x.code)).toEqual(['005930']);
+    expect(highLowRowsOf(rows, true)).toEqual([{ code: '001570', name: 'n001570', price: 1000, changePct: -3.5 }]);
+  });
+  it('samples of different fields merge into one minute; a new minute carries the fields before it', () => {
+    const st: Breadth = { date: '', minutes: [], days: [] };
+    noteBreadthSample(st, kst(30, 10, 0), { invP: -10, invF: 8, invO: 2 }, '20261130');
+    noteBreadthSample(st, kst(30, 10, 0), { up: 500, down: 300, flat: 20, upLimit: 2, downLimit: 0 }, '20261130');
+    noteBreadthSample(st, kst(30, 10, 1), { newHigh: 4, newLow: 1 }, '20261130');
+    expect(st.minutes[0]).toMatchObject({ hm: '1000', invP: -10, up: 500 });
+    expect(st.minutes[1]).toMatchObject({ hm: '1001', invP: -10, up: 500, newHigh: 4 });
+    expect(st.days[0]).toMatchObject({ date: '20261130', invF: 8, up: 500, newLow: 1 });
+    expect(noteBreadthSample(st, kst(30, 10, 2), {}, '20261130')).toBe(false);
+  });
+  it('a minute with only investor fields leaves the counts empty (NaN in the 등락 pane)', () => {
+    const st: Breadth = { date: '', minutes: [], days: [] };
+    noteBreadthSample(st, kst(30, 9, 1), { invP: 1 }, '20261130');
+    const s = breadthIntraday([{ t: kst(30, 9, 1), o: 1, h: 1, l: 1, c: 1, v: 1 }], st.minutes);
+    expect(Number.isNaN(s.up[0])).toBe(true);
+  });
+  it('ADR over the last n recorded days, mapped to day bars', () => {
+    const days = Array.from({ length: 4 }, (_, i) => ({ date: `2026112${i + 4}`, up: 100 * (i + 1), down: 100 }));
+    const a = adrDays(days, 3);
+    expect(a).toEqual([{ date: '20261126', adr: 200 }, { date: '20261127', adr: 300 }]);
+    const bars = ['20261126', '20261127'].map((d) => ({ t: Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8)) - 9 * 3600000, o: 1, h: 1, l: 1, c: 1, v: 1 }));
+    expect(sampleDaily(bars, a, ['adr'] as const).adr).toEqual([200, 300]);
+    expect(adrDays([{ date: '20261130', up: 1 }], 1)).toEqual([]);
+    expect(restEndpoint('near_new_highlow')).toMatchObject({ path: '/uapi/domestic-stock/v1/ranking/near-new-highlow', trId: 'FHPST01870000' });
+  });
+});

@@ -11,6 +11,8 @@
  * - [2026-11-21] type=feat - 거래량 check box (props volume / onVolume) at the head of the pane group: the volume area on / off
  * - [2026-11-30] type=feat - titles: tooltips that replace the default ones (the index window's 투자자 누적 is in 억원)
  * - [2026-11-30] type=feat - 등락 종목 (the index window's rising / falling stock counts, recorded by the app)
+ * - [2026-11-30] type=feat - 상한·하한 / 신고·신저 / ADR (index window, recorded by the app; ADR day..year only); intradayOk: keys
+ *   that stay enabled on minute charts although they are day-only elsewhere (the index window's 투자자 누적 = today's recorded totals)
  * - [2026-11-30] type=feat - 프로그램 (the index window's program trading net buying: day..year cumulative, minute charts today's running total)
  */
 
@@ -40,12 +42,15 @@ export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS)
     case 'disparity': return `이격도 - 종가 / ${P.disparity}일 이동평균 × 100`;
     case 'psy': return `심리도 - 최근 ${P.psyPeriod}봉 중 상승 봉 비율(%), 기준 25 / 75`;
     case 'investor': return '투자자 누적 순매수(주) - 개인 / 외국인 / 기관, 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
+    case 'limits': return '상한가 · 하한가 종목 수 - 앱이 켜진 동안 기록한 값 (분봉은 오늘, 일·주·월·년봉은 기록한 날)';
+    case 'highlow': return '신고가 · 신저가 종목 수 (KIS 신고·신저 근접 순위, 거래 있는 종목) - 한 번에 30개까지라 30 은 30개 이상. 앱이 기록한 값';
+    case 'adr': return 'ADR 등락비율 - 최근 20 거래일 상승 종목 수 합 / 하락 종목 수 합 x 100 (120 이상 과열, 75 이하 침체). 앱이 기록한 날이 20일 쌓여야 표시 (일·주·월·년봉만)';
     case 'breadth': return '등락 종목 수 - 상승 / 하락 / 차이(상승-하락). KIS 는 지금 값만 주므로 앱이 켜진 동안 기록한 값 (분봉은 오늘, 일·주·월·년봉은 기록한 날만)';
     case 'program': return '프로그램 순매수(억원) - 전체 / 비차익 / 차익. 일·주·월·년봉은 1개월·3개월·6개월·1년 누적, 분봉은 오늘 장중 누계';
   }
 }
 
-export function IndicatorToggles({ value, onChange, kind, keys, params, volume, onVolume, titles }: { value: IndicatorKey[]; onChange: (v: IndicatorKey[]) => void; kind: ChartKind; keys?: IndicatorKey[]; params?: IndicatorParams; volume?: boolean; onVolume?: (on: boolean) => void; titles?: Partial<Record<IndicatorKey, string>> }) {
+export function IndicatorToggles({ value, onChange, kind, keys, params, volume, onVolume, titles, intradayOk }: { value: IndicatorKey[]; onChange: (v: IndicatorKey[]) => void; kind: ChartKind; keys?: IndicatorKey[]; params?: IndicatorParams; volume?: boolean; onVolume?: (on: boolean) => void; titles?: Partial<Record<IndicatorKey, string>>; intradayOk?: IndicatorKey[] }) {
   const order = [...OVERLAYS, ...OSCILLATORS].filter((k) => !keys || keys.includes(k));
   const intraday = kind === 'tick' || kind === 'min';
   return (
@@ -56,7 +61,7 @@ export function IndicatorToggles({ value, onChange, kind, keys, params, volume, 
         <label key={k} className={`check ${firstPane && !onVolume ? 'sep' : ''}`} title={titles?.[k] ?? indicatorTitle(k, params)}>
           <input
             type="checkbox"
-            disabled={(k === 'vwap' && !intraday) || (k === 'investor' && intraday)}
+            disabled={(k === 'vwap' && !intraday) || ((k === 'investor' || k === 'adr') && intraday && !intradayOk?.includes(k))}
             checked={value.includes(k)}
             onChange={(e) => onChange(e.target.checked ? order.filter((x) => x === k || value.includes(x)) : value.filter((x) => x !== k))}
           />{' '}

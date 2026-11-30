@@ -13,6 +13,9 @@
 //   INDEX_SECTOR_QUERIES / sectorRowsOf)
 // - [2026-11-30] type=feat (indexBreadth(): rising / falling stock counts of an index over time. KIS serves only the current counts
 //   (no history), so the app records them: by minute for the session day and the last count of each day (noteBreadthSample))
+// - [2026-11-30] type=feat (The same record also takes 신고가 / 신저가 counts (신고·신저 근접 순위, at most 30 a call -> capped) and the
+//   market's running investor totals of the day (invP / invF / invO, 억원): noteBreadthSample merges any of these fields and a new minute
+//   carries the fields of the minute before; highLowRowsOf; Breadth.highLow = the latest lists)
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -277,12 +280,50 @@ export interface BreadthCount {
   upLimit: number;
   downLimit: number;
 }
-export interface BreadthMinute extends BreadthCount {
+/** [2026-11-30] the other fields one record can hold: 신고가 / 신저가 counts (a count of HIGHLOW_CAP means "that many or more") and the
+ *  market's investor net buying of the day so far (개인 / 외국인 / 기관, 억원) */
+export interface MarketExtra {
+  newHigh?: number;
+  newLow?: number;
+  invP?: number;
+  invF?: number;
+  invO?: number;
+}
+export type MarketSample = Partial<BreadthCount> & MarketExtra;
+/** the 신고·신저 근접 ranking returns at most this many stocks */
+export const HIGHLOW_CAP = 30;
+export interface HighLowStock {
+  code: string;
+  name: string;
+  price: number;
+  changePct: number;
+}
+export interface HighLow {
+  highs: HighLowStock[];
+  lows: HighLowStock[];
+  /** epoch ms of the answer */
+  at: number;
+}
+/** [2026-11-30] 신고·신저 근접 순위 (FHPST01870000, 괴리율 0 - 0, 거래량 1주 이상) output -> the stocks AT the new high / low. Measured
+ *  2026-11-30: without the volume filter stocks without a trade today (price = high = low) are listed too */
+export function highLowRowsOf(rows: Record<string, string>[], low: boolean): HighLowStock[] {
+  const out: HighLowStock[] = [];
+  for (const r of rows) {
+    const code = String(r.mksc_shrn_iscd || '');
+    const rate = fnum(low ? r.lwpr_near_rate : r.hprc_near_rate);
+    if (!/^[0-9A-Z]{6}$/.test(code) || !(fnum(r.acml_vol) > 0) || Math.abs(rate) > 0.005) continue;
+    const sgn = String(r.prdy_vrss_sign || '');
+    const pct = Math.abs(fnum(r.prdy_ctrt));
+    out.push({ code, name: String(r.hts_kor_isnm || code).trim(), price: fnum(r.stck_prpr), changePct: sgn === '4' || sgn === '5' ? -pct : pct });
+  }
+  return out;
+}
+export interface BreadthMinute extends Partial<BreadthCount>, MarketExtra {
   /** epoch ms of the minute */
   t: number;
   hm: string;
 }
-export interface BreadthDay extends BreadthCount {
+export interface BreadthDay extends Partial<BreadthCount>, MarketExtra {
   date: string;
 }
 export interface Breadth {
@@ -291,6 +332,8 @@ export interface Breadth {
   minutes: BreadthMinute[];
   /** oldest first, one per recorded trading day (its last count) */
   days: BreadthDay[];
+  /** [2026-11-30] the latest 신고가 / 신저가 lists (not kept on disk) */
+  highLow?: HighLow;
 }
 /** days of breadth history kept */
 export const BREADTH_DAYS = 400;
@@ -300,25 +343,34 @@ export const BREADTH_DAYS = 400;
  * holiday / weekend answer (the last session's frozen counts) is not taken for today. Minutes 09:00 - 15:35 KST; the day's count until
  * 18:00 (the closing count after the session). Returns false when nothing was recorded.
  */
-export function noteBreadthSample(st: Breadth, now: number, c: BreadthCount, tradeDate: string): boolean {
+export function noteBreadthSample(st: Breadth, now: number, c: MarketSample, tradeDate: string): boolean {
   const k = new Date(now + 9 * 3600000).toISOString();
   const today = k.slice(0, 10).replace(/-/g, '');
   const hm = k.slice(11, 16).replace(':', '');
   if (tradeDate !== today || hm < '0900' || hm > '1800') return false;
-  if (!(c.up + c.down + c.flat > 0)) return false;
-  const cnt: BreadthCount = { up: c.up, down: c.down, flat: c.flat, upLimit: c.upLimit || 0, downLimit: c.downLimit || 0 };
+  const cnt: MarketSample = {};
+  if (c.up !== undefined || c.down !== undefined || c.flat !== undefined) {
+    const up = c.up || 0;
+    const down = c.down || 0;
+    const flat = c.flat || 0;
+    if (!(up + down + flat > 0)) return false;
+    Object.assign(cnt, { up, down, flat, upLimit: c.upLimit || 0, downLimit: c.downLimit || 0 });
+  }
+  for (const f of ['newHigh', 'newLow', 'invP', 'invF', 'invO'] as const) if (typeof c[f] === 'number' && Number.isFinite(c[f])) cnt[f] = c[f];
+  if (!Object.keys(cnt).length) return false;
   if (st.date !== today) (st.date = today), (st.minutes = []);
   if (hm <= '1535') {
     const t = Math.floor(now / 60000) * 60000;
     const last = st.minutes[st.minutes.length - 1];
     if (last && last.t === t) Object.assign(last, cnt);
-    else if (!last || last.t < t) st.minutes.push({ t, hm, ...cnt });
+    // a new minute carries the fields of the minute before (each field comes at its own pace)
+    else if (!last || last.t < t) st.minutes.push({ ...(last ? { ...last } : {}), ...cnt, t, hm });
   }
   const d = st.days[st.days.length - 1];
   if (d && d.date === today) Object.assign(d, cnt);
   else {
     st.days = st.days.filter((x) => x.date !== today);
-    st.days.push({ date: today, ...cnt });
+    st.days.push({ ...cnt, date: today });
     st.days.sort((a, b) => (a.date < b.date ? -1 : 1));
     if (st.days.length > BREADTH_DAYS) st.days = st.days.slice(-BREADTH_DAYS);
   }

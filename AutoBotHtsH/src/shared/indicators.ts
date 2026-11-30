@@ -550,11 +550,16 @@ export type IndicatorKey =
   | 'psy'
   | 'investor'
   | 'program'
-  | 'breadth';
+  | 'breadth'
+  | 'limits'
+  | 'highlow'
+  | 'adr';
 /** drawn on the price pane */
 export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'env', 'donchian', 'sar', 'ichimoku', 'vwap'];
 /** one pane each below the price pane */
-export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program', 'breadth'];
+export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program', 'breadth', 'limits', 'highlow', 'adr'];
+/** [2026-11-30] panes of a domestic market's data (the index window only - not the chart window, the ETF or the futures card) */
+export const MARKET_PANES: IndicatorKey[] = ['program', 'breadth', 'limits', 'highlow', 'adr'];
 export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   ma: '이동평균',
   bb: '볼린저',
@@ -579,6 +584,9 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   investor: '투자자 누적',
   program: '프로그램',
   breadth: '등락 종목',
+  limits: '상한·하한',
+  highlow: '신고·신저',
+  adr: 'ADR',
 };
 /** moving-average lines of the 'ma' overlay */
 export const MA_PERIODS = [5, 20, 60, 120];
@@ -700,10 +708,11 @@ export interface BreadthSeries {
 }
 const breadthOut = (n: number): BreadthSeries => ({ up: new Array(n).fill(NaN), down: new Array(n).fill(NaN), net: new Array(n).fill(NaN) });
 
-/** minute bars: the newest count sample before each bar's end, on the bar's KST day (NaN before the first sample of that day) */
-export function breadthIntraday(bars: Bar[], rows: (BreadthRow & { t: number })[]): BreadthSeries {
+/** [2026-11-30] minute bars: per field, the newest sample before each bar's end on the bar's KST day (NaN before the first sample
+ *  of that day or where the sample lacks the field) */
+export function sampleIntraday<F extends string>(bars: Bar[], rows: ({ t: number } & Partial<Record<F, number>>)[], fields: readonly F[]): Record<F, Series> {
   const n = bars.length;
-  const out = breadthOut(n);
+  const out = Object.fromEntries(fields.map((f) => [f, new Array(n).fill(NaN)])) as Record<F, Series>;
   if (!rows.length || !n) return out;
   const sorted = [...rows].sort((a, b) => a.t - b.t);
   const day = (t: number) => Math.floor((t + 9 * 3600000) / 86400000);
@@ -712,17 +721,18 @@ export function breadthIntraday(bars: Bar[], rows: (BreadthRow & { t: number })[
     const end = i + 1 < n ? bars[i + 1].t : Infinity;
     while (j + 1 < sorted.length && sorted[j + 1].t < end) j++;
     if (j < 0 || day(sorted[j].t) !== day(bars[i].t)) continue;
-    out.up[i] = sorted[j].up;
-    out.down[i] = sorted[j].down;
-    out.net[i] = sorted[j].up - sorted[j].down;
+    for (const f of fields) {
+      const v = sorted[j][f];
+      if (typeof v === 'number') out[f][i] = v;
+    }
   }
   return out;
 }
 
-/** day..year bars: the count of the last recorded day inside each bar (a bar without a recorded day is NaN) */
-export function breadthDaily(bars: Bar[], rows: (BreadthRow & { date: string })[]): BreadthSeries {
+/** [2026-11-30] day..year bars: per field, the value of the last recorded day inside each bar (NaN without a recorded day) */
+export function sampleDaily<F extends string>(bars: Bar[], rows: ({ date: string } & Partial<Record<F, number>>)[], fields: readonly F[]): Record<F, Series> {
   const n = bars.length;
-  const out = breadthOut(n);
+  const out = Object.fromEntries(fields.map((f) => [f, new Array(n).fill(NaN)])) as Record<F, Series>;
   if (!rows.length || !n) return out;
   const sorted = [...rows].sort((a, b) => (a.date < b.date ? -1 : 1));
   const ymd = (t: number) => new Date(t + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
@@ -730,15 +740,43 @@ export function breadthDaily(bars: Bar[], rows: (BreadthRow & { date: string })[
   for (let i = 0; i < n; i++) {
     const start = ymd(bars[i].t);
     const end = i + 1 < n ? ymd(bars[i + 1].t) : '99999999';
-    let last: (BreadthRow & { date: string }) | null = null;
+    let last: (typeof sorted)[number] | null = null;
     while (j < sorted.length && sorted[j].date < end) {
       if (sorted[j].date >= start) last = sorted[j];
       j++;
     }
     if (!last) continue;
-    out.up[i] = last.up;
-    out.down[i] = last.down;
-    out.net[i] = last.up - last.down;
+    for (const f of fields) {
+      const v = last[f];
+      if (typeof v === 'number') out[f][i] = v;
+    }
+  }
+  return out;
+}
+
+const withNet = (s: Record<'up' | 'down', Series>): BreadthSeries => ({ up: s.up, down: s.down, net: s.up.map((u, i) => u - s.down[i]) });
+/** minute bars: the newest count sample before each bar's end, on the bar's KST day (NaN before the first sample of that day) */
+export function breadthIntraday(bars: Bar[], rows: (Partial<BreadthRow> & { t: number })[]): BreadthSeries {
+  return bars.length ? withNet(sampleIntraday(bars, rows, ['up', 'down'] as const)) : breadthOut(0);
+}
+
+/** day..year bars: the count of the last recorded day inside each bar (a bar without a recorded day is NaN) */
+export function breadthDaily(bars: Bar[], rows: (Partial<BreadthRow> & { date: string })[]): BreadthSeries {
+  return bars.length ? withNet(sampleDaily(bars, rows, ['up', 'down'] as const)) : breadthOut(0);
+}
+
+/** [2026-11-30] ADR (등락비율): sum of the rising counts of the last `n` recorded days / sum of the falling counts x 100, per recorded
+ *  day; mapped to day..year bars by the last recorded day in the bar. Days before the n-th recorded day are NaN */
+export function adrDays(rows: (Partial<BreadthRow> & { date: string })[], n = 20): { date: string; adr: number }[] {
+  const sorted = rows.filter((r): r is BreadthRow & { date: string } => typeof r.up === 'number' && typeof r.down === 'number').sort((a, b) => (a.date < b.date ? -1 : 1));
+  const out: { date: string; adr: number }[] = [];
+  let su = 0;
+  let sd = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    su += sorted[i].up;
+    sd += sorted[i].down;
+    if (i >= n) (su -= sorted[i - n].up), (sd -= sorted[i - n].down);
+    if (i >= n - 1 && sd > 0) out.push({ date: sorted[i].date, adr: (su / sd) * 100 });
   }
   return out;
 }
@@ -767,6 +805,9 @@ export interface IndicatorSet {
   investor?: InvestorCum;
   program?: ProgramSeries;
   breadth?: BreadthSeries;
+  limits?: { up: Series; down: Series };
+  highlow?: { high: Series; low: Series };
+  adr?: Series;
 }
 
 export interface WarmupBars {

@@ -8,6 +8,7 @@
 // - [2026-11-30] type=feat (indexProgram() / indexProgramToday(): fake program net buying by day and today's minutes (09:00 - now))
 // - [2026-11-30] type=feat (indexSectors(): fake industry sectors per index card)
 // - [2026-11-30] type=feat (indexBreadth(): fake recorded counts - today 09:00 - now by minute and 60 days)
+// - [2026-11-30] type=feat (indexBreadth(): fake 신고가 / 신저가 counts and lists, today's investor running totals by minute)
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
@@ -282,7 +283,7 @@ export class DemoMarket implements MarketBackend {
     const split = (x: number) => {
       const up = Math.round(total * x);
       const flat = Math.round(total * 0.04);
-      return { up, down: total - up - flat, flat, upLimit: Math.round(up * 0.004), downLimit: 0 };
+      return { up, down: total - up - flat, flat, upLimit: Math.round(up * 0.004), downLimit: 0, newHigh: Math.round(x * x * 25), newLow: Math.round((1 - x) * (1 - x) * 12) };
     };
     const days = dailySeries(`IDX${code}`)
       .slice(-60)
@@ -290,11 +291,18 @@ export class DemoMarket implements MarketBackend {
     const day0 = Math.floor((Date.now() + KST) / 86400000) * 86400000 - KST;
     const minutes = [];
     let x = 0.5;
+    let f = 0;
+    let o = 0;
     for (let t = day0 + 9 * 3600000; t <= Math.min(Date.now(), day0 + 15.5 * 3600000); t += 60000) {
       x = Math.min(0.85, Math.max(0.15, x + (r() - 0.5) * 0.02));
-      minutes.push({ t, hm: new Date(t + KST).toISOString().slice(11, 16).replace(':', ''), ...split(x) });
+      f += (r() - 0.48) * 40;
+      o += (r() - 0.5) * 25;
+      minutes.push({ t, hm: new Date(t + KST).toISOString().slice(11, 16).replace(':', ''), ...split(x), invF: Math.round(f), invO: Math.round(o), invP: Math.round(-f - o) });
     }
-    return { date: days.length ? days[days.length - 1].date : '', minutes, days };
+    const pick = (n: number, low: boolean) => Array.from({ length: n }, (_, i) => ({ code: String(100000 + i * 7 + (low ? 3 : 0)).padStart(6, '0'), name: `${low ? '신저' : '신고'}종목${i + 1}`, price: 10000 + i * 500, changePct: low ? -3 - i * 0.2 : 3 + i * 0.3 }));
+    const last = minutes[minutes.length - 1];
+    const highLow = { highs: pick(last?.newHigh ?? 5, false), lows: pick(last?.newLow ?? 2, true), at: Date.now() };
+    return { date: days.length ? days[days.length - 1].date : '', minutes, days, highLow };
   }
 
   async indexSectors(code: string): Promise<SectorRow[]> {

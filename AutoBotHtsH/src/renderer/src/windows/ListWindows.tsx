@@ -1,4 +1,7 @@
 // Update log
+// - [2026-11-30] type=feat (Index window, recommended round 1 (user 2026-11-30 batch choice): panes 상한·하한 / 신고·신저 / ADR (20일) and
+//   투자자 누적 on minute bars (today's recorded running totals) for the KOSPI / KOSDAQ / KOSPI200 cards - all from the app's market record
+//   (indexBreadth). The line under the toolbar adds 신고가 / 신저가 counts (names in the tooltip, 30+ when the ranking is full))
 // - [2026-11-30] type=feat (Index window: 시장 등락 종목 수 추이 (user 2026-11-30) - pane 등락 종목 in the 지표 menu for the KOSPI / KOSDAQ /
 //   KOSPI200 cards: 상승 / 하락 / 차이 over time. KIS has no history of the counts, so they are the ones this app recorded (indexBreadth:
 //   minute bars today's samples, day..year bars one count per recorded day); the toolbar says since when / how many days)
@@ -101,10 +104,10 @@ import { nextWatchSort, sortWatch, WATCH_COL_LABEL, WATCH_COLS, watchSortOf, typ
 import { PriceChart } from '../components/PriceChart';
 import type { Quote, RankRow, WatchRow } from '../../../shared/kis';
 import type { ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow, Breadth } from '../../../shared/market';
-import { INDEX_INV_MARKET, INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
+import { HIGHLOW_CAP, INDEX_INV_MARKET, INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 import { MIN_SIZES, type ChartKind } from '../../../shared/price';
-import { INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
+import { INV_MONTHS, INV_MONTHS_LABEL, MARKET_PANES, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { ParamsDialog } from '../components/ParamsDialog';
 
@@ -586,9 +589,9 @@ const IDX_KINDS: [ChartKind, string][] = [
 /** [2026-11-30] indicators the index window offers: everything of the chart window except VWAP (투자자 누적 since the investor round:
  *  the market's net buying for a domestic index, the ETF's own for the ETF card; none for the futures card) */
 const IDX_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'vwap');
-const IDX_IND_KEYS_FUT = IDX_IND_KEYS.filter((k) => k !== 'investor' && k !== 'program' && k !== 'breadth');
+const IDX_IND_KEYS_FUT = IDX_IND_KEYS.filter((k) => k !== 'investor' && !MARKET_PANES.includes(k));
 /** [2026-11-30] 프로그램 is a domestic market's data: not for the ETF card */
-const IDX_IND_KEYS_ETF = IDX_IND_KEYS.filter((k) => k !== 'program' && k !== 'breadth');
+const IDX_IND_KEYS_ETF = IDX_IND_KEYS.filter((k) => !MARKET_PANES.includes(k));
 const IDX_INV_TITLE = '투자자 누적 순매수(억원) - 이 지수 시장 전체의 개인 / 외국인 / 기관 (KIS 시장별 투자자매매동향), 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
 /** '+1,234' / '-567' (억원, whole) */
 const fmtEok = (v: number) => `${v > 0 ? '+' : ''}${fmtInt(Math.round(v))}`;
@@ -677,29 +680,32 @@ export function IndexWindow({ win }: { win: Win }) {
   /** [2026-11-30] 투자자 누적 pane: the index market's net buying (억원) or the ETF's own (shares); day..year bars only */
   const domestic = sel in INDEX_INV_MARKET;
   const intraday = kind === 'min';
-  const invPane = ind.includes('investor') && !intraday && !fut && !sub;
+  // [2026-11-30] minute bars: today's running totals the app recorded (domestic cards only)
+  const invPane = ind.includes('investor') && !fut && !sub && (!intraday || domestic);
   const invM: InvMonths = INV_MONTHS.includes(win.opts.idxInvM as InvMonths) ? (win.opts.idxInvM as InvMonths) : 3;
   const mInv = useCall<InvestorDay[]>('indexInvestor', [sel], 60000, domestic);
   const pInv = useCall<InvestorDay[]>('investorDaily', [NQ_PROXY.code], 300000, proxy && invPane);
   const inv = domestic ? mInv : pInv;
   const invRows = invPane ? (inv.data ?? undefined) : undefined;
-  const invNote = !invPane ? '' : inv.error && !inv.data ? `조회 오류: ${inv.error}` : !inv.data ? '불러오는 중…' : inv.data.length ? '' : '투자자 데이터 없음';
+  const invNote = !invPane || intraday ? '' : inv.error && !inv.data ? `조회 오류: ${inv.error}` : !inv.data ? '불러오는 중…' : inv.data.length ? '' : '투자자 데이터 없음';
   const invLast = domestic && mInv.data?.length ? mInv.data[mInv.data.length - 1] : null;
   /** [2026-11-30] 프로그램 pane: domestic cards only; day..year = cumulative, minutes = today's running total */
   const pgmPane = ind.includes('program') && domestic && !sub;
   const sec = useCall<SectorRow[]>('indexSectors', [sel], 30000, domestic && secOn);
   /** [2026-11-30] 등락 종목 pane: the counts this app recorded (asked every minute for a domestic card - that also keeps recording) */
-  const brPane = ind.includes('breadth') && domestic && !sub;
+  const brPane = ind.some((k) => MARKET_PANES.includes(k) && k !== 'program') && domestic && !sub;
   const brd = useCall<Breadth>('indexBreadth', [sel], 60000, domestic);
   const brdToday = brd.data && brd.data.date === kstToday() ? brd.data.minutes : [];
-  const brdNote = !brPane ? '' : brd.error && !brd.data ? `조회 오류: ${brd.error}` : !brd.data ? '불러오는 중…' : intraday ? (brdToday.length ? '' : '오늘 기록 없음 - 장중에 앱이 켜져 있으면 1분마다 기록') : brd.data.days.length ? '' : '기록한 날 없음 - 장중에 앱이 켜져 있으면 그날 값을 기록';
+  const brdNote = !brPane && !(invPane && intraday) ? '' : brd.error && !brd.data ? `조회 오류: ${brd.error}` : !brd.data ? '불러오는 중…' : intraday ? (brdToday.length ? '' : '오늘 기록 없음 - 장중에 앱이 켜져 있으면 1분마다 기록') : brd.data.days.length ? '' : '기록한 날 없음 - 장중에 앱이 켜져 있으면 그날 값을 기록';
   const pgD = useCall<ProgramDay[]>('indexProgram', [sel], 60000, domestic);
   const pgM = useCall<ProgramMinute[]>('indexProgramToday', [sel], 60000, domestic);
   const pgLast = pgD.data?.length ? pgD.data[pgD.data.length - 1] : null;
   const pgSrc = intraday ? pgM : pgD;
   const pgmNote = !pgmPane ? '' : pgSrc.error && !pgSrc.data ? `조회 오류: ${pgSrc.error}` : !pgSrc.data ? '불러오는 중…' : pgSrc.data.length ? '' : '프로그램 데이터 없음';
   const pgFirst = intraday && pgM.data?.length ? pgM.data[0].hm : '';
-  const chartInd = useMemo(() => ind.filter((k) => (k !== 'investor' || invPane) && (k !== 'program' || pgmPane) && (k !== 'breadth' || brPane)), [ind.join(), invPane, pgmPane, brPane]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chartInd = useMemo(() => ind.filter((k) => (k !== 'investor' || invPane) && (k !== 'program' || pgmPane) && (!MARKET_PANES.includes(k) || k === 'program' || brPane)), [ind.join(), invPane, pgmPane, brPane]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hlNow = brd.data?.highLow;
+  const hlTxt = (n: number) => (n >= HIGHLOW_CAP ? `${HIGHLOW_CAP}+` : String(n));
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
   const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : chartCode, kind, n, index: true };
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
@@ -781,7 +787,7 @@ export function IndexWindow({ win }: { win: Win }) {
           </button>
           {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={fut ? IDX_IND_KEYS_FUT : proxy ? IDX_IND_KEYS_ETF : IDX_IND_KEYS} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} titles={domestic ? { investor: IDX_INV_TITLE } : undefined} />
+              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={fut ? IDX_IND_KEYS_FUT : proxy ? IDX_IND_KEYS_ETF : IDX_IND_KEYS} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} titles={domestic ? { investor: IDX_INV_TITLE } : undefined} intradayOk={domestic ? ['investor'] : undefined} />
               <span className="ind-pop-foot">
                 <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
                   <input type="checkbox" checked={sig} onChange={(e) => setOpts(win.id, { idxSig: e.target.checked })} /> 매수/매도 신호
@@ -836,7 +842,7 @@ export function IndexWindow({ win }: { win: Win }) {
           {c.loading && !c.data ? '불러오는 중…' : c.data ? `${c.data.bars.length.toLocaleString()}봉` : ''}
           {fut && kind === 'min' ? ' · 선물 분봉은 약 10분 지연' : kind === 'min' && !proxy ? ' · 지수 분봉은 최근 약 100봉' : ''}
           {c.data?.note ? ` · ${c.data.note}` : ''}
-          {brPane && brd.data ? (intraday ? (brdToday.length ? ` · 등락 종목은 ${brdToday[0].hm.slice(0, 2)}:${brdToday[0].hm.slice(2)}부터 기록` : '') : ` · 등락 종목 기록 ${brd.data.days.length}일`) : ''}
+          {(brPane || (invPane && intraday && domestic)) && brd.data ? (intraday ? (brdToday.length ? ` · 시장 기록은 ${brdToday[0].hm.slice(0, 2)}:${brdToday[0].hm.slice(2)}부터` : '') : ` · 시장 기록 ${brd.data.days.length}일`) : ''}
           {pgmPane && intraday && pgFirst ? ` · 프로그램 분 단위는 ${pgFirst.slice(0, 2)}:${pgFirst.slice(2)}부터 (앱이 조회한 동안 모은 값)` : ''}
         </span>
       </div>
@@ -859,6 +865,11 @@ export function IndexWindow({ win }: { win: Win }) {
                     {l} <b className={upDown(Math.sign(v))}>{fmtEok(v)}</b>
                   </span>
                 ))}
+                {hlNow && (
+                  <span title={`신고가: ${hlNow.highs.map((x) => x.name).join(', ') || '없음'}\n신저가: ${hlNow.lows.map((x) => x.name).join(', ') || '없음'}\n(KIS 신고·신저 근접 순위, 한 번에 ${HIGHLOW_CAP}개까지)`}>
+                    신고가 <b className="up">{hlTxt(hlNow.highs.length)}</b> · 신저가 <b className="down">{hlTxt(hlNow.lows.length)}</b>
+                  </span>
+                )}
                 {pgLast && pgLast.date === invLast.date && (
                   <span title="프로그램 순매수 (억원) - 전체 = 비차익 + 차익">
                     프로그램 <b className={upDown(Math.sign(pgLast.whole))}>{fmtEok(pgLast.whole)}</b>
@@ -939,9 +950,8 @@ export function IndexWindow({ win }: { win: Win }) {
             programDays={pgmPane ? (pgD.data ?? undefined) : undefined}
             programMinutes={pgmPane ? (pgM.data ?? undefined) : undefined}
             pgmNote={pgmNote}
-            breadthMinutes={brPane ? brdToday : undefined}
-            breadthDays={brPane ? brd.data?.days : undefined}
-            brdNote={brdNote}
+            mkt={(brPane || (invPane && intraday)) && brd.data ? { minutes: brdToday, days: brd.data.days } : undefined}
+            mktNote={brdNote}
             params={params}
             style={style}
             tool={tool}
