@@ -294,6 +294,20 @@ class SplitTest(unittest.TestCase):
         self.assertNotIn("000101", c["lists"]["edge"])
         self.assertEqual(c["short"], {"rule": 5, "vwap": 5, "edge": 40})
 
+    def test_split_exclusion_is_replaced_by_the_next_candidate_and_includes_join(self):
+        sel = picks(30)
+        vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 131)]
+        ed = [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 261)]
+        cfg = r031.default_config()
+        cfg["exclude"]["vwap"] = ["000101"]
+        cfg["include"]["edge"] = ["999999"]
+        c = r031.compose_split(sel, vw, ed, cfg)
+        self.assertEqual(len(c["lists"]["vwap"]), 15)
+        self.assertNotIn("000101", c["lists"]["vwap"])
+        self.assertIn("000116", c["lists"]["vwap"])                      # the 16th took the place
+        self.assertEqual(c["excluded"]["vwap"], ["000101"])
+        self.assertIn("999999", c["lists"]["edge"])
+
     def test_split_config_mode_and_sizes(self):
         self.assertEqual(r031.normalize_config({"auto": True})["mode"], "split")     # a config stored before the split mode
         self.assertEqual(r031.normalize_config({"mode": "ranking"})["mode"], "ranking")

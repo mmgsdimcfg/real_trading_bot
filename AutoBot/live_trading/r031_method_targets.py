@@ -355,7 +355,10 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     a = [p["code"] for p in picks]
     v_all = [p["code"] for p in vwap if p["code"] not in set(a)]
     e_all = [p["code"] for p in edge if p["code"] not in set(a) and p["code"] not in set(v_all)]
-    auto = {"rule": a[: sz["rule"]], "vwap": v_all[: sz["vwap"]], "edge": e_all[: sz["edge"]]}
+    # [2026-11-30] an always-excluded code leaves its list BEFORE the head is cut, so the next candidate takes its place (a symbol
+    # removed from the AutoBotHtsH tab is replaced, the list keeps its size)
+    full = {"rule": a, "vwap": v_all, "edge": e_all}
+    auto = {m: [c for c in full[m] if c not in set(cfg["exclude"][m])][: sz[m]] for m in METHODS}
     lists: dict[str, list[str]] = {}
     for m in METHODS:
         ex = set(cfg["exclude"][m])
@@ -385,7 +388,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),
         # fewer than asked for: the selection had fewer symbols
         "short": {"rule": max(0, sz["rule"] - len(a)), "vwap": max(0, sz["vwap"] - len(v_all)), "edge": max(0, sz["edge"] - len(e_all))},
-        "excluded": {m: [c for c in cfg["exclude"][m] if c in auto[m]] for m in METHODS},
+        "excluded": {m: [c for c in cfg["exclude"][m] if c in full[m]] for m in METHODS},
         # the full selection lists (up to 50 each) - AutoBotHtsH shows them as the Select / EdgeAI / VWAP tabs
         "tabs": {"select": [{"code": c, "name": name_of.get(c, c)} for c in a],
                  "vwap": [{"code": c, "name": name_of.get(c, c)} for c in v_all],

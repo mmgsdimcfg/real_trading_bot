@@ -9,6 +9,8 @@
 //   `watchlist get` selection) the date tab shows the g002 picks (not r004, which is now the union of the three methods), and three
 //   fixed tabs follow it, replaced at every new scan: "Select" (the g002 picks = the rule trade), "EdgeAI", "VWAP" (g060) -
 //   selectionEntries(); PicksEntry.name names a tab that is not a date
+// - [2026-11-30] type=feat (user 2026-11-30: a symbol added to / removed from the Select / EdgeAI / VWAP tab is saved as the trading
+//   method's always-include / always-exclude on the bot) selectionEdits() / SELECTION_METHOD - the store's setWatch sends them
 
 export interface PickGroup {
   id: string;
@@ -38,6 +40,27 @@ type SelectionDoc = {
   edge: { code: string }[] | null;
   mtime: string | null;
 } | null | undefined;
+
+/** [2026-11-30] trading method of a selection tab (PickGroup.src) - the bot's target lists r001 RULE_ / EDGE_ / VWAP_TARGET_CODES */
+export const SELECTION_METHOD: Record<string, 'rule' | 'edge' | 'vwap'> = { 'sel:Select': 'rule', 'sel:EdgeAI': 'edge', 'sel:VWAP': 'vwap' };
+
+/** [2026-11-30] (user 2026-11-30) what the user added to / removed from the Select / EdgeAI / VWAP tabs between two group lists:
+ *  one entry per tab that changed (a tab deleted or created as a whole, renamed or reordered gives nothing) */
+export function selectionEdits(prev: PickGroup[], next: PickGroup[]): { method: 'rule' | 'edge' | 'vwap'; tab: string; add: string[]; remove: string[] }[] {
+  const out: { method: 'rule' | 'edge' | 'vwap'; tab: string; add: string[]; remove: string[] }[] = [];
+  for (const g of next) {
+    const method = g.src ? SELECTION_METHOD[g.src] : undefined;
+    if (!method) continue;
+    const before = prev.find((p) => p.id === g.id);
+    if (!before) continue;
+    const was = new Set(before.codes);
+    const now = new Set(g.codes);
+    const add = g.codes.filter((c) => !was.has(c));
+    const remove = before.codes.filter((c) => !now.has(c));
+    if (add.length || remove.length) out.push({ method, tab: g.name, add, remove });
+  }
+  return out;
+}
 
 /** [2026-11-30] the Select / EdgeAI / VWAP tabs (one entry each, the same key every day so the tab is replaced); [] without a selection */
 export function selectionEntries(sel: SelectionDoc): PicksEntry[] {

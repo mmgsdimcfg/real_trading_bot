@@ -597,6 +597,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     `composition.mode_fallback` 에 이유. split 구성 결과에 `mode`, `vwap_extra`, `split_sizes`, `split_files`,
     `tabs{select, vwap, edge}`(각 50개 이하 전체 목록, `[{code, name}]`) 가 더해진다. `rows[].src` 에 `"vwap"` 추가.
     `targets config` 에 `mode`, `split_sizes{rule, vwap, edge}`(1..100). split 의 `composed` 판정은 picks 앞 `split_sizes.rule` 개.
+    split 의 `exclude` 는 목록 앞을 자르기 전에 빠진다(다음 순위가 자리를 채움), `include` 는 그 방식 목록 뒤에 더해진다.
+    AutoBotHtsH 관심종목 Select / EdgeAI / VWAP 탭에서 종목을 추가 / 삭제하면 확인 뒤 `targets config` `include_add` / `exclude_add`
+    `{rule | edge | vwap: [code]}` 로 저장한다(2026-11-30).
   - [2026-11-30] `r016 watchlist get` 응답에 `selection{scan_date, select, vwap, edge, mtime}` (r004 header scan_date 의 선별 파일,
     없는 목록은 null) - AutoBotHtsH 관심종목 탭(날짜 / Select / EdgeAI / VWAP). r001 `ACTIVE_WATCHLIST_SIZE` 기본 90.
 - 매매 방식 현황 대시보드 (2026-11-27, 앱): 탭 `method` 의 값 `all | rule | edge | vwap`. 실행 단위 5개(규칙 / Edge AI 가상 · 실전 /
