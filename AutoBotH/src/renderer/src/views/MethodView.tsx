@@ -17,6 +17,9 @@
  *   useMethodSwitch.setUnit). 모드 / 상태 / 대상 / 오늘 / 기록 are ONE common panel that follows the tile picked: a unit's own
  *   values, or for 종합 현황 the day's totals of the six (real and paper never added together). The day's rule records belong to
  *   the rule unit in use (methodUnits.activeRuleUnit) - the other rule tile says so instead of repeating the numbers.
+ * - [2026-11-30] type=feat - "제세금 포함" (user 2026-11-30, like 보유 현황 / 매매 결과 - the same stored switch): the realized P&L of the
+ *   summary, the symbol rows, the fills, the day's result and the recent-record line are net of the estimated costs when on
+ *   (shared/fees netTrades)
  * - [2026-11-30] type=fix - the last-judged-bar read is kept while the same key is shown (a slow read was dropped whenever the next
  *   refresh came first), one read at a time
  */
@@ -28,6 +31,7 @@ import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
 import { TargetCompose } from '../components/TargetCompose';
 import { condTitle, fmtInt, fmtKrw, pnlClass } from '../lib';
+import { feeLabel, netTrades } from '../../../shared/fees';
 import { fmtKstTime } from '../../../shared/time';
 import { peek, put } from '../dataCache';
 import { showCode, staysHere, syncCode } from '../showCode';
@@ -144,6 +148,10 @@ export function MethodView() {
   const [allFilter, setAllFilter] = useState<AllFilter>('all');
 
   const method: TradeStrategy | null = tab === 'all' ? null : tab;
+  // [2026-11-30] "제세금 포함" (shared with 보유 현황 / 매매 결과): every realized figure below comes from these trades
+  const net = useStore((s) => s.feesIncluded);
+  const setNet = useStore((s) => s.setFeesIncluded);
+  const trades = useMemo(() => netTrades(snap?.trades || [], net), [snap, net]);
   const connected = status.conn === 'connected';
   const day = snap?.date || status.date;
   const replayX = snap?.replay?.cursor ?? null;
@@ -170,7 +178,7 @@ export function MethodView() {
       const d = m === 'rule' ? null : sideData[m];
       out[m] = methodRows(m, {
         symbols: snap?.symbols || [],
-        trades: snap?.trades || [],
+        trades,
         condTitle: (k) => condTitle(conditions, 'buy', k),
         reasonKo: (r) => reasonKo(r) || '',
         evalLast: d?.evals?.last,
@@ -232,13 +240,13 @@ export function MethodView() {
       if (method && m !== method) continue;
       for (const r of rowsBy[m]) if (r.stateTs && r.stateSrc) items.push({ ts: r.stateTs, method: m, mode: r.stateMode ?? (m === 'rule' ? 'live' : undefined), code: r.code, name: r.name, text: r.state });
     }
-    for (const t of snap?.trades || []) {
+    for (const t of trades) {
       const m = strategyOfTrade(t);
       if (method && m !== method) continue;
       items.push({ ts: t.ts, method: m, mode: 'live', code: t.code, name: t.name, text: `${t.side === 'BUY' ? '매수' : '매도'} 체결 ${fmtInt(t.qty)}주 @ ${t.approx ? '≈' : ''}${fmtInt(t.price)}${t.side === 'SELL' && Number.isFinite(t.pnlKrw) ? ` · ${fmtKrw(t.pnlKrw)}` : ''}` });
     }
     return items.sort((a, b) => b.ts - a.ts).slice(0, 6);
-  }, [rowsBy, snap, method]);
+  }, [rowsBy, trades, method]);
 
   const dayKo = liveNow || !day ? '오늘' : `${day.slice(4, 6)}-${day.slice(6, 8)}`;
   return (
@@ -251,7 +259,10 @@ export function MethodView() {
           {ymd(day)}
           {replayX !== null ? ' · 리플레이 시점 기준 (조작 잠김)' : status.live ? ` · 실시간${snap ? ` (${fmtKstTime(snap.generatedAt)} 갱신)` : ''}` : ' · 지난 날짜 (조작 잠김)'}
         </span>
-        <span className="chips push-right">
+        <label className="check push-right" title={`실현 손익에서 추정 비용을 뺍니다: ${feeLabel()} (보유 현황 / 매매 결과와 같은 설정)`}>
+          <input type="checkbox" checked={net} onChange={(e) => setNet(e.target.checked)} /> 제세금 포함
+        </label>
+        <span className="chips">
           <button type="button" className="chip link" title="봇 시작 / 정지 / 재시작, 한도 · 청산 기준" onClick={() => setTab('control')}>
             제어 →
           </button>
@@ -287,6 +298,7 @@ export function MethodView() {
         sel={sel}
         units={units}
         totalsBy={totalsBy}
+        net={net}
         rowsBy={rowsBy}
         lastTsBy={lastTsBy}
         watched={watchedN}
@@ -357,6 +369,8 @@ function CommonPanel(props: {
   ownsData: (k: UnitKey) => boolean;
   ruleUnit: UnitKey;
   targetsOf: (m: TradeStrategy) => { list: string[]; from: 'running' | 'stored' | 'none' | 'unknown' };
+  /** [2026-11-30] the realized figures are net of the estimated costs */
+  net?: boolean;
 }) {
   const dayKo = useContext(DayCtx);
   const { sel, totalsBy: tb, rowsBy } = props;
@@ -379,7 +393,7 @@ function CommonPanel(props: {
           {item('상태', `실행 중 ${nRun} / ${props.units.length}`, '실행 중인 봇이 신규 진입을 확인해 준 방식 수')}
           {item('대상', `감시 ${props.watched}종목`, 'r003 이 감시하는 종목 (방식이 겹쳐도 한 번만 셉니다)')}
           {item(`${dayKo} 실전`, <>매수 {real.buys} · 매도 {real.sells} · 보유 {real.hold}</>, '실제 체결 (봇 거래 로그 기준, 규칙 · Edge AI · VWAP 합)')}
-          {item('실현 손익 (실전)', <span className={pnlClass(real.sells ? real.pnl : undefined)}>{real.sells ? fmtKrw(real.pnl) : '-'}</span>, '실제 매매의 실현 손익 합 (가상 매매와 더하지 않습니다)')}
+          {item(`실현 손익 (실전${props.net ? ', 제세금 포함' : ''})`, <span className={pnlClass(real.sells ? real.pnl : undefined)}>{real.sells ? fmtKrw(real.pnl) : '-'}</span>, `실제 매매의 실현 손익 합 (가상 매매와 더하지 않습니다)${props.net ? ` - ${feeLabel()} 차감` : ''}`)}
           {item(
             `${dayKo} 가상`,
             <>
@@ -644,8 +658,11 @@ function MethodDetail(props: {
   const side: SideStrategy | null = method === 'rule' ? null : method;
   const mode = useMemo(() => strategyModes(control)[method], [control, method]);
   const shown = useMemo(() => filterMethodRows(rows, props.filter), [rows, props.filter]);
-  const fills = useMemo(() => (snap?.trades || []).filter((t) => strategyOfTrade(t) === method).sort((a, b) => b.ts - a.ts), [snap, method]);
-  const daySum = useMemo(() => strategySummary(snap?.trades || [])[method], [snap, method]);
+  // [2026-11-30] "제세금 포함" like the summary
+  const net = useStore((s) => s.feesIncluded);
+  const trades = useMemo(() => netTrades(snap?.trades || [], net), [snap, net]);
+  const fills = useMemo(() => trades.filter((t) => strategyOfTrade(t) === method).sort((a, b) => b.ts - a.ts), [trades, method]);
+  const daySum = useMemo(() => strategySummary(trades)[method], [trades, method]);
 
   const blockNote = (() => {
     if (!side) return null;
@@ -850,7 +867,7 @@ function MethodDetail(props: {
               매수 {daySum.buys} · 매도 {daySum.sells}
               {daySum.sells ? ` · ${daySum.wins}승 ${daySum.sells - daySum.wins}패` : ''}
             </dd>
-            <dt>실현 손익</dt>
+            <dt>실현 손익{net ? ' (제세금 포함)' : ''}</dt>
             <dd className={pnlClass(daySum.sells ? daySum.pnlKrw : undefined)}>{daySum.sells ? fmtKrw(daySum.pnlKrw) : '-'}</dd>
             {side && (
               <>

@@ -4,6 +4,7 @@
  *   (r001 V2_COMMISSION_PCT per side incl. exchange fees, V2_SELL_TAX_PCT securities transaction tax + rural tax on sells -
  *   r003 uses the same formula for its daily net P&L). The buy_sell log's 수익금액 is gross (price difference x qty), so the
  *   net figure is gross minus these costs
+ * - [2026-11-30] type=feat - netTrades(): the day's trades with each SELL's P&L net of the estimated costs (매매 방식 현황 "제세금 포함")
  */
 
 /** commission per side, percent of the traded value (KIS non-face-to-face ~0.014% + exchange fees) - r001 V2_COMMISSION_PCT */
@@ -30,6 +31,13 @@ export function pnlKrw(buyPrice: number, price: number, qty: number, net: boolea
 export function pnlPct(buyPrice: number, price: number, qty: number, net: boolean): number {
   if (!(buyPrice > 0) || !(qty > 0)) return NaN;
   return (pnlKrw(buyPrice, price, qty, net) / (buyPrice * qty)) * 100;
+}
+
+/** [2026-11-30] the trades as they are, or (net) every SELL that knows its buy price with pnlKrw / pnlPct net of the estimated costs -
+ *  the 보유 현황 formula; a SELL without a buy price keeps the logged gross figure */
+export function netTrades<T extends { side: string; price: number; qty: number; buyPrice?: number; pnlKrw?: number; pnlPct?: number }>(trades: T[], net: boolean): T[] {
+  if (!net) return trades;
+  return trades.map((t) => (t.side === 'SELL' && t.buyPrice && t.buyPrice > 0 && t.price > 0 && t.qty > 0 ? { ...t, pnlKrw: pnlKrw(t.buyPrice, t.price, t.qty, true), pnlPct: pnlPct(t.buyPrice, t.price, t.qty, true) } : t));
 }
 
 /** label for the switch: "수수료 0.015% x 2 + 거래세 0.20%" */

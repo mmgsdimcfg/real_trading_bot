@@ -95,7 +95,11 @@ npx vitest run
 - **Throwaway profile:** the driver passes `--user-data-dir=<outDir>/userdata`, which keeps the user's real layout and
   settings (`%APPDATA%`) untouched. The demo windows start from the default layout (차트 / 현재가 / 관심(목록)).
 - **Demo is not offline for the bot views:** the top bar still shows the real local bot status ("이 PC · 연결됨 · 봇
-  실행 중"). Don't click bot control (봇 ▾ menu) in a driver run.
+  실행 중"). Don't click bot control (봇 ▾ menu) in a driver run. `button:has-text("봇")` matched a button that opened the
+  **제어** window, with the running bot's 재시작 / 정지 buttons (2026-11-30). Never use a loose selector near the bot views.
+  Check bot views (매매 방식 현황 ...) with unit tests, or ask the user to look.
+- **The test profile persists between runs** (`<outDir>/userdata`): windows opened in an earlier run come back. Delete the
+  folder for a clean layout.
 - **`app.close()` hangs** (the quit path waits on its sessions). A plain `process.kill()` left 25 Chromium child
   processes running. The driver kills the tree with `taskkill /T /F` and exits.
 - **Piping the driver into `tail`** hid all output until exit, and looked like a hang. Redirect to a file instead
