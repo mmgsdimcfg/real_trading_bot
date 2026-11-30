@@ -62,6 +62,8 @@
 // - [2026-11-30] type=feat (marketFunds() 국내 증시자금 종합 FHKST649100C0 (100 days a call, 3 calls, reused 10 min); indexAmounts()
 //   지수 일자별 FHPUP02120000 output2 amounts (3 pages, reused 60 s); expIndex() 예상체결 전체지수 FHKUP11750000 in the auctions only;
 //   viList() VI 현황 FHPST01390000 (reused 30 s, at most 30 rows))
+// - [2026-11-30] type=feat (sectorReturns(): one page of daily index bars per sector (about 50 days, one call each, one after the
+//   other), 5 / 20 trading-day change, reused 10 minutes)
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -83,8 +85,8 @@ import {
   type WatchRow,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList } from '../shared/market';
-import { expPhase, fundsRowsOf, toExpIndex, VI_CAP, viRowsOf, FX_USD, futuresRowsToBars, HIGHLOW_CAP, highLowRowsOf, K200F, k200FrontCode, toKFutQuote, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList, SectorReturn } from '../shared/market';
+import { periodReturn, expPhase, fundsRowsOf, toExpIndex, VI_CAP, viRowsOf, FX_USD, futuresRowsToBars, HIGHLOW_CAP, highLowRowsOf, K200F, k200FrontCode, toKFutQuote, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -545,6 +547,34 @@ export class KisMarket implements MarketBackend {
       }
       return { bars: overseasPeriodRowsToBars(rows), name: name?.trim() };
     });
+  }
+
+  /** [2026-11-30] the 업종 panel's 1주 / 1개월: each sector's daily closes (one page), reused 10 minutes */
+  private secRet = new Map<string, { at: number; rows: SectorReturn[] }>();
+  private secRetBusy = new Map<string, Promise<SectorReturn[]>>();
+  async sectorReturns(code: string): Promise<SectorReturn[]> {
+    const hit = this.secRet.get(code);
+    if (hit && Date.now() - hit.at < 600_000) return hit.rows;
+    let p = this.secRetBusy.get(code);
+    if (!p) {
+      p = (async () => {
+        const secs = await this.indexSectors(code);
+        const rows: SectorReturn[] = [];
+        for (const s of secs) {
+          try {
+            const { bars } = await this.periodBars(s.code, 'D', true, 1);
+            const closes = bars.map((b) => b.c);
+            rows.push({ code: s.code, w1: periodReturn(closes, 5), m1: periodReturn(closes, 20) });
+          } catch {
+            rows.push({ code: s.code, w1: NaN, m1: NaN });
+          }
+        }
+        this.secRet.set(code, { at: Date.now(), rows });
+        return rows;
+      })().finally(() => this.secRetBusy.delete(code));
+      this.secRetBusy.set(code, p);
+    }
+    return p;
   }
 
   /** [2026-11-30] 증시자금: 3 calls of 100 days, paged back by date; reused 10 minutes (the data changes once a day) */

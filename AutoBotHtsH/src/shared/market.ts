@@ -20,6 +20,7 @@
 //   k200FrontCode; KFutQuote with the basis; futuresRowsToBars) and USD/KRW (FX_USD, KIS 해외 기간별시세 market X, no minute bars))
 // - [2026-11-30] type=feat (Round 3: marketFunds() 증시자금 (고객예탁금 / 신용융자 / 미수금, 억원), indexAmounts() daily traded amount,
 //   expIndex() 예상지수 before the open / close, viList() VI 발동 종목 - parsers fundsRowsOf / viRowsOf / toExpIndex)
+// - [2026-11-30] type=feat (Round 4: sectorReturns() - each sector's 1-week / 1-month change from its daily closes (periodReturns))
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -186,6 +187,8 @@ export interface MarketBackend {
   expIndex(code: string): Promise<ExpIndex | null>;
   /** [2026-11-30] today's VI (volatility interruption) stocks of the index's market, newest first */
   viList(code: string): Promise<ViList>;
+  /** [2026-11-30] the sectors of a domestic index with their 1-week (5 trading days) / 1-month (20) change % */
+  sectorReturns(code: string): Promise<SectorReturn[]>;
   info(code: string): Promise<InfoField[]>;
   multi(codes: string[]): Promise<WatchRow[]>;
   rank(req: RankReq): Promise<RankRow[]>;
@@ -252,6 +255,19 @@ export function toExpIndex(o: Record<string, string>, phase: 'open' | 'close'): 
 export function expPhase(hm: string): 'open' | 'close' | '' {
   return hm >= '0830' && hm < '0900' ? 'open' : hm >= '1520' && hm < '1530' ? 'close' : '';
 }
+export interface SectorReturn {
+  code: string;
+  /** % change over 5 / 20 trading days (NaN when the bars are too few) */
+  w1: number;
+  m1: number;
+}
+/** [2026-11-30] % change of the newest close over `back` bars (closes oldest first); NaN when too short */
+export function periodReturn(closes: number[], back: number): number {
+  const n = closes.length;
+  if (n <= back || !(closes[n - 1 - back] > 0)) return NaN;
+  return (closes[n - 1] / closes[n - 1 - back] - 1) * 100;
+}
+
 export interface ViRow {
   code: string;
   name: string;

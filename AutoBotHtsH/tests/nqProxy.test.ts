@@ -332,3 +332,16 @@ describe('[2026-11-30] round 3: funds, amounts, expected index, VI', () => {
     expect(restEndpoint('inquire_vi_status')).toMatchObject({ trId: 'FHPST01390000' });
   });
 });
+
+import { periodReturn } from '../src/shared/market';
+
+describe('[2026-11-30] round 4: sector period returns', () => {
+  it('change over n bars back, NaN when too short', () => {
+    const c = [100, 101, 102, 103, 104, 105, 110];
+    expect(periodReturn(c, 5)).toBeCloseTo((110 / 101 - 1) * 100, 6);
+    expect(periodReturn(c, 6)).toBeCloseTo(10, 6);
+    expect(Number.isNaN(periodReturn(c, 7))).toBe(true);
+    expect(Number.isNaN(periodReturn([0, 5], 1))).toBe(true);
+    expect(restEndpoint('exp_total_index')).toMatchObject({ trId: 'FHKUP11750000' });
+  });
+});

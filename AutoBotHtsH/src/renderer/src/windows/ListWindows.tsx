@@ -1,4 +1,7 @@
 // Update log
+// - [2026-11-30] type=feat (Index window, recommended round 4 (user batch choice): the 업종 panel shows 오늘 / 1주 / 1개월 change
+//   (sectorReturns) as a list or a heatmap (opts.idxSecPer / idxSecView); 알림 rules per card (change % or value, at / above or below;
+//   opts.idxAlerts; once a day, Windows notification + beep, display only); 분할: a second card's chart under the main one (opts.idxSplit))
 // - [2026-11-30] type=feat (Index window, recommended round 3 (user batch choice): panes 증시자금 (고객예탁금 / 신용융자) and 거래대금 for the
 //   KOSPI / KOSDAQ / KOSPI200 cards (day..year bars); 예상지수 on those cards during the auctions (08:30 - 09:00, 15:20 - 15:30); a VI
 //   button with today's VI stocks of the market (active ones first in count; a click opens the stock's chart))
@@ -109,7 +112,7 @@ import { AlarmMark, useTodayAlerts } from '../components/AlarmMark';
 import { nextWatchSort, sortWatch, WATCH_COL_LABEL, WATCH_COLS, watchSortOf, type WatchCol, type WatchSort, type WatchSortKey } from '../watchSort';
 import { PriceChart } from '../components/PriceChart';
 import type { Quote, RankRow, WatchRow } from '../../../shared/kis';
-import type { AmountDay, ExpIndex, FundsDay, ViList, KFutQuote, ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow, Breadth } from '../../../shared/market';
+import type { AmountDay, ExpIndex, FundsDay, ViList, KFutQuote, ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow, SectorReturn, Breadth } from '../../../shared/market';
 import { expPhase, FX_USD, HIGHLOW_CAP, VI_CAP, INDEX_INV_MARKET, INDEXES, K200F, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 import { MIN_SIZES, type ChartKind } from '../../../shared/price';
@@ -580,6 +583,26 @@ const FUT_SEL = 'nqf';
 const KF_SEL = 'kf';
 const FX_SEL = 'fx';
 /** [2026-11-30] what the 비교 select can draw over the chart: key -> chart code */
+/** [2026-11-30] every card key of the index window (alerts / 분할) */
+const CARD_KEYS = [...INDEXES.map((i) => i.code), KF_SEL, FUT_SEL, FX_SEL, PROXY_SEL];
+function cardLabel(s: string): string {
+  return INDEXES.find((i) => i.code === s)?.name ?? (s === KF_SEL ? K200F.name : s === FUT_SEL ? NQ_FUTURES.name : s === FX_SEL ? FX_USD.name : s === PROXY_SEL ? NQ_PROXY.name : s);
+}
+/** the chart request of a card (the main chart adds the sector choice itself) */
+function idxReqOf(s: string, kind: ChartKind, n: number) {
+  if (s === PROXY_SEL) return { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) };
+  return { code: s === FUT_SEL ? NQ_FUTURES.code : s === KF_SEL ? K200F.code : s === FX_SEL ? FX_USD.code : s, kind, n, index: true };
+}
+/** the quote call of a card and its value / change % (alerts) */
+function quoteCallOf(s: string): [string, unknown[]] {
+  return s === KF_SEL ? ['k200Futures', []] : s === FX_SEL ? ['fxQuote', []] : s === FUT_SEL ? ['nqFutures', []] : s === PROXY_SEL ? ['quote', [NQ_PROXY.code]] : ['index', [s]];
+}
+function quoteValOf(s: string, d: unknown): { value: number; pct: number } | null {
+  if (!d || typeof d !== 'object') return null;
+  const o = d as { value?: number; price?: number; changePct?: number };
+  const value = s === PROXY_SEL ? o.price : o.value;
+  return typeof value === 'number' && typeof o.changePct === 'number' ? { value, pct: o.changePct } : null;
+}
 const CMP_CHOICES: { k: string; label: string; code: string }[] = [
   { k: '0001', label: 'KOSPI', code: '0001' },
   { k: '1001', label: 'KOSDAQ', code: '1001' },
@@ -641,6 +664,7 @@ const IDX_KINDS: [ChartKind, string][] = [
 /** [2026-11-30] indicators the index window offers: everything of the chart window except VWAP (투자자 누적 since the investor round:
  *  the market's net buying for a domestic index, the ETF's own for the ETF card; none for the futures card) */
 const IDX_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'vwap' && k !== 'basis');
+const IDX_ALL_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'vwap');
 const IDX_IND_KEYS_FUT = IDX_IND_KEYS.filter((k) => k !== 'investor' && !MARKET_PANES.includes(k));
 /** [2026-11-30] 프로그램 is a domestic market's data: not for the ETF card */
 const IDX_IND_KEYS_ETF = IDX_IND_KEYS.filter((k) => !MARKET_PANES.includes(k));
@@ -649,48 +673,218 @@ const IDX_IND_KEYS_KF = [...IDX_IND_KEYS_FUT, 'basis'] as IndicatorKey[];
 const IDX_INV_TITLE = '투자자 누적 순매수(억원) - 이 지수 시장 전체의 개인 / 외국인 / 기관 (KIS 시장별 투자자매매동향), 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
 /** '+1,234' / '-567' (억원, whole) */
 const fmtEok = (v: number) => `${v > 0 ? '+' : ''}${fmtInt(Math.round(v))}`;
-/** [2026-11-30] the 업종 panel: industry sectors of the card's market, change % with a bar (the longest = the largest move shown) */
-function SectorPanel({ rows, error, sort, onSort, picked, onPick }: { rows: SectorRow[] | null; error: string; sort: 'pct' | 'code'; onSort: (s: 'pct' | 'code') => void; picked: string; onPick: (r: SectorRow) => void }) {
-  const list = useMemo(() => (rows ? (sort === 'pct' ? [...rows].sort((a, b) => b.changePct - a.changePct) : rows) : []), [rows, sort]);
-  const max = Math.max(0.5, ...list.map((r) => Math.abs(r.changePct)));
-  const up = list.filter((r) => r.changePct > 0).length;
-  const down = list.filter((r) => r.changePct < 0).length;
+/** [2026-11-30] the 업종 panel: industry sectors of the card's market - today's change (or 1주 / 1개월, round 4) as a list with bars or
+ *  as a heatmap (tile size by today's traded amount, colour by the change) */
+type SecPer = 'day' | 'w1' | 'm1';
+const SEC_PER_LABEL: Record<SecPer, string> = { day: '오늘', w1: '1주', m1: '1개월' };
+function SectorPanel(props: {
+  rows: SectorRow[] | null;
+  error: string;
+  returns: SectorReturn[] | null;
+  retError: string;
+  period: SecPer;
+  onPeriod: (p: SecPer) => void;
+  view: 'list' | 'heat';
+  onView: (v: 'list' | 'heat') => void;
+  sort: 'pct' | 'code';
+  onSort: (s: 'pct' | 'code') => void;
+  picked: string;
+  onPick: (r: SectorRow) => void;
+}) {
+  const { rows, error, returns, period, view, sort, picked, onPick } = props;
+  const pctOf = useMemo(() => {
+    const ret = new Map((returns ?? []).map((x) => [x.code, x]));
+    return (r: SectorRow) => (period === 'day' ? r.changePct : (ret.get(r.code)?.[period] ?? NaN));
+  }, [returns, period]);
+  const list = useMemo(() => (rows ? (sort === 'pct' ? [...rows].sort((a, b) => { const ka = pctOf(a); const kb = pctOf(b); return (Number.isFinite(kb) ? kb : -Infinity) - (Number.isFinite(ka) ? ka : -Infinity) || 0; }) : rows) : []), [rows, sort, pctOf]);
+  const vals = list.map(pctOf).filter((v) => Number.isFinite(v));
+  const max = Math.max(0.5, ...vals.map((v) => Math.abs(v)));
+  const up = vals.filter((v) => v > 0).length;
+  const down = vals.filter((v) => v < 0).length;
+  const totalAmt = list.reduce((a, r) => a + Math.max(0, r.amount), 0) || 1;
+  const waiting = period !== 'day' && !returns;
+  const tip = (r: SectorRow) => `${r.name} (${r.code}) ${fmtNum(r.value)} · 오늘 ${fmtPct(r.changePct)}${period !== 'day' ? ` · ${SEC_PER_LABEL[period]} ${Number.isFinite(pctOf(r)) ? fmtPct(pctOf(r)) : '-'}` : ''} · 거래대금 ${fmtInt(Math.round(r.amount / 100))}억원 - 누르면 이 업종 차트`;
   return (
-    <div className="idx-sec">
+    <div className={`idx-sec ${view === 'heat' ? 'heat' : ''}`}>
       <div className="idx-sec-head">
-        <b>업종 등락률</b>
-        <button className="mini" onClick={() => onSort(sort === 'pct' ? 'code' : 'pct')} title="등락률 순 / 업종 코드 순">
+        <b>업종</b>
+        <span className="seg">
+          {(['day', 'w1', 'm1'] as SecPer[]).map((p) => (
+            <button key={p} className={period === p ? 'on' : ''} onClick={() => props.onPeriod(p)} title={p === 'day' ? '오늘 등락률' : `${SEC_PER_LABEL[p]} 등락률 (${p === 'w1' ? 5 : 20} 거래일 전 종가 대비)`}>
+              {SEC_PER_LABEL[p]}
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="idx-sec-head">
+        <span className="seg">
+          <button className={view === 'list' ? 'on' : ''} onClick={() => props.onView('list')}>
+            목록
+          </button>
+          <button className={view === 'heat' ? 'on' : ''} onClick={() => props.onView('heat')} title="타일 크기 = 오늘 거래대금, 색 = 등락률">
+            히트맵
+          </button>
+        </span>
+        <button className="mini" onClick={() => props.onSort(sort === 'pct' ? 'code' : 'pct')} title="등락률 순 / 업종 코드 순">
           {sort === 'pct' ? '등락순' : '업종순'}
         </button>
       </div>
       {list.length > 0 && (
         <div className="muted small idx-sec-sum">
-          <span className="up">▲{up}</span> <span className="down">▼{down}</span> / {list.length}업종
+          <span className="up">▲{up}</span> <span className="down">▼{down}</span> / {list.length}업종{period !== 'day' ? ` · ${SEC_PER_LABEL[period]}` : ''}
         </div>
       )}
       {!rows && <div className="muted small">{error || '불러오는 중…'}</div>}
       {rows && !rows.length && <div className="muted small">업종 시세 없음</div>}
-      {list.map((r) => (
-        <button
-          key={r.code}
-          className={`idx-sec-row ${picked === r.code ? 'on' : ''}`}
-          onClick={() => onPick(r)}
-          title={`${r.name} (${r.code}) ${fmtNum(r.value)} ${r.change > 0 ? '+' : ''}${fmtNum(r.change)} · 거래대금 ${fmtInt(Math.round(r.amount / 100))}억원 - 누르면 이 업종 차트`}
-        >
-          <span className="idx-sec-name">{r.name}</span>
-          <span className="idx-sec-bar">
-            <i className={upDown(Math.sign(r.changePct))} style={{ width: `${(Math.abs(r.changePct) / max) * 100}%` }} />
-          </span>
-          <b className={upDown(Math.sign(r.changePct))}>{fmtPct(r.changePct)}</b>
+      {waiting && <div className="muted small">{props.retError || '업종별 일봉 불러오는 중… (처음 한 번 수십 초)'}</div>}
+      {view === 'heat' ? (
+        <div className="idx-heat">
+          {list.map((r) => {
+            const v = pctOf(r);
+            const k = Number.isFinite(v) ? Math.abs(v) / max : 0;
+            const col = v > 0 ? 'var(--up)' : v < 0 ? 'var(--down)' : 'var(--border)';
+            return (
+              <button
+                key={r.code}
+                className={`idx-heat-tile ${picked === r.code ? 'on' : ''}`}
+                style={{ flexGrow: Math.max(1, Math.round((Math.max(0, r.amount) / totalAmt) * 100)), background: `color-mix(in srgb, ${col} ${Math.round(12 + k * 55)}%, var(--surface-2))` }}
+                onClick={() => onPick(r)}
+                title={tip(r)}
+              >
+                <span className="idx-sec-name">{r.name}</span>
+                <b>{Number.isFinite(v) ? fmtPct(v) : '-'}</b>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        list.map((r) => {
+          const v = pctOf(r);
+          return (
+            <button key={r.code} className={`idx-sec-row ${picked === r.code ? 'on' : ''}`} onClick={() => onPick(r)} title={tip(r)}>
+              <span className="idx-sec-name">{r.name}</span>
+              <span className="idx-sec-bar">
+                <i className={upDown(Math.sign(v || 0))} style={{ width: `${Number.isFinite(v) ? (Math.abs(v) / max) * 100 : 0}%` }} />
+              </span>
+              <b className={upDown(Math.sign(v || 0))}>{Number.isFinite(v) ? fmtPct(v) : '-'}</b>
+            </button>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+/** [2026-11-30] index alerts (round 4): a rule per card - change % or value at / above or at / below a number; fires once a day while
+ *  the index window is open (Windows notification + a short beep). Display only: nothing trades on it */
+type IdxAlert = { id: string; sel: string; kind: 'pct' | 'level'; dir: 'ge' | 'le'; value: number; firedOn?: string; firedAt?: number; firedVal?: number };
+const alertText = (a: IdxAlert) => `${cardLabel(a.sel)} ${a.kind === 'pct' ? '등락률' : '값'} ${a.dir === 'ge' ? '≥' : '≤'} ${a.kind === 'pct' ? `${a.value}%` : fmtNum(a.value)}`;
+function beep() {
+  try {
+    const ac = new AudioContext();
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.frequency.value = 880;
+    g.gain.value = 0.08;
+    o.connect(g).connect(ac.destination);
+    o.start();
+    o.stop(ac.currentTime + 0.25);
+    o.onended = () => void ac.close();
+  } catch {
+    /* no audio */
+  }
+}
+function AlertWatch({ rule, onFire }: { rule: IdxAlert; onFire: (r: IdxAlert, v: number) => void }) {
+  const [method, args] = quoteCallOf(rule.sel);
+  const q = useCall<unknown>(method, args, 10000);
+  useEffect(() => {
+    if (!q.data || rule.firedOn === kstToday()) return;
+    const v = quoteValOf(rule.sel, q.data);
+    if (!v) return;
+    const x = rule.kind === 'pct' ? v.pct : v.value;
+    if (!Number.isFinite(x)) return;
+    if (rule.dir === 'ge' ? x >= rule.value : x <= rule.value) onFire(rule, x);
+  }, [q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+function AlertPanel({ alerts, sel, onChange }: { alerts: IdxAlert[]; sel: string; onChange: (a: IdxAlert[]) => void }) {
+  const [f, setF] = useState<{ sel: string; kind: 'pct' | 'level'; dir: 'ge' | 'le'; value: string }>({ sel, kind: 'pct', dir: 'ge', value: '' });
+  const v = Number(f.value);
+  return (
+    <div className="idx-alert-pop">
+      {alerts.length ? (
+        alerts.map((a) => (
+          <div key={a.id} className="idx-alert-row">
+            <span>{alertText(a)}</span>
+            {a.firedOn === kstToday() ? (
+              <span className="warn-text small" title="오늘 알림을 보냈습니다 - 내일 다시 켜집니다">
+                {new Date((a.firedAt ?? 0) + 9 * 3600_000).toISOString().slice(11, 16)} 알림{a.firedVal !== undefined ? ` (${a.kind === 'pct' ? fmtPct(a.firedVal) : fmtNum(a.firedVal)})` : ''}
+                <button className="mini" onClick={() => onChange(alerts.map((x) => (x.id === a.id ? { ...x, firedOn: undefined } : x)))} title="오늘 다시 켜기">
+                  ↺
+                </button>
+              </span>
+            ) : (
+              <span className="muted small">대기</span>
+            )}
+            <button className="mini" onClick={() => onChange(alerts.filter((x) => x.id !== a.id))} title="지우기">
+              ✕
+            </button>
+          </div>
+        ))
+      ) : (
+        <div className="muted small">알림 없음 - 아래에서 추가</div>
+      )}
+      <div className="idx-alert-add">
+        <select value={f.sel} onChange={(e) => setF({ ...f, sel: e.target.value })}>
+          {CARD_KEYS.map((k) => (
+            <option key={k} value={k}>
+              {cardLabel(k)}
+            </option>
+          ))}
+        </select>
+        <select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as 'pct' | 'level' })}>
+          <option value="pct">등락률(%)</option>
+          <option value="level">값</option>
+        </select>
+        <select value={f.dir} onChange={(e) => setF({ ...f, dir: e.target.value as 'ge' | 'le' })}>
+          <option value="ge">이상</option>
+          <option value="le">이하</option>
+        </select>
+        <input type="number" step="any" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} placeholder={f.kind === 'pct' ? '예: -2' : '예: 5000'} style={{ width: 80 }} />
+        <button disabled={f.value === '' || !Number.isFinite(v)} onClick={() => (onChange([...alerts, { id: `${Date.now()}`, sel: f.sel, kind: f.kind, dir: f.dir, value: v }]), setF({ ...f, value: '' }))}>
+          추가
         </button>
-      ))}
+      </div>
+      <div className="muted small">지수 창이 열려 있는 동안 10초마다 확인, 하루 한 번 알림 (조건이 이미 맞으면 바로 알림). 매매와 무관.</div>
+    </div>
+  );
+}
+
+/** [2026-11-30] 2분할 (round 4): a second card's chart under the main one, same bar size, candles + MA + volume */
+function SplitChart({ s, kind, n, style, height, onClose }: { s: string; kind: ChartKind; n: number; style: (typeof IDX_STYLES)[number]; height: number; onClose: () => void }) {
+  const c = useCall<ChartRes>('chart', [idxReqOf(s, kind, n)], kind === 'min' ? 30000 : 60000);
+  return (
+    <div className="idx-split">
+      <div className="idx-split-head">
+        <b>{cardLabel(s)}</b>
+        {c.data?.note && <span className="muted small"> · {c.data.note}</span>}
+        <button className="mini" onClick={onClose} title="분할 닫기">
+          ✕
+        </button>
+      </div>
+      {c.data?.bars.length ? (
+        <PriceChart bars={c.data.bars} kind={kind} n={n} indicators={['ma']} style={style} priceDigits={s === PROXY_SEL ? 0 : 2} volume trades={[]} date="" mode="index" axis="right" left={4} right={64} height={height} interactive tooltip />
+      ) : (
+        <div className="empty small">{c.error || (c.data ? c.data.note || '데이터 없음' : '불러오는 중…')}</div>
+      )}
     </div>
   );
 }
 
 const kstToday = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
 export function idxIndOf(v: unknown, ichi: unknown): IndicatorKey[] {
-  if (Array.isArray(v)) return IDX_IND_KEYS.filter((k) => v.includes(k));
+  // [2026-11-30] every key some card offers (the futures card's 베이시스 too) - the card's own menu decides what is drawn
+  if (Array.isArray(v)) return IDX_ALL_KEYS.filter((k) => v.includes(k));
   return ichi === false ? ['ma'] : ['ma', 'ichimoku'];
 }
 const IDX_STYLES = ['candle', 'ohlc', 'line'] as const;
@@ -712,6 +906,26 @@ export function IndexWindow({ win }: { win: Win }) {
   const chartCode = sub ? sub.code : sel;
   const secOn = win.opts.idxSec !== false;
   const secSort: 'pct' | 'code' = win.opts.idxSecSort === 'code' ? 'code' : 'pct';
+  const secPer: SecPer = win.opts.idxSecPer === 'w1' || win.opts.idxSecPer === 'm1' ? win.opts.idxSecPer : 'day';
+  const secView: 'list' | 'heat' = win.opts.idxSecView === 'heat' ? 'heat' : 'list';
+  /** [2026-11-30] 분할: the second card (not the main card itself) */
+  const split = typeof win.opts.idxSplit === 'string' && CARD_KEYS.includes(win.opts.idxSplit) && win.opts.idxSplit !== sel ? (win.opts.idxSplit as string) : null;
+  /** [2026-11-30] alert rules of this window */
+  const alerts = (Array.isArray(win.opts.idxAlerts) ? win.opts.idxAlerts : []) as IdxAlert[];
+  const setAlerts = (a: IdxAlert[]) => setOpts(win.id, { idxAlerts: a });
+  const fireAlert = (r: IdxAlert, v: number) => {
+    const cur = ((useStore.getState().wins.find((w) => w.id === win.id)?.opts.idxAlerts as IdxAlert[] | undefined) ?? []).find((x) => x.id === r.id);
+    if (!cur || cur.firedOn === kstToday()) return;
+    const latest = (useStore.getState().wins.find((w) => w.id === win.id)?.opts.idxAlerts as IdxAlert[] | undefined) ?? [];
+    setOpts(win.id, { idxAlerts: latest.map((x) => (x.id === r.id ? { ...x, firedOn: kstToday(), firedAt: Date.now(), firedVal: v } : x)) });
+    const body = `${alertText(r)} - 지금 ${r.kind === 'pct' ? fmtPct(v) : fmtNum(v)}`;
+    try {
+      new Notification('지수 알림', { body });
+    } catch {
+      /* notifications off */
+    }
+    beep();
+  };
   const kind: ChartKind = IDX_KINDS.some(([k]) => k === win.opts.idxKind) ? (win.opts.idxKind as ChartKind) : 'min';
   const n = kind === 'min' && MIN_SIZES.includes(Number(win.opts.idxN)) ? Number(win.opts.idxN) : 1;
   /** [2026-11-30] the chart's indicators (overlays + 보조지표 panes, the chart window's choice list); a window that only had the
@@ -731,7 +945,7 @@ export function IndexWindow({ win }: { win: Win }) {
   const drawKey = sub ? `${sel}/${sub.code}` : sel;
   const draw: IdxDraw = draws[drawKey] || { h: [], t: [] };
   const saveDraw = (d: IdxDraw) => setOpts(win.id, { idxDraw: { ...draws, [drawKey]: d } });
-  const [panel, setPanel] = useState<'' | 'ind' | 'params' | 'vi'>('');
+  const [panel, setPanel] = useState<'' | 'ind' | 'params' | 'vi' | 'alert'>('');
   const indRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
   /** [2026-11-30] 투자자 누적 pane: the index market's net buying (억원) or the ETF's own (shares); day..year bars only */
   const domestic = sel in INDEX_INV_MARKET;
@@ -748,6 +962,7 @@ export function IndexWindow({ win }: { win: Win }) {
   /** [2026-11-30] 프로그램 pane: domestic cards only; day..year = cumulative, minutes = today's running total */
   const pgmPane = ind.includes('program') && domestic && !sub;
   const sec = useCall<SectorRow[]>('indexSectors', [sel], 30000, domestic && secOn);
+  const secRet = useCall<SectorReturn[]>('sectorReturns', [sel], 600000, domestic && secOn && secPer !== 'day');
   /** [2026-11-30] 등락 종목 pane: the counts this app recorded (asked every minute for a domestic card - that also keeps recording) */
   const brPane = ind.some((k) => RECORD_PANES.includes(k)) && domestic && !sub;
   /** [2026-11-30] 증시자금 / 거래대금 panes (day..year bars, domestic cards) */
@@ -770,8 +985,8 @@ export function IndexWindow({ win }: { win: Win }) {
   const pgmNote = !pgmPane ? '' : pgSrc.error && !pgSrc.data ? `조회 오류: ${pgSrc.error}` : !pgSrc.data ? '불러오는 중…' : pgSrc.data.length ? '' : '프로그램 데이터 없음';
   const pgFirst = intraday && pgM.data?.length ? pgM.data[0].hm : '';
   const chartInd = useMemo(
-    () => ind.filter((k) => (k !== 'investor' || invPane) && (k !== 'program' || pgmPane) && (!RECORD_PANES.includes(k) || brPane) && (k !== 'funds' || fundsPane) && (k !== 'amount' || amtPane)),
-    [ind.join(), invPane, pgmPane, brPane, fundsPane, amtPane], // eslint-disable-line react-hooks/exhaustive-deps
+    () => ind.filter((k) => (k !== 'investor' || invPane) && (k !== 'program' || pgmPane) && (!RECORD_PANES.includes(k) || brPane) && (k !== 'funds' || fundsPane) && (k !== 'amount' || amtPane) && (k !== 'basis' || (kf && ind.includes('basis')))),
+    [ind.join(), invPane, pgmPane, brPane, fundsPane, amtPane, kf], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const hlNow = brd.data?.highLow;
   const hlTxt = (n: number) => (n >= HIGHLOW_CAP ? `${HIGHLOW_CAP}+` : String(n));
@@ -808,6 +1023,7 @@ export function IndexWindow({ win }: { win: Win }) {
   const futLag = futAt === null ? null : Math.max(0, Math.round((now - futAt - 60_000) / 60_000));
   const box = useRef<HTMLDivElement>(null);
   const [ch, setCh] = useState(220);
+  const mainH = Math.max(120, Math.round((ch - 24) * 0.58));
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -913,6 +1129,25 @@ export function IndexWindow({ win }: { win: Win }) {
             ))}
           </span>
         )}
+        <select value={split ?? ''} onChange={(e) => setOpts(win.id, { idxSplit: e.target.value || null })} title="다른 카드의 차트를 아래에 함께 (같은 봉 단위)">
+          <option value="">분할 없음</option>
+          {CARD_KEYS.filter((k) => k !== sel).map((k) => (
+            <option key={k} value={k}>
+              분할: {cardLabel(k)}
+            </option>
+          ))}
+        </select>
+        <span className="dropdown">
+          <button className={panel === 'alert' ? 'on' : ''} onClick={() => setPanel(panel === 'alert' ? '' : 'alert')} title="지수 알림 - 등락률 / 값이 정한 수를 넘으면 알림 (하루 한 번, 매매와 무관)">
+            알림{alerts.length ? ` (${alerts.length})` : ''}
+            {alerts.some((a) => a.firedOn === kstToday()) && <b className="warn-text"> ●</b>} ▾
+          </button>
+          {panel === 'alert' && (
+            <FloatPop className="popover" onMouseDown={(e) => e.stopPropagation()}>
+              <AlertPanel alerts={alerts} sel={sel} onChange={setAlerts} />
+            </FloatPop>
+          )}
+        </span>
         {domestic && (
           <span className="dropdown">
             <button className={panel === 'vi' ? 'on' : ''} onClick={() => setPanel(panel === 'vi' ? '' : 'vi')} title="오늘 VI(변동성 완화장치) 발동 종목 - 이 지수 시장 (KIS VI 현황)">
@@ -1091,6 +1326,9 @@ export function IndexWindow({ win }: { win: Win }) {
           </p>
         </div>
       )}
+      {alerts.map((a) => (
+        <AlertWatch key={a.id} rule={a} onFire={fireAlert} />
+      ))}
       <div className="idx-body">
       <div className="idx-chart" ref={box} onMouseDown={() => panel && setPanel('')}>
         {c.data?.bars.length ? (
@@ -1132,10 +1370,11 @@ export function IndexWindow({ win }: { win: Win }) {
             paneHeights={win.opts.idxPaneH as Record<string, number> | undefined}
             onPaneHeights={(m) => setOpts(win.id, { idxPaneH: m })}
             onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { idxVol: false }) : setOpts(win.id, { idxInd: ind.filter((x) => x !== k) }))}
-            trades={[]} date="" mode="index" axis="right" left={4} right={64} height={ch} interactive tooltip={tip} />
+            trades={[]} date="" mode="index" axis="right" left={4} right={64} height={split ? mainH : ch} interactive tooltip={tip} />
         ) : (
           <div className="empty small">{c.error || '지수 차트 불러오는 중…'}</div>
         )}
+        {split && <SplitChart s={split} kind={kind} n={n} style={style} height={Math.max(100, ch - mainH - 24)} onClose={() => setOpts(win.id, { idxSplit: null })} />}
       </div>
       {domestic && secOn && (
         <SectorPanel
@@ -1143,6 +1382,12 @@ export function IndexWindow({ win }: { win: Win }) {
           error={sec.error}
           sort={secSort}
           onSort={(s) => setOpts(win.id, { idxSecSort: s })}
+          returns={secRet.data}
+          retError={secRet.error}
+          period={secPer}
+          onPeriod={(p) => setOpts(win.id, { idxSecPer: p })}
+          view={secView}
+          onView={(v) => setOpts(win.id, { idxSecView: v })}
           picked={sub?.code ?? ''}
           onPick={(r) => setOpts(win.id, { idxSub: sub?.code === r.code ? null : { p: sel, code: r.code, name: r.name } })}
         />

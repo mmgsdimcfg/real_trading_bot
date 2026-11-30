@@ -73,3 +73,9 @@ describe('[2026-11-30] index window indicators (idxIndOf)', () => {
     expect(idxIndOf(undefined, false)).toEqual(['ma']);
   });
 });
+
+describe('[2026-11-30] idxIndOf keeps the futures card 베이시스', () => {
+  it('basis survives the saved list (only the futures card draws it)', () => {
+    expect(idxIndOf(['ma', 'basis'], undefined)).toEqual(['ma', 'basis']);
+  });
+});

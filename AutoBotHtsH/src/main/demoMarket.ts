@@ -11,11 +11,12 @@
 // - [2026-11-30] type=feat (indexBreadth(): fake 신고가 / 신저가 counts and lists, today's investor running totals by minute)
 // - [2026-11-30] type=feat (k200Futures() / fxQuote() and their charts (K200F, FX@KRW - no minutes); VKOSPI level)
 // - [2026-11-30] type=feat (marketFunds() / indexAmounts() / expIndex() / viList(): fake 증시자금, 거래대금, 예상지수, VI)
+// - [2026-11-30] type=feat (sectorReturns(): fake 1-week / 1-month sector changes)
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList, SectorReturn } from '../shared/market';
 import { expPhase, FX_USD, INDEXES, K200F, k200FrontCode, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
@@ -227,7 +228,10 @@ export class DemoMarket implements MarketBackend {
         const day = d[d.length - k];
         bars.push(...minuteSeries(code, day.t, k === 1 ? this.last(code).price : day.c, day.o));
       }
-      return { bars: resampleMinuteBars(bars, Math.max(1, req.n)), name: DEMO_MASTER.find((m) => m.code === req.code)?.name };
+      // [2026-11-30] index minutes at the index level (they were the raw walk - the change % vs the index quote was thousands of %)
+      const km = req.index ? (DEMO_LEVEL[req.code] ?? 342.6) / d[d.length - 1].c : 1;
+      const mb = km === 1 ? bars : bars.map((b) => ({ ...b, o: b.o * km, h: b.h * km, l: b.l * km, c: b.c * km }));
+      return { bars: resampleMinuteBars(mb, Math.max(1, req.n)), name: DEMO_MASTER.find((m) => m.code === req.code)?.name };
     }
     // index charts: scale the synthetic walk to the index level shown in the index quote
     const k = req.index ? (DEMO_LEVEL[req.code] ?? 342.6) / d[d.length - 1].c : 1;
@@ -280,6 +284,11 @@ export class DemoMarket implements MarketBackend {
         const o = Math.round(-drift * 0.4 + (r() - 0.5) * 5000);
         return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, personAmt: (-f - o) * 100, foreignAmt: f * 100, institutionAmt: o * 100 };
       });
+  }
+
+  async sectorReturns(code: string): Promise<SectorReturn[]> {
+    const r = rng(hash(code + 'ret'));
+    return (await this.indexSectors(code)).map((s) => ({ code: s.code, w1: (r() - 0.45) * 8, m1: (r() - 0.45) * 18 }));
   }
 
   async marketFunds(): Promise<FundsDay[]> {
