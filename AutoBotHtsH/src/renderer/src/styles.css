@@ -496,7 +496,22 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .idx-card { flex: 1 1 104px; min-width: 104px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 9px; text-align: left; background: var(--surface-2); }
 .idx-card.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); }
 .idx-card b { font-size: var(--fs); font-variant-numeric: tabular-nums; }
-.idx-chart { flex: 1; min-height: 0; padding: 0 4px 4px; }
+.idx-chart { flex: 1; min-height: 0; min-width: 0; padding: 0 4px 4px; }
+/* [2026-11-30] chart | 업종 panel side by side */
+.idx-body { flex: 1; min-height: 0; display: flex; }
+.idx-sec { flex: none; width: 196px; overflow-y: auto; border-left: 1px solid var(--border); padding: 0 6px 4px; }
+.idx-sec-head { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 2px 0; background: var(--surface); }
+.idx-sec-sum { margin-bottom: 3px; }
+.idx-sec-row { display: grid; grid-template-columns: 1fr 42px 52px; align-items: center; gap: 4px; width: 100%; padding: 1px 3px; border: 1px solid transparent; background: none; text-align: left; }
+.idx-sec-row:hover { background: var(--surface-2); }
+.idx-sec-row.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.idx-sec-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.idx-sec-row b { text-align: right; font-variant-numeric: tabular-nums; font-weight: normal; }
+.idx-sec-bar { height: 6px; background: var(--surface-2); border-radius: 2px; overflow: hidden; }
+.idx-sec-bar i { display: block; height: 100%; }
+.idx-sec-bar i.up { background: var(--up); }
+.idx-sec-bar i.down { background: var(--down); }
+.idx-sub { display: inline-flex; align-items: center; gap: 3px; padding: 0 2px 0 6px; border: 1px solid var(--accent); border-radius: 3px; }
 .idx-note { padding: 0 8px 4px; }
 .idx-note p { margin: 0 0 3px; display: flex; gap: 12px; flex-wrap: wrap; }
 

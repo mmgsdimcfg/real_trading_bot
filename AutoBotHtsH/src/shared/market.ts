@@ -9,6 +9,8 @@
 //   today's row included while the market is open; marketInvestorRowsToDays)
 // - [2026-11-30] type=feat (indexProgram() / indexProgramToday(): program trading net buying of an index's market (프로그램매매 종합현황
 //   일별 / 시간), 억원 - 전체 / 비차익 / 차익; programDailyRowsToDays, programTodayRowsToMinutes)
+// - [2026-11-30] type=feat (indexSectors(): the industry sectors of an index's market with their change (국내업종 구분별전체시세);
+//   INDEX_SECTOR_QUERIES / sectorRowsOf)
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -158,6 +160,8 @@ export interface MarketBackend {
   /** [2026-11-30] today's (the newest trading day's) running program net buying by minute, oldest first. KIS serves only the last 30
    *  minutes, so the earlier minutes are the ones the app collected while it asked (kept on disk for the day) */
   indexProgramToday(code: string): Promise<ProgramMinute[]>;
+  /** [2026-11-30] the industry sectors of a domestic index (INDEXES) with value / change, in sector code order */
+  indexSectors(code: string): Promise<SectorRow[]>;
   info(code: string): Promise<InfoField[]>;
   multi(codes: string[]): Promise<WatchRow[]>;
   rank(req: RankReq): Promise<RankRow[]>;
@@ -258,6 +262,57 @@ export function overseasPeriodRowsToBars(rows: Record<string, string>[]): Bar[] 
     byT.set(t, { t, o: fnum(r.ovrs_nmix_oprc) || c, h: fnum(r.ovrs_nmix_hgpr) || c, l: fnum(r.ovrs_nmix_lwpr) || c, c, v: fnum(r.acml_vol) });
   }
   return [...byT.values()].sort((a, b) => a.t - b.t);
+}
+
+/** [2026-11-30] one industry sector index (업종) */
+export interface SectorRow {
+  code: string;
+  name: string;
+  value: number;
+  change: number;
+  changePct: number;
+  /** traded amount, million KRW */
+  amount: number;
+}
+/** [2026-11-30] 국내업종 구분별전체시세 (FHPUP02140000) calls per index card and the sector codes kept from them. Measured 2026-11-30:
+ *  KOSPI K/0 lists 종합, size groups, the 0005 - 0030 industries and other indexes; KOSDAQ Q/0 is a mixed list of unrelated indexes,
+ *  Q/3 (일반구분) gives the 1006 - 1031 industries and Q/1 adds 1015 오락·문화 (and 소속부 groups, dropped); KOSPI200 K2/0 has the
+ *  K-sectors 2009 - 2018 and 2039 among leveraged / TR variants */
+export const INDEX_SECTOR_QUERIES: Record<string, { mk: 'K' | 'Q' | 'K2'; blng: string }[]> = {
+  '0001': [{ mk: 'K', blng: '0' }],
+  '1001': [
+    { mk: 'Q', blng: '3' },
+    { mk: 'Q', blng: '1' },
+  ],
+  '2001': [{ mk: 'K2', blng: '0' }],
+};
+const SECTOR_KEEP: Record<string, (n: number) => boolean> = {
+  '0001': (n) => n >= 5 && n <= 30,
+  '1001': (n) => n >= 1005 && n <= 1031,
+  '2001': (n) => (n >= 2009 && n <= 2018) || n === 2039,
+};
+/** [2026-11-30] output2 rows of the calls above -> the industry sectors of `index`, code order, one row per code */
+export function sectorRowsOf(index: string, rows: Record<string, string>[]): SectorRow[] {
+  const keep = SECTOR_KEEP[index];
+  if (!keep) return [];
+  const byC = new Map<string, SectorRow>();
+  for (const r of rows) {
+    const code = String(r.bstp_cls_code || '');
+    if (!/^\d{4}$/.test(code) || !keep(+code) || byC.has(code)) continue;
+    const sgn = String(r.prdy_vrss_sign || '');
+    const neg = sgn === '4' || sgn === '5';
+    const diff = Math.abs(fnum(r.bstp_nmix_prdy_vrss));
+    const pct = Math.abs(fnum(r.bstp_nmix_prdy_ctrt));
+    byC.set(code, {
+      code,
+      name: String(r.hts_kor_isnm || code).replace(/\s+/g, ' ').trim(),
+      value: fnum(r.bstp_nmix_prpr),
+      change: neg ? -diff : diff,
+      changePct: neg ? -pct : pct,
+      amount: fnum(r.acml_tr_pbmn),
+    });
+  }
+  return [...byC.values()].sort((a, b) => (a.code < b.code ? -1 : 1));
 }
 
 /** [2026-11-30] program trading net buying of a market, 억원: 전체 = 차익 + 비차익 */

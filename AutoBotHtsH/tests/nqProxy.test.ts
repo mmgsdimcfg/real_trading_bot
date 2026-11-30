@@ -166,3 +166,26 @@ describe('[2026-11-30] index market program trading (프로그램매매 종합�
     expect(restEndpoint('comp_program_trade_today')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/comp-program-trade-today', trId: 'FHPPG04600101' });
   });
 });
+
+import { INDEX_SECTOR_QUERIES, sectorRowsOf } from '../src/shared/market';
+
+describe('[2026-11-30] index sectors (국내업종 구분별전체시세)', () => {
+  const row = (code: string, name: string, pct: string, sign = '2') => ({ bstp_cls_code: code, hts_kor_isnm: name, bstp_nmix_prpr: '100.5', bstp_nmix_prdy_vrss: '1.5', prdy_vrss_sign: sign, bstp_nmix_prdy_ctrt: pct, acml_tr_pbmn: '7104014' });
+  it('KOSPI keeps the 0005 - 0030 industries only (no 종합 / size groups / other indexes), code order, signed', () => {
+    const r = sectorRowsOf('0001', [row('0001', '종합', '4.80'), row('0002', '대형주', '5.14'), row('0013', '전기·전자', '6.33'), row('0005', '음식료·담배', '0.57', '5'), row('0163', '고배당50', '1.03'), row('0503', 'VKOSPI', '9.08', '5')]);
+    expect(r.map((x) => x.code)).toEqual(['0005', '0013']);
+    expect(r[0]).toMatchObject({ name: '음식료·담배', changePct: -0.57, change: -1.5, value: 100.5 });
+    expect(r[1].amount).toBe(7104014);
+  });
+  it('KOSDAQ: industries 1005 - 1031 from both calls, once each (소속부 groups / KSQ150 dropped)', () => {
+    const r = sectorRowsOf('1001', [row('1028', '전기·전자', '5.00'), row('1015', '오락·문화', '1.18'), row('1042', '우량기업', '3.76'), row('3003', 'KSQ150', '3.67'), row('1028', '전기·전자', '9.99')]);
+    expect(r.map((x) => [x.code, x.changePct])).toEqual([['1015', 1.18], ['1028', 5]]);
+    expect(INDEX_SECTOR_QUERIES['1001']).toEqual([{ mk: 'Q', blng: '3' }, { mk: 'Q', blng: '1' }]);
+  });
+  it('KOSPI200: the K-sectors only; an unknown index gives nothing; the TR is on the allowlist', () => {
+    const r = sectorRowsOf('2001', [row('2001', 'KOSPI200', '5.15'), row('2013', 'K정보기술', '7.25'), row('2025', 'K200정보기술 레버리지', '14.48'), row('2039', 'K커뮤니케이션서비스', '0.03', '5')]);
+    expect(r.map((x) => x.code)).toEqual(['2013', '2039']);
+    expect(sectorRowsOf('9999', [row('0013', 'x', '1')])).toEqual([]);
+    expect(restEndpoint('inquire_index_category_price')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/inquire-index-category-price', trId: 'FHPUP02140000' });
+  });
+});

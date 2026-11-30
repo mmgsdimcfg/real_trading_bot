@@ -6,11 +6,12 @@
 // - [2026-11-20] type=feat (investorDaily(): a year of fake investor net buying for the chart pane 투자자 누적)
 // - [2026-11-30] type=feat (indexInvestor(): 300 days of fake market investor net buying (억원) for the index window)
 // - [2026-11-30] type=feat (indexProgram() / indexProgramToday(): fake program net buying by day and today's minutes (09:00 - now))
+// - [2026-11-30] type=feat (indexSectors(): fake industry sectors per index card)
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow } from '../shared/market';
 import { INDEXES, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
@@ -271,6 +272,22 @@ export class DemoMarket implements MarketBackend {
         const o = Math.round(-drift * 0.4 + (r() - 0.5) * 5000);
         return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, personAmt: (-f - o) * 100, foreignAmt: f * 100, institutionAmt: o * 100 };
       });
+  }
+
+  async indexSectors(code: string): Promise<SectorRow[]> {
+    const names: Record<string, [string, string][]> = {
+      '0001': [['0005', '음식료·담배'], ['0008', '화학'], ['0009', '제약'], ['0011', '금속'], ['0012', '기계·장비'], ['0013', '전기·전자'], ['0015', '운송장비·부품'], ['0018', '건설'], ['0021', '금융'], ['0024', '증권']],
+      '1001': [['1011', '유통'], ['1014', '금융'], ['1023', '화학'], ['1024', '제약'], ['1027', '기계·장비'], ['1028', '전기·전자'], ['1029', '의료·정밀기기']],
+      '2001': [['2009', 'K건설'], ['2010', 'K중공업'], ['2013', 'K정보기술'], ['2014', 'K금융'], ['2018', 'K헬스케어'], ['2039', 'K커뮤니케이션서비스']],
+    };
+    const list = names[code];
+    if (!list) throw new Error(`업종 시세가 없는 지수: ${code}`);
+    return Promise.all(
+      list.map(async ([c, name]) => {
+        const q = await this.index(c);
+        return { code: c, name, value: q.value, change: q.change, changePct: q.changePct, amount: Math.round(Math.abs(q.change) * 1e5) };
+      }),
+    );
   }
 
   async indexProgram(code: string): Promise<ProgramDay[]> {

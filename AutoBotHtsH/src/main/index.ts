@@ -187,7 +187,7 @@ async function login(req: { env: KisEnv; appKey?: string; appSecret?: string; re
 }
 
 /** market methods the renderer may call - every one of them is an inquiry */
-const METHODS = ['quote', 'orderbook', 'trades', 'ticks', 'chart', 'daily', 'investor', 'investorDaily', 'info', 'multi', 'rank', 'index', 'news', 'nqFutures', 'indexInvestor', 'indexProgram', 'indexProgramToday'] as const;
+const METHODS = ['quote', 'orderbook', 'trades', 'ticks', 'chart', 'daily', 'investor', 'investorDaily', 'info', 'multi', 'rank', 'index', 'news', 'nqFutures', 'indexInvestor', 'indexProgram', 'indexProgramToday', 'indexSectors'] as const;
 type Method = (typeof METHODS)[number];
 
 ipcMain.handle('auth:state', () => authState());
@@ -388,7 +388,7 @@ async function callMarket(method: Method, args: unknown[]): Promise<Res<unknown>
   if ((method === 'quote' || method === 'orderbook' || method === 'trades' || method === 'daily' || method === 'investor' || method === 'investorDaily' || method === 'info' || method === 'news') && !isCode(String(first))) {
     return { ok: false, error: '종목 코드 형식 오류' };
   }
-  if ((method === 'indexInvestor' || method === 'indexProgram' || method === 'indexProgramToday') && !(String(first) in INDEX_INV_MARKET)) return { ok: false, error: '지수 코드 형식 오류' };
+  if ((method === 'indexInvestor' || method === 'indexProgram' || method === 'indexProgramToday' || method === 'indexSectors') && !(String(first) in INDEX_INV_MARKET)) return { ok: false, error: '지수 코드 형식 오류' };
   if (method === 'ticks' && !isCode(String((first as { code?: unknown })?.code))) return { ok: false, error: '종목 코드 형식 오류' };
   try {
     // screen tests: HTSH_DEMO_DELAY=<ms> slows the demo backend down to network-like latency

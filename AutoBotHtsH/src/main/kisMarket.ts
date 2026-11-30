@@ -49,6 +49,8 @@
 // - [2026-11-30] type=feat (indexProgram(): a year of daily program net buying of an index's market (프로그램매매 종합현황(일별)
 //   FHPPG04600001, one call), reused 60 s; indexProgramToday(): the day's running totals by minute (종합현황(시간) FHPPG04600101 gives
 //   only the last 30 minutes, no paging) collected per market across calls and kept on disk for the day (pgm_K / pgm_Q), reused 30 s)
+// - [2026-11-30] type=feat (indexSectors(): the industry sectors of an index card (국내업종 구분별전체시세 FHPUP02140000; KOSDAQ needs two
+//   calls), reused 30 s)
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -70,8 +72,8 @@ import {
   type WatchRow,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq } from '../shared/market';
-import { INDEX_INV_MARKET, INDEX_PGM_MARKET, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow } from '../shared/market';
+import { INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -828,6 +830,36 @@ export class KisMarket implements MarketBackend {
         })
         .finally(() => this.pgmMinBusy.delete(mk));
       this.pgmMinBusy.set(mk, p);
+    }
+    return p;
+  }
+
+  /** [2026-11-30] the index window's 업종 panel: industry sectors with their change, reused 30 s (the panel asks every 30 s) */
+  private sectors = new Map<string, { at: number; rows: SectorRow[] }>();
+  private sectorsBusy = new Map<string, Promise<SectorRow[]>>();
+  async indexSectors(code: string): Promise<SectorRow[]> {
+    const qs = INDEX_SECTOR_QUERIES[code];
+    if (!qs) throw new Error(`업종 시세가 없는 지수: ${code}`);
+    const hit = this.sectors.get(code);
+    if (hit && Date.now() - hit.at < 30_000) return hit.rows;
+    let p = this.sectorsBusy.get(code);
+    if (!p) {
+      p = (async () => {
+        const all: Record<string, string>[] = [];
+        for (const q of qs) {
+          const r = await this.client.get('inquire_index_category_price', { FID_COND_MRKT_DIV_CODE: 'U', FID_INPUT_ISCD: code, FID_COND_SCR_DIV_CODE: '20214', FID_MRKT_CLS_CODE: q.mk, FID_BLNG_CLS_CODE: q.blng });
+          all.push(...rowsOf(r.output2));
+        }
+        const rows = sectorRowsOf(code, all);
+        this.sectors.set(code, { at: Date.now(), rows });
+        return rows;
+      })()
+        .catch((e) => {
+          if (hit?.rows.length) return hit.rows;
+          throw e;
+        })
+        .finally(() => this.sectorsBusy.delete(code));
+      this.sectorsBusy.set(code, p);
     }
     return p;
   }

@@ -1,4 +1,9 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: 업종별 등락률 (user 2026-11-30) - a panel right of the chart with the industry sectors of the
+//   KOSPI / KOSDAQ / KOSPI200 card (국내업종 구분별전체시세, every 30 s): change % with a bar, sorted by change or by sector code
+//   (opts.idxSecSort), 업종 button shows / hides it (opts.idxSec, on at first). A click on a sector draws that sector's chart (every bar
+//   kind, all chart options; opts.idxSub, kept per card) - a click on the card or on ✕ goes back to the index. The market's 투자자 /
+//   프로그램 panes are left out while a sector is drawn (they are the market's, not the sector's))
 // - [2026-11-30] type=feat (Index window: 프로그램 매매동향 (user 2026-11-30) - pane 프로그램 in the 지표 menu for the KOSPI / KOSDAQ /
 //   KOSPI200 cards: 전체 / 비차익 / 차익 net buying of the market, 억원 (프로그램매매 종합현황). Day..year bars: summed over the 1개월 /
 //   3개월 / 6개월 / 1년 choice shared with 투자자 누적; minute bars: today's running total (KIS gives the last 30 minutes only - the
@@ -92,7 +97,7 @@ import { AlarmMark, useTodayAlerts } from '../components/AlarmMark';
 import { nextWatchSort, sortWatch, WATCH_COL_LABEL, WATCH_COLS, watchSortOf, type WatchCol, type WatchSort, type WatchSortKey } from '../watchSort';
 import { PriceChart } from '../components/PriceChart';
 import type { Quote, RankRow, WatchRow } from '../../../shared/kis';
-import type { ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType } from '../../../shared/market';
+import type { ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow } from '../../../shared/market';
 import { INDEX_INV_MARKET, INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 import { MIN_SIZES, type ChartKind } from '../../../shared/price';
@@ -584,6 +589,45 @@ const IDX_IND_KEYS_ETF = IDX_IND_KEYS.filter((k) => k !== 'program');
 const IDX_INV_TITLE = '투자자 누적 순매수(억원) - 이 지수 시장 전체의 개인 / 외국인 / 기관 (KIS 시장별 투자자매매동향), 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
 /** '+1,234' / '-567' (억원, whole) */
 const fmtEok = (v: number) => `${v > 0 ? '+' : ''}${fmtInt(Math.round(v))}`;
+/** [2026-11-30] the 업종 panel: industry sectors of the card's market, change % with a bar (the longest = the largest move shown) */
+function SectorPanel({ rows, error, sort, onSort, picked, onPick }: { rows: SectorRow[] | null; error: string; sort: 'pct' | 'code'; onSort: (s: 'pct' | 'code') => void; picked: string; onPick: (r: SectorRow) => void }) {
+  const list = useMemo(() => (rows ? (sort === 'pct' ? [...rows].sort((a, b) => b.changePct - a.changePct) : rows) : []), [rows, sort]);
+  const max = Math.max(0.5, ...list.map((r) => Math.abs(r.changePct)));
+  const up = list.filter((r) => r.changePct > 0).length;
+  const down = list.filter((r) => r.changePct < 0).length;
+  return (
+    <div className="idx-sec">
+      <div className="idx-sec-head">
+        <b>업종 등락률</b>
+        <button className="mini" onClick={() => onSort(sort === 'pct' ? 'code' : 'pct')} title="등락률 순 / 업종 코드 순">
+          {sort === 'pct' ? '등락순' : '업종순'}
+        </button>
+      </div>
+      {list.length > 0 && (
+        <div className="muted small idx-sec-sum">
+          <span className="up">▲{up}</span> <span className="down">▼{down}</span> / {list.length}업종
+        </div>
+      )}
+      {!rows && <div className="muted small">{error || '불러오는 중…'}</div>}
+      {rows && !rows.length && <div className="muted small">업종 시세 없음</div>}
+      {list.map((r) => (
+        <button
+          key={r.code}
+          className={`idx-sec-row ${picked === r.code ? 'on' : ''}`}
+          onClick={() => onPick(r)}
+          title={`${r.name} (${r.code}) ${fmtNum(r.value)} ${r.change > 0 ? '+' : ''}${fmtNum(r.change)} · 거래대금 ${fmtInt(Math.round(r.amount / 100))}억원 - 누르면 이 업종 차트`}
+        >
+          <span className="idx-sec-name">{r.name}</span>
+          <span className="idx-sec-bar">
+            <i className={upDown(Math.sign(r.changePct))} style={{ width: `${(Math.abs(r.changePct) / max) * 100}%` }} />
+          </span>
+          <b className={upDown(Math.sign(r.changePct))}>{fmtPct(r.changePct)}</b>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const kstToday = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
 export function idxIndOf(v: unknown, ichi: unknown): IndicatorKey[] {
   if (Array.isArray(v)) return IDX_IND_KEYS.filter((k) => v.includes(k));
@@ -600,6 +644,12 @@ export function IndexWindow({ win }: { win: Win }) {
   const sel = (win.opts.index as string) || '0001';
   const proxy = sel === PROXY_SEL;
   const fut = sel === FUT_SEL;
+  /** [2026-11-30] a sector of the card's market drawn instead of the index (업종 panel click), kept per card */
+  const subRaw = win.opts.idxSub as { p: string; code: string; name: string } | null | undefined;
+  const sub = subRaw && subRaw.p === sel && /^\d{4}$/.test(subRaw.code) ? subRaw : null;
+  const chartCode = sub ? sub.code : sel;
+  const secOn = win.opts.idxSec !== false;
+  const secSort: 'pct' | 'code' = win.opts.idxSecSort === 'code' ? 'code' : 'pct';
   const kind: ChartKind = IDX_KINDS.some(([k]) => k === win.opts.idxKind) ? (win.opts.idxKind as ChartKind) : 'min';
   const n = kind === 'min' && MIN_SIZES.includes(Number(win.opts.idxN)) ? Number(win.opts.idxN) : 1;
   /** [2026-11-30] the chart's indicators (overlays + 보조지표 panes, the chart window's choice list); a window that only had the
@@ -616,14 +666,15 @@ export function IndexWindow({ win }: { win: Win }) {
   /** [2026-11-30] drawing tools (the chart window's): lines kept per card (index code / nq / nqf), shown on every bar size */
   const [tool, setTool] = useState<'none' | 'hline' | 'tline'>('none');
   const draws = (win.opts.idxDraw as Record<string, IdxDraw> | undefined) || {};
-  const draw: IdxDraw = draws[sel] || { h: [], t: [] };
-  const saveDraw = (d: IdxDraw) => setOpts(win.id, { idxDraw: { ...draws, [sel]: d } });
+  const drawKey = sub ? `${sel}/${sub.code}` : sel;
+  const draw: IdxDraw = draws[drawKey] || { h: [], t: [] };
+  const saveDraw = (d: IdxDraw) => setOpts(win.id, { idxDraw: { ...draws, [drawKey]: d } });
   const [panel, setPanel] = useState<'' | 'ind' | 'params'>('');
   const indRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
   /** [2026-11-30] 투자자 누적 pane: the index market's net buying (억원) or the ETF's own (shares); day..year bars only */
   const domestic = sel in INDEX_INV_MARKET;
   const intraday = kind === 'min';
-  const invPane = ind.includes('investor') && !intraday && !fut;
+  const invPane = ind.includes('investor') && !intraday && !fut && !sub;
   const invM: InvMonths = INV_MONTHS.includes(win.opts.idxInvM as InvMonths) ? (win.opts.idxInvM as InvMonths) : 3;
   const mInv = useCall<InvestorDay[]>('indexInvestor', [sel], 60000, domestic);
   const pInv = useCall<InvestorDay[]>('investorDaily', [NQ_PROXY.code], 300000, proxy && invPane);
@@ -632,7 +683,8 @@ export function IndexWindow({ win }: { win: Win }) {
   const invNote = !invPane ? '' : inv.error && !inv.data ? `조회 오류: ${inv.error}` : !inv.data ? '불러오는 중…' : inv.data.length ? '' : '투자자 데이터 없음';
   const invLast = domestic && mInv.data?.length ? mInv.data[mInv.data.length - 1] : null;
   /** [2026-11-30] 프로그램 pane: domestic cards only; day..year = cumulative, minutes = today's running total */
-  const pgmPane = ind.includes('program') && domestic;
+  const pgmPane = ind.includes('program') && domestic && !sub;
+  const sec = useCall<SectorRow[]>('indexSectors', [sel], 30000, domestic && secOn);
   const pgD = useCall<ProgramDay[]>('indexProgram', [sel], 60000, domestic);
   const pgM = useCall<ProgramMinute[]>('indexProgramToday', [sel], 60000, domestic);
   const pgLast = pgD.data?.length ? pgD.data[pgD.data.length - 1] : null;
@@ -641,19 +693,19 @@ export function IndexWindow({ win }: { win: Win }) {
   const pgFirst = intraday && pgM.data?.length ? pgM.data[0].hm : '';
   const chartInd = useMemo(() => ind.filter((k) => (k !== 'investor' || invPane) && (k !== 'program' || pgmPane)), [ind.join(), invPane, pgmPane]); // eslint-disable-line react-hooks/exhaustive-deps
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
-  const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : sel, kind, n, index: true };
+  const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : chartCode, kind, n, index: true };
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
   /** [2026-11-30] hover crosshair and the floating value box (on at first) */
   const cross = win.opts.idxCross !== false;
   const tip = win.opts.idxTip !== false;
   // [2026-11-30] the official previous close (the cards' change basis) for the chart's change % / 전일 종가 line
-  const iq = useCall<IndexQuote>('index', [sel], 60000, !proxy && !fut);
+  const iq = useCall<IndexQuote>('index', [chartCode], 60000, !proxy && !fut);
   const pq = useCall<Quote>('quote', [NQ_PROXY.code], 60000, proxy);
   const refClose = proxy ? pq.data?.prevClose : fut ? nq.data?.prevClose : iq.data ? iq.data.value - iq.data.change : undefined;
   /** [2026-11-30] wheel zoom kept per card + bar size while the window is open; ⟲ resets it */
   const [zoom, setZoom] = useState<Record<string, number>>({});
   const [chartKey, setChartKey] = useState(0);
-  const zoomKey = `${sel}/${kind}/${n}`;
+  const zoomKey = `${chartCode}/${kind}/${n}`;
   // the 5 / 15 / 30 minute returns always come from 1-minute bars, whatever the chart shows
   const proxy1 = useCall<ChartRes>('chart', [{ code: NQ_PROXY.code, kind: 'min', n: 1, days: 1 }], 60000, proxy && !(kind === 'min' && n === 1));
   const minBars = fut ? nq.data?.bars : proxy ? (kind === 'min' && n === 1 ? c.data?.bars : proxy1.data?.bars) : undefined;
@@ -674,7 +726,7 @@ export function IndexWindow({ win }: { win: Win }) {
     <div className="index-win">
       <div className="idx-row">
         {INDEXES.map((i) => (
-          <IndexCard key={i.code} code={i.code} on={sel === i.code} onPick={() => setOpts(win.id, { index: i.code })} />
+          <IndexCard key={i.code} code={i.code} on={sel === i.code} onPick={() => setOpts(win.id, { index: i.code, idxSub: null })} />
         ))}
         <FuturesCard f={nq.data} error={nq.error} on={fut} onPick={() => setOpts(win.id, { index: FUT_SEL })} />
         <ProxyCard on={proxy} onPick={() => setOpts(win.id, { index: PROXY_SEL })} />
@@ -754,6 +806,19 @@ export function IndexWindow({ win }: { win: Win }) {
                 {INV_MONTHS_LABEL[m]}
               </button>
             ))}
+          </span>
+        )}
+        {domestic && (
+          <button className={secOn ? 'on' : ''} onClick={() => setOpts(win.id, { idxSec: !secOn })} title="업종별 등락률 칸 보이기 / 숨기기 (업종을 누르면 그 업종 차트)">
+            업종
+          </button>
+        )}
+        {sub && (
+          <span className="idx-sub" title={`${sub.name} (${sub.code}) 업종 차트 - ✕ 또는 지수 카드를 누르면 지수로`}>
+            {sub.name}
+            <button className="mini" onClick={() => setOpts(win.id, { idxSub: null })}>
+              ✕
+            </button>
           </span>
         )}
         <button className="mini" onClick={() => (setChartKey((k) => k + 1), setZoom((z) => ({ ...z, [zoomKey]: 0 })))} title="확대·이동 초기화 (차트 더블클릭)">
@@ -844,6 +909,7 @@ export function IndexWindow({ win }: { win: Win }) {
           </p>
         </div>
       )}
+      <div className="idx-body">
       <div className="idx-chart" ref={box} onMouseDown={() => panel && setPanel('')}>
         {c.data?.bars.length ? (
           <PriceChart
@@ -881,6 +947,17 @@ export function IndexWindow({ win }: { win: Win }) {
         ) : (
           <div className="empty small">{c.error || '지수 차트 불러오는 중…'}</div>
         )}
+      </div>
+      {domestic && secOn && (
+        <SectorPanel
+          rows={sec.data}
+          error={sec.error}
+          sort={secSort}
+          onSort={(s) => setOpts(win.id, { idxSecSort: s })}
+          picked={sub?.code ?? ''}
+          onPick={(r) => setOpts(win.id, { idxSub: sub?.code === r.code ? null : { p: sel, code: r.code, name: r.name } })}
+        />
+      )}
       </div>
     </div>
   );
