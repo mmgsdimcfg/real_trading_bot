@@ -25,7 +25,8 @@ Usage:
 Update log:
 - [2026-12-01] type=fix owner=claude
     summary: 검토 - 관리종목 / 거래정지(g001 _stock_basic_info_cache.json) 제외, 목록 첫 줄 `# picks=<picks 파일 sha1 16자> status=..`
-      (r016 이 다른 picks 로 만든 목록을 섞지 않게, 빈 목록의 이유), 목록은 임시 파일 -> 교체.
+      (r016 이 다른 picks 로 만든 목록을 섞지 않게, 빈 목록의 이유), 목록은 임시 파일 -> 교체. assign: 소유 방식이 잘라낸 공유
+      종목은 다른 쪽이 받음(양방향, 전에는 VWAP -> Edge AI 만).
     impact: scanner (주문 없음)
     compatibility: backward-compatible (머리줄은 "code,name" 을 읽는 쪽이 건너뜀)
 - [2026-11-30] type=feat owner=claude
@@ -305,12 +306,20 @@ def assign(select: list[str], vwap_ranked: list[str], edge_ranked: list[str], n:
     rv = {c: i / max(1, len(v)) for i, c in enumerate(v)}
     re_ = {c: i / max(1, len(e)) for i, c in enumerate(e)}
     both = set(v) & set(e)
-    to_vwap = {c for c in both if rv[c] <= re_[c]}
-    v_out = [c for c in v if c not in both or c in to_vwap][:n]
-    # a code VWAP wanted but that fell past its first n is free for Edge AI again
-    lost = {c for c in to_vwap if c not in v_out}
-    e_out = [c for c in e if c not in set(v_out) and (c not in both or c not in to_vwap or c in lost)][:n]
-    return v_out, e_out
+    owner = {c: ("v" if rv[c] <= re_[c] else "e") for c in both}
+    # [2026-12-01] (Codex review) a shared code its owner cuts off (past its first n) goes to the other list - both ways (was: only
+    # VWAP -> Edge AI); each code moves at most once, so this ends
+    moved: set[str] = set()
+    while True:
+        v_out = [c for c in v if owner.get(c, "v") == "v"][:n]
+        e_out = [c for c in e if owner.get(c, "e") == "e"][:n]
+        kept = set(v_out) | set(e_out)
+        free = [c for c in both if c not in kept and c not in moved]
+        if not free:
+            return v_out, e_out
+        for c in free:
+            owner[c] = "e" if owner[c] == "v" else "v"
+            moved.add(c)
 
 
 # ---------------------------------------------------------------------------

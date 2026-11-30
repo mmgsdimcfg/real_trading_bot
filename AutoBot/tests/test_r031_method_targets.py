@@ -332,6 +332,23 @@ class SplitTest(unittest.TestCase):
             self.assertFalse(set(L[a]) & set(L[b]), (a, b))
         self.assertEqual(len(c["tick_short"]), 26 + 17 - 40)    # the includes pushed 3 VWAP codes past the 40 tick slots
 
+    def test_split_rule_short_of_its_size_gives_the_tick_slots_to_vwap(self):
+        # [2026-12-01] (user) g002 s1 picks 20 < rule 25: VWAP takes 15 + 5, rule + VWAP = 40 tick slots
+        vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
+        c = r031.compose_split(picks(20), vw, [], r031.default_config())
+        self.assertEqual((len(c["lists"]["rule"]), len(c["lists"]["vwap"]), c["vwap_fill"]), (20, 20, 5))
+        self.assertEqual(c["no_tick"], [])
+        # a rule include uses a slot too; a full rule list gives nothing
+        cfg = r031.default_config()
+        cfg["include"]["rule"] = ["999999"]
+        self.assertEqual(r031.compose_split(picks(20), vw, [], cfg)["vwap_fill"], 4)
+        self.assertEqual(r031.compose_split(picks(30), vw, [], r031.default_config())["vwap_fill"], 0)
+        # the head the post-close check expects: exclusions / another method's include leave before the cut
+        cfg = r031.default_config()
+        cfg["exclude"]["rule"] = ["000001"]
+        cfg["include"]["vwap"] = ["000002"]
+        self.assertEqual(r031.split_rule_head([f"{i:06d}" for i in range(1, 31)], cfg), [f"{i:06d}" for i in range(3, 28)])
+
     def test_split_tick_short_lists_rule_and_vwap_codes_past_the_tick_slots(self):
         sel = picks(50)
         vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
@@ -363,7 +380,7 @@ class SplitControlTest(ControlTest):
         out = r016.targets_compose(self.paths, DAY)
         c = out["composition"]
         self.assertEqual(c["mode"], "split")
-        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 3, "vwap": 15, "edge": 50})
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 3, "vwap": 20, "edge": 50})   # VWAP 15 + the 22 slots rule left (only 20 there)
         res = r016.targets_apply(self.paths, "test", DAY)
         self.assertTrue(res["ok"], res.get("error"))
         wl = r016.read_watchlist(self.paths)
@@ -417,7 +434,7 @@ class SplitControlTest(ControlTest):
         self.assertEqual(c["mode"], "split")
         self.assertEqual(c["lists"]["edge"], [])
         self.assertEqual(c["split_warn"], ["edge: model_failed"])
-        self.assertEqual(len(c["lists"]["vwap"]), 15)          # the header line is not a code
+        self.assertEqual(len(c["lists"]["vwap"]), 20)          # the header line is not a code (all 20: rule left tick slots)
         # filled by an always-include: no warning (the list is not empty)
         r016.targets_config(self.paths, {"include_add": {"edge": ["000201"]}}, "t")
         c = r016.targets_compose(self.paths, DAY)["composition"]

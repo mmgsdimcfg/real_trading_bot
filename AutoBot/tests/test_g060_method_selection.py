@@ -80,6 +80,16 @@ def test_assign_caps_each_list():
     assert len(v) == 50 and len(e) == 50
 
 
+def test_assign_a_code_edge_ai_cuts_off_goes_to_vwap():
+    # [2026-12-01] X ranks better in Edge AI (2/100) than in VWAP (1/3) but falls past Edge AI's first n -> VWAP takes it
+    edge = ["E00001", "E00002", "X00001"] + [f"F{i:05d}" for i in range(97)]
+    v, e = g.assign([], ["V00001", "X00001", "V00002"], edge, n=2)
+    assert v == ["V00001", "X00001"] and e == ["E00001", "E00002"]
+    # past n in both: in neither, and the loop ends
+    v, e = g.assign([], ["V00001", "V00002", "X00001"], ["E00001", "E00002", "X00001"], n=2)
+    assert "X00001" not in v + e
+
+
 def test_picks_file_roundtrip():
     tmp_path = Path(tempfile.mkdtemp())
     p = tmp_path / "_20261130_vwap_picks.txt"

@@ -52,6 +52,7 @@ Update log:
 - [2026-12-01] type=fix owner=claude
     summary: Codex 검토 - 지금 picks 와 다른 picks 로 만든 VWAP / EdgeAI 선별 파일(같은 날 재선별)은 split 에 쓰지 않고 ranking 으로
       (mode_fallback "older picks"), watchlist get selection 에서도 null. 빈 선별 목록은 composition.split_warn 으로 알림.
+      watchlist_vs_picks split 판정 = r031.split_rule_head (항상 제외 / 다른 방식 포함을 뺀 앞 rule 개).
     impact: live (targets get / apply 구성)
     compatibility: backward-compatible (머리줄 없는 선별 파일은 전처럼 사용)
 - [2026-11-30] type=feat owner=claude
@@ -1797,9 +1798,12 @@ def watchlist_vs_picks(paths: ControlPaths, picks: list[dict] | None, date: str 
             # [Codex review] ... of THIS scan: r004 says it was made from that date (a watchlist of another day, or one edited
             # by hand before auto was switched on, is not "applied")
             # [2026-11-30] mode split: only the head of the picks (split_sizes.rule) is watched - the rest is a tab only
-            _need = picks[: _cfg["split_sizes"]["rule"]] if _cfg.get("mode") == "split" else picks
+            # [2026-12-01] (Codex review) ... minus what the composition itself leaves out (always-exclude / claimed by another
+            # method's include) - an applied composition with exclusions is "applied"
+            _codes = [p["code"] for p in picks]
+            _need = r031.split_rule_head(_codes, _cfg) if _cfg.get("mode") == "split" else _codes
             composed = (bool(_cfg.get("auto")) and _state == "ok" and bool(date) and scan_date == date
-                        and {p["code"] for p in _need} <= {c["code"] for c in wl["codes"]})
+                        and set(_need) <= {c["code"] for c in wl["codes"]})
     return {"scan_date": scan_date, "same_codes": same, "applied": same or composed, "composed": composed,
             "count": len(wl["codes"]), "mtime": wl["mtime"]}
 

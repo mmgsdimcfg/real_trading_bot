@@ -302,6 +302,8 @@ export interface TargetsComposition {
   split_warn?: string[];
   /** [2026-12-01] split: rule / VWAP targets past the tick slots (always-includes pushed them) - they get no ticks, cannot buy */
   tick_short?: string[];
+  /** [2026-12-01] split: VWAP targets added on the tick slots a short rule list left (rule + VWAP stays within split rule + vwap) */
+  vwap_fill?: number;
   split_sizes?: Record<TradeStrategy, number>;
   /** [2026-11-30] split: the full selection lists (up to 50) - AutoBotHtsH's watchlist tabs */
   tabs?: { select: { code: string; name: string }[]; vwap: { code: string; name: string }[]; edge: { code: string; name: string }[] };

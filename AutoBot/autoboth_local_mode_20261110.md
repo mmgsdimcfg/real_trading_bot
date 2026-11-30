@@ -613,6 +613,10 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     - `include` 는 한 방식만 가진다: 어느 방식에 항상 포함한 종목은 다른 방식의 선별 목록에서 빠지고(그 목록은 다음 순위로 채움),
       두 방식에 포함되면 규칙 -> VWAP -> Edge AI 중 앞의 것.
     - `composition.tick_short`: 틱 구독 40 밖에 놓인 규칙 / VWAP 대상(항상 포함이 많을 때) - 사지 못함을 확인 창 / 카드에 표시.
+    - (사용자 2026-12-01) 규칙 목록이 `split_sizes.rule` 보다 짧으면(g002 s1 은 최대 20) 남는 틱 칸만큼 VWAP 목록 앞을 더 받는다:
+      `composition.vwap_fill` (= min(rule, 40 - vwap) - 규칙 목록 길이, 0 이상). `short.vwap` 은 설정 수 기준 그대로.
+      `watchlist_vs_picks` split 판정은 `r031.split_rule_head`(규칙 항상 제외 / 다른 방식 포함을 뺀 뒤 앞 rule 개).
+      g060 `assign`: 소유 방식이 잘라낸 공유 종목은 다른 쪽이 받는다(양방향, 종목마다 한 번).
     - 앱 `ctl:targetsApply` 결과에 `r003Restart: started | declined | not_running | busy | unknown | failed` (+ `r003RestartError`):
       main 이 재시작을 묻고, 승인 뒤 바쁨 구간 안에서 r003 이 실행 중일 때만 재시작해 결과를 기다린다(호출 쪽은 다시 재시작하지
       않는다). AutoBotHtsH 탭 변경을 봇에 저장하지 못하면 그 변경만 탭에서 되돌린다.

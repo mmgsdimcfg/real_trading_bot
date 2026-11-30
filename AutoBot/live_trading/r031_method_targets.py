@@ -27,6 +27,11 @@ the tick collector's 40 subscriptions go to the two methods that need ticks (the
 60-tick cross); Edge AI judges on 1-minute bars and needs none. Without the two selection files the old mode "ranking" is used.
 
 Update log:
+- [2026-12-01] type=feat owner=claude
+    summary: 사용자 결정 - 규칙 목록이 split_sizes.rule 보다 짧으면(g002 s1 최대 20) 남는 틱 칸을 VWAP 에 (vwap_fill, 지금 15 -> 20).
+      split_rule_head / include_claims (r016 watchlist_vs_picks 가 항상 제외 / 다른 방식 포함을 반영해 판정).
+    impact: live (구성 결과 - targets apply 와 r003 재시작 때만)
+    compatibility: backward-compatible
 - [2026-12-01] type=fix owner=claude
     summary: Codex 검토 - split 의 항상 포함이 한 종목을 두 방식에 넣지 않게(포함한 방식이 가짐, 두 방식이면 규칙 -> VWAP -> Edge AI),
       틱 40 밖 규칙 / VWAP 대상 tick_short, 선별 파일 머리줄(picks key / status) 읽기(file_key, read_selection - 목록과 머리줄을 한 번에, header_matches).
@@ -387,6 +392,27 @@ def split_files(data_dir: Path, date: str) -> dict[str, Path]:
     return {m: Path(data_dir) / f.format(d=date) for m, f in SPLIT_FILES.items()}
 
 
+def include_claims(cfg: dict) -> dict[str, str]:
+    """{code: method} of the always-includes in split mode: a code included for two methods belongs to the first of rule, VWAP,
+    Edge AI (an include that is also excluded for that method does not claim)"""
+    cfg = normalize_config(cfg)
+    claim: dict[str, str] = {}
+    for m in SPLIT_ORDER:
+        for c in cfg["include"][m]:
+            if c not in set(cfg["exclude"][m]):
+                claim.setdefault(c, m)
+    return claim
+
+
+def split_rule_head(codes: list[str], cfg: dict) -> list[str]:
+    """[2026-12-01] the picks the split composition puts in the rule list: always-excluded (rule) and codes another method's
+    include claims leave first, then the head split_sizes.rule - what r016 watchlist_vs_picks expects in r004"""
+    cfg = normalize_config(cfg)
+    claim = include_claims(cfg)
+    ex = set(cfg["exclude"]["rule"])
+    return [c for c in codes if c not in ex and claim.get(c, "rule") == "rule"][: cfg["split_sizes"]["rule"]]
+
+
 def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: dict, names: dict | None = None,
                   date: str = "") -> dict:
     """[2026-11-30] mode "split": the target lists from the three selection lists (no symbol in two lists - g060 made them so;
@@ -407,18 +433,21 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     # [2026-12-01 Codex review] one method per symbol also with the always-include: a code included for a method belongs to that
     # method only (it leaves the selection list of another method before the head is cut, so that list is backfilled); a code
     # included for two methods stays with the first (rule, VWAP, Edge AI) - the split mode never buys one symbol by two methods
-    claim: dict[str, str] = {}
-    for m in SPLIT_ORDER:
-        for c in cfg["include"][m]:
-            if c not in set(cfg["exclude"][m]):
-                claim.setdefault(c, m)
-    auto = {m: [c for c in full[m] if c not in set(cfg["exclude"][m]) and claim.get(c, m) == m][: sz[m]] for m in METHODS}
+    claim = include_claims(cfg)
     lists: dict[str, list[str]] = {}
-    for m in METHODS:
+    head = dict(sz)
+    vwap_fill = 0
+    for m in SPLIT_ORDER:
         ex = set(cfg["exclude"][m])
-        out = [c for c in auto[m] if c not in ex]
+        if m == "vwap":
+            # [2026-12-01] (user 2026-12-01) tick slots the rule list leaves empty (g002 s1 picks at most 20 < rule 25) go to VWAP:
+            # the rule + VWAP tick budget (rule 25 + VWAP 15 = 40) stays used; never past what the rule size had reserved
+            vwap_fill = max(0, min(sz["rule"], TICK_CAP - sz["vwap"]) - len(lists["rule"]))
+            head["vwap"] = sz["vwap"] + vwap_fill
+        out = [c for c in full[m] if c not in ex and claim.get(c, m) == m][: head[m]]
         out += [c for c in cfg["include"][m] if c not in ex and c not in out and claim.get(c) == m]
         lists[m] = out
+    lists = {m: lists[m] for m in METHODS}
     order: list[str] = []
     for part in (lists["rule"], lists["vwap"], lists["edge"]):
         for c in part:
@@ -442,6 +471,8 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         # [2026-12-01 Codex review] rule / VWAP targets past the tick slots (many always-includes): they get no ticks and cannot buy
         "tick_short": [c for c in order[TICK_CAP:] if c in set(lists["rule"]) or c in set(lists["vwap"])],
         "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),
+        # [2026-12-01] VWAP targets added on the tick slots the rule list left empty
+        "vwap_fill": vwap_fill,
         # fewer than asked for: the selection had fewer symbols
         "short": {"rule": max(0, sz["rule"] - len(a)), "vwap": max(0, sz["vwap"] - len(v_all)), "edge": max(0, sz["edge"] - len(e_all))},
         "excluded": {m: [c for c in cfg["exclude"][m] if c in full[m]] for m in METHODS},

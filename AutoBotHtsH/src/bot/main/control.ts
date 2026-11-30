@@ -676,7 +676,7 @@ export function createControl(deps: ControlDeps) {
         `감시목록을 ${c.watch.length}종목으로 바꾸고 매매법별 대상을 저장합니다 (${deps.hostLabel()}).`,
         (c.mode === 'split'
           ? // [2026-11-30] split: every method its own selection (g060), none in two lists
-            `방식별 분리: 규칙 매매 ${c.lists.rule.length}종목 (Select) · VWAP 매매 ${c.lists.vwap.length}종목 (VWAP 선별) · Edge AI 매매 ${c.lists.edge.length}종목 (EdgeAI 선별), 스캔 ${pre.data.date}.\n` +
+            `방식별 분리: 규칙 매매 ${c.lists.rule.length}종목 (Select) · VWAP 매매 ${c.lists.vwap.length}종목 (VWAP 선별${c.vwap_fill ? `, 규칙이 남긴 틱 칸 +${c.vwap_fill}` : ''}) · Edge AI 매매 ${c.lists.edge.length}종목 (EdgeAI 선별), 스캔 ${pre.data.date}.\n` +
             `틱 수집 ${c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP). 그 밖 ${c.no_tick.length - (c.tick_short?.length || 0)}종목은 Edge AI 대상(1분봉 판정)입니다.\n` +
             // [2026-12-01 Codex review] always-includes can push rule / VWAP codes past the tick slots - say so, do not claim otherwise
             (c.tick_short?.length

@@ -245,6 +245,11 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
               </span>
             )}
             {(comp.short[method] ?? 0) > 0 && (split || sizeKey) && <span className="badge-warn">{split ? '선별 종목 부족' : '순위 종목 부족'} {comp.short[method]}</span>}
+            {split && method === 'vwap' && (comp.vwap_fill ?? 0) > 0 && (
+              <span className="muted small" title="규칙 목록이 목표 수보다 짧아(Select 부족) 남은 틱 수집 칸만큼 VWAP 대상을 더했습니다 (규칙 + VWAP 이 틱 40칸 안)">
+                틱 빈칸 +{comp.vwap_fill}
+              </span>
+            )}
             {comp.dropped.length > 0 && (
               <span className="badge-warn" title={`감시목록 상한(100종목)을 넘어 구성에서 빠진 종목: ${comp.dropped.join(', ')}`}>
                 상한 초과로 빠짐 {comp.dropped.length}
