@@ -14,6 +14,9 @@
  *   over its days (main 'results:range': each day's buy_sell log and both paper books) and a per-day table under it; a day row
  *   opens that day. The day-level KPIs / charts / list are shown for 일간 only
  * - [2026-11-27] type=feat - Column widths adjustable by dragging a header edge (useColWidths; double click / 열 너비 초기화 = default)
+ * - [2026-11-30] type=fix - per-condition bars: a loss's amount drawn outside the bar's left end, room on both sides (condDomain)
+ * - [2026-11-30] type=feat - (user 2026-11-30) 누적 실현 손익 by method: one line per method that sold + the total (cumByMethod), a
+ *   legend with each method's total (click = hide / show the line), the tooltip lists every method at that point
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +28,7 @@ import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../componen
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { feeLabel, pnlKrw as netKrw, pnlPct as netPct } from '../../../shared/fees';
+import { cumByMethod, type CumPoint } from '../../../shared/cumPnl';
 import { sideExitKo, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import type { PaperBook, PaperTrade } from '../../../shared/paper';
 import { peek, put } from '../dataCache';
@@ -57,6 +61,9 @@ function usePaperTrades(book: PaperBook, day: string | undefined, tick: number |
   }, [day, tick, conn, book]); // eslint-disable-line react-hooks/exhaustive-deps
   return res && res.day === day && res.ok ? res.trades : null;
 }
+
+/** [2026-11-30] line colours of the cumulative chart (Edge AI / VWAP as their tags) */
+const CUM_COLOR: Record<TradeStrategy, string> = { rule: 'var(--st-pass)', edge: 'var(--series-1)', vwap: 'var(--st-hold)' };
 
 export function TradesView() {
   const sumCols = useColWidths('autoboth.cols.sumCols', 8);
@@ -123,19 +130,16 @@ export function TradesView() {
   /** sells whose result is known (a hand sale without price / cost is not a loss) */
   const knownSells = sells.filter((t) => Number.isFinite(t.pnlKrw as number)).length;
 
-  const cum = useMemo(() => {
-    let acc = 0;
-    const pts = [...sells]
-      .sort((a, b) => a.ts - b.ts)
-      .map((t) => {
-        acc += t.pnlKrw || 0;
-        return { x: t.ts, y: acc, t: t as (typeof sells)[number] | null };
-      });
-    // start the line at 0 at the first buy of the day
-    const first = trades.reduce((m, t) => Math.min(m, Number.isFinite(t.ts) ? t.ts : m), Infinity);
-    if (pts.length && Number.isFinite(first)) pts.unshift({ x: Math.min(first, pts[0].x), y: 0, t: null });
-    return pts;
-  }, [sells, trades]);
+  // [2026-11-30] (user 2026-11-30) one line per trading method + the total (the line starts at 0 at the first buy of the day)
+  const cumRes = useMemo(() => cumByMethod(sells, trades.reduce((m, t) => Math.min(m, Number.isFinite(t.ts) ? t.ts : m), Infinity)), [sells, trades]);
+  const cum = cumRes.points;
+  /** lines hidden by a click on the legend */
+  const [cumOff, setCumOff] = useState<string[]>([]);
+  const cumLines = [
+    ...(cumRes.methods.length > 1 ? [{ key: 'total', label: '전체', color: 'var(--text)', w: 2.5 }] : []),
+    ...cumRes.methods.map((m) => ({ key: m, label: TRADE_STRATEGY_KO[m], color: CUM_COLOR[m], w: cumRes.methods.length > 1 ? 1.6 : 2 })),
+  ];
+  const lastCum = cum[cum.length - 1];
 
   const byCond = useMemo(() => {
     const m = new Map<string, { key: string; sum: number; n: number; label: string }>();
@@ -492,7 +496,30 @@ export function TradesView() {
       </div>
       <div className="trade-charts">
         <div className="panel">
-          <h4>누적 실현 손익 (원{net ? ', 제세금 포함' : ''})</h4>
+          <div className="cum-head">
+            <h4>누적 실현 손익 (원{net ? ', 제세금 포함' : ''})</h4>
+            {/* [2026-11-30] legend = the methods' totals; a click hides / shows the line */}
+            {lastCum && (
+              <span className="cum-legend">
+                {cumLines.map((l) => {
+                  const v = lastCum[l.key as keyof typeof lastCum] as number;
+                  const off = cumOff.includes(l.key);
+                  return (
+                    <button
+                      key={l.key}
+                      type="button"
+                      className={off ? 'off' : ''}
+                      title={off ? '눌러서 선 보이기' : '눌러서 선 숨기기'}
+                      onClick={() => setCumOff((cur) => (cur.includes(l.key) ? cur.filter((k) => k !== l.key) : [...cur, l.key]))}
+                    >
+                      <i style={{ background: l.color }} />
+                      {l.label} <b className={pnlClass(v)}>{fmtKrw(v)}</b>
+                    </button>
+                  );
+                })}
+              </span>
+            )}
+          </div>
           <div className="chart-mid">
             {cum.length === 0 ? (
               <div className="empty small">매도 없음</div>
@@ -508,15 +535,35 @@ export function TradesView() {
                     content={({ active, payload }) =>
                       active && payload?.length ? (
                         <div className="tip">
-                          <b>{fmtKstTime(payload[0].payload.x)}</b> 누적 {fmtKrw(payload[0].payload.y)}
+                          <b>{fmtKstTime(payload[0].payload.x)}</b> 누적 {fmtKrw(payload[0].payload.total)}
+                          {cumRes.methods.length > 1 && (
+                            <div className="muted">{cumRes.methods.map((m) => `${TRADE_STRATEGY_KO[m]} ${fmtKrw(payload[0].payload[m])}`).join(' · ')}</div>
+                          )}
                           {payload[0].payload.t && <div>
-                            {payload[0].payload.t.code} {payload[0].payload.t.name} {fmtKrw(payload[0].payload.t.pnlKrw)} · {payload[0].payload.t.reason}
+                            [{TRADE_STRATEGY_KO[strategyOfTrade(payload[0].payload.t)]}] {payload[0].payload.t.code} {payload[0].payload.t.name} {fmtKrw(payload[0].payload.t.pnlKrw)} · {payload[0].payload.t.reason}
                           </div>}
                         </div>
                       ) : null
                     }
                   />
-                  <Line type="stepAfter" dataKey="y" stroke="var(--series-1)" strokeWidth={2} dot={{ r: 4, strokeWidth: 2, fill: 'var(--surface)' }} isAnimationActive={false} />
+                  {cumLines
+                    .filter((l) => !cumOff.includes(l.key))
+                    .map((l) => (
+                      <Line
+                        key={l.key}
+                        type="stepAfter"
+                        dataKey={l.key}
+                        stroke={l.color}
+                        strokeWidth={l.w}
+                        // a method's dot only where that method sold (the total: every sell)
+                        dot={(p: { cx?: number; cy?: number; payload?: CumPoint; index?: number }) => {
+                          const t = p.payload?.t;
+                          const mine = t && (l.key === 'total' || strategyOfTrade(t) === l.key);
+                          return mine ? <circle key={`${l.key}${p.index}`} cx={p.cx} cy={p.cy} r={l.key === 'total' ? 4 : 3.5} stroke={l.color} strokeWidth={2} fill="var(--surface)" /> : <g key={`${l.key}${p.index}`} />;
+                        }}
+                        isAnimationActive={false}
+                      />
+                    ))}
                 </LineChart>
               </ResponsiveContainer>
             )}

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.23_028 (2026-11-30): 봇 매매 결과 누적 실현 손익 차트를 매매 방식별 선으로 (AutoBotH 2.3.59_018 와 같은 변경)",
     "v1.1.23_027 (2026-11-30): 봇 매매 결과 - 매도 조건별 손익 합계 막대의 손실 금액이 조건 이름과 겹치던 문제 수정 (AutoBotH 2.3.59_017 와 같은 변경)",
     "v1.1.23_026 (2026-11-30): 봇 타임라인 매수 평가 칸 머리에 방식별 매수 · 보유 요약 (AutoBotH 2.3.59_016 와 같은 변경)",
     "v1.1.23_025 (2026-11-30): 봇 타임라인 매도 평가 칸을 매매 방식에 맞게 + 보유 요약 / 익절·손절 선 / 다른 방식 보유 안내 / 청산 사유별 줄 / 거래표 사유 (AutoBotH 2.3.59_015 와 같은 변경, 지난 변경에서 빠진 방식 탭 테두리 스타일 복사 포함)",
@@ -239,7 +240,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "027",
+    "buildNumber": "028",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
