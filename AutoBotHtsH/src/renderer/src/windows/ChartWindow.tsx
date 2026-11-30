@@ -1,4 +1,5 @@
 // Update log
+// - [2026-11-30] type=refactor (ParamsDialog moved to components/ParamsDialog.tsx - the index window uses it too)
 // - [2026-11-24] type=feat (Chart option 선 이름 (opts.tags, default on) -> PriceChart lineLabels: name tags on the price-pane lines)
 // - [2026-11-09] type=fix (Period settings: "RSI / ADX 계산" selects (MTS / Wilder); saved and typed parameters go through normalizeParams() -
 //   periods are whole numbers (a typed 14.5 made RSI and its marks vanish), unknown values fall back to the defaults)
@@ -53,8 +54,9 @@ import { SymbolSearch } from '../components/SymbolSearch';
 import { NxtTag } from '../components/NxtTag';
 import { useCall, useOutsideClose, useRealtime } from '../hooks';
 import { MIN_SIZES, TICK_SIZES, type Bar, type ChartKind } from '../../../shared/price';
-import { FRACTION_PARAMS, HTS_PARAMS, INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, type CalcMethod, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
+import { INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
 import { WatchStar } from './ListWindows';
+import { ParamsDialog } from '../components/ParamsDialog';
 import { FloatPop } from '../components/FloatPop';
 import { acmlMismatches, applyTrades, tickBarsFromTrades, TRADE_CAP } from '../../../shared/live';
 import type { ChartRes, InvestorDay, TicksCursor, TicksRes } from '../../../shared/market';
@@ -77,80 +79,6 @@ const MORE_DAYS = 3;
 const NO_BARS: Bar[] = [];
 const NO_TRADES: TradeTick[] = [];
 type Draw = { h: number[]; t: { t1: number; p1: number; t2: number; p2: number }[] };
-
-type NumParam = { [K in keyof IndicatorParams]: IndicatorParams[K] extends number ? K : never }[keyof IndicatorParams];
-const PARAM_FIELDS: [NumParam, string][] = [
-  ['bbPeriod', '볼린저 기간'],
-  ['bbMult', '볼린저 배수(σ)'],
-  ['rsiPeriod', 'RSI 기간'],
-  ['rsiSignal', 'RSI 시그널'],
-  ['macdFast', 'MACD 단기'],
-  ['macdSlow', 'MACD 장기'],
-  ['macdSignal', 'MACD 시그널'],
-  ['adxPeriod', 'ADX 기간'],
-  ['stochK', '스토캐스틱 %K'],
-  ['stochD', '스토캐스틱 %D'],
-  ['williamsR', 'Williams %R'],
-  ['williamsD', 'Williams %D'],
-  ['mfiPeriod', 'MFI 기간'],
-  ['obvMa', 'OBV 이동평균'],
-  ['ichiTenkan', '일목 전환선'],
-  ['ichiKijun', '일목 기준선'],
-  ['ichiSenkouB', '일목 선행스팬B'],
-  ['ichiShift', '일목 선행 이동'],
-  ['envPeriod', '엔벨로프 기간'],
-  ['envPct', '엔벨로프 폭(%)'],
-  ['donchian', '가격채널 기간'],
-  ['sarStep', 'SAR 가속'],
-  ['sarMax', 'SAR 최대'],
-  ['cciPeriod', 'CCI 기간'],
-  ['atrPeriod', 'ATR 기간'],
-  ['rocPeriod', 'ROC 기간'],
-  ['rocSignal', 'ROC 시그널'],
-  ['trixPeriod', 'TRIX 기간'],
-  ['trixSignal', 'TRIX 시그널'],
-  ['disparity', '이격도 기간'],
-  ['psyPeriod', '심리도 기간'],
-];
-/** fractional parameters (step / minimum) */
-const FRACTION: Partial<Record<NumParam, number>> = FRACTION_PARAMS;
-const METHOD_FIELDS: ['rsiMethod' | 'adxMethod', string][] = [
-  ['rsiMethod', 'RSI 계산'],
-  ['adxMethod', 'ADX 계산'],
-];
-
-function ParamsDialog({ value, onSave, onClose }: { value: IndicatorParams; onSave: (p: IndicatorParams) => void; onClose: () => void }) {
-  const [p, setP] = useState<IndicatorParams>(value);
-  return (
-    <FloatPop tag="div" className="popover params" onMouseDown={(e) => e.stopPropagation()}>
-      <h4>지표 기간 설정</h4>
-      <div className="params-grid">
-        {PARAM_FIELDS.map(([k, label]) => (
-          <label key={k}>
-            {label}
-            <input type="number" min={FRACTION[k] ?? 1} step={FRACTION[k] ?? 1} value={p[k]} onChange={(e) => setP({ ...p, [k]: Math.max(FRACTION[k] ?? 1, Number(e.target.value) || (FRACTION[k] ?? 1)) })} />
-          </label>
-        ))}
-        {METHOD_FIELDS.map(([k, label]) => (
-          <label key={k}>
-            {label}
-            <select value={p[k]} onChange={(e) => setP({ ...p, [k]: e.target.value as CalcMethod })}>
-              <option value="mts">MTS 방식</option>
-              <option value="wilder">Wilder (봇)</option>
-            </select>
-          </label>
-        ))}
-      </div>
-      <div className="actions">
-        <button className="primary" onClick={() => (onSave(normalizeParams(p)), onClose())}>
-          적용
-        </button>
-        <button onClick={() => setP(HTS_PARAMS)}>기본값</button>
-        <button onClick={onClose}>닫기</button>
-      </div>
-    </FloatPop>
-  );
-}
 
 export function ChartWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);

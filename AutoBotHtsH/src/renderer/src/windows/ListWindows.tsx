@@ -1,4 +1,6 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: 기간 설정 (user 2026-11-30) - the chart window's period dialog (볼린저 / RSI / MACD / 일목 ...
+//   periods, RSI / ADX method), from a toolbar button and the 지표 menu. Kept with the window (opts.idxParams), HTS defaults at first)
 // - [2026-11-30] type=feat (Index window: a 지표 ▾ menu (user 2026-11-30) - the chart window's indicator list (overlays and 보조지표
 //   panes such as MACD / RSI / 스토캐스틱, volume on / off) without VWAP / 투자자 누적; panes can be resized and closed. Kept with the
 //   window (opts.idxInd / idxVol / idxPaneH); a window from before keeps 이동평균 + 일목 (or 이동평균 only when 일목 was turned off))
@@ -74,8 +76,9 @@ import type { ChartRes, IndexQuote, NewsRow, NqFutures, RankReq, RankType } from
 import { INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 import { MIN_SIZES, type ChartKind } from '../../../shared/price';
-import { OSCILLATORS, OVERLAYS, type IndicatorKey } from '../../../shared/indicators';
+import { normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import { IndicatorToggles } from '../components/IndicatorToggles';
+import { ParamsDialog } from '../components/ParamsDialog';
 
 export { WATCH_COL_LABEL, WATCH_COLS, type WatchCol } from '../watchSort';
 export const WATCH_COLS_DEFAULT: ('code' | WatchCol)[] = ['code', 'change', 'changePct', 'volume', 'amount', 'high', 'low'];
@@ -572,8 +575,10 @@ export function IndexWindow({ win }: { win: Win }) {
    *  일목 check box keeps what it showed */
   const ind = idxIndOf(win.opts.idxInd, win.opts.idxIchi);
   const vol = win.opts.idxVol !== false;
-  const [indOpen, setIndOpen] = useState(false);
-  const indRef = useOutsideClose<HTMLSpanElement>(indOpen, () => setIndOpen(false));
+  /** [2026-11-30] indicator periods of this window (the chart window's dialog; HTS defaults until saved) */
+  const params = useMemo(() => normalizeParams(win.opts.idxParams as Partial<IndicatorParams> | undefined), [win.opts.idxParams]);
+  const [panel, setPanel] = useState<'' | 'ind' | 'params'>('');
+  const indRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
   const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : sel, kind, n, index: true };
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
@@ -620,14 +625,24 @@ export function IndexWindow({ win }: { win: Win }) {
           </select>
         )}
         <span className="dropdown" ref={indRef}>
-          <button className={indOpen ? 'on' : ''} onClick={() => setIndOpen(!indOpen)} title="이동평균 · 일목 등 가격 차트 지표와 MACD · RSI 등 보조지표 칸">
+          <button className={panel === 'ind' ? 'on' : ''} onClick={() => setPanel(panel === 'ind' ? '' : 'ind')} title="이동평균 · 일목 등 가격 차트 지표와 MACD · RSI 등 보조지표 칸">
             지표 ({ind.length + (vol ? 1 : 0)}) ▾
           </button>
-          {indOpen && (
+          {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={IDX_IND_KEYS} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} />
+              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={IDX_IND_KEYS} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} />
+              <span className="ind-pop-foot">
+                <button className="mini" onClick={() => setPanel('params')}>
+                  기간 설정…
+                </button>
+              </span>
             </FloatPop>
           )}
+          {/* inside the same outside-click box as the menu, so a click on it is not taken as a click outside the open dialog */}
+          <button style={{ marginLeft: 5 }} className={panel === 'params' ? 'on' : ''} onClick={() => setPanel(panel === 'params' ? '' : 'params')} title="이동평균을 뺀 지표들의 기간 (볼린저, RSI, MACD, 일목 등) - 이 지수 창에만 적용">
+            기간 설정
+          </button>
+          {panel === 'params' && <ParamsDialog value={params} onSave={(p) => setOpts(win.id, { idxParams: p })} onClose={() => setPanel('')} />}
         </span>
         <span className="muted small">{fut && kind === 'min' ? '선물 분봉은 약 10분 지연' : kind === 'min' && !proxy ? '최근 약 100봉' : ''}</span>
       </div>
@@ -681,6 +696,7 @@ export function IndexWindow({ win }: { win: Win }) {
             kind={kind}
             n={n}
             indicators={ind}
+            params={params}
             volume={vol}
             paneHeights={win.opts.idxPaneH as Record<string, number> | undefined}
             onPaneHeights={(m) => setOpts(win.id, { idxPaneH: m })}
