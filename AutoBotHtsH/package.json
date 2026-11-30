@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.24_008 (2026-12-01): 매매 방식 현황 \"확인 불가\" 수정 · 개장일 확인 실패 문구 (AutoBotH 2.3.60_004 와 같은 변경)",
     "v1.1.24_007 (2026-12-01): 봇 구성 카드 - Select 부족으로 남은 틱 칸을 VWAP 에 더한 수 표시 (AutoBotH 2.3.60_003 와 같은 변경)",
     "v1.1.24_006 (2026-12-01): (Codex 검토) 관심종목 [구성 적용] - r003 재시작은 적용 확인 뒤 한 번만 묻고(중복 재시작 / 멈춘 봇 시작 경합 제거) 실제 결과(재시작 / 실패 / 안 함 / 꺼져 있음)만 알림. 탭 변경을 봇에 저장하지 못하면 그 변경만 탭에서 되돌림. 재선별에 EdgeAI / VWAP 목록이 없으면 그 탭을 비움(이전 종목을 남기지 않음). 봇 구성 카드 안내 추가 (AutoBotH 2.3.60_002 와 같은 변경)",
     "v1.1.24_005 (2026-12-01): 관심종목 Select / EdgeAI / VWAP 탭 편집 확인 창의 안내를 탭의 [구성 적용] 버튼 기준으로 수정 (r003 재시작까지 된다는 안내)",
@@ -251,7 +252,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "007",
+    "buildNumber": "008",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

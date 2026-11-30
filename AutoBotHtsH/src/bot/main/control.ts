@@ -298,9 +298,15 @@ export function createControl(deps: ControlDeps) {
         push({ status: s, statusAt: Date.now(), error: undefined });
         deps.onStatus?.(s);
         // service (re)started or stopped since the last status -> pending marks in the condition JSON changed
+        // [2026-12-01] (user 2026-12-01: every 매매 방식 card "확인 불가" while r003 ran) also when r003's own snapshot changes: the
+        // service starts first, r003 writes its snapshot ~20-30 s later (login, market-day check) - a refresh at the service start
+        // read every "running" value as null and nothing asked again
+        const snapKey = (x: R016Status | null) => `${x?.snapshot?.pid ?? ''}|${x?.snapshot?.started_at ?? ''}|${x?.applied_state_known ?? ''}`;
         if (
           prev &&
-          (prev.service?.started_at !== s.service?.started_at || (prev.service?.active_state === 'active') !== (s.service?.active_state === 'active'))
+          (prev.service?.started_at !== s.service?.started_at ||
+            (prev.service?.active_state === 'active') !== (s.service?.active_state === 'active') ||
+            snapKey(prev) !== snapKey(s))
         ) {
           void deps.reloadConditions();
           void refreshNxt();

@@ -111,6 +111,10 @@ export interface R016Status {
     missing?: string[];
   };
   env: Record<string, string>;
+  /** [2026-12-01] r003's own running snapshot (written after its login / market-day check - later than the service start) */
+  snapshot?: { pid?: number | null; started_at?: string | null } | null;
+  /** [2026-12-01] the running r003's settings are known (its snapshot is there) */
+  applied_state_known?: boolean;
   dry_run: boolean;
   risk_profile: string;
   override_count: number;
@@ -139,6 +143,9 @@ export function lastExitText(e: LastExit): string {
   switch (e.reason) {
     case 'market_closed': {
       const day = /^\d{4}-\d{2}-\d{2}/.exec(d)?.[0];
+      // [2026-12-01] (user 2026-12-01) a failed holiday check is not a holiday: say what failed (KIS API timeout ...)
+      if (/source=fail_closed/.test(d))
+        return `${day ? `${day} ` : ''}개장일 확인에 실패해(KIS 휴장일 조회 응답 없음${/calendar_failed/.test(d) ? ', 휴장일 달력도 읽지 못함' : ''}) r003이 안전하게 종료했습니다. 다시 실행하세요.`;
       const why = /reason=weekend/.test(d) ? '주말' : /holiday/i.test(d) ? '공휴일' : '';
       return `${day ? `${day}은(는) ` : '오늘은 '}휴장일${why ? `(${why})` : ''}이라 r003이 시작 직후 스스로 종료했습니다. 개장일에 다시 실행하세요.`;
     }

@@ -602,6 +602,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     `{rule | edge | vwap: [code]}` 로 저장한다(2026-11-30).
   - [2026-11-30] `r016 watchlist get` 응답에 `selection{scan_date, select, vwap, edge, mtime}` (r004 header scan_date 의 선별 파일,
     없는 목록은 null) - AutoBotHtsH 관심종목 탭(날짜 / Select / EdgeAI / VWAP). r001 `ACTIVE_WATCHLIST_SIZE` 기본 90.
+  - [2026-12-01] r003 개장일 판정: KIS 휴장일 조회 실패 / 무응답이면 3회 재시도 뒤 r014 달력으로 판정(`last_exit` detail 의
+    `source=calendar_fallback`), 달력도 못 읽을 때만 `source=fail_closed`. 앱은 fail_closed 를 "휴장일"이 아닌 "개장일 확인 실패"로
+    표시하고, status 의 `snapshot`(pid / started_at) / `applied_state_known` 이 바뀌면 매매 방식 running 값을 다시 읽는다.
   - [2026-12-01] (Codex 검토) split 보강:
     - g060 선별 파일 첫 줄 `# picks=<key> status=<ok|none_passed|model_failed|no_pool|none_scored> [model=.. threshold=..]`
       (key = 그 picks 파일 바이트의 sha1 앞 16자, `r031.file_key`). r016 은 key 가 지금 picks 와 다르면(같은 날 재선별) split 대신

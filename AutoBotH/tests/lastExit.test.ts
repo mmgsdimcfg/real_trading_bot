@@ -18,6 +18,10 @@ describe('lastExitText', () => {
     expect(t).toContain('개장일에 다시 실행');
     expect(lastExitText(exit('market_closed', '2026-12-25 | CLOSED | source=kis | reason=holiday'))).toContain('휴장일(공휴일)');
     expect(lastExitText(exit('market_closed'))).toContain('오늘은 휴장일이라');
+    // [2026-12-01] a holiday API timeout is not a holiday
+    const f = lastExitText(exit('market_closed', '2026-12-01 | CLOSED | source=fail_closed | reason=chk_holiday_failed:Read timed out'));
+    expect(f).toContain('개장일 확인에 실패');
+    expect(f).not.toContain('공휴일');
   });
 
   it('the other reasons and an unknown one', () => {

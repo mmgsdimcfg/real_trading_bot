@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-01] type=fix owner=claude
+    summary: 사용자 지적 - 12/01 개장일인데 KIS 휴장일 조회(chk_holiday) 3초 timeout 한 번에 fail_closed 로 "휴장" 판정, r003 종료.
+      조회를 3번까지 다시 하고, 그래도 답이 없으면 r014_market_calendar.txt(KRX 휴장일 달력)로 판정(source=calendar_fallback).
+      달력도 못 읽을 때만 MARKET_DAY_FAIL_CLOSED. 대체 판정은 하루 동안 캐시하지 않고 5분 뒤 다시 조회.
+    impact: live (시작 / 매 루프의 개장일 판정)
+    compatibility: backward-compatible
 - [2026-11-30] type=feat owner=claude
     summary: [WL SPLIT] 줄 끝에 대기열 종목 코드(backup_codes=...)를 남김 - AutoBotH 가 대기열 종목(순회 안 함 = 어느 방식도 판정 안 함)을
       표시하기 위함. 로그만 추가, 판정·주문 불변.
@@ -2338,11 +2344,43 @@ def _market_day__market_day_fail_closed_result(date_label: str, reason: str) -> 
     )
 
 
+MARKET_DAY_API_TRIES = 3          # KIS chk_holiday attempts per check (each has the library's own 3 s timeout)
+MARKET_DAY_API_RETRY_SEC = 1.0
+MARKET_DAY_RECHECK_SEC = 300      # a fallback answer (API unanswered) is reused this long, then the API is asked again
+_MARKET_DAY_FALLBACK: dict[str, tuple[float, tuple[bool, str]]] = {}
+
+
+def _market_day_fallback(now: datetime, cache_key: str, date_label: str, reason: str) -> tuple[bool, str]:
+    """[2026-12-01] the KIS holiday API gave no answer: the r014 KRX calendar decides (a weekday not listed as closed = open).
+    Only when the calendar cannot be read either, MARKET_DAY_FAIL_CLOSED applies. Kept MARKET_DAY_RECHECK_SEC, never for the day."""
+    try:
+        import r014_market_calendar as r014  # noqa: E402  (stdlib only)
+        hours = r014.session_hours(now.date())
+    except Exception as exc:  # noqa: BLE001
+        hours, cal_err = "error", str(exc)
+    else:
+        cal_err = ""
+    if hours == "error":
+        if MARKET_DAY_FAIL_CLOSED:
+            result = _market_day__market_day_fail_closed_result(date_label, f"{reason};calendar_failed:{cal_err}")
+        else:
+            result = (True, f"MARKET DAY CHECK | {date_label} | OPEN | source=weekday_fallback | reason={reason};calendar_failed:{cal_err}")
+    elif hours is None:
+        result = (False, f"MARKET DAY CHECK | {date_label} | CLOSED | source=calendar_fallback | reason={reason}")
+    else:
+        result = (True, f"MARKET DAY CHECK | {date_label} | OPEN | source=calendar_fallback | reason={reason}")
+    _MARKET_DAY_FALLBACK[cache_key] = (time.time(), result)
+    return result
+
+
 def get_market_day_status(now: datetime) -> tuple[bool, str]:
     cache_key = now.strftime("%Y%m%d")
     cached = _MARKET_DAY_STATUS_CACHE.get(cache_key)
     if cached is not None:
         return cached
+    fb = _MARKET_DAY_FALLBACK.get(cache_key)
+    if fb is not None and time.time() - fb[0] < MARKET_DAY_RECHECK_SEC:
+        return fb[1]
 
     date_label = now.strftime("%Y-%m-%d")
     if not is_weekday_market_day(now):
@@ -2359,23 +2397,24 @@ def get_market_day_status(now: datetime) -> tuple[bool, str]:
         _MARKET_DAY_STATUS_CACHE[cache_key] = result
         return result
 
-    try:
-        df = holiday_fn(bass_dt=now.strftime("%Y%m%d"))
-    except Exception as exc:
-        if MARKET_DAY_FAIL_CLOSED:
-            result = _market_day__market_day_fail_closed_result(date_label, f"chk_holiday_failed:{exc}")
+    # [2026-12-01] (user 2026-12-01: 12/01 was a trading day, but one 3 s timeout of the KIS holiday API stopped r003 as "closed")
+    # retry the API; when it still gives no answer, the local KRX calendar (r014_market_calendar.txt) decides instead of failing
+    # closed - and that answer is NOT cached for the day (the API is asked again at the next check, at most every 5 minutes)
+    df, last_err = None, ""
+    for attempt in range(MARKET_DAY_API_TRIES):
+        try:
+            df = holiday_fn(bass_dt=now.strftime("%Y%m%d"))
+        except Exception as exc:
+            df, last_err = None, f"chk_holiday_failed:{exc}"
         else:
-            result = (True, f"MARKET DAY CHECK | {date_label} | OPEN | source=weekday_fallback | reason=chk_holiday_failed:{exc}")
-        _MARKET_DAY_STATUS_CACHE[cache_key] = result
-        return result
+            if df is not None and not df.empty:
+                break
+            last_err = "empty_holiday_response"
+        if attempt + 1 < MARKET_DAY_API_TRIES:
+            time.sleep(MARKET_DAY_API_RETRY_SEC)
 
     if df is None or df.empty:
-        if MARKET_DAY_FAIL_CLOSED:
-            result = _market_day__market_day_fail_closed_result(date_label, "empty_holiday_response")
-        else:
-            result = (True, f"MARKET DAY CHECK | {date_label} | OPEN | source=weekday_fallback | reason=empty_holiday_response")
-        _MARKET_DAY_STATUS_CACHE[cache_key] = result
-        return result
+        return _market_day_fallback(now, cache_key, date_label, last_err)
 
     date_str = now.strftime("%Y%m%d")
     if "bass_dt" in df.columns:
@@ -2387,12 +2426,7 @@ def get_market_day_status(now: datetime) -> tuple[bool, str]:
 
     flag = _is_truthy_flag(row.iloc[-1].get("opnd_yn"))
     if flag is None:
-        if MARKET_DAY_FAIL_CLOSED:
-            result = _market_day__market_day_fail_closed_result(date_label, "unknown_opnd_yn")
-        else:
-            result = (True, f"MARKET DAY CHECK | {date_label} | OPEN | source=weekday_fallback | reason=unknown_opnd_yn")
-        _MARKET_DAY_STATUS_CACHE[cache_key] = result
-        return result
+        return _market_day_fallback(now, cache_key, date_label, "unknown_opnd_yn")
 
     status_text = "OPEN" if flag else "CLOSED"
     bass_dt = str(row.iloc[-1].get("bass_dt", date_str)).strip() or date_str
