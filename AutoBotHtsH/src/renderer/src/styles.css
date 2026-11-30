@@ -435,6 +435,22 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .ind-br-net { stroke: #b57cf0; stroke-width: 1.2; stroke-dasharray: 3 2; }
 /* [2026-11-30] index window comparison line */
 .ind-cmp { stroke: #e8c547; stroke-width: 1.5; stroke-dasharray: 5 3; fill: none; }
+/* [2026-11-30] index window 증시자금 / 거래대금 panes (the amount is drawn as bars; its line only names the legend value) */
+.ind-fund-dep { stroke: #1fb5c9; stroke-width: 1.4; }
+.ind-fund-cr { stroke: #e8a317; stroke-width: 1.4; }
+.ind-amt { stroke: transparent; }
+.pc-legend .lg-ind-fund-dep { fill: #1fb5c9; }
+.pc-legend .lg-ind-fund-cr { fill: #e8a317; }
+.pc-fly .lg-ind-fund-dep { color: #1fb5c9; }
+.pc-fly .lg-ind-fund-cr { color: #e8a317; }
+/* [2026-11-30] index window: 예상지수 line on a card, VI list */
+.idx-card .idx-exp { color: var(--warn, #e8a317); }
+.vi-pop { max-height: 360px; overflow-y: auto; min-width: 330px; }
+.vi-pop table { width: 100%; border-collapse: collapse; }
+.vi-pop td, .vi-pop th { padding: 2px 6px; text-align: right; white-space: nowrap; }
+.vi-pop td:first-child, .vi-pop th:first-child { text-align: left; }
+.vi-pop tr.vi-row { cursor: pointer; }
+.vi-pop tr.vi-row:hover { background: var(--surface-2); }
 
 /* current price window */
 .quote-win { display: flex; flex-direction: column; height: 100%; }

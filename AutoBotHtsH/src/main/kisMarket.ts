@@ -59,6 +59,9 @@
 // - [2026-11-30] type=feat (KOSPI200 futures (front quarterly contract): k200Futures() quote + basis (FHMIF10000000), chart code K200F ->
 //   minute bars FHKIF03020200 (n x 60 s, about 100 a call), day / week / month FHKIF03020100 (100 rows a call), year from months.
 //   USD/KRW: fxQuote() and chart code FX@KRW (해외 기간별시세 market X, day..year; minutes: a note, KIS has none))
+// - [2026-11-30] type=feat (marketFunds() 국내 증시자금 종합 FHKST649100C0 (100 days a call, 3 calls, reused 10 min); indexAmounts()
+//   지수 일자별 FHPUP02120000 output2 amounts (3 pages, reused 60 s); expIndex() 예상체결 전체지수 FHKUP11750000 in the auctions only;
+//   viList() VI 현황 FHPST01390000 (reused 30 s, at most 30 rows))
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -80,8 +83,8 @@ import {
   type WatchRow,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote } from '../shared/market';
-import { FX_USD, futuresRowsToBars, HIGHLOW_CAP, highLowRowsOf, K200F, k200FrontCode, toKFutQuote, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList } from '../shared/market';
+import { expPhase, fundsRowsOf, toExpIndex, VI_CAP, viRowsOf, FX_USD, futuresRowsToBars, HIGHLOW_CAP, highLowRowsOf, K200F, k200FrontCode, toKFutQuote, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -542,6 +545,76 @@ export class KisMarket implements MarketBackend {
       }
       return { bars: overseasPeriodRowsToBars(rows), name: name?.trim() };
     });
+  }
+
+  /** [2026-11-30] 증시자금: 3 calls of 100 days, paged back by date; reused 10 minutes (the data changes once a day) */
+  private funds: { at: number; rows: FundsDay[] } | null = null;
+  async marketFunds(): Promise<FundsDay[]> {
+    if (this.funds && Date.now() - this.funds.at < 600_000) return this.funds.rows;
+    const map = new Map<string, FundsDay>();
+    let date = '';
+    for (let p = 0; p < 3; p++) {
+      const r = await this.client.get('mktfunds', { FID_INPUT_DATE_1: date });
+      const got = fundsRowsOf(rowsOf(r.output));
+      if (!got.length) break;
+      for (const g of got) map.set(g.date, g);
+      if (got.length < 90) break;
+      date = prevYmd(got[0].date);
+    }
+    const rows = [...map.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    this.funds = { at: Date.now(), rows };
+    return rows;
+  }
+
+  /** [2026-11-30] daily traded amount of an index (지수 일자별, 100 rows a call, 3 pages), 억원; reused 60 s */
+  private amounts = new Map<string, { at: number; rows: AmountDay[] }>();
+  async indexAmounts(code: string): Promise<AmountDay[]> {
+    const hit = this.amounts.get(code);
+    if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+    const map = new Map<string, AmountDay>();
+    let date = ymd(kstNow());
+    for (let p = 0; p < 3; p++) {
+      const r = await this.client.get('inquire_index_daily_price', { FID_PERIOD_DIV_CODE: 'D', FID_COND_MRKT_DIV_CODE: 'U', FID_INPUT_ISCD: code, FID_INPUT_DATE_1: date });
+      const page = rowsOf(r.output2).filter((o) => /^\d{8}$/.test(o.stck_bsop_date || ''));
+      if (!page.length) break;
+      for (const o of page) map.set(o.stck_bsop_date, { date: o.stck_bsop_date, amount: (num(o.acml_tr_pbmn) || 0) / 100 });
+      if (page.length < 90) break;
+      date = prevYmd(page.reduce((m, o) => (o.stck_bsop_date < m ? o.stck_bsop_date : m), page[0].stck_bsop_date));
+    }
+    const rows = [...map.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+    this.amounts.set(code, { at: Date.now(), rows });
+    return rows;
+  }
+
+  /** [2026-11-30] 예상지수: only in the auctions (08:30 - 09:00 open, 15:20 - 15:30 close), else null without a call */
+  async expIndex(code: string): Promise<ExpIndex | null> {
+    const phase = expPhase(hms(kstNow()).slice(0, 4));
+    if (!phase) return null;
+    const mk = code === '1001' ? 'Q' : 'K';
+    const r = await this.client.get('exp_total_index', { FID_MRKT_CLS_CODE: mk, FID_COND_MRKT_DIV_CODE: 'U', FID_COND_SCR_DIV_CODE: '11175', FID_INPUT_ISCD: code, FID_MKOP_CLS_CODE: phase === 'open' ? '1' : '2' });
+    return toExpIndex(objOf(r.output1), phase);
+  }
+
+  /** [2026-11-30] today's VI stocks of the index's market (KOSPI / KOSPI200 -> 거래소, KOSDAQ -> 코스닥), reused 30 s */
+  private vi = new Map<string, { at: number; v: ViList }>();
+  async viList(code: string): Promise<ViList> {
+    const mk = code === '1001' ? 'Q' : 'K';
+    const hit = this.vi.get(mk);
+    if (hit && Date.now() - hit.at < 30_000) return hit.v;
+    const r = await this.client.get('inquire_vi_status', {
+      FID_DIV_CLS_CODE: '0',
+      FID_COND_SCR_DIV_CODE: '20139',
+      FID_MRKT_CLS_CODE: mk,
+      FID_INPUT_ISCD: '',
+      FID_RANK_SORT_CLS_CODE: '0',
+      FID_INPUT_DATE_1: ymd(kstNow()),
+      FID_TRGT_CLS_CODE: '',
+      FID_TRGT_EXLS_CLS_CODE: '',
+    });
+    const raw = rowsOf(r.output);
+    const v = { rows: viRowsOf(raw), capped: raw.length >= VI_CAP };
+    this.vi.set(mk, { at: Date.now(), v });
+    return v;
   }
 
   /** [2026-11-30] KOSPI200 futures (front contract) quote; the card asks every 10 s */

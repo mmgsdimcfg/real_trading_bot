@@ -16,7 +16,7 @@
  * - [2026-11-30] type=feat - 프로그램 (the index window's program trading net buying: day..year cumulative, minute charts today's running total)
  */
 
-import { HTS_PARAMS, INDICATOR_LABEL, MA_PERIODS, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
+import { DAY_ONLY_PANES, HTS_PARAMS, INDICATOR_LABEL, MA_PERIODS, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import type { ChartKind } from '../../../shared/price';
 
 export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS): string {
@@ -42,6 +42,8 @@ export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS)
     case 'disparity': return `이격도 - 종가 / ${P.disparity}일 이동평균 × 100`;
     case 'psy': return `심리도 - 최근 ${P.psyPeriod}봉 중 상승 봉 비율(%), 기준 25 / 75`;
     case 'investor': return '투자자 누적 순매수(주) - 개인 / 외국인 / 기관, 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
+    case 'funds': return '증시자금 (억원) - 고객예탁금 / 신용융자 잔고, 일별 (KIS 국내 증시자금 종합, 2~3 영업일 늦게 발표). 일·주·월·년봉만';
+    case 'amount': return '거래대금 (억원) - 이 지수 시장의 일별 거래대금 합 (최근 약 300 거래일, 오늘은 지금까지). 일·주·월·년봉만';
     case 'basis': return '베이시스 - 코스피200 선물 - 코스피200 지수 (양수 콘탱고, 음수 백워데이션)';
     case 'limits': return '상한가 · 하한가 종목 수 - 앱이 켜진 동안 기록한 값 (분봉은 오늘, 일·주·월·년봉은 기록한 날)';
     case 'highlow': return '신고가 · 신저가 종목 수 (KIS 신고·신저 근접 순위, 거래 있는 종목) - 한 번에 30개까지라 30 은 30개 이상. 앱이 기록한 값';
@@ -62,7 +64,7 @@ export function IndicatorToggles({ value, onChange, kind, keys, params, volume, 
         <label key={k} className={`check ${firstPane && !onVolume ? 'sep' : ''}`} title={titles?.[k] ?? indicatorTitle(k, params)}>
           <input
             type="checkbox"
-            disabled={(k === 'vwap' && !intraday) || ((k === 'investor' || k === 'adr') && intraday && !intradayOk?.includes(k))}
+            disabled={(k === 'vwap' && !intraday) || (DAY_ONLY_PANES.includes(k) && intraday && !intradayOk?.includes(k))}
             checked={value.includes(k)}
             onChange={(e) => onChange(e.target.checked ? order.filter((x) => x === k || value.includes(x)) : value.filter((x) => x !== k))}
           />{' '}

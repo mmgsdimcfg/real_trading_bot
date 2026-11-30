@@ -554,13 +554,19 @@ export type IndicatorKey =
   | 'limits'
   | 'highlow'
   | 'adr'
-  | 'basis';
+  | 'basis'
+  | 'funds'
+  | 'amount';
 /** drawn on the price pane */
 export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'env', 'donchian', 'sar', 'ichimoku', 'vwap'];
 /** one pane each below the price pane */
-export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program', 'breadth', 'limits', 'highlow', 'adr', 'basis'];
+export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program', 'breadth', 'limits', 'highlow', 'adr', 'basis', 'funds', 'amount'];
 /** [2026-11-30] panes of a domestic market's data (the index window only - not the chart window, the ETF or the futures card) */
-export const MARKET_PANES: IndicatorKey[] = ['program', 'breadth', 'limits', 'highlow', 'adr'];
+export const MARKET_PANES: IndicatorKey[] = ['program', 'breadth', 'limits', 'highlow', 'adr', 'funds', 'amount'];
+/** [2026-11-30] the panes drawn from the app's own market record (indexBreadth) */
+export const RECORD_PANES: IndicatorKey[] = ['breadth', 'limits', 'highlow', 'adr'];
+/** [2026-11-30] panes with daily data only (no minute bars) */
+export const DAY_ONLY_PANES: IndicatorKey[] = ['investor', 'adr', 'funds', 'amount'];
 /** [2026-11-30] every pane only the index window offers (MARKET_PANES + the KOSPI200 futures card's 베이시스) */
 export const INDEX_ONLY_PANES: IndicatorKey[] = [...MARKET_PANES, 'basis'];
 export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
@@ -591,6 +597,8 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   highlow: '신고·신저',
   adr: 'ADR',
   basis: '베이시스',
+  funds: '증시자금',
+  amount: '거래대금',
 };
 /** moving-average lines of the 'ma' overlay */
 export const MA_PERIODS = [5, 20, 60, 120];
@@ -786,6 +794,28 @@ export function alignClose(bars: Bar[], other: Bar[], sameDay: boolean): Series 
   return out;
 }
 
+/** [2026-11-30] day..year bars: per bar the sum of `field` over the days inside it (NaN without a day) */
+export function sumDaily<F extends string>(bars: Bar[], rows: ({ date: string } & Record<F, number>)[], field: F): Series {
+  const n = bars.length;
+  const out: Series = new Array(n).fill(NaN);
+  if (!rows.length || !n) return out;
+  const sorted = [...rows].sort((a, b) => (a.date < b.date ? -1 : 1));
+  const ymd = (t: number) => new Date(t + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const start = ymd(bars[i].t);
+    const end = i + 1 < n ? ymd(bars[i + 1].t) : '99999999';
+    let sum = 0;
+    let any = false;
+    while (j < sorted.length && sorted[j].date < end) {
+      if (sorted[j].date >= start) (sum += sorted[j][field]), (any = true);
+      j++;
+    }
+    if (any) out[i] = sum;
+  }
+  return out;
+}
+
 /** [2026-11-30] ADR (등락비율): sum of the rising counts of the last `n` recorded days / sum of the falling counts x 100, per recorded
  *  day; mapped to day..year bars by the last recorded day in the bar. Days before the n-th recorded day are NaN */
 export function adrDays(rows: (Partial<BreadthRow> & { date: string })[], n = 20): { date: string; adr: number }[] {
@@ -830,6 +860,8 @@ export interface IndicatorSet {
   highlow?: { high: Series; low: Series };
   adr?: Series;
   basis?: Series;
+  funds?: { deposit: Series; credit: Series };
+  amount?: Series;
 }
 
 export interface WarmupBars {

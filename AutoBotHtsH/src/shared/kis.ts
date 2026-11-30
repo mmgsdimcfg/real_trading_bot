@@ -62,6 +62,9 @@ export const REST_APIS = [
   'fo_inquire_price',
   'fo_time_chartprice',
   'fo_daily_chartprice',
+  'mktfunds',
+  'exp_total_index',
+  'inquire_vi_status',
 ] as const;
 export type RestApi = (typeof REST_APIS)[number];
 
@@ -107,6 +110,10 @@ const EXTRA_SPEC: Record<string, { url: string; trIds: string[] }> = {
   fo_inquire_price: { url: '/uapi/domestic-futureoption/v1/quotations/inquire-price', trIds: ['FHMIF10000000'] },
   fo_time_chartprice: { url: '/uapi/domestic-futureoption/v1/quotations/inquire-time-fuopchartprice', trIds: ['FHKIF03020200'] },
   fo_daily_chartprice: { url: '/uapi/domestic-futureoption/v1/quotations/inquire-daily-fuopchartprice', trIds: ['FHKIF03020100'] },
+  // [2026-11-30] examples_llm/domestic_stock/{mktfunds, exp_total_index, inquire_vi_status}
+  mktfunds: { url: '/uapi/domestic-stock/v1/quotations/mktfunds', trIds: ['FHKST649100C0'] },
+  exp_total_index: { url: '/uapi/domestic-stock/v1/quotations/exp-total-index', trIds: ['FHKUP11750000'] },
+  inquire_vi_status: { url: '/uapi/domestic-stock/v1/quotations/inquire-vi-status', trIds: ['FHPST01390000'] },
 };
 const EXTRA_PATHS = new Set(Object.values(EXTRA_SPEC).map((s) => s.url));
 

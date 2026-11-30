@@ -68,12 +68,14 @@
  * - [2026-11-30] type=feat - Pane 베이시스 (props basisSpot: the KOSPI200 bars under the futures chart) and props.compare: another
  *   index drawn over the price as a dashed line, scaled so that it starts at the first visible bar's close (the tag shows its change
  *   since there)
+ * - [2026-11-30] type=feat - Panes 증시자금 (props funds: 고객예탁금 / 신용융자 by day) and 거래대금 (props amounts: daily amounts summed
+ *   per bar, drawn as bars); paneNotes: a note per pane key while it has nothing to draw
  */
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
 import { placeLineLabels, placeNoteBox, type Box, type LabelLine } from './lineLabels';
-import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, MARKET_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
+import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
@@ -224,6 +226,11 @@ interface Props {
   basisSpot?: Bar[];
   /** [2026-11-30] a comparison line over the price (another index, same bar size) */
   compare?: { name: string; bars: Bar[] };
+  /** [2026-11-30] 증시자금 days (억원) and daily traded amounts (억원) */
+  funds?: { date: string; deposit: number; credit: number }[];
+  amounts?: { date: string; amount: number }[];
+  /** [2026-11-30] a note per pane key, shown while that pane has nothing to draw */
+  paneNotes?: Partial<Record<IndicatorKey, string>>;
   /** heights (px) of the panes under the price pane by key ('volume' or an indicator key); a pane without one gets the default */
   paneHeights?: Record<string, number>;
   /** [2026-11-28] bars shown before the user zooms: this many wheel steps out of the default (each x 1.15) */
@@ -337,6 +344,10 @@ interface Legend {
 /** per-pane config: range, guide lines, lines, legend values at bar i */
 function paneOf(key: IndicatorKey, S: IndicatorSet, P: IndicatorParams, invMonths: InvMonths = 3, invUnit = '', intraday = false) {
   switch (key) {
+    case 'funds':
+      return { label: '증시자금 (억원)', fixed: null, guides: [], series: S.funds ? [{ s: S.funds.deposit, cls: 'ind-fund-dep', name: '고객예탁금' }, { s: S.funds.credit, cls: 'ind-fund-cr', name: '신용융자' }] : [] };
+    case 'amount':
+      return { label: '거래대금 (억원)', fixed: null, min: 0, guides: [], hist: S.amount, series: S.amount ? [{ s: S.amount, cls: 'ind-amt', name: '거래대금' }] : [] };
     case 'basis':
       return { label: '베이시스 (선물 - 코스피200)', fixed: null, guides: [0], series: S.basis ? [{ s: S.basis, cls: 'ind-main', name: '베이시스' }] : [] };
     case 'limits':
@@ -509,7 +520,12 @@ export function PriceChart(props: Props) {
       else if (!intraday && props.programDays?.length) s.program = programCum(bars, props.programDays, invMonths);
     }
     const mk = props.mkt;
-    if (mk && indicators.some((k) => MARKET_PANES.includes(k))) {
+    if (!intraday && indicators.includes('funds') && props.funds?.length) {
+      const v = sampleDaily(bars, props.funds, ['deposit', 'credit'] as const);
+      s.funds = { deposit: v.deposit, credit: v.credit };
+    }
+    if (!intraday && indicators.includes('amount') && props.amounts?.length) s.amount = sumDaily(bars, props.amounts, 'amount');
+    if (mk && indicators.some((k) => RECORD_PANES.includes(k))) {
       const rows = intraday ? mk.minutes : mk.days;
       const pick = <F extends MktField>(f: readonly F[]) => (intraday ? sampleIntraday(bars, mk.minutes, f) : sampleDaily(bars, mk.days, f));
       const any = (a: Series) => a.some((v) => !Number.isNaN(v));
@@ -532,7 +548,7 @@ export function PriceChart(props: Props) {
       s.basis = bars.map((b, i) => b.c - sp[i]);
     }
     return s;
-  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes, props.mkt, props.basisSpot]);
+  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes, props.mkt, props.basisSpot, props.funds, props.amounts]);
   // [2026-11-30] the comparison index's closes at each bar
   const cmpClose = useMemo(() => (props.compare?.bars.length ? alignClose(bars, props.compare.bars, intraday) : null), [bars, props.compare, intraday]);
 
@@ -1151,7 +1167,12 @@ export function PriceChart(props: Props) {
                     {props.invNote}
                   </text>
                 )}
-                {MARKET_PANES.includes(p.key) && p.key !== 'program' && props.mktNote && !p.lines.some((l) => l.d) && (
+                {props.paneNotes?.[p.key] && !p.lines.some((l) => l.d) && !p.histUp && (
+                  <text x={L + W / 2} y={p.top + p.h / 2 + 4} className="pc-axis" textAnchor="middle">
+                    {props.paneNotes[p.key]}
+                  </text>
+                )}
+                {RECORD_PANES.includes(p.key) && props.mktNote && !p.lines.some((l) => l.d) && (
                   <text x={L + W / 2} y={p.top + p.h / 2 + 4} className="pc-axis" textAnchor="middle">
                     {props.mktNote}
                   </text>
@@ -1487,7 +1508,7 @@ export function PriceChart(props: Props) {
   );
 }
 
-const key2digits = (k: IndicatorKey) => (k === 'obv' || k === 'investor' || k === 'program' || k === 'breadth' || k === 'limits' || k === 'highlow' ? 0 : k === 'macd' || k === 'roc' ? 2 : k === 'trix' ? 3 : 1);
+const key2digits = (k: IndicatorKey) => (k === 'obv' || k === 'investor' || k === 'program' || k === 'breadth' || k === 'limits' || k === 'highlow' || k === 'funds' || k === 'amount' ? 0 : k === 'macd' || k === 'roc' ? 2 : k === 'trix' ? 3 : 1);
 
 function PriceTag({ x, y, text, cls, sub }: { x: number; y: number; text: string; cls: string; sub?: string }) {
   const w = Math.max(text.length, sub?.length ?? 0) * 7 + 10;

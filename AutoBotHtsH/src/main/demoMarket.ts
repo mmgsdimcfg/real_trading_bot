@@ -10,12 +10,13 @@
 // - [2026-11-30] type=feat (indexBreadth(): fake recorded counts - today 09:00 - now by minute and 60 days)
 // - [2026-11-30] type=feat (indexBreadth(): fake 신고가 / 신저가 counts and lists, today's investor running totals by minute)
 // - [2026-11-30] type=feat (k200Futures() / fxQuote() and their charts (K200F, FX@KRW - no minutes); VKOSPI level)
+// - [2026-11-30] type=feat (marketFunds() / indexAmounts() / expIndex() / viList(): fake 증시자금, 거래대금, 예상지수, VI)
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, KFutQuote } from '../shared/market';
-import { FX_USD, INDEXES, K200F, k200FrontCode, NQ_FUTURES } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList } from '../shared/market';
+import { expPhase, FX_USD, INDEXES, K200F, k200FrontCode, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
   ['005930', '삼성전자', 71200], ['000660', 'SK하이닉스', 182000], ['035420', 'NAVER', 201500], ['035720', '카카오', 41250], ['005380', '현대차', 238000],
@@ -279,6 +280,43 @@ export class DemoMarket implements MarketBackend {
         const o = Math.round(-drift * 0.4 + (r() - 0.5) * 5000);
         return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, personAmt: (-f - o) * 100, foreignAmt: f * 100, institutionAmt: o * 100 };
       });
+  }
+
+  async marketFunds(): Promise<FundsDay[]> {
+    const r = rng(hash('funds'));
+    let dep = 800000;
+    let cr = 240000;
+    return dailySeries('IDX0001')
+      .slice(-250, -3)
+      .map((b) => {
+        dep += (r() - 0.48) * 8000;
+        cr += (r() - 0.48) * 1500;
+        return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), deposit: Math.round(dep), credit: Math.round(cr), unpaid: Math.round(9000 + r() * 3000), futDeposit: Math.round(300000 + r() * 30000) };
+      });
+  }
+
+  async indexAmounts(code: string): Promise<AmountDay[]> {
+    const r = rng(hash(code + 'amt'));
+    const base = code === '1001' ? 60000 : code === '2001' ? 90000 : 110000;
+    return dailySeries(`IDX${code}`)
+      .slice(-300)
+      .map((b) => ({ date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), amount: Math.round(base * (0.6 + r() * 0.8)) }));
+  }
+
+  async expIndex(code: string): Promise<ExpIndex | null> {
+    const phase = expPhase(new Date(Date.now() + KST).toISOString().slice(11, 16).replace(':', ''));
+    if (!phase) return null;
+    const q = await this.index(code);
+    return { phase, value: q.value * 1.004, change: q.change + q.value * 0.004, changePct: q.changePct + 0.4, up: 500, down: 200, flat: 120 };
+  }
+
+  async viList(code: string): Promise<ViList> {
+    const r = rng(hash(code + 'vi' + new Date().getUTCHours()));
+    const rows = Array.from({ length: 6 }, (_, i) => {
+      const up = r() > 0.4;
+      return { code: String(200000 + i * 13).padStart(6, '0'), name: `VI종목${i + 1}`, at: `${10 + i}${String(Math.floor(r() * 60)).padStart(2, '0')}00`, until: i < 2 ? '000000' : `${10 + i}0200`, active: i < 2, kind: i % 3 === 0 ? '2' : '1', price: 10000 + i * 300, gap: up ? 10.1 : -10.05, count: 1 + (i % 2) };
+    });
+    return { rows: rows.sort((a, b) => (a.at < b.at ? 1 : -1)), capped: false };
   }
 
   async k200Futures(): Promise<KFutQuote> {

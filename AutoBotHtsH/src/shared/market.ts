@@ -18,6 +18,8 @@
 //   carries the fields of the minute before; highLowRowsOf; Breadth.highLow = the latest lists)
 // - [2026-11-30] type=feat (Index window round 2: VKOSPI in INDEXES; KOSPI200 futures (K200F - the front quarterly contract,
 //   k200FrontCode; KFutQuote with the basis; futuresRowsToBars) and USD/KRW (FX_USD, KIS 해외 기간별시세 market X, no minute bars))
+// - [2026-11-30] type=feat (Round 3: marketFunds() 증시자금 (고객예탁금 / 신용융자 / 미수금, 억원), indexAmounts() daily traded amount,
+//   expIndex() 예상지수 before the open / close, viList() VI 발동 종목 - parsers fundsRowsOf / viRowsOf / toExpIndex)
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -176,6 +178,14 @@ export interface MarketBackend {
   k200Futures(): Promise<KFutQuote>;
   /** [2026-11-30] USD/KRW (KIS 해외 기간별시세, market X) */
   fxQuote(): Promise<IndexQuote>;
+  /** [2026-11-30] 증시자금 종합: about 300 days, oldest first, 억원 (KIS publishes it a few business days late) */
+  marketFunds(): Promise<FundsDay[]>;
+  /** [2026-11-30] a domestic index's daily traded amount, about 300 days, oldest first, 억원 (today's running total included) */
+  indexAmounts(code: string): Promise<AmountDay[]>;
+  /** [2026-11-30] expected index of the pre-open / closing auction (null outside 08:30 - 09:00 / 15:20 - 15:30 or without a value) */
+  expIndex(code: string): Promise<ExpIndex | null>;
+  /** [2026-11-30] today's VI (volatility interruption) stocks of the index's market, newest first */
+  viList(code: string): Promise<ViList>;
   info(code: string): Promise<InfoField[]>;
   multi(codes: string[]): Promise<WatchRow[]>;
   rank(req: RankReq): Promise<RankRow[]>;
@@ -192,6 +202,96 @@ export const INDEXES: { code: string; name: string }[] = [
   // [2026-11-30] volatility index (업종 코드 0503): no investor / program / sector / breadth data
   { code: '0503', name: 'VKOSPI' },
 ];
+
+/** [2026-11-30] 증시자금 one day, 억원 */
+export interface FundsDay {
+  date: string;
+  /** 고객예탁금 */
+  deposit: number;
+  /** 신용융자 잔고 */
+  credit: number;
+  /** 미수금 */
+  unpaid: number;
+  /** 선물 예수금 */
+  futDeposit: number;
+}
+/** [2026-11-30] 국내 증시자금 종합 (FHKST649100C0) output -> days, oldest first (values are 억원 already) */
+export function fundsRowsOf(rows: Record<string, string>[]): FundsDay[] {
+  const byD = new Map<string, FundsDay>();
+  for (const r of rows) {
+    const d = String(r.bsop_date || '');
+    if (!/^\d{8}$/.test(d)) continue;
+    byD.set(d, { date: d, deposit: fnum(r.cust_dpmn_amt), credit: fnum(r.crdt_loan_rmnd), unpaid: fnum(r.uncl_amt), futDeposit: fnum(r.futs_tfam_amt) });
+  }
+  return [...byD.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+export interface AmountDay {
+  date: string;
+  /** 억원 */
+  amount: number;
+}
+/** [2026-11-30] the expected index of an auction (예상체결) */
+export interface ExpIndex {
+  phase: 'open' | 'close';
+  value: number;
+  change: number;
+  changePct: number;
+  up: number;
+  down: number;
+  flat: number;
+}
+/** [2026-11-30] 예상체결 전체지수 (FHKUP11750000) output1 -> ExpIndex (null without a value) */
+export function toExpIndex(o: Record<string, string>, phase: 'open' | 'close'): ExpIndex | null {
+  const v = fnum(o.bstp_nmix_prpr);
+  if (!(v > 0)) return null;
+  const sgn = String(o.prdy_vrss_sign || '');
+  const neg = sgn === '4' || sgn === '5';
+  return { phase, value: v, change: (neg ? -1 : 1) * Math.abs(fnum(o.bstp_nmix_prdy_vrss)), changePct: (neg ? -1 : 1) * Math.abs(fnum(o.prdy_ctrt)), up: fnum(o.ascn_issu_cnt), down: fnum(o.down_issu_cnt), flat: fnum(o.stnr_issu_cnt) };
+}
+/** [2026-11-30] the auction an expected index belongs to at a KST time HHMM ('' = none) */
+export function expPhase(hm: string): 'open' | 'close' | '' {
+  return hm >= '0830' && hm < '0900' ? 'open' : hm >= '1520' && hm < '1530' ? 'close' : '';
+}
+export interface ViRow {
+  code: string;
+  name: string;
+  /** HHMMSS of the trigger / release ('000000' while still on) */
+  at: string;
+  until: string;
+  active: boolean;
+  /** 1 정적, 2 동적, 3 정적 + 동적 */
+  kind: string;
+  price: number;
+  /** % from the reference price */
+  gap: number;
+  count: number;
+}
+export interface ViList {
+  rows: ViRow[];
+  /** the list is full (KIS returns at most this many) */
+  capped: boolean;
+}
+export const VI_CAP = 30;
+/** [2026-11-30] VI 현황 (FHPST01390000) output -> rows, newest trigger first */
+export function viRowsOf(rows: Record<string, string>[]): ViRow[] {
+  const out: ViRow[] = [];
+  for (const r of rows) {
+    const code = String(r.mksc_shrn_iscd || '');
+    if (!/^[0-9A-Z]{6}$/.test(code)) continue;
+    out.push({
+      code,
+      name: String(r.hts_kor_isnm || code).trim(),
+      at: String(r.cntg_vi_hour || ''),
+      until: String(r.vi_cncl_hour || ''),
+      active: r.vi_cls_code === 'Y',
+      kind: String(r.vi_kind_code || ''),
+      price: fnum(r.vi_prc),
+      gap: fnum(r.vi_dprt) || fnum(r.vi_dmc_dprt),
+      count: fnum(r.vi_count),
+    });
+  }
+  return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+}
 
 /** [2026-11-30] the index window's KOSPI200 futures card (the chart code; the backend asks the front contract) */
 export const K200F = { code: 'K200F', name: '코스피200 선물' } as const;

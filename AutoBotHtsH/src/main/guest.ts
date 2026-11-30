@@ -14,7 +14,7 @@
 import http from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
-import type { Breadth, KFutQuote, ChartReq, ChartRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, Res, SectorRow, TicksReq, TicksRes } from '../shared/market';
+import type { AmountDay, Breadth, ExpIndex, FundsDay, KFutQuote, ViList, ChartReq, ChartRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, Res, SectorRow, TicksReq, TicksRes } from '../shared/market';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from '../shared/kis';
 
 export const GUEST_PORT_DEFAULT = 47800;
@@ -302,6 +302,18 @@ export class RemoteMarket implements MarketBackend {
   }
   fxQuote(): Promise<IndexQuote> {
     return this.call('fxQuote');
+  }
+  marketFunds(): Promise<FundsDay[]> {
+    return this.call('marketFunds');
+  }
+  indexAmounts(code: string): Promise<AmountDay[]> {
+    return this.call('indexAmounts', code);
+  }
+  expIndex(code: string): Promise<ExpIndex | null> {
+    return this.call('expIndex', code);
+  }
+  viList(code: string): Promise<ViList> {
+    return this.call('viList', code);
   }
   info(code: string): Promise<InfoField[]> {
     return this.call('info', code);

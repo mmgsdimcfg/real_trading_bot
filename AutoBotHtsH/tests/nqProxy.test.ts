@@ -298,3 +298,37 @@ describe('[2026-11-30] round 2: KOSPI200 futures, comparison line', () => {
     expect(() => assertInquiry('/uapi/domestic-futureoption/v1/trading/order', 'TTTO1101U')).toThrow();
   });
 });
+
+import { expPhase, fundsRowsOf, toExpIndex, viRowsOf } from '../src/shared/market';
+import { sumDaily } from '../src/shared/indicators';
+
+describe('[2026-11-30] round 3: funds, amounts, expected index, VI', () => {
+  it('funds rows (억원) oldest first', () => {
+    const d = fundsRowsOf([
+      { bsop_date: '20261125', cust_dpmn_amt: '835107', crdt_loan_rmnd: '254123', uncl_amt: '10084', futs_tfam_amt: '316081' },
+      { bsop_date: '20261124', cust_dpmn_amt: '820497', crdt_loan_rmnd: '250000', uncl_amt: '9000', futs_tfam_amt: '300000' },
+      { bsop_date: '' },
+    ]);
+    expect(d.map((x) => [x.date, x.deposit, x.credit])).toEqual([['20261124', 820497, 250000], ['20261125', 835107, 254123]]);
+  });
+  it('expected index only with a value; auction windows', () => {
+    expect(toExpIndex({ bstp_nmix_prpr: '5026.52', bstp_nmix_prdy_vrss: '110.84', prdy_vrss_sign: '2', prdy_ctrt: '2.25', ascn_issu_cnt: '520', down_issu_cnt: '184', stnr_issu_cnt: '130' }, 'open')).toEqual({ phase: 'open', value: 5026.52, change: 110.84, changePct: 2.25, up: 520, down: 184, flat: 130 });
+    expect(toExpIndex({ bstp_nmix_prpr: '0.00' }, 'close')).toBeNull();
+    expect([expPhase('0829'), expPhase('0830'), expPhase('0859'), expPhase('0900'), expPhase('1525'), expPhase('1530')]).toEqual(['', 'open', 'open', '', 'close', '']);
+  });
+  it('VI rows newest first, active flag', () => {
+    const v = viRowsOf([
+      { hts_kor_isnm: '아티스트컴퍼니', mksc_shrn_iscd: '321820', vi_cls_code: 'N', cntg_vi_hour: '131525', vi_cncl_hour: '131740', vi_kind_code: '1', vi_prc: '3365', vi_dprt: '-10.03', vi_count: '1' },
+      { hts_kor_isnm: '삼진엘앤디', mksc_shrn_iscd: '054090', vi_cls_code: 'Y', cntg_vi_hour: '140352', vi_cncl_hour: '000000', vi_kind_code: '1', vi_prc: '695', vi_dprt: '10.14', vi_count: '1' },
+    ]);
+    expect(v.map((x) => [x.code, x.active, x.gap])).toEqual([['054090', true, 10.14], ['321820', false, -10.03]]);
+  });
+  it('sumDaily adds the days inside each bar', () => {
+    const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8)) - 9 * 3600000;
+    const bars = ['20261123', '20261130'].map((d) => ({ t: day(d), o: 1, h: 1, l: 1, c: 1, v: 1 }));
+    const s = sumDaily(bars, [{ date: '20261124', amount: 10 }, { date: '20261127', amount: 5 }, { date: '20261130', amount: 7 }], 'amount');
+    expect(s).toEqual([15, 7]);
+    expect(restEndpoint('mktfunds')).toMatchObject({ trId: 'FHKST649100C0' });
+    expect(restEndpoint('inquire_vi_status')).toMatchObject({ trId: 'FHPST01390000' });
+  });
+});
