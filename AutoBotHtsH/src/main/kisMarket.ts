@@ -51,6 +51,9 @@
 //   only the last 30 minutes, no paging) collected per market across calls and kept on disk for the day (pgm_K / pgm_Q), reused 30 s)
 // - [2026-11-30] type=feat (indexSectors(): the industry sectors of an index card (국내업종 구분별전체시세 FHPUP02140000; KOSDAQ needs two
 //   calls), reused 30 s)
+// - [2026-11-30] type=feat (indexBreadth(): rising / falling counts recorded by the app (KIS keeps no history): 국내업종 일자별지수
+//   FHPUP02120000 gives the newest trading day + the counts (reused 20 s); every index() answer of a domestic index (the cards ask every
+//   10 s) adds a sample too. Minutes of the session day + one count per day, on disk per index (brd_<code>), written at most every 30 s)
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -72,8 +75,8 @@ import {
   type WatchRow,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow } from '../shared/market';
-import { INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount } from '../shared/market';
+import { INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -864,6 +867,46 @@ export class KisMarket implements MarketBackend {
     return p;
   }
 
+  /** [2026-11-30] breadth recorded per domestic index (memory + disk); the newest trading day KIS reported (KST yyyymmdd) */
+  private brd = new Map<string, { st: Breadth; savedAt: number }>();
+  private brdTradeDate = '';
+  private brdAt = new Map<string, number>();
+  private countsOf(o: Record<string, string>): BreadthCount {
+    return { up: num(o.ascn_issu_cnt) || 0, down: num(o.down_issu_cnt) || 0, flat: num(o.stnr_issu_cnt) || 0, upLimit: num(o.uplm_issu_cnt) || 0, downLimit: num(o.lslm_issu_cnt) || 0 };
+  }
+  private brdOf(code: string): { st: Breadth; savedAt: number } {
+    let b = this.brd.get(code);
+    if (!b) {
+      const d = this.disk?.get<Breadth>(`${this.client.env}_brd_${code}`);
+      const ok = d && typeof d.date === 'string' && Array.isArray(d.minutes) && Array.isArray(d.days);
+      b = { st: ok ? d : { date: '', minutes: [], days: [] }, savedAt: Date.now() };
+      this.brd.set(code, b);
+    }
+    return b;
+  }
+  private noteBreadth(code: string, c: BreadthCount): void {
+    if (!this.brdTradeDate) return;
+    const b = this.brdOf(code);
+    if (!noteBreadthSample(b.st, Date.now(), c, this.brdTradeDate)) return;
+    if (Date.now() - b.savedAt >= 30_000) (b.savedAt = Date.now()), this.disk?.put(`${this.client.env}_brd_${code}`, b.st);
+  }
+  async indexBreadth(code: string): Promise<Breadth> {
+    if (!(code in INDEX_INV_MARKET)) throw new Error(`등락 종목 수가 없는 지수: ${code}`);
+    const b = this.brdOf(code);
+    if (Date.now() - (this.brdAt.get(code) || 0) >= 20_000) {
+      this.brdAt.set(code, Date.now());
+      try {
+        const r = await this.client.get('inquire_index_daily_price', { FID_PERIOD_DIV_CODE: 'D', FID_COND_MRKT_DIV_CODE: 'U', FID_INPUT_ISCD: code, FID_INPUT_DATE_1: ymd(kstNow()) });
+        const newest = rowsOf(r.output2).reduce((m, x) => (/^\d{8}$/.test(x.stck_bsop_date || '') && x.stck_bsop_date > m ? x.stck_bsop_date : m), '');
+        if (newest) this.brdTradeDate = newest;
+        this.noteBreadth(code, this.countsOf(objOf(r.output1)));
+      } catch (e) {
+        if (!b.st.days.length) throw e;
+      }
+    }
+    return { date: b.st.date, minutes: [...b.st.minutes], days: [...b.st.days] };
+  }
+
   async info(code: string): Promise<InfoField[]> {
     const r = await this.client.get('search_stock_info', { PRDT_TYPE_CD: '300', PDNO: code });
     const o = objOf(r.output);
@@ -975,6 +1018,7 @@ export class KisMarket implements MarketBackend {
   async index(code: string): Promise<IndexQuote> {
     const r = await this.client.get('inquire_index_price', { FID_COND_MRKT_DIV_CODE: 'U', FID_INPUT_ISCD: code });
     const o = objOf(r.output);
+    if (code in INDEX_INV_MARKET) this.noteBreadth(code, this.countsOf(o));
     return {
       code,
       name: INDEXES.find((i) => i.code === code)?.name || code,

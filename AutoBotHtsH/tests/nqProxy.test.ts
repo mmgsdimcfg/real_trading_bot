@@ -189,3 +189,41 @@ describe('[2026-11-30] index sectors (국내업종 구분별전체시세)', () =
     expect(restEndpoint('inquire_index_category_price')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/inquire-index-category-price', trId: 'FHPUP02140000' });
   });
 });
+
+import { noteBreadthSample, type Breadth } from '../src/shared/market';
+import { breadthDaily, breadthIntraday } from '../src/shared/indicators';
+
+describe('[2026-11-30] market breadth recorded by the app', () => {
+  const kst = (d: number, h: number, m: number, s = 0) => Date.UTC(2026, 10, d, h - 9, m, s);
+  const c = (up: number, down: number) => ({ up, down, flat: 30, upLimit: 1, downLimit: 0 });
+  it('records minutes 09:00 - 15:35 and the day until 18:00, only on the trading day KIS reports', () => {
+    const st: Breadth = { date: '', minutes: [], days: [] };
+    expect(noteBreadthSample(st, kst(30, 10, 0), c(600, 200), '20261127')).toBe(false); // weekend / holiday: frozen counts of the last session
+    expect(noteBreadthSample(st, kst(30, 8, 59), c(600, 200), '20261130')).toBe(false);
+    expect(noteBreadthSample(st, kst(30, 10, 0, 5), c(600, 200), '20261130')).toBe(true);
+    noteBreadthSample(st, kst(30, 10, 0, 40), c(610, 190), '20261130'); // same minute: replaced
+    noteBreadthSample(st, kst(30, 10, 1, 0), c(620, 180), '20261130');
+    noteBreadthSample(st, kst(30, 15, 50), c(650, 160), '20261130'); // after the session: the day only
+    expect(st.minutes.map((m) => [m.hm, m.up])).toEqual([['1000', 610], ['1001', 620]]);
+    expect(st.days).toEqual([{ date: '20261130', up: 650, down: 160, flat: 30, upLimit: 1, downLimit: 0 }]);
+    expect(noteBreadthSample(st, kst(30, 18, 1), c(1, 1), '20261130')).toBe(false);
+    expect(noteBreadthSample(st, kst(30, 11, 0), { up: 0, down: 0, flat: 0, upLimit: 0, downLimit: 0 }, '20261130')).toBe(false);
+  });
+  it('a new session day starts new minutes and adds a day', () => {
+    const st: Breadth = { date: '20261127', minutes: [{ t: kst(27, 10, 0), hm: '1000', ...c(1, 2) }], days: [{ date: '20261127', ...c(1, 2) }] };
+    noteBreadthSample(st, kst(30, 9, 30), c(5, 6), '20261130');
+    expect(st.date).toBe('20261130');
+    expect(st.minutes.map((m) => m.hm)).toEqual(['0930']);
+    expect(st.days.map((d) => d.date)).toEqual(['20261127', '20261130']);
+  });
+  it('series: minute bars from the samples of the bar day, day bars from the recorded day inside the bar', () => {
+    const bar = (t: number) => ({ t, o: 1, h: 1, l: 1, c: 1, v: 1 });
+    const m = breadthIntraday([bar(kst(27, 15, 0)), bar(kst(30, 9, 0)), bar(kst(30, 9, 5))], [{ t: kst(30, 9, 2), up: 500, down: 300 }]);
+    expect(m.net.map((v) => (Number.isNaN(v) ? null : v))).toEqual([null, 200, 200]);
+    const day = (d: number) => bar(kst(d, 0, 0));
+    const d = breadthDaily([day(26), day(27), day(30)], [{ date: '20261126', up: 1, down: 2 }, { date: '20261130', up: 7, down: 3 }]);
+    expect(d.up.map((v) => (Number.isNaN(v) ? null : v))).toEqual([1, null, 7]);
+    expect(d.net[2]).toBe(4);
+    expect(restEndpoint('inquire_index_daily_price')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/inquire-index-daily-price', trId: 'FHPUP02120000' });
+  });
+});

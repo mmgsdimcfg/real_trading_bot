@@ -7,11 +7,12 @@
 // - [2026-11-30] type=feat (indexInvestor(): 300 days of fake market investor net buying (억원) for the index window)
 // - [2026-11-30] type=feat (indexProgram() / indexProgramToday(): fake program net buying by day and today's minutes (09:00 - now))
 // - [2026-11-30] type=feat (indexSectors(): fake industry sectors per index card)
+// - [2026-11-30] type=feat (indexBreadth(): fake recorded counts - today 09:00 - now by minute and 60 days)
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth } from '../shared/market';
 import { INDEXES, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
@@ -272,6 +273,28 @@ export class DemoMarket implements MarketBackend {
         const o = Math.round(-drift * 0.4 + (r() - 0.5) * 5000);
         return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, personAmt: (-f - o) * 100, foreignAmt: f * 100, institutionAmt: o * 100 };
       });
+  }
+
+  async indexBreadth(code: string): Promise<Breadth> {
+    if (!INDEXES.some((i) => i.code === code)) throw new Error(`등락 종목 수가 없는 지수: ${code}`);
+    const total = code === '2001' ? 200 : code === '1001' ? 1750 : 920;
+    const r = rng(hash(code + 'b'));
+    const split = (x: number) => {
+      const up = Math.round(total * x);
+      const flat = Math.round(total * 0.04);
+      return { up, down: total - up - flat, flat, upLimit: Math.round(up * 0.004), downLimit: 0 };
+    };
+    const days = dailySeries(`IDX${code}`)
+      .slice(-60)
+      .map((b) => ({ date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), ...split(0.2 + r() * 0.6) }));
+    const day0 = Math.floor((Date.now() + KST) / 86400000) * 86400000 - KST;
+    const minutes = [];
+    let x = 0.5;
+    for (let t = day0 + 9 * 3600000; t <= Math.min(Date.now(), day0 + 15.5 * 3600000); t += 60000) {
+      x = Math.min(0.85, Math.max(0.15, x + (r() - 0.5) * 0.02));
+      minutes.push({ t, hm: new Date(t + KST).toISOString().slice(11, 16).replace(':', ''), ...split(x) });
+    }
+    return { date: days.length ? days[days.length - 1].date : '', minutes, days };
   }
 
   async indexSectors(code: string): Promise<SectorRow[]> {

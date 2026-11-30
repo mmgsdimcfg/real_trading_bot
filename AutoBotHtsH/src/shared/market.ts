@@ -11,6 +11,8 @@
 //   일별 / 시간), 억원 - 전체 / 비차익 / 차익; programDailyRowsToDays, programTodayRowsToMinutes)
 // - [2026-11-30] type=feat (indexSectors(): the industry sectors of an index's market with their change (국내업종 구분별전체시세);
 //   INDEX_SECTOR_QUERIES / sectorRowsOf)
+// - [2026-11-30] type=feat (indexBreadth(): rising / falling stock counts of an index over time. KIS serves only the current counts
+//   (no history), so the app records them: by minute for the session day and the last count of each day (noteBreadthSample))
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -162,6 +164,9 @@ export interface MarketBackend {
   indexProgramToday(code: string): Promise<ProgramMinute[]>;
   /** [2026-11-30] the industry sectors of a domestic index (INDEXES) with value / change, in sector code order */
   indexSectors(code: string): Promise<SectorRow[]>;
+  /** [2026-11-30] rising / falling stock counts of a domestic index as recorded by this app: the session day by minute and the days
+   *  recorded before (KIS keeps no history of them) */
+  indexBreadth(code: string): Promise<Breadth>;
   info(code: string): Promise<InfoField[]>;
   multi(codes: string[]): Promise<WatchRow[]>;
   rank(req: RankReq): Promise<RankRow[]>;
@@ -262,6 +267,62 @@ export function overseasPeriodRowsToBars(rows: Record<string, string>[]): Bar[] 
     byT.set(t, { t, o: fnum(r.ovrs_nmix_oprc) || c, h: fnum(r.ovrs_nmix_hgpr) || c, l: fnum(r.ovrs_nmix_lwpr) || c, c, v: fnum(r.acml_vol) });
   }
   return [...byT.values()].sort((a, b) => a.t - b.t);
+}
+
+/** [2026-11-30] rising / falling / unchanged stock counts of an index (상한 / 하한 included in up / down) */
+export interface BreadthCount {
+  up: number;
+  down: number;
+  flat: number;
+  upLimit: number;
+  downLimit: number;
+}
+export interface BreadthMinute extends BreadthCount {
+  /** epoch ms of the minute */
+  t: number;
+  hm: string;
+}
+export interface BreadthDay extends BreadthCount {
+  date: string;
+}
+export interface Breadth {
+  /** the session day the minutes belong to ('' before the first sample) */
+  date: string;
+  minutes: BreadthMinute[];
+  /** oldest first, one per recorded trading day (its last count) */
+  days: BreadthDay[];
+}
+/** days of breadth history kept */
+export const BREADTH_DAYS = 400;
+
+/**
+ * [2026-11-30] records one count sample into `st` (changed in place). `tradeDate` = the newest trading day KIS reports (지수 일자별), so a
+ * holiday / weekend answer (the last session's frozen counts) is not taken for today. Minutes 09:00 - 15:35 KST; the day's count until
+ * 18:00 (the closing count after the session). Returns false when nothing was recorded.
+ */
+export function noteBreadthSample(st: Breadth, now: number, c: BreadthCount, tradeDate: string): boolean {
+  const k = new Date(now + 9 * 3600000).toISOString();
+  const today = k.slice(0, 10).replace(/-/g, '');
+  const hm = k.slice(11, 16).replace(':', '');
+  if (tradeDate !== today || hm < '0900' || hm > '1800') return false;
+  if (!(c.up + c.down + c.flat > 0)) return false;
+  const cnt: BreadthCount = { up: c.up, down: c.down, flat: c.flat, upLimit: c.upLimit || 0, downLimit: c.downLimit || 0 };
+  if (st.date !== today) (st.date = today), (st.minutes = []);
+  if (hm <= '1535') {
+    const t = Math.floor(now / 60000) * 60000;
+    const last = st.minutes[st.minutes.length - 1];
+    if (last && last.t === t) Object.assign(last, cnt);
+    else if (!last || last.t < t) st.minutes.push({ t, hm, ...cnt });
+  }
+  const d = st.days[st.days.length - 1];
+  if (d && d.date === today) Object.assign(d, cnt);
+  else {
+    st.days = st.days.filter((x) => x.date !== today);
+    st.days.push({ date: today, ...cnt });
+    st.days.sort((a, b) => (a.date < b.date ? -1 : 1));
+    if (st.days.length > BREADTH_DAYS) st.days = st.days.slice(-BREADTH_DAYS);
+  }
+  return true;
 }
 
 /** [2026-11-30] one industry sector index (업종) */

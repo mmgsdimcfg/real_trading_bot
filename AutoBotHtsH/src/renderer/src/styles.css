@@ -369,6 +369,10 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-legend .lg-ind-pg-whole { fill: #e05a6a; }
 .pc-legend .lg-ind-pg-nabt { fill: #3ea86b; }
 .pc-legend .lg-ind-pg-arbt { fill: #8a8f98; }
+/* [2026-11-30] index window 등락 종목 pane: 상승 / 하락 / 차이 */
+.pc-legend .lg-ind-br-up { fill: var(--up); }
+.pc-legend .lg-ind-br-down { fill: var(--down); }
+.pc-legend .lg-ind-br-net { fill: #b57cf0; }
 .pc-tag rect { fill: var(--text-3); }
 .pc-tag text { font-size: calc(var(--fs) - 2px); font-weight: 600; fill: #fff; font-variant-numeric: tabular-nums; }
 .pc-tag-up rect { fill: var(--up); }
@@ -411,6 +415,9 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-fly .lg-ind-pg-whole { color: #e05a6a; }
 .pc-fly .lg-ind-pg-nabt { color: #3ea86b; }
 .pc-fly .lg-ind-pg-arbt { color: #8a8f98; }
+.pc-fly .lg-ind-br-up { color: var(--up); }
+.pc-fly .lg-ind-br-down { color: var(--down); }
+.pc-fly .lg-ind-br-net { color: #b57cf0; }
 .pc-legend .pc-legend-up { fill: var(--up); font-weight: 600; }
 .pc-legend .pc-legend-dn { fill: var(--down); font-weight: 600; }
 .ind-main { stroke: var(--text); }
@@ -423,6 +430,9 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .ind-pg-whole { stroke: #e05a6a; stroke-width: 1.6; }
 .ind-pg-nabt { stroke: #3ea86b; stroke-width: 1.2; }
 .ind-pg-arbt { stroke: #8a8f98; stroke-width: 1.2; stroke-dasharray: 3 2; }
+.ind-br-up { stroke: var(--up); stroke-width: 1.4; }
+.ind-br-down { stroke: var(--down); stroke-width: 1.4; }
+.ind-br-net { stroke: #b57cf0; stroke-width: 1.2; stroke-dasharray: 3 2; }
 
 /* current price window */
 .quote-win { display: flex; flex-direction: column; height: 100%; }

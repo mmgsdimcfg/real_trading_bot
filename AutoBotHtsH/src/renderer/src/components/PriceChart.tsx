@@ -58,12 +58,14 @@
  * - [2026-11-30] type=feat - invUnit: unit shown after the 투자자 누적 pane's name (the index window's market values are 억원)
  * - [2026-11-30] type=feat - Pane 프로그램 (index window): program net buying 전체 / 비차익 / 차익 in 억원 - day..year bars summed over
  *   invMonths (props programDays), minute bars the day's running total at each bar end (props programMinutes); pgmNote while empty
+ * - [2026-11-30] type=feat - Pane 등락 종목 (index window): rising / falling stock counts and their difference - minute bars from the
+ *   day's samples (breadthMinutes), day..year bars the last recorded day in the bar (breadthDays); brdNote while empty
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
 import { placeLineLabels, placeNoteBox, type Box, type LabelLine } from './lineLabels';
-import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
+import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, type BreadthRow, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
@@ -202,6 +204,10 @@ interface Props {
   programMinutes?: ProgramMinuteRow[];
   /** shown in the 프로그램 pane while it has nothing to draw */
   pgmNote?: string;
+  /** [2026-11-30] rising / falling counts (pane 'breadth'): the day's minute samples, the recorded days */
+  breadthMinutes?: (BreadthRow & { t: number })[];
+  breadthDays?: (BreadthRow & { date: string })[];
+  brdNote?: string;
   /** heights (px) of the panes under the price pane by key ('volume' or an indicator key); a pane without one gets the default */
   paneHeights?: Record<string, number>;
   /** [2026-11-28] bars shown before the user zooms: this many wheel steps out of the default (each x 1.15) */
@@ -315,6 +321,15 @@ interface Legend {
 /** per-pane config: range, guide lines, lines, legend values at bar i */
 function paneOf(key: IndicatorKey, S: IndicatorSet, P: IndicatorParams, invMonths: InvMonths = 3, invUnit = '', intraday = false) {
   switch (key) {
+    case 'breadth':
+      return {
+        label: intraday ? '등락 종목 수 (오늘)' : '등락 종목 수',
+        fixed: null,
+        guides: [0],
+        series: S.breadth
+          ? [{ s: S.breadth.up, cls: 'ind-br-up', name: '상승' }, { s: S.breadth.down, cls: 'ind-br-down', name: '하락' }, { s: S.breadth.net, cls: 'ind-br-net', name: '차이' }]
+          : [],
+      };
     case 'program':
       return {
         label: intraday ? '프로그램 오늘 누계 (억원)' : `프로그램 누적 ${INV_MONTHS_LABEL[invMonths]} (억원)`,
@@ -449,8 +464,12 @@ export function PriceChart(props: Props) {
       if (intraday && props.programMinutes?.length) s.program = programIntraday(bars, props.programMinutes);
       else if (!intraday && props.programDays?.length) s.program = programCum(bars, props.programDays, invMonths);
     }
+    if (indicators.includes('breadth')) {
+      if (intraday && props.breadthMinutes?.length) s.breadth = breadthIntraday(bars, props.breadthMinutes);
+      else if (!intraday && props.breadthDays?.length) s.breadth = breadthDaily(bars, props.breadthDays);
+    }
     return s;
-  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes]);
+  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes, props.breadthDays, props.breadthMinutes]);
 
   // viewport: follow the newest bar unless the user zoomed/panned away from it
   const vp = useMemo(() => {
@@ -1055,6 +1074,11 @@ export function PriceChart(props: Props) {
                     {props.invNote}
                   </text>
                 )}
+                {p.key === 'breadth' && props.brdNote && !p.lines.some((l) => l.d) && (
+                  <text x={L + W / 2} y={p.top + p.h / 2 + 4} className="pc-axis" textAnchor="middle">
+                    {props.brdNote}
+                  </text>
+                )}
                 {p.key === 'program' && props.pgmNote && !p.lines.some((l) => l.d) && (
                   <text x={L + W / 2} y={p.top + p.h / 2 + 4} className="pc-axis" textAnchor="middle">
                     {props.pgmNote}
@@ -1381,7 +1405,7 @@ export function PriceChart(props: Props) {
   );
 }
 
-const key2digits = (k: IndicatorKey) => (k === 'obv' || k === 'investor' || k === 'program' ? 0 : k === 'macd' || k === 'roc' ? 2 : k === 'trix' ? 3 : 1);
+const key2digits = (k: IndicatorKey) => (k === 'obv' || k === 'investor' || k === 'program' || k === 'breadth' ? 0 : k === 'macd' || k === 'roc' ? 2 : k === 'trix' ? 3 : 1);
 
 function PriceTag({ x, y, text, cls, sub }: { x: number; y: number; text: string; cls: string; sub?: string }) {
   const w = Math.max(text.length, sub?.length ?? 0) * 7 + 10;

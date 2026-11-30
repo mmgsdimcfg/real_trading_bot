@@ -10,6 +10,7 @@
  * - [2026-11-20] type=feat - 투자자 누적 (개인 / 외국인 / 기관 cumulative net buying; day / week / month / year charts only)
  * - [2026-11-21] type=feat - 거래량 check box (props volume / onVolume) at the head of the pane group: the volume area on / off
  * - [2026-11-30] type=feat - titles: tooltips that replace the default ones (the index window's 투자자 누적 is in 억원)
+ * - [2026-11-30] type=feat - 등락 종목 (the index window's rising / falling stock counts, recorded by the app)
  * - [2026-11-30] type=feat - 프로그램 (the index window's program trading net buying: day..year cumulative, minute charts today's running total)
  */
 
@@ -39,6 +40,7 @@ export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS)
     case 'disparity': return `이격도 - 종가 / ${P.disparity}일 이동평균 × 100`;
     case 'psy': return `심리도 - 최근 ${P.psyPeriod}봉 중 상승 봉 비율(%), 기준 25 / 75`;
     case 'investor': return '투자자 누적 순매수(주) - 개인 / 외국인 / 기관, 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
+    case 'breadth': return '등락 종목 수 - 상승 / 하락 / 차이(상승-하락). KIS 는 지금 값만 주므로 앱이 켜진 동안 기록한 값 (분봉은 오늘, 일·주·월·년봉은 기록한 날만)';
     case 'program': return '프로그램 순매수(억원) - 전체 / 비차익 / 차익. 일·주·월·년봉은 1개월·3개월·6개월·1년 누적, 분봉은 오늘 장중 누계';
   }
 }

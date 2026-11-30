@@ -14,7 +14,7 @@
 import http from 'node:http';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
-import type { ChartReq, ChartRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, Res, SectorRow, TicksReq, TicksRes } from '../shared/market';
+import type { Breadth, ChartReq, ChartRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, Res, SectorRow, TicksReq, TicksRes } from '../shared/market';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from '../shared/kis';
 
 export const GUEST_PORT_DEFAULT = 47800;
@@ -293,6 +293,9 @@ export class RemoteMarket implements MarketBackend {
   }
   indexSectors(code: string): Promise<SectorRow[]> {
     return this.call('indexSectors', code);
+  }
+  indexBreadth(code: string): Promise<Breadth> {
+    return this.call('indexBreadth', code);
   }
   info(code: string): Promise<InfoField[]> {
     return this.call('info', code);

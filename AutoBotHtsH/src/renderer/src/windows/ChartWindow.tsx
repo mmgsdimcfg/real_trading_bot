@@ -43,7 +43,7 @@
 // - [2026-11-20] type=fix (Switching 일 -> 분 (any bar kind / size / days / symbol) drew the old bars with the new settings until the new
 //   data came: daily bars as minute bars got a dotted day line between every bar. The loaded data keeps the request it answers (key);
 //   bars of another request are not drawn - "불러오는 중" instead)
-// - [2026-11-30] type=fix (The index window's 프로그램 pane (market data) is not offered here: CHART_IND_KEYS)
+// - [2026-11-30] type=fix (The index window's 프로그램 / 등락 종목 panes (market data) are not offered here: CHART_IND_KEYS)
 import { kindLabel } from '../../../shared/rebound';
 import type { Quote } from '../../../shared/kis';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -58,7 +58,7 @@ import { MIN_SIZES, TICK_SIZES, type Bar, type ChartKind } from '../../../shared
 import { INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
 
 /** [2026-11-30] the chart window's indicator choice: all but the index window's 프로그램 (a market's data) */
-const CHART_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'program');
+const CHART_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'program' && k !== 'breadth');
 import { WatchStar } from './ListWindows';
 import { ParamsDialog } from '../components/ParamsDialog';
 import { FloatPop } from '../components/FloatPop';
@@ -114,7 +114,7 @@ export function ChartWindow({ win }: { win: Win }) {
   const kind = o.kind || 'day';
   const n = kind === 'tick' ? o.tickN || 30 : o.minN || 1;
   const days = o.days || DEFAULT_DAYS;
-  const ind = (o.ind || ['ma', 'bb', 'macd']).filter((k) => k !== 'program');
+  const ind = (o.ind || ['ma', 'bb', 'macd']).filter((k) => k !== 'program' && k !== 'breadth');
   const params = useMemo(() => normalizeParams(o.params), [o.params]);
   const draw = o.draw?.[win.code] || { h: [], t: [] };
   const intraday = kind === 'tick' || kind === 'min';

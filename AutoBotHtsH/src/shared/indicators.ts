@@ -549,11 +549,12 @@ export type IndicatorKey =
   | 'disparity'
   | 'psy'
   | 'investor'
-  | 'program';
+  | 'program'
+  | 'breadth';
 /** drawn on the price pane */
 export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'env', 'donchian', 'sar', 'ichimoku', 'vwap'];
 /** one pane each below the price pane */
-export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program'];
+export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program', 'breadth'];
 export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   ma: '이동평균',
   bb: '볼린저',
@@ -577,6 +578,7 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   psy: '심리도',
   investor: '투자자 누적',
   program: '프로그램',
+  breadth: '등락 종목',
 };
 /** moving-average lines of the 'ma' overlay */
 export const MA_PERIODS = [5, 20, 60, 120];
@@ -684,6 +686,63 @@ export function programIntraday(bars: Bar[], rows: ProgramMinuteRow[]): ProgramS
   return out;
 }
 
+// ---- [2026-11-30] rising / falling stock counts (index window) ----
+
+export interface BreadthRow {
+  up: number;
+  down: number;
+}
+export interface BreadthSeries {
+  up: Series;
+  down: Series;
+  /** up - down */
+  net: Series;
+}
+const breadthOut = (n: number): BreadthSeries => ({ up: new Array(n).fill(NaN), down: new Array(n).fill(NaN), net: new Array(n).fill(NaN) });
+
+/** minute bars: the newest count sample before each bar's end, on the bar's KST day (NaN before the first sample of that day) */
+export function breadthIntraday(bars: Bar[], rows: (BreadthRow & { t: number })[]): BreadthSeries {
+  const n = bars.length;
+  const out = breadthOut(n);
+  if (!rows.length || !n) return out;
+  const sorted = [...rows].sort((a, b) => a.t - b.t);
+  const day = (t: number) => Math.floor((t + 9 * 3600000) / 86400000);
+  let j = -1;
+  for (let i = 0; i < n; i++) {
+    const end = i + 1 < n ? bars[i + 1].t : Infinity;
+    while (j + 1 < sorted.length && sorted[j + 1].t < end) j++;
+    if (j < 0 || day(sorted[j].t) !== day(bars[i].t)) continue;
+    out.up[i] = sorted[j].up;
+    out.down[i] = sorted[j].down;
+    out.net[i] = sorted[j].up - sorted[j].down;
+  }
+  return out;
+}
+
+/** day..year bars: the count of the last recorded day inside each bar (a bar without a recorded day is NaN) */
+export function breadthDaily(bars: Bar[], rows: (BreadthRow & { date: string })[]): BreadthSeries {
+  const n = bars.length;
+  const out = breadthOut(n);
+  if (!rows.length || !n) return out;
+  const sorted = [...rows].sort((a, b) => (a.date < b.date ? -1 : 1));
+  const ymd = (t: number) => new Date(t + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const start = ymd(bars[i].t);
+    const end = i + 1 < n ? ymd(bars[i + 1].t) : '99999999';
+    let last: (BreadthRow & { date: string }) | null = null;
+    while (j < sorted.length && sorted[j].date < end) {
+      if (sorted[j].date >= start) last = sorted[j];
+      j++;
+    }
+    if (!last) continue;
+    out.up[i] = last.up;
+    out.down[i] = last.down;
+    out.net[i] = last.up - last.down;
+  }
+  return out;
+}
+
 export interface IndicatorSet {
   ma?: Record<number, Series>;
   bb?: Bollinger;
@@ -707,6 +766,7 @@ export interface IndicatorSet {
   psy?: Series;
   investor?: InvestorCum;
   program?: ProgramSeries;
+  breadth?: BreadthSeries;
 }
 
 export interface WarmupBars {
