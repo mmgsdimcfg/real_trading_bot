@@ -1,4 +1,6 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: drawing tools (user 2026-11-30) - the chart window's 선택 / 수평선 / 추세선 / 지우기. Lines are
+//   kept per card (opts.idxDraw[index code | nq | nqf]) and shown on every bar size)
 // - [2026-11-30] type=feat (Index window: chart style select (user 2026-11-30) - 캔들 / OHLC 바 / 라인, the chart window's choice, kept
 //   with the window (opts.idxStyle), candles at first)
 // - [2026-11-30] type=feat (Index window: 매수/매도 신호 and 선 이름 in the 지표 menu (user 2026-11-30) - the chart window's options,
@@ -566,6 +568,8 @@ export function idxIndOf(v: unknown, ichi: unknown): IndicatorKey[] {
   return ichi === false ? ['ma'] : ['ma', 'ichimoku'];
 }
 const IDX_STYLES = ['candle', 'ohlc', 'line'] as const;
+/** drawn lines: horizontal price levels and trend lines (time, price) - the chart window's shape */
+type IdxDraw = { h: number[]; t: { t1: number; p1: number; t2: number; p2: number }[] };
 /** the ETF's minute chart: trading days to load for an n-minute bar (about 100 bars or more) */
 const proxyDays = (n: number) => (n >= 30 ? 10 : n >= 10 ? 5 : n >= 3 ? 2 : 1);
 
@@ -587,6 +591,11 @@ export function IndexWindow({ win }: { win: Win }) {
   const tags = win.opts.idxTags !== false;
   /** [2026-11-30] chart style (the chart window's choice: candles / OHLC bars / line) */
   const style = IDX_STYLES.find((s) => s === win.opts.idxStyle) ?? 'candle';
+  /** [2026-11-30] drawing tools (the chart window's): lines kept per card (index code / nq / nqf), shown on every bar size */
+  const [tool, setTool] = useState<'none' | 'hline' | 'tline'>('none');
+  const draws = (win.opts.idxDraw as Record<string, IdxDraw> | undefined) || {};
+  const draw: IdxDraw = draws[sel] || { h: [], t: [] };
+  const saveDraw = (d: IdxDraw) => setOpts(win.id, { idxDraw: { ...draws, [sel]: d } });
   const [panel, setPanel] = useState<'' | 'ind' | 'params'>('');
   const indRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
@@ -634,6 +643,20 @@ export function IndexWindow({ win }: { win: Win }) {
             ))}
           </select>
         )}
+        <span className="seg tools" title="그리기 도구 (가격 영역 클릭)">
+          <button className={tool === 'none' ? 'on' : ''} onClick={() => setTool('none')}>
+            ↖
+          </button>
+          <button className={tool === 'hline' ? 'on' : ''} onClick={() => setTool('hline')} title="수평선: 가격 영역을 클릭">
+            ―
+          </button>
+          <button className={tool === 'tline' ? 'on' : ''} onClick={() => setTool('tline')} title="추세선: 두 점을 차례로 클릭">
+            ╱
+          </button>
+          <button onClick={() => saveDraw({ h: [], t: [] })} title="이 지수의 그린 선 모두 지우기" disabled={!draw.h.length && !draw.t.length}>
+            지우기
+          </button>
+        </span>
         <select value={style} onChange={(e) => setOpts(win.id, { idxStyle: e.target.value })} title="차트 형태">
           <option value="candle">캔들</option>
           <option value="ohlc">OHLC 바</option>
@@ -719,6 +742,11 @@ export function IndexWindow({ win }: { win: Win }) {
             indicators={ind}
             params={params}
             style={style}
+            tool={tool}
+            hlines={draw.h}
+            tlines={draw.t}
+            onAddHline={(p) => saveDraw({ ...draw, h: [...draw.h, p] })}
+            onAddTline={(l) => saveDraw({ ...draw, t: [...draw.t, l] })}
             signals={sig}
             lineLabels={tags}
             volume={vol}
