@@ -41,6 +41,9 @@
 //   rt_cd 2 "TIME LIMIT 00:00 ~ 15:40" (OPSQ2001), so the first page failed and nothing was kept. Before 15:40 the first page is asked
 //   from yesterday (and a TIME LIMIT answer steps one day back). 30 rows per call (checked 2026-11-20). Real server: market UN (KRX + NXT
 //   combined, like the day charts), J when UN fails / is empty; the cache keeps the market code)
+// - [2026-11-30] type=feat (Index window bar choice (user 2026-11-30): domestic index minute charts (업종 분봉조회 FHKUP03500200, KIS
+//   builds n-minute bars, about 100 a call) and the futures index chart of every kind (minutes: 해외지수분봉조회 1-minute bars grouped
+//   here; day..year: 해외 기간별시세 FHKST03030100, 100 rows a call). Both reused 20 - 60 s, memory only)
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -63,7 +66,7 @@ import {
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
 import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, RankReq } from '../shared/market';
-import { NQ_FUTURES, toNqFutures } from '../shared/market';
+import { indexMinuteRowsToBars, NQ_FUTURES, overseasPeriodRowsToBars, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -396,9 +399,10 @@ export class KisMarket implements MarketBackend {
   async chart(req: ChartReq): Promise<ChartRes> {
     const { code, kind } = req;
     if (kind === 'tick') return { bars: [], note: '틱봉은 실시간 체결(웹소켓)로 만듭니다 - 창을 연 뒤부터 쌓입니다.' };
+    if (req.index && code === NQ_FUTURES.code) return this.futuresChart(req);
+    if (req.index && kind === 'min') return this.indexMinutes(code, Math.max(1, req.n));
     if (kind === 'min') {
       const days = Math.max(1, Math.min(20, req.days || 1));
-      if (req.index) return { bars: [], note: '지수 분봉은 지원하지 않습니다 (일·주·월봉을 보세요).' };
       const key = `${code}|min|`;
       const hit = this.cachedChart(key);
       const out = (c: ChartCache, stale = false): ChartRes => {
@@ -451,6 +455,68 @@ export class KisMarket implements MarketBackend {
     if (period !== 'D' && bars.length > 1 && bars[1].t - bars[0].t < 3 * 86400000) bars = period === 'W' ? weekBars(bars) : period === 'M' ? monthBars(bars) : yearBars(bars);
     this.keepChart(key, { bars, at: Date.now(), name: name || hit?.name, days: 1, mk });
     return { bars, name };
+  }
+
+  /** [2026-11-30] short-lived answers of the index window's minute / futures charts (the window polls every 30 - 60 s) */
+  private idxCharts = new Map<string, { at: number; res: ChartRes }>();
+  private async reuse(key: string, maxAgeMs: number, load: () => Promise<ChartRes>): Promise<ChartRes> {
+    const hit = this.idxCharts.get(key);
+    if (hit && Date.now() - hit.at < maxAgeMs) return hit.res;
+    const res = await load();
+    this.idxCharts.set(key, { at: Date.now(), res });
+    return res;
+  }
+
+  /** [2026-11-30] domestic index minute bars (업종 분봉조회): KIS builds the n-minute bars itself; one call gives about 100 of them
+   *  (today first, then the days before) */
+  private indexMinutes(code: string, n: number): Promise<ChartRes> {
+    return this.reuse(`${code}|imin|${n}`, 20_000, async () => {
+      const r = await this.client.get('inquire_time_indexchartprice_kr', {
+        FID_COND_MRKT_DIV_CODE: 'U',
+        FID_ETC_CLS_CODE: '0',
+        FID_INPUT_ISCD: code,
+        FID_INPUT_HOUR_1: String(n * 60),
+        FID_PW_DATA_INCU_YN: 'Y',
+      });
+      const bars = indexMinuteRowsToBars(rowsOf(r.output2));
+      return { bars, name: objOf(r.output1).hts_kor_isnm, ...(bars.length ? {} : { note: '지수 분봉 데이터가 없습니다.' }) };
+    });
+  }
+
+  /** [2026-11-30] the futures index (delayed about 10 minutes): minutes from 해외지수분봉조회 (1-minute bars, grouped here),
+   *  day / week / month / year from 해외 기간별시세 (100 rows a call, paged back) */
+  private futuresChart(req: ChartReq): Promise<ChartRes> {
+    if (req.kind === 'min') {
+      const n = Math.max(1, req.n);
+      return this.reuse(`${NQ_FUTURES.code}|min|${n}`, 30_000, async () => {
+        const f = await this.nqFutures();
+        return { bars: resampleMinuteBars(f.bars, n), name: f.name, note: f.bars.length ? undefined : '선물 분봉 데이터가 없습니다.' };
+      });
+    }
+    const period = req.kind === 'day' ? 'D' : req.kind === 'week' ? 'W' : req.kind === 'month' ? 'M' : 'Y';
+    const pages = period === 'D' ? 3 : period === 'Y' ? 1 : 2;
+    return this.reuse(`${NQ_FUTURES.code}|${period}`, 60_000, async () => {
+      let date2 = ymd(kstNow());
+      const rows: Record<string, string>[] = [];
+      let name: string | undefined;
+      for (let p = 0; p < pages; p++) {
+        const r = await this.client.get('inquire_daily_chartprice', {
+          FID_COND_MRKT_DIV_CODE: NQ_FUTURES.market,
+          FID_INPUT_ISCD: NQ_FUTURES.code,
+          FID_INPUT_DATE_1: '19900101',
+          FID_INPUT_DATE_2: date2,
+          FID_PERIOD_DIV_CODE: period,
+        });
+        name = name || objOf(r.output1).hts_kor_isnm;
+        const page = rowsOf(r.output2).filter((o) => o.stck_bsop_date);
+        if (!page.length) break;
+        rows.push(...page);
+        if (page.length < 100) break;
+        const earliest = page.reduce((a, o) => (o.stck_bsop_date < a ? o.stck_bsop_date : a), page[0].stck_bsop_date);
+        date2 = ymd(new Date(Date.UTC(+earliest.slice(0, 4), +earliest.slice(4, 6) - 1, +earliest.slice(6, 8)) - 86400000));
+      }
+      return { bars: overseasPeriodRowsToBars(rows), name: name?.trim() };
+    });
   }
 
   /**

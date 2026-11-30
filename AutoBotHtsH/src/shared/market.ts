@@ -3,6 +3,8 @@
 //   rows, and the MarketBackend interface implemented by the KIS backend (main/kisMarket.ts) and the demo backend (main/demoMarket.ts))
 // - [2026-11-06] type=feat (ticks(): today's individual trades paged backwards - tick charts back-fill earlier trades)
 // - [2026-11-20] type=feat (investorDaily(): about one year of daily investor net buying (shares) for the chart pane 투자자 누적)
+// - [2026-11-30] type=feat (index charts of every kind: indexMinuteRowsToBars (domestic index minutes) / overseasPeriodRowsToBars (futures
+//   index day..year bars); ChartReq.index also takes NQ_FUTURES.code)
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -14,7 +16,8 @@ export interface ChartReq {
   n: number;
   /** minute charts: trading days to load (1 = today; more needs a real account - KIS keeps up to 1 year of minutes) */
   days?: number;
-  /** index chart (KOSPI 0001, KOSDAQ 1001, KOSPI200 2001) */
+  /** index chart (KOSPI 0001, KOSDAQ 1001, KOSPI200 2001; [2026-11-30] NQ_FUTURES.code = the overseas futures index) - every kind
+   *  except tick */
   index?: boolean;
   /** refresh only the newest page and merge (live update) */
   refresh?: boolean;
@@ -212,6 +215,37 @@ export function toNqFutures(o1: Record<string, string>, rows: Record<string, str
     bars,
     lastBarAt: bars.length ? bars[bars.length - 1].t : null,
   };
+}
+
+const kstAt = (d: string, h = '000000'): number =>
+  Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), +h.slice(0, 2), +h.slice(2, 4), +h.slice(4, 6)) - 9 * 3600_000;
+
+/** [2026-11-30] 업종 분봉조회 (FHKUP03500200) output2 -> bars, oldest first. stck_cntg_hour is the bar START for every interval
+ *  (measured 2026-11-30 10:33: the 300 s rows read 103000, 102500, ...); the day's summary rows 888888 / 999999 are not bars. */
+export function indexMinuteRowsToBars(rows: Record<string, string>[]): Bar[] {
+  const byT = new Map<number, Bar>();
+  for (const r of rows) {
+    const d = String(r.stck_bsop_date || '');
+    const h = String(r.stck_cntg_hour || '').padStart(6, '0');
+    const c = fnum(r.bstp_nmix_prpr);
+    if (!/^\d{8}$/.test(d) || !/^([01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(h) || !(c > 0)) continue;
+    const t = kstAt(d, h);
+    byT.set(t, { t, o: fnum(r.bstp_nmix_oprc) || c, h: fnum(r.bstp_nmix_hgpr) || c, l: fnum(r.bstp_nmix_lwpr) || c, c, v: fnum(r.cntg_vol) });
+  }
+  return [...byT.values()].sort((a, b) => a.t - b.t);
+}
+
+/** [2026-11-30] 해외 기간별시세 (FHKST03030100) output2 -> bars, oldest first (a month / year row is dated in its period) */
+export function overseasPeriodRowsToBars(rows: Record<string, string>[]): Bar[] {
+  const byT = new Map<number, Bar>();
+  for (const r of rows) {
+    const d = String(r.stck_bsop_date || '');
+    const c = fnum(r.ovrs_nmix_prpr);
+    if (!/^\d{8}$/.test(d) || !(c > 0)) continue;
+    const t = kstAt(d);
+    byT.set(t, { t, o: fnum(r.ovrs_nmix_oprc) || c, h: fnum(r.ovrs_nmix_hgpr) || c, l: fnum(r.ovrs_nmix_lwpr) || c, c, v: fnum(r.acml_vol) });
+  }
+  return [...byT.values()].sort((a, b) => a.t - b.t);
 }
 
 /** % change of the newest bar's close against the close `minutes` earlier, from bars of ONE day (bar start times, ascending).

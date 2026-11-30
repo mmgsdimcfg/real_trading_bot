@@ -1,4 +1,7 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: one bar choice for every card (user 2026-11-30) - 분 (1 - 60 분) / 일 / 주 / 월 / 년. Before,
+//   KOSPI / KOSDAQ / KOSPI200 showed day bars only and the two Nasdaq cards 1-minute bars only. Kept with the window (opts.idxKind /
+//   idxN, minutes at first). The 5 / 15 / 30-minute returns still come from 1-minute bars)
 // - [2026-11-26] type=feat (Index window: a 나스닥100 선물 card - the real E-Mini Nasdaq 100 futures index KIS serves in 해외지수
 //   (user 2026-11-26: the mobile app shows it), about 10 minutes delayed: value, day change, 5 / 15 / 30-minute change, 1-minute chart
 //   and the time of the newest bar. The ETF card stays as the realtime stand-in)
@@ -65,6 +68,7 @@ import type { Quote, RankRow, WatchRow } from '../../../shared/kis';
 import type { ChartRes, IndexQuote, NewsRow, NqFutures, RankReq, RankType } from '../../../shared/market';
 import { INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
+import { MIN_SIZES, type ChartKind } from '../../../shared/price';
 
 export { WATCH_COL_LABEL, WATCH_COLS, type WatchCol } from '../watchSort';
 export const WATCH_COLS_DEFAULT: ('code' | WatchCol)[] = ['code', 'change', 'changePct', 'volume', 'amount', 'high', 'low'];
@@ -533,19 +537,32 @@ function FuturesCard({ f, error, on, onPick }: { f: NqFutures | null; error: str
   );
 }
 
+/** [2026-11-30] the index window's bar choice (user 2026-11-30) - one choice for every card */
+const IDX_KINDS: [ChartKind, string][] = [
+  ['min', '분'],
+  ['day', '일'],
+  ['week', '주'],
+  ['month', '월'],
+  ['year', '년'],
+];
+/** the ETF's minute chart: trading days to load for an n-minute bar (about 100 bars or more) */
+const proxyDays = (n: number) => (n >= 30 ? 10 : n >= 10 ? 5 : n >= 3 ? 2 : 1);
+
 export function IndexWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
   const sel = (win.opts.index as string) || '0001';
   const proxy = sel === PROXY_SEL;
   const fut = sel === FUT_SEL;
+  const kind: ChartKind = IDX_KINDS.some(([k]) => k === win.opts.idxKind) ? (win.opts.idxKind as ChartKind) : 'min';
+  const n = kind === 'min' && MIN_SIZES.includes(Number(win.opts.idxN)) ? Number(win.opts.idxN) : 1;
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
-  const cc = useCall<ChartRes>('chart', [proxy ? { code: NQ_PROXY.code, kind: 'min', n: 1, days: 1 } : { code: fut ? '0001' : sel, kind: 'day', n: 1, index: true }], 60000);
-  const c = fut ? { data: nq.data ? { bars: nq.data.bars } : null, error: nq.error } : cc;
+  const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : sel, kind, n, index: true };
+  const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
+  // the 5 / 15 / 30 minute returns always come from 1-minute bars, whatever the chart shows
+  const proxy1 = useCall<ChartRes>('chart', [{ code: NQ_PROXY.code, kind: 'min', n: 1, days: 1 }], 60000, proxy && !(kind === 'min' && n === 1));
+  const minBars = fut ? nq.data?.bars : proxy ? (kind === 'min' && n === 1 ? c.data?.bars : proxy1.data?.bars) : undefined;
   const now = Date.now();
-  const rets =
-    (proxy || fut) && c.data?.bars.length
-      ? ([5, 15, 30] as const).map((m) => [m, fut ? retOverMinutes(c.data!.bars, m, now, FUT_MAX_AGE_MS, false) : retOverMinutes(c.data!.bars, m, now)] as const)
-      : null;
+  const rets = (proxy || fut) && minBars?.length ? ([5, 15, 30] as const).map((m) => [m, fut ? retOverMinutes(minBars, m, now, FUT_MAX_AGE_MS, false) : retOverMinutes(minBars, m, now)] as const) : null;
   const futAt = nq.data?.lastBarAt ?? null;
   const futLag = futAt === null ? null : Math.max(0, Math.round((now - futAt - 60_000) / 60_000));
   const box = useRef<HTMLDivElement>(null);
@@ -565,6 +582,25 @@ export function IndexWindow({ win }: { win: Win }) {
         ))}
         <FuturesCard f={nq.data} error={nq.error} on={fut} onPick={() => setOpts(win.id, { index: FUT_SEL })} />
         <ProxyCard on={proxy} onPick={() => setOpts(win.id, { index: PROXY_SEL })} />
+      </div>
+      <div className="win-tb idx-tb">
+        <span className="seg">
+          {IDX_KINDS.map(([k, l]) => (
+            <button key={k} className={kind === k ? 'on' : ''} onClick={() => setOpts(win.id, { idxKind: k })} title={`모든 지수 카드의 차트를 ${l}봉으로`}>
+              {l}
+            </button>
+          ))}
+        </span>
+        {kind === 'min' && (
+          <select value={n} onChange={(e) => setOpts(win.id, { idxN: Number(e.target.value) })}>
+            {MIN_SIZES.map((v) => (
+              <option key={v} value={v}>
+                {v}분
+              </option>
+            ))}
+          </select>
+        )}
+        <span className="muted small">{fut && kind === 'min' ? '선물 분봉은 약 10분 지연' : kind === 'min' && !proxy ? '최근 약 100봉' : ''}</span>
       </div>
       {fut && (
         <div className="idx-note">
@@ -611,7 +647,7 @@ export function IndexWindow({ win }: { win: Win }) {
       )}
       <div className="idx-chart" ref={box}>
         {c.data?.bars.length ? (
-          <PriceChart bars={c.data.bars} kind={proxy || fut ? 'min' : 'day'} n={1} indicators={['ma']} trades={[]} date="" mode="index" axis="right" left={4} right={64} height={ch} interactive tooltip={false} />
+          <PriceChart bars={c.data.bars} kind={kind} n={n} indicators={['ma']} trades={[]} date="" mode="index" axis="right" left={4} right={64} height={ch} interactive tooltip={false} />
         ) : (
           <div className="empty small">{c.error || '지수 차트 불러오는 중…'}</div>
         )}

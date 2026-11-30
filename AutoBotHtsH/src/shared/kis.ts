@@ -49,6 +49,10 @@ export const REST_APIS = [
   'chk_holiday',
   // [2026-11-26] overseas index minute chart (해외지수분봉조회) - the E-Mini Nasdaq 100 futures index of the index window
   'inquire_time_indexchartprice',
+  // [2026-11-30] index window bar choice: domestic index minute bars (업종 분봉조회) and the futures index's day / week / month / year bars
+  // (해외주식 종목/지수/환율기간별시세)
+  'inquire_time_indexchartprice_kr',
+  'inquire_daily_chartprice',
 ] as const;
 export type RestApi = (typeof REST_APIS)[number];
 
@@ -73,6 +77,11 @@ const ALLOWED_PATH = /^\/uapi\/domestic-stock\/v1\/(quotations|ranking)\/[a-z0-9
  *  its exact path and TR, not a pattern */
 const EXTRA_SPEC: Record<string, { url: string; trIds: string[] }> = {
   inquire_time_indexchartprice: { url: '/uapi/overseas-price/v1/quotations/inquire-time-indexchartprice', trIds: ['FHKST03030200'] },
+  // [2026-11-30] open-trading-api examples_llm/overseas_stock/inquire_daily_chartprice (the futures index's period bars)
+  inquire_daily_chartprice: { url: '/uapi/overseas-price/v1/quotations/inquire-daily-chartprice', trIds: ['FHKST03030100'] },
+  // [2026-11-30] examples_llm/domestic_stock/inquire_time_indexchartprice (업종 분봉조회 v1_국내주식-045): its name clashes with the
+  // overseas one above, so it is listed here under its own name
+  inquire_time_indexchartprice_kr: { url: '/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice', trIds: ['FHKUP03500200'] },
 };
 const EXTRA_PATHS = new Set(Object.values(EXTRA_SPEC).map((s) => s.url));
 

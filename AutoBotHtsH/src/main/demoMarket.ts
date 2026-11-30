@@ -9,7 +9,7 @@ import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
 import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, RankReq } from '../shared/market';
-import { INDEXES } from '../shared/market';
+import { INDEXES, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
   ['005930', '삼성전자', 71200], ['000660', 'SK하이닉스', 182000], ['035420', 'NAVER', 201500], ['035720', '카카오', 41250], ['005380', '현대차', 238000],
@@ -202,6 +202,13 @@ export class DemoMarket implements MarketBackend {
     const code = req.index ? `IDX${req.code}` : req.code;
     if (req.kind === 'tick') return { bars: [], note: '틱봉은 실시간 체결로 만듭니다 (데모 체결 1초마다).' };
     const d = dailySeries(code);
+    // [2026-11-30] the futures index: the synthetic quote's minute bars, or a walk scaled to its level
+    if (req.index && req.code === NQ_FUTURES.code) {
+      if (req.kind === 'min') return { bars: resampleMinuteBars((await this.nqFutures()).bars, Math.max(1, req.n)) };
+      const k = 26300 / d[d.length - 1].c;
+      const ds = d.map((b) => ({ ...b, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k }));
+      return { bars: req.kind === 'day' ? ds : req.kind === 'week' ? weekBars(ds) : req.kind === 'month' ? monthBars(ds) : yearBars(ds) };
+    }
     if (req.kind === 'min') {
       const days = Math.max(1, Math.min(5, req.days || 1));
       const bars: Bar[] = [];

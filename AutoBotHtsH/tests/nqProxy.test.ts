@@ -59,3 +59,35 @@ describe('E-Mini Nasdaq 100 futures index (KIS 해외지수분봉조회)', () =>
     expect(() => assertInquiry('/uapi/overseas-futureoption/v1/trading/order', 'OTFM3001U')).toThrow();
   });
 });
+
+import { indexMinuteRowsToBars, overseasPeriodRowsToBars } from '../src/shared/market';
+
+describe('[2026-11-30] index window bar choice', () => {
+  it('domestic index minute rows: bar start times, the 888888 / 999999 summary rows dropped, oldest first', () => {
+    const rows = [
+      { stck_bsop_date: '20261130', stck_cntg_hour: '103000', bstp_nmix_prpr: '5082.05', bstp_nmix_oprc: '5097.87', bstp_nmix_hgpr: '5100', bstp_nmix_lwpr: '5080', cntg_vol: '900' },
+      { stck_bsop_date: '20261130', stck_cntg_hour: '102500', bstp_nmix_prpr: '5097.01', bstp_nmix_oprc: '5104.35', bstp_nmix_hgpr: '5105', bstp_nmix_lwpr: '5096', cntg_vol: '800' },
+      { stck_bsop_date: '20261127', stck_cntg_hour: '999999', bstp_nmix_prpr: '4915.68' },
+      { stck_bsop_date: '20261127', stck_cntg_hour: '888888', bstp_nmix_prpr: '4915.68' },
+      { stck_bsop_date: '20261127', stck_cntg_hour: '153000', bstp_nmix_prpr: '4915.36', bstp_nmix_oprc: '4907.11' },
+    ];
+    const bars = indexMinuteRowsToBars(rows);
+    expect(bars.map((b) => b.c)).toEqual([4915.36, 5097.01, 5082.05]);
+    expect(bars[2].t).toBe(Date.UTC(2026, 10, 30, 1, 30)); // 10:30 KST
+    expect(bars[2]).toMatchObject({ o: 5097.87, h: 5100, l: 5080, v: 900 });
+    expect(bars[0].h).toBe(4915.36); // a missing high falls back to the close
+  });
+  it('futures index period rows (해외 기간별시세) -> bars, oldest first', () => {
+    const bars = overseasPeriodRowsToBars([
+      { stck_bsop_date: '20261130', ovrs_nmix_prpr: '27052.75', ovrs_nmix_oprc: '26824.75', ovrs_nmix_hgpr: '27085.00', ovrs_nmix_lwpr: '26768.25', acml_vol: '33607' },
+      { stck_bsop_date: '20261127', ovrs_nmix_prpr: '26765.00', ovrs_nmix_oprc: '26500', ovrs_nmix_hgpr: '26800', ovrs_nmix_lwpr: '26400', acml_vol: '400000' },
+      { stck_bsop_date: '', ovrs_nmix_prpr: '1' },
+    ]);
+    expect(bars.map((b) => b.c)).toEqual([26765, 27052.75]);
+    expect(bars[1]).toMatchObject({ o: 26824.75, h: 27085, l: 26768.25, v: 33607, t: Date.UTC(2026, 10, 29, 15) });
+  });
+  it('the two new inquiries are on the allowlist with their own TRs', () => {
+    expect(restEndpoint('inquire_time_indexchartprice_kr')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice', trId: 'FHKUP03500200' });
+    expect(restEndpoint('inquire_daily_chartprice')).toMatchObject({ path: '/uapi/overseas-price/v1/quotations/inquire-daily-chartprice', trId: 'FHKST03030100' });
+  });
+});
