@@ -32,6 +32,9 @@
  * - [2026-11-24] type=fix - r003 scheduled liquidation lines (15:20 regular close / NXT 19:59) were listed as unknown
  *   ("[REG CLS SKIP] ... | NOT_TODAY_BUY_POSITION"): [REG CLS *] / [NXT CLS *] become sell events on the SESSION_CLOSE row -
  *   SKIP / DEFR (passed to the NXT close) info, HOLD hold, MISS (NXT deadline passed) fail
+ * - [2026-11-30] type=fix - (user 2026-11-30) unknown-list leftovers mapped to the ORDER row: [BOT FILLS] fill ledger lines (bot /
+ *   direct buys and sells reflected) -> info on the side of the fill; [ORDER HOLD] order held after a missing response / while still
+ *   open at the broker -> hold, released / nothing open any more -> info (side=sell on the sell side); [SELL PENDING] -> sell hold
  */
 
 import type { Condition, ConditionsDoc, EvalResult, Side } from './types';
@@ -324,6 +327,23 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
       return ev({ side: 'sell', condKey: 'PREP', sub: STATUS_SUB, result: 'info', reason: firstSeg(rest) });
     case 'TP_EXTENSION':
       return ev({ side: 'sell', condKey: '_008', result: 'info', reason: firstSeg(rest) });
+    case 'BOT FILLS': {
+      // [2026-11-30] r003 fill ledger (r023): "buy 10주 체결 반영 (order ...) -> 봇 몫 10", "직접 매도 1주 (order ...) -> 봇 몫 0",
+      // order rows that do not match / baselines - bookkeeping of fills, shown as info on the ORDER row of its side
+      const r = firstSeg(rest);
+      const side: Side = /^sell\b|직접 매도/.test(r.trim()) ? 'sell' : 'buy';
+      return ev({ side, condKey: 'ORDER', sub: tag, result: 'info', reason: r });
+    }
+    case 'ORDER HOLD': {
+      // [2026-11-30] r003 order holds: no order response (it may have been accepted) / still open at the broker -> the symbol's orders
+      // wait (hold); none open any more / released -> info. side=sell holds are on the sell side, others (buy / both / unnamed) buy
+      const side: Side = /side=sell\b/.test(rest) ? 'sell' : 'buy';
+      const released = /보류 해제|열린 주문 없음/.test(rest);
+      return ev({ side, condKey: 'ORDER', sub: tag, result: released ? 'info' : 'hold', reason: firstSeg(rest) });
+    }
+    case 'SELL PENDING':
+      // [2026-11-30] r003 sell order progress "filled=0/1 | remaining=1 | ..." (the sell is still open)
+      return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'hold', reason: firstSeg(rest) });
   }
   const cls = /^(REG|NXT) CLS (SKIP|DEFR|HOLD|MISS)$/.exec(tag);
   if (cls) {
