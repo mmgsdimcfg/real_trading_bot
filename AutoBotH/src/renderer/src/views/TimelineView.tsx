@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-11-30] type=feat - (user 2026-11-30) method tabs: 자동 marks no method tab as chosen - the tabs of the methods that have the
+ *   symbol as a target are outlined (member) and 자동 shows the symbol's own method (methodMembership); a method tab lists / walks only
+ *   that method's target symbols (SymbolPicker / AutoView `only`); the buy-judgement panel follows the method shown
  * - [2026-11-04] type=feat - Timeline of the selected symbol: x = KST time, y = depth reached in the buy pipeline (condition order),
  *   dot color/shape = result, buy/sell fills as vertical markers; hovering a dot shows the raw log line. Sell evaluations get their
  *   own strip below (one y-scale per chart)
@@ -87,6 +90,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
 import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
+import { methodMembership } from '../../../shared/methodUnits';
 import { defaultTimelineMethod, evalRowKo, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
 import { PriceTag } from '../components/PriceTag';
@@ -340,7 +344,20 @@ export function TimelineView() {
   const modes = useMemo(() => strategyModes(control), [control]);
   const sideEvents = timeline && timeline.code === selected ? timeline.strategy || NO_SIDE : NO_SIDE;
   const ruleTraded = !!timeline && timeline.code === selected && timeline.trades.some((t) => strategyOfTrade(t) === 'rule');
-  const autoMethod = useMemo(() => defaultTimelineMethod(modes, sideEvents, ruleTraded), [modes, sideEvents, ruleTraded]);
+  // [2026-11-30] (user 2026-11-30) which methods have this symbol as a target; 자동 picks among them (the symbol's own method), and a
+  // method tab lists only its targets
+  const botRunningX = control.status ? !!control.status.running : null;
+  const inMethod = useMemo(() => methodMembership(control.targets, botRunningX), [control.targets, botRunningX]);
+  // the bot's own word wins: its log said "rule 대상 종목 아님" ([TARGET] NOT_RULE_TARGET) for this symbol
+  const ruleSaysNo = !!timeline && timeline.code === selected && timeline.events.some((e) => e.reason === 'NOT_RULE_TARGET');
+  const members = useMemo(() => TRADE_STRATEGIES.filter((m) => inMethod(m, selected) && !(m === 'rule' && ruleSaysNo)), [inMethod, selected, ruleSaysNo]);
+  const autoMethod = useMemo(() => {
+    if (!members.length || members.length === TRADE_STRATEGIES.length) return defaultTimelineMethod(modes, sideEvents, ruleTraded);
+    const off = { live: false, paper: false };
+    const masked = Object.fromEntries(TRADE_STRATEGIES.map((m) => [m, members.includes(m) ? modes[m] : off])) as typeof modes;
+    const pick = defaultTimelineMethod(masked, sideEvents.filter((e) => members.includes(e.strategy)), ruleTraded && members.includes('rule'));
+    return members.includes(pick) ? pick : members[0];
+  }, [modes, sideEvents, ruleTraded, members]);
   const method: TradeStrategy = methodPick === 'auto' ? autoMethod : methodPick;
   const sideKind: SideStrategy | null = method === 'rule' ? null : method;
   const dayX = snap?.date || status.date;
@@ -577,14 +594,23 @@ export function TimelineView() {
     const ref = snap?.lastLineTs || 0;
     return last && last.kind === 'blocked' && ref - last.lastTs <= BLOCK_NOTE_FRESH_MS ? last : null;
   })();
+  // [2026-11-30] a method tab: the symbol list / auto view walk only that method's targets (자동 = every symbol)
+  const methodOnly = useMemo(() => (methodPick === 'auto' ? undefined : (code: string) => inMethod(methodPick, code)), [methodPick, inMethod]);
   const methodTabs = (
     <div className="toolbar tl-method">
       <div className="seg" title="타임라인에 보일 매매 방식. 자동 = 이 종목을 보유 / 주문한 방식, 없으면 실제 주문 중인 방식, 그다음 가상 매매 중인 방식">
         <button type="button" className={methodPick === 'auto' ? 'on' : ''} onClick={() => setMethodPick('auto')}>
           자동
         </button>
+        {/* [2026-11-30] 자동: no method tab is "on"; the tabs of the methods that have this symbol as a target are marked (member) */}
         {TRADE_STRATEGIES.map((m) => (
-          <button key={m} type="button" className={`${method === m ? 'on' : ''} ${methodPick === 'auto' && method === m ? 'auto' : ''}`} onClick={() => setMethodPick(m)}>
+          <button
+            key={m}
+            type="button"
+            className={`${methodPick === m ? 'on' : ''} ${methodPick === 'auto' && members.includes(m) ? 'member' : ''} ${methodPick === 'auto' && method === m ? 'auto' : ''}`}
+            title={methodPick === 'auto' ? (members.includes(m) ? `이 종목은 ${TRADE_STRATEGY_KO[m]} 대상 종목입니다` : `${TRADE_STRATEGY_KO[m]} 대상 종목이 아닙니다`) : undefined}
+            onClick={() => setMethodPick(m)}
+          >
             {TRADE_STRATEGY_KO[m]}
             {status.live && <i className={`tl-mode ${modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off'}`}>{strategyModeKo(modes[m]).replace(' 매매', '')}</i>}
           </button>
@@ -646,8 +672,8 @@ export function TimelineView() {
     <div className="timeline">
       {methodTabs}
       <div className="toolbar">
-        <SymbolPicker allowAll={false} />
-        <AutoView />
+        <SymbolPicker allowAll={false} only={methodOnly} />
+        <AutoView only={methodOnly} />
         {sym?.nxt && <NxtMark />}
         {selected && <PriceTag code={selected} detail />}
         {sym && (

@@ -18,7 +18,7 @@
  *   either mode, KRX-only symbols from 09:00 (their prices come from KIS before the bot starts quoting)
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import type { Snapshot, SymbolSummary } from '../../../shared/types';
 import { tradingSessionRange } from '../../../shared/time';
@@ -104,13 +104,18 @@ export function nextCode(codes: string[], cur: string | null): string | null {
   return codes[(i + 1) % codes.length];
 }
 
-export function AutoView() {
+/** [2026-11-30] `only`: walk only the symbols it accepts (the timeline's method tab = that method's targets) */
+export function AutoView({ only }: { only?: (code: string) => boolean } = {}) {
+  const onlyRef = useRef(only);
+  onlyRef.current = only;
   const [cfg, setCfg] = useState<AutoCfg>(load);
   const [secText, setSecText] = useState(String(cfg.sec));
   const selected = useStore((s) => s.selected);
   const snap = useStore((s) => s.snapshot);
   const live = useStore((s) => s.status.live);
-  const { codes, waiting } = autoTargets(snap, cfg.scope, viewTime(live, snap?.replay?.cursor, Date.now()));
+  const all = autoTargets(snap, cfg.scope, viewTime(live, snap?.replay?.cursor, Date.now()));
+  const codes = only ? all.codes.filter(only) : all.codes;
+  const waiting = all.waiting;
   const save = (p: Partial<AutoCfg>) => {
     setCfg((cur) => {
       const next = { ...cur, ...p };
@@ -134,7 +139,8 @@ export function AutoView() {
     if (!cfg.on) return;
     const t = setTimeout(() => {
       const st = useStore.getState();
-      const list = autoTargets(st.snapshot, cfg.scope, viewTime(st.status.live, st.snapshot?.replay?.cursor, Date.now())).codes;
+      const f = onlyRef.current;
+      const list = autoTargets(st.snapshot, cfg.scope, viewTime(st.status.live, st.snapshot?.replay?.cursor, Date.now())).codes.filter((c) => !f || f(c));
       const n = nextCode(list, st.selected);
       if (n && n !== st.selected) st.select(n);
     }, cfg.sec * 1000);

@@ -245,6 +245,17 @@ export function targetListToStore(picked: Iterable<string>, watched: string[]): 
   return [...set].filter((c) => /^[0-9A-Z]{6}$/.test(c)).sort();
 }
 
+/** [2026-11-30] is `code` a target of each method? A method without a list (empty = its whole scope), one the server does not know
+ *  and one whose running list is unknown count every symbol */
+export function methodMembership(targets: MethodTargets | undefined, botRunning: boolean | null): (m: TradeStrategy, code: string | null | undefined) => boolean {
+  const sets = {} as Record<TradeStrategy, Set<string> | null>;
+  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
+    const t = targetsInUse(targets?.[m], botRunning);
+    sets[m] = t.from === 'running' || t.from === 'stored' ? (t.list.length ? new Set(t.list) : null) : null;
+  }
+  return (m, code) => !!code && (sets[m] === null || sets[m]!.has(code));
+}
+
 export const targetsKo = (list: string[]): string => (list.length ? `${list.length}종목 지정` : '전체 (지정 없음)');
 
 // ---- automatic composition of the target lists (server r031 / r016 `targets`) -------------------------------------------------

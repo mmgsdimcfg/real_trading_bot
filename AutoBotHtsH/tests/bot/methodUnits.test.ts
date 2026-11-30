@@ -160,3 +160,24 @@ describe('liveNotes', () => {
     expect(liveNotes(undefined, ref)).toEqual({});
   });
 });
+
+import { methodMembership } from '../../src/bot/shared/methodUnits';
+
+describe('[2026-11-30] methodMembership (타임라인 매매 방식 탭)', () => {
+  it('no list / unknown = every symbol; a list = its codes; no code = false', () => {
+    const none = methodMembership(undefined, false);
+    expect(none('rule', 'A')).toBe(true);
+    expect(none('vwap', 'B')).toBe(true);
+    expect(none('rule', null)).toBe(false);
+    expect(none('rule', '')).toBe(false);
+    const m = methodMembership({ rule: { effective: ['A'], running: ['A'], pending: false }, edge: { effective: [], running: [], pending: false } }, true);
+    expect(m('rule', 'A')).toBe(true);
+    expect(m('rule', 'B')).toBe(false);
+    expect(m('edge', 'B')).toBe(true);
+    expect(m('vwap', 'B')).toBe(true);
+    // the bot runs but did not report its list: cannot tell -> every symbol
+    expect(methodMembership({ rule: { effective: ['A'], running: null, pending: false } }, true)('rule', 'B')).toBe(true);
+    // the bot is off: the stored list
+    expect(methodMembership({ rule: { effective: ['A'], running: null, pending: false } }, false)('rule', 'B')).toBe(false);
+  });
+});
