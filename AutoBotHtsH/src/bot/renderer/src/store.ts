@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-01] type=feat - sidePick: the timeline's "y축 항목" picks of the Edge AI / VWAP tabs (user 2026-12-01), one set per
+ *   method (hidden buy / sell rows, "이 종목 평가된 항목만") - their rows are not the rule conditions, so kept apart from buyHidden ...
  * - [2026-11-04] type=feat - Renderer global state (zustand): status, latest snapshot, conditions, selected symbol/side/tab and
  *   the selected symbol's timeline (fetched from the worker on demand, refreshed with each snapshot)
  * - [2026-11-05] type=feat - Control tab ('control') and the r016 control state pushed by main; a history refresh counter that
@@ -158,6 +160,31 @@ function loadPaperBook(): PaperBook {
   }
 }
 const SELL_EVAL_ONLY_KEY = 'autoboth.timelineSellEvalOnly';
+/** [2026-12-01] the timeline row picks of a side method tab (Edge AI / VWAP) */
+export interface RowPick {
+  buyHidden: string[];
+  sellHidden: string[];
+  buyEvalOnly: boolean;
+  sellEvalOnly: boolean;
+}
+export type SidePicks = Record<'edge' | 'vwap', RowPick>;
+const SIDE_PICK_KEY = 'autoboth.timelineSidePick';
+const NO_PICK: RowPick = { buyHidden: [], sellHidden: [], buyEvalOnly: false, sellEvalOnly: false };
+function loadSidePicks(): SidePicks {
+  const out: SidePicks = { edge: { ...NO_PICK }, vwap: { ...NO_PICK } };
+  try {
+    const raw = JSON.parse(localStorage.getItem(SIDE_PICK_KEY) || '{}');
+    for (const m of ['edge', 'vwap'] as const) {
+      const v = raw && raw[m];
+      if (!v || typeof v !== 'object') continue;
+      const keys = (x: unknown) => (Array.isArray(x) ? x.filter((k): k is string => typeof k === 'string') : []);
+      out[m] = { buyHidden: keys(v.buyHidden), sellHidden: keys(v.sellHidden), buyEvalOnly: v.buyEvalOnly === true, sellEvalOnly: v.sellEvalOnly === true };
+    }
+  } catch {
+    /* storage unavailable / broken */
+  }
+  return out;
+}
 function loadFlag(key: string): boolean {
   try {
     return localStorage.getItem(key) === '1';
@@ -228,6 +255,9 @@ interface State {
   /** timeline sell chart: "이 종목 평가된 항목만" checked (sellHidden unused while on) */
   sellEvalOnly: boolean;
   setSellEvalOnly: (on: boolean) => void;
+  /** [2026-12-01] timeline "y축 항목" picks of the Edge AI / VWAP tabs (one set per method, kept in localStorage) */
+  sidePick: SidePicks;
+  setSidePick: (method: 'edge' | 'vwap', patch: Partial<RowPick>) => void;
   /** 매매 결과 / 보유 현황: P&L shown net of the estimated costs (shared/fees), kept in localStorage */
   feesIncluded: boolean;
   setFeesIncluded: (on: boolean) => void;
@@ -353,6 +383,16 @@ export const useStore = create<State>()((set, get) => ({
     set({ sellEvalOnly: on });
     try {
       localStorage.setItem(SELL_EVAL_ONLY_KEY, on ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+  },
+  sidePick: loadSidePicks(),
+  setSidePick: (method, patch) => {
+    const sidePick = { ...get().sidePick, [method]: { ...get().sidePick[method], ...patch } };
+    set({ sidePick });
+    try {
+      localStorage.setItem(SIDE_PICK_KEY, JSON.stringify(sidePick));
     } catch {
       /* storage unavailable */
     }

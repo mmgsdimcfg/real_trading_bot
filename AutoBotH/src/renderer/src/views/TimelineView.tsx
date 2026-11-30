@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-01] type=feat - (user 2026-12-01) the Edge AI / VWAP tabs get the rule tab's "y축 항목" picker on the buy-judgement and the
+ *   sell chart (check boxes, 모두 표시, 이 종목 평가된 항목만) - one set of picks per method (store sidePick), the rule picks unchanged
  * - [2026-11-30] type=fix - (user 2026-11-30) fill labels of the buy / sell charts overlapped ("매수 ≈153,900 (주문가)" over
  *   "매도 ..."): drawn by markerLabels in lanes (layoutLanes), left of the line near the right edge, under the dots
  * - [2026-11-30] type=feat - (user 2026-11-30) 매수 평가 head: the method's buys today (real / paper, the last one vs the last bar),
@@ -311,7 +313,6 @@ function TipDock({ pt, side, pinned, onUnpin }: { pt: Pt | null; side: '매수' 
 const NO_EVENTS: EvalEvent[] = [];
 const NO_SIDE: StrategyEvent[] = [];
 const NO_TRADES: Trade[] = [];
-const NO_KEYS: string[] = [];
 /** a "new buys stopped" note counts as current while it was repeated within this time (the bot repeats it every 10 minutes) */
 const BLOCK_NOTE_FRESH_MS = 11 * 60 * 1000;
 
@@ -477,9 +478,24 @@ export function TimelineView() {
     [events, trades],
   );
   const timelineReady = !!timeline && timeline.code === selected;
-  // (a side tab shows all of its rows: the row pickers belong to the rule conditions)
-  const { hiddenKeys, shownRows } = useRowPick(buyRows, sideTl ? NO_KEYS : buyHidden, sideTl ? false : buyEvalOnly, buyKeysWithEvents, timelineReady);
-  const { hiddenKeys: sellHiddenKeys, shownRows: shownSellRows } = useRowPick(sellRows, sideTl ? NO_KEYS : sellHidden, sideTl ? false : sellEvalOnly, sellKeysWithEvents, timelineReady);
+  // [2026-12-01] (user 2026-12-01) the Edge AI / VWAP tabs have the same "y축 항목" picker - their own picks per method (sidePick),
+  // their rows are the method's stages, not the rule conditions; ready = the method's trace for this symbol has arrived
+  const sidePick = useStore((s) => s.sidePick);
+  const setSidePick = useStore((s) => s.setSidePick);
+  const sp = sideKind ? sidePick[sideKind] : null;
+  const pick = {
+    buyHidden: sp ? sp.buyHidden : buyHidden,
+    setBuyHidden: sideKind ? (k: string[]) => setSidePick(sideKind, { buyHidden: k }) : setBuyHidden,
+    buyEvalOnly: sp ? sp.buyEvalOnly : buyEvalOnly,
+    setBuyEvalOnly: sideKind ? (on: boolean) => setSidePick(sideKind, { buyEvalOnly: on }) : setBuyEvalOnly,
+    sellHidden: sp ? sp.sellHidden : sellHidden,
+    setSellHidden: sideKind ? (k: string[]) => setSidePick(sideKind, { sellHidden: k }) : setSellHidden,
+    sellEvalOnly: sp ? sp.sellEvalOnly : sellEvalOnly,
+    setSellEvalOnly: sideKind ? (on: boolean) => setSidePick(sideKind, { sellEvalOnly: on }) : setSellEvalOnly,
+  };
+  const rowsReady = sideKind ? timelineReady && evalRows !== null : timelineReady;
+  const { hiddenKeys, shownRows } = useRowPick(buyRows, pick.buyHidden, pick.buyEvalOnly, buyKeysWithEvents, rowsReady);
+  const { hiddenKeys: sellHiddenKeys, shownRows: shownSellRows } = useRowPick(sellRows, pick.sellHidden, pick.sellEvalOnly, sellKeysWithEvents, rowsReady);
   const buyY = useMemo(() => new Map(shownRows.map((r, i) => [r.key, i])), [shownRows]);
   const sellY = useMemo(() => new Map(shownSellRows.map((r, i) => [r.key, i])), [shownSellRows]);
   const buyPts = useMemo(() => events.filter((e) => e.side === 'buy' && buyY.has(e.condKey)).map((ev) => ({ x: ev.ts, y: buyY.get(ev.condKey)!, ev })), [events, buyY]);
@@ -796,18 +812,16 @@ export function TimelineView() {
           <div className="chart-head">
             <h4>{sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수 판정 - 1분봉마다 멈춘 단계 (위로 갈수록 주문에 가까움)` : '매수 평가 - 도달 깊이 (조건 평가 순서)'}</h4>
             {buyHead}
-            {!sideKind && (
-              <YPick
-                side="매수"
-                rows={buyRows}
-                shown={shownRows.length}
-                hidden={hiddenKeys}
-                setHidden={setBuyHidden}
-                evalOnly={buyEvalOnly}
-                setEvalOnly={setBuyEvalOnly}
-                evaluated={buyKeysWithEvents}
-              />
-            )}
+            <YPick
+              side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수` : '매수'}
+              rows={buyRows}
+              shown={shownRows.length}
+              hidden={hiddenKeys}
+              setHidden={pick.setBuyHidden}
+              evalOnly={pick.buyEvalOnly}
+              setEvalOnly={pick.setBuyEvalOnly}
+              evaluated={buyKeysWithEvents}
+            />
             {/* [2026-11-12] legend moved out of the plot (was a recharts Legend above the grid) to the right end of the head row */}
             <span className="tl-legend">
               {SERIES.map((s) => (
@@ -968,18 +982,16 @@ export function TimelineView() {
               </span>
             )}
             {sideKind && holder.paper.includes(sideKind) && !paperOpen && !sideTl?.holding && <span className="muted small">가상 보유 중 (봇 기록)</span>}
-            {!sideKind && (
-              <YPick
-                side="매도"
-                rows={sellRows}
-                shown={shownSellRows.length}
-                hidden={sellHiddenKeys}
-                setHidden={setSellHidden}
-                evalOnly={sellEvalOnly}
-                setEvalOnly={setSellEvalOnly}
-                evaluated={sellKeysWithEvents}
-              />
-            )}
+            <YPick
+              side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도` : '매도'}
+              rows={sellRows}
+              shown={shownSellRows.length}
+              hidden={sellHiddenKeys}
+              setHidden={pick.setSellHidden}
+              evalOnly={pick.sellEvalOnly}
+              setEvalOnly={pick.setSellEvalOnly}
+              evaluated={sellKeysWithEvents}
+            />
             {/* [2026-11-30] legend of the sell dots (the method's own words) */}
             <span className="tl-legend">
               <span>
