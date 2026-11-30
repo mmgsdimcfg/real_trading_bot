@@ -16,6 +16,8 @@
 // - [2026-11-30] type=feat (The same record also takes 신고가 / 신저가 counts (신고·신저 근접 순위, at most 30 a call -> capped) and the
 //   market's running investor totals of the day (invP / invF / invO, 억원): noteBreadthSample merges any of these fields and a new minute
 //   carries the fields of the minute before; highLowRowsOf; Breadth.highLow = the latest lists)
+// - [2026-11-30] type=feat (Index window round 2: VKOSPI in INDEXES; KOSPI200 futures (K200F - the front quarterly contract,
+//   k200FrontCode; KFutQuote with the basis; futuresRowsToBars) and USD/KRW (FX_USD, KIS 해외 기간별시세 market X, no minute bars))
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -170,6 +172,10 @@ export interface MarketBackend {
   /** [2026-11-30] rising / falling stock counts of a domestic index as recorded by this app: the session day by minute and the days
    *  recorded before (KIS keeps no history of them) */
   indexBreadth(code: string): Promise<Breadth>;
+  /** [2026-11-30] KOSPI200 futures, the front quarterly contract: quote, basis, open interest */
+  k200Futures(): Promise<KFutQuote>;
+  /** [2026-11-30] USD/KRW (KIS 해외 기간별시세, market X) */
+  fxQuote(): Promise<IndexQuote>;
   info(code: string): Promise<InfoField[]>;
   multi(codes: string[]): Promise<WatchRow[]>;
   rank(req: RankReq): Promise<RankRow[]>;
@@ -183,7 +189,99 @@ export const INDEXES: { code: string; name: string }[] = [
   { code: '0001', name: 'KOSPI' },
   { code: '1001', name: 'KOSDAQ' },
   { code: '2001', name: 'KOSPI200' },
+  // [2026-11-30] volatility index (업종 코드 0503): no investor / program / sector / breadth data
+  { code: '0503', name: 'VKOSPI' },
 ];
+
+/** [2026-11-30] the index window's KOSPI200 futures card (the chart code; the backend asks the front contract) */
+export const K200F = { code: 'K200F', name: '코스피200 선물' } as const;
+/** [2026-11-30] the index window's USD/KRW card: KIS 해외 기간별시세 code FX@KRW in market X (measured 2026-11-30: day / week / month
+ *  rows; the overseas minute TR answers nothing for it) */
+export const FX_USD = { code: 'FX@KRW', market: 'X', name: '원/달러' } as const;
+
+/** [2026-11-30] KOSPI200 futures quote (지수선물 시세 FHMIF10000000) */
+export interface KFutQuote {
+  /** the contract asked, e.g. A01612 */
+  code: string;
+  name: string;
+  value: number;
+  change: number;
+  changePct: number;
+  sign: string;
+  prevClose: number;
+  /** 시장 베이시스 (futures - KOSPI200) and 이론 베이시스 */
+  basis: number;
+  theoBasis: number;
+  /** 괴리율 % (futures vs theoretical price) */
+  gap: number;
+  spot: number;
+  openInt: number;
+  openIntChg: number;
+  /** YYYYMMDD */
+  lastTradeDate: string;
+  daysLeft: number;
+}
+
+/** [2026-11-30] the front quarterly KOSPI200 futures contract on a day: code A01 + year's last digit + month (fo_idx_code_mts.mst, 2026-11-30:
+ *  A01612 = 2026-12). It expires on the second Thursday of March / June / September / December; from the day after, the next one */
+export function k200FrontCode(now: number): { code: string; expiry: string } {
+  const k = new Date(now + 9 * 3600000);
+  const today = k.toISOString().slice(0, 10).replace(/-/g, '');
+  let y = k.getUTCFullYear();
+  let m = Math.ceil((k.getUTCMonth() + 1) / 3) * 3;
+  const second = (yy: number, mm: number) => {
+    const d0 = new Date(Date.UTC(yy, mm - 1, 1)).getUTCDay();
+    return 1 + ((4 - d0 + 7) % 7) + 7;
+  };
+  for (let i = 0; i < 2; i++) {
+    const expiry = `${y}${String(m).padStart(2, '0')}${String(second(y, m)).padStart(2, '0')}`;
+    if (today <= expiry) return { code: `A01${y % 10}${String(m).padStart(2, '0')}`, expiry };
+    m += 3;
+    if (m > 12) (m -= 12), y++;
+  }
+  return { code: `A01${y % 10}${String(m).padStart(2, '0')}`, expiry: '' };
+}
+
+/** [2026-11-30] 지수선물 시세 output1 (+ output3 = KOSPI200) -> KFutQuote */
+export function toKFutQuote(code: string, o: Record<string, string>, spot: Record<string, string>, today: string): KFutQuote {
+  const sgn = String(o.prdy_vrss_sign || '');
+  const neg = sgn === '4' || sgn === '5';
+  const diff = Math.abs(fnum(o.futs_prdy_vrss));
+  const last = String(o.futs_last_tr_date || '');
+  const days = /^\d{8}$/.test(last) && /^\d{8}$/.test(today) ? Math.round((kstAt(last) - kstAt(today)) / 86400000) : 0;
+  return {
+    code,
+    name: String(o.hts_kor_isnm || code).trim(),
+    value: fnum(o.futs_prpr),
+    change: neg ? -diff : diff,
+    changePct: neg ? -Math.abs(fnum(o.futs_prdy_ctrt)) : Math.abs(fnum(o.futs_prdy_ctrt)),
+    sign: sgn,
+    prevClose: fnum(o.futs_prdy_clpr),
+    basis: fnum(o.mrkt_basis),
+    theoBasis: fnum(o.basis),
+    gap: fnum(o.dprt),
+    spot: fnum(spot.bstp_nmix_prpr),
+    openInt: fnum(o.hts_otst_stpl_qty),
+    openIntChg: fnum(o.otst_stpl_qty_icdc),
+    lastTradeDate: last,
+    daysLeft: days,
+  };
+}
+
+/** [2026-11-30] 선물옵션 분봉 (FHKIF03020200, stck_cntg_hour = bar start like the index minutes) / 기간별 (FHKIF03020100) rows -> bars */
+export function futuresRowsToBars(rows: Record<string, string>[]): Bar[] {
+  const byT = new Map<number, Bar>();
+  for (const r of rows) {
+    const d = String(r.stck_bsop_date || '');
+    const hRaw = String(r.stck_cntg_hour || '');
+    const c = fnum(r.futs_prpr);
+    if (!/^\d{8}$/.test(d) || !(c > 0)) continue;
+    if (hRaw && !/^([01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(hRaw.padStart(6, '0'))) continue;
+    const t = hRaw ? kstAt(d, hRaw.padStart(6, '0')) : kstAt(d);
+    byT.set(t, { t, o: fnum(r.futs_oprc) || c, h: fnum(r.futs_hgpr) || c, l: fnum(r.futs_lwpr) || c, c, v: fnum(hRaw ? r.cntg_vol : r.acml_vol) });
+  }
+  return [...byT.values()].sort((a, b) => a.t - b.t);
+}
 
 /** [2026-11-26] The index window's Nasdaq-100 card (user 2026-11-26: E-mini Nasdaq 100 futures as a reference). The KIS CME futures feed
  *  is refused for the account (EGW00550, paid subscription), so the card shows this KRX-listed ETF: during the regular session its

@@ -59,6 +59,9 @@ export const REST_APIS = [
   'inquire_index_category_price',
   'inquire_index_daily_price',
   'near_new_highlow',
+  'fo_inquire_price',
+  'fo_time_chartprice',
+  'fo_daily_chartprice',
 ] as const;
 export type RestApi = (typeof REST_APIS)[number];
 
@@ -99,6 +102,11 @@ const EXTRA_SPEC: Record<string, { url: string; trIds: string[] }> = {
   inquire_index_daily_price: { url: '/uapi/domestic-stock/v1/quotations/inquire-index-daily-price', trIds: ['FHPUP02120000'] },
   // [2026-11-30] examples_llm/domestic_stock/near_new_highlow (국내주식 신고_신저근접종목 상위 v1_국내주식-105)
   near_new_highlow: { url: '/uapi/domestic-stock/v1/ranking/near-new-highlow', trIds: ['FHPST01870000'] },
+  // [2026-11-30] examples_llm/domestic_futureoption/{inquire_price, inquire_time_fuopchartprice, inquire_daily_fuopchartprice}: KOSPI200
+  // futures quote / minute / period bars (quotations only; the futures order / balance TRs stay off the list)
+  fo_inquire_price: { url: '/uapi/domestic-futureoption/v1/quotations/inquire-price', trIds: ['FHMIF10000000'] },
+  fo_time_chartprice: { url: '/uapi/domestic-futureoption/v1/quotations/inquire-time-fuopchartprice', trIds: ['FHKIF03020200'] },
+  fo_daily_chartprice: { url: '/uapi/domestic-futureoption/v1/quotations/inquire-daily-fuopchartprice', trIds: ['FHKIF03020100'] },
 };
 const EXTRA_PATHS = new Set(Object.values(EXTRA_SPEC).map((s) => s.url));
 

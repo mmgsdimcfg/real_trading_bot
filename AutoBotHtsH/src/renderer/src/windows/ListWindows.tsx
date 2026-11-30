@@ -1,4 +1,7 @@
 // Update log
+// - [2026-11-30] type=feat (Index window, recommended round 2 (user batch choice): cards VKOSPI, 코스피200 선물 (front contract: price,
+//   시장 베이시스, 미결제약정, 만기) and 원/달러 (day..year charts only); pane 베이시스 (futures - KOSPI200) on the futures card; 비교
+//   select: another index / futures / USD-KRW drawn over the chart as a dashed line from the first visible bar (opts.idxCmp))
 // - [2026-11-30] type=feat (Index window, recommended round 1 (user 2026-11-30 batch choice): panes 상한·하한 / 신고·신저 / ADR (20일) and
 //   투자자 누적 on minute bars (today's recorded running totals) for the KOSPI / KOSDAQ / KOSPI200 cards - all from the app's market record
 //   (indexBreadth). The line under the toolbar adds 신고가 / 신저가 counts (names in the tooltip, 30+ when the ranking is full))
@@ -103,8 +106,8 @@ import { AlarmMark, useTodayAlerts } from '../components/AlarmMark';
 import { nextWatchSort, sortWatch, WATCH_COL_LABEL, WATCH_COLS, watchSortOf, type WatchCol, type WatchSort, type WatchSortKey } from '../watchSort';
 import { PriceChart } from '../components/PriceChart';
 import type { Quote, RankRow, WatchRow } from '../../../shared/kis';
-import type { ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow, Breadth } from '../../../shared/market';
-import { HIGHLOW_CAP, INDEX_INV_MARKET, INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
+import type { KFutQuote, ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow, Breadth } from '../../../shared/market';
+import { FX_USD, HIGHLOW_CAP, INDEX_INV_MARKET, INDEXES, K200F, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 import { MIN_SIZES, type ChartKind } from '../../../shared/price';
 import { INV_MONTHS, INV_MONTHS_LABEL, MARKET_PANES, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
@@ -536,7 +539,7 @@ function IndexCard({ code, on, onPick }: { code: string; on: boolean; onPick: ()
       <small className={upDown(s)}>
         {x ? `${fmtNum(x.change)} ${fmtPct(x.changePct)}` : r.error || '…'}
       </small>
-      {x?.up !== undefined && (
+      {x?.up !== undefined && x.up + (x.down ?? 0) + (x.flat ?? 0) > 0 && (
         <small className="muted">
           <span className="up">▲{fmtInt(x.up)}</span> <span className="down">▼{fmtInt(x.down)}</span> ={fmtInt(x.flat)}
         </small>
@@ -562,6 +565,19 @@ function ProxyCard({ on, onPick }: { on: boolean; onPick: () => void }) {
 
 const PROXY_SEL = 'nq';
 const FUT_SEL = 'nqf';
+/** [2026-11-30] KOSPI200 futures / USD-KRW cards */
+const KF_SEL = 'kf';
+const FX_SEL = 'fx';
+/** [2026-11-30] what the 비교 select can draw over the chart: key -> chart code */
+const CMP_CHOICES: { k: string; label: string; code: string }[] = [
+  { k: '0001', label: 'KOSPI', code: '0001' },
+  { k: '1001', label: 'KOSDAQ', code: '1001' },
+  { k: '2001', label: 'KOSPI200', code: '2001' },
+  { k: KF_SEL, label: '코스피200 선물', code: K200F.code },
+  { k: FUT_SEL, label: '나스닥100 선물', code: NQ_FUTURES.code },
+  { k: FX_SEL, label: '원/달러', code: FX_USD.code },
+  { k: '0503', label: 'VKOSPI', code: '0503' },
+];
 /** the feed is delayed: a bar up to this old still counts as current */
 const FUT_MAX_AGE_MS = 30 * 60_000;
 
@@ -578,6 +594,31 @@ function FuturesCard({ f, error, on, onPick }: { f: NqFutures | null; error: str
   );
 }
 
+/** [2026-11-30] KOSPI200 futures card (front quarterly contract) */
+function K200FCard({ q, error, on, onPick }: { q: KFutQuote | null; error: string; on: boolean; onPick: () => void }) {
+  const s = q ? Math.sign(q.change) : 0;
+  return (
+    <button className={`idx-card ${on ? 'sel' : ''}`} onClick={onPick} title={q ? `${K200F.name} ${q.name} (${q.code}) - 만기 ${q.lastTradeDate}` : K200F.name}>
+      <span>{K200F.name}</span>
+      <b className={upDown(s)}>{q ? fmtNum(q.value) : '-'}</b>
+      <small className={upDown(s)}>{q ? `${fmtNum(q.change)} ${fmtPct(q.changePct)}` : error || '…'}</small>
+      {q && <small className="muted">베이시스 {q.basis > 0 ? '+' : ''}{q.basis.toFixed(2)}</small>}
+    </button>
+  );
+}
+
+/** [2026-11-30] USD/KRW card */
+function FxCard({ q, error, on, onPick }: { q: IndexQuote | null; error: string; on: boolean; onPick: () => void }) {
+  const s = q ? Math.sign(q.change) : 0;
+  return (
+    <button className={`idx-card ${on ? 'sel' : ''}`} onClick={onPick} title="원/달러 환율 (KIS 해외 기간별시세) - 차트는 일·주·월·년봉">
+      <span>{FX_USD.name}</span>
+      <b className={upDown(s)}>{q ? fmtNum(q.value) : '-'}</b>
+      <small className={upDown(s)}>{q ? `${fmtNum(q.change)} ${fmtPct(q.changePct)}` : error || '…'}</small>
+    </button>
+  );
+}
+
 /** [2026-11-30] the index window's bar choice (user 2026-11-30) - one choice for every card */
 const IDX_KINDS: [ChartKind, string][] = [
   ['min', '분'],
@@ -588,10 +629,12 @@ const IDX_KINDS: [ChartKind, string][] = [
 ];
 /** [2026-11-30] indicators the index window offers: everything of the chart window except VWAP (투자자 누적 since the investor round:
  *  the market's net buying for a domestic index, the ETF's own for the ETF card; none for the futures card) */
-const IDX_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'vwap');
+const IDX_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'vwap' && k !== 'basis');
 const IDX_IND_KEYS_FUT = IDX_IND_KEYS.filter((k) => k !== 'investor' && !MARKET_PANES.includes(k));
 /** [2026-11-30] 프로그램 is a domestic market's data: not for the ETF card */
 const IDX_IND_KEYS_ETF = IDX_IND_KEYS.filter((k) => !MARKET_PANES.includes(k));
+/** [2026-11-30] the KOSPI200 futures card: the futures choice + 베이시스 */
+const IDX_IND_KEYS_KF = [...IDX_IND_KEYS_FUT, 'basis'] as IndicatorKey[];
 const IDX_INV_TITLE = '투자자 누적 순매수(억원) - 이 지수 시장 전체의 개인 / 외국인 / 기관 (KIS 시장별 투자자매매동향), 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
 /** '+1,234' / '-567' (억원, whole) */
 const fmtEok = (v: number) => `${v > 0 ? '+' : ''}${fmtInt(Math.round(v))}`;
@@ -650,6 +693,8 @@ export function IndexWindow({ win }: { win: Win }) {
   const sel = (win.opts.index as string) || '0001';
   const proxy = sel === PROXY_SEL;
   const fut = sel === FUT_SEL;
+  const kf = sel === KF_SEL;
+  const fx = sel === FX_SEL;
   /** [2026-11-30] a sector of the card's market drawn instead of the index (업종 panel click), kept per card */
   const subRaw = win.opts.idxSub as { p: string; code: string; name: string } | null | undefined;
   const sub = subRaw && subRaw.p === sel && /^\d{4}$/.test(subRaw.code) ? subRaw : null;
@@ -707,15 +752,25 @@ export function IndexWindow({ win }: { win: Win }) {
   const hlNow = brd.data?.highLow;
   const hlTxt = (n: number) => (n >= HIGHLOW_CAP ? `${HIGHLOW_CAP}+` : String(n));
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
-  const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : chartCode, kind, n, index: true };
+  const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : kf ? K200F.code : fx ? FX_USD.code : chartCode, kind, n, index: true };
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
   /** [2026-11-30] hover crosshair and the floating value box (on at first) */
   const cross = win.opts.idxCross !== false;
   const tip = win.opts.idxTip !== false;
   // [2026-11-30] the official previous close (the cards' change basis) for the chart's change % / 전일 종가 line
-  const iq = useCall<IndexQuote>('index', [chartCode], 60000, !proxy && !fut);
+  const iq = useCall<IndexQuote>('index', [chartCode], 60000, !proxy && !fut && !kf && !fx);
+  // [2026-11-30] KOSPI200 futures / USD-KRW quotes (cards every 10 s / 60 s; the chart's previous close)
+  const kq = useCall<KFutQuote>('k200Futures', [], 10000);
+  const fq = useCall<IndexQuote>('fxQuote', [], 60000);
+  /** [2026-11-30] 베이시스 pane: the KOSPI200 bars of the same size under the futures chart */
+  const basisPane = kf && ind.includes('basis');
+  const spot = useCall<ChartRes>('chart', [{ code: '2001', kind, n, index: true }], kind === 'min' ? 30000 : 60000, basisPane);
+  /** [2026-11-30] comparison line (opts.idxCmp), not the card's own chart */
+  const cmpSel = CMP_CHOICES.find((x) => x.k === win.opts.idxCmp && x.k !== sel) ?? null;
+  const cmp = useCall<ChartRes>('chart', [{ code: cmpSel?.code ?? '', kind, n, index: true }], kind === 'min' ? 30000 : 60000, !!cmpSel && !proxy);
+  const cmpObj = useMemo(() => (cmpSel && cmp.data?.bars.length ? { name: cmpSel.label, bars: cmp.data.bars } : undefined), [cmpSel?.k, cmp.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const pq = useCall<Quote>('quote', [NQ_PROXY.code], 60000, proxy);
-  const refClose = proxy ? pq.data?.prevClose : fut ? nq.data?.prevClose : iq.data ? iq.data.value - iq.data.change : undefined;
+  const refClose = proxy ? pq.data?.prevClose : fut ? nq.data?.prevClose : kf ? kq.data?.prevClose : fx ? (fq.data ? fq.data.value - fq.data.change : undefined) : iq.data ? iq.data.value - iq.data.change : undefined;
   /** [2026-11-30] wheel zoom kept per card + bar size while the window is open; ⟲ resets it */
   const [zoom, setZoom] = useState<Record<string, number>>({});
   const [chartKey, setChartKey] = useState(0);
@@ -742,7 +797,9 @@ export function IndexWindow({ win }: { win: Win }) {
         {INDEXES.map((i) => (
           <IndexCard key={i.code} code={i.code} on={sel === i.code} onPick={() => setOpts(win.id, { index: i.code, idxSub: null })} />
         ))}
+        <K200FCard q={kq.data} error={kq.error} on={kf} onPick={() => setOpts(win.id, { index: KF_SEL })} />
         <FuturesCard f={nq.data} error={nq.error} on={fut} onPick={() => setOpts(win.id, { index: FUT_SEL })} />
+        <FxCard q={fq.data} error={fq.error} on={fx} onPick={() => setOpts(win.id, { index: FX_SEL })} />
         <ProxyCard on={proxy} onPick={() => setOpts(win.id, { index: PROXY_SEL })} />
       </div>
       <div className="win-tb idx-tb">
@@ -776,6 +833,16 @@ export function IndexWindow({ win }: { win: Win }) {
             지우기
           </button>
         </span>
+        {!proxy && (
+          <select value={cmpSel?.k ?? ''} onChange={(e) => setOpts(win.id, { idxCmp: e.target.value || null })} title="다른 지수를 이 차트 위에 점선으로 겹쳐 보기 (화면 첫 봉에서 같은 값으로 시작, 이름표는 그때부터의 등락률)">
+            <option value="">비교 없음</option>
+            {CMP_CHOICES.filter((x) => x.k !== sel).map((x) => (
+              <option key={x.k} value={x.k}>
+                비교: {x.label}
+              </option>
+            ))}
+          </select>
+        )}
         <select value={style} onChange={(e) => setOpts(win.id, { idxStyle: e.target.value })} title="차트 형태">
           <option value="candle">캔들</option>
           <option value="ohlc">OHLC 바</option>
@@ -787,7 +854,7 @@ export function IndexWindow({ win }: { win: Win }) {
           </button>
           {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={fut ? IDX_IND_KEYS_FUT : proxy ? IDX_IND_KEYS_ETF : IDX_IND_KEYS} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} titles={domestic ? { investor: IDX_INV_TITLE } : undefined} intradayOk={domestic ? ['investor'] : undefined} />
+              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={domestic ? IDX_IND_KEYS : proxy ? IDX_IND_KEYS_ETF : kf ? IDX_IND_KEYS_KF : IDX_IND_KEYS_FUT} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} titles={domestic ? { investor: IDX_INV_TITLE } : undefined} intradayOk={domestic ? ['investor'] : undefined} />
               <span className="ind-pop-foot">
                 <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
                   <input type="checkbox" checked={sig} onChange={(e) => setOpts(win.id, { idxSig: e.target.checked })} /> 매수/매도 신호
@@ -840,8 +907,9 @@ export function IndexWindow({ win }: { win: Win }) {
         </button>
         <span className="muted small">
           {c.loading && !c.data ? '불러오는 중…' : c.data ? `${c.data.bars.length.toLocaleString()}봉` : ''}
-          {fut && kind === 'min' ? ' · 선물 분봉은 약 10분 지연' : kind === 'min' && !proxy ? ' · 지수 분봉은 최근 약 100봉' : ''}
+          {fut && kind === 'min' ? ' · 선물 분봉은 약 10분 지연' : kind === 'min' && !proxy && !fx ? ` · ${kf ? '선물' : '지수'} 분봉은 최근 약 100봉` : ''}
           {c.data?.note ? ` · ${c.data.note}` : ''}
+          {cmpSel && cmp.data && !cmp.data.bars.length ? ` · 비교 ${cmpSel.label}: ${cmp.data.note || '데이터 없음'}` : cmpSel && cmp.error ? ` · 비교 조회 오류: ${cmp.error}` : ''}
           {(brPane || (invPane && intraday && domestic)) && brd.data ? (intraday ? (brdToday.length ? ` · 시장 기록은 ${brdToday[0].hm.slice(0, 2)}:${brdToday[0].hm.slice(2)}부터` : '') : ` · 시장 기록 ${brd.data.days.length}일`) : ''}
           {pgmPane && intraday && pgFirst ? ` · 프로그램 분 단위는 ${pgFirst.slice(0, 2)}:${pgFirst.slice(2)}부터 (앱이 조회한 동안 모은 값)` : ''}
         </span>
@@ -884,6 +952,33 @@ export function IndexWindow({ win }: { win: Win }) {
               <span className="muted">{mInv.error ? `투자자 동향 조회 오류: ${mInv.error}` : '투자자 동향 불러오는 중…'}</span>
             )}
           </p>
+        </div>
+      )}
+      {kf && (
+        <div className="idx-note">
+          <p>
+            {kq.data ? (
+              <>
+                <span>
+                  시장 베이시스 <b className={upDown(Math.sign(kq.data.basis))}>{kq.data.basis.toFixed(2)}</b>
+                </span>
+                <span className="muted">이론 베이시스 {kq.data.theoBasis.toFixed(2)} · 괴리율 {kq.data.gap.toFixed(2)}%</span>
+                <span>
+                  미결제약정 {fmtInt(kq.data.openInt)} <span className={upDown(Math.sign(kq.data.openIntChg))}>({kq.data.openIntChg > 0 ? '+' : ''}{fmtInt(kq.data.openIntChg)})</span>
+                </span>
+                <span className="muted">
+                  {kq.data.code} · 만기 {+kq.data.lastTradeDate.slice(4, 6)}/{+kq.data.lastTradeDate.slice(6, 8)} ({kq.data.daysLeft}일)
+                </span>
+              </>
+            ) : (
+              <span className="muted">{kq.error || '선물 시세 불러오는 중…'}</span>
+            )}
+          </p>
+        </div>
+      )}
+      {fx && kind === 'min' && (
+        <div className="idx-note">
+          <p className="muted small">원/달러는 KIS 에서 분봉을 주지 않습니다. 일·주·월·년봉을 고르세요.</p>
         </div>
       )}
       {fut && (
@@ -950,6 +1045,8 @@ export function IndexWindow({ win }: { win: Win }) {
             programDays={pgmPane ? (pgD.data ?? undefined) : undefined}
             programMinutes={pgmPane ? (pgM.data ?? undefined) : undefined}
             pgmNote={pgmNote}
+            basisSpot={basisPane ? spot.data?.bars : undefined}
+            compare={cmpObj}
             mkt={(brPane || (invPane && intraday)) && brd.data ? { minutes: brdToday, days: brd.data.days } : undefined}
             mktNote={brdNote}
             params={params}

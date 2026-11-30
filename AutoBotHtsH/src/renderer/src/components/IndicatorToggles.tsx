@@ -42,6 +42,7 @@ export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS)
     case 'disparity': return `이격도 - 종가 / ${P.disparity}일 이동평균 × 100`;
     case 'psy': return `심리도 - 최근 ${P.psyPeriod}봉 중 상승 봉 비율(%), 기준 25 / 75`;
     case 'investor': return '투자자 누적 순매수(주) - 개인 / 외국인 / 기관, 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
+    case 'basis': return '베이시스 - 코스피200 선물 - 코스피200 지수 (양수 콘탱고, 음수 백워데이션)';
     case 'limits': return '상한가 · 하한가 종목 수 - 앱이 켜진 동안 기록한 값 (분봉은 오늘, 일·주·월·년봉은 기록한 날)';
     case 'highlow': return '신고가 · 신저가 종목 수 (KIS 신고·신저 근접 순위, 거래 있는 종목) - 한 번에 30개까지라 30 은 30개 이상. 앱이 기록한 값';
     case 'adr': return 'ADR 등락비율 - 최근 20 거래일 상승 종목 수 합 / 하락 종목 수 합 x 100 (120 이상 과열, 75 이하 침체). 앱이 기록한 날이 20일 쌓여야 표시 (일·주·월·년봉만)';

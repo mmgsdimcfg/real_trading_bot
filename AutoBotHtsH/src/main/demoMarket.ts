@@ -9,12 +9,13 @@
 // - [2026-11-30] type=feat (indexSectors(): fake industry sectors per index card)
 // - [2026-11-30] type=feat (indexBreadth(): fake recorded counts - today 09:00 - now by minute and 60 days)
 // - [2026-11-30] type=feat (indexBreadth(): fake 신고가 / 신저가 counts and lists, today's investor running totals by minute)
+// - [2026-11-30] type=feat (k200Futures() / fxQuote() and their charts (K200F, FX@KRW - no minutes); VKOSPI level)
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth } from '../shared/market';
-import { INDEXES, NQ_FUTURES } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, KFutQuote } from '../shared/market';
+import { FX_USD, INDEXES, K200F, k200FrontCode, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
   ['005930', '삼성전자', 71200], ['000660', 'SK하이닉스', 182000], ['035420', 'NAVER', 201500], ['035720', '카카오', 41250], ['005380', '현대차', 238000],
@@ -94,6 +95,9 @@ function minuteSeries(code: string, dayT: number, close: number, open: number): 
   }
   return out;
 }
+
+/** [2026-11-30] the level each synthetic index walk is scaled to (index quote and index chart) */
+const DEMO_LEVEL: Record<string, number> = { '0001': 2584.3, '1001': 742.1, '2001': 342.6, '0503': 21.4, [K200F.code]: 343.1, [FX_USD.code]: 1329.1 };
 
 export class DemoMarket implements MarketBackend {
   readonly kind = 'demo' as const;
@@ -214,6 +218,7 @@ export class DemoMarket implements MarketBackend {
       const ds = d.map((b) => ({ ...b, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k }));
       return { bars: req.kind === 'day' ? ds : req.kind === 'week' ? weekBars(ds) : req.kind === 'month' ? monthBars(ds) : yearBars(ds) };
     }
+    if (req.index && req.code === FX_USD.code && req.kind === 'min') return { bars: [], note: '원/달러는 분봉이 없습니다 - 일·주·월·년봉으로 보세요.' };
     if (req.kind === 'min') {
       const days = Math.max(1, Math.min(5, req.days || 1));
       const bars: Bar[] = [];
@@ -224,7 +229,7 @@ export class DemoMarket implements MarketBackend {
       return { bars: resampleMinuteBars(bars, Math.max(1, req.n)), name: DEMO_MASTER.find((m) => m.code === req.code)?.name };
     }
     // index charts: scale the synthetic walk to the index level shown in the index quote
-    const k = req.index ? (req.code === '0001' ? 2584.3 : req.code === '1001' ? 742.1 : 342.6) / d[d.length - 1].c : 1;
+    const k = req.index ? (DEMO_LEVEL[req.code] ?? 342.6) / d[d.length - 1].c : 1;
     const ds = k === 1 ? d : d.map((b) => ({ ...b, o: b.o * k, h: b.h * k, l: b.l * k, c: b.c * k }));
     const bars = req.kind === 'day' ? ds : req.kind === 'week' ? weekBars(ds) : req.kind === 'month' ? monthBars(ds) : yearBars(ds);
     return { bars, name: DEMO_MASTER.find((m) => m.code === req.code)?.name };
@@ -274,6 +279,17 @@ export class DemoMarket implements MarketBackend {
         const o = Math.round(-drift * 0.4 + (r() - 0.5) * 5000);
         return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, personAmt: (-f - o) * 100, foreignAmt: f * 100, institutionAmt: o * 100 };
       });
+  }
+
+  async k200Futures(): Promise<KFutQuote> {
+    const q = await this.index(K200F.code);
+    const spot = (await this.index('2001')).value;
+    const { code, expiry } = k200FrontCode(Date.now());
+    return { code, name: `F ${expiry.slice(0, 6)}`, value: q.value, change: q.change, changePct: q.changePct, sign: q.sign, prevClose: q.value - q.change, basis: q.value - spot, theoBasis: 0.8, gap: -0.1, spot, openInt: 175000, openIntChg: -2300, lastTradeDate: expiry, daysLeft: 10 };
+  }
+
+  async fxQuote(): Promise<IndexQuote> {
+    return { ...(await this.index(FX_USD.code)), name: FX_USD.name };
   }
 
   async indexBreadth(code: string): Promise<Breadth> {
@@ -381,7 +397,7 @@ export class DemoMarket implements MarketBackend {
   }
 
   async index(code: string): Promise<IndexQuote> {
-    const base = code === '0001' ? 2584.3 : code === '1001' ? 742.1 : 342.6;
+    const base = DEMO_LEVEL[code] ?? 342.6;
     const d = dailySeries(`IDX${code}`);
     const ratio = base / d[d.length - 1].c;
     const v = d[d.length - 1].c * ratio;

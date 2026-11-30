@@ -41,7 +41,8 @@ describe('inquiry-only allowlist', () => {
       const ep = restEndpoint(api);
       // [2026-11-26] + the one overseas index inquiry (E-Mini Nasdaq 100 futures index of the index window)
       // [2026-11-30] + the futures index's period bars
-      expect(ep.path).toMatch(/^\/uapi\/(domestic-stock\/v1\/(quotations|ranking)\/|overseas-price\/v1\/quotations\/inquire-(time-index|daily-)chartprice$)/);
+      // [2026-11-30] + the KOSPI200 futures quote / charts (domestic-futureoption quotations)
+      expect(ep.path).toMatch(/^\/uapi\/(domestic-stock\/v1\/(quotations|ranking)\/|overseas-price\/v1\/quotations\/inquire-(time-index|daily-)chartprice$|domestic-futureoption\/v1\/quotations\/inquire-(price|time-fuopchartprice|daily-fuopchartprice)$)/);
       expect(ep.trId).toMatch(/^(FH|CT)/);
     }
   });

@@ -187,7 +187,7 @@ async function login(req: { env: KisEnv; appKey?: string; appSecret?: string; re
 }
 
 /** market methods the renderer may call - every one of them is an inquiry */
-const METHODS = ['quote', 'orderbook', 'trades', 'ticks', 'chart', 'daily', 'investor', 'investorDaily', 'info', 'multi', 'rank', 'index', 'news', 'nqFutures', 'indexInvestor', 'indexProgram', 'indexProgramToday', 'indexSectors', 'indexBreadth'] as const;
+const METHODS = ['quote', 'orderbook', 'trades', 'ticks', 'chart', 'daily', 'investor', 'investorDaily', 'info', 'multi', 'rank', 'index', 'news', 'nqFutures', 'indexInvestor', 'indexProgram', 'indexProgramToday', 'indexSectors', 'indexBreadth', 'k200Futures', 'fxQuote'] as const;
 type Method = (typeof METHODS)[number];
 
 ipcMain.handle('auth:state', () => authState());

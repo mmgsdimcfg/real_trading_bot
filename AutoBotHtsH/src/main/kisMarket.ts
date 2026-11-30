@@ -56,6 +56,9 @@
 //   10 s) adds a sample too. Minutes of the session day + one count per day, on disk per index (brd_<code>), written at most every 30 s)
 // - [2026-11-30] type=feat (The record also takes 신고가 / 신저가 counts (신고·신저 근접 순위 FHPST01870000 twice a minute-ish: every 60 s
 //   from indexBreadth, at most 30 stocks a call) and the market's running investor totals (every indexInvestor answer with today's row))
+// - [2026-11-30] type=feat (KOSPI200 futures (front quarterly contract): k200Futures() quote + basis (FHMIF10000000), chart code K200F ->
+//   minute bars FHKIF03020200 (n x 60 s, about 100 a call), day / week / month FHKIF03020100 (100 rows a call), year from months.
+//   USD/KRW: fxQuote() and chart code FX@KRW (해외 기간별시세 market X, day..year; minutes: a note, KIS has none))
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -77,8 +80,8 @@ import {
   type WatchRow,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample } from '../shared/market';
-import { HIGHLOW_CAP, highLowRowsOf, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote } from '../shared/market';
+import { FX_USD, futuresRowsToBars, HIGHLOW_CAP, highLowRowsOf, K200F, k200FrontCode, toKFutQuote, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -412,6 +415,11 @@ export class KisMarket implements MarketBackend {
     const { code, kind } = req;
     if (kind === 'tick') return { bars: [], note: '틱봉은 실시간 체결(웹소켓)로 만듭니다 - 창을 연 뒤부터 쌓입니다.' };
     if (req.index && code === NQ_FUTURES.code) return this.futuresChart(req);
+    if (req.index && code === K200F.code) return this.kfutChart(req);
+    if (req.index && code === FX_USD.code) {
+      if (kind === 'min') return { bars: [], note: '원/달러는 분봉이 없습니다 (KIS 해외 기간별시세) - 일·주·월·년봉으로 보세요.' };
+      return this.overseasPeriodChart(FX_USD.code, FX_USD.market, req);
+    }
     if (req.index && kind === 'min') return this.indexMinutes(code, Math.max(1, req.n));
     if (kind === 'min') {
       const days = Math.max(1, Math.min(20, req.days || 1));
@@ -505,16 +513,21 @@ export class KisMarket implements MarketBackend {
         return { bars: resampleMinuteBars(f.bars, n), name: f.name, note: f.bars.length ? undefined : '선물 분봉 데이터가 없습니다.' };
       });
     }
+    return this.overseasPeriodChart(NQ_FUTURES.code, NQ_FUTURES.market, req);
+  }
+
+  /** [2026-11-30] overseas index / FX period bars (해외 기간별시세), paged back 100 rows a call */
+  private overseasPeriodChart(code: string, market: string, req: ChartReq): Promise<ChartRes> {
     const period = req.kind === 'day' ? 'D' : req.kind === 'week' ? 'W' : req.kind === 'month' ? 'M' : 'Y';
     const pages = period === 'D' ? 3 : period === 'Y' ? 1 : 2;
-    return this.reuse(`${NQ_FUTURES.code}|${period}`, 60_000, async () => {
+    return this.reuse(`${code}|${period}`, 60_000, async () => {
       let date2 = ymd(kstNow());
       const rows: Record<string, string>[] = [];
       let name: string | undefined;
       for (let p = 0; p < pages; p++) {
         const r = await this.client.get('inquire_daily_chartprice', {
-          FID_COND_MRKT_DIV_CODE: NQ_FUTURES.market,
-          FID_INPUT_ISCD: NQ_FUTURES.code,
+          FID_COND_MRKT_DIV_CODE: market,
+          FID_INPUT_ISCD: code,
           FID_INPUT_DATE_1: '19900101',
           FID_INPUT_DATE_2: date2,
           FID_PERIOD_DIV_CODE: period,
@@ -528,6 +541,85 @@ export class KisMarket implements MarketBackend {
         date2 = ymd(new Date(Date.UTC(+earliest.slice(0, 4), +earliest.slice(4, 6) - 1, +earliest.slice(6, 8)) - 86400000));
       }
       return { bars: overseasPeriodRowsToBars(rows), name: name?.trim() };
+    });
+  }
+
+  /** [2026-11-30] KOSPI200 futures (front contract) quote; the card asks every 10 s */
+  async k200Futures(): Promise<KFutQuote> {
+    const { code } = k200FrontCode(Date.now());
+    const r = await this.client.get('fo_inquire_price', { FID_COND_MRKT_DIV_CODE: 'F', FID_INPUT_ISCD: code });
+    const o = objOf(r.output1);
+    if (!o.futs_prpr) throw new Error(`선물 시세 없음 (${code})`);
+    return toKFutQuote(code, o, objOf(r.output3), ymd(kstNow()));
+  }
+
+  /** [2026-11-30] USD/KRW quote (the period TR's output1), reused 30 s */
+  private fxHit: { at: number; q: IndexQuote } | null = null;
+  async fxQuote(): Promise<IndexQuote> {
+    if (this.fxHit && Date.now() - this.fxHit.at < 30_000) return this.fxHit.q;
+    const now = kstNow();
+    const r = await this.client.get('inquire_daily_chartprice', {
+      FID_COND_MRKT_DIV_CODE: FX_USD.market,
+      FID_INPUT_ISCD: FX_USD.code,
+      FID_INPUT_DATE_1: ymd(new Date(now.getTime() - 14 * 86400000)),
+      FID_INPUT_DATE_2: ymd(now),
+      FID_PERIOD_DIV_CODE: 'D',
+    });
+    const o = objOf(r.output1);
+    const q: IndexQuote = {
+      code: FX_USD.code,
+      name: FX_USD.name,
+      value: num(o.ovrs_nmix_prpr),
+      change: signed(o.ovrs_nmix_prdy_vrss, o.prdy_vrss_sign),
+      changePct: signed(o.prdy_ctrt, o.prdy_vrss_sign),
+      sign: o.prdy_vrss_sign,
+      open: num(o.ovrs_prod_oprc),
+      high: num(o.ovrs_prod_hgpr),
+      low: num(o.ovrs_prod_lwpr),
+    };
+    if (!(q.value > 0)) throw new Error('환율 시세 없음');
+    this.fxHit = { at: Date.now(), q };
+    return q;
+  }
+
+  /** [2026-11-30] KOSPI200 futures chart (front contract): minutes from FHKIF03020200 (KIS builds n-minute bars), periods FHKIF03020100 */
+  private kfutChart(req: ChartReq): Promise<ChartRes> {
+    const { code } = k200FrontCode(Date.now());
+    const name = `${K200F.name} ${code}`;
+    if (req.kind === 'min' || req.kind === 'tick') {
+      const n = Math.max(1, req.n);
+      return this.reuse(`${code}|kmin|${n}`, 20_000, async () => {
+        const now = kstNow();
+        const h = hms(now);
+        const r = await this.client.get('fo_time_chartprice', {
+          FID_COND_MRKT_DIV_CODE: 'F',
+          FID_INPUT_ISCD: code,
+          FID_HOUR_CLS_CODE: String(n * 60),
+          FID_PW_DATA_INCU_YN: 'Y',
+          FID_FAKE_TICK_INCU_YN: 'N',
+          FID_INPUT_DATE_1: ymd(now),
+          FID_INPUT_HOUR_1: h > '154500' || h < '084500' ? '154500' : h,
+        });
+        const bars = futuresRowsToBars(rowsOf(r.output2));
+        return { bars, name, note: bars.length ? undefined : '선물 분봉 데이터가 없습니다.' };
+      });
+    }
+    const period = req.kind === 'day' ? 'D' : req.kind === 'week' ? 'W' : 'M';
+    const pages = period === 'D' ? 3 : period === 'W' ? 2 : 1;
+    return this.reuse(`${code}|k${period}`, 60_000, async () => {
+      let date2 = ymd(kstNow());
+      const rows: Record<string, string>[] = [];
+      for (let p = 0; p < pages; p++) {
+        const r = await this.client.get('fo_daily_chartprice', { FID_COND_MRKT_DIV_CODE: 'F', FID_INPUT_ISCD: code, FID_INPUT_DATE_1: '20000101', FID_INPUT_DATE_2: date2, FID_PERIOD_DIV_CODE: period });
+        const page = rowsOf(r.output2).filter((o) => o.stck_bsop_date);
+        if (!page.length) break;
+        rows.push(...page);
+        if (page.length < 100) break;
+        const earliest = page.reduce((a, o) => (o.stck_bsop_date < a ? o.stck_bsop_date : a), page[0].stck_bsop_date);
+        date2 = ymd(new Date(Date.UTC(+earliest.slice(0, 4), +earliest.slice(4, 6) - 1, +earliest.slice(6, 8)) - 86400000));
+      }
+      const bars = futuresRowsToBars(rows);
+      return { bars: req.kind === 'year' ? yearBars(bars) : bars, name, note: '현재 근월물만 (만기 전 월물 이어붙이지 않음)' };
     });
   }
 

@@ -433,6 +433,8 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .ind-br-up { stroke: var(--up); stroke-width: 1.4; }
 .ind-br-down { stroke: var(--down); stroke-width: 1.4; }
 .ind-br-net { stroke: #b57cf0; stroke-width: 1.2; stroke-dasharray: 3 2; }
+/* [2026-11-30] index window comparison line */
+.ind-cmp { stroke: #e8c547; stroke-width: 1.5; stroke-dasharray: 5 3; fill: none; }
 
 /* current price window */
 .quote-win { display: flex; flex-direction: column; height: 100%; }

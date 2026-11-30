@@ -28,6 +28,8 @@ export interface KisResponse {
   output?: unknown;
   output1?: unknown;
   output2?: unknown;
+  /** [2026-11-30] a third block (지수선물 시세: the KOSPI200 spot) */
+  output3?: unknown;
   /** tr_cont header of the response: 'F'/'M' = more pages, 'D'/'E' = last */
   trCont: string;
   msg?: string;
@@ -153,7 +155,7 @@ export class KisClient {
       }
       throw new KisError(`${String(j.msg1 || `HTTP ${res.status}`).trim()}${code ? ` (${code})` : ''}`, code, res.status);
     }
-    return { output: j.output, output1: j.output1, output2: j.output2, trCont: res.headers.get('tr_cont') || '', msg: String(j.msg1 || '') };
+    return { output: j.output, output1: j.output1, output2: j.output2, output3: j.output3, trCont: res.headers.get('tr_cont') || '', msg: String(j.msg1 || '') };
   }
 
   /**

@@ -65,12 +65,15 @@
  * - [2026-11-30] type=feat - The app's market record as one prop (mkt: minutes of the day + recorded days, replaces breadthMinutes /
  *   breadthDays) for the panes 등락 종목 / 상한·하한 / 신고·신저 / ADR (20 recorded days, day..year bars) and, on minute bars, 투자자 누적 =
  *   today's recorded running totals (invP / invF / invO); mktNote while a pane of these has nothing to draw
+ * - [2026-11-30] type=feat - Pane 베이시스 (props basisSpot: the KOSPI200 bars under the futures chart) and props.compare: another
+ *   index drawn over the price as a dashed line, scaled so that it starts at the first visible bar's close (the tag shows its change
+ *   since there)
  */
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
 import { placeLineLabels, placeNoteBox, type Box, type LabelLine } from './lineLabels';
-import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, sampleDaily, sampleIntraday, MARKET_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
+import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, MARKET_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
@@ -217,6 +220,10 @@ interface Props {
   mkt?: { minutes: ({ t: number } & MktVals)[]; days: ({ date: string } & MktVals)[] };
   /** shown in a market pane (등락 종목 / 상한·하한 / 신고·신저 / ADR) while it has nothing to draw */
   mktNote?: string;
+  /** [2026-11-30] the spot bars for pane 'basis' (futures chart minus these) */
+  basisSpot?: Bar[];
+  /** [2026-11-30] a comparison line over the price (another index, same bar size) */
+  compare?: { name: string; bars: Bar[] };
   /** heights (px) of the panes under the price pane by key ('volume' or an indicator key); a pane without one gets the default */
   paneHeights?: Record<string, number>;
   /** [2026-11-28] bars shown before the user zooms: this many wheel steps out of the default (each x 1.15) */
@@ -330,6 +337,8 @@ interface Legend {
 /** per-pane config: range, guide lines, lines, legend values at bar i */
 function paneOf(key: IndicatorKey, S: IndicatorSet, P: IndicatorParams, invMonths: InvMonths = 3, invUnit = '', intraday = false) {
   switch (key) {
+    case 'basis':
+      return { label: '베이시스 (선물 - 코스피200)', fixed: null, guides: [0], series: S.basis ? [{ s: S.basis, cls: 'ind-main', name: '베이시스' }] : [] };
     case 'limits':
       return {
         label: intraday ? '상한가 · 하한가 수 (오늘)' : '상한가 · 하한가 수',
@@ -518,8 +527,14 @@ export function PriceChart(props: Props) {
         if (a.length) s.adr = sampleDaily(bars, a, ['adr'] as const).adr;
       }
     }
+    if (indicators.includes('basis') && props.basisSpot?.length) {
+      const sp = alignClose(bars, props.basisSpot, intraday);
+      s.basis = bars.map((b, i) => b.c - sp[i]);
+    }
     return s;
-  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes, props.mkt]);
+  }, [bars, warm, warmBot, indicators, intraday, P, props.investor, invMonths, props.programDays, props.programMinutes, props.mkt, props.basisSpot]);
+  // [2026-11-30] the comparison index's closes at each bar
+  const cmpClose = useMemo(() => (props.compare?.bars.length ? alignClose(bars, props.compare.bars, intraday) : null), [bars, props.compare, intraday]);
 
   // viewport: follow the newest bar unless the user zoomed/panned away from it
   const vp = useMemo(() => {
@@ -607,6 +622,10 @@ export function PriceChart(props: Props) {
       if (S.sar) take(S.sar.sar[s.i]);
     }
     if (S.ichimoku) for (const f of futureIdx) (take(S.ichimoku.senkouA[f.idx]), take(S.ichimoku.senkouB[f.idx]));
+    // [2026-11-30] comparison line: the other index scaled to this chart's close at the first visible bar both have
+    const cmpBase = cmpClose ? slots.find((s) => ok(cmpClose[s.i]) && s.b.c > 0) : undefined;
+    const cmpAt = (i: number) => (cmpClose && cmpBase && ok(cmpClose[i]) ? (cmpClose[i] / cmpClose[cmpBase.i]) * cmpBase.b.c : NaN);
+    if (cmpBase) for (const s of slots) take(cmpAt(s.i));
     const t0 = slots[0].b.t;
     const t1 = (lastSlot.b.t2 ?? lastSlot.b.t) + (kind === 'min' ? n * 60000 : 1000);
     const inRange = (t: number) => (mode === 'time' ? t >= d0 && t <= d1 : !intraday || (t >= t0 && t <= t1));
@@ -713,6 +732,14 @@ export function PriceChart(props: Props) {
         pts: vis.map((sl) => [sl.x, sy(n.s[sl.i])] as [number, number]),
       };
     });
+    if (cmpBase && cmpClose && props.compare) {
+      const cs = slots.map((sl) => [sl.x, cmpAt(sl.i)] as [number, number]);
+      overlay.push({ cls: 'ind-cmp', d: line(cs, sy) });
+      const vis = slots.filter((sl) => ok(cmpAt(sl.i)));
+      const lastV = vis.length ? cmpClose[vis[vis.length - 1].i] : NaN;
+      const chg = ok(lastV) ? (lastV / cmpClose[cmpBase.i] - 1) * 100 : NaN;
+      labelLines.push({ name: props.compare.name, value: ok(chg) ? `${chg > 0 ? '+' : ''}${chg.toFixed(2)}%` : undefined, color: '#e8c547', pts: vis.map((sl) => [sl.x, sy(cmpAt(sl.i))] as [number, number]) });
+    }
     if (S.ichimoku) {
       const k = S.ichimoku;
       const cp = [...slots.map((sl) => ({ x: sl.x, a: k.senkouA[sl.i], b: k.senkouB[sl.i] })), ...futureIdx.map((f) => ({ x: f.x, a: k.senkouA[f.idx], b: k.senkouB[f.idx] }))];
@@ -806,7 +833,7 @@ export function PriceChart(props: Props) {
       });
     }
     return { empty: false as const, vMax, sv, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, dayLines, step, closeLine, xAtTime, sarUp, sarDn, labelLines };
-  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, hs.join(), osc.join(), vp, shift, defaultCount, interactive, chartStyle, showSignals, invMonths, showVol, props.invUnit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, hs.join(), osc.join(), vp, shift, defaultCount, interactive, chartStyle, showSignals, invMonths, showVol, props.invUnit, cmpClose, props.compare]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- interaction ----
   const nearest = (mx: number): number | null => {

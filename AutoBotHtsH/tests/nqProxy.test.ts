@@ -265,3 +265,36 @@ describe('[2026-11-30] market record round 1: 신고·신저, investor minutes, 
     expect(restEndpoint('near_new_highlow')).toMatchObject({ path: '/uapi/domestic-stock/v1/ranking/near-new-highlow', trId: 'FHPST01870000' });
   });
 });
+
+import { futuresRowsToBars, k200FrontCode, toKFutQuote } from '../src/shared/market';
+import { alignClose } from '../src/shared/indicators';
+
+describe('[2026-11-30] round 2: KOSPI200 futures, comparison line', () => {
+  const kst = (y: number, mo: number, d: number, h = 12) => Date.UTC(y, mo - 1, d, h - 9);
+  it('front contract: A01 + year digit + quarter month, rolled after the second Thursday', () => {
+    expect(k200FrontCode(kst(2026, 11, 30))).toEqual({ code: 'A01612', expiry: '20261210' });
+    expect(k200FrontCode(kst(2026, 12, 10)).code).toBe('A01612');
+    expect(k200FrontCode(kst(2026, 12, 11))).toEqual({ code: 'A01703', expiry: '20270311' });
+    expect(k200FrontCode(kst(2027, 1, 5)).code).toBe('A01703');
+    expect(k200FrontCode(kst(2027, 4, 1))).toEqual({ code: 'A01706', expiry: '20270610' });
+  });
+  it('futures quote and bars', () => {
+    const q = toKFutQuote('A01612', { hts_kor_isnm: 'F 202612', futs_prpr: '798.45', futs_prdy_vrss: '41.30', prdy_vrss_sign: '2', futs_prdy_clpr: '757.15', futs_prdy_ctrt: '5.45', mrkt_basis: '-0.05', basis: '0.82', dprt: '-0.11', hts_otst_stpl_qty: '175271', otst_stpl_qty_icdc: '-2308', futs_last_tr_date: '20261210' }, { bstp_nmix_prpr: '798.50' }, '20261130');
+    expect(q).toMatchObject({ value: 798.45, change: 41.3, prevClose: 757.15, basis: -0.05, theoBasis: 0.82, spot: 798.5, openIntChg: -2308, daysLeft: 10 });
+    const b = futuresRowsToBars([
+      { stck_bsop_date: '20261130', stck_cntg_hour: '135700', futs_prpr: '798.45', futs_oprc: '798.85', futs_hgpr: '799.00', futs_lwpr: '798.45', cntg_vol: '116' },
+      { stck_bsop_date: '20261130', stck_cntg_hour: '135600', futs_prpr: '798.85', futs_oprc: '798', futs_hgpr: '799', futs_lwpr: '797', cntg_vol: '50' },
+      { stck_bsop_date: '20261127', futs_prpr: '757', futs_oprc: '750', futs_hgpr: '760', futs_lwpr: '749', acml_vol: '9000' },
+    ]);
+    expect(b.map((x) => [x.t, x.c, x.v])).toEqual([[kst(2026, 11, 27, 0), 757, 9000], [Date.UTC(2026, 10, 30, 4, 56), 798.85, 50], [Date.UTC(2026, 10, 30, 4, 57), 798.45, 116]]);
+  });
+  it('alignClose: the newest other bar before the next bar; same KST day for minutes', () => {
+    const bar = (t: number, c: number) => ({ t, o: c, h: c, l: c, c, v: 0 });
+    const main = [bar(kst(2026, 11, 27, 15), 1), bar(kst(2026, 11, 30, 9), 1), bar(kst(2026, 11, 30, 10), 1)];
+    const other = [bar(kst(2026, 11, 30, 9), 10), bar(kst(2026, 11, 30, 9) + 600000, 11)];
+    expect(alignClose(main, other, true).map((v) => (Number.isNaN(v) ? null : v))).toEqual([null, 11, 11]);
+    expect(alignClose(main, [bar(kst(2026, 11, 26, 15), 5)], false)).toEqual([5, 5, 5]);
+    expect(restEndpoint('fo_inquire_price')).toMatchObject({ trId: 'FHMIF10000000' });
+    expect(() => assertInquiry('/uapi/domestic-futureoption/v1/trading/order', 'TTTO1101U')).toThrow();
+  });
+});
