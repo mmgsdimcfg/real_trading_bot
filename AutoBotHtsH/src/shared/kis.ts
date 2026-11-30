@@ -54,6 +54,8 @@ export const REST_APIS = [
   'inquire_time_indexchartprice_kr',
   'inquire_daily_chartprice',
   'inquire_investor_daily_by_market',
+  'comp_program_trade_daily',
+  'comp_program_trade_today',
 ] as const;
 export type RestApi = (typeof REST_APIS)[number];
 
@@ -85,6 +87,9 @@ const EXTRA_SPEC: Record<string, { url: string; trIds: string[] }> = {
   inquire_time_indexchartprice_kr: { url: '/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice', trIds: ['FHKUP03500200'] },
   // [2026-11-30] examples_llm/domestic_stock/inquire_investor_daily_by_market (시장별 투자자매매동향(일별) 국내주식-075)
   inquire_investor_daily_by_market: { url: '/uapi/domestic-stock/v1/quotations/inquire-investor-daily-by-market', trIds: ['FHPTJ04040000'] },
+  // [2026-11-30] examples_llm/domestic_stock/comp_program_trade_daily / comp_program_trade_today (프로그램매매 종합현황 일별 / 시간)
+  comp_program_trade_daily: { url: '/uapi/domestic-stock/v1/quotations/comp-program-trade-daily', trIds: ['FHPPG04600001'] },
+  comp_program_trade_today: { url: '/uapi/domestic-stock/v1/quotations/comp-program-trade-today', trIds: ['FHPPG04600101'] },
 };
 const EXTRA_PATHS = new Set(Object.values(EXTRA_SPEC).map((s) => s.url));
 

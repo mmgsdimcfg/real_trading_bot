@@ -7,6 +7,8 @@
 //   index day..year bars); ChartReq.index also takes NQ_FUTURES.code)
 // - [2026-11-30] type=feat (indexInvestor(): daily investor net buying of a domestic index's market (시장별 투자자매매동향(일별)), 억원,
 //   today's row included while the market is open; marketInvestorRowsToDays)
+// - [2026-11-30] type=feat (indexProgram() / indexProgramToday(): program trading net buying of an index's market (프로그램매매 종합현황
+//   일별 / 시간), 억원 - 전체 / 비차익 / 차익; programDailyRowsToDays, programTodayRowsToMinutes)
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -151,6 +153,11 @@ export interface MarketBackend {
   /** [2026-11-30] a domestic index's (INDEXES) market: about 300 days of investor net buying, oldest first, person / foreign /
    *  institution in 억원 (today's running total included during the session) - the index window's 투자자 누적 pane */
   indexInvestor(code: string): Promise<InvestorDay[]>;
+  /** [2026-11-30] a domestic index's market: about one year of daily program trading net buying (억원), oldest first, today included */
+  indexProgram(code: string): Promise<ProgramDay[]>;
+  /** [2026-11-30] today's (the newest trading day's) running program net buying by minute, oldest first. KIS serves only the last 30
+   *  minutes, so the earlier minutes are the ones the app collected while it asked (kept on disk for the day) */
+  indexProgramToday(code: string): Promise<ProgramMinute[]>;
   info(code: string): Promise<InfoField[]>;
   multi(codes: string[]): Promise<WatchRow[]>;
   rank(req: RankReq): Promise<RankRow[]>;
@@ -249,6 +256,50 @@ export function overseasPeriodRowsToBars(rows: Record<string, string>[]): Bar[] 
     if (!/^\d{8}$/.test(d) || !(c > 0)) continue;
     const t = kstAt(d);
     byT.set(t, { t, o: fnum(r.ovrs_nmix_oprc) || c, h: fnum(r.ovrs_nmix_hgpr) || c, l: fnum(r.ovrs_nmix_lwpr) || c, c, v: fnum(r.acml_vol) });
+  }
+  return [...byT.values()].sort((a, b) => a.t - b.t);
+}
+
+/** [2026-11-30] program trading net buying of a market, 억원: 전체 = 차익 + 비차익 */
+export interface ProgramDay {
+  date: string;
+  whole: number;
+  nabt: number;
+  arbt: number;
+}
+/** [2026-11-30] the day's running totals at a minute (t = epoch ms of that minute, KST hm 'HHMM') */
+export interface ProgramMinute {
+  t: number;
+  hm: string;
+  whole: number;
+  nabt: number;
+  arbt: number;
+}
+/** [2026-11-30] the market argument of 프로그램매매 종합현황 (FID_MRKT_CLS_CODE) for each domestic index card */
+export const INDEX_PGM_MARKET: Record<string, 'K' | 'Q'> = { '0001': 'K', '1001': 'Q', '2001': 'K' };
+
+/** [2026-11-30] 프로그램매매 종합현황(일별) (FHPPG04600001) output -> days, oldest first; the *_smtn_ntby_tr_pbmn sums (million KRW) -> 억원.
+ *  Measured 2026-11-30 12:57: a FID_INPUT_DATE_1..2 range of one year gives 264 rows in one call, today's running total included. */
+export function programDailyRowsToDays(rows: Record<string, string>[]): ProgramDay[] {
+  const byD = new Map<string, ProgramDay>();
+  for (const r of rows) {
+    const d = String(r.stck_bsop_date || '');
+    if (!/^\d{8}$/.test(d)) continue;
+    byD.set(d, { date: d, whole: fnum(r.whol_smtn_ntby_tr_pbmn) / 100, nabt: fnum(r.nabt_smtn_ntby_tr_pbmn) / 100, arbt: fnum(r.arbt_smtn_ntby_tr_pbmn) / 100 });
+  }
+  return [...byD.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+/** [2026-11-30] 프로그램매매 종합현황(시간) (FHPPG04600101) output (newest first, one row a minute, the last 30 minutes; no paging) ->
+ *  the running totals of `date` by minute, oldest first */
+export function programTodayRowsToMinutes(rows: Record<string, string>[], date: string): ProgramMinute[] {
+  const byT = new Map<number, ProgramMinute>();
+  for (const r of rows) {
+    const raw = String(r.bsop_hour || '');
+    const h = raw.padStart(6, '0');
+    if (!raw || !/^([01]\d|2[0-3])[0-5]\d[0-5]\d$/.test(h)) continue;
+    const t = kstAt(date, `${h.slice(0, 4)}00`);
+    byT.set(t, { t, hm: h.slice(0, 4), whole: fnum(r.whol_smtn_ntby_tr_pbmn) / 100, nabt: fnum(r.nabt_smtn_ntby_tr_pbmn) / 100, arbt: fnum(r.arbt_smtn_ntby_tr_pbmn) / 100 });
   }
   return [...byT.values()].sort((a, b) => a.t - b.t);
 }

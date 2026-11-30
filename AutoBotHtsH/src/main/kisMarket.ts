@@ -46,6 +46,9 @@
 //   here; day..year: 해외 기간별시세 FHKST03030100, 100 rows a call). Both reused 20 - 60 s, memory only)
 // - [2026-11-30] type=feat (indexInvestor(): investor net buying of an index's market (시장별 투자자매매동향(일별) FHPTJ04040000, about
 //   300 days in one call, today's running total included), 억원, reused 60 s - the index window's 투자자 누적 pane / 오늘 순매수 line)
+// - [2026-11-30] type=feat (indexProgram(): a year of daily program net buying of an index's market (프로그램매매 종합현황(일별)
+//   FHPPG04600001, one call), reused 60 s; indexProgramToday(): the day's running totals by minute (종합현황(시간) FHPPG04600101 gives
+//   only the last 30 minutes, no paging) collected per market across calls and kept on disk for the day (pgm_K / pgm_Q), reused 30 s)
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -67,8 +70,8 @@ import {
   type WatchRow,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, RankReq } from '../shared/market';
-import { INDEX_INV_MARKET, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, toNqFutures } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq } from '../shared/market';
+import { INDEX_INV_MARKET, INDEX_PGM_MARKET, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -747,6 +750,84 @@ export class KisMarket implements MarketBackend {
         })
         .finally(() => this.idxInvBusy.delete(code));
       this.idxInvBusy.set(code, p);
+    }
+    return p;
+  }
+
+  /** [2026-11-30] program trading net buying of an index's market, one year by day (one call, today included), reused 60 s */
+  private pgmDaily = new Map<string, { at: number; rows: ProgramDay[] }>();
+  private pgmDailyBusy = new Map<string, Promise<ProgramDay[]>>();
+  async indexProgram(code: string): Promise<ProgramDay[]> {
+    const mk = INDEX_PGM_MARKET[code];
+    if (!mk) throw new Error(`프로그램 매매가 없는 지수: ${code}`);
+    const hit = this.pgmDaily.get(mk);
+    if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+    let p = this.pgmDailyBusy.get(mk);
+    if (!p) {
+      p = (async () => {
+        const now = kstNow();
+        const r = await this.client.get('comp_program_trade_daily', {
+          FID_COND_MRKT_DIV_CODE: 'J',
+          FID_MRKT_CLS_CODE: mk,
+          FID_INPUT_DATE_1: ymd(new Date(now.getTime() - 372 * 86400000)),
+          FID_INPUT_DATE_2: ymd(now),
+        });
+        const rows = programDailyRowsToDays(rowsOf(r.output));
+        if (rows.length || !hit) this.pgmDaily.set(mk, { at: Date.now(), rows });
+        return rows.length || !hit ? rows : hit.rows;
+      })()
+        .catch((e) => {
+          if (hit?.rows.length) return hit.rows;
+          throw e;
+        })
+        .finally(() => this.pgmDailyBusy.delete(mk));
+      this.pgmDailyBusy.set(mk, p);
+    }
+    return p;
+  }
+
+  /** [2026-11-30] the newest trading day's running program totals by minute. KIS gives the last 30 minutes only, so each answer is
+   *  merged into what was collected before for that day (memory + disk). The day is the daily list's newest date (a weekend / pre-market
+   *  answer belongs to the last session, not to the calendar day) */
+  private pgmMin = new Map<string, { date: string; at: number; rows: ProgramMinute[] }>();
+  private pgmMinBusy = new Map<string, Promise<ProgramMinute[]>>();
+  async indexProgramToday(code: string): Promise<ProgramMinute[]> {
+    const mk = INDEX_PGM_MARKET[code];
+    if (!mk) throw new Error(`프로그램 매매가 없는 지수: ${code}`);
+    let hit = this.pgmMin.get(mk);
+    if (!hit && this.disk) {
+      const d = this.disk.get<{ date: string; rows: ProgramMinute[] }>(`${this.client.env}_pgm_${mk}`);
+      if (d && typeof d.date === 'string' && Array.isArray(d.rows)) this.pgmMin.set(mk, (hit = { date: d.date, rows: d.rows, at: 0 }));
+    }
+    if (hit && Date.now() - hit.at < 30_000) return hit.rows;
+    let p = this.pgmMinBusy.get(mk);
+    if (!p) {
+      p = (async () => {
+        const days = await this.indexProgram(code);
+        const date = days.length ? days[days.length - 1].date : ymd(kstNow());
+        const r = await this.client.get('comp_program_trade_today', {
+          FID_COND_MRKT_DIV_CODE: 'J',
+          FID_MRKT_CLS_CODE: mk,
+          FID_SCTN_CLS_CODE: '',
+          FID_INPUT_ISCD: '',
+          FID_COND_MRKT_DIV_CODE1: '',
+          FID_INPUT_HOUR_1: '',
+        });
+        const got = programTodayRowsToMinutes(rowsOf(r.output), date);
+        const prev = this.pgmMin.get(mk);
+        const map = new Map((prev && prev.date === date ? prev.rows : []).map((m) => [m.t, m]));
+        for (const g of got) map.set(g.t, g);
+        const rows = [...map.values()].sort((a, b) => a.t - b.t);
+        this.pgmMin.set(mk, { date, rows, at: Date.now() });
+        this.disk?.put(`${this.client.env}_pgm_${mk}`, { date, rows });
+        return rows;
+      })()
+        .catch((e) => {
+          if (hit?.rows.length) return hit.rows;
+          throw e;
+        })
+        .finally(() => this.pgmMinBusy.delete(mk));
+      this.pgmMinBusy.set(mk, p);
     }
     return p;
   }

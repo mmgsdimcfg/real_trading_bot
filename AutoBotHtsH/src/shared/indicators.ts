@@ -548,11 +548,12 @@ export type IndicatorKey =
   | 'trix'
   | 'disparity'
   | 'psy'
-  | 'investor';
+  | 'investor'
+  | 'program';
 /** drawn on the price pane */
 export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'env', 'donchian', 'sar', 'ichimoku', 'vwap'];
 /** one pane each below the price pane */
-export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor'];
+export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program'];
 export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   ma: '이동평균',
   bb: '볼린저',
@@ -575,6 +576,7 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   disparity: '이격도',
   psy: '심리도',
   investor: '투자자 누적',
+  program: '프로그램',
 };
 /** moving-average lines of the 'ma' overlay */
 export const MA_PERIODS = [5, 20, 60, 120];
@@ -636,6 +638,52 @@ export function investorCum(bars: Bar[], rows: InvestorDayRow[], months: number)
   return out;
 }
 
+// ---- [2026-11-30] program trading net buying (index window) ----
+
+export interface ProgramDayRow {
+  date: string;
+  whole: number;
+  nabt: number;
+  arbt: number;
+}
+export interface ProgramMinuteRow {
+  t: number;
+  whole: number;
+  nabt: number;
+  arbt: number;
+}
+export interface ProgramSeries {
+  whole: Series;
+  nabt: Series;
+  arbt: Series;
+}
+
+/** day..year bars: program net buying summed over the last `months` like investorCum */
+export function programCum(bars: Bar[], rows: ProgramDayRow[], months: number): ProgramSeries {
+  const c = investorCum(bars, rows.map((r) => ({ date: r.date, person: r.whole, foreign: r.nabt, institution: r.arbt })), months);
+  return { whole: c.person, nabt: c.foreign, arbt: c.institution };
+}
+
+/** minute bars: the day's running totals at the end of each bar (the newest minute row inside the bar, else the one before on the same
+ *  KST day). Bars of other days than the rows' are NaN */
+export function programIntraday(bars: Bar[], rows: ProgramMinuteRow[]): ProgramSeries {
+  const n = bars.length;
+  const out: ProgramSeries = { whole: new Array(n).fill(NaN), nabt: new Array(n).fill(NaN), arbt: new Array(n).fill(NaN) };
+  if (!rows.length || !n) return out;
+  const sorted = [...rows].sort((a, b) => a.t - b.t);
+  const day = (t: number) => Math.floor((t + 9 * 3600000) / 86400000);
+  let j = -1;
+  for (let i = 0; i < n; i++) {
+    const end = i + 1 < n ? bars[i + 1].t : Infinity;
+    while (j + 1 < sorted.length && sorted[j + 1].t < end) j++;
+    if (j < 0 || day(sorted[j].t) !== day(bars[i].t)) continue;
+    out.whole[i] = sorted[j].whole;
+    out.nabt[i] = sorted[j].nabt;
+    out.arbt[i] = sorted[j].arbt;
+  }
+  return out;
+}
+
 export interface IndicatorSet {
   ma?: Record<number, Series>;
   bb?: Bollinger;
@@ -658,6 +706,7 @@ export interface IndicatorSet {
   disparity?: Series;
   psy?: Series;
   investor?: InvestorCum;
+  program?: ProgramSeries;
 }
 
 export interface WarmupBars {

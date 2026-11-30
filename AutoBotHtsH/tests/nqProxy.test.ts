@@ -111,3 +111,58 @@ describe('[2026-11-30] index market investor net buying (시장별 투자자매�
     expect(restEndpoint('inquire_investor_daily_by_market')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/inquire-investor-daily-by-market', trId: 'FHPTJ04040000' });
   });
 });
+
+import { INDEX_PGM_MARKET, programDailyRowsToDays, programTodayRowsToMinutes } from '../src/shared/market';
+import { programCum, programIntraday } from '../src/shared/indicators';
+
+describe('[2026-11-30] index market program trading (프로그램매매 종합현황)', () => {
+  it('daily rows -> 억원 days oldest first', () => {
+    const d = programDailyRowsToDays([
+      { stck_bsop_date: '20261130', whol_smtn_ntby_tr_pbmn: '941245', nabt_smtn_ntby_tr_pbmn: '953020', arbt_smtn_ntby_tr_pbmn: '-11776' },
+      { stck_bsop_date: '20261127', whol_smtn_ntby_tr_pbmn: '-100', nabt_smtn_ntby_tr_pbmn: '-50', arbt_smtn_ntby_tr_pbmn: '-50' },
+      { stck_bsop_date: 'x' },
+    ]);
+    expect(d.map((x) => x.date)).toEqual(['20261127', '20261130']);
+    expect(d[1]).toEqual({ date: '20261130', whole: 9412.45, nabt: 9530.2, arbt: -117.76 });
+  });
+  it('minute rows (newest first) -> the day by minute, oldest first, KST', () => {
+    const m = programTodayRowsToMinutes(
+      [
+        { bsop_hour: '125700', whol_smtn_ntby_tr_pbmn: '941245', nabt_smtn_ntby_tr_pbmn: '953020', arbt_smtn_ntby_tr_pbmn: '-11776' },
+        { bsop_hour: '125600', whol_smtn_ntby_tr_pbmn: '900000', nabt_smtn_ntby_tr_pbmn: '900000', arbt_smtn_ntby_tr_pbmn: '0' },
+        { bsop_hour: '' },
+      ],
+      '20261130',
+    );
+    expect(m.map((x) => x.hm)).toEqual(['1256', '1257']);
+    expect(m[1].t).toBe(Date.UTC(2026, 10, 30, 3, 57));
+    expect(m[1].whole).toBe(9412.45);
+    expect(INDEX_PGM_MARKET).toEqual({ '0001': 'K', '1001': 'Q', '2001': 'K' });
+  });
+  it('programIntraday: the running total at each bar end, same KST day only, carried over a bar without a row', () => {
+    const at = (h: number, mi: number, day = 30) => Date.UTC(2026, 10, day, h - 9, mi);
+    const bar = (t: number) => ({ t, o: 1, h: 1, l: 1, c: 1, v: 1 });
+    const bars = [bar(at(15, 0, 27)), bar(at(9, 0)), bar(at(9, 5)), bar(at(9, 10))];
+    const rows = [
+      { t: at(9, 0), whole: 1, nabt: 1, arbt: 0 },
+      { t: at(9, 4), whole: 5, nabt: 4, arbt: 1 },
+    ];
+    const s = programIntraday(bars, rows);
+    expect(s.whole.map((v) => (Number.isNaN(v) ? null : v))).toEqual([null, 5, 5, 5]);
+    expect(s.arbt[1]).toBe(1);
+  });
+  it('programCum: summed over the window like the investor pane', () => {
+    const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8)) - 9 * 3600000;
+    const bars = ['20261127', '20261130'].map((d) => ({ t: day(d), o: 1, h: 1, l: 1, c: 1, v: 1 }));
+    const s = programCum(bars, [
+      { date: '20261127', whole: 10, nabt: 8, arbt: 2 },
+      { date: '20261130', whole: -3, nabt: -1, arbt: -2 },
+    ], 1);
+    expect(s.whole).toEqual([10, 7]);
+    expect(s.arbt).toEqual([2, 0]);
+  });
+  it('both TRs are on the allowlist', () => {
+    expect(restEndpoint('comp_program_trade_daily')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/comp-program-trade-daily', trId: 'FHPPG04600001' });
+    expect(restEndpoint('comp_program_trade_today')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/comp-program-trade-today', trId: 'FHPPG04600101' });
+  });
+});

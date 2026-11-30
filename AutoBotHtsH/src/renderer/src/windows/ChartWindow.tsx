@@ -43,6 +43,7 @@
 // - [2026-11-20] type=fix (Switching 일 -> 분 (any bar kind / size / days / symbol) drew the old bars with the new settings until the new
 //   data came: daily bars as minute bars got a dotted day line between every bar. The loaded data keeps the request it answers (key);
 //   bars of another request are not drawn - "불러오는 중" instead)
+// - [2026-11-30] type=fix (The index window's 프로그램 pane (market data) is not offered here: CHART_IND_KEYS)
 import { kindLabel } from '../../../shared/rebound';
 import type { Quote } from '../../../shared/kis';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -54,7 +55,10 @@ import { SymbolSearch } from '../components/SymbolSearch';
 import { NxtTag } from '../components/NxtTag';
 import { useCall, useOutsideClose, useRealtime } from '../hooks';
 import { MIN_SIZES, TICK_SIZES, type Bar, type ChartKind } from '../../../shared/price';
-import { INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
+import { INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
+
+/** [2026-11-30] the chart window's indicator choice: all but the index window's 프로그램 (a market's data) */
+const CHART_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'program');
 import { WatchStar } from './ListWindows';
 import { ParamsDialog } from '../components/ParamsDialog';
 import { FloatPop } from '../components/FloatPop';
@@ -110,7 +114,7 @@ export function ChartWindow({ win }: { win: Win }) {
   const kind = o.kind || 'day';
   const n = kind === 'tick' ? o.tickN || 30 : o.minN || 1;
   const days = o.days || DEFAULT_DAYS;
-  const ind = o.ind || ['ma', 'bb', 'macd'];
+  const ind = (o.ind || ['ma', 'bb', 'macd']).filter((k) => k !== 'program');
   const params = useMemo(() => normalizeParams(o.params), [o.params]);
   const draw = o.draw?.[win.code] || { h: [], t: [] };
   const intraday = kind === 'tick' || kind === 'min';
@@ -381,7 +385,7 @@ export function ChartWindow({ win }: { win: Win }) {
           </button>
           {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { ind: v })} kind={kind} params={params} volume={o.vol !== false} onVolume={(on) => setOpts(win.id, { vol: on })} />
+              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { ind: v })} kind={kind} keys={CHART_IND_KEYS} params={params} volume={o.vol !== false} onVolume={(on) => setOpts(win.id, { vol: on })} />
               <span className="ind-pop-foot">
                 <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
                   <input type="checkbox" checked={sig} onChange={(e) => setOpts(win.id, { sig: e.target.checked })} /> 매수/매도 신호

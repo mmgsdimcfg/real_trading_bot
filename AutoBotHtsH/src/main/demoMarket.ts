@@ -5,11 +5,12 @@
 // - [2026-11-06] type=feat (ticks(): fake earlier trades for the tick chart back-fill, identity (acml) fixed by the time of day)
 // - [2026-11-20] type=feat (investorDaily(): a year of fake investor net buying for the chart pane 투자자 누적)
 // - [2026-11-30] type=feat (indexInvestor(): 300 days of fake market investor net buying (억원) for the index window)
+// - [2026-11-30] type=feat (indexProgram() / indexProgramToday(): fake program net buying by day and today's minutes (09:00 - now))
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
-import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, RankReq } from '../shared/market';
+import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq } from '../shared/market';
 import { INDEXES, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
@@ -270,6 +271,36 @@ export class DemoMarket implements MarketBackend {
         const o = Math.round(-drift * 0.4 + (r() - 0.5) * 5000);
         return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, personAmt: (-f - o) * 100, foreignAmt: f * 100, institutionAmt: o * 100 };
       });
+  }
+
+  async indexProgram(code: string): Promise<ProgramDay[]> {
+    if (!INDEXES.some((i) => i.code === code)) throw new Error(`프로그램 매매가 없는 지수: ${code}`);
+    const r = rng(hash(code + 'p'));
+    return dailySeries(`IDX${code}`)
+      .slice(-250)
+      .map((b) => {
+        const nabt = Math.round((r() - 0.5) * 6000);
+        const arbt = Math.round((r() - 0.5) * 600);
+        return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), whole: nabt + arbt, nabt, arbt };
+      });
+  }
+
+  async indexProgramToday(code: string): Promise<ProgramMinute[]> {
+    if (!INDEXES.some((i) => i.code === code)) throw new Error(`프로그램 매매가 없는 지수: ${code}`);
+    const r = rng(hash(code + 'pm'));
+    const day0 = Math.floor((Date.now() + KST) / 86400000) * 86400000 - KST;
+    const open = day0 + 9 * 3600000;
+    const end = Math.min(Date.now(), day0 + 15.5 * 3600000);
+    const out: ProgramMinute[] = [];
+    let nabt = 0;
+    let arbt = 0;
+    for (let t = open; t <= end; t += 60000) {
+      nabt += (r() - 0.48) * 60;
+      arbt += (r() - 0.5) * 6;
+      const hm = new Date(t + KST).toISOString().slice(11, 16).replace(':', '');
+      out.push({ t, hm, whole: Math.round(nabt + arbt), nabt: Math.round(nabt), arbt: Math.round(arbt) });
+    }
+    return out;
   }
 
   async info(code: string): Promise<InfoField[]> {

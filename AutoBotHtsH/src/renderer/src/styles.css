@@ -365,6 +365,10 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-legend .lg-ind-inv-person { fill: #e8a317; }
 .pc-legend .lg-ind-inv-foreign { fill: #1fb5c9; }
 .pc-legend .lg-ind-inv-inst { fill: #b57cf0; }
+/* [2026-11-30] index window 프로그램 pane: 전체 / 비차익 / 차익 */
+.pc-legend .lg-ind-pg-whole { fill: #e05a6a; }
+.pc-legend .lg-ind-pg-nabt { fill: #3ea86b; }
+.pc-legend .lg-ind-pg-arbt { fill: #8a8f98; }
 .pc-tag rect { fill: var(--text-3); }
 .pc-tag text { font-size: calc(var(--fs) - 2px); font-weight: 600; fill: #fff; font-variant-numeric: tabular-nums; }
 .pc-tag-up rect { fill: var(--up); }
@@ -404,6 +408,9 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-fly .lg-ind-inv-person { color: #e8a317; }
 .pc-fly .lg-ind-inv-foreign { color: #1fb5c9; }
 .pc-fly .lg-ind-inv-inst { color: #b57cf0; }
+.pc-fly .lg-ind-pg-whole { color: #e05a6a; }
+.pc-fly .lg-ind-pg-nabt { color: #3ea86b; }
+.pc-fly .lg-ind-pg-arbt { color: #8a8f98; }
 .pc-legend .pc-legend-up { fill: var(--up); font-weight: 600; }
 .pc-legend .pc-legend-dn { fill: var(--down); font-weight: 600; }
 .ind-main { stroke: var(--text); }
@@ -413,6 +420,9 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .ind-inv-person { stroke: #e8a317; stroke-width: 1.4; }
 .ind-inv-foreign { stroke: #1fb5c9; stroke-width: 1.4; }
 .ind-inv-inst { stroke: #b57cf0; stroke-width: 1.4; }
+.ind-pg-whole { stroke: #e05a6a; stroke-width: 1.6; }
+.ind-pg-nabt { stroke: #3ea86b; stroke-width: 1.2; }
+.ind-pg-arbt { stroke: #8a8f98; stroke-width: 1.2; stroke-dasharray: 3 2; }
 
 /* current price window */
 .quote-win { display: flex; flex-direction: column; height: 100%; }
