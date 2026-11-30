@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.25_002 (2026-12-01): 타임라인 평가 차트 높이가 표시 항목 수를 따라감 (AutoBotH 2.3.61_002 와 같은 변경)",
     "v1.1.25_001 (2026-12-01): 타임라인 Edge AI / VWAP 탭에 y축 항목 선택 메뉴 (AutoBotH 2.3.61_001 와 같은 변경)",
     "v1.1.24_008 (2026-12-01): 매매 방식 현황 \"확인 불가\" 수정 · 개장일 확인 실패 문구 (AutoBotH 2.3.60_004 와 같은 변경)",
     "v1.1.24_007 (2026-12-01): 봇 구성 카드 - Select 부족으로 남은 틱 칸을 VWAP 에 더한 수 표시 (AutoBotH 2.3.60_003 와 같은 변경)",
@@ -253,7 +254,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

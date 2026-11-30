@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-01] type=feat - (user 2026-12-01) the buy / sell evaluation charts follow the number of rows shown (y축 항목, tab, 이 종목
+ *   평가된 항목만): dragging the grip sets the height of one row (layout.buyRowH / sellRowH) instead of a fixed height; double-click
+ *   = default again. A fixed height dragged before (buyH / sellH) is no longer used
  * - [2026-12-01] type=feat - (user 2026-12-01) the Edge AI / VWAP tabs get the rule tab's "y축 항목" picker on the buy-judgement and the
  *   sell chart (check boxes, 모두 표시, 이 종목 평가된 항목만) - one set of picks per method (store sidePick), the rule picks unchanged
  * - [2026-11-30] type=fix - (user 2026-11-30) fill labels of the buy / sell charts overlapped ("매수 ≈153,900 (주문가)" over
@@ -133,6 +136,14 @@ const TL_PRICE_H = PRICE_PANE_H * TL_SCALE;
 const SELL_DEFAULT_H = 300;
 const GRIP_MIN = 120;
 const GRIP_MAX = 1600;
+// [2026-12-01] evaluation chart height = base (axis, margins) + rows x row height
+const BUY_BASE_H = 92;
+const BUY_ROW_H = 16;
+const SELL_BASE_H = 70;
+const SELL_ROW_H = 14;
+const ROW_H_MIN = 6;
+const ROW_H_MAX = 80;
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { barsUpTo } from '../../../shared/replay';
 import { peek, put } from '../dataCache';
@@ -591,8 +602,17 @@ export function TimelineView() {
   const intradayDomain = useMemo<[number, number] | null>(() => (xs.length || session ? [domain[0], domain[1]] : null), [xs.length > 0 || !!session, domain[0], domain[1]]); // eslint-disable-line react-hooks/exhaustive-deps
   const buyLabel = (v: number) => shownRows[v]?.label || '';
   // heights: dragged by the user (layout) or the defaults
-  const buyH = layout.buyH ?? Math.max(GRIP_MIN, Math.min(520, 92 + shownRows.length * 16));
-  const sellH = layout.sellH ?? Math.max(160, Math.min(SELL_DEFAULT_H, 70 + shownSellRows.length * 14));
+  // [2026-12-01] (user 2026-12-01) the evaluation charts follow the rows shown (y축 항목 / tab / 이 종목 평가된 항목만): a drag sets the
+  // height of one row (layout.buyRowH / sellRowH), not a fixed height - fewer rows, a lower chart
+  const buyN = Math.max(1, shownRows.length);
+  const sellN = Math.max(1, shownSellRows.length);
+  const buyH = layout.buyRowH
+    ? clamp(BUY_BASE_H + buyN * layout.buyRowH, GRIP_MIN, GRIP_MAX)
+    : Math.max(GRIP_MIN, Math.min(520, BUY_BASE_H + buyN * BUY_ROW_H));
+  const sellH = layout.sellRowH
+    ? clamp(SELL_BASE_H + sellN * layout.sellRowH, GRIP_MIN, GRIP_MAX)
+    : Math.max(160, Math.min(SELL_DEFAULT_H, SELL_BASE_H + sellN * SELL_ROW_H));
+  const rowHOf = (h: number, base: number, n: number) => clamp((h - base) / n, ROW_H_MIN, ROW_H_MAX);
   const priceBoxH = chartHeight(chart.ind, TL_OSC_H, layout.priceH ?? TL_PRICE_H, layout.osc);
   const sellLabel = (v: number) => shownSellRows[v]?.label || '';
 
@@ -860,7 +880,13 @@ export function TimelineView() {
           </div>
           {/* [2026-11-17] a pinned dot stays in the dock while the mouse moves over other dots (click another dot to re-pin) */}
           <TipDock pt={pinBuy || hovBuy} side="매수" pinned={!!pinBuy} onUnpin={() => setPinBuy(null)} />
-          <HeightGrip height={buyH} min={GRIP_MIN} max={GRIP_MAX} onChange={(h) => setLayout({ buyH: h })} onReset={() => setLayout({ buyH: undefined })} />
+          <HeightGrip
+            height={buyH}
+            min={GRIP_MIN}
+            max={GRIP_MAX}
+            onChange={(h) => setLayout({ buyRowH: rowHOf(h, BUY_BASE_H, buyN), buyH: undefined })}
+            onReset={() => setLayout({ buyRowH: undefined, buyH: undefined })}
+          />
           {fullLen > 30 * 60000 && (
             <div className="time-window">
               <span className="muted small">보기 범위</span>
@@ -1041,7 +1067,13 @@ export function TimelineView() {
             )}
           </div>
           <TipDock pt={pinSell || hovSell} side="매도" pinned={!!pinSell} onUnpin={() => setPinSell(null)} />
-          <HeightGrip height={sellH} min={GRIP_MIN} max={GRIP_MAX} onChange={(h) => setLayout({ sellH: h })} onReset={() => setLayout({ sellH: undefined })} />
+          <HeightGrip
+            height={sellH}
+            min={GRIP_MIN}
+            max={GRIP_MAX}
+            onChange={(h) => setLayout({ sellRowH: rowHOf(h, SELL_BASE_H, sellN), sellH: undefined })}
+            onReset={() => setLayout({ sellRowH: undefined, sellH: undefined })}
+          />
           {trades.length > 0 && (
             <div className="cols-scroll">
             <ColReset cols={tlCols} />

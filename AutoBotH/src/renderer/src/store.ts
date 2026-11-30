@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-01] type=feat - layout.buyRowH / sellRowH: the evaluation charts' dragged size as a height per row (user 2026-12-01)
  * - [2026-12-01] type=feat - sidePick: the timeline's "y축 항목" picks of the Edge AI / VWAP tabs (user 2026-12-01), one set per
  *   method (hidden buy / sell rows, "이 종목 평가된 항목만") - their rows are not the rule conditions, so kept apart from buyHidden ...
  * - [2026-11-04] type=feat - Renderer global state (zustand): status, latest snapshot, conditions, selected symbol/side/tab and
@@ -125,6 +126,10 @@ function loadSellHidden(): string[] {
 export interface TimelineLayout {
   buyH?: number;
   sellH?: number;
+  /** [2026-12-01] (user 2026-12-01) the buy / sell evaluation charts follow the number of rows shown: a drag stores the height
+   *  of one row (px), the chart is rows x that (buyH / sellH, a fixed height, are no longer used) */
+  buyRowH?: number;
+  sellRowH?: number;
   priceH?: number;
   osc?: Partial<Record<IndicatorKey, number>>;
 }
@@ -139,7 +144,7 @@ function loadLayout(): TimelineLayout {
       const h = posNum(v.osc?.[k]);
       if (h) osc[k] = h;
     }
-    return { buyH: posNum(v.buyH), sellH: posNum(v.sellH), priceH: posNum(v.priceH), osc };
+    return { buyH: posNum(v.buyH), sellH: posNum(v.sellH), buyRowH: posNum(v.buyRowH), sellRowH: posNum(v.sellRowH), priceH: posNum(v.priceH), osc };
   } catch {
     return {};
   }
