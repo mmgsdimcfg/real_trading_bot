@@ -602,6 +602,20 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     `{rule | edge | vwap: [code]}` 로 저장한다(2026-11-30).
   - [2026-11-30] `r016 watchlist get` 응답에 `selection{scan_date, select, vwap, edge, mtime}` (r004 header scan_date 의 선별 파일,
     없는 목록은 null) - AutoBotHtsH 관심종목 탭(날짜 / Select / EdgeAI / VWAP). r001 `ACTIVE_WATCHLIST_SIZE` 기본 90.
+  - [2026-12-01] (Codex 검토) split 보강:
+    - g060 선별 파일 첫 줄 `# picks=<key> status=<ok|none_passed|model_failed|no_pool|none_scored> [model=.. threshold=..]`
+      (key = 그 picks 파일 바이트의 sha1 앞 16자, `r031.file_key`). r016 은 key 가 지금 picks 와 다르면(같은 날 재선별) split 대신
+      ranking 으로 구성하고 `mode_fallback` 에 "older picks", `watchlist get` `selection` 의 그 목록은 null. 머리줄 없는 파일은 허용.
+      g002 picks 와 g060 목록은 임시 파일 -> 교체로 쓴다.
+    - 목록과 머리줄은 한 번에 읽고(`r031.read_selection`), picks 와 그 key 도 같은 판(`r016._stable_read`: key -> 읽기 -> key).
+    - 빈 대상 목록: `composition.split_warn = ["edge: model_failed", ...]` (최종 목록이 빌 때만, 빈 대상 목록은 전처럼 적용 거부).
+      AutoBotHtsH 는 null / 빈 EdgeAI · VWAP 목록이면 그 탭을 비운다(이전 선별 종목을 남기지 않음).
+    - `include` 는 한 방식만 가진다: 어느 방식에 항상 포함한 종목은 다른 방식의 선별 목록에서 빠지고(그 목록은 다음 순위로 채움),
+      두 방식에 포함되면 규칙 -> VWAP -> Edge AI 중 앞의 것.
+    - `composition.tick_short`: 틱 구독 40 밖에 놓인 규칙 / VWAP 대상(항상 포함이 많을 때) - 사지 못함을 확인 창 / 카드에 표시.
+    - 앱 `ctl:targetsApply` 결과에 `r003Restart: started | declined | not_running | busy | unknown | failed` (+ `r003RestartError`):
+      main 이 재시작을 묻고, 승인 뒤 바쁨 구간 안에서 r003 이 실행 중일 때만 재시작해 결과를 기다린다(호출 쪽은 다시 재시작하지
+      않는다). AutoBotHtsH 탭 변경을 봇에 저장하지 못하면 그 변경만 탭에서 되돌린다.
 - 매매 방식 현황 대시보드 (2026-11-27, 앱): 탭 `method` 의 값 `all | rule | edge | vwap`. 실행 단위 5개(규칙 / Edge AI 가상 · 실전 /
   VWAP 가상 · 실전)의 저장 스위치와 실행 상태는 `shared/methodUnits.ts` (`unitInfos`: r016 status.running + get 의 running 값이
   있을 때만 "실행 중").

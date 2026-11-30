@@ -253,19 +253,21 @@ export function WatchWindow({ win }: { win: Win }) {
       if (res.cancelled) return;
       if (!res.ok) return void window.alert(`구성을 적용하지 못했습니다: ${res.error || '알 수 없는 오류'}`);
       void useStore.getState().syncR004();
-      // [2026-11-30] (user 2026-11-30) then restart r003 so it reads the new lists - only when it runs (a bot stopped on purpose is
-      // not started); same run mode / profile as now, the main process confirms a live / market-hours restart
-      const st = await window.api.ctlStatus().catch(() => null);
-      if (!st?.status?.running) {
-        return void window.alert('구성을 적용했습니다 - 봇 감시목록과 매매 방식별 대상을 저장했습니다.\nr003 이 실행 중이 아니라 재시작하지 않았습니다 (다음 실행 때 반영).');
-      }
-      const rs = await window.api.ctlService('restart', {});
+      // [2026-11-30] (user 2026-11-30) r003 restart after the apply: the main process offers it itself (only when r003 runs - a bot
+      // stopped on purpose is never started) - [2026-12-01 Codex review] this button only reports it, a second restart here raced it
+      const rr = res.r003Restart;
       window.alert(
-        rs.cancelled
-          ? '구성을 적용했습니다. r003 재시작은 취소했습니다 - 봇 제어 탭에서 재시작하면 반영됩니다.'
-          : rs.ok
-            ? '구성을 적용하고 r003 을 재시작했습니다 - 새 감시목록과 매매 방식별 대상으로 실행 중입니다.'
-            : `구성은 적용했지만 r003 재시작에 실패했습니다: ${rs.error || '알 수 없는 오류'}\n봇 제어 탭에서 재시작하세요.`,
+        rr === 'started'
+          ? '구성을 적용하고 r003 을 재시작했습니다 - 새 감시목록과 매매 방식별 대상으로 실행 중입니다.'
+          : rr === 'failed'
+            ? `구성은 적용했지만 r003 재시작에 실패했습니다: ${res.r003RestartError || '알 수 없는 오류'}\n봇 제어 탭에서 재시작하세요.`
+          : rr === 'unknown'
+            ? '구성을 적용했습니다. r003 상태를 읽지 못해 재시작하지 않았습니다 - 봇 제어 탭에서 확인하세요.'
+          : rr === 'not_running'
+            ? '구성을 적용했습니다 - 봇 감시목록과 매매 방식별 대상을 저장했습니다.\nr003 이 실행 중이 아니라 재시작하지 않았습니다 (다음 실행 때 반영).'
+            : rr === 'busy'
+              ? '구성을 적용했습니다. 다른 봇 작업이 진행 중이라 r003 재시작을 묻지 않았습니다 - 봇 제어 탭에서 재시작하면 반영됩니다.'
+              : '구성을 적용했습니다. r003 재시작은 하지 않았습니다 - 봇 제어 탭에서 재시작하면 반영됩니다.',
       );
     } finally {
       setApplying(false);

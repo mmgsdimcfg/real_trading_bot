@@ -27,6 +27,11 @@ the tick collector's 40 subscriptions go to the two methods that need ticks (the
 60-tick cross); Edge AI judges on 1-minute bars and needs none. Without the two selection files the old mode "ranking" is used.
 
 Update log:
+- [2026-12-01] type=fix owner=claude
+    summary: Codex 검토 - split 의 항상 포함이 한 종목을 두 방식에 넣지 않게(포함한 방식이 가짐, 두 방식이면 규칙 -> VWAP -> Edge AI),
+      틱 40 밖 규칙 / VWAP 대상 tick_short, 선별 파일 머리줄(picks key / status) 읽기(file_key, read_selection - 목록과 머리줄을 한 번에, header_matches).
+    impact: live (구성 결과 - r016 targets apply 와 r003 재시작 때만)
+    compatibility: backward-compatible (머리줄 없는 선별 파일 허용)
 - [2026-11-30] type=feat owner=claude
     summary: 사용자 요청 - 구성 방식 "split"(기본): Select(g002 picks) / VWAP(_D_vwap_picks.txt) / EdgeAI(_D_edgeai_picks.txt) 를 서로
       겹치지 않게 방식별로 운용. 대상 목록 = 각 목록 앞에서 split_sizes(규칙 25, VWAP 15, Edge AI 50), 감시목록 순서 = 규칙, VWAP,
@@ -52,6 +57,7 @@ CONFIG_FILE = "method_targets.json"
 DEFAULT_SIZES = {"rule": 30, "edge": 50}
 SIZE_RANGE = {"rule": (1, 100), "edge": (1, 100)}
 MODES = ("split", "ranking")
+SPLIT_ORDER = ("rule", "vwap", "edge")  # split mode: watchlist order (tick methods first) and the owner of a doubly included code
 DEFAULT_SPLIT_SIZES = {"rule": 25, "vwap": 15, "edge": 50}
 SPLIT_SIZE_RANGE = {"rule": (1, 100), "vwap": (1, 100), "edge": (1, 100)}
 SPLIT_FILES = {"vwap": "_{d}_vwap_picks.txt", "edge": "_{d}_edgeai_picks.txt"}
@@ -322,18 +328,58 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
 
 def read_list_file(path: Path) -> list[dict] | None:
     """[{code, name}] of a "code,name" selection file (g060 / g002 format); None when the file is not there"""
-    p = Path(path)
-    if not p.is_file():
-        return None
+    return read_selection(path)[0]
+
+
+def read_selection(path: Path) -> tuple[list[dict] | None, dict[str, str]]:
+    """[2026-12-01 Codex review] ([{code, name}] | None, header {k: v}) of a selection file from ONE read - a g060 rewrite between
+    two reads could otherwise pair the old list with the new header"""
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+    except OSError:
+        return None, {}
+    return _parse_list(text), _parse_header(text)
+
+
+def _parse_header(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            for tok in s[1:].split():
+                k, sep, v = tok.partition("=")
+                if sep:
+                    out[k] = v
+    return out
+
+
+def _parse_list(text: str) -> list[dict]:
     out: list[dict] = []
     seen: set[str] = set()
-    for line in p.read_text(encoding="utf-8-sig").splitlines():
+    for line in text.splitlines():
         parts = [x.strip() for x in line.split(",", 1)]
         code = parts[0].upper() if parts else ""
         if _CODE.fullmatch(code) and code not in seen:
             seen.add(code)
             out.append({"code": code, "name": parts[1] if len(parts) > 1 and parts[1] else code})
     return out
+
+
+def file_key(path: Path) -> str | None:
+    """[2026-12-01] fingerprint of the picks file a selection was made from (g060 writes it into its lists as `# picks=<key>`)"""
+    import hashlib
+    try:
+        return hashlib.sha1(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def header_matches(header: dict[str, str], picks_key: str | None) -> bool:
+    """[2026-12-01 Codex review] the selection (its header from read_selection) was made from THIS picks file: a same-day rescan
+    that rewrote the picks while g060 failed / still runs leaves lists of the old picks - they must not be mixed with the new
+    Select. A file without the header (g060 before 2026-12-01) is accepted."""
+    k = header.get("picks")
+    return k is None or (picks_key is not None and k == picks_key)
 
 
 def split_files(data_dir: Path, date: str) -> dict[str, Path]:
@@ -358,12 +404,20 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     # [2026-11-30] an always-excluded code leaves its list BEFORE the head is cut, so the next candidate takes its place (a symbol
     # removed from the AutoBotHtsH tab is replaced, the list keeps its size)
     full = {"rule": a, "vwap": v_all, "edge": e_all}
-    auto = {m: [c for c in full[m] if c not in set(cfg["exclude"][m])][: sz[m]] for m in METHODS}
+    # [2026-12-01 Codex review] one method per symbol also with the always-include: a code included for a method belongs to that
+    # method only (it leaves the selection list of another method before the head is cut, so that list is backfilled); a code
+    # included for two methods stays with the first (rule, VWAP, Edge AI) - the split mode never buys one symbol by two methods
+    claim: dict[str, str] = {}
+    for m in SPLIT_ORDER:
+        for c in cfg["include"][m]:
+            if c not in set(cfg["exclude"][m]):
+                claim.setdefault(c, m)
+    auto = {m: [c for c in full[m] if c not in set(cfg["exclude"][m]) and claim.get(c, m) == m][: sz[m]] for m in METHODS}
     lists: dict[str, list[str]] = {}
     for m in METHODS:
         ex = set(cfg["exclude"][m])
         out = [c for c in auto[m] if c not in ex]
-        out += [c for c in cfg["include"][m] if c not in ex and c not in out]
+        out += [c for c in cfg["include"][m] if c not in ex and c not in out and claim.get(c) == m]
         lists[m] = out
     order: list[str] = []
     for part in (lists["rule"], lists["vwap"], lists["edge"]):
@@ -385,6 +439,8 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         "mode": "split", "a": a, "rule_extra": [], "edge_extra": lists["edge"], "vwap_extra": lists["vwap"], "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
         "rows": rows, "tick_cap": TICK_CAP, "no_tick": order[TICK_CAP:], "dropped": dropped,
+        # [2026-12-01 Codex review] rule / VWAP targets past the tick slots (many always-includes): they get no ticks and cannot buy
+        "tick_short": [c for c in order[TICK_CAP:] if c in set(lists["rule"]) or c in set(lists["vwap"])],
         "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),
         # fewer than asked for: the selection had fewer symbols
         "short": {"rule": max(0, sz["rule"] - len(a)), "vwap": max(0, sz["vwap"] - len(v_all)), "edge": max(0, sz["edge"] - len(e_all))},

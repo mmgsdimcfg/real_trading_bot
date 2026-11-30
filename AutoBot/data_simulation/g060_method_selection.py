@@ -23,6 +23,11 @@ Usage:
     (g002 calls run() after it wrote the picks)
 
 Update log:
+- [2026-12-01] type=fix owner=claude
+    summary: 검토 - 관리종목 / 거래정지(g001 _stock_basic_info_cache.json) 제외, 목록 첫 줄 `# picks=<picks 파일 sha1 16자> status=..`
+      (r016 이 다른 picks 로 만든 목록을 섞지 않게, 빈 목록의 이유), 목록은 임시 파일 -> 교체.
+    impact: scanner (주문 없음)
+    compatibility: backward-compatible (머리줄은 "code,name" 을 읽는 쪽이 건너뜀)
 - [2026-11-30] type=feat owner=claude
     summary: 신규 - 매매 방식별 대상 종목 선별 (사용자 요청 2026-11-30): Select(g002 picks) 우선, VWAP 50(1분봉 VWAP 위 비율 70% 이상 ·
       VWAP 오름세 · 거래대금), EdgeAI 50(Edge AI 매매 모델 확률, 학습과 같은 진입 트리거 지점), 겹치면 순위가 높은 쪽에 배정.
@@ -90,20 +95,38 @@ def name_of(path: Path, suffix: str) -> str:
 
 def read_picks(path: Path) -> list[tuple[str, str]]:
     """[(code, name)] of a "code,name" file (the format g002 writes)"""
-    out: list[tuple[str, str]] = []
     if not path.is_file():
-        return out
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        return []
+    return parse_picks(path.read_text(encoding="utf-8-sig"))
+
+
+def parse_picks(text: str) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    for line in text.splitlines():
         parts = [p.strip() for p in line.split(",", 1)]
         if parts and len(parts[0]) == 6 and parts[0].isalnum():
             out.append((parts[0].upper(), parts[1] if len(parts) > 1 else parts[0]))
     return out
 
 
-def write_picks(path: Path, rows: list[tuple[str, str]]) -> None:
+def write_picks(path: Path, rows: list[tuple[str, str]], header: str = "") -> None:
+    """atomic; `header` = one `# k=v ...` line first (r031 reads it, every "code,name" reader skips it)"""
     tmp = path.with_name(path.name + f".tmp{os.getpid()}")
-    tmp.write_text("\n".join(f"{c},{n}" for c, n in rows), encoding="utf-8")
+    lines = ([f"# {header}"] if header else []) + [f"{c},{n}" for c, n in rows]
+    tmp.write_text("\n".join(lines), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def load_basic_info(data_root: Path) -> dict[str, dict]:
+    """{code: {admn_item_yn, tr_stop_yn, ...}} of g001's _stock_basic_info_cache.json (data root); {} without / broken file"""
+    import json
+
+    p = Path(data_root) / "_stock_basic_info_cache.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return raw if isinstance(raw, dict) else {}
 
 
 def prev_close_of(daily_file: Path | None, date: str) -> float | None:
@@ -303,17 +326,30 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     root = Path(data_root or DATA_ROOT)
     day = root / date
     picks_file = Path(picks_file or day / f"_{date}_picks.txt")
-    select = [c for c, _ in read_picks(picks_file)]
+    # [2026-12-01] (Codex review) the picks these lists are made from: r016 uses the lists only with the same picks file; the
+    # fingerprint and the list come from one read of the file
+    import hashlib
+    try:
+        raw = picks_file.read_bytes()
+        key = hashlib.sha1(raw).hexdigest()[:16]   # = r031.file_key of the same file
+    except OSError:
+        raw, key = b"", "none"
+    select = [c for c, _ in parse_picks(raw.decode("utf-8-sig", errors="replace"))]
     minute = index_files(day, "_10s.txt")
     dailies = index_files(day, "_daily.csv")
     if not minute:
         raise RuntimeError(f"no g001 _10s files in {day}")
     names = {c: name_of(p, "_10s.txt") for c, p in minute.items()}
+    # [2026-12-01] (review) 관리종목 / 거래정지 - the same structural exclusion as g002 (g001's KIS basic-info cache at the data
+    # root; without the file nothing is excluded, like g002)
+    basic = load_basic_info(root)
 
     def usable(code: str) -> bool:
         n = names.get(code, "")
+        b = basic.get(code) or {}
         return (code not in set(select) and code.isdigit() and not is_fund_product(n)
-                and not (is_excluded_name and is_excluded_name(n)))
+                and not (is_excluded_name and is_excluded_name(n))
+                and not (b.get("admn_item_yn") or b.get("tr_stop_yn")))
 
     # VWAP metrics of every usable symbol (also the turnover that orders the Edge AI pool)
     metrics: dict[str, dict] = {}
@@ -350,8 +386,12 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
         f"threshold {model.get('threshold')}")
 
     vwap, edge = assign(select, vwap_ranked, edge_ranked)
-    write_picks(day / f"_{date}_vwap_picks.txt", [(c, names.get(c, c)) for c in vwap])
-    write_picks(day / f"_{date}_edgeai_picks.txt", [(c, names.get(c, c)) for c in edge])
+    # status: why a list is empty (r016 says it instead of a method that silently buys nothing)
+    v_status = "ok" if vwap else "none_passed"
+    e_status = ("ok" if edge else "model_failed" if pool and errors >= len(pool) else "no_pool" if not pool else "none_scored")
+    write_picks(day / f"_{date}_vwap_picks.txt", [(c, names.get(c, c)) for c in vwap], f"picks={key} status={v_status}")
+    write_picks(day / f"_{date}_edgeai_picks.txt", [(c, names.get(c, c)) for c in edge],
+                f"picks={key} status={e_status} model={model.get('model_id') or '-'} threshold={model.get('threshold')}")
     (day / f"_{date}_method_selection.md").write_text(
         render_report(date, select, vwap, edge, metrics, scores, names, len(pool), model), encoding="utf-8")
     log(f"[G060] Select {len(select)} / VWAP {len(vwap)} / Edge AI {len(edge)} - {time.time() - started:.0f}s")

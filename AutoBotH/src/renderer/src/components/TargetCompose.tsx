@@ -200,7 +200,21 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
       {doc?.config_state === 'broken' && <p className="badge-warn">구성 설정 파일을 읽을 수 없습니다 (자동 구성은 동작하지 않습니다).</p>}
       {comp?.mode_fallback && (
         <p className="badge-warn" title={comp.mode_fallback}>
-          방식별 분리 구성에 필요한 선별 파일(VWAP / EdgeAI)이 없어 선별 + 순위 추가 방식으로 구성했습니다 - 장 마감 작업의 종목 선별(g002)을 다시 실행하면 생깁니다
+          {comp.mode_fallback.includes('older picks')
+            ? '방식별 선별 파일(VWAP / EdgeAI)이 지금 선별(Select)과 다른 선별에서 만들어져 섞지 않고 선별 + 순위 추가 방식으로 구성했습니다 - 종목 선별(g002)을 다시 실행하세요'
+            : '방식별 분리 구성에 필요한 선별 파일(VWAP / EdgeAI)이 없어 선별 + 순위 추가 방식으로 구성했습니다 - 장 마감 작업의 종목 선별(g002)을 다시 실행하면 생깁니다'}
+        </p>
+      )}
+      {!!comp?.split_warn?.length && (
+        <p className="badge-warn" title={comp.split_warn.join(', ')}>
+          선별 결과가 빈 방식이 있습니다 ({comp.split_warn.map((w) => w.replace(/^edge/, 'Edge AI').replace(/^vwap/, 'VWAP')).join(', ')}) - 빈
+          목록은 적용되지 않습니다. 해당 탭에 종목을 직접 추가하거나 그 매매 방식을 끄세요.
+        </p>
+      )}
+      {!!comp?.tick_short?.length && (
+        <p className="badge-warn">
+          규칙 / VWAP 대상 {comp.tick_short.length}종목이 틱 수집 {comp.tick_cap}종목 밖이라 틱이 없어 사지 못합니다 (항상 포함이 많음):{' '}
+          {comp.tick_short.join(', ')}
         </p>
       )}
       {comp && counts && cfg && (

@@ -122,7 +122,17 @@ export const api = {
   targetsGet: (date?: string): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc>> => ipcRenderer.invoke('ctl:targetsGet', date),
   targetsConfig: (patch: Record<string, unknown>): Promise<CtlResult<{ ok: boolean; config?: import('../shared/methodUnits').TargetsConfig; error?: string }>> =>
     ipcRenderer.invoke('ctl:targetsConfig', patch),
-  targetsApply: (date?: string, shown?: string): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc> & { cancelled?: boolean }> =>
+  /** r003Restart: what the main process did about r003 after the apply (it offers the restart itself; callers only report it) */
+  targetsApply: (
+    date?: string,
+    shown?: string,
+  ): Promise<
+    CtlResult<import('../shared/methodUnits').TargetsDoc> & {
+      cancelled?: boolean;
+      r003Restart?: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed';
+      r003RestartError?: string;
+    }
+  > =>
     ipcRenderer.invoke('ctl:targetsApply', date, shown),
   onControl: (cb: (s: ControlState) => void) => on('control', cb),
 

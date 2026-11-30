@@ -1,6 +1,6 @@
 // [2026-11-23] bot r004 -> watchlist tab of the trading day it is for, at the front
 import { describe, expect, it } from 'vitest';
-import { mergePicks, r004Entry, r004Src, renamePickTabs, selectionEdits, selectionEntries } from '../src/shared/watchPicks';
+import { mergePicks, r004Entry, r004Src, renamePickTabs, selectionEdits, selectionEntries, undoSelectionEdits } from '../src/shared/watchPicks';
 
 const doc = (header: string[], codes: string[], mtime = '2026-11-23T16:22:22') => ({ mtime, header, codes: codes.map((code) => ({ code })) });
 const H = ['# scan_date=20261123', '# for_trading_day=20261124 (r014 next trading day)', '# [r016] applied from picks by autoboth@x at 2026-11-23T16:22:22'];
@@ -79,6 +79,19 @@ describe('[2026-11-30] the scan selection tabs', () => {
     expect(b.groups.map((g) => g.name)).toEqual(['12/02', '12/01', 'Select', 'EdgeAI', 'VWAP', '관심 1']);
     expect(b.groups.find((g) => g.name === 'VWAP')!.codes).toEqual(['000999']);
     expect(selectionEntries(null)).toEqual([]);
+    // [2026-12-01] a rescan without an EdgeAI list (model failed / made from older picks -> null): the EdgeAI tab is emptied, kept
+    const s3 = { scan_date: '20261202', select: [{ code: '000777' }], vwap: [{ code: '000888' }], edge: null, mtime: '2026-12-02T21:00:00' };
+    const c = mergePicks(b.groups, b.imported, selectionEntries(s3).reverse(), id, 60, true);
+    expect(c.groups.find((g) => g.name === 'EdgeAI')!.codes).toEqual([]);
+    expect(c.groups.find((g) => g.name === 'VWAP')!.codes).toEqual(['000888']);
+    expect(selectionEntries({ ...s3, select: null })).toEqual([]);
+  });
+  it('[2026-12-01] a failed save undoes only that edit (a later edit of the same tab stays)', () => {
+    const t = [{ id: 'a', codes: ['1', 'A', 'B'] }, { id: 'b', codes: ['9'] }];
+    const u = undoSelectionEdits(t, [{ id: 'a', add: ['A'], remove: ['2'] }]);
+    expect(u[0].codes).toEqual(['1', 'B', '2']);
+    expect(u[1]).toBe(t[1]);
+    expect(undoSelectionEdits(t, [{ id: 'a', add: ['Z'], remove: [] }])[0]).toBe(t[0]);
   });
 });
 
@@ -87,9 +100,9 @@ describe('[2026-11-30] edits of the selection tabs -> always include / exclude',
   it('adds and removes per tab, nothing for other tabs, reorders, renames or whole tabs', () => {
     const prev = [g('a', 'VWAP', ['1', '2'], 'sel:VWAP'), g('b', 'EdgeAI', ['5'], 'sel:EdgeAI'), g('c', '관심 1', ['9']), g('d', '12/01', ['1'], 'r004:20261201')];
     const next = [g('a', 'VWAP', ['2', '3'], 'sel:VWAP'), g('b', 'Edge', ['5'], 'sel:EdgeAI'), g('c', '관심 1', ['9', '8']), g('d', '12/01', ['1', '7'], 'r004:20261201')];
-    expect(selectionEdits(prev, next)).toEqual([{ method: 'vwap', tab: 'VWAP', add: ['3'], remove: ['1'] }]);
+    expect(selectionEdits(prev, next)).toEqual([{ method: 'vwap', id: 'a', tab: 'VWAP', add: ['3'], remove: ['1'] }]);
     expect(selectionEdits(prev, [g('a', 'VWAP', ['2', '1'], 'sel:VWAP')])).toEqual([]);
     expect(selectionEdits([], [g('a', 'VWAP', ['1'], 'sel:VWAP')])).toEqual([]);
-    expect(selectionEdits([g('s', 'Select', ['1'], 'sel:Select')], [g('s', 'Select', ['1', '4'], 'sel:Select')])).toEqual([{ method: 'rule', tab: 'Select', add: ['4'], remove: [] }]);
+    expect(selectionEdits([g('s', 'Select', ['1'], 'sel:Select')], [g('s', 'Select', ['1', '4'], 'sel:Select')])).toEqual([{ method: 'rule', id: 's', tab: 'Select', add: ['4'], remove: [] }]);
   });
 });

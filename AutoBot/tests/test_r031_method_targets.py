@@ -308,6 +308,38 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(c["excluded"]["vwap"], ["000101"])
         self.assertIn("999999", c["lists"]["edge"])
 
+    def test_split_an_include_owns_the_code_for_one_method_only(self):
+        # [2026-12-01 Codex review] an always-include never puts a code in two methods
+        sel = picks(30)
+        vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 131)]
+        ed = [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 261)]
+        cfg = r031.default_config()
+        cfg["include"]["vwap"] = ["000001", "000201"]        # a Select code and an Edge AI code moved to VWAP
+        cfg["include"]["edge"] = ["000001", "777777"]        # 000001 also included for Edge AI: VWAP (first) keeps it
+        cfg["include"]["rule"] = ["888888"]
+        c = r031.compose_split(sel, vw, ed, cfg)
+        L = c["lists"]
+        self.assertNotIn("000001", L["rule"])
+        self.assertIn("000001", L["vwap"])
+        self.assertNotIn("000001", L["edge"])
+        self.assertNotIn("000201", L["edge"])
+        self.assertIn("000201", L["vwap"])
+        self.assertIn("777777", L["edge"])
+        self.assertEqual(len(L["rule"]), 26)                  # 25 (backfilled by 000026) + the include
+        self.assertIn("000026", L["rule"])
+        self.assertEqual(len(L["edge"]), 51)
+        for a, b in (("rule", "vwap"), ("rule", "edge"), ("vwap", "edge")):
+            self.assertFalse(set(L[a]) & set(L[b]), (a, b))
+        self.assertEqual(len(c["tick_short"]), 26 + 17 - 40)    # the includes pushed 3 VWAP codes past the 40 tick slots
+
+    def test_split_tick_short_lists_rule_and_vwap_codes_past_the_tick_slots(self):
+        sel = picks(50)
+        vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
+        cfg = r031.default_config()
+        cfg["split_sizes"]["vwap"] = 20                       # 25 + 20 = 45 > 40
+        c = r031.compose_split(sel, vw, [], cfg)
+        self.assertEqual(c["tick_short"], c["lists"]["vwap"][15:])
+
     def test_split_config_mode_and_sizes(self):
         self.assertEqual(r031.normalize_config({"auto": True})["mode"], "split")     # a config stored before the split mode
         self.assertEqual(r031.normalize_config({"mode": "ranking"})["mode"], "ranking")
@@ -360,3 +392,50 @@ class SplitControlTest(ControlTest):
         c = r016.targets_compose(self.paths, DAY)["composition"]
         self.assertEqual(c["mode"], "ranking")
         self.assertIn("edgeai_picks", c["mode_fallback"])
+
+    def _with_header(self, key: str, edge_rows: str = "", status: str = "ok"):
+        day = self.paths.runtime_root / "data" / DAY
+        (day / f"_{DAY}_vwap_picks.txt").write_text(f"# picks={key} status=ok\n" + "\n".join(f"{i:06d},V{i}" for i in range(101, 121)),
+                                                   encoding="utf-8")
+        (day / f"_{DAY}_edgeai_picks.txt").write_text(f"# picks={key} status={status}\n" + edge_rows, encoding="utf-8")
+
+    def test_selection_of_other_picks_is_not_mixed_with_the_select(self):
+        # [2026-12-01 Codex review] same-day rescan: lists made from the old picks fall back to ranking, the tabs are not shown
+        self._with_header("0123456789abcdef", "000201,E201")
+        c = r016.targets_compose(self.paths, DAY)["composition"]
+        self.assertEqual(c["mode"], "ranking")
+        self.assertIn("older picks", c["mode_fallback"])
+        r016.targets_apply(self.paths, "t", DAY)
+        sel = r016.watchlist_selection(self.paths)
+        self.assertEqual((len(sel["select"]), sel["vwap"], sel["edge"]), (3, None, None))
+
+    def test_selection_of_these_picks_is_used_and_an_empty_list_is_reported(self):
+        import r031_method_targets as r031m
+        key = r031m.file_key(self.paths.runtime_root / "data" / DAY / f"_{DAY}_picks.txt")
+        self._with_header(key, "", status="model_failed")
+        c = r016.targets_compose(self.paths, DAY)["composition"]
+        self.assertEqual(c["mode"], "split")
+        self.assertEqual(c["lists"]["edge"], [])
+        self.assertEqual(c["split_warn"], ["edge: model_failed"])
+        self.assertEqual(len(c["lists"]["vwap"]), 15)          # the header line is not a code
+        # filled by an always-include: no warning (the list is not empty)
+        r016.targets_config(self.paths, {"include_add": {"edge": ["000201"]}}, "t")
+        c = r016.targets_compose(self.paths, DAY)["composition"]
+        self.assertEqual(c["lists"]["edge"], ["000201"])
+        self.assertNotIn("split_warn", c)
+
+    def test_a_picks_rewrite_while_reading_reads_again(self):
+        # [2026-12-01 Codex review] the picks and their fingerprint come from the same file version
+        pf = self.paths.runtime_root / "data" / DAY / f"_{DAY}_picks.txt"
+        calls = {"n": 0}
+
+        def read():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                pf.write_text("000009,X\n", encoding="utf-8")       # replaced between the two fingerprints
+            return (pf, pf.read_text(encoding="utf-8"))
+        _p, text, key = r016._stable_read(read, pf)
+        self.assertEqual(calls["n"], 2)
+        import r031_method_targets as r031m
+        self.assertEqual(key, r031m.file_key(pf))
+        self.assertEqual(text, "000009,X\n")

@@ -376,7 +376,8 @@ export function createControl(deps: ControlDeps) {
     return s;
   }
 
-  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false): Promise<OpResult<ServiceResult>> {
+  /** requireRunning [2026-12-01]: a restart only of an r003 that runs right now (read inside the busy section) - never a start */
+  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean }> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     if (!deps.isConnected()) return { ok: false, error: notConnected() };
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
@@ -386,6 +387,7 @@ export function createControl(deps: ControlDeps) {
     try {
       const cur = await refreshStatus();
       if (!cur) return { ok: false, error: state.error || '현재 상태를 읽지 못했습니다.' };
+      if (requireRunning && !cur.running) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
       if (verb === 'start' && cur.external_r003?.length) {
         return {
           ok: false,
@@ -586,12 +588,30 @@ export function createControl(deps: ControlDeps) {
       }
       cur = await refreshStatus();
     }
+    // [2026-12-01] what happened to r003 - the caller reports it and never restarts again by itself (Codex review: a second
+    // restart path raced this one and could start a bot that was stopped on purpose)
+    let r003Restart: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed' | undefined;
+    let r003RestartError: string | undefined;
+    if (r.ok) r003Restart = !cur ? 'unknown' : !cur.running ? 'not_running' : state.busy ? 'busy' : 'declined';
     if (r.ok && cur?.running && !state.busy) {
       if (await confirm('감시 다시 시작', '새 감시목록을 바로 감시하려면 r003을 재시작해야 합니다.', '지금 재시작할까요? (보유 종목은 재시작 후에도 계속 매도 평가합니다)', '재시작')) {
-        void service('restart', {}, true);
+        // [2026-12-01 Codex review] r003 may have been stopped while the dialog was open: look again, never start a stopped bot;
+        // the restart is awaited so the caller reports what really happened (a refused cross-host guard / failure included)
+        if (state.busy) r003Restart = 'busy';
+        else {
+          const s = await service('restart', {}, true, true);
+          r003Restart = s.ok ? 'started' : s.notRunning ? 'not_running' : s.cancelled ? 'declined' : 'failed';
+          if (!s.ok && !s.cancelled && !s.notRunning) r003RestartError = s.error;
+        }
       }
     }
-    return { ok: r.ok, error: r.error, data: r.data && collectorRestart !== undefined ? { ...r.data, collector_restart: collectorRestart } : r.data };
+    return {
+      ok: r.ok,
+      error: r.error,
+      r003Restart,
+      r003RestartError,
+      data: r.data && collectorRestart !== undefined ? { ...r.data, collector_restart: collectorRestart } : r.data,
+    };
   };
   handle('ctl:watchlistSet', async (rows: WatchEntry[]) => {
     const list = (rows || []).map((r) => ({ code: String(r.code || '').trim(), name: String(r.name || '').trim() }));
@@ -657,7 +677,11 @@ export function createControl(deps: ControlDeps) {
         (c.mode === 'split'
           ? // [2026-11-30] split: every method its own selection (g060), none in two lists
             `방식별 분리: 규칙 매매 ${c.lists.rule.length}종목 (Select) · VWAP 매매 ${c.lists.vwap.length}종목 (VWAP 선별) · Edge AI 매매 ${c.lists.edge.length}종목 (EdgeAI 선별), 스캔 ${pre.data.date}.\n` +
-            `틱 수집 ${c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP). 그 밖 ${c.no_tick.length}종목은 Edge AI 대상(1분봉 판정)입니다.\n`
+            `틱 수집 ${c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP). 그 밖 ${c.no_tick.length - (c.tick_short?.length || 0)}종목은 Edge AI 대상(1분봉 판정)입니다.\n` +
+            // [2026-12-01 Codex review] always-includes can push rule / VWAP codes past the tick slots - say so, do not claim otherwise
+            (c.tick_short?.length
+              ? `주의: 규칙 / VWAP 대상 ${c.tick_short.length}종목(${c.tick_short.slice(0, 8).join(', ')}${c.tick_short.length > 8 ? ' ...' : ''})은 틱 수집 밖이라 사지 못합니다.\n`
+              : '')
           : `규칙 매매 ${c.lists.rule.length}종목 · Edge AI 매매 ${c.lists.edge.length}종목 · VWAP 매매 ${c.lists.vwap.length}종목 (선별 A ${c.a.length}종목 기준, 스캔 ${pre.data.date}).\n` +
             `틱 수집 ${c.tick_cap}종목 밖 ${c.no_tick.length}종목은 규칙 매매 · VWAP 매매가 사지 못합니다. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다.\n`) +
           (pre.data.active_size && c.watch.length > pre.data.active_size
@@ -676,11 +700,12 @@ export function createControl(deps: ControlDeps) {
       timeoutMs: R016_SERVICE_TIMEOUT,
       guard: moved, // again at the moment the command is started (it may have waited in the queue)
     });
+    let after: { r003Restart?: string; r003RestartError?: string } = {};
     if (r.ok && r.data?.ok) {
-      await afterWatchlistWrite({ ok: true, data: r.data.watchlist || null });
+      after = await afterWatchlistWrite({ ok: true, data: r.data.watchlist || null });
       void refreshPaper();
     }
-    return { ok: r.ok && !!r.data?.ok, error: r.data?.error || r.error, data: r.data };
+    return { ok: r.ok && !!r.data?.ok, error: r.data?.error || r.error, data: r.data, r003Restart: after.r003Restart, r003RestartError: after.r003RestartError };
   });
   // [2026-11-17] pipeline card calendar: which dates already hold data (r016 `job dates`, read-only)
   handle('ctl:jobDates', async () => {

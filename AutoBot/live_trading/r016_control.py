@@ -49,6 +49,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-01] type=fix owner=claude
+    summary: Codex 검토 - 지금 picks 와 다른 picks 로 만든 VWAP / EdgeAI 선별 파일(같은 날 재선별)은 split 에 쓰지 않고 ranking 으로
+      (mode_fallback "older picks"), watchlist get selection 에서도 null. 빈 선별 목록은 composition.split_warn 으로 알림.
+    impact: live (targets get / apply 구성)
+    compatibility: backward-compatible (머리줄 없는 선별 파일은 전처럼 사용)
 - [2026-11-30] type=feat owner=claude
     summary: 사용자 요청(매매 방식별 대상 종목 분리 운용) - targets get / apply 가 r031 mode "split" 이면 g060 선별 파일(_D_vwap_picks.txt,
       _D_edgeai_picks.txt)로 구성(없으면 ranking 으로, composition.mode_fallback 에 이유). watchlist get 응답에 selection
@@ -1481,8 +1486,12 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
     sf = r031.split_files(data, day)
     files = [picks, *sf.values()]
     mt = max((_mtime(p) or 0) for p in files)
-    return {"scan_date": day, "select": r031.read_list_file(picks), "vwap": r031.read_list_file(sf["vwap"]),
-            "edge": r031.read_list_file(sf["edge"]),
+    # [2026-12-01 Codex review] a VWAP / EdgeAI list made from older picks (same-day rescan) is not shown as today's tab (each file
+    # read once; the picks and their fingerprint of the same version)
+    _p, sel, pk = _stable_read(lambda: (picks, r031.read_list_file(picks)), picks)
+    lists = {m: r031.read_selection(p) for m, p in sf.items()}
+    return {"scan_date": day, "select": sel,
+            **{m: (lst if lst is not None and r031.header_matches(h, pk) else None) for m, (lst, h) in lists.items()},
             "mtime": datetime.fromtimestamp(mt).isoformat(timespec="seconds") if mt else None}
 
 
@@ -1623,6 +1632,21 @@ def _watchlist_scan_date(paths: ControlPaths) -> str | None:
     return None
 
 
+def _stable_read(read, path: Path, tries: int = 3):
+    """[2026-12-01] (Codex review) read() of a file plus its r031 fingerprint of the SAME version: fingerprint, read, fingerprint
+    again - a rewrite in between (g002 replaces the picks atomically) reads again. -> (*read(), key); key None when it never
+    settled (a selection list with a header then does not match -> the safe fallback)."""
+    import r031_method_targets as r031  # noqa: E402  (stdlib only)
+
+    res = None
+    for _ in range(tries):
+        k1 = r031.file_key(path)
+        res = read()
+        if k1 == r031.file_key(path):
+            return (*res, k1)
+    return (*res, None)
+
+
 def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
     """the composition for a scan date (default: the scan date r004 came from) with the stored config. Read only.
     {ok, date, config, config_state, composition | error, stored: {method: [codes]}, watch_now: [codes]}"""
@@ -1640,7 +1664,9 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
     out["date"] = day
     if not day or not (len(day) == 8 and day.isdigit()):
         return {**out, "ok": False, "error": "no scan date (r004 has no scan_date header) - give --date YYYYMMDD"}
-    pf, picks = r021.read_picks(r021.Paths(paths.runtime_root), day)
+    # [2026-12-01 Codex review] the picks and their fingerprint of the same file version (a rewrite between them -> read again)
+    pf, picks, pk = _stable_read(lambda: r021.read_picks(r021.Paths(paths.runtime_root), day),
+                                 paths.runtime_root / "data" / day / f"_{day}_picks.txt")
     if not picks:
         return {**out, "ok": False, "error": f"no picks for {day} ({pf}) - run the scan (g002) for that date first"}
     names = {c["code"]: c["name"] for c in read_watchlist(paths)["codes"]}
@@ -1649,12 +1675,20 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
     fallback = None
     if cfg.get("mode") == "split":
         sf = r031.split_files(paths.runtime_root / "data" / day, day)
-        vw, ed = r031.read_list_file(sf["vwap"]), r031.read_list_file(sf["edge"])
-        if vw is not None and ed is not None:
+        # [2026-12-01 Codex review] each list and its header from one read; lists made from another picks file (same-day rescan)
+        # are never mixed with the current Select
+        (vw, vh), (ed, eh) = r031.read_selection(sf["vwap"]), r031.read_selection(sf["edge"])
+        stale = [sf[m].name for m, lst, h in (("vwap", vw, vh), ("edge", ed, eh)) if lst is not None and not r031.header_matches(h, pk)]
+        if vw is not None and ed is not None and not stale:
             comp = r031.compose_split(picks, vw, ed, cfg, names, date=day)
             comp["split_files"] = {m: str(p) for m, p in sf.items()}
+            # an empty target list (Edge AI model failed, no VWAP symbol that day, nothing included): not applied - said, not silent
+            warn = [f"{m}: {h.get('status') or 'empty'}" for m, h in (("vwap", vh), ("edge", eh)) if not comp["lists"][m]]
+            if warn:
+                comp["split_warn"] = warn
             return {**out, "composition": comp}
-        fallback = "no method selection files (g060: " + ", ".join(p.name for m, p in sf.items() if not p.is_file()) + ") - ranking used"
+        fallback = ("method selection files made from older picks (g060: " + ", ".join(stale) + ") - ranking used" if stale
+                    else "no method selection files (g060: " + ", ".join(p.name for m, p in sf.items() if not p.is_file()) + ") - ranking used")
     scan_file = paths.runtime_root / "data" / day / f"_{day}_scan_all.md"
     ranked = r031.parse_scan_all(scan_file)
     is_fund = None

@@ -24,6 +24,10 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-01] type=fix owner=claude
+    summary: Codex 검토 - _D_picks.txt 를 임시 파일 -> 교체로 써서 r016 / r031 이 반쯤 쓴 목록을 읽지 않게.
+    impact: scanner
+    compatibility: backward-compatible
 - [2026-11-30] type=feat owner=claude
     summary: 사용자 요청 - picks(Select) 를 쓴 뒤 매매 방식별 선별(g060_method_selection.run)을 이어서 실행: _D_vwap_picks.txt
       (VWAP 50) / _D_edgeai_picks.txt (EdgeAI 50, Edge AI 매매 모델 확률) / _D_method_selection.md, picks 와 서로 겹치지 않게.
@@ -4246,7 +4250,10 @@ if __name__ == "__main__":
 
     if picks:
         picks_file = out_dir / picks_filename
-        picks_file.write_text("\n".join(picks), encoding="utf-8")
+        # [2026-12-01] (Codex review) replaced in one step - r016 / r031 never read a half-written picks list
+        _tmp = picks_file.with_name(picks_file.name + f".tmp{os.getpid()}")
+        _tmp.write_text("\n".join(picks), encoding="utf-8")
+        os.replace(_tmp, picks_file)
         print(f"추천 종목 리스트를 저장했습니다: {picks_file}")
     else:
         _retire_stale_picks(out_dir / picks_filename)

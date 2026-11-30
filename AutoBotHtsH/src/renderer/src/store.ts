@@ -36,12 +36,13 @@ import { create } from 'zustand';
 import type { AuthState } from '../../preload/index';
 import type { OrderBook, Quote, TradeTick } from '../../shared/kis';
 import { addRealtimeTrades, mergeTrades } from '../../shared/live';
-import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries } from '../../shared/watchPicks';
+import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, undoSelectionEdits } from '../../shared/watchPicks';
 
 const METHOD_KO: Record<'rule' | 'edge' | 'vwap', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 /** [2026-11-30] the edits of the selection tabs -> the bot's per-method always-include / always-exclude lists (confirmed first) */
-async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Promise<void> {
-  if (!window.api?.targetsConfig) return;
+/** returns the edits that could NOT be stored on the bot (the caller undoes exactly those in the tabs) */
+async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Promise<ReturnType<typeof selectionEdits>> {
+  if (!window.api?.targetsConfig) return [];
   const lines = edits.map(
     (e) =>
       `${e.tab} 탭 -> ${METHOD_KO[e.method]}: ${e.add.length ? `항상 포함 ${e.add.join(', ')}` : ''}${e.add.length && e.remove.length ? ' / ' : ''}${e.remove.length ? `항상 제외 ${e.remove.join(', ')}` : ''}`,
@@ -53,19 +54,27 @@ async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Pro
         '(취소하면 탭에서만 바뀝니다 - 다음 선별 때 탭은 새 목록으로 바뀝니다)',
     )
   )
-    return;
+    return [];
   const failed: string[] = [];
+  const failedEdits: ReturnType<typeof selectionEdits> = [];
   for (const e of edits) {
     const patch: Record<string, unknown> = {};
     if (e.add.length) patch.include_add = { [e.method]: e.add };
     // removing a code = always exclude it from that method (it also leaves the method's always-include list)
     if (e.remove.length) patch.exclude_add = { [e.method]: e.remove };
     const r = await window.api.targetsConfig(patch).catch((err: unknown) => ({ ok: false, error: String(err) }) as { ok: boolean; error?: string });
-    if (!r.ok) failed.push(`${METHOD_KO[e.method]}: ${r.error || '저장 실패'}`);
+    if (!r.ok) {
+      failed.push(`${METHOD_KO[e.method]}: ${r.error || '저장 실패'}`);
+      failedEdits.push(e);
+    }
   }
-  window.alert(failed.length ? `일부를 저장하지 못했습니다.\n${failed.join('\n')}` : '봇의 매매 대상(항상 포함 / 제외)에 저장했습니다.');
+  window.alert(
+    failed.length
+      ? `일부를 저장하지 못했습니다 - 그 변경은 탭에서 되돌렸습니다 (탭과 봇이 어긋나지 않게).\n${failed.join('\n')}`
+      : '봇의 매매 대상(항상 포함 / 제외)에 저장했습니다.',
+  );
+  return failedEdits;
 }
-
 /** KST trading date "YYYY-MM-DD" - the trade cache of a code is dropped when it changes (accumulated volumes restart every day) */
 export const kstDay = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 import { wsToOrderBook, wsToTrade } from '../../shared/kis';
@@ -533,7 +542,17 @@ export const useStore = create<State>()((set, get) => {
       // method's "항상 포함" / "항상 제외" on the bot (r016 targets config) - after a confirmation; effective from the next
       // composition (구성 적용 / the post-close job) and an r003 restart
       const edits = selectionEdits(prev, groups);
-      if (edits.length) void saveSelectionEdits(edits);
+      if (edits.length)
+        void saveSelectionEdits(edits).then((bad) => {
+          // [2026-12-01 Codex review] a change the bot did not store is undone in the tab (only when the tab still shows that change)
+          if (!bad.length) return;
+          const cur = get().watch;
+          const back = undoSelectionEdits(cur, bad);
+          if (back.some((g, i) => g !== cur[i])) {
+            set({ watch: back });
+            saveWatch(back, get().watchImported);
+          }
+        });
     },
     watchImported: {},
     initWatch: async () => {

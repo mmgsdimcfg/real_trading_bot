@@ -298,6 +298,10 @@ export interface TargetsComposition {
   mode?: 'split' | 'ranking';
   /** [2026-11-30] split was asked for but the scan job's selection files are missing - the ranking was used, and why */
   mode_fallback?: string;
+  /** [2026-12-01] split: a selection list that came out empty, "method: status" (g060 status: model_failed / none_passed / ...) */
+  split_warn?: string[];
+  /** [2026-12-01] split: rule / VWAP targets past the tick slots (always-includes pushed them) - they get no ticks, cannot buy */
+  tick_short?: string[];
   split_sizes?: Record<TradeStrategy, number>;
   /** [2026-11-30] split: the full selection lists (up to 50) - AutoBotHtsH's watchlist tabs */
   tabs?: { select: { code: string; name: string }[]; vwap: { code: string; name: string }[]; edge: { code: string; name: string }[] };

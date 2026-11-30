@@ -46,8 +46,8 @@ export const SELECTION_METHOD: Record<string, 'rule' | 'edge' | 'vwap'> = { 'sel
 
 /** [2026-11-30] (user 2026-11-30) what the user added to / removed from the Select / EdgeAI / VWAP tabs between two group lists:
  *  one entry per tab that changed (a tab deleted or created as a whole, renamed or reordered gives nothing) */
-export function selectionEdits(prev: PickGroup[], next: PickGroup[]): { method: 'rule' | 'edge' | 'vwap'; tab: string; add: string[]; remove: string[] }[] {
-  const out: { method: 'rule' | 'edge' | 'vwap'; tab: string; add: string[]; remove: string[] }[] = [];
+export function selectionEdits(prev: PickGroup[], next: PickGroup[]): { method: 'rule' | 'edge' | 'vwap'; id: string; tab: string; add: string[]; remove: string[] }[] {
+  const out: { method: 'rule' | 'edge' | 'vwap'; id: string; tab: string; add: string[]; remove: string[] }[] = [];
   for (const g of next) {
     const method = g.src ? SELECTION_METHOD[g.src] : undefined;
     if (!method) continue;
@@ -57,9 +57,22 @@ export function selectionEdits(prev: PickGroup[], next: PickGroup[]): { method: 
     const now = new Set(g.codes);
     const add = g.codes.filter((c) => !was.has(c));
     const remove = before.codes.filter((c) => !now.has(c));
-    if (add.length || remove.length) out.push({ method, tab: g.name, add, remove });
+    if (add.length || remove.length) out.push({ method, id: g.id, tab: g.name, add, remove });
   }
   return out;
+}
+
+/** [2026-12-01 Codex review] undo exactly these edits in the current tabs (a later edit of the same tab stays): the added codes
+ *  leave, the removed ones come back at the end; an unchanged group keeps its identity */
+export function undoSelectionEdits<G extends { id: string; codes: string[] }>(groups: G[], bad: { id: string; add: string[]; remove: string[] }[]): G[] {
+  return groups.map((g) => {
+    const es = bad.filter((e) => e.id === g.id);
+    if (!es.length) return g;
+    const drop = new Set(es.flatMap((e) => e.add));
+    let codes = g.codes.filter((c) => !drop.has(c));
+    for (const c of es.flatMap((e) => e.remove)) if (!codes.includes(c)) codes = [...codes, c];
+    return codes.length === g.codes.length && codes.every((c, i) => c === g.codes[i]) ? g : { ...g, codes };
+  });
 }
 
 /** [2026-11-30] the Select / EdgeAI / VWAP tabs (one entry each, the same key every day so the tab is replaced); [] without a selection */
@@ -67,9 +80,12 @@ export function selectionEntries(sel: SelectionDoc): PicksEntry[] {
   if (!sel) return [];
   const mtime = sel.mtime ? Date.parse(sel.mtime) || 1 : 1;
   const out: PicksEntry[] = [];
+  // [2026-12-01 Codex review] with a selection (the Select list is there) an EdgeAI / VWAP list the bot does not give (missing,
+  // empty, or made from older picks - null) empties its tab instead of leaving the previous scan's symbols in it
+  if (!sel.select || !sel.select.length) return out;
   for (const [k, name] of SELECTION_TABS) {
     const list = sel[k];
-    if (list && list.length) out.push({ file: `sel:${name}`, date: sel.scan_date, mtime, codes: list.map((c) => c.code), name });
+    out.push({ file: `sel:${name}`, date: sel.scan_date, mtime, codes: (list || []).map((c) => c.code), name });
   }
   return out;
 }
@@ -127,7 +143,11 @@ export function mergePicks(
     if (imp[p.file] === p.mtime) continue;
     imp[p.file] = p.mtime;
     changed = true;
-    if (!p.codes.length) continue;
+    if (!p.codes.length) {
+      // [2026-12-01] a selection tab (sel:) the new scan has no list for is emptied (kept, so the user can still fill it)
+      if (p.file.startsWith('sel:')) out = out.map((g) => (g.src === p.file && g.codes.length ? { ...g, codes: [] } : g));
+      continue;
+    }
     const codes = p.codes.slice(0, max);
     const name = p.name ?? picksTabName(p.date);
     // the tab made from this file before (else one with the same MMDD name that no other file owns)
