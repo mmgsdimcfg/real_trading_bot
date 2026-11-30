@@ -91,3 +91,23 @@ describe('[2026-11-30] index window bar choice', () => {
     expect(restEndpoint('inquire_daily_chartprice')).toMatchObject({ path: '/uapi/overseas-price/v1/quotations/inquire-daily-chartprice', trId: 'FHKST03030100' });
   });
 });
+
+import { INDEX_INV_MARKET, marketInvestorRowsToDays } from '../src/shared/market';
+
+describe('[2026-11-30] index market investor net buying (시장별 투자자매매동향(일별))', () => {
+  it('rows -> days oldest first, amounts in 억원, sign of the index change', () => {
+    const rows: Record<string, string>[] = [
+      { stck_bsop_date: '20261130', bstp_nmix_prpr: '4915.68', bstp_nmix_prdy_vrss: '204.47', prdy_vrss_sign: '2', prsn_ntby_tr_pbmn: '-1327221', frgn_ntby_tr_pbmn: '1216199', orgn_ntby_tr_pbmn: '-421027' },
+      { stck_bsop_date: '20261127', bstp_nmix_prpr: '4711.21', bstp_nmix_prdy_vrss: '-10.5', prdy_vrss_sign: '5', prsn_ntby_tr_pbmn: '100', frgn_ntby_tr_pbmn: '-50', orgn_ntby_tr_pbmn: '0' },
+      { stck_bsop_date: '', prsn_ntby_tr_pbmn: '1' },
+    ];
+    const d = marketInvestorRowsToDays(rows);
+    expect(d.map((x) => x.date)).toEqual(['20261127', '20261130']);
+    expect(d[1]).toMatchObject({ person: -13272.21, foreign: 12161.99, institution: -4210.27, close: 4915.68, change: 204.47, personAmt: -1327221 });
+    expect(d[0].change).toBe(-10.5);
+  });
+  it('KOSPI200 is asked as a KOSPI sector; the TR is on the allowlist', () => {
+    expect(INDEX_INV_MARKET).toEqual({ '0001': 'KSP', '1001': 'KSQ', '2001': 'KSP' });
+    expect(restEndpoint('inquire_investor_daily_by_market')).toMatchObject({ path: '/uapi/domestic-stock/v1/quotations/inquire-investor-daily-by-market', trId: 'FHPTJ04040000' });
+  });
+});

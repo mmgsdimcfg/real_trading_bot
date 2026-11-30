@@ -5,6 +5,8 @@
 // - [2026-11-20] type=feat (investorDaily(): about one year of daily investor net buying (shares) for the chart pane 투자자 누적)
 // - [2026-11-30] type=feat (index charts of every kind: indexMinuteRowsToBars (domestic index minutes) / overseasPeriodRowsToBars (futures
 //   index day..year bars); ChartReq.index also takes NQ_FUTURES.code)
+// - [2026-11-30] type=feat (indexInvestor(): daily investor net buying of a domestic index's market (시장별 투자자매매동향(일별)), 억원,
+//   today's row included while the market is open; marketInvestorRowsToDays)
 
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
@@ -146,6 +148,9 @@ export interface MarketBackend {
   investor(code: string): Promise<InvestorRow[]>;
   /** [2026-11-20] about one year of daily investor net buying, oldest first (chart pane 투자자 누적) */
   investorDaily(code: string): Promise<InvestorDay[]>;
+  /** [2026-11-30] a domestic index's (INDEXES) market: about 300 days of investor net buying, oldest first, person / foreign /
+   *  institution in 억원 (today's running total included during the session) - the index window's 투자자 누적 pane */
+  indexInvestor(code: string): Promise<InvestorDay[]>;
   info(code: string): Promise<InfoField[]>;
   multi(codes: string[]): Promise<WatchRow[]>;
   rank(req: RankReq): Promise<RankRow[]>;
@@ -246,6 +251,37 @@ export function overseasPeriodRowsToBars(rows: Record<string, string>[]): Bar[] 
     byT.set(t, { t, o: fnum(r.ovrs_nmix_oprc) || c, h: fnum(r.ovrs_nmix_hgpr) || c, l: fnum(r.ovrs_nmix_lwpr) || c, c, v: fnum(r.acml_vol) });
   }
   return [...byT.values()].sort((a, b) => a.t - b.t);
+}
+
+/** [2026-11-30] the market argument of 시장별 투자자매매동향 for each domestic index card (KOSPI200 is a KOSPI sector) */
+export const INDEX_INV_MARKET: Record<string, 'KSP' | 'KSQ'> = { '0001': 'KSP', '1001': 'KSQ', '2001': 'KSP' };
+
+/** [2026-11-30] 시장별 투자자매매동향(일별) (FHPTJ04040000) output -> days, oldest first. person / foreign / institution are the net buy
+ *  AMOUNTS in 억원 (the *_tr_pbmn fields are million KRW; the *_qty fields are thousand shares and mean little for a whole market);
+ *  *Amt keep the million KRW. Measured 2026-11-30 12:49: one call gives 300 days back from FID_INPUT_DATE_1, today's row included. */
+export function marketInvestorRowsToDays(rows: Record<string, string>[]): InvestorDay[] {
+  const byD = new Map<string, InvestorDay>();
+  for (const r of rows) {
+    const d = String(r.stck_bsop_date || '');
+    if (!/^\d{8}$/.test(d)) continue;
+    const pa = fnum(r.prsn_ntby_tr_pbmn);
+    const fa = fnum(r.frgn_ntby_tr_pbmn);
+    const oa = fnum(r.orgn_ntby_tr_pbmn);
+    const sgn = String(r.prdy_vrss_sign || '');
+    const diff = Math.abs(fnum(r.bstp_nmix_prdy_vrss));
+    byD.set(d, {
+      date: d,
+      person: pa / 100,
+      foreign: fa / 100,
+      institution: oa / 100,
+      close: fnum(r.bstp_nmix_prpr) || undefined,
+      change: sgn === '4' || sgn === '5' ? -diff : diff,
+      personAmt: pa,
+      foreignAmt: fa,
+      institutionAmt: oa,
+    });
+  }
+  return [...byD.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
 /** % change of the newest bar's close against the close `minutes` earlier, from bars of ONE day (bar start times, ascending).

@@ -55,6 +55,7 @@
  *   moves the border between it and the pane (or the price pane) above, a double click gives the pane its default height back;
  *   the price pane takes what is left (at least 120 px - panes shrink in proportion when the window is small). A small x at the
  *   top right of a pane removes it (onRemovePane). Replaces volRatio / onVolRatio / onOscHeight
+ * - [2026-11-30] type=feat - invUnit: unit shown after the 투자자 누적 pane's name (the index window's market values are 억원)
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -192,6 +193,8 @@ interface Props {
   invMonths?: InvMonths;
   /** shown in the 투자자 누적 pane while it has nothing to draw */
   invNote?: string;
+  /** [2026-11-30] unit after the 투자자 누적 pane's name, e.g. '억원' */
+  invUnit?: string;
   /** heights (px) of the panes under the price pane by key ('volume' or an indicator key); a pane without one gets the default */
   paneHeights?: Record<string, number>;
   /** [2026-11-28] bars shown before the user zooms: this many wheel steps out of the default (each x 1.15) */
@@ -303,11 +306,11 @@ interface Legend {
 }
 
 /** per-pane config: range, guide lines, lines, legend values at bar i */
-function paneOf(key: IndicatorKey, S: IndicatorSet, P: IndicatorParams, invMonths: InvMonths = 3) {
+function paneOf(key: IndicatorKey, S: IndicatorSet, P: IndicatorParams, invMonths: InvMonths = 3, invUnit = '') {
   switch (key) {
     case 'investor':
       return {
-        label: `투자자 누적 ${INV_MONTHS_LABEL[invMonths]}`,
+        label: `투자자 누적 ${INV_MONTHS_LABEL[invMonths]}${invUnit ? ` (${invUnit})` : ''}`,
         fixed: null,
         guides: [0],
         series: S.investor
@@ -632,7 +635,7 @@ export function PriceChart(props: Props) {
     // ---- oscillator panes ----
     const slotOf = new Map(slots.map((sl) => [sl.i, sl]));
     const panes = osc.map((key, j) => {
-      const cfg = paneOf(key, S, P, invMonths);
+      const cfg = paneOf(key, S, P, invMonths, props.invUnit);
       const top = oscTop(j);
       const ph = oscHt(j);
       let vlo = cfg.fixed ? cfg.fixed[0] : Infinity;
@@ -714,7 +717,7 @@ export function PriceChart(props: Props) {
       });
     }
     return { empty: false as const, vMax, sv, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, dayLines, step, closeLine, xAtTime, sarUp, sarDn, labelLines };
-  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, hs.join(), osc.join(), vp, shift, defaultCount, interactive, chartStyle, showSignals, invMonths, showVol]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, hs.join(), osc.join(), vp, shift, defaultCount, interactive, chartStyle, showSignals, invMonths, showVol, props.invUnit]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- interaction ----
   const nearest = (mx: number): number | null => {

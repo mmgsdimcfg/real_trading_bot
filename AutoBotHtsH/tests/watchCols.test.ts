@@ -64,8 +64,8 @@ describe('watchlist columns', () => {
 import { idxIndOf } from '../src/renderer/src/windows/ListWindows';
 
 describe('[2026-11-30] index window indicators (idxIndOf)', () => {
-  it('a saved list keeps the offered keys in the menu order; VWAP / 투자자 누적 / unknown names are dropped', () => {
-    expect(idxIndOf(['rsi', 'ma', 'vwap', 'investor', 'nope', 'macd'], undefined)).toEqual(['ma', 'rsi', 'macd']);
+  it('a saved list keeps the offered keys in the menu order; VWAP / unknown names are dropped (투자자 누적 is offered since the investor round)', () => {
+    expect(idxIndOf(['rsi', 'ma', 'vwap', 'investor', 'nope', 'macd'], undefined)).toEqual(['ma', 'rsi', 'macd', 'investor']);
     expect(idxIndOf([], undefined)).toEqual([]);
   });
   it('a window from before the menu keeps what it showed', () => {

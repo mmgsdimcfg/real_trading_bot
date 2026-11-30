@@ -44,6 +44,8 @@
 // - [2026-11-30] type=feat (Index window bar choice (user 2026-11-30): domestic index minute charts (업종 분봉조회 FHKUP03500200, KIS
 //   builds n-minute bars, about 100 a call) and the futures index chart of every kind (minutes: 해외지수분봉조회 1-minute bars grouped
 //   here; day..year: 해외 기간별시세 FHKST03030100, 100 rows a call). Both reused 20 - 60 s, memory only)
+// - [2026-11-30] type=feat (indexInvestor(): investor net buying of an index's market (시장별 투자자매매동향(일별) FHPTJ04040000, about
+//   300 days in one call, today's running total included), 억원, reused 60 s - the index window's 투자자 누적 pane / 오늘 순매수 line)
 
 import { KisClient, type KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
@@ -66,7 +68,7 @@ import {
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
 import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, RankReq } from '../shared/market';
-import { indexMinuteRowsToBars, NQ_FUTURES, overseasPeriodRowsToBars, toNqFutures } from '../shared/market';
+import { INDEX_INV_MARKET, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
 const KST = 9 * 3600000;
@@ -712,6 +714,41 @@ export class KisMarket implements MarketBackend {
     this.inv.set(code, c);
     this.disk?.put(`${this.client.env}_inv_${code}`, c);
     return rows;
+  }
+
+  /** [2026-11-30] the index window's 투자자 누적 pane: one call of 시장별 투자자매매동향(일별) gives about 300 days back from today, today's
+   *  running total included during the session. Reused for 60 s (the window asks again every minute; every bar kind shares it) */
+  private idxInv = new Map<string, { at: number; rows: InvestorDay[] }>();
+  private idxInvBusy = new Map<string, Promise<InvestorDay[]>>();
+  async indexInvestor(code: string): Promise<InvestorDay[]> {
+    const mk = INDEX_INV_MARKET[code];
+    if (!mk) throw new Error(`투자자 동향이 없는 지수: ${code}`);
+    const hit = this.idxInv.get(code);
+    if (hit && Date.now() - hit.at < 60_000) return hit.rows;
+    let p = this.idxInvBusy.get(code);
+    if (!p) {
+      p = (async () => {
+        const today = ymd(kstNow());
+        const r = await this.client.get('inquire_investor_daily_by_market', {
+          FID_COND_MRKT_DIV_CODE: 'U',
+          FID_INPUT_ISCD: code,
+          FID_INPUT_DATE_1: today,
+          FID_INPUT_ISCD_1: mk,
+          FID_INPUT_DATE_2: today,
+          FID_INPUT_ISCD_2: code,
+        });
+        const rows = marketInvestorRowsToDays(rowsOf(r.output)).filter((d) => d.date <= today);
+        if (rows.length || !hit) this.idxInv.set(code, { at: Date.now(), rows });
+        return rows.length || !hit ? rows : hit.rows;
+      })()
+        .catch((e) => {
+          if (hit?.rows.length) return hit.rows;
+          throw e;
+        })
+        .finally(() => this.idxInvBusy.delete(code));
+      this.idxInvBusy.set(code, p);
+    }
+    return p;
   }
 
   async info(code: string): Promise<InfoField[]> {

@@ -53,6 +53,7 @@ export const REST_APIS = [
   // (해외주식 종목/지수/환율기간별시세)
   'inquire_time_indexchartprice_kr',
   'inquire_daily_chartprice',
+  'inquire_investor_daily_by_market',
 ] as const;
 export type RestApi = (typeof REST_APIS)[number];
 
@@ -82,6 +83,8 @@ const EXTRA_SPEC: Record<string, { url: string; trIds: string[] }> = {
   // [2026-11-30] examples_llm/domestic_stock/inquire_time_indexchartprice (업종 분봉조회 v1_국내주식-045): its name clashes with the
   // overseas one above, so it is listed here under its own name
   inquire_time_indexchartprice_kr: { url: '/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice', trIds: ['FHKUP03500200'] },
+  // [2026-11-30] examples_llm/domestic_stock/inquire_investor_daily_by_market (시장별 투자자매매동향(일별) 국내주식-075)
+  inquire_investor_daily_by_market: { url: '/uapi/domestic-stock/v1/quotations/inquire-investor-daily-by-market', trIds: ['FHPTJ04040000'] },
 };
 const EXTRA_PATHS = new Set(Object.values(EXTRA_SPEC).map((s) => s.url));
 

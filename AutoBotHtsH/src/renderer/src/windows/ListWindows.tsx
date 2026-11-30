@@ -1,4 +1,8 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: 투자자 매매동향 (user 2026-11-30) - the chart window's 투자자 누적 pane in the 지표 menu for the
+//   KOSPI / KOSDAQ / KOSPI200 cards (market net buying of 개인 / 외국인 / 기관, 억원, 시장별 투자자매매동향) and the ETF card (the ETF's own,
+//   shares); 1개월 / 3개월 / 6개월 / 1년 buttons (opts.idxInvM); day..year bars only like the chart window. A line under the toolbar gives
+//   the latest day's net buying of the index's market (every bar kind). Not for the futures card (no investor data))
 // - [2026-11-30] type=feat (Index window chart (user 2026-11-30: crosshair + tooltip, and the recommended extras): 십자선 / 툴팁 check
 //   boxes in the 지표 menu (on at first, opts.idxCross / idxTip); index values with 2 decimals on the axis, tags, OHLC line and tooltip
 //   (they were rounded to whole points); the change % / 전일 종가 line count from the official previous close (index quote, futures
@@ -83,11 +87,11 @@ import { AlarmMark, useTodayAlerts } from '../components/AlarmMark';
 import { nextWatchSort, sortWatch, WATCH_COL_LABEL, WATCH_COLS, watchSortOf, type WatchCol, type WatchSort, type WatchSortKey } from '../watchSort';
 import { PriceChart } from '../components/PriceChart';
 import type { Quote, RankRow, WatchRow } from '../../../shared/kis';
-import type { ChartRes, IndexQuote, NewsRow, NqFutures, RankReq, RankType } from '../../../shared/market';
-import { INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
+import type { ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, RankReq, RankType } from '../../../shared/market';
+import { INDEX_INV_MARKET, INDEXES, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 import { MIN_SIZES, type ChartKind } from '../../../shared/price';
-import { normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
+import { INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { ParamsDialog } from '../components/ParamsDialog';
 
@@ -566,8 +570,14 @@ const IDX_KINDS: [ChartKind, string][] = [
   ['month', '월'],
   ['year', '년'],
 ];
-/** [2026-11-30] indicators the index window offers: everything of the chart window except VWAP and 투자자 누적 (a symbol's data) */
-const IDX_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'vwap' && k !== 'investor');
+/** [2026-11-30] indicators the index window offers: everything of the chart window except VWAP (투자자 누적 since the investor round:
+ *  the market's net buying for a domestic index, the ETF's own for the ETF card; none for the futures card) */
+const IDX_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => k !== 'vwap');
+const IDX_IND_KEYS_FUT = IDX_IND_KEYS.filter((k) => k !== 'investor');
+const IDX_INV_TITLE = '투자자 누적 순매수(억원) - 이 지수 시장 전체의 개인 / 외국인 / 기관 (KIS 시장별 투자자매매동향), 1개월·3개월·6개월·1년 중 선택 (일·주·월·년봉만)';
+/** '+1,234' / '-567' (억원, whole) */
+const fmtEok = (v: number) => `${v > 0 ? '+' : ''}${fmtInt(Math.round(v))}`;
+const kstToday = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
 export function idxIndOf(v: unknown, ichi: unknown): IndicatorKey[] {
   if (Array.isArray(v)) return IDX_IND_KEYS.filter((k) => v.includes(k));
   return ichi === false ? ['ma'] : ['ma', 'ichimoku'];
@@ -603,6 +613,18 @@ export function IndexWindow({ win }: { win: Win }) {
   const saveDraw = (d: IdxDraw) => setOpts(win.id, { idxDraw: { ...draws, [sel]: d } });
   const [panel, setPanel] = useState<'' | 'ind' | 'params'>('');
   const indRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
+  /** [2026-11-30] 투자자 누적 pane: the index market's net buying (억원) or the ETF's own (shares); day..year bars only */
+  const domestic = sel in INDEX_INV_MARKET;
+  const intraday = kind === 'min';
+  const invPane = ind.includes('investor') && !intraday && !fut;
+  const invM: InvMonths = INV_MONTHS.includes(win.opts.idxInvM as InvMonths) ? (win.opts.idxInvM as InvMonths) : 3;
+  const mInv = useCall<InvestorDay[]>('indexInvestor', [sel], 60000, domestic);
+  const pInv = useCall<InvestorDay[]>('investorDaily', [NQ_PROXY.code], 300000, proxy && invPane);
+  const inv = domestic ? mInv : pInv;
+  const invRows = invPane ? (inv.data ?? undefined) : undefined;
+  const invNote = !invPane ? '' : inv.error && !inv.data ? `조회 오류: ${inv.error}` : !inv.data ? '불러오는 중…' : inv.data.length ? '' : '투자자 데이터 없음';
+  const invLast = domestic && mInv.data?.length ? mInv.data[mInv.data.length - 1] : null;
+  const chartInd = useMemo(() => ind.filter((k) => k !== 'investor' || invPane), [ind.join(), invPane]); // eslint-disable-line react-hooks/exhaustive-deps
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
   const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : sel, kind, n, index: true };
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
@@ -684,7 +706,7 @@ export function IndexWindow({ win }: { win: Win }) {
           </button>
           {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={IDX_IND_KEYS} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} />
+              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { idxInd: v })} kind={kind} keys={fut ? IDX_IND_KEYS_FUT : IDX_IND_KEYS} params={params} volume={vol} onVolume={(on) => setOpts(win.id, { idxVol: on })} titles={domestic ? { investor: IDX_INV_TITLE } : undefined} />
               <span className="ind-pop-foot">
                 <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
                   <input type="checkbox" checked={sig} onChange={(e) => setOpts(win.id, { idxSig: e.target.checked })} /> 매수/매도 신호
@@ -710,6 +732,15 @@ export function IndexWindow({ win }: { win: Win }) {
           </button>
           {panel === 'params' && <ParamsDialog value={params} onSave={(p) => setOpts(win.id, { idxParams: p })} onClose={() => setPanel('')} />}
         </span>
+        {invPane && (
+          <span className="seg" title={`투자자 누적 순매수 기간${inv.error ? ` - 조회 오류: ${inv.error}` : ''}`}>
+            {INV_MONTHS.map((m) => (
+              <button key={m} className={invM === m ? 'on' : ''} onClick={() => setOpts(win.id, { idxInvM: m })}>
+                {INV_MONTHS_LABEL[m]}
+              </button>
+            ))}
+          </span>
+        )}
         <button className="mini" onClick={() => (setChartKey((k) => k + 1), setZoom((z) => ({ ...z, [zoomKey]: 0 })))} title="확대·이동 초기화 (차트 더블클릭)">
           ⟲
         </button>
@@ -719,6 +750,32 @@ export function IndexWindow({ win }: { win: Win }) {
           {c.data?.note ? ` · ${c.data.note}` : ''}
         </span>
       </div>
+      {domestic && (
+        <div className="idx-note idx-inv" title="이 지수 시장 전체의 투자자별 순매수 금액 (KIS 시장별 투자자매매동향, 장중에는 그때까지의 누계)">
+          <p>
+            {invLast ? (
+              <>
+                <span className="muted">
+                  {invLast.date === kstToday() ? '오늘' : `${+invLast.date.slice(4, 6)}/${+invLast.date.slice(6, 8)}`} {INDEX_INV_MARKET[sel] === 'KSQ' ? '코스닥' : '코스피'} 순매수 (억원)
+                </span>
+                {(
+                  [
+                    ['개인', invLast.person],
+                    ['외국인', invLast.foreign],
+                    ['기관', invLast.institution],
+                  ] as const
+                ).map(([l, v]) => (
+                  <span key={l}>
+                    {l} <b className={upDown(Math.sign(v))}>{fmtEok(v)}</b>
+                  </span>
+                ))}
+              </>
+            ) : (
+              <span className="muted">{mInv.error ? `투자자 동향 조회 오류: ${mInv.error}` : '투자자 동향 불러오는 중…'}</span>
+            )}
+          </p>
+        </div>
+      )}
       {fut && (
         <div className="idx-note">
           <p>
@@ -774,7 +831,11 @@ export function IndexWindow({ win }: { win: Win }) {
             onViewCount={(v) => setZoom((z) => ({ ...z, [zoomKey]: v }))}
             kind={kind}
             n={n}
-            indicators={ind}
+            indicators={chartInd}
+            investor={invRows}
+            invMonths={invM}
+            invNote={invNote}
+            invUnit={domestic ? '억원' : '주'}
             params={params}
             style={style}
             tool={tool}

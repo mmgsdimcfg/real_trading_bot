@@ -9,6 +9,7 @@
  *   disparity, psychological line)
  * - [2026-11-20] type=feat - 투자자 누적 (개인 / 외국인 / 기관 cumulative net buying; day / week / month / year charts only)
  * - [2026-11-21] type=feat - 거래량 check box (props volume / onVolume) at the head of the pane group: the volume area on / off
+ * - [2026-11-30] type=feat - titles: tooltips that replace the default ones (the index window's 투자자 누적 is in 억원)
  */
 
 import { HTS_PARAMS, INDICATOR_LABEL, MA_PERIODS, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
@@ -40,7 +41,7 @@ export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS)
   }
 }
 
-export function IndicatorToggles({ value, onChange, kind, keys, params, volume, onVolume }: { value: IndicatorKey[]; onChange: (v: IndicatorKey[]) => void; kind: ChartKind; keys?: IndicatorKey[]; params?: IndicatorParams; volume?: boolean; onVolume?: (on: boolean) => void }) {
+export function IndicatorToggles({ value, onChange, kind, keys, params, volume, onVolume, titles }: { value: IndicatorKey[]; onChange: (v: IndicatorKey[]) => void; kind: ChartKind; keys?: IndicatorKey[]; params?: IndicatorParams; volume?: boolean; onVolume?: (on: boolean) => void; titles?: Partial<Record<IndicatorKey, string>> }) {
   const order = [...OVERLAYS, ...OSCILLATORS].filter((k) => !keys || keys.includes(k));
   const intraday = kind === 'tick' || kind === 'min';
   return (
@@ -48,7 +49,7 @@ export function IndicatorToggles({ value, onChange, kind, keys, params, volume, 
       {order.map((k, j) => {
         const firstPane = j > 0 && OSCILLATORS.includes(k) && OVERLAYS.includes(order[j - 1]);
         const item = (
-        <label key={k} className={`check ${firstPane && !onVolume ? 'sep' : ''}`} title={indicatorTitle(k, params)}>
+        <label key={k} className={`check ${firstPane && !onVolume ? 'sep' : ''}`} title={titles?.[k] ?? indicatorTitle(k, params)}>
           <input
             type="checkbox"
             disabled={(k === 'vwap' && !intraday) || (k === 'investor' && intraday)}

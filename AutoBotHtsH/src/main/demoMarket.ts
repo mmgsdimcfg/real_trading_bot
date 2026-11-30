@@ -4,6 +4,7 @@
 //   shows "데모" while it is active; nothing here touches the network)
 // - [2026-11-06] type=feat (ticks(): fake earlier trades for the tick chart back-fill, identity (acml) fixed by the time of day)
 // - [2026-11-20] type=feat (investorDaily(): a year of fake investor net buying for the chart pane 투자자 누적)
+// - [2026-11-30] type=feat (indexInvestor(): 300 days of fake market investor net buying (억원) for the index window)
 
 import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
@@ -254,6 +255,20 @@ export class DemoMarket implements MarketBackend {
         const o = Math.round(-drift * 0.5 + (r() - 0.5) * 200000);
         const amt = (n: number) => Math.round((n * b.c) / 1e6);
         return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, close: b.c, change: b.c - b.o, personAmt: amt(-f - o), foreignAmt: amt(f), institutionAmt: amt(o) };
+      });
+  }
+
+  async indexInvestor(code: string): Promise<InvestorDay[]> {
+    if (!INDEXES.some((i) => i.code === code)) throw new Error(`투자자 동향이 없는 지수: ${code}`);
+    const r = rng(hash(code + 'm'));
+    let drift = 0;
+    return dailySeries(`IDX${code}`)
+      .slice(-300)
+      .map((b) => {
+        drift = drift * 0.9 + (r() - 0.5) * 3000;
+        const f = Math.round(drift + (r() - 0.5) * 8000);
+        const o = Math.round(-drift * 0.4 + (r() - 0.5) * 5000);
+        return { date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), person: -f - o, foreign: f, institution: o, personAmt: (-f - o) * 100, foreignAmt: f * 100, institutionAmt: o * 100 };
       });
   }
 

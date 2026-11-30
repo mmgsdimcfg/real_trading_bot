@@ -282,6 +282,9 @@ export class RemoteMarket implements MarketBackend {
   investorDaily(code: string): Promise<InvestorDay[]> {
     return this.call('investorDaily', code);
   }
+  indexInvestor(code: string): Promise<InvestorDay[]> {
+    return this.call('indexInvestor', code);
+  }
   info(code: string): Promise<InfoField[]> {
     return this.call('info', code);
   }
