@@ -520,3 +520,21 @@ describe('[2026-11-30] [TARGET] not-a-target line', () => {
     expect(JSON.stringify(p)).toContain('TARGET');
   });
 });
+
+describe('[2026-11-30] [WL SPLIT] backup_codes', () => {
+  it('marks the backup symbols, a later split replaces them, [ACT PROMOTE] makes one active', () => {
+    const e = new DayEngine('20261130', conditions);
+    e.feedMainLines([
+      '2026-11-30 07:55:43,997 [INFO]   [WL SPLIT    ] active=2 backup=1 total=3 | backup_codes=417200',
+      '2026-11-30 07:55:57,702 [INFO] WATCH | 417200 | LS머트리얼즈 | NXT=False',
+      '2026-11-30 07:55:57,703 [INFO] WATCH | 005930 | 삼성전자 | NXT=True',
+      '2026-11-30 07:55:57,704 [INFO] WATCH | 000660 | SK하이닉스 | NXT=True',
+    ]);
+    const w = (code: string) => e.snapshot().symbols.find((s) => s.code === code)?.watch;
+    expect([w('417200'), w('005930')]).toEqual(['backup', 'active']);
+    e.feedMainLines(['2026-11-30 07:55:58,727 [INFO]   [WL SPLIT    ] 대상 종목 지정 반영 | active=2 backup=1 (어느 방식의 대상도 아님 0 - 대기열 뒤) | backup_codes=000660']);
+    expect([w('417200'), w('000660')]).toEqual(['active', 'backup']);
+    e.feedMainLines(['2026-11-30 09:30:00,000 [INFO]   [ACT PROMOTE ] 000660_SK하이닉스 | active=2 backup=0']);
+    expect(w('000660')).toBe('active');
+  });
+});

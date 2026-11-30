@@ -79,6 +79,8 @@
  *   read at a time. The "no trace" note says why (nothing judged yet today - real buys from 09:00 - or none for this symbol)
  * - [2026-11-30] type=feat - Rule tab: a symbol outside the rule trade's targets (r003 [TARGET] line, mapping NOT_RULE_TARGET) gets a
  *   badge - its buy conditions are never evaluated, so only the 준비 ([CHECK]) dots follow
+ * - [2026-11-30] type=feat - A backup symbol of the watchlist (engine: r003 [WL SPLIT] backup_codes) gets a badge on every tab - r003
+ *   does not poll it, so no method judges it until [ACT PROMOTE]
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -585,6 +587,12 @@ export function TimelineView() {
         ))}
       </div>
       {methodPick === 'auto' && <span className="muted small">자동 선택: {TRADE_STRATEGY_KO[method]}</span>}
+      {/* [2026-11-30] a backup symbol of the watchlist (r003 [WL SPLIT] backup_codes): not polled, so no method judges it */}
+      {sym?.watch === 'backup' && (
+        <span className="badge-warn" title="r003 은 감시목록 중 동시 감시 수(ACTIVE_WATCHLIST_SIZE)만큼만 순회하고 나머지는 대기열에 둡니다. 대기열 종목은 시세 · 매수 판정을 하지 않으며, 활성 종목이 탈락 / 졸업하면 순서대로 올라옵니다 ([ACT PROMOTE])">
+          감시 대기열 종목 - 봇이 순회하지 않아 어느 매매 방식도 판정하지 않음
+        </span>
+      )}
       {/* [2026-11-30] the rule trade does not evaluate this symbol's buy conditions (r003 [TARGET] line): only [CHECK] dots follow */}
       {!sideKind && events.some((e) => e.reason === 'NOT_RULE_TARGET') && (
         <span className="badge-warn" title="봇 로그 [TARGET] 'rule 대상 종목 아님 - 신규 매수 평가 안 함'. 매매 방식별 대상 종목은 대상 구성에서 정합니다. 이 종목은 다른 방식(Edge AI / VWAP) 탭에서 판정을 볼 수 있습니다">
@@ -616,7 +624,7 @@ export function TimelineView() {
               {fmtKstTime(sideTl.lastEval.ts)} - {evalRowKo(sideTl.lastEval)}
             </span>
           )}
-          {selected && evalRows && !sideTl.traced && (
+          {selected && evalRows && !sideTl.traced && sym?.watch !== 'backup' && (
             // [2026-11-30] the reason the bot gave no rows: none at all for the method today (e.g. real VWAP / Edge AI buys are
             // judged in the regular session only - before 09:00 nothing is written) or none for this symbol
             <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 하고 (VWAP 은 NXT 종목이면 장전 08:00~08:40 도), 가상 매매는 NXT 시간에도 판정합니다. 1분봉이 21개 쌓여야 판정하므로 장전 VWAP 은 08:21 무렵부터입니다. 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">

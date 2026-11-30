@@ -21,6 +21,11 @@ Update log format (append only):
 
 Update log:
 - [2026-11-30] type=feat owner=claude
+    summary: [WL SPLIT] 줄 끝에 대기열 종목 코드(backup_codes=...)를 남김 - AutoBotH 가 대기열 종목(순회 안 함 = 어느 방식도 판정 안 함)을
+      표시하기 위함. 로그만 추가, 판정·주문 불변.
+    impact: live (로그만)
+    compatibility: backward-compatible
+- [2026-11-30] type=feat owner=claude
     summary: 사용자 요청 - VWAP 실제 매매를 NXT 장전에도 (r001 VWAP_LIVE_NXT_PRE, 08:00~08:40 신규 매수): _edge_live_try_buy 가 VWAP 만
       장전 진입 창에서 판정(_vwap_nxt_pre_now / _vwap_nxt_pre_entry_open), place_buy_order 가 그 주문을 NXT 매도1호가 지정가로 냄
       (다른 보조 주문은 종전대로 KRX 만), _edge_live_manage 가 장전 VWAP 보유분을 NXT 현재가로 익절/손절/시간 판정해 NXT 지정가 매도
@@ -7868,7 +7873,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     backup_pool: "collections.deque[str]" = collections.deque(watch_codes_ordered[ACTIVE_WATCHLIST_SIZE:])
     first_active_at: dict[str, datetime] = {code: now for code in active_set}
     active_watchlist_warn_state: dict[str, bool] = {}
-    log(f"  [WL SPLIT    ] active={len(active_set)} backup={len(backup_pool)} total={len(watch_map)}")
+    # [2026-11-30] the backup codes too (AutoBotH marks them "대기열" - they are not polled, so no method judges them)
+    log(f"  [WL SPLIT    ] active={len(active_set)} backup={len(backup_pool)} total={len(watch_map)} | backup_codes={','.join(backup_pool)}")
 
     log(f"  [FEAT R004 WL] Watchlist source: {watch_file}")
 
@@ -8054,7 +8060,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper), now, ACTIVE_WATCHLIST_SIZE,
                 first=lambda _c: _paper_holds(_c, edge_only, vwap_paper))
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 | active={len(active_set)} backup={len(backup_pool)} "
-                f"(어느 방식의 대상도 아님 {_n_rest} - 대기열 뒤)")
+                f"(어느 방식의 대상도 아님 {_n_rest} - 대기열 뒤) | backup_codes={','.join(backup_pool)}")
         except Exception as exc:
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 실패 - 처음 분할 그대로 시작: {exc}")
     exit_shadow = _make_exit_shadow_runner(date_str)

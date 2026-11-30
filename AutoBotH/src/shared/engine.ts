@@ -206,6 +206,17 @@ export class DayEngine {
       else if (p.tag === 'WL SPLIT') {
         const m = /active=(\d+)\s+backup=(\d+)/.exec(p.body);
         if (m) this.wl = { active: +m[1], backup: +m[2] };
+        // [2026-11-30] r003 lists the backup codes (not polled: no method judges them until [ACT PROMOTE]); a later split of the
+        // same run replaces the list
+        const b = /\bbackup_codes=([0-9A-Z,]*)/.exec(p.body);
+        if (b) {
+          const codes = new Set(b[1].split(',').filter((c) => /^[0-9A-Z]{6}$/.test(c)));
+          for (const [code, st] of this.syms) if (st.summary.watch === 'backup' && !codes.has(code)) st.summary.watch = 'active';
+          for (const code of codes) {
+            const st = this.sym(code);
+            if (st.summary.watch === 'active' || st.summary.watch === 'unknown') st.summary.watch = 'backup';
+          }
+        }
       } else if (p.tag === 'WARN') {
         // "account holdings not in watchlist: 033780, 005930 - not managed by the bot (...)"
         const h = /account holdings not in watchlist:\s*(.*)$/.exec(p.body);
