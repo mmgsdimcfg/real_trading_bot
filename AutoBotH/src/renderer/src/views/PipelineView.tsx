@@ -29,6 +29,7 @@ import dagre from '@dagrejs/dagre';
 import { useStore } from '../store';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { condIndex, editItemsFor, fmtInt, fmtKrw, isEnableItem, PSEUDO_LABEL, sortedConds, STAGE_LABEL } from '../lib';
+import { netTrades, realizedByCode } from '../../../shared/fees';
 import { EditorActions, focusValueRow, useValueEditing, ValuesEditor } from '../components/ValuesEditor';
 import { COND_APPLY_KO, condApplyInfo, savedValue, type CondApply } from '../../../shared/control';
 import { useCondApply } from '../components/useCondApply';
@@ -396,6 +397,9 @@ function readDetailW(): number {
 
 export function PipelineView() {
   const snap = useStore((s) => s.snapshot);
+  // [2026-11-30] "제세금 포함": the symbol line's realized figure net of the estimated costs when on
+  const net = useStore((s) => s.feesIncluded);
+  const realBy = useMemo(() => (net ? realizedByCode(netTrades(snap?.trades || [], true)) : null), [snap, net]);
   const conditions = useStore((s) => s.conditions);
   const isLive = useStore((s) => s.status.live);
   const side = useStore((s) => s.side);
@@ -582,7 +586,10 @@ export function PipelineView() {
         {sym && (
           <span className="symline">
             {sym.position ? `보유 ${sym.position.qty}주 @ ${fmtInt(sym.position.buyPrice)}` : '미보유'}
-            {sym.realizedKrw ? ` · 실현 ${fmtKrw(sym.realizedKrw)}` : ''}
+            {(() => {
+              const rz = realBy ? (realBy.get(sym.code) ?? sym.realizedKrw) : sym.realizedKrw;
+              return rz ? ` · 실현 ${fmtKrw(rz)}${net ? ' (제세금 포함)' : ''}` : '';
+            })()}
             {side === 'buy' && sym.lastEval ? ` · 마지막 평가 ${fmtKstTime(sym.lastEval.ts)}` : ''}
           </span>
         )}

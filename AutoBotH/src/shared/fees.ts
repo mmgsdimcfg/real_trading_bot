@@ -5,6 +5,7 @@
  *   r003 uses the same formula for its daily net P&L). The buy_sell log's 수익금액 is gross (price difference x qty), so the
  *   net figure is gross minus these costs
  * - [2026-11-30] type=feat - netTrades(): the day's trades with each SELL's P&L net of the estimated costs (매매 방식 현황 "제세금 포함")
+ * - [2026-11-30] type=feat - realizedByCode(): realized P&L per symbol of (netted) trades (종목 보드 / 파이프라인 "제세금 포함")
  */
 
 /** commission per side, percent of the traded value (KIS non-face-to-face ~0.014% + exchange fees) - r001 V2_COMMISSION_PCT */
@@ -38,6 +39,13 @@ export function pnlPct(buyPrice: number, price: number, qty: number, net: boolea
 export function netTrades<T extends { side: string; price: number; qty: number; buyPrice?: number; pnlKrw?: number; pnlPct?: number }>(trades: T[], net: boolean): T[] {
   if (!net) return trades;
   return trades.map((t) => (t.side === 'SELL' && t.buyPrice && t.buyPrice > 0 && t.price > 0 && t.qty > 0 ? { ...t, pnlKrw: pnlKrw(t.buyPrice, t.price, t.qty, true), pnlPct: pnlPct(t.buyPrice, t.price, t.qty, true) } : t));
+}
+
+/** [2026-11-30] realized P&L per symbol: the sum of the SELL trades' pnlKrw (pass netTrades(...) first for net figures) */
+export function realizedByCode(trades: { side: string; code: string; pnlKrw?: number }[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const t of trades) if (t.side === 'SELL' && Number.isFinite(t.pnlKrw)) m.set(t.code, (m.get(t.code) || 0) + (t.pnlKrw as number));
+  return m;
 }
 
 /** label for the switch: "수수료 0.015% x 2 + 거래세 0.20%" */

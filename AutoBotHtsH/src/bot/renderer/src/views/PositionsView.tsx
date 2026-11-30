@@ -13,6 +13,9 @@
  * - [2026-11-18] type=perf - Holdings and the KIS prices of held symbols: the last answers (dataCache, quotes shared with the chart
  *   tab) are shown at once when the tab is opened again, then refreshed
  * - [2026-11-27] type=feat - Column widths adjustable by dragging a header edge (useColWidths; double click / 열 너비 초기화 = default)
+ * - [2026-11-30] type=feat - 매매 방식별 (user 2026-11-30): the 구분 cell names the method of today's bot buy (규칙 / Edge AI / VWAP), and a
+ *   line under the KPIs gives per method the unrealized (bot quantity) and today's realized P&L, plus 이전 매수 (bot holdings not
+ *   bought today) and 직접 - all following "제세금 포함"
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -23,7 +26,8 @@ import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../componen
 import { peek, put, storedAt } from '../dataCache';
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
-import { feeLabel, pnlKrw, pnlPct } from '../../../shared/fees';
+import { feeLabel, netTrades, pnlKrw, pnlPct } from '../../../shared/fees';
+import { strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import type { MarketQuote } from '../../../shared/price';
 import type { HoldingsDoc } from '../../../shared/control';
 import type { SymbolSummary } from '../../../shared/types';
@@ -147,6 +151,12 @@ export function PositionsView() {
   }, [doc, snap, symByCode]);
 
   const codesKey = allRows.map((r) => r.code).join(',');
+  /** [2026-11-30] the method of today's last bot buy of each code (the holding's bot part belongs to it) */
+  const methodOf = useMemo(() => {
+    const m = new Map<string, TradeStrategy>();
+    for (const t of [...(snap?.trades || [])].sort((a, b) => a.ts - b.ts)) if (t.side === 'BUY') m.set(t.code, strategyOfTrade(t));
+    return m;
+  }, [snap]);
 
   // current prices: one market:quote per held code, every 10 s while this tab is open (main caches 8 s in market hours)
   useEffect(() => {
@@ -202,6 +212,25 @@ export function PositionsView() {
   const unrealized = priced.reduce((a, x) => a + (x.krw || 0), 0);
   const realized = (snap?.trades || []).filter((t) => t.side === 'SELL').reduce((a, t) => a + (net && t.buyPrice && t.price && t.qty ? pnlKrw(t.buyPrice, t.price, t.qty, true) : t.pnlKrw || 0), 0);
   const quoteErr = rows.find((x) => x.err)?.err;
+  // [2026-11-30] per method: unrealized of the bot quantity (whatever the filter) and today's realized, both by the switch
+  const byMethod = useMemo(() => {
+    const ev: Record<TradeStrategy | 'prev' | 'manual', number> = { rule: 0, edge: 0, vwap: 0, prev: 0, manual: 0 };
+    const has: Record<TradeStrategy | 'prev' | 'manual', boolean> = { rule: false, edge: false, vwap: false, prev: false, manual: false };
+    for (const r of allRows) {
+      const q = quotes[r.code]?.q;
+      const snapPrice = doc?.available ? doc.holdings.find((h) => h.code === r.code)?.current_price : undefined;
+      const price = q?.price && q.price > 0 ? q.price : snapPrice && snapPrice > 0 ? snapPrice : undefined;
+      if (price === undefined || !(r.buyPrice > 0)) continue;
+      if (r.botQty > 0) {
+        const k = methodOf.get(r.code) ?? 'prev';
+        ev[k] += pnlKrw(r.buyPrice, price, r.botQty, net);
+        has[k] = true;
+      }
+      if (r.manualQty > 0) (ev.manual += pnlKrw(r.buyPrice, price, r.manualQty, net)), (has.manual = true);
+    }
+    const real = strategySummary(netTrades(snap?.trades || [], net));
+    return { ev, has, real };
+  }, [allRows, quotes, doc, methodOf, net, snap]);
   const botShares = allRows.reduce((a, r) => a + (r.botQty > 0 ? 1 : 0), 0);
   const manualShares = allRows.reduce((a, r) => a + (r.manualQty > 0 ? 1 : 0), 0);
   const stale = fromAccount && (!doc!.running || (doc!.age_seconds ?? 0) > 300);
@@ -245,6 +274,32 @@ export function PositionsView() {
           <input type="checkbox" checked={net} onChange={(e) => setNet(e.target.checked)} /> 제세금 포함
         </label>
       </div>
+      <p className="small pos-methods" style={{ margin: '0 16px 6px' }} title={`매매 방식 = 오늘 그 종목을 산 봇 매매 방식. 평가 = 봇 수량 기준, 실현 = 오늘 매도${net ? ` - ${feeLabel()} 차감` : ''}`}>
+        <span className="muted">방식별{net ? ' (제세금 포함)' : ''}</span>
+        {TRADE_STRATEGIES.map((m) => {
+          const ev = byMethod.has[m] ? byMethod.ev[m] : undefined;
+          const rz = byMethod.real[m];
+          if (ev === undefined && !rz.sells) return null;
+          return (
+            <span key={m}>
+              {' · '}
+              <b>{TRADE_STRATEGY_KO[m]}</b> 평가 <span className={pnlClass(ev)}>{ev === undefined ? '-' : fmtKrw(ev)}</span> / 실현 <span className={pnlClass(rz.sells ? rz.pnlKrw : undefined)}>{rz.sells ? fmtKrw(rz.pnlKrw) : '-'}</span>
+            </span>
+          );
+        })}
+        {byMethod.has.prev && (
+          <span title="이전 거래일에 봇이 산 보유분 (오늘 매수 기록이 없어 방식을 알 수 없음)">
+            {' · '}
+            <b>이전 매수</b> 평가 <span className={pnlClass(byMethod.ev.prev)}>{fmtKrw(byMethod.ev.prev)}</span>
+          </span>
+        )}
+        {byMethod.has.manual && (
+          <span>
+            {' · '}
+            <b>직접</b> 평가 <span className={pnlClass(byMethod.ev.manual)}>{fmtKrw(byMethod.ev.manual)}</span>
+          </span>
+        )}
+      </p>
       {fromAccount && (
         <p className={stale ? 'badge-warn' : 'muted small'} style={{ margin: '0 16px 6px' }}>
           계좌 보유 기준 {doc!.updated_at?.replace('T', ' ')} ({ageText(doc!.age_seconds)})
@@ -296,8 +351,9 @@ export function PositionsView() {
                   <td>
                     <b>{r.code}</b> {r.name} {r.nxt && <NxtMark />}
                   </td>
-                  <td title={ORIGIN_TITLE[r.origin]}>
+                  <td title={`${ORIGIN_TITLE[r.origin]}${r.botQty > 0 && methodOf.get(r.code) ? ` - 오늘 ${TRADE_STRATEGY_KO[methodOf.get(r.code)!]}로 매수` : ''}`}>
                     <span className={`origin origin-${r.origin}`}>{ORIGIN_KO[r.origin]}</span>
+                    {r.botQty > 0 && methodOf.get(r.code) && <small className="muted"> {TRADE_STRATEGY_SHORT[methodOf.get(r.code)!]}</small>}
                   </td>
                   <td className="mono">{r.buyTs === undefined ? '-' : today ? fmtKstTime(r.buyTs) : '이전 거래일'}</td>
                   <td>{r.buyTs !== undefined ? holdText(r.buyTs, now) : '-'}</td>

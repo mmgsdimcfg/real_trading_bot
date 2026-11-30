@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.23_023 (2026-11-30): 봇 보유 현황 매매 방식별 표시와 종목 보드 / 파이프라인 / 타임라인 금액에 '제세금 포함' 적용 (AutoBotH 2.3.59_013 과 같은 변경)",
     "v1.1.23_022 (2026-11-30): 봇 가상 매매 탭에 '제세금 포함' 체크 (AutoBotH 2.3.59_012 과 같은 변경)",
     "v1.1.23_021 (2026-11-30): 봇 매매 결과의 가상 매매 행 / 칸도 '제세금 포함' 체크를 따름 (AutoBotH 2.3.59_011 과 같은 변경)",
     "v1.1.23_020 (2026-11-30): 봇 매매 방식 현황에 '제세금 포함' 체크 (AutoBotH 2.3.59_010 과 같은 변경) - 실현 손익을 추정 수수료 + 거래세를 뺀 값으로",
@@ -234,7 +235,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "022",
+    "buildNumber": "023",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

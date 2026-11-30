@@ -48,3 +48,18 @@ describe('[2026-11-30] netTrades (매매 방식 현황 제세금 포함)', () =>
     expect(n[2]).toBe(list[2]);
   });
 });
+
+import { realizedByCode } from '../../src/bot/shared/fees';
+
+describe('[2026-11-30] realizedByCode (종목 보드 / 파이프라인 제세금 포함)', () => {
+  it('sums the SELL pnlKrw per code, net when given netted trades', () => {
+    const tr = [
+      { side: 'SELL', code: 'A', price: 11000, qty: 10, buyPrice: 10000, pnlKrw: 10000 },
+      { side: 'SELL', code: 'A', price: 9000, qty: 1, pnlKrw: -500 },
+      { side: 'BUY', code: 'B', price: 1, qty: 1, pnlKrw: 99 },
+    ];
+    expect(realizedByCode(tr).get('A')).toBe(9500);
+    expect(realizedByCode(tr).has('B')).toBe(false);
+    expect(realizedByCode(netTrades(tr, true)).get('A')).toBeCloseTo(pnlKrw(10000, 11000, 10, true) - 500, 6);
+  });
+});

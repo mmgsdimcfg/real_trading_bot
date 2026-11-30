@@ -22,6 +22,7 @@ import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
 import { condTitle, fmtInt, fmtKrw, pnlClass } from '../lib';
+import { netTrades, realizedByCode } from '../../../shared/fees';
 import { fmtKstTime } from '../../../shared/time';
 import type { SymbolSummary } from '../../../shared/types';
 import { WatchlistEditor } from '../components/WatchlistEditor';
@@ -46,6 +47,10 @@ const RESULT_LABEL: Record<string, string> = { pass: '✓ 전부 통과', fail: 
 
 export function BoardView() {
   const snap = useStore((s) => s.snapshot);
+  // [2026-11-30] "제세금 포함" (the switch of 보유 현황 / 매매 결과): realized per symbol net of the estimated costs when on
+  const net = useStore((s) => s.feesIncluded);
+  const realBy = useMemo(() => (net ? realizedByCode(netTrades(snap?.trades || [], true)) : null), [snap, net]);
+  const realOf = (s: SymbolSummary) => (realBy ? (realBy.get(s.code) ?? s.realizedKrw) : s.realizedKrw);
   const conditions = useStore((s) => s.conditions);
   const select = useStore((s) => s.select);
   const setTab = useStore((s) => s.setTab);
@@ -75,7 +80,7 @@ export function BoardView() {
         case 'cond': return s.lastEval?.condKey || '';
         case 'depth': return s.furthestOrderToday;
         case 'blocks': return topBlock(s)?.[1] || 0;
-        case 'pnl': return s.realizedKrw;
+        case 'pnl': return realOf(s);
       }
     };
     list.sort((a, b) => {
@@ -85,7 +90,7 @@ export function BoardView() {
       return sort.asc ? c : -c;
     });
     return list;
-  }, [snap, sort, condFilter, holdOnly, quotes]);
+  }, [snap, sort, condFilter, holdOnly, quotes, realBy]);
 
   const th = (i: number, k: SortKey | null, label: string, cls = '') => (
     <th className={cls} title={label} onClick={k ? () => setSort((s) => ({ k, asc: s.k === k ? !s.asc : true })) : undefined}>
@@ -145,7 +150,7 @@ export function BoardView() {
               {th(7, null, '사유')}
               {th(8, 'depth', '오늘 도달 · 최다 막힘')}
               {th(9, null, '보유', 'num')}
-              {th(10, 'pnl', '실현 손익', 'num')}
+              {th(10, 'pnl', net ? '실현 손익 (제세금 포함)' : '실현 손익', 'num')}
             </tr>
           </thead>
           <tbody>
@@ -183,7 +188,7 @@ export function BoardView() {
                     <b>{depth}</b> · {tb ? `${fmtInt(tb[1])}회 ${condTitle(conditions, 'buy', tb[0])}` : '-'}
                   </td>
                   <td className="num">{s.position ? `${s.position.qty}주 @ ${fmtInt(s.position.buyPrice)}` : ''}</td>
-                  <td className={`num ${pnlClass(s.realizedKrw)}`}>{s.realizedKrw ? fmtKrw(s.realizedKrw) : ''}</td>
+                  <td className={`num ${pnlClass(realOf(s))}`}>{realOf(s) ? fmtKrw(realOf(s)) : ''}</td>
                 </tr>
               );
             })}

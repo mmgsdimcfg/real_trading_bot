@@ -98,6 +98,8 @@ import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../componen
 import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
 import { condTitle, fmtInt, fmtKrw, sortedConds } from '../lib';
+import { netTrades } from '../../../shared/fees';
+import { paperTradesFor } from '../../../shared/paper';
 import { condKeyOf } from '../../../shared/mapping';
 import { fmtKstTime, shownSessionRange } from '../../../shared/time';
 import { nxtSessionOn } from '../../../shared/control';
@@ -429,14 +431,16 @@ export function TimelineView() {
   const inShown = (t: number) => !krxRange || (t >= krxRange[0] && t <= krxRange[1]);
   const allEvents = sideTl ? sideTl.events : timeline && timeline.code === selected ? timeline.events : NO_EVENTS;
   const events = useMemo(() => (krxRange ? allEvents.filter((e) => inShown(e.ts)) : allEvents), [allEvents, krxRange?.[0], krxRange?.[1]]); // eslint-disable-line react-hooks/exhaustive-deps
-  const allTrades = timeline && timeline.code === selected ? timeline.trades : NO_TRADES;
+  // [2026-11-30] "제세금 포함" (the switch of 보유 현황 / 매매 결과): real sells net of the estimated costs, paper closes before costs when off
+  const net = useStore((s) => s.feesIncluded);
+  const allTrades = useMemo(() => netTrades(timeline && timeline.code === selected ? timeline.trades : NO_TRADES, net), [timeline, selected, net]);
   // a side tab: that method's real fills + its paper trades of the symbol
   const trades = useMemo(
     () =>
       sideKind
-        ? [...allTrades.filter((t) => strategyOfTrade(t) === sideKind), ...paperTradesAsTrades(paperRows || [], selected || '', sideKind, replayX)].sort((a, b) => a.ts - b.ts)
+        ? [...allTrades.filter((t) => strategyOfTrade(t) === sideKind), ...paperTradesAsTrades(paperTradesFor(paperRows || [], net), selected || '', sideKind, replayX)].sort((a, b) => a.ts - b.ts)
         : allTrades.filter((t) => strategyOfTrade(t) === 'rule'), // each tab shows its own method's fills (the side fills are on their tabs)
-    [allTrades, sideKind, paperRows, selected, replayX],
+    [allTrades, sideKind, paperRows, selected, replayX, net],
   );
   const buyKeysWithEvents = useMemo(() => new Set(events.filter((e) => e.side === 'buy').map((e) => e.condKey)), [events]);
   // sell rows with evaluations of this symbol: sell events + the condition of each sell fill
@@ -649,7 +653,7 @@ export function TimelineView() {
         {sym && (
           <span className="symline">
             이벤트 {events.length.toLocaleString()}건 (최근 2,000건) · 실제 거래 {realN}건{paperN ? ` · 가상 ${paperN}건` : ''}
-            {realSold ? ` · 실현 ${fmtKrw(realPnl)} (${TRADE_STRATEGY_KO[method]} 실제 매도)` : ''}
+            {realSold ? ` · 실현 ${fmtKrw(realPnl)} (${TRADE_STRATEGY_KO[method]} 실제 매도${net ? ', 제세금 포함' : ''})` : ''}
           </span>
         )}
         <span className="muted">점 위에 마우스를 올리면 로그 원문을 보여 주고, 누르면 고정합니다. 세로 점선: 매수/매도 체결</span>
@@ -873,7 +877,7 @@ export function TimelineView() {
                   <th className="num">가격<ColGrip cols={tlCols} i={2} /></th>
                   <th className="num">수량<ColGrip cols={tlCols} i={3} /></th>
                   <th>사유 / 조건<ColGrip cols={tlCols} i={4} /></th>
-                  <th className="num">손익<ColGrip cols={tlCols} i={5} /></th>
+                  <th className="num">손익{net ? ' (순)' : ''}<ColGrip cols={tlCols} i={5} /></th>
                 </tr>
               </thead>
               <tbody>
