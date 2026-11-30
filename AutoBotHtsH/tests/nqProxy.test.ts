@@ -64,7 +64,7 @@ import { indexMinuteRowsToBars, overseasPeriodRowsToBars } from '../src/shared/m
 
 describe('[2026-11-30] index window bar choice', () => {
   it('domestic index minute rows: bar start times, the 888888 / 999999 summary rows dropped, oldest first', () => {
-    const rows = [
+    const rows: Record<string, string>[] = [
       { stck_bsop_date: '20261130', stck_cntg_hour: '103000', bstp_nmix_prpr: '5082.05', bstp_nmix_oprc: '5097.87', bstp_nmix_hgpr: '5100', bstp_nmix_lwpr: '5080', cntg_vol: '900' },
       { stck_bsop_date: '20261130', stck_cntg_hour: '102500', bstp_nmix_prpr: '5097.01', bstp_nmix_oprc: '5104.35', bstp_nmix_hgpr: '5105', bstp_nmix_lwpr: '5096', cntg_vol: '800' },
       { stck_bsop_date: '20261127', stck_cntg_hour: '999999', bstp_nmix_prpr: '4915.68' },

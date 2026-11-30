@@ -1,4 +1,6 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: 일목균형표 on the chart with the moving averages (user 2026-11-30), a 일목 check box turns it
+//   off (opts.idxIchi))
 // - [2026-11-30] type=feat (Index window: one bar choice for every card (user 2026-11-30) - 분 (1 - 60 분) / 일 / 주 / 월 / 년. Before,
 //   KOSPI / KOSDAQ / KOSPI200 showed day bars only and the two Nasdaq cards 1-minute bars only. Kept with the window (opts.idxKind /
 //   idxN, minutes at first). The 5 / 15 / 30-minute returns still come from 1-minute bars)
@@ -555,6 +557,8 @@ export function IndexWindow({ win }: { win: Win }) {
   const fut = sel === FUT_SEL;
   const kind: ChartKind = IDX_KINDS.some(([k]) => k === win.opts.idxKind) ? (win.opts.idxKind as ChartKind) : 'min';
   const n = kind === 'min' && MIN_SIZES.includes(Number(win.opts.idxN)) ? Number(win.opts.idxN) : 1;
+  /** [2026-11-30] 일목균형표 on the chart (on unless turned off) */
+  const ichi = win.opts.idxIchi !== false;
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
   const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : sel, kind, n, index: true };
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
@@ -600,6 +604,9 @@ export function IndexWindow({ win }: { win: Win }) {
             ))}
           </select>
         )}
+        <label className="check" title="일목균형표 (전환선 9 · 기준선 26 · 선행스팬 52, 26봉 앞으로 구름)">
+          <input type="checkbox" checked={ichi} onChange={(e) => setOpts(win.id, { idxIchi: e.target.checked })} /> 일목
+        </label>
         <span className="muted small">{fut && kind === 'min' ? '선물 분봉은 약 10분 지연' : kind === 'min' && !proxy ? '최근 약 100봉' : ''}</span>
       </div>
       {fut && (
@@ -647,7 +654,7 @@ export function IndexWindow({ win }: { win: Win }) {
       )}
       <div className="idx-chart" ref={box}>
         {c.data?.bars.length ? (
-          <PriceChart bars={c.data.bars} kind={kind} n={n} indicators={['ma']} trades={[]} date="" mode="index" axis="right" left={4} right={64} height={ch} interactive tooltip={false} />
+          <PriceChart bars={c.data.bars} kind={kind} n={n} indicators={ichi ? ['ma', 'ichimoku'] : ['ma']} trades={[]} date="" mode="index" axis="right" left={4} right={64} height={ch} interactive tooltip={false} />
         ) : (
           <div className="empty small">{c.error || '지수 차트 불러오는 중…'}</div>
         )}
