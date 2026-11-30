@@ -21,6 +21,8 @@
  *   (method colour) when more than one method sold; labels cut to the axis width (no overrun), the box grows with the rows
  * - [2026-11-30] type=feat - (user 2026-11-30) KPI cards per method: 매도 건수 / 실현 손익 / 승률 / 매수 건수 each list the methods
  *   with fills shown (kpiByMethod)
+ * - [2026-11-30] type=feat - (user 2026-11-30) 기간별 결과 표: every cell (method x mode, 실제 합계, the 합계 row) shows the win rate
+ *   of its sells under the P&L (unknown results left out; hover = wins / losses)
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -257,14 +259,20 @@ export function TradesView() {
     setPeriod('day');
     if (ymd !== day) void window.api.openDay(ymd);
   };
-  const cell = (d: { sells: number; pnlKrw: number; buys: number } | null) =>
-    !d ? <td className="num muted">읽지 못함</td> : d.buys || d.sells ? (
-      <td className={`num ${pnlClass(d.sells ? d.pnlKrw : undefined)}`}>
+  // [2026-11-30] (user 2026-11-30 "기간별 결과 표에도 방식별 승률") each cell: P&L, buys / sells and the win rate of its sells (a sell
+  // with an unknown result left out, like the method table)
+  const cell = (d: { sells: number; pnlKrw: number; buys: number; wins?: number; unknown?: number } | null) => {
+    if (!d) return <td className="num muted">읽지 못함</td>;
+    if (!d.buys && !d.sells) return <td className="num muted">-</td>;
+    const known = d.sells - (d.unknown || 0);
+    const wr = d.wins !== undefined && known > 0 ? Math.round((d.wins / known) * 100) : undefined;
+    return (
+      <td className={`num ${pnlClass(d.sells ? d.pnlKrw : undefined)}`} title={wr !== undefined ? `승률 ${wr}% - ${d.wins}승 ${known - d.wins!}패${d.unknown ? ` (손익 미확인 ${d.unknown}건 제외)` : ''}` : undefined}>
         {d.sells ? fmtKrw(d.pnlKrw) : '-'} <span className="muted small">{d.buys}/{d.sells}</span>
+        {wr !== undefined && <span className="range-wr">승률 {wr}%</span>}
       </td>
-    ) : (
-      <td className="num muted">-</td>
     );
+  };
 
   const sellLabel = (t: (typeof sells)[number]) => {
     const ex = strategyOfTrade(t) !== 'rule' ? sideExitKo(t.reason) : '';
@@ -447,7 +455,7 @@ export function TradesView() {
             <tbody>
               {(rangeDays || []).map((d) => {
                 const r = { rule: realOf(d.real.rule), edge: realOf(d.real.edge), vwap: realOf(d.real.vwap) };
-                const tot = { buys: r.rule.buys + r.edge.buys + r.vwap.buys, sells: r.rule.sells + r.edge.sells + r.vwap.sells, pnlKrw: r.rule.pnlKrw + r.edge.pnlKrw + r.vwap.pnlKrw };
+                const tot = sumReal(r);
                 return (
                   <tr key={d.date} className={d.date === day ? 'sel' : ''} title="누르면 이 날짜를 열어 일간 내역을 봅니다" onClick={() => openDay(d.date)}>
                     <td className="mono">{ymdDash(d.date)}</td>
@@ -462,7 +470,7 @@ export function TradesView() {
               })}
               {rangeDays && rangeSum && rangeDays.length > 0 && (() => {
                 const r = { rule: realOf(rangeSum.real.rule), edge: realOf(rangeSum.real.edge), vwap: realOf(rangeSum.real.vwap) };
-                const tot = { buys: r.rule.buys + r.edge.buys + r.vwap.buys, sells: r.rule.sells + r.edge.sells + r.vwap.sells, pnlKrw: r.rule.pnlKrw + r.edge.pnlKrw + r.vwap.pnlKrw };
+                const tot = sumReal(r);
                 return (
                   <tr className="total">
                     <td>
@@ -704,6 +712,14 @@ export function condDomain(sums: number[]): [number, number] {
   const hi = Math.max(0, ...sums);
   const pad = (hi - lo || 1) * 0.3;
   return [lo < 0 ? lo - pad : 0, hi > 0 ? hi + pad : lo < 0 ? pad * 0.2 : 1];
+}
+
+/** [2026-11-30] the real methods of a day / range added up (실제 합계 column, with its wins for the win rate) */
+type RealCell = { buys: number; sells: number; wins: number; pnlKrw: number; unknown: number };
+function sumReal(r: Record<TradeStrategy, RealCell>): RealCell {
+  const v = Object.values(r);
+  const add = (k: keyof RealCell) => v.reduce((a, x) => a + x[k], 0);
+  return { buys: add('buys'), sells: add('sells'), wins: add('wins'), pnlKrw: add('pnlKrw'), unknown: add('unknown') };
 }
 
 /** [2026-11-30] a KPI card's per-method lines: "● VWAP 25건" (method colour) - nothing when no method traded */

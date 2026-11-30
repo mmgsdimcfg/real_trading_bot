@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.23_031 (2026-11-30): 봇 매매 결과 기간별 결과 표에 방식별 승률 (AutoBotH 2.3.59_021 와 같은 변경)",
     "v1.1.23_030 (2026-11-30): 봇 매매 결과 KPI(매도 건수 / 실현 손익 / 승률 / 매수 건수)를 매매 방식별로도 표시 (AutoBotH 2.3.59_020 와 같은 변경)",
     "v1.1.23_029 (2026-11-30): 봇 매매 결과 매도 조건별 손익을 매매 방식별로 묶음, 타임라인 / 주가 차트 체결 라벨 겹침 수정 (AutoBotH 2.3.59_019 와 같은 변경)",
     "v1.1.23_028 (2026-11-30): 봇 매매 결과 누적 실현 손익 차트를 매매 방식별 선으로 (AutoBotH 2.3.59_018 와 같은 변경)",
@@ -242,7 +243,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "030",
+    "buildNumber": "031",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
