@@ -60,3 +60,16 @@ describe('watchlist columns', () => {
     expect(listSortOf({ sortKey: 'volume', sortDir: 1 })).toEqual({ key: 'volume', dir: 1 });
   });
 });
+
+import { idxIndOf } from '../src/renderer/src/windows/ListWindows';
+
+describe('[2026-11-30] index window indicators (idxIndOf)', () => {
+  it('a saved list keeps the offered keys in the menu order; VWAP / 투자자 누적 / unknown names are dropped', () => {
+    expect(idxIndOf(['rsi', 'ma', 'vwap', 'investor', 'nope', 'macd'], undefined)).toEqual(['ma', 'rsi', 'macd']);
+    expect(idxIndOf([], undefined)).toEqual([]);
+  });
+  it('a window from before the menu keeps what it showed', () => {
+    expect(idxIndOf(undefined, undefined)).toEqual(['ma', 'ichimoku']);
+    expect(idxIndOf(undefined, false)).toEqual(['ma']);
+  });
+});
