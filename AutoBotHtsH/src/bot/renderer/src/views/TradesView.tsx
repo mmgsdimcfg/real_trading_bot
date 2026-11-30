@@ -529,9 +529,9 @@ export function TradesView() {
               <div className="empty small">매도 없음</div>
             ) : (
               <ResponsiveContainer>
-                <BarChart data={byCond} layout="vertical" margin={{ top: 8, right: 90, bottom: 4, left: 8 }} barCategoryGap={6}>
+                <BarChart data={byCond} layout="vertical" margin={{ top: 8, right: 16, bottom: 4, left: 8 }} barCategoryGap={6}>
                   <CartesianGrid stroke="var(--grid)" horizontal={false} />
-                  <XAxis type="number" tickFormatter={(v) => fmtInt(v)} stroke="var(--text-3)" fontSize={11} />
+                  <XAxis type="number" domain={condDomain(byCond.map((e) => e.sum))} tickFormatter={(v) => fmtInt(v)} stroke="var(--text-3)" fontSize={11} />
                   <YAxis type="category" dataKey="label" width={170} stroke="var(--text-3)" fontSize={11} />
                   <ReferenceLine x={0} stroke="var(--text-3)" />
                   <Tooltip
@@ -549,7 +549,9 @@ export function TradesView() {
                     {byCond.map((e) => (
                       <Cell key={e.key} fill={e.sum >= 0 ? 'var(--gain)' : 'var(--loss)'} />
                     ))}
-                    <LabelList dataKey="sum" position="right" formatter={(v: number) => fmtKrw(v)} fill="var(--text-2)" fontSize={11} />
+                    {/* [2026-11-30] fix: a loss's amount sat over the axis labels - it goes outside the bar's left end, a gain's
+                        outside its right end (the axis leaves room on each side: condDomain) */}
+                    <LabelList dataKey="sum" content={condBarLabel} />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
@@ -617,5 +619,30 @@ export function TradesView() {
       </div>
       </>)}
     </div>
+  );
+}
+
+/** [2026-11-30] axis span of the per-condition bars: room for the amount label outside each side that has bars, scaled to the
+ *  sums (0 moves with them) so a loss's label does not run into the condition names and a gain's not off the right edge */
+export function condDomain(sums: number[]): [number, number] {
+  const lo = Math.min(0, ...sums);
+  const hi = Math.max(0, ...sums);
+  const pad = (hi - lo || 1) * 0.3;
+  return [lo < 0 ? lo - pad : 0, hi > 0 ? hi + pad : lo < 0 ? pad * 0.2 : 1];
+}
+
+/** the amount just outside the bar's end: left of a loss bar, right of a gain bar */
+function condBarLabel(p: { x?: number | string; y?: number | string; width?: number | string; height?: number | string; value?: number | string }) {
+  const x = Number(p.x) || 0;
+  const w = Number(p.width) || 0;
+  const v = Number(p.value);
+  if (!Number.isFinite(v)) return null;
+  const left = Math.min(x, x + w);
+  const right = Math.max(x, x + w);
+  const neg = v < 0;
+  return (
+    <text x={neg ? left - 5 : right + 5} y={(Number(p.y) || 0) + (Number(p.height) || 0) / 2} dy={4} textAnchor={neg ? 'end' : 'start'} fill="var(--text-2)" fontSize={11}>
+      {fmtKrw(v)}
+    </text>
   );
 }
