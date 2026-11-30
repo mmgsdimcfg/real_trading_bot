@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.24_004 (2026-11-30): 관심종목 [구성 적용] 뒤 r003 이 실행 중이면 재시작까지 이어서 함 (실행 모드 / 프로파일은 그대로, 실주문 · 장중이면 확인 창, 꺼져 있으면 재시작하지 않고 다음 실행 때 반영)",
     "v1.1.24_003 (2026-11-30): 관심종목 창 - 봇이 만든 탭(날짜 탭, Select / EdgeAI / VWAP)을 고르면 그룹 도구에 [구성 적용] 버튼: 봇 제어 탭의 구성 적용과 같은 동작 (확인 창, r003 재시작 후 반영)",
     "v1.1.24_002 (2026-11-30): 관심종목 Select / EdgeAI / VWAP 탭에서 종목을 추가 / 삭제하면 확인 뒤 봇의 그 매매 방식 항상 포함 / 항상 제외로 저장 (장 마감 자동 구성에 계속 반영, 오늘 바로 쓰려면 구성 적용 + r003 재시작)",
     "v1.1.24_001 (2026-11-30): 관심종목에 매매 방식별 선별 탭 - 날짜 탭(g002 선별 종목) 뒤에 Select / EdgeAI / VWAP 탭을 만들고 새 선별마다 갱신 (봇 r016 watchlist get selection). 봇 대상 구성 카드의 방식별 분리 모드 (AutoBotH 2.3.60_001 와 같은 변경)",
@@ -247,7 +248,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "004",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

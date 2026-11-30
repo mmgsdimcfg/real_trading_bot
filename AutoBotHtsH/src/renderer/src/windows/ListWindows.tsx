@@ -68,7 +68,8 @@
 //   Enter shows the code in every open symbol window (any link colour). WatchStar: the star button of the chart / current price windows)
 // - [2026-11-12] type=feat (NXT mark on watchlist and ranking rows; the watchlist toolbar says NXT prices are shown outside KRX hours)
 // - [2026-11-30] type=feat (user 2026-11-30: '구성 적용' in the group tools of the bot's tabs - the date tab and Select / EdgeAI / VWAP -
-//   runs the bot's target composition apply (same as the control tab, confirmed in a native dialog, effective after an r003 restart))
+//   runs the bot's target composition apply (same as the control tab, confirmed in a native dialog, effective after an r003 restart);
+//   then restarts r003 when it runs (user 2026-11-30, same run mode / profile, the main process confirms a live restart))
 // - [2026-11-19] type=feat (Watchlist '폴더' button opens the watchlist folder (picks files there become MMDD tabs); tabs made from a
 //   picks file name it in their hover title)
 // - [2026-11-20] type=feat (Watchlist rows: one click shows the symbol in every open symbol window (was a double click; a click only
@@ -250,12 +251,22 @@ export function WatchWindow({ win }: { win: Win }) {
     try {
       const res = await window.api.targetsApply();
       if (res.cancelled) return;
+      if (!res.ok) return void window.alert(`구성을 적용하지 못했습니다: ${res.error || '알 수 없는 오류'}`);
+      void useStore.getState().syncR004();
+      // [2026-11-30] (user 2026-11-30) then restart r003 so it reads the new lists - only when it runs (a bot stopped on purpose is
+      // not started); same run mode / profile as now, the main process confirms a live / market-hours restart
+      const st = await window.api.ctlStatus().catch(() => null);
+      if (!st?.status?.running) {
+        return void window.alert('구성을 적용했습니다 - 봇 감시목록과 매매 방식별 대상을 저장했습니다.\nr003 이 실행 중이 아니라 재시작하지 않았습니다 (다음 실행 때 반영).');
+      }
+      const rs = await window.api.ctlService('restart', {});
       window.alert(
-        res.ok
-          ? '구성을 적용했습니다 - 봇 감시목록과 매매 방식별 대상을 저장했습니다.\n봇 제어 탭에서 r003 을 재시작하면 반영됩니다.'
-          : `구성을 적용하지 못했습니다: ${res.error || '알 수 없는 오류'}`,
+        rs.cancelled
+          ? '구성을 적용했습니다. r003 재시작은 취소했습니다 - 봇 제어 탭에서 재시작하면 반영됩니다.'
+          : rs.ok
+            ? '구성을 적용하고 r003 을 재시작했습니다 - 새 감시목록과 매매 방식별 대상으로 실행 중입니다.'
+            : `구성은 적용했지만 r003 재시작에 실패했습니다: ${rs.error || '알 수 없는 오류'}\n봇 제어 탭에서 재시작하세요.`,
       );
-      if (res.ok) void useStore.getState().syncR004();
     } finally {
       setApplying(false);
     }
@@ -346,7 +357,7 @@ export function WatchWindow({ win }: { win: Win }) {
           {/* [2026-11-30] (user 2026-11-30) the tabs the bot made (the date tab, Select / EdgeAI / VWAP): apply the target composition
               from here - the same action as 구성 적용 of the bot control tab (native confirmation in the main process) */}
           {group?.src && /^(r004:|sel:)/.test(group.src) && !!window.api && (
-            <button className="mini" disabled={applying} onClick={() => void applyTargets()} title="봇 감시목록과 매매 방식별 대상(규칙 = Select, VWAP, Edge AI)을 지금 선별 + 항상 포함 / 제외로 저장합니다 (확인 창, r003 재시작 후 적용)">
+            <button className="mini" disabled={applying} onClick={() => void applyTargets()} title="봇 감시목록과 매매 방식별 대상(규칙 = Select, VWAP, Edge AI)을 지금 선별 + 항상 포함 / 제외로 저장하고, r003 이 실행 중이면 재시작해 바로 반영합니다 (각각 확인 창)">
               {applying ? '적용 중…' : '구성 적용'}
             </button>
           )}
