@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.25_003 (2026-12-01): 주문 창 미체결 목록 - 줄을 누르면 그 주문의 종목 · 매수/매도로 바뀜 (차트 · 현재가 등 연결된 창도 함께), 다른 종목 주문의 [정정]은 그 종목으로 바꾼 뒤 정정 시작, 지금 종목의 주문 줄 표시. 누르기만으로는 아무 주문도 보내지 않음",
     "v1.1.25_002 (2026-12-01): 타임라인 평가 차트 높이가 표시 항목 수를 따라감 (AutoBotH 2.3.61_002 와 같은 변경)",
     "v1.1.25_001 (2026-12-01): 타임라인 Edge AI / VWAP 탭에 y축 항목 선택 메뉴 (AutoBotH 2.3.61_001 와 같은 변경)",
     "v1.1.24_008 (2026-12-01): 매매 방식 현황 \"확인 불가\" 수정 · 개장일 확인 실패 문구 (AutoBotH 2.3.60_004 와 같은 변경)",
@@ -254,7 +255,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

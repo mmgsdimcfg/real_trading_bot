@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-01] type=feat (user 2026-12-01: a 미체결 row goes to its order): clicking an open order's row switches the window (and
+//   the linked windows, setCodeAll) to its symbol and its side; 정정 of another symbol's order switches first, then starts the
+//   revise (pendingEdit - a new symbol used to empty the revise); rows of the shown symbol are marked. Nothing is sent by a click
 // - [2026-11-28] type=fix (Codex review, v1.1.21_003): nothing of another symbol / account stays in the form - the asked price (order
 //   book click) is used once, for its own symbol (opts.pcode), while fresh; the first quote does not replace a price the user set or
 //   a revise price; the buyable amount is kept with what it was asked for (mode / env / session / symbol / type / price) and only
@@ -111,6 +114,8 @@ export function OrderWindow({ win }: { win: Win }) {
 
   // ---- a new symbol: empty form; the price asked for by the opener (order book click), else the current price ----
   const priced = useRef('');
+  /** [2026-12-01] 정정 of an open order of another symbol: started once the window shows that symbol (a new symbol empties the form) */
+  const pendingEdit = useRef<OpenOrder | null>(null);
   useEffect(() => {
     setQty('');
     setEdit(null);
@@ -118,6 +123,14 @@ export function OrderWindow({ win }: { win: Win }) {
     setBuyableRes(null);
     priced.current = '';
     setPrice('');
+    const pe = pendingEdit.current;
+    pendingEdit.current = null;
+    if (pe && pe.code === code) {
+      setEdit(pe);
+      setType('limit');
+      priced.current = code;
+      setPrice(String(pe.price));
+    }
   }, [code]);
   const askedAt = Number(win.opts.at) || 0;
   const askedKeep = useRef(0);
@@ -251,7 +264,18 @@ export function OrderWindow({ win }: { win: Win }) {
       setBusy(false);
     }
   };
+  /** [2026-12-01] (user 2026-12-01) an open order's row: the window (and the linked windows) go to its symbol and its side */
+  const goOrder = (o: OpenOrder) => {
+    if (o.side !== side) setOpts(win.id, { side: o.side });
+    if (o.code !== code) setCodeAll(o.code);
+  };
   const startEdit = (o: OpenOrder) => {
+    if (o.code !== code) {
+      // the form of the order's symbol first; the code effect starts the revise
+      pendingEdit.current = o;
+      goOrder(o);
+      return;
+    }
     setEdit(o);
     setType('limit');
     priced.current = code; // the first quote of the symbol no longer fills the price
@@ -585,7 +609,12 @@ export function OrderWindow({ win }: { win: Win }) {
           </thead>
           <tbody>
             {open.map((o) => (
-              <tr key={o.no} className={edit?.no === o.no ? 'sel' : ''}>
+              <tr
+                key={o.no}
+                className={edit?.no === o.no || (!edit && o.code === code) ? 'sel' : ''}
+                onClick={() => goOrder(o)}
+                title="누르면 이 주문의 종목 · 매수/매도로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)"
+              >
                 <td className="mono">{hms(o.time)}</td>
                 <td>{o.name || o.code}</td>
                 <td className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '매수' : '매도'}</td>
@@ -593,10 +622,10 @@ export function OrderWindow({ win }: { win: Win }) {
                 <td className="num">{fmtInt(o.qty)}</td>
                 <td className="num">{fmtInt(o.remain)}</td>
                 <td className="ord-act">
-                  <button className="mini" disabled={busy || o.type === 'market'} onClick={() => startEdit(o)} title="남은 수량의 가격을 바꿉니다">
+                  <button className="mini" disabled={busy || o.type === 'market'} onClick={(e) => (e.stopPropagation(), startEdit(o))} title="남은 수량의 가격을 바꿉니다 (그 종목으로 바꾼 뒤)">
                     정정
                   </button>
-                  <button className="mini" disabled={busy} onClick={() => void cancel(o)} title="남은 수량을 모두 취소합니다">
+                  <button className="mini" disabled={busy} onClick={(e) => (e.stopPropagation(), void cancel(o))} title="남은 수량을 모두 취소합니다">
                     취소
                   </button>
                 </td>
