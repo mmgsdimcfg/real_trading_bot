@@ -1,4 +1,6 @@
 // Update log
+// - [2026-11-30] type=feat (Index window: chart style select (user 2026-11-30) - 캔들 / OHLC 바 / 라인, the chart window's choice, kept
+//   with the window (opts.idxStyle), candles at first)
 // - [2026-11-30] type=feat (Index window: 매수/매도 신호 and 선 이름 in the 지표 menu (user 2026-11-30) - the chart window's options,
 //   on at first, kept with the window (opts.idxSig / idxTags))
 // - [2026-11-30] type=feat (Index window: 기간 설정 (user 2026-11-30) - the chart window's period dialog (볼린저 / RSI / MACD / 일목 ...
@@ -563,6 +565,7 @@ export function idxIndOf(v: unknown, ichi: unknown): IndicatorKey[] {
   if (Array.isArray(v)) return IDX_IND_KEYS.filter((k) => v.includes(k));
   return ichi === false ? ['ma'] : ['ma', 'ichimoku'];
 }
+const IDX_STYLES = ['candle', 'ohlc', 'line'] as const;
 /** the ETF's minute chart: trading days to load for an n-minute bar (about 100 bars or more) */
 const proxyDays = (n: number) => (n >= 30 ? 10 : n >= 10 ? 5 : n >= 3 ? 2 : 1);
 
@@ -582,6 +585,8 @@ export function IndexWindow({ win }: { win: Win }) {
   /** [2026-11-30] buy / sell marks in the indicator panes and name tags on the price lines (the chart window's options, on at first) */
   const sig = win.opts.idxSig !== false;
   const tags = win.opts.idxTags !== false;
+  /** [2026-11-30] chart style (the chart window's choice: candles / OHLC bars / line) */
+  const style = IDX_STYLES.find((s) => s === win.opts.idxStyle) ?? 'candle';
   const [panel, setPanel] = useState<'' | 'ind' | 'params'>('');
   const indRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
@@ -629,6 +634,11 @@ export function IndexWindow({ win }: { win: Win }) {
             ))}
           </select>
         )}
+        <select value={style} onChange={(e) => setOpts(win.id, { idxStyle: e.target.value })} title="차트 형태">
+          <option value="candle">캔들</option>
+          <option value="ohlc">OHLC 바</option>
+          <option value="line">라인</option>
+        </select>
         <span className="dropdown" ref={indRef}>
           <button className={panel === 'ind' ? 'on' : ''} onClick={() => setPanel(panel === 'ind' ? '' : 'ind')} title="이동평균 · 일목 등 가격 차트 지표와 MACD · RSI 등 보조지표 칸">
             지표 ({ind.length + (vol ? 1 : 0)}) ▾
@@ -708,6 +718,7 @@ export function IndexWindow({ win }: { win: Win }) {
             n={n}
             indicators={ind}
             params={params}
+            style={style}
             signals={sig}
             lineLabels={tags}
             volume={vol}
