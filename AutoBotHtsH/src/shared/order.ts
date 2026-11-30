@@ -170,29 +170,50 @@ export function tickSize(price: number): number {
 
 /** [2026-11-30] KRX daily price limits of a base price (previous close): base +/- 30 %, cut to the tick of the resulting price toward
  *  the base (2026-11-27 466100: base 18,210 -> 23,673 -> 상한가 23,650) */
-export function priceLimits(base: number): { up: number; down: number } | null {
+export function priceLimits(base: number, tick: (p: number) => number = tickSize): { up: number; down: number } | null {
   if (!(base > 0)) return null;
   const u = base * 1.3;
   const d = base * 0.7;
-  return { up: Math.floor(u / tickSize(u) + 1e-9) * tickSize(u), down: Math.ceil(d / tickSize(d) - 1e-9) * tickSize(d) };
+  return { up: Math.floor(u / tick(u) + 1e-9) * tick(u), down: Math.ceil(d / tick(d) - 1e-9) * tick(d) };
 }
+
+/** [2026-11-30] ETF / ETN tick: 1 won under 2,000, else 5 won */
+export const etfTickSize = (p: number) => (p < 2000 ? 1 : 5);
+
+/** [2026-11-30] what a chart's limit band means: stock / ETF price limits (+/-30 %), KOSPI200 futures' first-stage limits (+/-8 %,
+ *  0.05 point tick - 2026-11-30 quote: 757.15 -> 817.70 / 696.60), an index's 서킷브레이커 1단계 (-8 % of the previous close; KOSPI /
+ *  KOSDAQ, downward only) */
+export type LimitRule = 'stock' | 'etf' | 'futures' | 'index';
+export function limitsOf(rule: LimitRule, base: number): { up?: number; down?: number } | null {
+  if (!(base > 0)) return null;
+  if (rule === 'stock') return priceLimits(base);
+  if (rule === 'etf') return priceLimits(base, etfTickSize);
+  if (rule === 'futures') return { up: Math.round(Math.floor((base * 1.08) / 0.05 + 1e-9) * 5) / 100, down: Math.round(Math.ceil((base * 0.92) / 0.05 - 1e-9) * 5) / 100 };
+  return { down: base * 0.92 };
+}
+export const LIMIT_LABEL: Record<LimitRule, [string, string]> = {
+  stock: ['상한가', '하한가'],
+  etf: ['상한가', '하한가'],
+  futures: ['선물 상한 (+8%)', '선물 하한 (-8%)'],
+  index: ['', '서킷브레이커 1단계 (-8%) 이하'],
+};
 
 /** [2026-11-30] runs of bars that closed AT the daily limit (상한가 / 하한가 구간). `baseOf(i)` = the base price of bar i's day (null:
  *  unknown, the bar is skipped). A run ends at a bar that is not at the limit or at a change of the base (a new day) */
-export function limitRuns(closes: number[], baseOf: (i: number) => number | null): { from: number; to: number; up: boolean; price: number }[] {
+export function limitRuns(closes: number[], baseOf: (i: number) => number | null, rule: LimitRule = 'stock'): { from: number; to: number; up: boolean; price: number }[] {
   const out: { from: number; to: number; up: boolean; price: number }[] = [];
   let cur: { from: number; to: number; up: boolean; price: number; base: number } | null = null;
   for (let i = 0; i < closes.length; i++) {
     const base = baseOf(i);
-    const lim = base ? priceLimits(base) : null;
+    const lim = base ? limitsOf(rule, base) : null;
     const c = closes[i];
-    const up = !!lim && c >= lim.up;
-    const down = !!lim && c <= lim.down;
+    const up = !!lim && lim.up !== undefined && c >= lim.up - 1e-9;
+    const down = !!lim && lim.down !== undefined && c <= lim.down + 1e-9;
     if (lim && base && (up || down)) {
       if (cur && cur.up === up && cur.base === base && cur.to === i - 1) cur.to = i;
       else {
         if (cur) out.push({ from: cur.from, to: cur.to, up: cur.up, price: cur.price });
-        cur = { from: i, to: i, up, price: up ? lim.up : lim.down, base };
+        cur = { from: i, to: i, up, price: (up ? lim.up : lim.down) as number, base };
       }
     } else if (cur) {
       out.push({ from: cur.from, to: cur.to, up: cur.up, price: cur.price });

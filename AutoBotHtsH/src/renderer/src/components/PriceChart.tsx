@@ -59,6 +59,8 @@
  *   limit get a shaded band behind the candles with "상한가 / 하한가 <price>". Base of a day: minute / tick bars - the previous day's
  *   KRX close (its last bar starting by 15:30, not the NXT after-hours trades), today's from refClose (the official previous close);
  *   day bars - the previous bar's close
+ * - [2026-11-30] type=feat - priceLimits takes a rule (user 2026-11-30: the index chart too): 'stock' (true), 'etf' (5 won tick),
+ *   'futures' (KOSPI200 futures +/-8 %, a minute day's base = the last bar by 15:45) and 'index' (서킷브레이커 1단계 -8 %)
  * - [2026-11-30] type=perf - (user 2026-11-30: drawing slowed down) the name-tag placement (the costliest part of a redraw: every
  *   candidate box is tested against every candle and line) is kept while the layout is the same - visible bars, size, price scale,
  *   named lines - and only the values / widths are refreshed; a new trade no longer places the tags again. Day boundaries of the
@@ -87,7 +89,7 @@ import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCu
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
-import { limitRuns } from '../../../shared/order';
+import { LIMIT_LABEL, limitRuns, type LimitRule } from '../../../shared/order';
 
 /** [2026-11-30] KST day number of an epoch ms (day boundaries without building date strings) */
 const kstDayNo = (t: number) => Math.floor((t + 9 * 3600000) / 86400000);
@@ -240,8 +242,8 @@ interface Props {
   /** [2026-11-30] 증시자금 days (억원) and daily traded amounts (억원) */
   funds?: { date: string; deposit: number; credit: number }[];
   amounts?: { date: string; amount: number }[];
-  /** [2026-11-30] shade the bars that closed at the daily upper / lower limit (stock charts) */
-  priceLimits?: boolean;
+  /** [2026-11-30] shade the bars that closed at the daily upper / lower limit: true / 'stock', or the rule of an ETF / futures / index */
+  priceLimits?: boolean | LimitRule;
   /** [2026-11-30] a note per pane key, shown while that pane has nothing to draw */
   paneNotes?: Partial<Record<IndicatorKey, string>>;
   /** heights (px) of the panes under the price pane by key ('volume' or an indicator key); a pane without one gets the default */
@@ -1061,13 +1063,15 @@ export function PriceChart(props: Props) {
   // [2026-11-30] 상한가 / 하한가 runs (index of bars), recomputed with the bars only
   const limitRunsAll = useMemo(() => {
     if (!props.priceLimits || !bars.length || (kind !== 'min' && kind !== 'tick' && kind !== 'day')) return [];
-    if (kind === 'day') return limitRuns(bars.map((b) => b.c), (i) => (i > 0 ? bars[i - 1].c : null));
+    const rule: LimitRule = props.priceLimits === true ? 'stock' : props.priceLimits;
+    if (kind === 'day') return limitRuns(bars.map((b) => b.c), (i) => (i > 0 ? bars[i - 1].c : null), rule);
+    const cutoff = (rule === 'futures' ? 15 * 60 + 45 : 15 * 60 + 30) * 60000;
     // minute / tick: each day's base = the previous day's KRX close (last bar starting by 15:30); today's = refClose when given
     const dayOf = (t: number) => kstDayNo(t);
     const krxClose = new Map<number, number>();
     for (const b of bars) {
       const hm = (b.t + 9 * 3600000) % 86400000;
-      if (hm <= (15 * 60 + 30) * 60000) krxClose.set(dayOf(b.t), b.c);
+      if (hm <= cutoff) krxClose.set(dayOf(b.t), b.c);
     }
     const days = [...new Set(bars.map((b) => dayOf(b.t)))].sort((a, b) => a - b);
     const baseByDay = new Map<number, number>();
@@ -1077,7 +1081,7 @@ export function PriceChart(props: Props) {
     });
     const today = kstDayNo(Date.now());
     if (props.refClose && props.refClose > 0 && days.includes(today)) baseByDay.set(today, props.refClose);
-    return limitRuns(bars.map((b) => b.c), (i) => baseByDay.get(dayOf(bars[i].t)) ?? null);
+    return limitRuns(bars.map((b) => b.c), (i) => baseByDay.get(dayOf(bars[i].t)) ?? null, rule);
   }, [props.priceLimits, bars, kind, props.refClose]);
   const limitBands = useMemo(() => {
     if (!limitRunsAll.length || !model || model.empty) return [];
@@ -1092,10 +1096,11 @@ export function PriceChart(props: Props) {
       }
       if (!a || !b) continue;
       const half = Math.max(1, model.step / 2);
-      out.push({ x: a.x - half, w: b.x - a.x + 2 * half, up: r.up, label: `${r.up ? '상한가' : '하한가'} ${fmtInt(r.price)}` });
+      const rule: LimitRule = props.priceLimits === true || !props.priceLimits ? 'stock' : props.priceLimits;
+      out.push({ x: a.x - half, w: b.x - a.x + 2 * half, up: r.up, label: `${LIMIT_LABEL[rule][r.up ? 0 : 1]} ${pd ? fp(r.price) : fmtInt(r.price)}` });
     }
     return out;
-  }, [limitRunsAll, model]);
+  }, [limitRunsAll, model, props.priceLimits]); // eslint-disable-line react-hooks/exhaustive-deps
   const tagCache = useRef<{ key: string; placed: PlacedLabel[] } | null>(null);
   const lineTags = useMemo(() => {
     if (!props.lineLabels || !model || model.empty || !model.labelLines.length) return [];

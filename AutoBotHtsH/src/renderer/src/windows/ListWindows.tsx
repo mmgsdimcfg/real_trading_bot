@@ -1,4 +1,7 @@
 // Update log
+// - [2026-11-30] type=feat (Index chart limit bands (user 2026-11-30: 상한가 / 하한가 구간 like the chart window): KOSPI / KOSDAQ ->
+//   서킷브레이커 1단계 (-8 %) and below, 코스피200 선물 -> its +/-8 % daily limits, 나스닥100 (ETF) -> the ETF's +/-30 % limits; none for
+//   KOSPI200 (no circuit breaker of its own), VKOSPI, the CME futures, USD/KRW and sector charts)
 // - [2026-11-30] type=feat (Index window, recommended round 4 (user batch choice): the 업종 panel shows 오늘 / 1주 / 1개월 change
 //   (sectorReturns) as a list or a heatmap (opts.idxSecPer / idxSecView); 알림 rules per card (change % or value, at / above or below;
 //   opts.idxAlerts; once a day, Windows notification + beep, display only); 분할: a second card's chart under the main one (opts.idxSplit))
@@ -1337,6 +1340,7 @@ export function IndexWindow({ win }: { win: Win }) {
             bars={c.data.bars}
             priceDigits={proxy ? 0 : 2}
             refClose={refClose}
+            priceLimits={proxy ? 'etf' : kf ? 'futures' : !sub && (sel === '0001' || sel === '1001') ? 'index' : undefined}
             crosshair={cross}
             viewCount={zoom[zoomKey] || undefined}
             onViewCount={(v) => setZoom((z) => ({ ...z, [zoomKey]: v }))}

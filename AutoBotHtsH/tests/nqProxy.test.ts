@@ -367,3 +367,19 @@ describe('[2026-11-30] 상한가 / 하한가 runs', () => {
     expect(limitRuns([100], () => null)).toEqual([]);
   });
 });
+
+import { limitsOf } from '../src/shared/order';
+
+describe('[2026-11-30] index window limit rules', () => {
+  it('futures +/-8 % on the 0.05 tick (2026-11-30 quote: 757.15 -> 817.70 / 696.60)', () => {
+    expect(limitsOf('futures', 757.15)).toEqual({ up: 817.7, down: 696.6 });
+  });
+  it('ETF +/-30 % on the 5 won tick; index circuit breaker -8 % downward only', () => {
+    expect(limitsOf('etf', 89800)).toEqual({ up: 116740, down: 62860 });
+    expect(limitsOf('stock', 89800)).toEqual({ up: 116700, down: 62900 });
+    expect(limitsOf('index', 2500)).toEqual({ down: 2300 });
+    const closes = [2400, 2300, 2290, 2350, 2650];
+    expect(limitRuns(closes, () => 2500, 'index')).toEqual([{ from: 1, to: 2, up: false, price: 2300 }]);
+    expect(limitRuns([817.7, 817.65], () => 757.15, 'futures')).toEqual([{ from: 0, to: 0, up: true, price: 817.7 }]);
+  });
+});
