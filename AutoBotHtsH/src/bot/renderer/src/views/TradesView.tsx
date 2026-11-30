@@ -2,6 +2,8 @@
  * Update log
  * - [2026-11-04] type=feat - Trade results from YYYYMMDD_buy_sell.log: headline numbers, cumulative realized P&L over the day,
  *   P&L by sell condition, and the trade table (Korean convention: gain red, loss blue)
+ * - [2026-11-30] type=feat - (user 2026-11-30) the 가상 rows / cells follow "제세금 포함" per method like the real ones: on = net
+ *   (as before), off = before costs (rangeResults paperOf / paperDaySum)
  * - [2026-11-11] type=feat - "제세금 포함" switch (store.feesIncluded, shared with 보유 현황): every P&L figure (KPIs, cumulative
  *   line, per-condition bars, table) is shown net of the estimated commission + sell tax (shared/fees) - the log's 수익금액 is gross
  * - [2026-11-27] type=feat - 매매 방식 · 모드별 결과 (user 2026-11-27): a table on top with one row per method and mode - 규칙 매매
@@ -24,12 +26,12 @@ import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { feeLabel, pnlKrw as netKrw, pnlPct as netPct } from '../../../shared/fees';
 import { sideExitKo, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
-import { paperSummary, type PaperBook, type PaperTrade } from '../../../shared/paper';
+import type { PaperBook, PaperTrade } from '../../../shared/paper';
 import { peek, put } from '../dataCache';
-import { paperKrw, usePaperBudget } from './PaperView';
+import { usePaperBudget } from './PaperView';
 import { paperAsOf } from '../../../shared/paper';
 import { liveNotes, unitInfos } from '../../../shared/methodUnits';
-import { isYmd, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults } from '../../../shared/rangeResults';
+import { isYmd, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 import { ymdDash } from '../../../shared/time';
 
 /** how often a range that contains the live day is read again */
@@ -100,12 +102,8 @@ export function TradesView() {
     [allTrades, net],
   );
   const byStrategy = useMemo(() => strategySummary(allRows), [allRows]);
-  const paperRow = (rows: PaperTrade[] | null) => {
-    if (!rows) return null;
-    const s = paperSummary(rows);
-    const krw = rows.filter((t) => t.exitTs !== undefined).reduce((a, t) => a + (paperKrw(t.entry, budget.krw, { netPct: t.netPct ?? 0 }) || 0), 0);
-    return { buys: rows.length, sells: s.closed, wins: s.wins, pnlKrw: krw, open: s.open };
-  };
+  // [2026-11-30] net or before costs by the switch, like the real rows
+  const paperRow = (rows: PaperTrade[] | null) => (rows ? paperOf(paperDaySum(rows, budget.krw), net) : null);
   const paperSum: Record<PaperBook, ReturnType<typeof paperRow>> = { edge: paperRow(paperEdge), vwap: paperRow(paperVwap) };
   const trades = useMemo(() => (filter === 'all' ? allTrades : allTrades.filter((t) => strategyOfTrade(t) === filter)), [allTrades, filter]);
   // net figures need the buy price, the sell price and the quantity of the sell block; a sell without them stays gross
@@ -331,7 +329,7 @@ export function TradesView() {
               <th className="num">매수<ColGrip cols={sumCols} i={3} /></th>
               <th className="num">매도 (청산)<ColGrip cols={sumCols} i={4} /></th>
               <th className="num">승률<ColGrip cols={sumCols} i={5} /></th>
-              <th className="num" title="실제 = 로그의 실현 손익 (제세금 포함 스위치 반영) · 가상 = 1회 매수 상한 금액으로 샀다고 본 순손익 (비용 차감)">손익<ColGrip cols={sumCols} i={6} /></th>
+              <th className="num" title="실제 = 로그의 실현 손익 · 가상 = 1회 매수 상한 금액으로 샀다고 본 손익 - 둘 다 제세금 포함 스위치 반영">손익<ColGrip cols={sumCols} i={6} /></th>
               <th>내역 위치<ColGrip cols={sumCols} i={7} /></th>
             </tr>
           </thead>
@@ -348,7 +346,7 @@ export function TradesView() {
                   ? null
                   : mode === 'live'
                     ? realOf(rangeSum.real[s])
-                    : rangeSum.paper[s as PaperBook];
+                    : paperOf(rangeSum.paper[s as PaperBook], net);
               const sel = isDay && mode === 'live' && filter === s;
               const openN = mode === 'paper' ? (isDay ? paperSum[s as PaperBook]?.open : rangeSum?.paper[s as PaperBook].open) || 0 : 0;
               const unk = d && 'unknown' in d ? Number((d as { unknown?: number }).unknown) || 0 : 0;
@@ -430,9 +428,9 @@ export function TradesView() {
                     <td className="mono">{ymdDash(d.date)}</td>
                     {cell(r.rule)}
                     {cell(r.edge)}
-                    {cell(d.paper.edge)}
+                    {cell(paperOf(d.paper.edge, net))}
                     {cell(r.vwap)}
-                    {cell(d.paper.vwap)}
+                    {cell(paperOf(d.paper.vwap, net))}
                     {cell(tot)}
                   </tr>
                 );
@@ -447,9 +445,9 @@ export function TradesView() {
                     </td>
                     {cell(r.rule)}
                     {cell(r.edge)}
-                    {cell(rangeSum.paper.edge)}
+                    {cell(paperOf(rangeSum.paper.edge, net))}
                     {cell(r.vwap)}
-                    {cell(rangeSum.paper.vwap)}
+                    {cell(paperOf(rangeSum.paper.vwap, net))}
                     {cell(tot)}
                   </tr>
                 );
@@ -463,7 +461,7 @@ export function TradesView() {
               )}
             </tbody>
           </table>
-          <p className="muted small">칸 = 손익 · 매수 / 매도(청산) 건수. 실제 = 로그의 실현 손익{net ? ' (제세금 포함)' : ''}, 가상 = 1회 매수 상한 금액으로 샀다고 본 순손익. 날짜를 누르면 그날 내역을 엽니다.</p>
+          <p className="muted small">칸 = 손익 · 매수 / 매도(청산) 건수. 실제 = 로그의 실현 손익{net ? ' (제세금 포함)' : ''}, 가상 = 1회 매수 상한 금액으로 샀다고 본 손익{net ? ' (제세금 포함)' : ' (비용 차감 전)'}. 날짜를 누르면 그날 내역을 엽니다.</p>
         </div>
       )}
       {period === 'day' && (<>

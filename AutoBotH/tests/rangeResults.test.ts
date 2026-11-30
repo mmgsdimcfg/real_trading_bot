@@ -21,7 +21,8 @@ describe('results of a day and of a range', () => {
     expect(d.real.vwap.winsNet).toBe(0);
     expect(d.real.edge).toMatchObject({ buys: 0, sells: 0, pnlKrw: 0 });
     // 10 shares x 10,000: +2% and -1% of 100,000
-    expect(d.paper.edge).toEqual({ buys: 3, sells: 2, wins: 1, open: 1, pnlKrw: 1000 });
+    // [2026-11-30] no exit price in these rows: the gross figures are the net ones
+    expect(d.paper.edge).toEqual({ buys: 3, sells: 2, wins: 1, open: 1, pnlKrw: 1000, pnlGross: 1000, winsGross: 1 });
     expect(d.paper.vwap).toBeNull();
   });
 
@@ -88,5 +89,25 @@ describe('CSV of a range', () => {
     expect(net[0]).toContain('규칙 실제 손익(제세금 포함)');
     expect(Number(net[1].split(',')[4])).toBeLessThan(1000);
     expect(rangeCsv([], false).slice(1).trimEnd().split('\r\n')).toHaveLength(1);
+  });
+});
+
+import { paperDaySum, paperOf, rangeCsv as rangeCsv2 } from '../src/shared/rangeResults';
+
+describe('[2026-11-30] paper results follow 제세금 포함', () => {
+  it('gross = qty x (exit - entry), wins by price; paperOf picks net or gross; CSV too', () => {
+    const t = (entry: number, exit: number, netPct: number): PaperTrade => ({ code: '000001', group: 'watch', session: 'regular', name: 'X', entryTs: 0, entry, exitTs: 1, exit, netPct });
+    const s = paperDaySum([t(10000, 10050, 0.27), t(10000, 10000, -0.23)], 100_000);
+    expect(s).toMatchObject({ pnlKrw: 40, wins: 1, pnlGross: 500, winsGross: 1 });
+    expect(paperOf(s, true)).toMatchObject({ pnlKrw: 40, wins: 1 });
+    expect(paperOf(s, false)).toMatchObject({ pnlKrw: 500, wins: 1 });
+    expect(paperOf(null, true)).toBeNull();
+    // a sum stored before the gross fields: net figures either way
+    expect(paperOf({ buys: 1, sells: 1, wins: 1, open: 0, pnlKrw: 7 } as unknown as typeof s, false)).toMatchObject({ pnlKrw: 7 });
+    const d = { date: '20261130', real: { rule: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 }, edge: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 }, vwap: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 } }, paper: { edge: s, vwap: null } };
+    const NL = String.fromCharCode(13, 10);
+    expect(rangeCsv2([d], false).split(NL)[1]).toContain(',2,2,1,500,');
+    expect(rangeCsv2([d], true).split(NL)[1]).toContain(',2,2,1,40,');
+    expect(rangeCsv2([d], true).split(NL)[0]).toContain('Edge AI 가상 손익(가상, 제세금 포함)');
   });
 });

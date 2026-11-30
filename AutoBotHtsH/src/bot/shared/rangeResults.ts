@@ -3,6 +3,8 @@
  * - [2026-11-27] type=feat - Results per trading method and mode over a date range (user 2026-11-27: 주간 / 월간): one DayResults
  *   per day (real trades of the daily buy_sell log by method, paper trades of both books), their sum, and the week / month a day
  *   belongs to. Pure functions - the main process reads the files, the 매매 결과 tab shows them
+ * - [2026-11-30] type=feat - (user 2026-11-30: 매매 방식별 제세금 포함) paper sums carry the gross figure too (pnlGross / winsGross:
+ *   qty x (exit - entry), before costs) so the 가상 rows follow the "제세금 포함" switch like the real ones (paperOf); the CSV as well
  */
 
 import { pnlKrw as feePnl } from './fees';
@@ -29,6 +31,16 @@ export interface PaperSum {
   open: number;
   /** net KRW of the closed trades, sized with the bot's per-order budget */
   pnlKrw: number;
+  /** [2026-11-30] the same before costs (qty x (exit - entry); a trade without an exit price counts its net figure) and its wins */
+  pnlGross: number;
+  winsGross: number;
+}
+
+/** [2026-11-30] a paper sum as the 매매 결과 table shows it: net (pnlKrw / wins) or gross (pnlGross / winsGross; a sum made before
+ *  the gross fields existed shows its net figures) */
+export function paperOf(p: PaperSum | null | undefined, net: boolean): { buys: number; sells: number; wins: number; open: number; pnlKrw: number } | null {
+  if (!p) return null;
+  return net ? { buys: p.buys, sells: p.sells, wins: p.wins, open: p.open, pnlKrw: p.pnlKrw } : { buys: p.buys, sells: p.sells, wins: p.winsGross ?? p.wins, open: p.open, pnlKrw: p.pnlGross ?? p.pnlKrw };
 }
 export interface DayResults {
   /** YYYYMMDD */
@@ -46,17 +58,23 @@ export interface RangeResults {
 }
 
 const zeroReal = (): MethodSum => ({ buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 });
-const zeroPaper = (): PaperSum => ({ buys: 0, sells: 0, wins: 0, open: 0, pnlKrw: 0 });
+const zeroPaper = (): PaperSum => ({ buys: 0, sells: 0, wins: 0, open: 0, pnlKrw: 0, pnlGross: 0, winsGross: 0 });
 
 export function paperDaySum(rows: PaperTrade[], budget: number): PaperSum {
   const s = paperSummary(rows);
   let krw = 0;
+  let gross = 0;
+  let winsGross = 0;
   for (const t of rows) {
     if (t.exitTs === undefined || !(t.entry > 0)) continue;
     const q = Math.floor(budget / t.entry);
-    if (q > 0) krw += (q * t.entry * (t.netPct ?? 0)) / 100;
+    const netK = q > 0 ? (q * t.entry * (t.netPct ?? 0)) / 100 : 0;
+    krw += netK;
+    const g = t.exit && t.exit > 0 ? q * (t.exit - t.entry) : netK;
+    gross += g;
+    if (t.exit && t.exit > 0 ? t.exit > t.entry : (t.netPct ?? 0) > 0) winsGross++;
   }
-  return { buys: rows.length, sells: s.closed, wins: s.wins, open: s.open, pnlKrw: krw };
+  return { buys: rows.length, sells: s.closed, wins: s.wins, open: s.open, pnlKrw: krw, pnlGross: gross, winsGross };
 }
 
 export function dayResults(date: string, trades: Trade[], paper: Record<PaperBook, PaperTrade[] | null>, budget: number): DayResults {
@@ -147,12 +165,12 @@ export function rangeCsv(days: DayResults[], net: boolean): string {
   const cols: [string, (d: { real: Record<TradeStrategy, MethodSum>; paper: Record<PaperBook, PaperSum | null> }) => (number | '')[]][] = [];
   const real = (k: TradeStrategy) => (d: { real: Record<TradeStrategy, MethodSum> }): number[] => [d.real[k].buys, d.real[k].sells, net ? d.real[k].winsNet : d.real[k].wins, net ? d.real[k].pnlNet : d.real[k].pnlKrw];
   const pap = (k: PaperBook) => (d: { paper: Record<PaperBook, PaperSum | null> }): (number | '')[] => {
-    const x = d.paper[k];
+    const x = paperOf(d.paper[k], net);
     return x ? [x.buys, x.sells, x.wins, x.pnlKrw] : ['', '', '', ''];
   };
   cols.push(['규칙 실제', real('rule')], ['Edge AI 실제', real('edge')], ['Edge AI 가상', pap('edge')], ['VWAP 실제', real('vwap')], ['VWAP 가상', pap('vwap')]);
   const pnlKo = net ? '손익(제세금 포함)' : '손익';
-  const head = ['날짜', ...cols.flatMap(([n], i) => ['매수', '매도', '승', i === 0 || i === 1 || i === 3 ? pnlKo : '손익(가상)'].map((f) => `${n} ${f}`)), '실제 합계 매수', '실제 합계 매도', `실제 합계 ${pnlKo}`];
+  const head = ['날짜', ...cols.flatMap(([n], i) => ['매수', '매도', '승', i === 0 || i === 1 || i === 3 ? pnlKo : net ? '손익(가상, 제세금 포함)' : '손익(가상)'].map((f) => `${n} ${f}`)), '실제 합계 매수', '실제 합계 매도', `실제 합계 ${pnlKo}`];
   const line = (label: string, d: { real: Record<TradeStrategy, MethodSum>; paper: Record<PaperBook, PaperSum | null> }) => {
     const r = (['rule', 'edge', 'vwap'] as TradeStrategy[]).map((k) => real(k)(d));
     return [label, ...cols.flatMap(([, f]) => f(d)), r.reduce((a, x) => a + x[0], 0), r.reduce((a, x) => a + x[1], 0), r.reduce((a, x) => a + x[3], 0)].map(csvCell).join(',');
