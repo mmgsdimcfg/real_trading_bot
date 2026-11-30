@@ -295,3 +295,26 @@ describe('strategy settings sections', () => {
     expect(pctHint('EDGE_TP_PCT', 0.02)).toBe('= 2.00%'); // a ratio key stays a ratio
   });
 });
+
+import { paperEval, paperTradesFor } from '../src/shared/paper';
+import { pnlKrw as feeKrw } from '../src/shared/fees';
+
+describe('[2026-11-30] 가상 매매 제세금 포함', () => {
+  const t = (entry: number, exit: number | undefined, netPct: number | undefined) => ({ code: '000001', group: 'watch' as const, session: 'regular' as const, name: 'X', entryTs: 0, entry, ...(exit === undefined ? {} : { exitTs: 1, exit, netPct }) });
+  it('on: as logged; off: closed trades before costs, an exit-less close keeps its net figure, open trades untouched', () => {
+    const list = [t(10000, 10100, 0.77), t(10000, undefined, undefined), { ...t(10000, 1, -0.2), exit: undefined }];
+    expect(paperTradesFor(list, true)).toBe(list);
+    const g = paperTradesFor(list, false);
+    expect(g[0].netPct).toBeCloseTo(1, 9);
+    expect(g[1]).toBe(list[1]);
+    expect(g[2].netPct).toBe(-0.2);
+  });
+  it('open position: gross, or net of the costs of selling now (the 보유 현황 rule)', () => {
+    expect(paperEval(10000, 10100, 100_000, false)).toEqual({ pct: 1.0000000000000009, krw: 1000 });
+    const n = paperEval(10000, 10100, 100_000, true)!;
+    expect(n.krw).toBeCloseTo(feeKrw(10000, 10100, 10, true), 9);
+    expect(n.krw).toBeLessThan(1000);
+    expect(paperEval(undefined, 10100, 100_000, true)).toBeNull();
+    expect(paperEval(10000, 0, 100_000, false)).toBeNull();
+  });
+});

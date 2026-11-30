@@ -33,6 +33,8 @@
  * - [2026-11-25] type=feat - 청산 사유 정규장 종가 청산 / NXT 마감 청산, (추정) when the close used the last price seen
  * - [2026-11-25] type=feat - the exits line says when they were set by hand (server model_label differs) and shows the model's
  * - [2026-11-27] type=feat - Column widths adjustable by dragging a header edge (useColWidths; double click / 열 너비 초기화 = default)
+ * - [2026-11-30] type=feat - "제세금 포함" (user 2026-11-30, the switch shared with 보유 현황 / 매매 결과 / 매매 방식 현황): on = the
+ *   logged net results and open positions net of the selling costs; off = before costs (paperTradesFor / paperEval)
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -40,14 +42,16 @@ import { useStore } from '../store';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
 import { NxtTag } from '../components/NxtTag';
 import { fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
+import { feeLabel } from '../../../shared/fees';
 import { fmtKstTime } from '../../../shared/time';
 import {
   PAPER_EXIT_KO,
   PAPER_GROUP_KO,
   PAPER_SESSION_KO,
   PAPER_STAGE_KO,
-  paperOpenPct,
+  paperEval,
   paperSummary,
+  paperTradesFor,
   sortStatusRows,
   type PaperGroup,
   type PaperStatus,
@@ -197,7 +201,10 @@ export function PaperView() {
   const statusPrice = useMemo(() => new Map((pst?.symbols || []).map((x) => [x.code, x.price])), [pst]);
 
   const [grp, setGrp] = useState<'all' | PaperGroup>('all');
-  const allTrades = res && res.day === day ? res.trades : [];
+  // [2026-11-30] "제세금 포함": every figure below follows it
+  const net = useStore((s) => s.feesIncluded);
+  const setNet = useStore((s) => s.setFeesIncluded);
+  const allTrades = useMemo(() => paperTradesFor(res && res.day === day ? res.trades : [], net), [res, day, net]);
   const trades = useMemo(() => (grp === 'all' ? allTrades : allTrades.filter((t) => t.group === grp)), [allTrades, grp]);
   const groupCount = (g: PaperGroup) => allTrades.filter((t) => t.group === g).length;
   const stRows = useMemo(() => sortStatusRows((pst?.symbols || []).filter((x) => grp === 'all' || x.group === grp)), [pst, grp]);
@@ -289,6 +296,9 @@ export function PaperView() {
             </button>
           ))}
         </div>
+        <label className="check" title={`켜면 손익에서 추정 비용을 뺍니다 (${feeLabel()}) - 보유 중은 지금 판다고 본 비용. 보유 현황 / 매매 결과와 같은 설정`}>
+          <input type="checkbox" checked={net} onChange={(e) => setNet(e.target.checked)} /> 제세금 포함
+        </label>
       </div>
       <div className="kpis">
         <div className="kpi">
@@ -321,7 +331,7 @@ export function PaperView() {
           <b>{sum.closed ? `${(sum.winRate * 100).toFixed(0)}% (${sum.wins}/${sum.closed})` : '-'}</b>
         </div>
         <div className="kpi">
-          <span>순손익 합계</span>
+          <span>{net ? '순손익 합계 (제세금 포함)' : '손익 합계 (비용 차감 전)'}</span>
           <b
             className={pnlClass(sum.closed ? sumKrw : undefined)}
             title={`평균 % = 순손익 합계 금액 / 총매수액 (거래당 단순 평균 ${sum.closed ? fmtPct(sum.meanPct) : '-'}) · ${krwTip}`}
@@ -385,7 +395,7 @@ export function PaperView() {
               <th className="num" title="가상 보유 중이면 그 매수가, 오늘 청산했으면 마지막 거래의 매수가">매수가<ColGrip cols={paperSymCols} i={3} /></th>
               <th className="num" title={krwTip}>수량<ColGrip cols={paperSymCols} i={4} /></th>
               <th className="num" title={krwTip}>총매수액<ColGrip cols={paperSymCols} i={5} /></th>
-              <th className="num" title="가상 보유 중 = 현재가 기준 평가 수익률, 청산 = 마지막 거래의 순수익률 (수수료·세금 뺌)">수익률<ColGrip cols={paperSymCols} i={6} /></th>
+              <th className="num" title={`가상 보유 중 = 현재가 기준 평가 수익률, 청산 = 마지막 거래의 수익률 - ${net ? '수수료·세금 뺌' : '비용 차감 전'}`}>수익률<ColGrip cols={paperSymCols} i={6} /></th>
               <th className="num" title={krwTip}>수익금<ColGrip cols={paperSymCols} i={7} /></th>
               <th className="num">마지막 봉<ColGrip cols={paperSymCols} i={8} /></th>
               <th className="num">봉 수<ColGrip cols={paperSymCols} i={9} /></th>
@@ -400,7 +410,8 @@ export function PaperView() {
               const price = quotes[x.code]?.price ?? x.price;
               const buy = x.position?.entry ?? tr?.open?.entry ?? tr?.last?.entry;
               const held = !!(x.position || tr?.open);
-              const pct = held ? (buy && price ? (price / buy - 1) * 100 : undefined) : tr?.last?.netPct;
+              const ev = held ? paperEval(buy, price, orderKrw, net) : null;
+              const pct = held ? ev?.pct : tr?.last?.netPct;
               return (
               <tr key={x.code} onClick={() => go(x.code)} onDoubleClick={() => showCode(x.code)} title={DBL_TIP} className={x.position ? 'row-held' : undefined}>
                 <td>
@@ -414,7 +425,7 @@ export function PaperView() {
                   {pct !== undefined ? `${fmtPct(pct)}${held ? '' : ' 청산'}` : '-'}
                 </td>
                 <td className={`num ${pnlClass(pct)}`} title={krwTip}>
-                  {fmtKrw(held ? paperKrw(buy, orderKrw, { price }) : tr?.last ? paperKrw(buy, orderKrw, { netPct: tr.last.netPct ?? 0 }) : undefined)}
+                  {fmtKrw(held ? ev?.krw : tr?.last ? paperKrw(buy, orderKrw, { netPct: tr.last.netPct ?? 0 }) : undefined)}
                 </td>
                 <td className="num mono">{x.bar || '-'}</td>
                 <td className="num">{x.bars || '-'}</td>
@@ -465,7 +476,8 @@ export function PaperView() {
           <tbody>
             {open.map((t) => {
               const price = quotes[t.code]?.price ?? statusPrice.get(t.code);
-              const pct = paperOpenPct(t, price);
+              const ev = paperEval(t.entry, price, orderKrw, net);
+              const pct = ev?.pct;
               return (
                 <tr key={`${t.code}-${t.entryTs}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
                   <td className="mono">{fmtKstTime(t.entryTs)}</td>
@@ -479,7 +491,7 @@ export function PaperView() {
                   <td className="num">{t.prob !== undefined ? t.prob.toFixed(3) : '-'}</td>
                   <td className="num">{fmtInt(price)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
-                  <td className={`num ${pnlClass(pct)}`}>{fmtKrw(paperKrw(t.entry, orderKrw, { price }))}</td>
+                  <td className={`num ${pnlClass(pct)}`}>{fmtKrw(ev?.krw)}</td>
                   <td className="num">{fmtInt(t.tpPx)}</td>
                   <td className="num">{fmtInt(t.slPx)}</td>
                   <td className="reason">{t.trigger}</td>
@@ -514,7 +526,7 @@ export function PaperView() {
               <th>청산 사유<ColGrip cols={paperDoneCols} i={7} /></th>
               <th className="num">보유(분)<ColGrip cols={paperDoneCols} i={8} /></th>
               <th className="num">확률<ColGrip cols={paperDoneCols} i={9} /></th>
-              <th className="num">순수익률<ColGrip cols={paperDoneCols} i={10} /></th>
+              <th className="num">{net ? '순수익률' : '수익률'}<ColGrip cols={paperDoneCols} i={10} /></th>
               <th className="num" title={krwTip}>순손익<ColGrip cols={paperDoneCols} i={11} /></th>
             </tr>
           </thead>

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-11-30] type=feat - paperTradesFor() / paperEval(): the 가상 매매 tab's "제세금 포함" (closed trades before costs when off,
+ *   open positions net of the selling costs when on)
  * - [2026-11-25] type=feat - trading kinds combined in the control tab (user 2026-11-25, Codex review): 규칙 매매 (server r001
  *   RULE_BUY_ENABLED) / Edge AI 가상 매매 (EDGE_ONLY_MODE) / 반등 알림 (AutoBotHtsH app setting): RULE_BUY_KEY, parseRuleBuy, TRADE_KIND_KO,
  *   comboLabel, comboChanges (never touches TRADING_STRATEGY_MODE)
@@ -25,6 +27,8 @@
  * - [2026-11-20] type=feat - status log_only (server EDGE_ONLY_LOG_ONLY) + stage candidate
  * - [2026-11-20] type=feat - stages fund (ETF/ETN not paper-bought) and sl_today (stopped out today, no re-entry) - server r022
  */
+
+import { pnlKrw as feePnlKrw, pnlPct as feePnlPct } from './fees';
 
 export type PaperGroup = 'watch' | 'collector';
 export const PAPER_GROUP_KO: Record<PaperGroup, string> = { watch: '감시 종목', collector: '수집기 종목' };
@@ -324,6 +328,23 @@ export function paperSummary(trades: PaperTrade[]): PaperSummary {
 /** unrealized % of an open trade at `price` (no costs - the trade is not closed) */
 export const paperOpenPct = (t: PaperTrade, price: number | undefined): number | undefined =>
   price && price > 0 && t.entry > 0 ? (price / t.entry - 1) * 100 : undefined;
+
+/** [2026-11-30] the trades as the 가상 매매 tab shows them under "제세금 포함": on = as logged (netPct is net of costs), off = each
+ *  closed trade with an exit price gets its before-costs return in netPct (a trade without an exit price keeps its net figure) */
+export function paperTradesFor(trades: PaperTrade[], net: boolean): PaperTrade[] {
+  if (net) return trades;
+  return trades.map((t) => (t.exitTs !== undefined && t.exit && t.exit > 0 && t.entry > 0 ? { ...t, netPct: (t.exit / t.entry - 1) * 100 } : t));
+}
+
+/** [2026-11-30] an open virtual position at `price`, sized with the per-order budget: % and KRW, net of the estimated costs of selling
+ *  now when `net` (the 보유 현황 rule) */
+export function paperEval(entry: number | undefined, price: number | undefined, budget: number, net: boolean): { pct: number; krw: number } | null {
+  if (!entry || !(entry > 0) || !price || !(price > 0)) return null;
+  const q = Math.floor(budget / entry);
+  if (!net) return { pct: (price / entry - 1) * 100, krw: q * (price - entry) };
+  const qq = Math.max(1, q);
+  return { pct: feePnlPct(entry, price, qq, true), krw: q > 0 ? feePnlKrw(entry, price, q, true) : 0 };
+}
 
 // ---- mode (r016 get EDGE_ONLY_MODE) ----
 
