@@ -209,6 +209,10 @@ interface Props {
   onRemovePane?: (key: string) => void;
   /** volume pane under the price pane (default on) */
   volume?: boolean;
+  /** [2026-11-30] decimals of prices shown as text (axis, tags, OHLC, tooltip); 0 = whole won (default). Index charts: 2 */
+  priceDigits?: number;
+  /** [2026-11-30] hover crosshair lines + price tag (default on) */
+  crosshair?: boolean;
 }
 
 function niceTicks(lo: number, hi: number, count = 5): number[] {
@@ -350,6 +354,9 @@ const fmtNum = (v: number | undefined, d = 1) => {
 export function PriceChart(props: Props) {
   const { bars, warm = [], warmBot = [], kind, n, indicators, trades, buyPrice, date, xTicks = [], interactive = false, tooltip = true, onHover } = props;
   const P = props.params ?? HTS_PARAMS;
+  const pd = props.priceDigits ?? 0;
+  /** a price as text: whole won, or `pd` decimals (index values) */
+  const fp = (v: number) => (pd ? v.toLocaleString('ko-KR', { minimumFractionDigits: pd, maximumFractionDigits: pd }) : fmtInt(v));
   const chartStyle = props.style ?? 'candle';
   const showSignals = props.signals ?? true;
   const intraday = kind === 'tick' || kind === 'min';
@@ -609,7 +616,7 @@ export function PriceChart(props: Props) {
       const lastV = vis.length ? n.s[vis[vis.length - 1].i] : undefined;
       return {
         name: n.name,
-        value: ok(lastV) ? fmtInt(Math.round(lastV)) : undefined,
+        value: ok(lastV) ? (pd ? fp(lastV) : fmtInt(Math.round(lastV))) : undefined,
         color: n.color,
         pts: vis.map((sl) => [sl.x, sy(n.s[sl.i])] as [number, number]),
       };
@@ -946,7 +953,7 @@ export function PriceChart(props: Props) {
             <g key={p}>
               <line x1={L} x2={L + W} y1={model.sy(p)} y2={model.sy(p)} className="pc-grid" />
               <text x={axisX} y={model.sy(p) + 3.5} className="pc-axis" textAnchor={anchorAxis}>
-                {fmtInt(p)}
+                {Number.isInteger(p) ? fmtInt(p) : fp(p)}
               </text>
             </g>
           ))}
@@ -1060,7 +1067,7 @@ export function PriceChart(props: Props) {
               <tspan className="pc-legend-name">{barWhen(infoSlot.b, kind)}</tspan>
               {([['시', infoSlot.b.o], ['고', infoSlot.b.h], ['저', infoSlot.b.l], ['종', infoSlot.b.c]] as [string, number][]).map(([name, v], k) => (
                 <tspan key={name} dx={k ? 7 : 9}>
-                  {name} <tspan className={`pc-legend-val ${tone(v, infoRef)}`}>{fmtInt(v)}</tspan>
+                  {name} <tspan className={`pc-legend-val ${tone(v, infoRef)}`}>{fp(v)}</tspan>
                   {infoRef ? <tspan className={`pc-legend-pct ${tone(v, infoRef)}`} dx={3}>{signedPct(v, infoRef)}</tspan> : null}
                 </tspan>
               ))}
@@ -1076,7 +1083,7 @@ export function PriceChart(props: Props) {
               <g key={`h${i}`}>
                 <line x1={L} x2={L + W} y1={model.sy(p)} y2={model.sy(p)} className="pc-hline" />
                 <text x={L + 4} y={model.sy(p) - 3} className="pc-label">
-                  {fmtInt(p)}
+                  {fp(p)}
                   {drawRef ? <tspan className={`pc-hline-pct ${p > drawRef ? 'up' : p < drawRef ? 'dn' : ''}`}>{` (${signedPct(p, drawRef)})`}</tspan> : null}
                 </text>
               </g>
@@ -1179,10 +1186,10 @@ export function PriceChart(props: Props) {
                     <line x1={g.x0} x2={k === daySegs.length - 1 ? L + W : g.x1} y1={model.sy(g.ref)} y2={model.sy(g.ref)} className="pc-ref" />
                     {(k === daySegs.length - 1 ? L + W : g.x1) - g.x0 > 96 ? (
                       <text x={g.x0 + 4} y={model.sy(g.ref) - 3} className="pc-label pc-ref-label">
-                        전일 종가 {fmtInt(g.ref)}
+                        전일 종가 {fp(g.ref)}
                       </text>
                     ) : (
-                      <title>전일 종가 {fmtInt(g.ref)}</title>
+                      <title>전일 종가 {fp(g.ref)}</title>
                     )}
                   </g>
                 ) : null,
@@ -1191,7 +1198,7 @@ export function PriceChart(props: Props) {
                 <g>
                   <line x1={L} x2={L + W} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
                   <text x={L + 4} y={model.sy(refPrice) - 3} className="pc-label pc-ref-label">
-                    전일 종가 {fmtInt(refPrice)}
+                    전일 종가 {fp(refPrice)}
                   </text>
                 </g>
               )}
@@ -1231,17 +1238,17 @@ export function PriceChart(props: Props) {
             const ref = intraday ? refPrice : refCloseAt(bars, last.i, false);
             const c = last.b.c;
             const cls = ref === undefined ? (c >= last.b.o ? 'up' : 'dn') : c > ref ? 'up' : c < ref ? 'dn' : 'flat';
-            return <PriceTag x={L + W + 2} y={model.sy(c)} text={fmtInt(c)} sub={ref ? signedPct(c, ref) : undefined} cls={cls} />;
+            return <PriceTag x={L + W + 2} y={model.sy(c)} text={fp(c)} sub={ref ? signedPct(c, ref) : undefined} cls={cls} />;
           })()}
 
           {/* hover */}
-          {h && (
+          {h && props.crosshair !== false && (
             <g pointerEvents="none">
               <line x1={h.x} x2={h.x} y1={TOP} y2={bottom} className="pc-cross" />
               {hoverY !== null ? (
                 <>
                   <line x1={L} x2={L + W} y1={hoverY} y2={hoverY} className="pc-cross" />
-                  {axis === 'right' && <PriceTag x={L + W + 2} y={hoverY} text={fmtInt(model.py(hoverY))} cls="cross" />}
+                  {axis === 'right' && <PriceTag x={L + W + 2} y={hoverY} text={fp(model.py(hoverY))} cls="cross" />}
                 </>
               ) : (
                 <line x1={L} x2={L + W} y1={model.sy(h.b.c)} y2={model.sy(h.b.c)} className="pc-cross" />
@@ -1326,10 +1333,10 @@ export function PriceChart(props: Props) {
               : fmtKstDateTime(h.b.t).slice(0, 10) + (kind === 'week' ? ' 주' : kind === 'month' ? ' 월' : '')}
           </b>
           <div className="pc-ohlc">
-            <span>시 {fmtInt(h.b.o)}</span>
-            <span>고 {fmtInt(h.b.h)}</span>
-            <span>저 {fmtInt(h.b.l)}</span>
-            <span>종 {fmtInt(h.b.c)}</span>
+            <span>시 {fp(h.b.o)}</span>
+            <span>고 {fp(h.b.h)}</span>
+            <span>저 {fp(h.b.l)}</span>
+            <span>종 {fp(h.b.c)}</span>
             <span>량 {fmtInt(h.b.v)}</span>
             {h.prevClose ? (
               <span className={h.b.c > h.prevClose ? 'gain' : h.b.c < h.prevClose ? 'loss' : ''}>

@@ -1,4 +1,9 @@
 // Update log
+// - [2026-11-30] type=feat (Index window chart (user 2026-11-30: crosshair + tooltip, and the recommended extras): 십자선 / 툴팁 check
+//   boxes in the 지표 menu (on at first, opts.idxCross / idxTip); index values with 2 decimals on the axis, tags, OHLC line and tooltip
+//   (they were rounded to whole points); the change % / 전일 종가 line count from the official previous close (index quote, futures
+//   quote, ETF base price); ⟲ resets zoom and pan, the zoom is kept per card + bar size while the window is open; the toolbar shows the
+//   bar count and the server note; a click on the chart closes an open menu)
 // - [2026-11-30] type=feat (Index window: drawing tools (user 2026-11-30) - the chart window's 선택 / 수평선 / 추세선 / 지우기. Lines are
 //   kept per card (opts.idxDraw[index code | nq | nqf]) and shown on every bar size)
 // - [2026-11-30] type=feat (Index window: chart style select (user 2026-11-30) - 캔들 / OHLC 바 / 라인, the chart window's choice, kept
@@ -601,6 +606,17 @@ export function IndexWindow({ win }: { win: Win }) {
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
   const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : sel, kind, n, index: true };
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
+  /** [2026-11-30] hover crosshair and the floating value box (on at first) */
+  const cross = win.opts.idxCross !== false;
+  const tip = win.opts.idxTip !== false;
+  // [2026-11-30] the official previous close (the cards' change basis) for the chart's change % / 전일 종가 line
+  const iq = useCall<IndexQuote>('index', [sel], 60000, !proxy && !fut);
+  const pq = useCall<Quote>('quote', [NQ_PROXY.code], 60000, proxy);
+  const refClose = proxy ? pq.data?.prevClose : fut ? nq.data?.prevClose : iq.data ? iq.data.value - iq.data.change : undefined;
+  /** [2026-11-30] wheel zoom kept per card + bar size while the window is open; ⟲ resets it */
+  const [zoom, setZoom] = useState<Record<string, number>>({});
+  const [chartKey, setChartKey] = useState(0);
+  const zoomKey = `${sel}/${kind}/${n}`;
   // the 5 / 15 / 30 minute returns always come from 1-minute bars, whatever the chart shows
   const proxy1 = useCall<ChartRes>('chart', [{ code: NQ_PROXY.code, kind: 'min', n: 1, days: 1 }], 60000, proxy && !(kind === 'min' && n === 1));
   const minBars = fut ? nq.data?.bars : proxy ? (kind === 'min' && n === 1 ? c.data?.bars : proxy1.data?.bars) : undefined;
@@ -676,6 +692,12 @@ export function IndexWindow({ win }: { win: Win }) {
                 <label className="check" title="이동평균·일목 등 가격 차트의 선마다 이름을 빈 곳에 표시">
                   <input type="checkbox" checked={tags} onChange={(e) => setOpts(win.id, { idxTags: e.target.checked })} /> 선 이름
                 </label>
+                <label className="check" title="마우스 위치에 가로 · 세로 점선과 가격표">
+                  <input type="checkbox" checked={cross} onChange={(e) => setOpts(win.id, { idxCross: e.target.checked })} /> 십자선
+                </label>
+                <label className="check" title="마우스가 가리키는 봉의 시가 · 고가 · 저가 · 종가 · 거래량 · 등락률과 지표 값을 떠 있는 상자로">
+                  <input type="checkbox" checked={tip} onChange={(e) => setOpts(win.id, { idxTip: e.target.checked })} /> 툴팁
+                </label>
                 <button className="mini" onClick={() => setPanel('params')}>
                   기간 설정…
                 </button>
@@ -688,7 +710,14 @@ export function IndexWindow({ win }: { win: Win }) {
           </button>
           {panel === 'params' && <ParamsDialog value={params} onSave={(p) => setOpts(win.id, { idxParams: p })} onClose={() => setPanel('')} />}
         </span>
-        <span className="muted small">{fut && kind === 'min' ? '선물 분봉은 약 10분 지연' : kind === 'min' && !proxy ? '최근 약 100봉' : ''}</span>
+        <button className="mini" onClick={() => (setChartKey((k) => k + 1), setZoom((z) => ({ ...z, [zoomKey]: 0 })))} title="확대·이동 초기화 (차트 더블클릭)">
+          ⟲
+        </button>
+        <span className="muted small">
+          {c.loading && !c.data ? '불러오는 중…' : c.data ? `${c.data.bars.length.toLocaleString()}봉` : ''}
+          {fut && kind === 'min' ? ' · 선물 분봉은 약 10분 지연' : kind === 'min' && !proxy ? ' · 지수 분봉은 최근 약 100봉' : ''}
+          {c.data?.note ? ` · ${c.data.note}` : ''}
+        </span>
       </div>
       {fut && (
         <div className="idx-note">
@@ -733,10 +762,16 @@ export function IndexWindow({ win }: { win: Win }) {
           </p>
         </div>
       )}
-      <div className="idx-chart" ref={box}>
+      <div className="idx-chart" ref={box} onMouseDown={() => panel && setPanel('')}>
         {c.data?.bars.length ? (
           <PriceChart
+            key={`${chartKey}/${zoomKey}`}
             bars={c.data.bars}
+            priceDigits={proxy ? 0 : 2}
+            refClose={refClose}
+            crosshair={cross}
+            viewCount={zoom[zoomKey] || undefined}
+            onViewCount={(v) => setZoom((z) => ({ ...z, [zoomKey]: v }))}
             kind={kind}
             n={n}
             indicators={ind}
@@ -753,7 +788,7 @@ export function IndexWindow({ win }: { win: Win }) {
             paneHeights={win.opts.idxPaneH as Record<string, number> | undefined}
             onPaneHeights={(m) => setOpts(win.id, { idxPaneH: m })}
             onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { idxVol: false }) : setOpts(win.id, { idxInd: ind.filter((x) => x !== k) }))}
-            trades={[]} date="" mode="index" axis="right" left={4} right={64} height={ch} interactive tooltip={false} />
+            trades={[]} date="" mode="index" axis="right" left={4} right={64} height={ch} interactive tooltip={tip} />
         ) : (
           <div className="empty small">{c.error || '지수 차트 불러오는 중…'}</div>
         )}
