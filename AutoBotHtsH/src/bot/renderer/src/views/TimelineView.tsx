@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-11-30] type=feat - (user 2026-11-30) 매수 평가 head: the method's buys today (real / paper, the last one vs the last bar),
+ *   the rule's deepest condition reached today and the same holding line as 매도 평가
  * - [2026-11-30] type=feat - (user 2026-11-30) 매도 평가 follows the method shown: its title / legend / empty text name the method, the
  *   head shows the method's holding (rule: position valued at the last bar, side: the bot's check with the gap to tp / sl, paper:
  *   entry and the gap to its tp / sl prices), a holding bought by another method says so with a button to that tab (sellHolder),
@@ -612,7 +614,7 @@ export function TimelineView() {
     return out;
   }, [sideKind, sideTl?.holding, paperOpen?.tpPx, paperOpen?.slPx]); // eslint-disable-line react-hooks/exhaustive-deps
   const otherHolder = holder.real && holder.real !== method ? holder.real : null;
-  const sellHead = (() => {
+  const holdLine = (() => {
     const pct = (v: number | undefined) => (v === undefined ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`);
     const cls = (v: number | undefined) => (v === undefined || v === 0 ? '' : v > 0 ? 'gain' : 'loss');
     if (!sideKind) {
@@ -654,6 +656,41 @@ export function TimelineView() {
       );
     }
     return null;
+  })();
+  const sellHead = holdLine;
+  // [2026-11-30] (user 2026-11-30 "매수 평가 칸도 같은 방식으로 보유 요약") the buy panel's head: the method's buys of the symbol today
+  // (real / paper, the last one against the last bar), how far the rule conditions got, and the same holding line as 매도 평가
+  const buyHead = (() => {
+    const buys = trades.filter((t) => t.side === 'BUY');
+    const realB = buys.filter((t) => !t.paper);
+    const paperB = buys.length - realB.length;
+    const last = buys[buys.length - 1];
+    const gap = last && lastPx && last.price > 0 ? (lastPx / last.price - 1) * 100 : undefined;
+    const depth = !sideKind && sym && buyConds.length ? sym.furthestOrderToday : undefined;
+    return (
+      <span className="tl-sell-pos" title={`${TRADE_STRATEGY_KO[method]} - 오늘 이 종목의 매수 (실제 체결${sideKind ? ' / 가상 매매' : ''})와 보유. 최근가 = 주가 차트의 마지막 봉`}>
+        <span>
+          오늘 매수 {realB.length}건{paperB ? ` · 가상 ${paperB}건` : ''}
+        </span>
+        {last && (
+          <span>
+            마지막 {fmtKstTime(last.ts).slice(0, 5)} {last.paper ? '가상 ' : ''}
+            {Number.isFinite(last.price) ? `${last.approx ? '≈' : ''}${fmtInt(last.price)}` : ''}
+            {gap !== undefined && (
+              <>
+                {' '}· 최근가 대비 <b className={gap > 0 ? 'gain' : gap < 0 ? 'loss' : ''}>{`${gap > 0 ? '+' : ''}${gap.toFixed(2)}%`}</b>
+              </>
+            )}
+          </span>
+        )}
+        {depth !== undefined && (
+          <span title="오늘 통과한 매수 조건 중 가장 깊은 순번 (조건 평가 순서, 전부 통과 = 주문 조건 충족)">
+            최고 도달 {depth < 0 ? '없음' : depth >= buyConds.length ? `전 조건 통과 (${buyConds.length})` : `${depth + 1}/${buyConds.length}`}
+          </span>
+        )}
+        {holdLine}
+      </span>
+    );
   })();
   // [2026-11-27] status line of a side tab: what the bot last said (never worked out here)
   const blockNote = (() => {
@@ -758,6 +795,7 @@ export function TimelineView() {
         <div className="charts">
           <div className="chart-head">
             <h4>{sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수 판정 - 1분봉마다 멈춘 단계 (위로 갈수록 주문에 가까움)` : '매수 평가 - 도달 깊이 (조건 평가 순서)'}</h4>
+            {buyHead}
             {!sideKind && (
               <YPick
                 side="매수"
