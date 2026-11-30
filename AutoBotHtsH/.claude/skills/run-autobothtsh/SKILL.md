@@ -48,7 +48,28 @@ Steps run in order. One step can hold several keys:
 | `{"selectHas":{"has":"분할 없음","label":"분할: KOSDAQ"}}` | picks an option in the `<select>` that has an option containing `has` |
 | `{"wait":ms}` / `{"shot":"name"}` / `{"eval":"js expression"}` | wait, screenshot, `page.evaluate` (result printed as JSON) |
 
-Long step lists can go in a file: `driver.mjs @steps.json <outDir>`.
+| `{"profile":8000,"top":30}` | CPU profile of the window for 8 s (CDP); prints busy ms and the functions with the most self time (the renderer bundle keeps function names) |
+
+Long step lists can go in a file: `driver.mjs @steps.json <outDir>`. Use a Windows path for the file (`/tmp` of Git Bash
+is not the `/tmp` Node sees).
+
+**Load / speed checks:** `HTSH_DEMO_TPS=20` makes the demo feed send 20 trades a second per symbol, like a busy stock (the
+default 1/s hides per-trade redraw costs). Zoom the chart out first, since costs grow with the visible bars: the wheel
+`eval` below shows all of them. Then use `profile`, or count long tasks / frames:
+
+```bash
+# steps file: 분봉, 일목 + ADX on, zoom out, then 8 s profile (2026-11-30: busy 4.7 s -> 3.4 s after the name-tag cache)
+[{"css":".mdi-win:has(.mdi-title:has-text(\"차트\")) button:text-is(\"분\")"},{"wait":3000},
+ {"css":".mdi-win:has(.mdi-title:has-text(\"차트\")) button:has-text(\"지표\")"},{"wait":400},
+ {"css":".ind-pop label:has-text(\"일목\")"},{"css":".ind-pop label:has-text(\"ADX\")"},
+ {"css":".mdi-win:has(.mdi-title:has-text(\"차트\")) .price-chart"},{"wait":2000},
+ {"eval":"(async()=>{const el=document.querySelector('.mdi-win .price-chart svg');const r=el.getBoundingClientRect();for(let i=0;i<40;i++){el.dispatchEvent(new WheelEvent('wheel',{deltaY:300,bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+200}));await new Promise(x=>setTimeout(x,30))}return 1})()"},
+ {"wait":3000},{"profile":8000,"top":30}]
+```
+
+```bash
+HTSH_DEMO_TPS=20 node .claude/skills/run-autobothtsh/driver.mjs @"<windows path>/perf.json" "$(node -p "require('os').tmpdir()")/autobothtsh-perf"
+```
 
 Example (checked in this session): the futures card, the 지표 menu, the 베이시스 pane, then the KOSPI daily chart with
 거래대금:

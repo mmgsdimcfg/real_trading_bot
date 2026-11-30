@@ -220,7 +220,9 @@ export class DemoFeed implements Feed {
     onStatus: (s: RtStatus, msg?: string) => void,
   ) {
     onStatus('on');
-    this.timer = setInterval(() => void this.emit(), 1000);
+    // screen tests: HTSH_DEMO_TPS=<n> trades a second per symbol (a busy stock's realtime load; default 1)
+    const tps = Math.max(1, Math.min(50, Number(process.env.HTSH_DEMO_TPS) || 1));
+    this.timer = setInterval(() => void this.emit(), Math.round(1000 / tps));
   }
 
   private async emit(): Promise<void> {

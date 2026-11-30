@@ -168,6 +168,41 @@ export function tickSize(price: number): number {
   return 1000;
 }
 
+/** [2026-11-30] KRX daily price limits of a base price (previous close): base +/- 30 %, cut to the tick of the resulting price toward
+ *  the base (2026-11-27 466100: base 18,210 -> 23,673 -> 상한가 23,650) */
+export function priceLimits(base: number): { up: number; down: number } | null {
+  if (!(base > 0)) return null;
+  const u = base * 1.3;
+  const d = base * 0.7;
+  return { up: Math.floor(u / tickSize(u) + 1e-9) * tickSize(u), down: Math.ceil(d / tickSize(d) - 1e-9) * tickSize(d) };
+}
+
+/** [2026-11-30] runs of bars that closed AT the daily limit (상한가 / 하한가 구간). `baseOf(i)` = the base price of bar i's day (null:
+ *  unknown, the bar is skipped). A run ends at a bar that is not at the limit or at a change of the base (a new day) */
+export function limitRuns(closes: number[], baseOf: (i: number) => number | null): { from: number; to: number; up: boolean; price: number }[] {
+  const out: { from: number; to: number; up: boolean; price: number }[] = [];
+  let cur: { from: number; to: number; up: boolean; price: number; base: number } | null = null;
+  for (let i = 0; i < closes.length; i++) {
+    const base = baseOf(i);
+    const lim = base ? priceLimits(base) : null;
+    const c = closes[i];
+    const up = !!lim && c >= lim.up;
+    const down = !!lim && c <= lim.down;
+    if (lim && base && (up || down)) {
+      if (cur && cur.up === up && cur.base === base && cur.to === i - 1) cur.to = i;
+      else {
+        if (cur) out.push({ from: cur.from, to: cur.to, up: cur.up, price: cur.price });
+        cur = { from: i, to: i, up, price: up ? lim.up : lim.down, base };
+      }
+    } else if (cur) {
+      out.push({ from: cur.from, to: cur.to, up: cur.up, price: cur.price });
+      cur = null;
+    }
+  }
+  if (cur) out.push({ from: cur.from, to: cur.to, up: cur.up, price: cur.price });
+  return out;
+}
+
 /** one tick up (dir 1) or down (dir -1) from a price, landing on a valid tick; never below 1 */
 export function stepPrice(price: number, dir: 1 | -1): number {
   const p = Math.max(0, Math.round(price) || 0);

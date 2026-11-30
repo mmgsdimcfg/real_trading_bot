@@ -345,3 +345,25 @@ describe('[2026-11-30] round 4: sector period returns', () => {
     expect(restEndpoint('exp_total_index')).toMatchObject({ trId: 'FHKUP11750000' });
   });
 });
+
+import { limitRuns, priceLimits } from '../src/shared/order';
+
+describe('[2026-11-30] 상한가 / 하한가 runs', () => {
+  it('limits: +/-30 % cut to the tick toward the base', () => {
+    expect(priceLimits(18210)).toEqual({ up: 23650, down: 12750 }); // 466100 2026-11-27 closed at 23,650 (+29.87 %)
+    expect(priceLimits(70300)).toEqual({ up: 91300, down: 49250 });
+    expect(priceLimits(1000)).toEqual({ up: 1300, down: 700 });
+    expect(priceLimits(0)).toBeNull();
+  });
+  it('runs of closes at the limit, split by a day change (new base)', () => {
+    const c = [23000, 23650, 23650, 23650, 23500, 23650, 30700];
+    const base = (i: number) => (i < 6 ? 18210 : 23650);
+    expect(limitRuns(c, base)).toEqual([
+      { from: 1, to: 3, up: true, price: 23650 },
+      { from: 5, to: 5, up: true, price: 23650 },
+      { from: 6, to: 6, up: true, price: 30700 },
+    ]);
+    expect(limitRuns([12750, 12800], () => 18210)).toEqual([{ from: 0, to: 0, up: false, price: 12750 }]);
+    expect(limitRuns([100], () => null)).toEqual([]);
+  });
+});

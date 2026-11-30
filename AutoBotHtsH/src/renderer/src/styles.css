@@ -434,6 +434,13 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .ind-br-down { stroke: var(--down); stroke-width: 1.4; }
 .ind-br-net { stroke: #b57cf0; stroke-width: 1.2; stroke-dasharray: 3 2; }
 /* [2026-11-30] index window comparison line */
+/* [2026-11-30] 상한가 / 하한가 band */
+.pc-limit rect { stroke: none; }
+.pc-limit.up rect { fill: color-mix(in srgb, var(--up) 12%, transparent); }
+.pc-limit.down rect { fill: color-mix(in srgb, var(--down) 12%, transparent); }
+.pc-limit text { font-size: 11px; font-weight: 600; }
+.pc-limit.up text { fill: var(--up); }
+.pc-limit.down text { fill: var(--down); }
 .ind-cmp { stroke: #e8c547; stroke-width: 1.5; stroke-dasharray: 5 3; fill: none; }
 /* [2026-11-30] index window 증시자금 / 거래대금 panes (the amount is drawn as bars; its line only names the legend value) */
 .ind-fund-dep { stroke: #1fb5c9; stroke-width: 1.4; }

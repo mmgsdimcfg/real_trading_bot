@@ -77,13 +77,16 @@ function candlesHit(candles: Box[], b: Box): number {
  * Places one tag per line inside `area`. `candles` = bar boxes sorted by x, `blocked` = other things to avoid (legend, price tag).
  * Tag size: `charW` px per character + padding, `h` high.
  */
+/** [2026-11-30] the width placeLineLabels gives a tag (a cached placement re-sizes a tag whose value text changed) */
+export const tagWidth = (name: string, value?: string, charW = 6.4) => Math.ceil((name.length + (value ? value.length + 1 : 0)) * charW + 8);
+
 export function placeLineLabels(lines: LabelLine[], candles: Box[], blocked: Box[], area: Box, charW = 6.4, h = 14): PlacedLabel[] {
   const placed: PlacedLabel[] = [];
   const avoid = [...blocked];
   for (const ln of lines) {
     const pts = ln.pts.filter(([x, y]) => x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h);
     if (pts.length < 2) continue;
-    const w = Math.ceil((ln.name.length + (ln.value ? ln.value.length + 1 : 0)) * charW + 8);
+    const w = tagWidth(ln.name, ln.value, charW);
     const stride = Math.max(1, Math.floor(pts.length / 60));
     let best = null as { b: Box; cost: number } | null;
     for (let k = pts.length - 1, step = 0; k >= 0; k -= stride, step++) {

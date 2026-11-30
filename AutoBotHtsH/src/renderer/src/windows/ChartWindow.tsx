@@ -43,6 +43,11 @@
 // - [2026-11-20] type=fix (Switching 일 -> 분 (any bar kind / size / days / symbol) drew the old bars with the new settings until the new
 //   data came: daily bars as minute bars got a dotted day line between every bar. The loaded data keeps the request it answers (key);
 //   bars of another request are not drawn - "불러오는 중" instead)
+// - [2026-11-30] type=feat (상한가 / 하한가 구간 표시 (user 2026-11-30): PriceChart priceLimits on - bands behind the bars that closed at
+//   the daily limit, minute / tick / day charts)
+// - [2026-11-30] type=perf (Chart drawing slowed down on busy stocks (user 2026-11-30): every realtime trade rebuilt the whole chart
+//   (indicators, paths, name-tag placement). The bars now take the trades at most every 250 ms (useThrottled; a symbol change is
+//   applied at once, so another symbol's trades never land on these bars))
 // - [2026-11-30] type=fix (The index window's market panes (MARKET_PANES: 프로그램 / 등락 종목 / 상한·하한 / 신고·신저 / ADR) are not offered here)
 import { kindLabel } from '../../../shared/rebound';
 import type { Quote } from '../../../shared/kis';
@@ -84,13 +89,46 @@ const NO_BARS: Bar[] = [];
 const NO_TRADES: TradeTick[] = [];
 type Draw = { h: number[]; t: { t1: number; p1: number; t2: number; p2: number }[] };
 
+/** [2026-11-30] `v`, passed on at most every `ms` (the newest value after the wait); a new `key` passes at once */
+function useThrottled<T>(v: T, ms: number, key: string): T {
+  const [st, setSt] = useState({ v, key });
+  const last = useRef(0);
+  const latest = useRef(v);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  latest.current = v;
+  useEffect(() => {
+    if (st.key !== key) {
+      if (timer.current) (clearTimeout(timer.current), (timer.current = null));
+      last.current = Date.now();
+      setSt({ v, key });
+      return;
+    }
+    if (st.v === v) return;
+    const wait = last.current + ms - Date.now();
+    if (wait <= 0) {
+      last.current = Date.now();
+      setSt({ v, key });
+    } else if (!timer.current) {
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        last.current = Date.now();
+        setSt({ v: latest.current, key });
+      }, wait);
+    }
+  }, [v, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  return st.key === key ? st.v : v;
+}
+
 export function ChartWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
   const setCode = useStore((s) => s.setCode);
   const rtOn = useStore((s) => s.auth?.rt.status === 'on');
   const rtMsg = useStore((s) => s.auth?.rt.msg);
   const mergeTrades = useStore((s) => s.mergeTrades);
-  const trades = useStore((s) => s.rt.trades[win.code]) || NO_TRADES;
+  const tradesLive = useStore((s) => s.rt.trades[win.code]) || NO_TRADES;
+  // [2026-11-30] the chart takes the realtime trades at most 4 times a second (a busy stock sends tens a second)
+  const trades = useThrottled(tradesLive, 250, win.code);
   const o = win.opts as {
     kind?: ChartKind;
     tickN?: number;
@@ -467,6 +505,7 @@ export function ChartWindow({ win }: { win: Win }) {
             onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k) }))}
             trades={[]}
             refClose={refQuote.data?.prevClose}
+            priceLimits
             alerts={bells}
             onAlertClick={(id) => void window.hts.reboundHistoryPopup(id)}
             date=""

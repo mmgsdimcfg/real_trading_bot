@@ -48,6 +48,27 @@ for (const s of steps) {
     if (s.selectHas) await page.locator('select', { has: page.locator('option', { hasText: s.selectHas.has }) }).first().selectOption({ label: s.selectHas.label });
     if (s.wait) await page.waitForTimeout(s.wait);
     if (s.eval) console.log('eval:', JSON.stringify(await page.evaluate(s.eval)));
+    // {"profile":ms}: CPU profile of the window for ms, prints the functions with the most self time
+    if (s.profile) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Profiler.enable');
+      await cdp.send('Profiler.start');
+      await page.waitForTimeout(s.profile);
+      const { profile } = await cdp.send('Profiler.stop');
+      const dt = new Map();
+      const ids = profile.samples;
+      const deltas = profile.timeDeltas;
+      const byId = new Map(profile.nodes.map((nd) => [nd.id, nd]));
+      for (let i = 0; i < ids.length; i++) {
+        const cf = byId.get(ids[i]).callFrame;
+        const k = `${cf.functionName || '(anon)'} ${cf.url.split('/').pop()}:${cf.lineNumber + 1}`;
+        dt.set(k, (dt.get(k) || 0) + (deltas[i] || 0) / 1000);
+      }
+      const top = [...dt.entries()].filter(([k]) => !/^\((idle|program|garbage collector)\)/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, s.top || 25);
+      const busy = [...dt.entries()].filter(([k]) => !/^\(idle\)/.test(k)).reduce((a, [, v]) => a + v, 0);
+      console.log(`profile ${s.profile} ms: busy ${Math.round(busy)} ms`);
+      for (const [k, v] of top) console.log(`  ${v.toFixed(1).padStart(8)} ms  ${k}`);
+    }
     if (s.shot) {
       const f = path.join(outDir, `${String(++n).padStart(2, '0')}_${s.shot}.png`);
       await page.screenshot({ path: f });

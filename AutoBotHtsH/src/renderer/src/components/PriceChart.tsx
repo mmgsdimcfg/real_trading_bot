@@ -55,6 +55,14 @@
  *   moves the border between it and the pane (or the price pane) above, a double click gives the pane its default height back;
  *   the price pane takes what is left (at least 120 px - panes shrink in proportion when the window is small). A small x at the
  *   top right of a pane removes it (onRemovePane). Replaces volRatio / onVolRatio / onOscHeight
+ * - [2026-11-30] type=feat - props.priceLimits (user 2026-11-30, 상한가 구간 표시): runs of bars that closed at the daily upper / lower
+ *   limit get a shaded band behind the candles with "상한가 / 하한가 <price>". Base of a day: minute / tick bars - the previous day's
+ *   KRX close (its last bar starting by 15:30, not the NXT after-hours trades), today's from refClose (the official previous close);
+ *   day bars - the previous bar's close
+ * - [2026-11-30] type=perf - (user 2026-11-30: drawing slowed down) the name-tag placement (the costliest part of a redraw: every
+ *   candidate box is tested against every candle and line) is kept while the layout is the same - visible bars, size, price scale,
+ *   named lines - and only the values / widths are refreshed; a new trade no longer places the tags again. Day boundaries of the
+ *   minute slots compare day numbers instead of two ISO strings per bar
  * - [2026-11-30] type=fix - The plot clip path id is unique per chart (useId). It was pc-clip-<L>-<R>, shared by every chart with the
  *   same margins in the page, so a chart got another (narrower) chart's clip: line name tags and candles at the right end were cut off
  * - [2026-11-30] type=feat - invUnit: unit shown after the 투자자 누적 pane's name (the index window's market values are 억원)
@@ -74,12 +82,15 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
-import { placeLineLabels, placeNoteBox, type Box, type LabelLine } from './lineLabels';
+import { placeLineLabels, placeNoteBox, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
 import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
+import { limitRuns } from '../../../shared/order';
 
+/** [2026-11-30] KST day number of an epoch ms (day boundaries without building date strings) */
+const kstDayNo = (t: number) => Math.floor((t + 9 * 3600000) / 86400000);
 /** [2026-11-30] fields of the app's market record (shared/market.ts BreadthMinute / BreadthDay) */
 type MktField = 'up' | 'down' | 'flat' | 'upLimit' | 'downLimit' | 'newHigh' | 'newLow' | 'invP' | 'invF' | 'invO';
 type MktVals = Partial<Record<MktField, number>>;
@@ -229,6 +240,8 @@ interface Props {
   /** [2026-11-30] 증시자금 days (억원) and daily traded amounts (억원) */
   funds?: { date: string; deposit: number; credit: number }[];
   amounts?: { date: string; amount: number }[];
+  /** [2026-11-30] shade the bars that closed at the daily upper / lower limit (stock charts) */
+  priceLimits?: boolean;
   /** [2026-11-30] a note per pane key, shown while that pane has nothing to draw */
   paneNotes?: Partial<Record<IndicatorKey, string>>;
   /** heights (px) of the panes under the price pane by key ('volume' or an indicator key); a pane without one gets the default */
@@ -607,7 +620,7 @@ export function PriceChart(props: Props) {
         const x = L + W - slot * (end - i - 0.5 + shift);
         slots.push({ b: bars[i], i, x, w: Math.max(1, Math.min(24, slot * 0.7)), prevClose: i > 0 ? bars[i - 1].c : undefined });
         if (!intraday && samePeriod(kind, bars[i].t, date)) highlight = { x: x - slot / 2, w: slot };
-        if (intraday && i > start && iso(bars[i].t).slice(0, 10) !== iso(bars[i - 1].t).slice(0, 10)) dayLines.push(x - slot / 2);
+        if (intraday && i > start && kstDayNo(bars[i].t) !== kstDayNo(bars[i - 1].t)) dayLines.push(x - slot / 2);
       }
     }
     if (!slots.length) return { empty: true as const };
@@ -1045,15 +1058,67 @@ export function PriceChart(props: Props) {
 
   // [2026-11-24] line name tags: avoid the candles, the other lines, the legend block (top left) and the last-price tag
   const legendRowsN = showLegend && li >= 0 ? legendRows(S, P, li).length : 0;
+  // [2026-11-30] 상한가 / 하한가 runs (index of bars), recomputed with the bars only
+  const limitRunsAll = useMemo(() => {
+    if (!props.priceLimits || !bars.length || (kind !== 'min' && kind !== 'tick' && kind !== 'day')) return [];
+    if (kind === 'day') return limitRuns(bars.map((b) => b.c), (i) => (i > 0 ? bars[i - 1].c : null));
+    // minute / tick: each day's base = the previous day's KRX close (last bar starting by 15:30); today's = refClose when given
+    const dayOf = (t: number) => kstDayNo(t);
+    const krxClose = new Map<number, number>();
+    for (const b of bars) {
+      const hm = (b.t + 9 * 3600000) % 86400000;
+      if (hm <= (15 * 60 + 30) * 60000) krxClose.set(dayOf(b.t), b.c);
+    }
+    const days = [...new Set(bars.map((b) => dayOf(b.t)))].sort((a, b) => a - b);
+    const baseByDay = new Map<number, number>();
+    days.forEach((d, k) => {
+      const prev = k > 0 ? krxClose.get(days[k - 1]) : undefined;
+      if (prev) baseByDay.set(d, prev);
+    });
+    const today = kstDayNo(Date.now());
+    if (props.refClose && props.refClose > 0 && days.includes(today)) baseByDay.set(today, props.refClose);
+    return limitRuns(bars.map((b) => b.c), (i) => baseByDay.get(dayOf(bars[i].t)) ?? null);
+  }, [props.priceLimits, bars, kind, props.refClose]);
+  const limitBands = useMemo(() => {
+    if (!limitRunsAll.length || !model || model.empty) return [];
+    const at = new Map(model.slots.map((s) => [s.i, s]));
+    const out: { x: number; w: number; up: boolean; label: string }[] = [];
+    for (const r of limitRunsAll) {
+      let a: (typeof model.slots)[number] | undefined;
+      let b: (typeof model.slots)[number] | undefined;
+      for (let i = r.from; i <= r.to; i++) {
+        const s = at.get(i);
+        if (s) (a = a ?? s), (b = s);
+      }
+      if (!a || !b) continue;
+      const half = Math.max(1, model.step / 2);
+      out.push({ x: a.x - half, w: b.x - a.x + 2 * half, up: r.up, label: `${r.up ? '상한가' : '하한가'} ${fmtInt(r.price)}` });
+    }
+    return out;
+  }, [limitRunsAll, model]);
+  const tagCache = useRef<{ key: string; placed: PlacedLabel[] } | null>(null);
   const lineTags = useMemo(() => {
     if (!props.lineLabels || !model || model.empty || !model.labelLines.length) return [];
+    // [2026-11-30] same layout -> same places, fresh values (placing costs tens of ms on a long chart and ran for every trade)
+    const sl = model.slots;
+    const key = [sl.length, sl[0].i, sl[sl.length - 1].i, L, W, TOP, priceH, model.lo.toPrecision(6), model.hi.toPrecision(6), showLegend, legendRowsN, infoY, model.labelLines.map((l) => l.name).join(',')].join('|');
+    const hit = tagCache.current;
+    if (hit && hit.key === key) {
+      const cur = new Map(model.labelLines.map((l) => [l.name, l]));
+      return hit.placed.map((p) => {
+        const v = cur.get(p.name)?.value;
+        return v === p.value ? p : { ...p, value: v, w: tagWidth(p.name, v) };
+      });
+    }
     const candles: Box[] = model.slots.map((sl) => {
       const top = model.sy(sl.b.h);
       return { x: sl.x - Math.max(1.5, sl.w / 2), y: top, w: Math.max(3, sl.w), h: Math.max(2, model.sy(sl.b.l) - top) };
     });
     const blocked: Box[] = [];
     if (showLegend) blocked.push({ x: L, y: TOP, w: Math.min(W, 480), h: 16 + infoY + legendRowsN * 14 });
-    return placeLineLabels(model.labelLines, candles, blocked, { x: L, y: TOP, w: W, h: priceH });
+    const placed = placeLineLabels(model.labelLines, candles, blocked, { x: L, y: TOP, w: W, h: priceH });
+    tagCache.current = { key, placed };
+    return placed;
   }, [props.lineLabels, model, showLegend, legendRowsN, infoY, L, W, priceH]); // eslint-disable-line react-hooks/exhaustive-deps
   // [2026-11-28] what the alert note box keeps off: the candles, the overlay lines, the legend block
   const noteAvoid = useMemo(() => {
@@ -1116,6 +1181,17 @@ export function PriceChart(props: Props) {
           {model.highlight && <rect x={model.highlight.x} y={TOP} width={model.highlight.w} height={bottom - TOP} className="pc-today" />}
 
           <g clipPath={`url(#${clipId})`}>
+            {/* [2026-11-30] 상한가 / 하한가 runs: a band behind everything in the price pane */}
+            {limitBands.map((lb, k) => (
+              <g key={`lim${k}`} className={`pc-limit ${lb.up ? 'up' : 'down'}`} pointerEvents="none">
+                <rect x={lb.x} y={TOP} width={lb.w} height={priceH} />
+                {lb.w > 46 && (
+                  <text x={lb.x + 3} y={TOP + priceH - 4}>
+                    {lb.label}
+                  </text>
+                )}
+              </g>
+            ))}
             {/* [2026-11-19] back to front: context fills, reference lines, then the candles on top */}
             {model.bandPath && <path d={model.bandPath} className="ind-bb-band" />}
             {model.cloudPaths && (
