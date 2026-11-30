@@ -115,6 +115,8 @@ interface Props {
   trades: Trade[];
   /** open position price (horizontal line) */
   buyPrice?: number;
+  /** [2026-11-30] extra horizontal price lines (the timeline's take-profit / stop-loss of a method's holding); kind = colour */
+  levels?: { price: number; label: string; kind: 'tp' | 'sl' }[];
   /** [2026-11-23] previous trading day's close when the bars do not hold that day (tick / minute charts) */
   refClose?: number;
   /** YYYYMMDD of the viewed day (highlighted on D/W/M) */
@@ -319,6 +321,7 @@ const fmtNum = (v: number | undefined, d = 1) => {
 export function PriceChart(props: Props) {
   const { bars, warm = [], warmBot = [], kind, n, indicators, trades, buyPrice, date, xTicks = [], interactive = false, tooltip = true, onHover, drawKey, onResizePane } = props;
   const intraday = kind === 'tick' || kind === 'min';
+  const levelsKey = (props.levels || []).map((lv) => `${lv.kind}${lv.price}`).join();
   // [2026-11-23] previous trading day's close - the reference line of tick / minute charts
   // [2026-11-30] the official previous close first (props.prevCloseOf: daily file / quote, = KRX close) - the last bar of the day
   // before is the 20:00 NXT print for an NXT symbol
@@ -456,6 +459,8 @@ export function PriceChart(props: Props) {
     const marks = trades.filter((t) => Number.isFinite(t.price) && t.price > 0 && inRange(t.ts));
     for (const t of marks) take(t.price);
     if (buyPrice && buyPrice > 0 && buyPrice > lo * 0.8 && buyPrice < hi * 1.2) take(buyPrice);
+    // [2026-11-30] tp / sl lines near the bars stay in view
+    for (const lv of props.levels || []) if (lv.price > lo * 0.9 && lv.price < hi * 1.1) take(lv.price);
     if (refPrice && refPrice > 0 && refPrice > lo * 0.85 && refPrice < hi * 1.15) take(refPrice);
     const pad = (hi - lo) * 0.06 || hi * 0.01 || 1;
     lo -= pad;
@@ -606,7 +611,7 @@ export function PriceChart(props: Props) {
       return best.b.t;
     };
     return { empty: false as const, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, xOfT, tOfX, dayLines, step, d0, d1 };
-  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, levelsKey, refPrice, date, width, intraday, L, W, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- drawings (HTS-style tools) ----
   const [tool, setTool] = useState<DrawTool>('pointer');
@@ -1024,6 +1029,16 @@ export function PriceChart(props: Props) {
               </text>
             </g>
           )}
+          {(props.levels || [])
+            .filter((lv) => lv.price > model.lo && lv.price < model.hi)
+            .map((lv) => (
+              <g key={`${lv.kind}${lv.price}`}>
+                <line x1={L} x2={L + W} y1={model.sy(lv.price)} y2={model.sy(lv.price)} className={`pc-level pc-level-${lv.kind}`} />
+                <text x={L + 4} y={model.sy(lv.price) - 4} className="pc-label">
+                  {lv.label} {fmtInt(lv.price)}
+                </text>
+              </g>
+            ))}
           {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (
             <g>
               <line x1={L} x2={L + W} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />

@@ -4,6 +4,8 @@
  *   rows bottom-up + dots, from the strategy's log events (shared/strategyEvents) and the per-bar trace rows the bot writes
  *   (strategy_eval_<strategy>_<date>.jsonl). Also the paper trades as chart markers and which method tab to open first.
  *   Display only - every text is a value the bot wrote; nothing is judged or recomputed here
+ * - [2026-11-30] type=feat - (user 2026-11-30 "매도 평가 칸도 매매 방식에 맞게") sell rows split by the exit reason the bot wrote
+ *   (보유 점검 / 익절 / 손절 / 시간 · 마감 / 기타 · 체결 / 직접 매도 · 장부), exitReasonKo for live exits too, holdLevels (tp / sl prices)
  */
 
 import { PAPER_EXIT_KO, PAPER_STAGE_KO, type PaperTrade } from './paper';
@@ -89,10 +91,35 @@ export interface SideTimeline {
   /** rows of the per-bar trace exist for this symbol (false: only the events the bot logged) */
   traced: boolean;
 }
-const SELL_ROWS = [
+/** [2026-11-30] sell rows bottom-up: the check, then the exits split by the reason the bot wrote (익절 / 손절 / 시간 · 마감),
+ *  other exits / sell fills, and sales outside the strategy (by hand / ledger to 0) */
+export const SIDE_SELL_ROWS = [
   { key: 'S:hold', label: '보유 점검' },
-  { key: 'S:exit', label: '청산' },
+  { key: 'S:tp', label: '익절' },
+  { key: 'S:sl', label: '손절' },
+  { key: 'S:close', label: '시간 · 마감 청산' },
+  { key: 'S:exit', label: '기타 청산 · 매도 체결' },
+  { key: 'S:hand', label: '직접 매도 · 장부 정리' },
 ];
+const SELL_ROWS = SIDE_SELL_ROWS;
+/** [2026-11-30] the sell row of an exit reason as the bot wrote it ("tp", "sl", "time", "eod", "close_regular", ... or Korean) */
+export function exitRowOf(reason: string | undefined): 'tp' | 'sl' | 'close' | 'exit' {
+  const r = (reason || '').toLowerCase();
+  if (/^(tp|take|익절)/.test(r) || r.includes('target')) return 'tp';
+  if (/^(sl|stop|손절)/.test(r) || r.includes('stop')) return 'sl';
+  if (/^(time|eod|close|session|시간|장 ?마감|마감)/.test(r)) return 'close';
+  return 'exit';
+}
+/** [2026-11-30] Korean name of an exit reason (the paper names serve the live exits too) */
+export const exitReasonKo = (reason: string | undefined): string => PAPER_EXIT_KO[(reason || '').toLowerCase()] || reason || '';
+/** [2026-11-30] take-profit / stop-loss prices of a holding check line (tp / sl % of the cost as the bot wrote them) */
+export function holdLevels(h: { avg?: number; tpPct?: number; slPct?: number } | undefined): { tp?: number; sl?: number } {
+  if (!h?.avg || !(h.avg > 0)) return {};
+  return {
+    tp: h.tpPct !== undefined ? Math.round(h.avg * (1 + h.tpPct / 100)) : undefined,
+    sl: h.slPct !== undefined ? Math.round(h.avg * (1 - Math.abs(h.slPct) / 100)) : undefined,
+  };
+}
 /** "매수 안 함 | _023_affordable_buy_qty | ..." -> the row of that condition: before the signal (< 9) or after it */
 const nobuyRow = (reason: string | undefined): string => {
   const m = /^_[a-z]?(\d{2,3})_/.exec(reason || '');
@@ -107,6 +134,7 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
   let id = -1;
   const label = new Map(rows.map((r) => [r.key, r.label]));
   const L = (k: string) => label.get(k) || k;
+  const L2 = (k: string) => SIDE_SELL_ROWS.find((r) => r.key === `S:${k}`)?.label || k;
   const push = (ts: number, code: string, side: 'buy' | 'sell', key: string, result: EvalEvent['result'], mode: StrategyRunMode, reason: string, ko: string, raw: string, rowLabel: string) =>
     out.push({ id: id--, ts, code, side, tag: MODE_KO[mode], condKey: `S:${key}`, result, reason, raw, ko, rowLabel });
   const mine = evals.filter((r) => upTo === null || r.ts <= upTo);
@@ -134,7 +162,7 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
       }
       case 'fill':
         if (e.reason === 'sell') {
-          push(e.ts, e.code, 'sell', 'exit', 'info', e.mode, 'FILL', `매도 체결 ${e.qty ?? ''}주 반영`, e.raw, '청산');
+          push(e.ts, e.code, 'sell', 'exit', 'info', e.mode, 'FILL', `매도 체결 ${e.qty ?? ''}주 반영`, e.raw, L2('exit'));
           holding = undefined;
         } else push(e.ts, e.code, 'buy', 'order', 'pass', e.mode, 'FILL', `매수 체결 ${e.qty ?? ''}주 반영${e.avg ? ` · 원가 ${n0(e.avg)}` : ''}`, e.raw, L('order'));
         break;
@@ -155,19 +183,19 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
         holding = e;
         break;
       case 'exit':
-        push(e.ts, e.code, 'sell', 'exit', 'pass', e.mode, e.reason || '', `청산 결정 · ${e.reason || ''}${e.pnlPct === undefined ? '' : ` · 손익 ${sp(e.pnlPct)}`}${e.price ? ` · 현재가 ${n0(e.price)}` : ''}`, e.raw, '청산');
+        push(e.ts, e.code, 'sell', exitRowOf(e.reason), 'pass', e.mode, e.reason || '', `청산 결정 · ${exitReasonKo(e.reason)}${e.pnlPct === undefined ? '' : ` · 손익 ${sp(e.pnlPct)}`}${e.price ? ` · 현재가 ${n0(e.price)}` : ''}`, e.raw, L2(exitRowOf(e.reason)));
         // [2026-11-27] a decision is not a sale (the 15:20 close order of 237690 did not fill): the holding ends with a sale
         // the bot recorded or with its ledger going to 0
         break;
       case 'hand_sell':
-        push(e.ts, e.code, 'sell', 'exit', 'info', e.mode, 'HAND_SELL', `직접 매도 ${e.qty ?? ''}주 (봇 기록)${e.price ? ` · 매도가 ${n0(e.price)}` : ''}${e.avg ? ` · 원가 ${n0(e.avg)}` : ''}${e.pnlKrw === undefined ? '' : ` · 손익 ${e.pnlKrw > 0 ? '+' : ''}${n0(e.pnlKrw)}원`}${e.pnlPct === undefined ? '' : ` (${sp(e.pnlPct)})`} · 전략 실현 손익 · 한도에는 넣지 않음`, e.raw, '청산');
+        push(e.ts, e.code, 'sell', 'hand', 'info', e.mode, 'HAND_SELL', `직접 매도 ${e.qty ?? ''}주 (봇 기록)${e.price ? ` · 매도가 ${n0(e.price)}` : ''}${e.avg ? ` · 원가 ${n0(e.avg)}` : ''}${e.pnlKrw === undefined ? '' : ` · 손익 ${e.pnlKrw > 0 ? '+' : ''}${n0(e.pnlKrw)}원`}${e.pnlPct === undefined ? '' : ` (${sp(e.pnlPct)})`} · 전략 실현 손익 · 한도에는 넣지 않음`, e.raw, L2('hand'));
         break;
       case 'gone':
-        push(e.ts, e.code, 'sell', 'exit', 'info', e.mode, 'BOT_LEDGER', `봇 보유 종료 · 봇 장부에서 봇 몫 ${e.qty ?? ''}주 -> 0 (직접 매도 등) · ${e.text}`, e.raw, '청산');
+        push(e.ts, e.code, 'sell', 'hand', 'info', e.mode, 'BOT_LEDGER', `봇 보유 종료 · 봇 장부에서 봇 몫 ${e.qty ?? ''}주 -> 0 (직접 매도 등) · ${e.text}`, e.raw, L2('hand'));
         holding = undefined;
         break;
       case 'paper_sell':
-        push(e.ts, e.code, 'sell', 'exit', 'pass', e.mode, e.reason || '', `가상 매도${e.price ? ` ${n0(e.price)}` : ''} · ${PAPER_EXIT_KO[e.reason || ''] || e.reason || ''}${e.pnlPct === undefined ? '' : ` · 순 ${sp(e.pnlPct)}`}`, e.raw, '청산');
+        push(e.ts, e.code, 'sell', exitRowOf(e.reason), 'pass', e.mode, e.reason || '', `가상 매도${e.price ? ` ${n0(e.price)}` : ''} · ${exitReasonKo(e.reason)}${e.pnlPct === undefined ? '' : ` · 순 ${sp(e.pnlPct)}`}`, e.raw, L2(exitRowOf(e.reason)));
         break;
       default:
         break;
@@ -199,7 +227,7 @@ export function paperTradesAsTrades(rows: PaperTrade[], code: string, strategy: 
         ts: t.exitTs,
         price: t.exit ?? NaN,
         qty: NaN,
-        reason: `가상 ${PAPER_EXIT_KO[t.reason || ''] || t.reason || ''}`.trim(),
+        reason: `가상 ${exitReasonKo(t.reason)}`.trim(),
         raw: '',
         strategy,
         paper: true,

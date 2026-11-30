@@ -172,7 +172,7 @@ describe('a method tab of the timeline', () => {
       ['S:order', 'pass'], // fill applied
     ]);
     const sell = tl.events.filter((e) => e.side === 'sell');
-    expect(sell.map((e) => [e.condKey, e.result])).toEqual([['S:hold', 'hold'], ['S:hold', 'hold'], ['S:exit', 'pass']]);
+    expect(sell.map((e) => [e.condKey, e.result])).toEqual([['S:hold', 'hold'], ['S:hold', 'hold'], ['S:close', 'pass']]); // [2026-11-30] exit rows split by reason
     expect(sell[1].ko).toBe('보유 5주 · 손익 -0.57% · 현재가 87,400 / 원가 87,900 · 익절 +3.00% / 손절 -1.27%');
     expect(tl.holding).toMatchObject({ kind: 'hold', pnlPct: -0.57, qty: 5 });
     expect(tl.traced).toBe(true);

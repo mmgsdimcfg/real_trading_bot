@@ -1,5 +1,10 @@
 /*
  * Update log
+ * - [2026-11-30] type=feat - (user 2026-11-30) 매도 평가 follows the method shown: its title / legend / empty text name the method, the
+ *   head shows the method's holding (rule: position valued at the last bar, side: the bot's check with the gap to tp / sl, paper:
+ *   entry and the gap to its tp / sl prices), a holding bought by another method says so with a button to that tab (sellHolder),
+ *   tp / sl lines on the price chart (PriceChart levels), side sell rows split by the exit reason, the fills table gives a side
+ *   sell its own exit reason, 가상 / 직접 and the minutes held
  * - [2026-11-30] type=feat - (user 2026-11-30) method tabs: 자동 marks no method tab as chosen - the tabs of the methods that have the
  *   symbol as a target are outlined (member) and 자동 shows the symbol's own method (methodMembership); a method tab lists / walks only
  *   that method's target symbols (SymbolPicker / AutoView `only`); the buy-judgement panel follows the method shown
@@ -91,7 +96,7 @@ import { timelinePriceFetch } from '../prefetch';
 import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
 import { methodMembership } from '../../../shared/methodUnits';
-import { defaultTimelineMethod, evalRowKo, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
+import { defaultTimelineMethod, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
 import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
@@ -102,8 +107,9 @@ import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../componen
 import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
 import { condTitle, fmtInt, fmtKrw, sortedConds } from '../lib';
-import { netTrades } from '../../../shared/fees';
+import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
 import { paperTradesFor } from '../../../shared/paper';
+import { levelGapKo, sellHolder } from '../../../shared/sellHolder';
 import { condKeyOf } from '../../../shared/mapping';
 import { fmtKstTime, shownSessionRange } from '../../../shared/time';
 import { nxtSessionOn } from '../../../shared/control';
@@ -586,6 +592,69 @@ export function TimelineView() {
   const realSells = trades.filter((t) => !t.paper && t.side === 'SELL' && Number.isFinite(t.pnlKrw as number));
   const realSold = realSells.length > 0;
   const realPnl = realSells.reduce((a2, t) => a2 + (t.pnlKrw as number), 0);
+  // ---- [2026-11-30] (user 2026-11-30) 매도 평가 follows the method shown: whose holding it is, the method's holding line, tp / sl
+  const holder = useMemo(() => sellHolder(!!sym?.position && sym.position.qty > 0, allTrades, sideEvents), [sym?.position, allTrades, sideEvents]);
+  const lastPx = shownBars.length ? shownBars[shownBars.length - 1].c : undefined;
+  /** the open paper trade of this symbol on the side tab (paperRows are the tab's method) */
+  const paperOpen = sideKind ? (paperRows || []).filter((t) => t.code === selected && t.exitTs === undefined && (replayX === null || t.entryTs <= replayX)).pop() : undefined;
+  const sellLevels = useMemo(() => {
+    const out: { price: number; label: string; kind: 'tp' | 'sl' }[] = [];
+    if (!sideKind) return out;
+    const h = sideTl?.holding;
+    if (h) {
+      const lv = holdLevels(h);
+      if (lv.tp) out.push({ price: lv.tp, label: `${TRADE_STRATEGY_KO[sideKind]} 익절`, kind: 'tp' });
+      if (lv.sl) out.push({ price: lv.sl, label: `${TRADE_STRATEGY_KO[sideKind]} 손절`, kind: 'sl' });
+    } else if (paperOpen) {
+      if (paperOpen.tpPx) out.push({ price: paperOpen.tpPx, label: '가상 익절', kind: 'tp' });
+      if (paperOpen.slPx) out.push({ price: paperOpen.slPx, label: '가상 손절', kind: 'sl' });
+    }
+    return out;
+  }, [sideKind, sideTl?.holding, paperOpen?.tpPx, paperOpen?.slPx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const otherHolder = holder.real && holder.real !== method ? holder.real : null;
+  const sellHead = (() => {
+    const pct = (v: number | undefined) => (v === undefined ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`);
+    const cls = (v: number | undefined) => (v === undefined || v === 0 ? '' : v > 0 ? 'gain' : 'loss');
+    if (!sideKind) {
+      const p = sym?.position;
+      if (!p || !(p.qty > 0) || holder.real !== 'rule') return null;
+      const k = lastPx ? feePnlKrw(p.buyPrice, lastPx, p.qty, net) : undefined;
+      const r = lastPx ? feePnlPct(p.buyPrice, lastPx, p.qty, net) : undefined;
+      return (
+        <span className="tl-sell-pos" title={`규칙 매매 보유분 - 최근 봉 종가 기준 평가${net ? ' (제세금 포함: 지금 판다고 본 비용 차감)' : ''}`}>
+          보유 {fmtInt(p.qty)}주 · 평단 {fmtInt(p.buyPrice)}
+          {lastPx && (
+            <>
+              {' '}· 평가 <b className={cls(r)}>{fmtKrw(k)} ({pct(r)})</b>
+            </>
+          )}
+          {p.buyTs ? ` · 보유 ${Math.max(0, Math.round(((replayX ?? Date.now()) - p.buyTs) / 60000))}분` : ''}
+        </span>
+      );
+    }
+    const h = sideTl?.holding;
+    if (h)
+      return (
+        <span className="tl-sell-pos" title={h.raw}>
+          {h.mode === 'paper' ? '가상 ' : ''}보유 {h.qty ?? '-'}주 · 원가 {fmtInt(h.avg)} · 손익 <b className={cls(h.pnlPct)}>{pct(h.pnlPct)}</b>
+          {levelGapKo(h.pnlPct, h.tpPct, h.slPct) && <span>{levelGapKo(h.pnlPct, h.tpPct, h.slPct)}</span>}
+          <span className="muted">({fmtKstTime(h.ts).slice(0, 5)} 봇 점검)</span>
+        </span>
+      );
+    if (paperOpen) {
+      const r = lastPx ? (net ? feePnlPct(paperOpen.entry, lastPx, 1, true) : (lastPx / paperOpen.entry - 1) * 100) : undefined;
+      const tpG = paperOpen.tpPx && lastPx ? ((paperOpen.tpPx - lastPx) / lastPx) * 100 : undefined;
+      const slG = paperOpen.slPx && lastPx ? ((lastPx - paperOpen.slPx) / lastPx) * 100 : undefined;
+      return (
+        <span className="tl-sell-pos" title="가상 매매 보유 - 최근 봉 종가 기준">
+          가상 보유 · 진입 {fmtInt(paperOpen.entry)} ({fmtKstTime(paperOpen.entryTs).slice(0, 5)}) · 평가 <b className={cls(r)}>{pct(r)}</b>
+          {tpG !== undefined && <span>익절가 {fmtInt(paperOpen.tpPx)}까지 {Math.max(0, tpG).toFixed(2)}%</span>}
+          {slG !== undefined && <span>손절가 {fmtInt(paperOpen.slPx)}까지 {Math.max(0, slG).toFixed(2)}%</span>}
+        </span>
+      );
+    }
+    return null;
+  })();
   // [2026-11-27] status line of a side tab: what the bot last said (never worked out here)
   const blockNote = (() => {
     if (!sideKind) return null;
@@ -834,7 +903,8 @@ export function TimelineView() {
                 onZoom={intradayKind ? setZoom : undefined}
                 zoomLimit={full}
                 trades={trades}
-                buyPrice={sideTl ? sideTl.holding?.avg : sym?.position?.buyPrice}
+                buyPrice={sideTl ? (sideTl.holding?.avg ?? paperOpen?.entry) : holder.real === 'rule' || !holder.real ? sym?.position?.buyPrice : undefined}
+                levels={sellLevels}
                 date={day}
                 hoverTime={hovBuy ? hovBuy.ev.ts : hovSell ? hovSell.ev.ts : null}
                 onHover={(i) => {
@@ -847,7 +917,18 @@ export function TimelineView() {
             )}
           </div>
           <div className="chart-head">
-            <h4>{sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 보유 점검 · 청산` : '매도 평가 (보유 중 발동/보류)'}</h4>
+            <h4>{sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도 평가 - 보유 점검 · 청산 (봇 기록)` : '규칙 매매 매도 평가 (보유 중 발동/보류)'}</h4>
+            {sellHead}
+            {/* [2026-11-30] the holding belongs to another method: its sell checks are on that tab */}
+            {otherHolder && (
+              <span className="badge-warn" title="오늘 이 종목을 산 봇 매매 방식 (마지막 매수 기준). 매도 판단은 그 방식이 합니다">
+                보유분은 {TRADE_STRATEGY_KO[otherHolder]} 매수분{' '}
+                <button type="button" className="small" onClick={() => setMethodPick(otherHolder)}>
+                  {TRADE_STRATEGY_KO[otherHolder]} 탭에서 보기
+                </button>
+              </span>
+            )}
+            {sideKind && holder.paper.includes(sideKind) && !paperOpen && !sideTl?.holding && <span className="muted small">가상 보유 중 (봇 기록)</span>}
             {!sideKind && (
               <YPick
                 side="매도"
@@ -860,10 +941,28 @@ export function TimelineView() {
                 evaluated={sellKeysWithEvents}
               />
             )}
+            {/* [2026-11-30] legend of the sell dots (the method's own words) */}
+            <span className="tl-legend">
+              <span>
+                <i className="sq" style={{ background: 'var(--st-fail)' }} />
+                {sideKind ? '청산 결정' : '발동'}
+              </span>
+              <span>
+                <i className="sq" style={{ background: 'var(--st-hold)' }} />
+                {sideKind ? '보유 점검' : '보류'}
+              </span>
+              <span>
+                <i className="sq" style={{ background: 'var(--st-idle)' }} />
+                {sideKind ? '체결 · 직접 매도 기록' : '정보'}
+              </span>
+            </span>
           </div>
           <div className="chart-sell" style={{ height: sellH }}>
             {sellPts.length === 0 && trades.length === 0 ? (
-              <div className="empty small">{sideKind ? `이 종목의 ${TRADE_STRATEGY_KO[sideKind]} 보유 / 청산 기록이 없습니다.` : '오늘 이 종목의 매도 평가 로그가 없습니다.'}</div>
+              <div className="empty small">
+                {sideKind ? `이 종목의 ${TRADE_STRATEGY_KO[sideKind]} 보유 / 청산 기록이 없습니다.` : '오늘 이 종목의 규칙 매매 매도 평가 로그가 없습니다.'}
+                {otherHolder ? ` 보유분은 ${TRADE_STRATEGY_KO[otherHolder]} 매수분이라 ${TRADE_STRATEGY_KO[otherHolder]} 탭에 매도 평가가 있습니다.` : ''}
+              </div>
             ) : (
               <ResponsiveContainer>
                 <ScatterChart
@@ -910,14 +1009,21 @@ export function TimelineView() {
                 {trades.map((t, i) => (
                   <tr key={i} title={t.raw}>
                     <td className="mono">{fmtKstTime(t.ts)}</td>
-                    <td>{t.side === 'BUY' ? '매수' : '매도'}</td>
-                    <td className="num">{fmtInt(t.price)}</td>
-                    <td className="num">{fmtInt(t.qty)}</td>
                     <td>
-                      {t.side === 'SELL' ? condTitle(conditions, 'sell', t.condKey) + ' · ' : ''}
-                      {t.reason}
+                      {t.paper ? '가상 ' : t.hand ? '직접 ' : ''}
+                      {t.side === 'BUY' ? '매수' : '매도'}
                     </td>
-                    <td className="num">{t.side === 'SELL' ? `${fmtKrw(t.pnlKrw)} (${t.pnlPct?.toFixed(2)}%)` : ''}</td>
+                    <td className="num">{fmtInt(t.price)}</td>
+                    <td className="num">{Number.isFinite(t.qty) ? fmtInt(t.qty) : '-'}</td>
+                    <td>
+                      {/* [2026-11-30] a side method's sell: its own exit reason (the rule sell conditions are not its words) */}
+                      {t.side === 'SELL' && !sideKind ? condTitle(conditions, 'sell', t.condKey) + ' · ' : ''}
+                      {t.side === 'SELL' && sideKind && !t.paper ? exitReasonKo(t.reason) : t.reason}
+                      {t.side === 'SELL' && t.buyTs && t.ts > t.buyTs ? <span className="muted"> · 보유 {Math.round((t.ts - t.buyTs) / 60000)}분</span> : null}
+                    </td>
+                    <td className="num">
+                      {t.side === 'SELL' ? (Number.isFinite(t.pnlKrw as number) ? `${fmtKrw(t.pnlKrw)} (${t.pnlPct?.toFixed(2)}%)` : Number.isFinite(t.pnlPct as number) ? `${(t.pnlPct as number).toFixed(2)}%` : '-') : ''}
+                    </td>
                   </tr>
                 ))}
               </tbody>
