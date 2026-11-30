@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-11-30] type=fix - (user 2026-11-30) fill labels of the buy / sell charts overlapped ("매수 ≈153,900 (주문가)" over
+ *   "매도 ..."): drawn by markerLabels in lanes (layoutLanes), left of the line near the right edge, under the dots
  * - [2026-11-30] type=feat - (user 2026-11-30) 매수 평가 head: the method's buys today (real / paper, the last one vs the last bar),
  *   the rule's deepest condition reached today and the same holding line as 매도 평가
  * - [2026-11-30] type=feat - (user 2026-11-30) 매도 평가 follows the method shown: its title / legend / empty text name the method, the
@@ -112,6 +114,7 @@ import { condTitle, fmtInt, fmtKrw, sortedConds } from '../lib';
 import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
 import { paperTradesFor } from '../../../shared/paper';
 import { levelGapKo, sellHolder } from '../../../shared/sellHolder';
+import { layoutLanes, textWidth } from '../../../shared/labelLanes';
 import { condKeyOf } from '../../../shared/mapping';
 import { fmtKstTime, shownSessionRange } from '../../../shared/time';
 import { nxtSessionOn } from '../../../shared/control';
@@ -577,15 +580,12 @@ export function TimelineView() {
   const priceBoxH = chartHeight(chart.ind, TL_OSC_H, layout.priceH ?? TL_PRICE_H, layout.osc);
   const sellLabel = (v: number) => shownSellRows[v]?.label || '';
 
+  // [2026-11-30] fix (user 2026-11-30): the fill labels were recharts line labels and ran over each other when fills were minutes
+  // apart - the lines stay, their labels are laid out in lanes by markerLabels (Customized) so none overlaps another
   const markers = trades.map((t, i) => (
-    <ReferenceLine
-      key={i}
-      x={t.ts}
-      stroke={t.paper ? 'var(--text-3)' : t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)'}
-      strokeDasharray={t.paper ? '1 4' : '4 3'}
-      label={{ value: tradeLabel(t), position: t.side === 'BUY' ? 'insideTopRight' : 'insideBottomLeft', fill: 'var(--text-2)', fontSize: 11 }}
-    />
+    <ReferenceLine key={i} x={t.ts} stroke={t.paper ? 'var(--text-3)' : t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)'} strokeDasharray={t.paper ? '1 4' : '4 3'} />
   ));
+  const markerLabelsEl = useMemo(() => markerLabels(trades), [trades]);
 
   // [2026-11-28, Codex review] the head line counts what is shown: the tab's method, real and paper apart (the symbol's total
   // realized figure mixed every method into each tab)
@@ -831,6 +831,7 @@ export function TimelineView() {
                 <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownRows.length - 1)]} ticks={[...Array(shownRows.length).keys()]} tickFormatter={buyLabel} width={150} stroke="var(--text-3)" fontSize={10} interval={0} />
                 <Tooltip content={() => null} isAnimationActive={false} />
                 {markers}
+                <Customized component={markerLabelsEl} />
                 {pinBuy && <ReferenceLine x={pinBuy.x} stroke="var(--accent)" strokeWidth={1.5} />}
                 {priceHovT !== null && <ReferenceLine x={priceHovT} stroke="var(--text-2)" strokeDasharray="3 3" ifOverflow="hidden" />}
                 {buySeries.map((s) => (
@@ -1014,6 +1015,7 @@ export function TimelineView() {
                   <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownSellRows.length - 1)]} ticks={[...Array(shownSellRows.length).keys()]} tickFormatter={sellLabel} width={150} stroke="var(--text-3)" fontSize={10} interval={0} />
                   <Tooltip content={() => null} isAnimationActive={false} />
                   {markers}
+                  <Customized component={markerLabelsEl} />
                   {pinSell && <ReferenceLine x={pinSell.x} stroke="var(--accent)" strokeWidth={1.5} />}
                   {priceHovT !== null && <ReferenceLine x={priceHovT} stroke="var(--text-2)" strokeDasharray="3 3" ifOverflow="hidden" />}
                   <Scatter name="발동" data={sellSeries.pass} fill="var(--st-fail)" shape="cross" isAnimationActive={false} />
@@ -1072,6 +1074,40 @@ export function TimelineView() {
       )}
     </div>
   );
+}
+
+/** [2026-11-30] recharts <Customized> renderer: the fill labels beside their lines, in lanes from the top of the plot (layoutLanes)
+ *  on a backing box, so labels of near fills never overlap (fills outside the visible span are left out) */
+function markerLabels(trades: Trade[]) {
+  return (props: unknown) => {
+    const p = props as { xAxisMap?: Record<string, { scale?: (v: number) => number }>; offset?: { top: number; left: number; width: number; height: number } };
+    const sx = Object.values(p.xAxisMap || {})[0]?.scale;
+    const o = p.offset;
+    if (!sx || !o) return null;
+    const left = o.left;
+    const right = o.left + o.width;
+    const shown = trades.map((t) => ({ t, x: sx(t.ts), text: tradeLabel(t) })).filter((m) => Number.isFinite(m.x) && m.x >= left && m.x <= right);
+    if (!shown.length) return null;
+    const placed = layoutLanes(shown.map((m) => ({ x: m.x, w: textWidth(m.text) })), left, right);
+    const LANE_H = 15;
+    return (
+      <g className="tl-fill-labels" pointerEvents="none">
+        {shown.map((m, i) => {
+          const pl = placed[i];
+          const y = o.top + 12 + pl.lane * LANE_H;
+          if (y > o.top + o.height) return null;
+          return (
+            <g key={i}>
+              <rect x={pl.x0 - 2} y={y - 11} width={pl.x1 - pl.x0 + 4} height={14} rx={3} fill="var(--surface)" opacity={0.85} />
+              <text x={pl.x} y={y} textAnchor={pl.anchor} fill={m.t.paper ? 'var(--text-3)' : m.t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)'} fontSize={11}>
+                {m.text}
+              </text>
+            </g>
+          );
+        })}
+      </g>
+    );
+  };
 }
 
 /** fill marker text: "매수 22,133" / "매도 22,450 (+1.43%) AUX_REVERSAL_SCORE" */

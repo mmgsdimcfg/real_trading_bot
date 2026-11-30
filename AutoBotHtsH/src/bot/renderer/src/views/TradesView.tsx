@@ -17,6 +17,8 @@
  * - [2026-11-30] type=fix - per-condition bars: a loss's amount drawn outside the bar's left end, room on both sides (condDomain)
  * - [2026-11-30] type=feat - (user 2026-11-30) 누적 실현 손익 by method: one line per method that sold + the total (cumByMethod), a
  *   legend with each method's total (click = hide / show the line), the tooltip lists every method at that point
+ * - [2026-11-30] type=feat - (user 2026-11-30) 매도 조건별 손익 by method: rows grouped by method, each group led by its total row
+ *   (method colour) when more than one method sold; labels cut to the axis width (no overrun), the box grows with the rows
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -29,6 +31,7 @@ import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { feeLabel, pnlKrw as netKrw, pnlPct as netPct } from '../../../shared/fees';
 import { cumByMethod, type CumPoint } from '../../../shared/cumPnl';
+import { textWidth } from '../../../shared/labelLanes';
 import { sideExitKo, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import type { PaperBook, PaperTrade } from '../../../shared/paper';
 import { peek, put } from '../dataCache';
@@ -141,17 +144,32 @@ export function TradesView() {
   ];
   const lastCum = cum[cum.length - 1];
 
+  // [2026-11-30] (user 2026-11-30 "매도 조건별 손익 차트도 방식별로") rows grouped by method (규칙 / Edge AI / VWAP order), each
+  // group led by its total row when more than one method sold; the conditions of a group by P&L
   const byCond = useMemo(() => {
-    const m = new Map<string, { key: string; sum: number; n: number; label: string }>();
+    type Row = { key: string; sum: number; n: number; label: string; m: TradeStrategy; total?: boolean };
+    const m = new Map<string, Row>();
     for (const t of sells) {
-      const side = strategyOfTrade(t) !== 'rule' ? sideExitKo(t.reason) : '';
-      const k = side ? `${strategyOfTrade(t)}:${side}` : t.condKey || 'UNKNOWN';
-      const e = m.get(k) || { key: k, sum: 0, n: 0, label: side ? `${TRADE_STRATEGY_SHORT[strategyOfTrade(t)]} ${side}` : '' };
+      const st = strategyOfTrade(t);
+      const side = st !== 'rule' ? sideExitKo(t.reason) : '';
+      const k = side ? `${st}:${side}` : `${st}:${t.condKey || 'UNKNOWN'}`;
+      const e = m.get(k) || { key: k, sum: 0, n: 0, label: side ? `${TRADE_STRATEGY_SHORT[st]} ${side}` : condTitle(conditions, 'sell', t.condKey || 'UNKNOWN'), m: st };
       e.sum += t.pnlKrw || 0;
       e.n++;
       m.set(k, e);
     }
-    return [...m.values()].sort((a, b) => a.sum - b.sum).map((e) => ({ ...e, label: e.label || condTitle(conditions, 'sell', e.key) }));
+    const rows = [...m.values()];
+    const methods = TRADE_STRATEGIES.filter((s) => rows.some((r) => r.m === s));
+    const out: Row[] = [];
+    for (const s of methods) {
+      const g = rows.filter((r) => r.m === s).sort((a, b) => a.sum - b.sum);
+      if (methods.length > 1) {
+        out.push({ key: `total:${s}`, sum: g.reduce((a, r) => a + r.sum, 0), n: g.reduce((a, r) => a + r.n, 0), label: `${TRADE_STRATEGY_KO[s]} 합계`, m: s, total: true });
+        // a rule condition's title gets the method so each row says whose it is
+        out.push(...g.map((r) => (s === 'rule' ? { ...r, label: `${TRADE_STRATEGY_SHORT.rule} ${r.label}` } : r)));
+      } else out.push(...g);
+    }
+    return out;
   }, [sells, conditions]);
 
   // ---- [2026-11-27] period: the viewed day, or a range of days read by the main process -------------------------------------
@@ -571,7 +589,8 @@ export function TradesView() {
         </div>
         <div className="panel">
           <h4>매도 조건별 손익 합계 (원{net ? ', 제세금 포함' : ''})</h4>
-          <div className="chart-mid">
+          {/* [2026-11-30] at least 24 px per row: more rows (method totals) make the box taller instead of squeezing the labels */}
+          <div className="chart-mid" style={{ height: Math.max(260, byCond.length * 24 + 40) }}>
             {byCond.length === 0 ? (
               <div className="empty small">매도 없음</div>
             ) : (
@@ -579,7 +598,7 @@ export function TradesView() {
                 <BarChart data={byCond} layout="vertical" margin={{ top: 8, right: 16, bottom: 4, left: 8 }} barCategoryGap={6}>
                   <CartesianGrid stroke="var(--grid)" horizontal={false} />
                   <XAxis type="number" domain={condDomain(byCond.map((e) => e.sum))} tickFormatter={(v) => fmtInt(v)} stroke="var(--text-3)" fontSize={11} />
-                  <YAxis type="category" dataKey="label" width={170} stroke="var(--text-3)" fontSize={11} />
+                  <YAxis type="category" dataKey="key" width={170} stroke="var(--text-3)" fontSize={11} interval={0} tick={condTick(byCond)} />
                   <ReferenceLine x={0} stroke="var(--text-3)" />
                   <Tooltip
                     isAnimationActive={false}
@@ -594,7 +613,8 @@ export function TradesView() {
                   />
                   <Bar dataKey="sum" radius={4} isAnimationActive={false}>
                     {byCond.map((e) => (
-                      <Cell key={e.key} fill={e.sum >= 0 ? 'var(--gain)' : 'var(--loss)'} />
+                      // a method's total row: the method's colour around a lighter bar
+                      <Cell key={e.key} fill={e.sum >= 0 ? 'var(--gain)' : 'var(--loss)'} fillOpacity={e.total ? 0.45 : 1} stroke={e.total ? CUM_COLOR[e.m] : undefined} strokeWidth={e.total ? 2 : 0} />
                     ))}
                     {/* [2026-11-30] fix: a loss's amount sat over the axis labels - it goes outside the bar's left end, a gain's
                         outside its right end (the axis leaves room on each side: condDomain) */}
@@ -676,6 +696,28 @@ export function condDomain(sums: number[]): [number, number] {
   const hi = Math.max(0, ...sums);
   const pad = (hi - lo || 1) * 0.3;
   return [lo < 0 ? lo - pad : 0, hi > 0 ? hi + pad : lo < 0 ? pad * 0.2 : 1];
+}
+
+/** [2026-11-30] y tick of the per-condition bars: the row's label cut to the axis width (full text on hover), a method's total
+ *  row bold in the method's colour, the other rows indented under it */
+function condTick(rows: { key: string; label: string; m: TradeStrategy; total?: boolean }[]) {
+  const grouped = rows.some((r) => r.total);
+  return (p: { x?: number | string; y?: number | string; payload?: { value?: string } }) => {
+    const r = rows.find((e) => e.key === p.payload?.value);
+    if (!r) return <g />;
+    const max = grouped && !r.total ? 150 : 162;
+    let s = r.label;
+    if (textWidth(s) > max) {
+      while (s.length > 1 && textWidth(s + '…') > max) s = s.slice(0, -1);
+      s += '…';
+    }
+    return (
+      <text x={Number(p.x) - 6} y={Number(p.y)} dy={4} textAnchor="end" fontSize={11} fontWeight={r.total ? 700 : 400} fill={r.total ? CUM_COLOR[r.m] : 'var(--text-2)'}>
+        <title>{r.label}</title>
+        {s}
+      </text>
+    );
+  };
 }
 
 /** the amount just outside the bar's end: left of a loss bar, right of a gain bar */

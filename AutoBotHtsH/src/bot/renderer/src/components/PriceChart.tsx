@@ -80,6 +80,7 @@ import {
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
+import { layoutLanes, textWidth } from '../../../shared/labelLanes';
 import { startHeightDrag } from './HeightGrip';
 import { addDrawing, clearDrawings, getDrawings, removeDrawing, subscribeDrawings, type DrawTool, type Drawing } from '../drawings';
 
@@ -1032,13 +1033,26 @@ export function PriceChart(props: Props) {
           {(props.levels || [])
             .filter((lv) => lv.price > model.lo && lv.price < model.hi)
             .map((lv) => (
-              <g key={`${lv.kind}${lv.price}`}>
-                <line x1={L} x2={L + W} y1={model.sy(lv.price)} y2={model.sy(lv.price)} className={`pc-level pc-level-${lv.kind}`} />
-                <text x={L + 4} y={model.sy(lv.price) - 4} className="pc-label">
-                  {lv.label} {fmtInt(lv.price)}
-                </text>
-              </g>
+              <line key={`${lv.kind}${lv.price}`} x1={L} x2={L + W} y1={model.sy(lv.price)} y2={model.sy(lv.price)} className={`pc-level pc-level-${lv.kind}`} />
             ))}
+          {/* [2026-11-30] fix (user 2026-11-30: labels drawn over each other): the left-hand labels of the horizontal lines (tp / sl
+              levels, the fills of a daily chart) - one whose height clashes with another moves to the next column (layoutLanes) */}
+          {(() => {
+            const items = [
+              ...(props.levels || []).filter((lv) => lv.price > model.lo && lv.price < model.hi).map((lv) => ({ y: model.sy(lv.price), text: `${lv.label} ${fmtInt(lv.price)}` })),
+              ...(intraday ? [] : model.marks.map((t) => ({ y: model.sy(t.price), text: `${t.side === 'BUY' ? '매수' : '매도'} ${fmtInt(t.price)} (${fmtKstTime(t.ts).slice(0, 5)})` }))),
+            ];
+            if (!items.length) return null;
+            const lanes = layoutLanes(items.map((it) => ({ x: it.y - 13, w: 12 })), -Infinity, Infinity, 1, 0);
+            const colW: number[] = [];
+            items.forEach((it, i) => (colW[lanes[i].lane] = Math.max(colW[lanes[i].lane] || 0, textWidth(it.text))));
+            const colX = (c: number) => L + 4 + colW.slice(0, c).reduce((a, w) => a + w + 12, 0);
+            return items.map((it, i) => (
+              <text key={`lbl${i}`} x={colX(lanes[i].lane)} y={it.y - 3} className="pc-label">
+                {it.text}
+              </text>
+            ));
+          })()}
           {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (
             <g>
               <line x1={L} x2={L + W} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />
@@ -1061,9 +1075,7 @@ export function PriceChart(props: Props) {
             return (
               <g key={i}>
                 <line x1={L} x2={L + W} y1={model.sy(t.price)} y2={model.sy(t.price)} className={t.side === 'BUY' ? 'pc-buy' : 'pc-sell'} />
-                <text x={L + 4} y={model.sy(t.price) - 3} className="pc-label">
-                  {t.side === 'BUY' ? '매수' : '매도'} {fmtInt(t.price)} ({fmtKstTime(t.ts).slice(0, 5)})
-                </text>
+                {/* label: with the level labels above (layoutLanes) */}
               </g>
             );
           })}

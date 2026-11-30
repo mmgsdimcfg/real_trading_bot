@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.23_029 (2026-11-30): 봇 매매 결과 매도 조건별 손익을 매매 방식별로 묶음, 타임라인 / 주가 차트 체결 라벨 겹침 수정 (AutoBotH 2.3.59_019 와 같은 변경)",
     "v1.1.23_028 (2026-11-30): 봇 매매 결과 누적 실현 손익 차트를 매매 방식별 선으로 (AutoBotH 2.3.59_018 와 같은 변경)",
     "v1.1.23_027 (2026-11-30): 봇 매매 결과 - 매도 조건별 손익 합계 막대의 손실 금액이 조건 이름과 겹치던 문제 수정 (AutoBotH 2.3.59_017 와 같은 변경)",
     "v1.1.23_026 (2026-11-30): 봇 타임라인 매수 평가 칸 머리에 방식별 매수 · 보유 요약 (AutoBotH 2.3.59_016 와 같은 변경)",
@@ -240,7 +241,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "028",
+    "buildNumber": "029",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
