@@ -5,6 +5,10 @@
 // - [2026-11-23] type=feat (user 2026-11-23: the bot watchlist r004 written by the 종목 선별 -> 감시목록 반영 job becomes a tab named
 //   MMDD of the trading day it is for (header "# for_trading_day=YYYYMMDD", e.g. 11/23 data -> 1124) at the front of the watchlist -
 //   r004Entry(); mergePicks(..., front) puts a new tab first)
+// - [2026-11-30] type=feat (user 2026-11-30: each trading method watches its own symbols) with the scan's selection lists (r016
+//   `watchlist get` selection) the date tab shows the g002 picks (not r004, which is now the union of the three methods), and three
+//   fixed tabs follow it, replaced at every new scan: "Select" (the g002 picks = the rule trade), "EdgeAI", "VWAP" (g060) -
+//   selectionEntries(); PicksEntry.name names a tab that is not a date
 
 export interface PickGroup {
   id: string;
@@ -17,6 +21,34 @@ export interface PicksEntry {
   date: string;
   mtime: number;
   codes: string[];
+  /** [2026-11-30] tab name when it is not the MM/DD of `date` (the Select / EdgeAI / VWAP tabs) */
+  name?: string;
+}
+
+/** [2026-11-30] the fixed tabs of the scan's selection: [selection key, tab name] */
+export const SELECTION_TABS = [
+  ['select', 'Select'],
+  ['edge', 'EdgeAI'],
+  ['vwap', 'VWAP'],
+] as const;
+type SelectionDoc = {
+  scan_date: string;
+  select: { code: string }[] | null;
+  vwap: { code: string }[] | null;
+  edge: { code: string }[] | null;
+  mtime: string | null;
+} | null | undefined;
+
+/** [2026-11-30] the Select / EdgeAI / VWAP tabs (one entry each, the same key every day so the tab is replaced); [] without a selection */
+export function selectionEntries(sel: SelectionDoc): PicksEntry[] {
+  if (!sel) return [];
+  const mtime = sel.mtime ? Date.parse(sel.mtime) || 1 : 1;
+  const out: PicksEntry[] = [];
+  for (const [k, name] of SELECTION_TABS) {
+    const list = sel[k];
+    if (list && list.length) out.push({ file: `sel:${name}`, date: sel.scan_date, mtime, codes: list.map((c) => c.code), name });
+  }
+  return out;
 }
 
 /** tab name of a picks file / r004: MM/DD of its date ([2026-11-24] was MMDD) */
@@ -38,12 +70,20 @@ export const r004Src = (day: string) => `r004:${day}`;
 
 /** [2026-11-23] r004 (r016 `watchlist get`: header lines + codes) as a picks entry of the trading day it is for; null when the header
  *  has no for_trading_day (an r004 not written by the selection job) or the file is empty */
-export function r004Entry(doc: { mtime: string | null; header: string[]; codes: { code: string }[] } | null | undefined): PicksEntry | null {
+export function r004Entry(
+  doc: { mtime: string | null; header: string[]; codes: { code: string }[]; selection?: SelectionDoc } | null | undefined,
+): PicksEntry | null {
   if (!doc || !doc.codes?.length) return null;
   const line = doc.header.find((h) => /^#\s*for_trading_day=/.test(h));
   const day = line ? /for_trading_day=(\d{8})/.exec(line)?.[1] : undefined;
   if (!day) return null;
   const mtime = doc.mtime ? Date.parse(doc.mtime) || 1 : 1;
+  // [2026-11-30] with the scan's selection the date tab is the g002 picks (r004 = the three methods' union)
+  const sel = doc.selection?.select;
+  if (sel && sel.length) {
+    const sm = doc.selection?.mtime ? Date.parse(doc.selection.mtime) || 1 : 1;
+    return { file: r004Src(day), date: day, mtime: Math.max(mtime, sm), codes: sel.map((c) => c.code) };
+  }
   return { file: r004Src(day), date: day, mtime, codes: doc.codes.map((c) => c.code) };
 }
 
@@ -66,7 +106,7 @@ export function mergePicks(
     changed = true;
     if (!p.codes.length) continue;
     const codes = p.codes.slice(0, max);
-    const name = picksTabName(p.date);
+    const name = p.name ?? picksTabName(p.date);
     // the tab made from this file before (else one with the same MMDD name that no other file owns)
     const at = out.findIndex((g) => g.src === p.file) >= 0 ? out.findIndex((g) => g.src === p.file) : out.findIndex((g) => g.name === name && !g.src);
     if (at >= 0) out = out.map((g, i) => (i === at ? { ...g, codes, src: p.file } : g));

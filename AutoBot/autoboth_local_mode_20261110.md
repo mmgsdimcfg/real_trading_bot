@@ -587,6 +587,18 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     (r003 재시작 후 적용). `--expect` 가 현재 구성의 digest 와 다르면 거부.
   - `auto: true` 이면 장 마감 작업의 `watchlist apply --date D` 가 picks 복사 대신 이 구성을 적용한다(기본 false = 기존 동작).
     `watchlist_vs_picks` 의 `applied` 는 구성 적용 시 "picks 가 모두 감시목록에 있음"으로 판정(`composed: true`).
+  - [2026-11-30] 구성 방식 `mode`: `"split"`(기본, 설정에 mode 가 없던 것도 split) | `"ranking"`(위 방식). split = 매매 방식별로 겹치지
+    않는 종목 운용(사용자 요청 2026-11-30): g002 가 picks 를 쓴 뒤 `g060_method_selection.py` 가 같은 데이터 폴더에
+    `_D_vwap_picks.txt`(VWAP 50: 정규장 1분봉 09:05~15:20 중 VWAP 위 마감 비율 70% 이상 · 마감가 > VWAP · VWAP 10:00 대비 상승 ·
+    거래대금 30억 이상 · 상한가 고정 제외, 비율 → 거래대금 순) / `_D_edgeai_picks.txt`(EdgeAI 50: Edge AI 매매 모델을 거래대금 상위
+    300종목의 진입 트리거 지점에 적용, 기준 통과 횟수 → 상위 3개 확률 평균 순) / `_D_method_selection.md` 를 쓴다(겹치면 Select 우선,
+    VWAP · EdgeAI 는 상대 순위가 높은 쪽). 대상 목록 = 각 목록 앞에서 `split_sizes` {rule 25, vwap 15, edge 50}, 감시목록 = 규칙,
+    VWAP, Edge AI 순(틱 40 구독 = 규칙 + VWAP, Edge AI 는 1분봉이라 틱 불필요). 두 파일이 없으면 ranking 으로 구성하고
+    `composition.mode_fallback` 에 이유. split 구성 결과에 `mode`, `vwap_extra`, `split_sizes`, `split_files`,
+    `tabs{select, vwap, edge}`(각 50개 이하 전체 목록, `[{code, name}]`) 가 더해진다. `rows[].src` 에 `"vwap"` 추가.
+    `targets config` 에 `mode`, `split_sizes{rule, vwap, edge}`(1..100). split 의 `composed` 판정은 picks 앞 `split_sizes.rule` 개.
+  - [2026-11-30] `r016 watchlist get` 응답에 `selection{scan_date, select, vwap, edge, mtime}` (r004 header scan_date 의 선별 파일,
+    없는 목록은 null) - AutoBotHtsH 관심종목 탭(날짜 / Select / EdgeAI / VWAP). r001 `ACTIVE_WATCHLIST_SIZE` 기본 90.
 - 매매 방식 현황 대시보드 (2026-11-27, 앱): 탭 `method` 의 값 `all | rule | edge | vwap`. 실행 단위 5개(규칙 / Edge AI 가상 · 실전 /
   VWAP 가상 · 실전)의 저장 스위치와 실행 상태는 `shared/methodUnits.ts` (`unitInfos`: r016 status.running + get 의 running 값이
   있을 때만 "실행 중").

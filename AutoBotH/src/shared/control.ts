@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-11-30] type=feat - WatchlistDoc.selection (r016 `watchlist get`, user 2026-11-30): the scan's Select / VWAP / EdgeAI lists
  * - [2026-11-23] type=feat - 자동매매 시간 (user 2026-11-23): NxtState.trade = r001 ENABLE_NXT_TRADING as r016 `get` reports it
  *   (undefined on a server without the key), parseNxt reads both keys, nxtTradingOn(); POSTCLOSE_NXT_DEFAULT 20:10 -> 20:05
  * - [2026-11-23] type=fix - quoteCacheMs: 20 s in the NXT-only hours (08:00 - 09:00, 15:30 - 20:00) - was 5 min like the closed market,
@@ -208,6 +209,9 @@ export interface WatchlistDoc {
   mtime: string | null;
   header: string[];
   codes: WatchEntry[];
+  /** [2026-11-30] r016 `watchlist get`: the selection lists of the scan r004 came from (null list = its file is missing; absent =
+   *  an older server) - AutoBotHtsH's watchlist tabs: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists */
+  selection?: { scan_date: string; select: WatchEntry[] | null; vwap: WatchEntry[] | null; edge: WatchEntry[] | null; mtime: string | null } | null;
 }
 
 export interface WatchlistSetResult {

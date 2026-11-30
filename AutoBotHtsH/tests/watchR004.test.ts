@@ -1,6 +1,6 @@
 // [2026-11-23] bot r004 -> watchlist tab of the trading day it is for, at the front
 import { describe, expect, it } from 'vitest';
-import { mergePicks, r004Entry, r004Src, renamePickTabs } from '../src/shared/watchPicks';
+import { mergePicks, r004Entry, r004Src, renamePickTabs, selectionEntries } from '../src/shared/watchPicks';
 
 const doc = (header: string[], codes: string[], mtime = '2026-11-23T16:22:22') => ({ mtime, header, codes: codes.map((code) => ({ code })) });
 const H = ['# scan_date=20261123', '# for_trading_day=20261124 (r014 next trading day)', '# [r016] applied from picks by autoboth@x at 2026-11-23T16:22:22'];
@@ -44,5 +44,40 @@ describe('r004 watchlist tab', () => {
     expect(r.changed).toBe(true);
     expect(r.groups.map((x) => x.name)).toEqual(['11/24', '11/20', '1234', '11/19']);
     expect(renamePickTabs(r.groups).changed).toBe(false);
+  });
+});
+
+describe('[2026-11-30] the scan selection tabs', () => {
+  const sel = (m = '2026-11-30T20:30:00') => ({
+    scan_date: '20261130',
+    mtime: m,
+    select: [{ code: '000010' }, { code: '000020' }],
+    vwap: [{ code: '000110' }],
+    edge: [{ code: '000210' }, { code: '000220' }],
+  });
+  const H3 = ['# scan_date=20261130', '# for_trading_day=20261201 (r014 next trading day)'];
+  it('the date tab shows the picks, not r004 (the union of the three methods)', () => {
+    const e = r004Entry({ ...doc(H3, ['000010', '000110', '000210']), selection: sel() });
+    expect(e?.codes).toEqual(['000010', '000020']);
+    expect(r004Entry({ ...doc(H3, ['000010']), selection: { ...sel(), select: null } })?.codes).toEqual(['000010']);
+  });
+  it('date tab, Select, EdgeAI, VWAP at the front; replaced in place by the next scan', () => {
+    const d = { ...doc(H3, ['000010', '000110', '000210']), selection: sel() };
+    const g0 = [{ id: 'u', name: '관심 1', codes: ['005930'] }];
+    const a = mergePicks(g0, {}, [...selectionEntries(d.selection).reverse(), r004Entry(d)!], id, 60, true);
+    expect(a.groups.map((g) => [g.name, g.codes.join()])).toEqual([
+      ['12/01', '000010,000020'],
+      ['Select', '000010,000020'],
+      ['EdgeAI', '000210,000220'],
+      ['VWAP', '000110'],
+      ['관심 1', '005930'],
+    ]);
+    const H4 = ['# scan_date=20261201', '# for_trading_day=20261202 (r014 next trading day)'];
+    const s2 = { ...sel('2026-12-01T20:30:00'), scan_date: '20261201', vwap: [{ code: '000999' }] };
+    const d2 = { ...doc(H4, ['000010'], '2026-12-01T20:31:00'), selection: s2 };
+    const b = mergePicks(a.groups, a.imported, [...selectionEntries(s2).reverse(), r004Entry(d2)!], id, 60, true);
+    expect(b.groups.map((g) => g.name)).toEqual(['12/02', '12/01', 'Select', 'EdgeAI', 'VWAP', '관심 1']);
+    expect(b.groups.find((g) => g.name === 'VWAP')!.codes).toEqual(['000999']);
+    expect(selectionEntries(null)).toEqual([]);
   });
 });

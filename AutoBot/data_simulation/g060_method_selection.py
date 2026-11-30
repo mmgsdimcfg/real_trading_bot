@@ -1,0 +1,400 @@
+# -*- coding: utf-8 -*-
+"""Per-method symbol selection after the close (user request 2026-11-30): besides the g002 picks (the rule trade's "Select" list),
+choose 50 symbols for the VWAP trade and 50 for the Edge AI trade from the same day's g001 data, none of them in two lists.
+
+    Select  = the g002 picks (decided first, unchanged)
+    VWAP    = symbols whose price stayed above the day's VWAP on the 1-minute bars: share of regular-session bars 09:05~15:20 that
+              closed above the running VWAP >= 70 %, the last close above the VWAP, the VWAP higher at the close than at 10:00,
+              turnover >= 3 bn KRW, price >= 1,000, not locked at the upper limit; ranked by that share, then turnover
+    Edge AI = the Edge AI trade model (runtime edge_ai/trade, else the filter model) run on the day's 1-minute bars at every bar
+              where the live entry trigger fires (the same points and features as the training set, g013 build_symbol_day):
+              ranked by the number of bars whose probability reached the model threshold, then the mean of the 3 best
+              probabilities (a "no trade" model - threshold 1.0 - ranks by probability only). Pool: the 300 symbols with the
+              largest turnover after the same price / turnover / fund filters
+    overlap = Select first; a symbol both VWAP and Edge AI want goes to the list where it ranks higher (rank / list length), the
+              other list takes its next candidate - every list keeps up to 50
+
+Outputs in the scan's data folder: _D_vwap_picks.txt, _D_edgeai_picks.txt ("code,name" per line, rank order - the same format
+as _D_picks.txt) and _D_method_selection.md (the metrics of every listed symbol). Nothing here trades: r031 / r016 `targets`
+turn the lists into r004 and the per-method target lists (sizes there), AutoBotHtsH shows them as watchlist tabs.
+
+Usage:
+    python g060_method_selection.py --date 20261130 [--workers 4] [--picks-file ...]
+    (g002 calls run() after it wrote the picks)
+
+Update log:
+- [2026-11-30] type=feat owner=claude
+    summary: 신규 - 매매 방식별 대상 종목 선별 (사용자 요청 2026-11-30): Select(g002 picks) 우선, VWAP 50(1분봉 VWAP 위 비율 70% 이상 ·
+      VWAP 오름세 · 거래대금), EdgeAI 50(Edge AI 매매 모델 확률, 학습과 같은 진입 트리거 지점), 겹치면 순위가 높은 쪽에 배정.
+    impact: scanner (선별 파일 추가 - r031 split 구성과 AutoBotHtsH 관심종목 탭이 읽음, 주문 없음)
+    compatibility: backward-compatible (새 파일만 추가, 기존 _D_picks.txt 그대로)
+"""
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from datetime import time as dt_time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "live_trading"))
+sys.path.insert(0, str(HERE))
+
+import contextlib as _ctx  # noqa: E402
+import io as _io  # noqa: E402
+
+# quiet: every scoring process imports this module, and r001 prints its applied overrides on import
+with _ctx.redirect_stdout(_io.StringIO()):
+    import r001_define_config as cfg  # noqa: E402
+
+N_PER_METHOD = 50
+MIN_TURNOVER = 3e9          # KRW of the day's regular session (sum close x volume of the 1-minute bars)
+MIN_PRICE = 1000.0
+VWAP_ABOVE_MIN = 0.70
+VWAP_EVAL_FROM = dt_time(9, 5)
+VWAP_EVAL_TO = dt_time(15, 20)
+VWAP_TREND_AT = dt_time(10, 0)
+UPPER_LIMIT_PCT = 29.5      # a close this far above the previous close = locked at the upper limit (no fills to buy)
+EDGE_POOL_MAX = 300
+EDGE_MIN_GAP = 5            # bars between two scored points of one symbol (g013 --min-gap)
+EDGE_TOP_K = 3
+
+DATA_ROOT = Path(cfg.RUNTIME_DATA_DIR)
+
+
+# ---------------------------------------------------------------------------
+# files
+# ---------------------------------------------------------------------------
+def index_files(day_dir: Path, suffix: str) -> dict[str, Path]:
+    """code -> file of one data folder ("<code>_<name><suffix>")"""
+    out: dict[str, Path] = {}
+    if not day_dir.is_dir():
+        return out
+    for name in sorted(os.listdir(day_dir)):
+        if name.endswith(suffix) and not name.startswith("_"):
+            out.setdefault(name.split("_", 1)[0], day_dir / name)
+    return out
+
+
+def name_of(path: Path, suffix: str) -> str:
+    stem = path.name[: -len(suffix)]
+    return stem.split("_", 1)[1] if "_" in stem else stem
+
+
+def read_picks(path: Path) -> list[tuple[str, str]]:
+    """[(code, name)] of a "code,name" file (the format g002 writes)"""
+    out: list[tuple[str, str]] = []
+    if not path.is_file():
+        return out
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        parts = [p.strip() for p in line.split(",", 1)]
+        if parts and len(parts[0]) == 6 and parts[0].isalnum():
+            out.append((parts[0].upper(), parts[1] if len(parts) > 1 else parts[0]))
+    return out
+
+
+def write_picks(path: Path, rows: list[tuple[str, str]]) -> None:
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    tmp.write_text("\n".join(f"{c},{n}" for c, n in rows), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def prev_close_of(daily_file: Path | None, date: str) -> float | None:
+    if daily_file is None:
+        return None
+    try:
+        d = pd.read_csv(daily_file, encoding="utf-8-sig", usecols=["date", "close"], dtype={"date": str})
+    except Exception:
+        return None
+    d = d[d["date"].str.slice(0, 8) < date]
+    if d.empty:
+        return None
+    v = pd.to_numeric(d["close"], errors="coerce").iloc[-1]
+    return float(v) if v and math.isfinite(v) and v > 0 else None
+
+
+# ---------------------------------------------------------------------------
+# VWAP
+# ---------------------------------------------------------------------------
+def session_bars(minute_file: Path, date: str) -> pd.DataFrame | None:
+    """regular-session 1-minute bars (minute-END labels) of the g001 10s file - the bars the live strategies see"""
+    from g013_edge_ai_dataset import load_minute_bars
+    from r011_edge_ai import session_raw_1min
+
+    return session_raw_1min(load_minute_bars(minute_file), pd.Timestamp(date))
+
+
+def vwap_metrics(raw: pd.DataFrame | None, prev_close: float | None) -> dict | None:
+    """above (share of 09:05~15:20 bars closing above the running VWAP), last close / VWAP, VWAP at 10:00, turnover, rise."""
+    if raw is None or len(raw) < 30:
+        return None
+    c = raw["close"].to_numpy(float)
+    v = raw["volume"].to_numpy(float)
+    cum_v = np.cumsum(v)
+    if cum_v[-1] <= 0:
+        return None
+    with np.errstate(invalid="ignore", divide="ignore"):
+        vw = np.cumsum(c * v) / np.where(cum_v > 0, cum_v, np.nan)
+    times = np.array(raw.index.time)
+    mask = (times > VWAP_EVAL_FROM) & (times <= VWAP_EVAL_TO) & np.isfinite(vw)
+    if mask.sum() < 30:
+        return None
+    above = float(np.mean(c[mask] > vw[mask]))
+    at10 = np.nonzero((times >= VWAP_TREND_AT) & np.isfinite(vw))[0]
+    vwap_10 = float(vw[at10[0]]) if len(at10) else float("nan")
+    close, vwap = float(c[-1]), float(vw[-1])
+    rise = (close / prev_close - 1.0) * 100.0 if prev_close else float("nan")
+    return {"above": above, "close": close, "vwap": vwap, "vwap_10": vwap_10, "turnover": float(np.nansum(c * v)),
+            "rise_pct": rise, "close_vs_vwap_pct": (close / vwap - 1.0) * 100.0 if vwap > 0 else float("nan")}
+
+
+def vwap_ok(m: dict | None) -> tuple[bool, str]:
+    if m is None:
+        return False, "no_bars"
+    if m["close"] < MIN_PRICE:
+        return False, "price"
+    if m["turnover"] < MIN_TURNOVER:
+        return False, "turnover"
+    if math.isfinite(m["rise_pct"]) and m["rise_pct"] >= UPPER_LIMIT_PCT:
+        return False, "upper_limit"
+    if m["above"] < VWAP_ABOVE_MIN:
+        return False, "above_ratio"
+    if not m["close"] > m["vwap"]:
+        return False, "close_below_vwap"
+    if not (math.isfinite(m["vwap_10"]) and m["vwap"] > m["vwap_10"]):
+        return False, "vwap_not_rising"
+    return True, ""
+
+
+def rank_vwap(cands: dict[str, dict]) -> list[str]:
+    """codes that pass, by the above share then turnover"""
+    ok = [c for c, m in cands.items() if vwap_ok(m)[0]]
+    return sorted(ok, key=lambda c: (-round(cands[c]["above"], 4), -cands[c]["turnover"], c))
+
+
+# ---------------------------------------------------------------------------
+# Edge AI
+# ---------------------------------------------------------------------------
+_MODEL = None
+_CONFIG = None
+
+
+def _init_worker() -> None:
+    global _MODEL, _CONFIG
+    import contextlib
+    import io
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        from r011_edge_ai import TRADE_MODEL_SUBDIR, EdgeAIModel, build_strategy_config
+    edge_dir = Path(getattr(cfg, "EDGE_AI_DIR", Path(cfg.RUNTIME_ROOT) / "edge_ai"))
+    _MODEL = EdgeAIModel(edge_dir, prefer_subdir=TRADE_MODEL_SUBDIR)
+    _MODEL.maybe_reload()
+    _CONFIG = build_strategy_config(cfg)
+
+
+def edge_score(task: tuple[str, str, str, str | None]) -> tuple[str, dict | None]:
+    """(code, {n_pass, top_mean, max, points, threshold, model_id}) - the probabilities at the bars where the live entry trigger
+    fires, with the training set's features (g013 build_symbol_day without the labels)"""
+    code, date, minute_file, daily_file = task
+    if _MODEL is None:
+        _init_worker()
+    try:
+        from g013_edge_ai_dataset import ENTRY_END, ENTRY_START, TRIGGER_CACHE_BARS, load_minute_bars, offline_feature_frames
+        from r011_edge_ai import (MIN_SESSION_BARS, completed_3min, compute_features, daily_features_from_frame, fast_indicators,
+                                  hybrid_trigger_with_context, session_raw_1min, valid_prob)
+
+        raw = session_raw_1min(load_minute_bars(Path(minute_file)), pd.Timestamp(date))
+        if raw is None or len(raw) < MIN_SESSION_BARS + 2:
+            return code, None
+        m1 = fast_indicators(raw)
+        m3_all = completed_3min(m1)
+        daily = pd.read_csv(daily_file, encoding="utf-8-sig", dtype={"date": str}) if daily_file else None
+        daily_feats = daily_features_from_frame(daily, date)
+        prev_close = float("nan")
+        if daily is not None and not daily.empty:
+            d = daily[daily["date"].astype(str).str.slice(0, 8) < date]
+            if not d.empty:
+                prev_close = float(pd.to_numeric(d["close"], errors="coerce").iloc[-1])
+        o = m1["open"].to_numpy(float)
+        c = m1["close"].to_numpy(float)
+        v = m1["volume"].to_numpy(float)
+        mid = m1["BB_MIDDLE"].to_numpy(float)
+        times = m1.index.time
+        cum_pv, cum_v = np.cumsum(c * v), np.cumsum(v)
+        probs: list[float] = []
+        threshold = None
+        model_id = None
+        last = -10**9
+        for i in range(MIN_SESSION_BARS - 1, len(m1) - 1):
+            if times[i] < ENTRY_START or times[i] > ENTRY_END or i - last < EDGE_MIN_GAP or not c[i] > mid[i]:
+                continue
+            now = m1.index[i]
+            info: dict = {}
+            ok, _reason = hybrid_trigger_with_context(m1.iloc[max(0, i + 1 - TRIGGER_CACHE_BARS): i + 1],
+                                                      m3_all[m3_all.index <= now] if m3_all is not None else None, float(c[i]), info)
+            if not ok:
+                continue
+            frames = offline_feature_frames(raw, m1, m3_all, i)
+            if frames is None:
+                continue
+            vwap = cum_pv[i] / cum_v[i] if cum_v[i] > 0 else float("nan")
+            feats = compute_features(frames[0], frames[1], now, float(c[i]), prev_close, o[0], vwap, daily_feats, _CONFIG,
+                                     trigger_info=info)
+            p, meta = _MODEL.predict_with_meta(feats)
+            if p is None or not valid_prob(p):
+                continue
+            probs.append(float(p))
+            t = meta.get("threshold")
+            threshold = float(t) if valid_prob(t) else None
+            model_id = meta.get("model_id")
+            last = i
+        if not probs:
+            return code, {"points": 0, "n_pass": 0, "top_mean": 0.0, "max": 0.0, "threshold": threshold, "model_id": model_id}
+        top = sorted(probs, reverse=True)[:EDGE_TOP_K]
+        n_pass = sum(1 for p in probs if threshold is not None and p >= threshold)
+        return code, {"points": len(probs), "n_pass": n_pass, "top_mean": float(np.mean(top)), "max": top[0],
+                      "threshold": threshold, "model_id": model_id}
+    except Exception as exc:  # one bad file must not stop the selection
+        return code, {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def rank_edge(scores: dict[str, dict]) -> list[str]:
+    ok = [c for c, s in scores.items() if s and not s.get("error") and s.get("points", 0) > 0]
+    return sorted(ok, key=lambda c: (-scores[c]["n_pass"], -round(scores[c]["top_mean"], 6), -scores[c]["max"], c))
+
+
+# ---------------------------------------------------------------------------
+# assignment
+# ---------------------------------------------------------------------------
+def assign(select: list[str], vwap_ranked: list[str], edge_ranked: list[str], n: int = N_PER_METHOD) -> tuple[list[str], list[str]]:
+    """(vwap, edge): Select is taken out first; a code both lists want goes to the one where its relative rank (rank / list
+    length) is better (ties: VWAP), the other list goes on to its next candidates. Each list keeps up to n."""
+    taken = set(select)
+    v = [c for c in vwap_ranked if c not in taken]
+    e = [c for c in edge_ranked if c not in taken]
+    rv = {c: i / max(1, len(v)) for i, c in enumerate(v)}
+    re_ = {c: i / max(1, len(e)) for i, c in enumerate(e)}
+    both = set(v) & set(e)
+    to_vwap = {c for c in both if rv[c] <= re_[c]}
+    v_out = [c for c in v if c not in both or c in to_vwap][:n]
+    # a code VWAP wanted but that fell past its first n is free for Edge AI again
+    lost = {c for c in to_vwap if c not in v_out}
+    e_out = [c for c in e if c not in set(v_out) and (c not in both or c not in to_vwap or c in lost)][:n]
+    return v_out, e_out
+
+
+# ---------------------------------------------------------------------------
+# run
+# ---------------------------------------------------------------------------
+def run(date: str, data_root: Path | None = None, picks_file: Path | None = None, workers: int | None = None,
+        is_excluded_name=None, log=print) -> dict:
+    """Write _D_vwap_picks.txt / _D_edgeai_picks.txt / _D_method_selection.md of `date`. is_excluded_name(name) -> True drops a
+    symbol from both pools (g002 passes its preferred-share / SPAC rule). Returns the lists and counts."""
+    from r011_edge_ai import is_fund_product
+
+    started = time.time()
+    root = Path(data_root or DATA_ROOT)
+    day = root / date
+    picks_file = Path(picks_file or day / f"_{date}_picks.txt")
+    select = [c for c, _ in read_picks(picks_file)]
+    minute = index_files(day, "_10s.txt")
+    dailies = index_files(day, "_daily.csv")
+    if not minute:
+        raise RuntimeError(f"no g001 _10s files in {day}")
+    names = {c: name_of(p, "_10s.txt") for c, p in minute.items()}
+
+    def usable(code: str) -> bool:
+        n = names.get(code, "")
+        return (code not in set(select) and code.isdigit() and not is_fund_product(n)
+                and not (is_excluded_name and is_excluded_name(n)))
+
+    # VWAP metrics of every usable symbol (also the turnover that orders the Edge AI pool)
+    metrics: dict[str, dict] = {}
+    for code, f in minute.items():
+        if not usable(code):
+            continue
+        try:
+            m = vwap_metrics(session_bars(f, date), prev_close_of(dailies.get(code), date))
+        except Exception:
+            m = None
+        if m is not None:
+            metrics[code] = m
+    vwap_ranked = rank_vwap(metrics)
+    log(f"[G060] VWAP: {len(metrics)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%})")
+
+    pool = sorted((c for c, m in metrics.items() if m["close"] >= MIN_PRICE and m["turnover"] >= MIN_TURNOVER
+                   and not (math.isfinite(m["rise_pct"]) and m["rise_pct"] >= UPPER_LIMIT_PCT)),
+                  key=lambda c: -metrics[c]["turnover"])[:EDGE_POOL_MAX]
+    tasks = [(c, date, str(minute[c]), str(dailies[c]) if c in dailies else None) for c in pool]
+    scores: dict[str, dict] = {}
+    workers = max(1, int(workers or min(8, (os.cpu_count() or 2))))
+    if workers > 1 and len(tasks) > 1:
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker) as ex:
+            for code, s in ex.map(edge_score, tasks, chunksize=4):
+                scores[code] = s
+    else:
+        for t in tasks:
+            code, s = edge_score(t)
+            scores[code] = s
+    edge_ranked = rank_edge(scores)
+    errors = sum(1 for s in scores.values() if s and s.get("error"))
+    model = next((s for s in scores.values() if s and s.get("model_id")), {})
+    log(f"[G060] Edge AI: pool {len(pool)}, scored {len(edge_ranked)}, errors {errors}, model {model.get('model_id')} "
+        f"threshold {model.get('threshold')}")
+
+    vwap, edge = assign(select, vwap_ranked, edge_ranked)
+    write_picks(day / f"_{date}_vwap_picks.txt", [(c, names.get(c, c)) for c in vwap])
+    write_picks(day / f"_{date}_edgeai_picks.txt", [(c, names.get(c, c)) for c in edge])
+    (day / f"_{date}_method_selection.md").write_text(
+        render_report(date, select, vwap, edge, metrics, scores, names, len(pool), model), encoding="utf-8")
+    log(f"[G060] Select {len(select)} / VWAP {len(vwap)} / Edge AI {len(edge)} - {time.time() - started:.0f}s")
+    return {"select": select, "vwap": vwap, "edge": edge, "vwap_pass": len(vwap_ranked), "edge_scored": len(edge_ranked),
+            "model": model.get("model_id"), "threshold": model.get("threshold")}
+
+
+def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model) -> str:
+    f = lambda x, d=2: "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f"{x:,.{d}f}"
+    lines = [f"# {date} 매매 방식별 선별 (g060)", "",
+             f"- Select (규칙, g002 선별): {len(select)}종목",
+             f"- VWAP: {len(vwap)}종목 - 정규장 1분봉 09:05~15:20 중 VWAP 위 마감 비율 {VWAP_ABOVE_MIN:.0%} 이상, 마감가 > VWAP, "
+             f"VWAP 10:00 대비 상승, 거래대금 {MIN_TURNOVER / 1e8:.0f}억 이상, {MIN_PRICE:,.0f}원 이상, 상한가 고정 제외",
+             f"- Edge AI: {len(edge)}종목 - 모델 {model.get('model_id') or '-'} (기준 {f(model.get('threshold'), 3)}), "
+             f"거래대금 상위 {pool_n}종목의 진입 트리거 지점 확률 (기준 통과 횟수 -> 상위 {EDGE_TOP_K}개 평균)",
+             "- 겹치는 종목: Select 우선, VWAP / Edge AI 는 순위(순위 / 목록 길이)가 더 높은 쪽", "",
+             "## VWAP", "", "| # | 종목 | VWAP 위 비율 | 마감 / VWAP | 등락 | 거래대금(억) |", "|---|---|---|---|---|---|"]
+    for i, c in enumerate(vwap, 1):
+        m = metrics.get(c, {})
+        lines.append(f"| {i} | {c} {names.get(c, '')} | {f(m.get('above', 0) * 100, 1)}% | {f(m.get('close_vs_vwap_pct'))}% | "
+                     f"{f(m.get('rise_pct'))}% | {f(m.get('turnover', 0) / 1e8, 0)} |")
+    lines += ["", "## Edge AI", "", "| # | 종목 | 기준 통과 | 상위 평균 | 최고 | 평가 지점 |", "|---|---|---|---|---|---|"]
+    for i, c in enumerate(edge, 1):
+        s = scores.get(c) or {}
+        lines.append(f"| {i} | {c} {names.get(c, '')} | {s.get('n_pass', 0)} | {f(s.get('top_mean'), 3)} | {f(s.get('max'), 3)} | "
+                     f"{s.get('points', 0)} |")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--date", required=True, help="scan date YYYYMMDD (the g001 data folder)")
+    ap.add_argument("--workers", type=int, default=0, help="Edge AI scoring processes (0 = up to 8)")
+    ap.add_argument("--picks-file", default="", help="the Select list (default <data>/D/_D_picks.txt)")
+    args = ap.parse_args()
+    exclude = None
+    try:
+        from g002_data_scan_trade_candidates import _is_preferred_or_spac_name as exclude
+    except Exception:
+        exclude = None
+    run(args.date, picks_file=Path(args.picks_file) if args.picks_file else None, workers=args.workers or None,
+        is_excluded_name=exclude)
+
+
+if __name__ == "__main__":
+    main()

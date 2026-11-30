@@ -19,7 +19,21 @@ Things the user was told and the app shows:
   - the tick collector subscribes at most TICK_CAP (40) codes of the watchlist: the symbols after that have no tick feed, so the
     rule trade and the VWAP trade cannot buy them (no_tick) - the order above puts A and the rule extras first.
 
+[2026-11-30] mode "split" (user 2026-11-30, the default): the three methods watch DIFFERENT symbols, chosen by the scan job
+(g002 -> g060_method_selection): Select = the picks, VWAP = _D_vwap_picks.txt, Edge AI = _D_edgeai_picks.txt (up to 50 each, none
+in two lists - the tabs of AutoBotHtsH). The target lists take the head of each: rule = Select[:split_sizes.rule] (25), VWAP =
+VWAP[:split_sizes.vwap] (15), Edge AI = Edge AI[:split_sizes.edge] (50); the watchlist is rule, VWAP, Edge AI in that order, so
+the tick collector's 40 subscriptions go to the two methods that need ticks (the rule trade's tick trigger, the VWAP trade's
+60-tick cross); Edge AI judges on 1-minute bars and needs none. Without the two selection files the old mode "ranking" is used.
+
 Update log:
+- [2026-11-30] type=feat owner=claude
+    summary: 사용자 요청 - 구성 방식 "split"(기본): Select(g002 picks) / VWAP(_D_vwap_picks.txt) / EdgeAI(_D_edgeai_picks.txt) 를 서로
+      겹치지 않게 방식별로 운용. 대상 목록 = 각 목록 앞에서 split_sizes(규칙 25, VWAP 15, Edge AI 50), 감시목록 순서 = 규칙, VWAP,
+      Edge AI (틱 40 구독이 틱이 필요한 규칙 · VWAP 에 가도록). 선별 파일이 없으면 이전 방식("ranking")으로 구성(fallback 표시).
+      설정 mode / split_sizes 추가, 구성 결과에 mode / vwap_extra / tabs(탭용 50개 목록) 추가.
+    impact: live (auto=True 인 호스트의 장 마감 작업이 다음 날 감시목록 · 대상 목록을 이 방식으로 만든다, r003 재시작 후 적용)
+    compatibility: backward-compatible (구성 결과 필드는 추가만, ranking 방식은 그대로)
 - [2026-11-27] type=feat owner=claude
     summary: 신규 - 매매법별 대상 종목 자동 구성(A + 스캔 순위, 규칙 30 / Edge AI 50 / VWAP 합집합) + 방식별 항상 포함 / 항상 제외.
     impact: live (r016 targets apply 를 실행하고 r003 을 재시작했을 때만; 기본 auto=False 라 장 마감 작업은 지금까지와 같음)
@@ -37,6 +51,10 @@ METHODS = ("rule", "edge", "vwap")
 CONFIG_FILE = "method_targets.json"
 DEFAULT_SIZES = {"rule": 30, "edge": 50}
 SIZE_RANGE = {"rule": (1, 100), "edge": (1, 100)}
+MODES = ("split", "ranking")
+DEFAULT_SPLIT_SIZES = {"rule": 25, "vwap": 15, "edge": 50}
+SPLIT_SIZE_RANGE = {"rule": (1, 100), "vwap": (1, 100), "edge": (1, 100)}
+SPLIT_FILES = {"vwap": "_{d}_vwap_picks.txt", "edge": "_{d}_edgeai_picks.txt"}
 TICK_CAP = 40                    # g011 MAX_SUBSCRIPTIONS / r003 _TICK_COLLECTOR_MAX_CODES
 WATCH_MAX = 100                  # r016 WATCHLIST_MAX_CODES
 EDIT_MAX = 100                   # codes in one include / exclude list
@@ -44,8 +62,8 @@ _CODE = re.compile(r"[0-9A-Z]{6}")
 
 
 def default_config() -> dict:
-    return {"auto": False, "sizes": dict(DEFAULT_SIZES), "exclude_funds": True,
-            "include": {m: [] for m in METHODS}, "exclude": {m: [] for m in METHODS}}
+    return {"auto": False, "mode": "split", "sizes": dict(DEFAULT_SIZES), "split_sizes": dict(DEFAULT_SPLIT_SIZES),
+            "exclude_funds": True, "include": {m: [] for m in METHODS}, "exclude": {m: [] for m in METHODS}}
 
 
 def _codes(value) -> list[str]:
@@ -69,6 +87,14 @@ def normalize_config(raw) -> dict:
         v = sizes.get(m)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
             cfg["sizes"][m] = v
+    # [2026-11-30] a config stored before the split mode existed has no "mode": it gets the split mode (the user's new scheme)
+    if raw.get("mode") in MODES:
+        cfg["mode"] = raw["mode"]
+    split = raw.get("split_sizes") if isinstance(raw.get("split_sizes"), dict) else {}
+    for m, (lo, hi) in SPLIT_SIZE_RANGE.items():
+        v = split.get(m)
+        if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
+            cfg["split_sizes"][m] = v
     for kind in ("include", "exclude"):
         src = raw.get(kind) if isinstance(raw.get(kind), dict) else {}
         for m in METHODS:
@@ -117,8 +143,22 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
     new = json.loads(json.dumps(normalize_config(cfg)))
     edits = ("include_add", "include_remove", "exclude_add", "exclude_remove")
     for k in patch:
-        if k not in ("auto", "sizes", "exclude_funds", "include", "exclude", *edits):
+        if k not in ("auto", "mode", "sizes", "split_sizes", "exclude_funds", "include", "exclude", *edits):
             return cfg, f"unknown field {k!r}"
+    if "mode" in patch:
+        if patch["mode"] not in MODES:
+            return cfg, f"mode must be one of {', '.join(MODES)}"
+        new["mode"] = patch["mode"]
+    if "split_sizes" in patch:
+        if not isinstance(patch["split_sizes"], dict):
+            return cfg, "split_sizes must be an object"
+        for m, v in patch["split_sizes"].items():
+            if m not in SPLIT_SIZE_RANGE:
+                return cfg, f"split_sizes: unknown method {m!r}"
+            lo, hi = SPLIT_SIZE_RANGE[m]
+            if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+                return cfg, f"split_sizes.{m} must be a whole number {lo}..{hi}"
+            new["split_sizes"][m] = v
     # [Codex review] {"exclude_add": {"vwap": ["005930"]}} etc.: applied to the lists stored NOW (inside r016's lock), so an edit
     # made elsewhere in the meantime is not overwritten by a list the client read earlier
     for k in edits:
@@ -268,7 +308,7 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
                    "eligible": r.get("eligible"), "fail": r.get("fail", ""), "in": [m for m in METHODS if c in lists[m]],
                    "included": [m for m in METHODS if c in cfg["include"][m]]}
     return {
-        "a": a, "rule_extra": rule_extra, "edge_extra": edge_extra, "lists": lists,
+        "mode": "ranking", "a": a, "rule_extra": rule_extra, "edge_extra": edge_extra, "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
         "rows": rows, "tick_cap": TICK_CAP, "no_tick": order[TICK_CAP:], "dropped": dropped,
         "sizes": dict(cfg["sizes"]),
@@ -277,6 +317,80 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
         "excluded": {m: [c for c in cfg["exclude"][m] if c in auto[m]] for m in METHODS},
         # what `apply` stores: the scan date (r004 header), each list as a set, the watch order [Codex review]
         "digest": digest({"date": date, "lists": {m: sorted(v) for m, v in lists.items()}, "watch": order}),
+    }
+
+
+def read_list_file(path: Path) -> list[dict] | None:
+    """[{code, name}] of a "code,name" selection file (g060 / g002 format); None when the file is not there"""
+    p = Path(path)
+    if not p.is_file():
+        return None
+    out: list[dict] = []
+    seen: set[str] = set()
+    for line in p.read_text(encoding="utf-8-sig").splitlines():
+        parts = [x.strip() for x in line.split(",", 1)]
+        code = parts[0].upper() if parts else ""
+        if _CODE.fullmatch(code) and code not in seen:
+            seen.add(code)
+            out.append({"code": code, "name": parts[1] if len(parts) > 1 and parts[1] else code})
+    return out
+
+
+def split_files(data_dir: Path, date: str) -> dict[str, Path]:
+    """{vwap, edge}: the selection files g060 writes next to the picks"""
+    return {m: Path(data_dir) / f.format(d=date) for m, f in SPLIT_FILES.items()}
+
+
+def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: dict, names: dict | None = None,
+                  date: str = "") -> dict:
+    """[2026-11-30] mode "split": the target lists from the three selection lists (no symbol in two lists - g060 made them so;
+    a code that still is in two is kept by the first: Select, then VWAP), the watchlist in the order rule, VWAP, Edge AI.
+    Same shape as compose() plus mode / vwap_extra / tabs (the full lists, for the watchlist tabs)."""
+    cfg = normalize_config(cfg)
+    sz = cfg["split_sizes"]
+    name_of = {**(names or {})}
+    for lst in (picks, vwap, edge):
+        for p in lst:
+            name_of[p["code"]] = p.get("name") or name_of.get(p["code"]) or p["code"]
+    a = [p["code"] for p in picks]
+    v_all = [p["code"] for p in vwap if p["code"] not in set(a)]
+    e_all = [p["code"] for p in edge if p["code"] not in set(a) and p["code"] not in set(v_all)]
+    auto = {"rule": a[: sz["rule"]], "vwap": v_all[: sz["vwap"]], "edge": e_all[: sz["edge"]]}
+    lists: dict[str, list[str]] = {}
+    for m in METHODS:
+        ex = set(cfg["exclude"][m])
+        out = [c for c in auto[m] if c not in ex]
+        out += [c for c in cfg["include"][m] if c not in ex and c not in out]
+        lists[m] = out
+    order: list[str] = []
+    for part in (lists["rule"], lists["vwap"], lists["edge"]):
+        for c in part:
+            if c not in order:
+                order.append(c)
+    dropped = order[WATCH_MAX:]
+    order = order[:WATCH_MAX]
+    if dropped:
+        gone = set(dropped)
+        lists = {m: [c for c in v if c not in gone] for m, v in lists.items()}
+    rows: dict[str, dict] = {}
+    rank_in = {**{c: i + 1 for i, c in enumerate(e_all)}, **{c: i + 1 for i, c in enumerate(v_all)}, **{c: i + 1 for i, c in enumerate(a)}}
+    for c in order:
+        src = "A" if c in set(a) else "vwap" if c in set(v_all) else "edge" if c in set(e_all) else "manual"
+        rows[c] = {"name": name_of.get(c, c), "src": src, "rank": rank_in.get(c), "score": None, "eligible": None, "fail": "",
+                   "in": [m for m in METHODS if c in lists[m]], "included": [m for m in METHODS if c in cfg["include"][m]]}
+    return {
+        "mode": "split", "a": a, "rule_extra": [], "edge_extra": lists["edge"], "vwap_extra": lists["vwap"], "lists": lists,
+        "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
+        "rows": rows, "tick_cap": TICK_CAP, "no_tick": order[TICK_CAP:], "dropped": dropped,
+        "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),
+        # fewer than asked for: the selection had fewer symbols
+        "short": {"rule": max(0, sz["rule"] - len(a)), "vwap": max(0, sz["vwap"] - len(v_all)), "edge": max(0, sz["edge"] - len(e_all))},
+        "excluded": {m: [c for c in cfg["exclude"][m] if c in auto[m]] for m in METHODS},
+        # the full selection lists (up to 50 each) - AutoBotHtsH shows them as the Select / EdgeAI / VWAP tabs
+        "tabs": {"select": [{"code": c, "name": name_of.get(c, c)} for c in a],
+                 "vwap": [{"code": c, "name": name_of.get(c, c)} for c in v_all],
+                 "edge": [{"code": c, "name": name_of.get(c, c)} for c in e_all]},
+        "digest": digest({"date": date, "mode": "split", "lists": {m: sorted(v) for m, v in lists.items()}, "watch": order}),
     }
 
 

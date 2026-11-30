@@ -49,6 +49,13 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-11-30] type=feat owner=claude
+    summary: 사용자 요청(매매 방식별 대상 종목 분리 운용) - targets get / apply 가 r031 mode "split" 이면 g060 선별 파일(_D_vwap_picks.txt,
+      _D_edgeai_picks.txt)로 구성(없으면 ranking 으로, composition.mode_fallback 에 이유). watchlist get 응답에 selection
+      {scan_date, select, vwap, edge, mtime} 추가(AutoBotHtsH 관심종목 탭: 날짜 / Select / EdgeAI / VWAP). watchlist_vs_picks 의
+      composed 판정은 split 이면 picks 앞 split_sizes.rule 개만 본다. 계약: autoboth_local_mode_20261110.md.
+    impact: control CLI (응답 필드 추가), live (auto=True 호스트의 장 마감 작업이 split 구성 적용)
+    compatibility: backward-compatible
 - [2026-11-28] type=feat owner=claude
     summary: 사용자 요청 - status.last_exit: r003 이 매매를 시작하기 전에 끝난 이유(live_runtime/r003_last_exit.json: at / reason /
       detail / code / pid; 없으면 null). 휴장일에 [실행]하면 r003 이 바로 끝나는데 앱이 이유를 보여줄 수 없었다.
@@ -1455,6 +1462,30 @@ def read_watchlist(paths: ControlPaths) -> dict:
             "header": header, "codes": codes}
 
 
+def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | None:
+    """[2026-11-30] the selection lists of the scan r004 came from (header scan_date), for AutoBotHtsH's watchlist tabs (user
+    2026-11-30: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists): {scan_date, select, vwap, edge,
+    mtime} - a list is None when its file is not there. None when r004 has no scan date."""
+    import r031_method_targets as r031  # noqa: E402  (stdlib only)
+
+    wl = wl or read_watchlist(paths)
+    day = None
+    for h in wl["header"]:
+        if h.startswith("# scan_date="):
+            d = h.split("=", 1)[1].split()[0].strip()
+            day = d if len(d) == 8 and d.isdigit() else None
+    if not day:
+        return None
+    data = paths.runtime_root / "data" / day
+    picks = data / f"_{day}_picks.txt"
+    sf = r031.split_files(data, day)
+    files = [picks, *sf.values()]
+    mt = max((_mtime(p) or 0) for p in files)
+    return {"scan_date": day, "select": r031.read_list_file(picks), "vwap": r031.read_list_file(sf["vwap"]),
+            "edge": r031.read_list_file(sf["edge"]),
+            "mtime": datetime.fromtimestamp(mt).isoformat(timespec="seconds") if mt else None}
+
+
 def parse_watchlist_entries(text: str) -> list[dict]:
     """'005930,삼성전자;000660' or one entry per line -> [{code, name}]; duplicates keep the first; bad codes raise."""
     entries: list[dict] = []
@@ -1612,6 +1643,18 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
     pf, picks = r021.read_picks(r021.Paths(paths.runtime_root), day)
     if not picks:
         return {**out, "ok": False, "error": f"no picks for {day} ({pf}) - run the scan (g002) for that date first"}
+    names = {c["code"]: c["name"] for c in read_watchlist(paths)["codes"]}
+    # [2026-11-30] mode "split" (user 2026-11-30): Select / VWAP / Edge AI from the scan job's selection files (g060); without
+    # them the ranking composition below is used and says why (mode_fallback)
+    fallback = None
+    if cfg.get("mode") == "split":
+        sf = r031.split_files(paths.runtime_root / "data" / day, day)
+        vw, ed = r031.read_list_file(sf["vwap"]), r031.read_list_file(sf["edge"])
+        if vw is not None and ed is not None:
+            comp = r031.compose_split(picks, vw, ed, cfg, names, date=day)
+            comp["split_files"] = {m: str(p) for m, p in sf.items()}
+            return {**out, "composition": comp}
+        fallback = "no method selection files (g060: " + ", ".join(p.name for m, p in sf.items() if not p.is_file()) + ") - ranking used"
     scan_file = paths.runtime_root / "data" / day / f"_{day}_scan_all.md"
     ranked = r031.parse_scan_all(scan_file)
     is_fund = None
@@ -1621,10 +1664,11 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
                 from r011_edge_ai import is_fund_product as is_fund  # noqa: E402
         except Exception:
             is_fund = None
-    names = {c["code"]: c["name"] for c in read_watchlist(paths)["codes"]}
     comp = r031.compose(picks, ranked, cfg, is_fund, names, date=day)
     comp["scan_file"] = str(scan_file) if ranked else None
     comp["fund_filter"] = bool(cfg["exclude_funds"] and is_fund is not None)
+    if fallback:
+        comp["mode_fallback"] = fallback
     return {**out, "composition": comp}
 
 
@@ -1718,8 +1762,10 @@ def watchlist_vs_picks(paths: ControlPaths, picks: list[dict] | None, date: str 
             _cfg, _state = r031.load_config(paths.config_dir)
             # [Codex review] ... of THIS scan: r004 says it was made from that date (a watchlist of another day, or one edited
             # by hand before auto was switched on, is not "applied")
+            # [2026-11-30] mode split: only the head of the picks (split_sizes.rule) is watched - the rest is a tab only
+            _need = picks[: _cfg["split_sizes"]["rule"]] if _cfg.get("mode") == "split" else picks
             composed = (bool(_cfg.get("auto")) and _state == "ok" and bool(date) and scan_date == date
-                        and {p["code"] for p in picks} <= {c["code"] for c in wl["codes"]})
+                        and {p["code"] for p in _need} <= {c["code"] for c in wl["codes"]})
     return {"scan_date": scan_date, "same_codes": same, "applied": same or composed, "composed": composed,
             "count": len(wl["codes"]), "mtime": wl["mtime"]}
 
@@ -2199,7 +2245,10 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
 
     if args.cmd == "watchlist":
         if args.action == "get":
-            return _emit(read_watchlist(paths))
+            out = read_watchlist(paths)
+            with contextlib.suppress(Exception):
+                out["selection"] = watchlist_selection(paths, out)
+            return _emit(out)
         if args.action == "apply":
             out = apply_picks_to_watchlist(paths, args.date or "", args.by, restart_collector=bool(args.restart_collector))
             return _emit(out, 0 if out.get("ok") else 2)

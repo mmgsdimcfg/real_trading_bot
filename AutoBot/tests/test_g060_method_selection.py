@@ -1,0 +1,101 @@
+# -*- coding: utf-8 -*-
+"""g060 per-method selection: VWAP metrics / filter / ranking, Edge AI ranking, non-overlapping assignment (2026-11-30)."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "data_simulation"))
+sys.path.insert(0, str(HERE.parent / "live_trading"))
+
+import g060_method_selection as g  # noqa: E402
+
+
+def _bars(closes, vols=None, start="2026-11-30 09:01"):
+    idx = pd.date_range(start, periods=len(closes), freq="1min")
+    c = np.asarray(closes, float)
+    v = np.asarray(vols if vols is not None else [1000.0] * len(c), float)
+    return pd.DataFrame({"open": c, "high": c, "low": c, "close": c, "volume": v}, index=idx)
+
+
+def test_vwap_metrics_rising_day_passes():
+    # a steady rise: every bar closes above the running VWAP, the VWAP rises, large turnover
+    m = g.vwap_metrics(_bars(np.linspace(10000, 11000, 380), [50000] * 380), prev_close=9800.0)
+    assert m is not None
+    assert m["above"] > 0.95 and m["close"] > m["vwap"] > m["vwap_10"]
+    assert g.vwap_ok(m) == (True, "")
+
+
+def test_vwap_filters():
+    falling = g.vwap_metrics(_bars(np.linspace(11000, 10000, 380), [50000] * 380), prev_close=11000.0)
+    assert g.vwap_ok(falling)[1] in ("above_ratio", "close_below_vwap")
+    thin = g.vwap_metrics(_bars(np.linspace(10000, 11000, 380), [10] * 380), prev_close=9800.0)
+    assert g.vwap_ok(thin) == (False, "turnover")
+    locked = g.vwap_metrics(_bars(np.linspace(12000, 13000, 380), [50000] * 380), prev_close=10000.0)
+    assert g.vwap_ok(locked) == (False, "upper_limit")
+    assert g.vwap_ok(None) == (False, "no_bars")
+    assert g.vwap_metrics(_bars([1000] * 10), None) is None
+
+
+def test_rank_vwap_by_share_then_turnover():
+    base = {"close": 5000.0, "vwap": 4900.0, "vwap_10": 4800.0, "rise_pct": 3.0}
+    cands = {
+        "000010": {**base, "above": 0.80, "turnover": 9e9},
+        "000020": {**base, "above": 0.95, "turnover": 4e9},
+        "000030": {**base, "above": 0.95, "turnover": 8e9},
+        "000040": {**base, "above": 0.60, "turnover": 9e9},   # below 70 %
+    }
+    assert g.rank_vwap(cands) == ["000030", "000020", "000010"]
+
+
+def test_rank_edge_pass_count_then_probability():
+    s = {
+        "000010": {"points": 3, "n_pass": 0, "top_mean": 0.60, "max": 0.70},
+        "000020": {"points": 2, "n_pass": 1, "top_mean": 0.40, "max": 0.55},
+        "000030": {"points": 4, "n_pass": 0, "top_mean": 0.65, "max": 0.66},
+        "000040": {"points": 0, "n_pass": 0, "top_mean": 0.0, "max": 0.0},   # no trigger point
+        "000050": {"error": "boom"},
+    }
+    assert g.rank_edge(s) == ["000020", "000030", "000010"]
+
+
+def test_assign_select_first_no_overlap_better_rank_wins():
+    select = ["A00001"]
+    vwap = ["A00001", "B00001", "C00001", "D00001"]   # C at 2/3 of the VWAP list
+    edge = ["C00001", "E00001", "B00001"]             # C first in Edge, B last in Edge
+    v, e = g.assign(select, vwap, edge, n=10)
+    assert "A00001" not in v and "A00001" not in e
+    assert not set(v) & set(e)
+    assert "C00001" in e and "C00001" not in v       # better relative rank in Edge AI
+    assert "B00001" in v and "B00001" not in e       # better relative rank in VWAP
+    assert v == ["B00001", "D00001"] and e == ["C00001", "E00001"]
+
+
+def test_assign_caps_each_list():
+    v, e = g.assign([], [f"V{i:05d}" for i in range(80)], [f"E{i:05d}" for i in range(80)], n=50)
+    assert len(v) == 50 and len(e) == 50
+
+
+def test_picks_file_roundtrip():
+    tmp_path = Path(tempfile.mkdtemp())
+    p = tmp_path / "_20261130_vwap_picks.txt"
+    g.write_picks(p, [("005930", "삼성전자"), ("000660", "SK하이닉스")])
+    assert g.read_picks(p) == [("005930", "삼성전자"), ("000660", "SK하이닉스")]
+    assert g.name_of(Path("005930_삼성전자_10s.txt"), "_10s.txt") == "삼성전자"
+
+
+class G060Test(unittest.TestCase):
+    pass
+
+
+for _n, _f in list(globals().items()):
+    if _n.startswith("test_") and callable(_f):
+        setattr(G060Test, _n, staticmethod(_f))
+
+
+if __name__ == "__main__":
+    unittest.main()

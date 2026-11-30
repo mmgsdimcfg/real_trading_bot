@@ -264,3 +264,85 @@ class ControlTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SplitTest(unittest.TestCase):
+    """[2026-11-30] mode split: Select / VWAP / Edge AI from the selection files, rule 25 / VWAP 15 / Edge AI 50, watch order"""
+
+    def test_split_lists_heads_no_overlap_and_watch_order(self):
+        sel = picks(50)
+        vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
+        ed = [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 251)]
+        c = r031.compose_split(sel, vw, ed, r031.default_config(), date=DAY)
+        self.assertEqual(c["mode"], "split")
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 25, "vwap": 15, "edge": 50})
+        self.assertEqual(c["lists"]["rule"], [p["code"] for p in sel[:25]])
+        w = [e["code"] for e in c["watch"]]
+        self.assertEqual(len(w), 90)
+        self.assertEqual(w[:25], c["lists"]["rule"])
+        self.assertEqual(w[25:40], c["lists"]["vwap"])                   # the 40 tick subscriptions: rule + VWAP
+        self.assertEqual(set(c["no_tick"]), set(c["lists"]["edge"]))
+        self.assertEqual([len(c["tabs"][k]) for k in ("select", "vwap", "edge")], [50, 50, 50])
+        self.assertFalse(set(c["lists"]["rule"]) & set(c["lists"]["vwap"]) or set(c["lists"]["vwap"]) & set(c["lists"]["edge"]))
+
+    def test_split_drops_codes_of_two_lists_and_reports_short_lists(self):
+        sel = picks(20)
+        vw = [{"code": "000001", "name": "dup"}] + [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 111)]
+        ed = [{"code": "000101", "name": "dup"}] + [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 211)]
+        c = r031.compose_split(sel, vw, ed, r031.default_config())
+        self.assertNotIn("000001", c["lists"]["vwap"])
+        self.assertNotIn("000101", c["lists"]["edge"])
+        self.assertEqual(c["short"], {"rule": 5, "vwap": 5, "edge": 40})
+
+    def test_split_config_mode_and_sizes(self):
+        self.assertEqual(r031.normalize_config({"auto": True})["mode"], "split")     # a config stored before the split mode
+        self.assertEqual(r031.normalize_config({"mode": "ranking"})["mode"], "ranking")
+        new, why = r031.merge_config(r031.default_config(), {"mode": "ranking", "split_sizes": {"vwap": 20}})
+        self.assertIsNone(why)
+        self.assertEqual((new["mode"], new["split_sizes"]["vwap"]), ("ranking", 20))
+        for bad in ({"mode": "x"}, {"split_sizes": {"vwap": 0}}, {"split_sizes": {"other": 3}}):
+            self.assertIsNotNone(r031.merge_config(r031.default_config(), bad)[1])
+
+
+class SplitControlTest(ControlTest):
+    """r016 with the g060 selection files present"""
+
+    def setUp(self):
+        super().setUp()
+        day = self.paths.runtime_root / "data" / DAY
+        (day / f"_{DAY}_vwap_picks.txt").write_text("\n".join(f"{i:06d},V{i}" for i in range(101, 121)), encoding="utf-8")
+        (day / f"_{DAY}_edgeai_picks.txt").write_text("\n".join(f"{i:06d},E{i}" for i in range(201, 261)), encoding="utf-8")
+
+    def test_get_is_read_only_and_apply_writes_the_watchlist_and_the_three_lists(self):
+        out = r016.targets_compose(self.paths, DAY)
+        c = out["composition"]
+        self.assertEqual(c["mode"], "split")
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 3, "vwap": 15, "edge": 50})
+        res = r016.targets_apply(self.paths, "test", DAY)
+        self.assertTrue(res["ok"], res.get("error"))
+        wl = r016.read_watchlist(self.paths)
+        self.assertEqual([e["code"] for e in wl["codes"]][:4], ["000001", "000002", "000003", "000101"])
+        sel = r016.watchlist_selection(self.paths)
+        self.assertEqual((sel["scan_date"], len(sel["select"]), len(sel["vwap"]), len(sel["edge"])), (DAY, 3, 20, 60))
+        r016.targets_config(self.paths, {"auto": True}, "t")
+        import r021_jobs as r021
+        _pf, pk = r021.read_picks(r021.Paths(self.paths.runtime_root), DAY)
+        self.assertTrue(r016.watchlist_vs_picks(self.paths, pk, DAY)["applied"])
+
+    # the ranking-mode expectations of the parent class do not hold here
+    test_config_edits_are_kept_and_a_list_emptied_by_exclusions_is_not_applied = None
+    test_the_post_close_apply_copies_the_picks_unless_auto_is_on = None
+    test_a_failed_watchlist_write_leaves_the_lists_and_says_so = None
+    test_apply_refuses_a_composition_that_is_not_the_one_shown_and_the_jobs_tab_sees_it_applied = None
+
+    def test_apply_refuses_a_split_composition_changed_since_it_was_shown(self):
+        shown = r016.targets_compose(self.paths, DAY)["composition"]["digest"]
+        r016.targets_config(self.paths, {"exclude_add": {"vwap": ["000101"]}}, "someone else")
+        self.assertFalse(r016.targets_apply(self.paths, "t", DAY, expect=shown)["ok"])
+        self.assertFalse(self.paths.watchlist.exists())
+
+    def test_without_the_selection_files_the_ranking_is_used_and_says_why(self):
+        (self.paths.runtime_root / "data" / DAY / f"_{DAY}_edgeai_picks.txt").unlink()
+        c = r016.targets_compose(self.paths, DAY)["composition"]
+        self.assertEqual(c["mode"], "ranking")
+        self.assertIn("edgeai_picks", c["mode_fallback"])

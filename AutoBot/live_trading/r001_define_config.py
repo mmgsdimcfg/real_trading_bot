@@ -2,6 +2,11 @@
 
 # Update log
 # - [2026-11-30] type=feat owner=claude
+#     summary: 사용자 요청(매매 방식별 대상 종목 분리) - ACTIVE_WATCHLIST_SIZE 50 -> 90 (r031 split 구성 감시목록 = 규칙 25 + VWAP 15 +
+#       Edge AI 50). 라이브 오버라이드가 있는 호스트는 그 값.
+#     impact: live (r003 재시작 후, 1턴 소요시간 증가)
+#     compatibility: backward-compatible (롤백: ACTIVE_WATCHLIST_SIZE=50 오버라이드)
+# - [2026-11-30] type=feat owner=claude
 #     summary: 사용자 요청 - VWAP_LIVE_NXT_PRE(True) / VWAP_LIVE_NXT_PRE_ENTRY_START(08:00) / _ENTRY_END(08:40) / VWAP_NXT_PRE_FIRST_BAR_BY(08:10)
 #       신설: VWAP 실제 매매를 NXT 장전에도 (장전 봉 VWAP / 08:00 시가, NXT 지정가 매수·매도, 08:50 잔량은 정규장으로).
 #     impact: live (VWAP_TRADE_LIVE_ORDERS=True 이고 NXT 자동매매일 때만, r003 재시작 후)
@@ -2028,7 +2033,10 @@ WATCHLIST_MISMATCH_LOG_INTERVAL_SECONDS = 300
 # 찾을 수 있음. 1턴 소요시간이 다시 ~30초대로 늘어나는 트레이드오프는 사용자가 인지하고
 # 감수하기로 함(신규 진입 평가 자체는 같은 날 BUY_CHECK_SECONDS_OF_MINUTE 제거로 매 턴마다
 # 실행되도록 이미 바꿔둔 상태 - r003 Update log 2026-09-13 참조).
-ACTIVE_WATCHLIST_SIZE = 50                    # 실시간 감시(active_set) 상한 (20->50, 2026-09-13 원복)
+# [2026-11-30] 50 -> 90 (사용자 결정 "상한 150 + 가상 먼저", 틱 40 배분 Select 25 + VWAP 15): r031 split 구성의 감시목록 = 규칙 25 +
+# VWAP 15 + Edge AI 50 = 90 종목이 모두 활성 감시에 들어가야 Edge AI 대상(1분봉 판정)이 평가된다. 1턴 소요시간이 늘어난다(50 에서
+# ~30초대) - Edge AI / VWAP 을 가상 매매로 며칠 돌려 턴 시간 / 조회 한도를 확인한 뒤 실거래로 전환. 라이브 오버라이드가 있으면 그 값.
+ACTIVE_WATCHLIST_SIZE = 90                    # 실시간 감시(active_set) 상한 (20->50, 2026-09-13 원복, 2026-11-30 90)
 ACTIVE_WATCHLIST_TIME_DROPOUT_MINUTES = 60    # 이 시간(분) 경과 후부터 박스권(정체) 여부를 확인해 교체를 시작
 ACTIVE_WATCHLIST_HARD_TIME_LIMIT_MINUTES = 120  # 박스권이 아니어도 강제로 교체하는 상한(분) - backup_pool 고갈 방지
 

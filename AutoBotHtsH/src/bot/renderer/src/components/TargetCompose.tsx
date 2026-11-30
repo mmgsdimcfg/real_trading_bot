@@ -6,19 +6,29 @@
  *   `targets get`: source, scan rank, score, eligible flag, fail reasons, tick coverage of every symbol), stores the edits
  *   (`targets config`) and applies it (`targets apply`: r004 + the three target lists, confirmed in a native dialog, effective
  *   after an r003 restart). Nothing is composed or judged in the app.
+ * - [2026-11-30] type=feat - (user 2026-11-30) composition mode 'split' (server default): Select (g002 picks) / VWAP / Edge AI are
+ *   separate selections of the scan job (g060), none in two lists; the method's target = the head of its list (split_sizes, rule
+ *   25 / VWAP 15 / Edge AI 50), the watchlist rule -> VWAP -> Edge AI (the 40 tick subscriptions go to rule + VWAP). The card
+ *   shows the mode (and switches it), its sizes, the sources, and why the ranking was used when the selection files are missing
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { staysHere, syncCode } from '../showCode';
 import { fmtInt } from '../lib';
 import { TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
-import { METHOD_TARGET_KEYS, TARGET_SRC_KO, targetsApplied, type TargetsDoc } from '../../../shared/methodUnits';
+import { METHOD_TARGET_KEYS, targetSrcKo, targetsApplied, type TargetsDoc } from '../../../shared/methodUnits';
 
 const SIZE_KEY: Partial<Record<TradeStrategy, 'rule' | 'edge'>> = { rule: 'rule', edge: 'edge' };
 const HOW: Record<TradeStrategy, string> = {
   rule: 'A(선별 종목) + 스캔 순위 다음 종목으로 채웁니다',
   edge: 'A(선별 종목) + 규칙 추가분 다음 순위 종목으로 채웁니다',
   vwap: 'A + 규칙 추가 종목 + Edge AI 추가 종목 (합집합)',
+};
+// [2026-11-30] split: every method its own selection (the scan job, g060), none in two lists
+const HOW_SPLIT: Record<TradeStrategy, string> = {
+  rule: 'Select (g002 선별 종목) 앞에서부터 - 틱 수집 대상',
+  edge: 'EdgeAI 선별 (Edge AI 매매 모델 확률 순) 앞에서부터 - 1분봉 판정이라 틱 불필요',
+  vwap: 'VWAP 선별 (분봉 VWAP 위에서 진행한 종목) 앞에서부터 - 틱 수집 대상',
 };
 
 export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; hostKey: string; onApplied: () => void }) {
@@ -65,7 +75,10 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
   const comp = doc?.composition;
   const list = comp?.lists[method] || [];
   const noTick = useMemo(() => new Set(comp?.no_tick || []), [comp]);
-  const sizeKey = SIZE_KEY[method];
+  const split = comp?.mode === 'split';
+  const cfgSplit = (cfg?.mode ?? 'split') === 'split';
+  const sizeKey = cfgSplit ? method : SIZE_KEY[method];
+  const sizeNow = cfg ? (cfgSplit ? cfg.split_sizes?.[method] : sizeKey ? cfg.sizes[sizeKey as 'rule' | 'edge'] : undefined) : undefined;
   const applied = targetsApplied(doc, method);
   const allApplied = doc && comp ? (['rule', 'edge', 'vwap'] as const).every((m) => targetsApplied(doc, m)) && comp.watch.map((w) => w.code).join(',') === doc.watch_now.join(',') : null;
   const counts = useMemo(() => {
@@ -73,7 +86,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
     const rows = list.map((c) => comp.rows[c]).filter(Boolean);
     return {
       a: rows.filter((r) => r.src === 'A').length,
-      extra: rows.filter((r) => r.src === 'rule' || r.src === 'edge').length,
+      extra: rows.filter((r) => r.src === 'rule' || r.src === 'edge' || r.src === 'vwap').length,
       manual: rows.filter((r) => r.src === 'manual').length,
       eligible: rows.filter((r) => r.eligible).length,
       noTick: list.filter((c) => noTick.has(c)).length,
@@ -114,14 +127,18 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
     const n = Number(size);
     if (!sizeKey || !Number.isInteger(n) || n < 1 || n > 100) return setMsg('종목 수는 1~100 사이 정수입니다.');
     setSize('');
-    void change({ sizes: { [sizeKey]: n } }, `목표 종목 수 ${n}`);
+    void change(cfgSplit ? { split_sizes: { [sizeKey]: n } } : { sizes: { [sizeKey]: n } }, `목표 종목 수 ${n}`);
   };
+  const setMode = (mode: 'split' | 'ranking') =>
+    void change({ mode }, mode === 'split' ? '구성 방식: 방식별 분리 (다음 구성부터)' : '구성 방식: 선별 + 순위 추가 (다음 구성부터)');
   const setAuto = (on: boolean) => {
     if (
       on &&
       !window.confirm(
-        '자동 구성을 켭니다.\n\n매일 장 마감 작업이 선별(g002) 뒤에 이 구성으로 감시목록과 매매법별 대상을 다시 만듭니다 (감시 종목이 A 만이 아니라 순위 추가 종목까지 늘어납니다).\n' +
-          '순위로 추가되는 종목은 대부분 선별에서 탈락한 종목입니다. 아래 구성 목록에서 확인하세요.\n\n켤까요?',
+        (cfgSplit
+          ? '자동 구성을 켭니다.\n\n매일 장 마감 작업이 선별(g002 + 매매 방식별 선별 g060) 뒤에 감시목록과 매매법별 대상을 다시 만듭니다: 규칙 = Select 앞, VWAP = VWAP 선별 앞, Edge AI = EdgeAI 선별 (서로 겹치지 않음).\n'
+          : '자동 구성을 켭니다.\n\n매일 장 마감 작업이 선별(g002) 뒤에 이 구성으로 감시목록과 매매법별 대상을 다시 만듭니다 (감시 종목이 A 만이 아니라 순위 추가 종목까지 늘어납니다).\n' +
+            '순위로 추가되는 종목은 대부분 선별에서 탈락한 종목입니다.\n') + '아래 구성 목록에서 확인하세요.\n\n켤까요?',
       )
     )
       return;
@@ -173,7 +190,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
     <div className="tcompose">
       <div className="tc-head">
         <b>대상 구성</b>
-        <span className="muted small">{HOW[method]}</span>
+        <span className="muted small">{(split ? HOW_SPLIT : HOW)[method]}</span>
         {doc?.date && <span className="muted small">· 스캔 {doc.date.slice(0, 4)}-{doc.date.slice(4, 6)}-{doc.date.slice(6, 8)}</span>}
         <button type="button" className="chip link push-right" onClick={() => setOpen((o) => !o)}>
           {open ? '구성 목록 닫기 ▲' : '구성 목록 보기 ▼'}
@@ -181,23 +198,39 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
       </div>
       {err && <p className="badge-warn">{err}</p>}
       {doc?.config_state === 'broken' && <p className="badge-warn">구성 설정 파일을 읽을 수 없습니다 (자동 구성은 동작하지 않습니다).</p>}
+      {comp?.mode_fallback && (
+        <p className="badge-warn" title={comp.mode_fallback}>
+          방식별 분리 구성에 필요한 선별 파일(VWAP / EdgeAI)이 없어 선별 + 순위 추가 방식으로 구성했습니다 - 장 마감 작업의 종목 선별(g002)을 다시 실행하면 생깁니다
+        </p>
+      )}
       {comp && counts && cfg && (
         <>
           <div className="tc-line">
             <span>
-              <b>{list.length}종목</b> = A {counts.a} + 순위 추가 {counts.extra}
+              {split ? (
+                <>
+                  <b>{list.length}종목</b> = {method === 'rule' ? 'Select' : method === 'vwap' ? 'VWAP 선별' : 'EdgeAI 선별'} {counts.a + counts.extra}
+                  {comp.tabs ? ` (선별 ${(method === 'rule' ? comp.tabs.select : method === 'vwap' ? comp.tabs.vwap : comp.tabs.edge).length}종목 중)` : ''}
+                </>
+              ) : (
+                <>
+                  <b>{list.length}종목</b> = A {counts.a} + 순위 추가 {counts.extra}
+                </>
+              )}
               {counts.manual ? ` + 수동 포함 ${counts.manual}` : ''}
               {comp.excluded[method].length ? ` (제외 ${comp.excluded[method].length})` : ''}
             </span>
-            <span className={counts.eligible < list.length ? 'badge-warn' : 'muted small'} title="스캔에서 선별 적격(eligible)으로 판정된 종목 수. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다">
-              선별 적격 {counts.eligible} / {list.length}
-            </span>
+            {!split && (
+              <span className={counts.eligible < list.length ? 'badge-warn' : 'muted small'} title="스캔에서 선별 적격(eligible)으로 판정된 종목 수. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다">
+                선별 적격 {counts.eligible} / {list.length}
+              </span>
+            )}
             {counts.noTick > 0 && (
               <span className="badge-warn" title={`틱 수집기는 감시목록 앞에서부터 ${comp.tick_cap}종목만 구독합니다 (적용 후 수집기 재시작 기준, 실제 구독은 수집기 탭에서 확인). 그 밖의 종목은 틱 신호가 없어 규칙 매매와 VWAP 매매가 사지 못합니다 (Edge AI 만 가능)`}>
                 틱 수집 밖 {counts.noTick}
               </span>
             )}
-            {sizeKey && comp.short[sizeKey] > 0 && <span className="badge-warn">순위 종목 부족 {comp.short[sizeKey]}</span>}
+            {(comp.short[method] ?? 0) > 0 && (split || sizeKey) && <span className="badge-warn">{split ? '선별 종목 부족' : '순위 종목 부족'} {comp.short[method]}</span>}
             {comp.dropped.length > 0 && (
               <span className="badge-warn" title={`감시목록 상한(100종목)을 넘어 구성에서 빠진 종목: ${comp.dropped.join(', ')}`}>
                 상한 초과로 빠짐 {comp.dropped.length}
@@ -214,9 +247,16 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
             <label className="check" title="켜면 매일 장 마감 작업이 이 구성으로 감시목록(r004)과 세 방식의 대상을 다시 만듭니다. 끄면 선별 종목만 감시목록에 넣습니다(지금까지와 같음)">
               <input type="checkbox" checked={cfg.auto} disabled={busy} onChange={(e) => setAuto(e.target.checked)} /> 매일 자동 구성
             </label>
-            {sizeKey && (
+            <label className="check" title="방식별 분리 = Select / VWAP / EdgeAI 를 서로 겹치지 않는 종목으로 운용 (장 마감 작업의 매매 방식별 선별 g060). 선별 + 순위 추가 = 이전 방식 (A + 스캔 순위, VWAP = 합집합)">
+              구성 방식
+              <select value={cfg.mode ?? 'split'} disabled={busy} onChange={(e) => setMode(e.target.value as 'split' | 'ranking')}>
+                <option value="split">방식별 분리</option>
+                <option value="ranking">선별 + 순위 추가</option>
+              </select>
+            </label>
+            {sizeKey && sizeNow !== undefined && (
               <span className="tc-size">
-                목표 {cfg.sizes[sizeKey]}종목
+                목표 {sizeNow}종목
                 <input type="number" min={1} max={100} placeholder="변경" value={size} disabled={busy} onChange={(e) => setSize(e.target.value)} />
                 <button type="button" disabled={busy || !size} onClick={saveSize}>
                   저장
@@ -267,7 +307,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
                     <th>코드</th>
                     <th>종목명</th>
                     <th>출처</th>
-                    <th className="num" title="스캔 전체 순위 (점수순)">스캔 순위</th>
+                    <th className="num" title={split ? '그 선별 목록 안의 순위' : '스캔 전체 순위 (점수순)'}>{split ? '선별 순위' : '스캔 순위'}</th>
                     <th className="num">점수</th>
                     <th title="스캔의 선별 적격 판정">적격</th>
                     <th title="스캔이 적은 탈락 사유">탈락 사유</th>
@@ -285,7 +325,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
                         <td className="mono">{c}</td>
                         <td>{r.name}</td>
                         <td>
-                          <span className={`tag ${r.src === 'A' ? 'apply-on' : r.src === 'manual' ? 'apply-record' : ''}`}>{TARGET_SRC_KO[r.src]}</span>
+                          <span className={`tag ${r.src === 'A' ? 'apply-on' : r.src === 'manual' ? 'apply-record' : ''}`}>{targetSrcKo(r.src, split)}</span>
                         </td>
                         <td className="num">{r.rank ?? '-'}</td>
                         <td className="num">{r.score === null ? '-' : fmtInt(r.score)}</td>

@@ -24,6 +24,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-11-30] type=feat owner=claude
+    summary: 사용자 요청 - picks(Select) 를 쓴 뒤 매매 방식별 선별(g060_method_selection.run)을 이어서 실행: _D_vwap_picks.txt
+      (VWAP 50) / _D_edgeai_picks.txt (EdgeAI 50, Edge AI 매매 모델 확률) / _D_method_selection.md, picks 와 서로 겹치지 않게.
+      --no-method-selection 으로 끈다. 실패해도 picks / 리포트 / r004 내보내기에는 영향 없음.
+    impact: scanner (선별 파일 추가 - r031 split 구성이 읽음)
+    compatibility: backward-compatible
 - [2026-11-28] type=feat owner=claude
     summary: s1 에서 ETF / ETN 을 모두 제외 (사용자 요청) - s1_fund_excluded. 판별은 r011_edge_ai.is_fund_product(운용사 브랜드 첫 단어 /
       ETN / 레버리지 / 인버스 / 선물) - Edge AI, g058 과 같은 기준. 이전에는 파생형 ETF 만 제외해 KODEX 증권 같은 일반 ETF 가 선정됐다.
@@ -4123,6 +4129,11 @@ def parse_args():
         help="Also write data/YYYYMMDD/picks.txt (legacy r003 --date compatibility)",
     )
     parser.add_argument(
+        "--no-method-selection",
+        action="store_true",
+        help="[2026-11-30] skip the per-method selection (g060: _D_vwap_picks.txt / _D_edgeai_picks.txt)",
+    )
+    parser.add_argument(
         "--notify-kakao",
         action="store_true",
         help="Send the pick list to KakaoTalk (talk_message '나에게 보내기') via g007_kakao_notify",
@@ -4314,6 +4325,17 @@ if __name__ == "__main__":
             print(f"종목별 선정 이유 리포트를 저장했습니다: {reason_file}")
     except Exception as exc:
         print(f"[WARN] 종목별 선정 이유 리포트 생성 실패(스캔 결과에는 영향 없음): {exc}")
+
+    # [2026-11-30] 매매 방식별 선별 (g060, 사용자 요청): VWAP 50 / EdgeAI 50 을 picks(Select) 와 겹치지 않게 골라
+    # _D_vwap_picks.txt / _D_edgeai_picks.txt / _D_method_selection.md 를 쓴다. 부가 산출물 - 실패해도 picks / 감시목록에는 영향 없음.
+    if output_prefix and not args.no_method_selection:
+        try:
+            from g060_method_selection import run as _method_selection
+
+            _method_selection(output_prefix, data_root=data_root, picks_file=out_dir / picks_filename,
+                              is_excluded_name=_is_preferred_or_spac_name)
+        except Exception as exc:
+            print(f"[WARN] 매매 방식별 선별(g060) 실패 - VWAP / EdgeAI 목록 없음 (스캔 결과에는 영향 없음): {exc}")
 
     all_scan_file = out_dir / all_scan_filename
     all_scan_file.write_text(render_all_scan_markdown(scan_result["all_rows"]), encoding="utf-8")

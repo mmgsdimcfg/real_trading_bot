@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-11-30] type=feat - (user 2026-11-30) target composition mode 'split' (server r031 / g060): TargetsConfig mode /
+ *   split_sizes, TargetsComposition mode / mode_fallback / tabs / vwap_extra / split_sizes, source 'vwap', targetSrcKo()
  * - [2026-11-27] type=feat - 매매 방식 현황 dashboard (user 2026-11-27 mock-up + guide, Codex review): the five run units (규칙 /
  *   Edge AI 가상 · 실전 / VWAP 가상 · 실전) with what is STORED and what the RUNNING bot does kept apart, and the per-method
  *   target symbols (server RULE_ / EDGE_ / VWAP_TARGET_CODES). Everything here is read from the control state (r016) - no state
@@ -264,6 +266,11 @@ export const targetsKo = (list: string[]): string => (list.length ? `${list.leng
  *  composes (false: it copies the picks as before; the composition can still be applied by hand). */
 export interface TargetsConfig {
   auto: boolean;
+  /** [2026-11-30] 'split' (user 2026-11-30, the server default): each method its own symbols - Select (g002 picks) / VWAP / Edge AI
+   *  from the scan job's selection (g060), none in two lists; 'ranking': A + the scan ranking (above) */
+  mode?: 'split' | 'ranking';
+  /** [2026-11-30] split: how many of each selection list become the method's targets (rule 25 / VWAP 15 / Edge AI 50) */
+  split_sizes?: Record<TradeStrategy, number>;
   sizes: { rule: number; edge: number };
   exclude_funds: boolean;
   include: Record<TradeStrategy, string[]>;
@@ -272,7 +279,7 @@ export interface TargetsConfig {
   updated_by?: string;
 }
 /** where a watched symbol of the composition comes from */
-export type TargetSrc = 'A' | 'rule' | 'edge' | 'manual';
+export type TargetSrc = 'A' | 'rule' | 'edge' | 'vwap' | 'manual';
 export interface TargetRow {
   name: string;
   src: TargetSrc;
@@ -287,6 +294,14 @@ export interface TargetRow {
   included: TradeStrategy[];
 }
 export interface TargetsComposition {
+  /** [2026-11-30] how it was composed (absent = an older server: 'ranking') */
+  mode?: 'split' | 'ranking';
+  /** [2026-11-30] split was asked for but the scan job's selection files are missing - the ranking was used, and why */
+  mode_fallback?: string;
+  split_sizes?: Record<TradeStrategy, number>;
+  /** [2026-11-30] split: the full selection lists (up to 50) - AutoBotHtsH's watchlist tabs */
+  tabs?: { select: { code: string; name: string }[]; vwap: { code: string; name: string }[]; edge: { code: string; name: string }[] };
+  vwap_extra?: string[];
   a: string[];
   rule_extra: string[];
   edge_extra: string[];
@@ -298,8 +313,8 @@ export interface TargetsComposition {
   no_tick: string[];
   dropped: string[];
   sizes: { rule: number; edge: number };
-  /** extras the ranking could not supply */
-  short: { rule: number; edge: number };
+  /** extras the ranking could not supply (split: symbols a selection list was short of, per method) */
+  short: Partial<Record<TradeStrategy, number>>;
   /** always-excluded codes that the composition would have listed */
   excluded: Record<TradeStrategy, string[]>;
   scan_file?: string | null;
@@ -325,7 +340,10 @@ export interface TargetsDoc {
   applied?: boolean;
   for_trading_day?: string | null;
 }
-export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', manual: '수동 포함' };
+export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: 'VWAP 선별', manual: '수동 포함' };
+/** [2026-11-30] the source label of a row: in a split composition the lists are selections of their own */
+export const targetSrcKo = (src: TargetSrc, split: boolean): string =>
+  split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
 
 /** the composed list of a method equals what is stored for it (order ignored) */
 export function targetsApplied(doc: TargetsDoc | null | undefined, m: TradeStrategy): boolean | null {

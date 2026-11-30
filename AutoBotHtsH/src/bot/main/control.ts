@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-11-30] type=feat - (user 2026-11-30) the 구성 적용 confirmation says what a 'split' composition is (Select / VWAP /
+ *   EdgeAI selections, the 40 tick subscriptions = rule + VWAP)
  * - [2026-11-28] type=feat - A start that ends at once says why (user 2026-11-28: [실행] on a Saturday showed "start 완료 - 현재
  *   active" while r003 had already ended on the closed day): after start / restart the status is read once more 5 s later, and
  *   when r003 is not running and r016 status.last_exit is newer than the status read before the start, "마지막 동작" is the
@@ -652,8 +654,12 @@ export function createControl(deps: ControlDeps) {
       !(await confirm(
         '대상 종목 구성 적용',
         `감시목록을 ${c.watch.length}종목으로 바꾸고 매매법별 대상을 저장합니다 (${deps.hostLabel()}).`,
-        `규칙 매매 ${c.lists.rule.length}종목 · Edge AI 매매 ${c.lists.edge.length}종목 · VWAP 매매 ${c.lists.vwap.length}종목 (선별 A ${c.a.length}종목 기준, 스캔 ${pre.data.date}).\n` +
-          `틱 수집 ${c.tick_cap}종목 밖 ${c.no_tick.length}종목은 규칙 매매 · VWAP 매매가 사지 못합니다. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다.\n` +
+        (c.mode === 'split'
+          ? // [2026-11-30] split: every method its own selection (g060), none in two lists
+            `방식별 분리: 규칙 매매 ${c.lists.rule.length}종목 (Select) · VWAP 매매 ${c.lists.vwap.length}종목 (VWAP 선별) · Edge AI 매매 ${c.lists.edge.length}종목 (EdgeAI 선별), 스캔 ${pre.data.date}.\n` +
+            `틱 수집 ${c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP). 그 밖 ${c.no_tick.length}종목은 Edge AI 대상(1분봉 판정)입니다.\n`
+          : `규칙 매매 ${c.lists.rule.length}종목 · Edge AI 매매 ${c.lists.edge.length}종목 · VWAP 매매 ${c.lists.vwap.length}종목 (선별 A ${c.a.length}종목 기준, 스캔 ${pre.data.date}).\n` +
+            `틱 수집 ${c.tick_cap}종목 밖 ${c.no_tick.length}종목은 규칙 매매 · VWAP 매매가 사지 못합니다. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다.\n`) +
           (pre.data.active_size && c.watch.length > pre.data.active_size
             ? `r003 은 감시 종목 중 ${pre.data.active_size}종목을 동시에 감시하고 나머지 ${c.watch.length - pre.data.active_size}종목은 대기합니다.\n`
             : '') +

@@ -1,4 +1,6 @@
 // Update log
+// - [2026-11-30] type=feat (user 2026-11-30: syncR004 also makes the scan's "Select" / "EdgeAI" / "VWAP" tabs after the date tab -
+//   shared/watchPicks selectionEntries; the date tab shows the g002 picks when the server sends the selection)
 // - [2026-11-24] type=feat (Window type 'watchsum' 관심종목(요약) (user 2026-11-24): 종목명 / 현재가 / 등락률 only, windows/WatchSumWindow.tsx)
 // - [2026-11-06] type=feat (HtsH renderer state (zustand): login state; the MDI window list (type, position, size, z-order, minimized /
 //   maximized, link group, symbol, per-window options) with focus / move / resize / arrange (cascade, tile, rows, columns, minimize /
@@ -34,7 +36,7 @@ import { create } from 'zustand';
 import type { AuthState } from '../../preload/index';
 import type { OrderBook, Quote, TradeTick } from '../../shared/kis';
 import { addRealtimeTrades, mergeTrades } from '../../shared/live';
-import { mergePicks, r004Entry, renamePickTabs } from '../../shared/watchPicks';
+import { mergePicks, r004Entry, renamePickTabs, selectionEntries } from '../../shared/watchPicks';
 
 /** KST trading date "YYYY-MM-DD" - the trade cache of a code is dropped when it changes (accumulated volumes restart every day) */
 export const kstDay = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
@@ -530,7 +532,10 @@ export const useStore = create<State>()((set, get) => {
       const res = await window.api.watchlistGet().catch(() => null);
       const e = res?.ok ? r004Entry(res.data) : null;
       if (!e) return [];
-      const r = mergePicks(get().watch, get().watchImported, [e], newGroupId, WATCH_MAX, true);
+      // [2026-11-30] + the Select / EdgeAI / VWAP tabs of the scan; new tabs go to the front one by one, so the list is given in
+      // reverse: the result reads date tab, Select, EdgeAI, VWAP
+      const sel = selectionEntries(res?.data?.selection);
+      const r = mergePicks(get().watch, get().watchImported, [...sel.reverse(), e], newGroupId, WATCH_MAX, true);
       if (!r.changed) return [];
       set({ watch: r.groups, watchImported: r.imported });
       saveWatch(r.groups, r.imported);
