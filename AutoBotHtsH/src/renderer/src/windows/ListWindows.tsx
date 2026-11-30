@@ -67,6 +67,8 @@
 //   kept in their own storage; add / delete / move up-down / drag to reorder; keys Delete, Enter, arrows, Alt+arrows. Double click or
 //   Enter shows the code in every open symbol window (any link colour). WatchStar: the star button of the chart / current price windows)
 // - [2026-11-12] type=feat (NXT mark on watchlist and ranking rows; the watchlist toolbar says NXT prices are shown outside KRX hours)
+// - [2026-11-30] type=feat (user 2026-11-30: '구성 적용' in the group tools of the bot's tabs - the date tab and Select / EdgeAI / VWAP -
+//   runs the bot's target composition apply (same as the control tab, confirmed in a native dialog, effective after an r003 restart))
 // - [2026-11-19] type=feat (Watchlist '폴더' button opens the watchlist folder (picks files there become MMDD tabs); tabs made from a
 //   picks file name it in their hover title)
 // - [2026-11-20] type=feat (Watchlist rows: one click shows the symbol in every open symbol window (was a double click; a click only
@@ -241,6 +243,23 @@ export function WatchWindow({ win }: { win: Win }) {
   };
   const sortMark = (key: WatchSortKey) => (sort?.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
 
+  const [applying, setApplying] = useState(false);
+  const applyTargets = async () => {
+    if (applying || !window.api?.targetsApply) return;
+    setApplying(true);
+    try {
+      const res = await window.api.targetsApply();
+      if (res.cancelled) return;
+      window.alert(
+        res.ok
+          ? '구성을 적용했습니다 - 봇 감시목록과 매매 방식별 대상을 저장했습니다.\n봇 제어 탭에서 r003 을 재시작하면 반영됩니다.'
+          : `구성을 적용하지 못했습니다: ${res.error || '알 수 없는 오류'}`,
+      );
+      if (res.ok) void useStore.getState().syncR004();
+    } finally {
+      setApplying(false);
+    }
+  };
   const saveCodes = (c: string[]) => group && setWatch(groups.map((g) => (g.id === group.id ? { ...g, codes: c } : g)));
   const pickGroup = (id: string) => (setOpts(win.id, { group: id }), setSel(null));
   const addGroup = () => {
@@ -324,6 +343,13 @@ export function WatchWindow({ win }: { win: Win }) {
           >
             폴더
           </button>
+          {/* [2026-11-30] (user 2026-11-30) the tabs the bot made (the date tab, Select / EdgeAI / VWAP): apply the target composition
+              from here - the same action as 구성 적용 of the bot control tab (native confirmation in the main process) */}
+          {group?.src && /^(r004:|sel:)/.test(group.src) && !!window.api && (
+            <button className="mini" disabled={applying} onClick={() => void applyTargets()} title="봇 감시목록과 매매 방식별 대상(규칙 = Select, VWAP, Edge AI)을 지금 선별 + 항상 포함 / 제외로 저장합니다 (확인 창, r003 재시작 후 적용)">
+              {applying ? '적용 중…' : '구성 적용'}
+            </button>
+          )}
         </span>
       </div>
       <div className="win-tb">
