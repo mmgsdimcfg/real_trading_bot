@@ -3,10 +3,23 @@
  * - [2026-11-30] type=test - 매매 결과 누적 실현 손익 by method (cumByMethod)
  */
 import { describe, expect, it } from 'vitest';
-import { cumByMethod } from '../src/shared/cumPnl';
+import { cumByMethod, kpiByMethod } from '../src/shared/cumPnl';
 import type { Trade } from '../src/shared/types';
 
 const sell = (ts: number, pnlKrw: number | undefined, strategy?: 'rule' | 'edge' | 'vwap'): Trade => ({ code: '000001', name: 'X', side: 'SELL', ts, price: 1, qty: 1, reason: '', raw: '', pnlKrw, strategy });
+
+describe('[2026-11-30] kpiByMethod', () => {
+  it('buys / sells / wins / P&L per method that traded, unknown P&L left out of the win rate', () => {
+    const buy = (ts: number, strategy?: 'rule' | 'edge' | 'vwap'): Trade => ({ ...sell(ts, undefined, strategy), side: 'BUY' });
+    const sells = [sell(2, 500, 'vwap'), sell(3, -100, 'vwap'), sell(4, undefined, 'vwap'), sell(5, 0)];
+    const trades = [buy(1, 'vwap'), buy(1, 'vwap'), buy(1), ...sells];
+    expect(kpiByMethod(trades, sells)).toEqual([
+      { m: 'rule', buys: 1, sells: 1, known: 1, wins: 0, pnl: 0 },
+      { m: 'vwap', buys: 2, sells: 3, known: 2, wins: 1, pnl: 400 },
+    ]);
+    expect(kpiByMethod([], [])).toEqual([]);
+  });
+});
 
 describe('[2026-11-30] cumByMethod', () => {
   it('the total and each method on the same points, a 0 start at the first trade, unknown P&L adds 0', () => {

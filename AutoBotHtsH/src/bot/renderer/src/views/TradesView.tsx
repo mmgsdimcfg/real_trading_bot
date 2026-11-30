@@ -19,9 +19,11 @@
  *   legend with each method's total (click = hide / show the line), the tooltip lists every method at that point
  * - [2026-11-30] type=feat - (user 2026-11-30) 매도 조건별 손익 by method: rows grouped by method, each group led by its total row
  *   (method colour) when more than one method sold; labels cut to the axis width (no overrun), the box grows with the rows
+ * - [2026-11-30] type=feat - (user 2026-11-30) KPI cards per method: 매도 건수 / 실현 손익 / 승률 / 매수 건수 each list the methods
+ *   with fills shown (kpiByMethod)
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { NxtTag } from '../components/NxtTag';
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, LabelList } from 'recharts';
 import { useStore } from '../store';
@@ -30,7 +32,7 @@ import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../componen
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { feeLabel, pnlKrw as netKrw, pnlPct as netPct } from '../../../shared/fees';
-import { cumByMethod, type CumPoint } from '../../../shared/cumPnl';
+import { cumByMethod, kpiByMethod, type CumPoint, type MethodKpi } from '../../../shared/cumPnl';
 import { textWidth } from '../../../shared/labelLanes';
 import { sideExitKo, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import type { PaperBook, PaperTrade } from '../../../shared/paper';
@@ -132,6 +134,7 @@ export function TradesView() {
   const wins = sells.filter((t) => (t.pnlKrw || 0) > 0).length;
   /** sells whose result is known (a hand sale without price / cost is not a loss) */
   const knownSells = sells.filter((t) => Number.isFinite(t.pnlKrw as number)).length;
+  const kpis = useMemo(() => kpiByMethod(trades, sells), [trades, sells]);
 
   // [2026-11-30] (user 2026-11-30) one line per trading method + the total (the line starts at 0 at the first buy of the day)
   const cumRes = useMemo(() => cumByMethod(sells, trades.reduce((m, t) => Math.min(m, Number.isFinite(t.ts) ? t.ts : m), Infinity)), [sells, trades]);
@@ -488,13 +491,16 @@ export function TradesView() {
       )}
       {period === 'day' && (<>
       <div className="kpis">
+        {/* [2026-11-30] (user 2026-11-30) each card also per method (the methods with fills shown), in the method's colour */}
         <div className="kpi">
           <span>매도 건수</span>
           <b>{sells.length}건</b>
+          <KpiBy rows={kpis} v={(k) => `${k.sells}건`} />
         </div>
         <div className="kpi">
           <span>실현 손익 합계{net ? ' (제세금 포함)' : ''}</span>
           <b className={pnlClass(total)}>{fmtKrw(total)}</b>
+          <KpiBy rows={kpis} v={(k) => (k.known ? <span className={pnlClass(k.pnl)}>{fmtKrw(k.pnl)}</span> : '-')} />
         </div>
         <div className="kpi">
           <span>승률</span>
@@ -503,10 +509,12 @@ export function TradesView() {
             {wins}승 {knownSells - wins}패
             {sells.length > knownSells ? ` · 미확인 ${sells.length - knownSells}` : ''}
           </small>
+          <KpiBy rows={kpis} v={(k) => (k.known ? `${Math.round((k.wins / k.known) * 100)}% (${k.wins}승 ${k.known - k.wins}패)` : '-')} />
         </div>
         <div className="kpi">
           <span>매수 건수</span>
           <b>{trades.length - sells.length}건</b>
+          <KpiBy rows={kpis} v={(k) => `${k.buys}건`} />
         </div>
         <label className="check fee-switch" title={`손익에서 예상 거래 비용을 뺍니다: ${feeLabel()} (봇 설정 r001과 같은 비율). 로그의 수익금액은 비용 전 금액입니다`}>
           <input type="checkbox" checked={net} onChange={(e) => setNet(e.target.checked)} /> 제세금 포함
@@ -696,6 +704,22 @@ export function condDomain(sums: number[]): [number, number] {
   const hi = Math.max(0, ...sums);
   const pad = (hi - lo || 1) * 0.3;
   return [lo < 0 ? lo - pad : 0, hi > 0 ? hi + pad : lo < 0 ? pad * 0.2 : 1];
+}
+
+/** [2026-11-30] a KPI card's per-method lines: "● VWAP 25건" (method colour) - nothing when no method traded */
+function KpiBy({ rows, v }: { rows: MethodKpi[]; v: (k: MethodKpi) => ReactNode }) {
+  if (!rows.length) return null;
+  return (
+    <ul className="kpi-by">
+      {rows.map((k) => (
+        <li key={k.m}>
+          <i style={{ background: CUM_COLOR[k.m] }} />
+          <span>{TRADE_STRATEGY_KO[k.m]}</span>
+          <em>{v(k)}</em>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** [2026-11-30] y tick of the per-condition bars: the row's label cut to the axis width (full text on hover), a method's total

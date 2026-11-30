@@ -2,10 +2,38 @@
  * Update log
  * - [2026-11-30] type=feat - (user 2026-11-30 "누적 실현 손익 차트도 방식별로") cumulative realized P&L of the day's sells, the total
  *   and each trading method on the same time points (매매 결과 chart: one line per method + the total)
+ * - [2026-11-30] type=feat - kpiByMethod(): buys / sells / win rate / P&L per method for the 매매 결과 KPI cards
  */
 
 import { strategyOfTrade, TRADE_STRATEGIES, type TradeStrategy } from './strategy';
 import type { Trade } from './types';
+
+export interface MethodKpi {
+  m: TradeStrategy;
+  buys: number;
+  sells: number;
+  /** sells with a known P&L, of them the gains */
+  known: number;
+  wins: number;
+  pnl: number;
+}
+
+/** [2026-11-30] (user 2026-11-30 "매수 건수와 승률도 방식별로") the day's KPIs per method that traded (TRADE_STRATEGIES order).
+ *  `trades`: the shown fills; `sells`: the shown sells with the P&L to use (net or not) */
+export function kpiByMethod(trades: Trade[], sells: Trade[]): MethodKpi[] {
+  return TRADE_STRATEGIES.map((m) => {
+    const ss = sells.filter((t) => strategyOfTrade(t) === m);
+    const known = ss.filter((t) => Number.isFinite(t.pnlKrw as number));
+    return {
+      m,
+      buys: trades.filter((t) => t.side === 'BUY' && strategyOfTrade(t) === m).length,
+      sells: ss.length,
+      known: known.length,
+      wins: known.filter((t) => (t.pnlKrw as number) > 0).length,
+      pnl: known.reduce((a, t) => a + (t.pnlKrw as number), 0),
+    };
+  }).filter((k) => k.buys || k.sells);
+}
 
 export interface CumPoint {
   x: number;

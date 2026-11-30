@@ -447,6 +447,15 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
 .tl-sell-pos b.gain { color: var(--gain); }
 .tl-sell-pos b.loss { color: var(--loss); }
 .tl-legend i.sq { border-radius: 2px; }
+/* [2026-11-30] 매매 결과 KPI cards: per-method lines */
+.kpi-by { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--border); display: grid; gap: 2px; font-size: 12px; }
+.kpi-by li { display: grid; grid-template-columns: 8px auto 1fr; align-items: center; gap: 6px; color: var(--text-2); }
+.kpi-by li i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.kpi-by li em { font-style: normal; text-align: right; color: var(--text); white-space: nowrap; }
+.kpi-by li > span { color: var(--text-2); }
+.kpi-by li em span { font-size: inherit; color: inherit; }
+.kpi-by li em span.gain { color: var(--gain); }
+.kpi-by li em span.loss { color: var(--loss); }
 /* [2026-11-30] 매매 결과 누적 실현 손익: method legend (click = hide / show the line) */
 .cum-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .cum-legend { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
