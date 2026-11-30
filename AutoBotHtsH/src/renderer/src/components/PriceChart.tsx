@@ -55,6 +55,8 @@
  *   moves the border between it and the pane (or the price pane) above, a double click gives the pane its default height back;
  *   the price pane takes what is left (at least 120 px - panes shrink in proportion when the window is small). A small x at the
  *   top right of a pane removes it (onRemovePane). Replaces volRatio / onVolRatio / onOscHeight
+ * - [2026-11-30] type=fix - The plot clip path id is unique per chart (useId). It was pc-clip-<L>-<R>, shared by every chart with the
+ *   same margins in the page, so a chart got another (narrower) chart's clip: line name tags and candles at the right end were cut off
  * - [2026-11-30] type=feat - invUnit: unit shown after the 투자자 누적 pane's name (the index window's market values are 억원)
  * - [2026-11-30] type=feat - Pane 프로그램 (index window): program net buying 전체 / 비차익 / 차익 in 억원 - day..year bars summed over
  *   invMonths (props programDays), minute bars the day's running total at each bar end (props programMinutes); pgmNote while empty
@@ -65,7 +67,7 @@
  *   today's recorded running totals (invP / invF / invO); mktNote while a pane of these has nothing to draw
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
 import { placeLineLabels, placeNoteBox, type Box, type LabelLine } from './lineLabels';
 import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, sampleDaily, sampleIntraday, MARKET_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
@@ -414,6 +416,9 @@ export function PriceChart(props: Props) {
   const { bars, warm = [], warmBot = [], kind, n, indicators, trades, buyPrice, date, xTicks = [], interactive = false, tooltip = true, onHover } = props;
   const P = props.params ?? HTS_PARAMS;
   const pd = props.priceDigits ?? 0;
+  // [2026-11-30] one clip path per chart: the id was pc-clip-<L>-<R>, the same for every chart with the same margins (chart window,
+  // index window, rebound panels, the bot views) - the page used the first one's size, so a wider chart cut its right part off
+  const clipId = `hpc-clip-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   /** a price as text: whole won, or `pd` decimals (index values) */
   const fp = (v: number) => (pd ? v.toLocaleString('ko-KR', { minimumFractionDigits: pd, maximumFractionDigits: pd }) : fmtInt(v));
   const chartStyle = props.style ?? 'candle';
@@ -1031,7 +1036,7 @@ export function PriceChart(props: Props) {
       {model && !model.empty && width > 0 && (
         <svg width={width} height={height} onMouseMove={onMove} onMouseDown={onDown} onClick={onClick} className={tool !== 'none' ? 'drawing' : undefined} onMouseLeave={() => (setHov(null), setHoverY(null))} onDoubleClick={() => interactive && (setView(null), props.onViewCount?.(0))}>
           <defs>
-            <clipPath id={`pc-clip-${L}-${R}`}>
+            <clipPath id={clipId}>
               <rect x={L} y={0} width={W} height={height} />
             </clipPath>
           </defs>
@@ -1067,7 +1072,7 @@ export function PriceChart(props: Props) {
           ))}
           {model.highlight && <rect x={model.highlight.x} y={TOP} width={model.highlight.w} height={bottom - TOP} className="pc-today" />}
 
-          <g clipPath={`url(#pc-clip-${L}-${R})`}>
+          <g clipPath={`url(#${clipId})`}>
             {/* [2026-11-19] back to front: context fills, reference lines, then the candles on top */}
             {model.bandPath && <path d={model.bandPath} className="ind-bb-band" />}
             {model.cloudPaths && (
@@ -1179,7 +1184,7 @@ export function PriceChart(props: Props) {
           )}
 
           {/* user drawings: horizontal lines (price) and trend lines (bar time + price) */}
-          <g clipPath={`url(#pc-clip-${L}-${R})`}>
+          <g clipPath={`url(#${clipId})`}>
             {/* [2026-11-29] the line's price with its change against the previous close, like the last-price tag (user) */}
             {(props.hlines || []).filter((p) => p > model.lo && p < model.hi).map((p, i) => (
               <g key={`h${i}`}>
