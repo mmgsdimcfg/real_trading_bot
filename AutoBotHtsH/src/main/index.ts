@@ -28,9 +28,9 @@
 //   no realtime feed - the windows poll); guest:host* lets a KIS-logged-in PC relay its market calls to guests (GuestHost, off by
 //   default, port + password). Both the renderer and the guests go through callMarket() - the fixed list of inquiry methods)
 import './importOnce';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron';
 import { createRequire } from 'node:module';
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { KisClient, KisError } from './kisClient';
 import { KisMarket } from './kisMarket';
@@ -660,10 +660,36 @@ ipcMain.on('dialog:native', (e, kind: string, text: string) => {
   e.returnValue = confirm ? r === 0 : true;
 });
 
+// [2026-12-02] (user 2026-12-02: window sizes did not survive a restart) the app window's place / size / maximized state is kept in
+// userData/window-state.json - it opened at 1600 x 980 every time, and the windows inside were laid out in that smaller area
+type WinState = { x: number; y: number; width: number; height: number; max: boolean };
+const winStateFile = () => join(app.getPath('userData'), 'window-state.json');
+function loadWinState(): WinState | null {
+  try {
+    const s = JSON.parse(readFileSync(winStateFile(), 'utf8')) as WinState;
+    if (![s.x, s.y, s.width, s.height].every(Number.isFinite) || s.width < 400 || s.height < 300) return null;
+    // only when the place is still on a screen (a monitor may be gone)
+    const wa = screen.getDisplayMatching({ x: s.x, y: s.y, width: s.width, height: s.height }).workArea;
+    const ix = Math.min(s.x + s.width, wa.x + wa.width) - Math.max(s.x, wa.x);
+    const iy = Math.min(s.y + s.height, wa.y + wa.height) - Math.max(s.y, wa.y);
+    return ix >= 200 && iy >= 100 ? s : null;
+  } catch {
+    return null;
+  }
+}
+function saveWinState(w: BrowserWindow): void {
+  try {
+    const b = w.getNormalBounds();
+    writeFileSync(winStateFile(), JSON.stringify({ x: b.x, y: b.y, width: b.width, height: b.height, max: w.isMaximized() }), 'utf8');
+  } catch {
+    /* optional */
+  }
+}
+
 function createWindow(): void {
+  const ws = loadWinState();
   win = new BrowserWindow({
-    width: 1600,
-    height: 980,
+    ...(ws ? { x: ws.x, y: ws.y, width: ws.width, height: ws.height } : { width: 1600, height: 980 }),
     minWidth: 1024,
     minHeight: 640,
     backgroundColor: '#101114',
@@ -673,6 +699,8 @@ function createWindow(): void {
     webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   const w = win;
+  if (ws?.max) w.maximize();
+  w.on('close', () => saveWinState(w));
   w.on('maximize', () => w.webContents.send('win-maximized-changed', true));
   w.on('unmaximize', () => w.webContents.send('win-maximized-changed', false));
   w.on('closed', () => {

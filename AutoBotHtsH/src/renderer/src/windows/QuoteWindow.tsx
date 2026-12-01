@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-02] type=feat (user 2026-12-02: the 10-level order book was cut when the window opened) the window is made tall enough for
+//   the whole order book once (opts.fit, within the work area, default size 540 x 860); a size set by hand is kept, also after a restart
 // - [2026-11-26] type=feat (Symbol box in the header as in the chart window (user 2026-11-26) - also on the loading / error screen,
 //   so a code without a quote can be changed)
 // - [2026-11-26] type=feat (Order book: a click on a price shows 매수 / 매도 buttons on that row (onTrade) - they open the order window
@@ -17,7 +19,7 @@
 //   price, tabs: trades (realtime + latest 30 from REST, 체결강도), daily prices (foreign net buying), investors (individual / foreign /
 //   institution). Realtime trades + order book over the websocket; REST polling as fallback (3-5 s) when realtime is not connected)
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type Win } from '../store';
 import { mergeTrades } from '../../../shared/live';
 import { useCall, useOutsideClose, useRealtime, useSymbol } from '../hooks';
@@ -30,6 +32,8 @@ import { InvestorPanel } from '../components/InvestorPanel';
 import { arrow, fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 
 const NO_TRADES: TradeTick[] = [];
+/** .q-main max-height (styles.css, 62 %) */
+const QMAIN_MAX = 0.62;
 const hms = (s?: string) => (s && s.length >= 6 ? `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4, 6)}` : s || '');
 const ymd = (s?: string) => (s && s.length === 8 ? `${s.slice(2, 4)}.${s.slice(4, 6)}.${s.slice(6, 8)}` : s || '');
 
@@ -141,6 +145,20 @@ export function QuoteWindow({ win }: { win: Win }) {
   const s = live ? signOf(live.sign, live.change) : 0;
   const strength = trades.find((t) => t.strength !== undefined)?.strength;
 
+  // [2026-12-02] (user 2026-12-02) fit once per window: tall enough that the 10-level order book and the info grid are not cut
+  // (.q-main is at most 62 % of the window), never taller than the work area. Sizes set by hand afterwards are kept (opts.fit)
+  const mainRef = useRef<HTMLDivElement | null>(null);
+  const ready = !!live && !!book;
+  useEffect(() => {
+    if (win.opts.fit || win.max || win.min || !ready) return;
+    const el = mainRef.current;
+    if (!el) return;
+    const st = useStore.getState();
+    const extra = el.scrollHeight - el.clientHeight;
+    if (extra > 0) st.resize(win.id, win.w, Math.min(win.h + Math.ceil(extra / QMAIN_MAX) + 4, Math.max(win.h, st.area.h - win.y)));
+    st.setOpts(win.id, { fit: true });
+  }, [ready, win.w, win.h, win.max, win.min, win.opts.fit]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // loading / error screens only before the first quote of this code (later errors keep the last data on screen)
   const setCode = useStore.getState().setCode;
   if (!live)
@@ -173,7 +191,7 @@ export function QuoteWindow({ win }: { win: Win }) {
           </span>
         </div>
       </div>
-      <div className="q-main">
+      <div className="q-main" ref={mainRef}>
         <div className="q-grid">
           <span>시가</span>
           <b className={cls(live.open, prev)}>{fmtInt(live.open)}</b>

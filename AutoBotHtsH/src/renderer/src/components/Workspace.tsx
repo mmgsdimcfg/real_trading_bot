@@ -8,7 +8,7 @@
 // - [2026-11-23] type=feat (window 'rebound' -> ReboundSettings (settings / history / KakaoTalk); no link colour picker)
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { isBotWin, LINK_COLORS, WIN_TITLE, SYMBOL_WINS, useStore, type Win } from '../store';
+import { displayedWin, isBotWin, LINK_COLORS, WIN_TITLE, SYMBOL_WINS, useStore, type Win } from '../store';
 import { ChartWindow } from '../windows/ChartWindow';
 import { QuoteWindow } from '../windows/QuoteWindow';
 import { OrderWindow } from '../windows/OrderWindow';
@@ -71,6 +71,8 @@ function Frame({ win, active }: { win: Win; active: boolean }) {
   const area = useStore((s) => s.area);
   const sym = useSymbol(win.code);
   const drag = useRef<{ kind: 'move' | Edge; sx: number; sy: number; x: number; y: number; w: number; h: number } | null>(null);
+  // [2026-12-02] drawn inside the work area; the saved size stays (a smaller app window at start no longer shrinks it for good)
+  const shown = displayedWin(win, area);
 
   useEffect(() => {
     const mm = (e: MouseEvent) => {
@@ -105,12 +107,12 @@ function Frame({ win, active }: { win: Win; active: boolean }) {
     e.preventDefault();
     e.stopPropagation();
     focus(win.id);
-    drag.current = { kind, sx: e.clientX, sy: e.clientY, x: win.x, y: win.y, w: win.w, h: win.h };
+    drag.current = { kind, sx: e.clientX, sy: e.clientY, x: shown.x, y: shown.y, w: shown.w, h: shown.h };
     document.body.classList.add('dragging');
   };
 
   const Body = bodyOf(win.type);
-  const style = win.max ? { left: 0, top: 0, width: area.w, height: area.h, zIndex: win.z } : { left: win.x, top: win.y, width: win.w, height: win.h, zIndex: win.z };
+  const style = win.max ? { left: 0, top: 0, width: area.w, height: area.h, zIndex: win.z } : { left: shown.x, top: shown.y, width: shown.w, height: shown.h, zIndex: win.z };
   const hasSym = SYMBOL_WINS.includes(win.type);
   return (
     <div className={`mdi-win ${active ? 'active' : ''} ${win.max ? 'max' : ''}`} style={style} onMouseDown={() => focus(win.id)}>

@@ -132,7 +132,7 @@ export const SYMBOL_WINS: WinType[] = ['chart', 'quote', 'order', 'info', 'news'
 
 const DEFAULT_SIZE: Record<WinType, [number, number]> = {
   chart: [760, 520],
-  quote: [520, 560],
+  quote: [540, 860], // [2026-12-02] the 10-level order book shown whole (QuoteWindow fits it once more if still cut)
   order: [720, 780],
   info: [960, 700],
   watch: [560, 380],
@@ -289,6 +289,8 @@ const clampWin = (w: Win, a: Area): Win => {
   const hh = Math.max(160, Math.min(w.h, a.h));
   return { ...w, w: ww, h: hh, x: Math.max(0, Math.min(w.x, a.w - 80)), y: Math.max(0, Math.min(w.y, a.h - 32)) };
 };
+/** [2026-12-02] the frame as drawn: the saved place / size kept inside the work area (the saved values are not changed) */
+export const displayedWin = (w: Win, a: Area): Win => (a.w > 0 && a.h > 0 ? clampWin(w, a) : w);
 
 const initial = loadLayout();
 
@@ -367,7 +369,10 @@ export const useStore = create<State>()((set, get) => {
     lastCode: initial.lastCode,
 
     setAuth: (auth) => set({ auth }),
-    setArea: (area) => set({ area, wins: get().wins.map((w) => clampWin(w, area)) }),
+    // [2026-12-02] (user 2026-12-02: a resized window came back smaller after a restart) the work area is smaller for a moment while
+    // the app starts (or when the app window is made smaller): the saved size / place is no longer cut to it - the frame is drawn
+    // inside the area (Workspace displayedWin) and the saved values stay
+    setArea: (area) => set({ area }),
 
     open: (type, init) => {
       const s = get();
