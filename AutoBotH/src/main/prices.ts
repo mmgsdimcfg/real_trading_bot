@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - strategyEvals (the timeline's Edge AI / VWAP trace) reads in a queue of its own (evalTail): it waited
+ *   behind every chart's file reads, so a method tab could stay without its evaluations for a long time
  * - [2026-11-05] type=feat - Price data for the timeline chart, read-only over SFTP (plus one `ls` per symbol/day to find the
  *   name-suffixed files): tick file runtime/data/ticks/YYYYMMDD/<code>.csv read incrementally by byte offset (the live file
  *   grows all day), real 1-minute bars from runtime/data/YYYYMMDD/<code>_<name>_10s.txt (fallback when there is no tick file),
@@ -281,8 +283,11 @@ export class PriceService {
   clearStrategyEvals(): void {
     this.evalCache.clear();
   }
+  /** [2026-12-01] (user 2026-12-01: the method tabs stayed without their trace) the trace reads have a queue of their own - in the
+   *  shared one they waited behind every chart's tick / minute file reads. Serial among themselves (one cache per file) */
+  private evalTail: Promise<unknown> = Promise.resolve();
   strategyEvals(date: string, strategy: string): Promise<StrategyEvalRowX[]> {
-    const job = this.tail.then(async () => {
+    const job = this.evalTail.then(async () => {
       if (!/^\d{8}$/.test(date) || !/^(edge|vwap)$/.test(strategy)) return [];
       const path = `${this.root()}/runtime/data/live_runtime/strategy_eval_${strategy}_${date}.jsonl`;
       const key = `${this.root()}|${path}`;
@@ -303,7 +308,7 @@ export class PriceService {
       }
       return c.rows;
     });
-    this.tail = job.then(() => undefined).catch(() => undefined);
+    this.evalTail = job.then(() => undefined).catch(() => undefined);
     return job;
   }
 

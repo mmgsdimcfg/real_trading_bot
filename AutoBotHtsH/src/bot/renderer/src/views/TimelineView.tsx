@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-01] type=fix - (user 2026-12-01: Edge AI / VWAP tabs showed every y축 항목 checked with "이 종목 평가된 항목만") useRowPick
+ *   kept the rule tab's hidden keys while the method's trace loaded - none matched, so all rows showed. Kept per tab + row set now;
+ *   a tab with nothing kept shows "평가 기록 불러오는 중" (no rows) until its evaluations arrive
  * - [2026-12-01] type=feat - (user 2026-12-01) the buy / sell evaluation charts follow the number of rows shown (y축 항목, tab, 이 종목
  *   평가된 항목만): dragging the grip sets the height of one row (layout.buyRowH / sellRowH) instead of a fixed height; double-click
  *   = default again. A fixed height dragged before (buyH / sellH) is no longer used
@@ -213,19 +216,30 @@ const SERIES: { key: EvalEvent['result']; label: string; color: string; shape: '
  * selected symbol (rows without an evaluation for it), recomputed on every symbol change; until the new symbol's timeline arrives
  * (ready=false) the previous rows stay, so the chart does not flash all rows. evalOnly on a symbol without evaluations shows no rows.
  */
-function useRowPick(rows: Row[], hidden: string[], evalOnly: boolean, evaluated: Set<string>, ready: boolean) {
-  const evalHiddenRef = useRef<string[]>([]);
-  const hiddenKeys = useMemo(() => {
-    if (!evalOnly) return hidden;
-    if (ready) evalHiddenRef.current = rows.filter((r) => !evaluated.has(r.key)).map((r) => r.key);
-    return evalHiddenRef.current;
-  }, [evalOnly, hidden, ready, rows, evaluated]);
+/** [2026-12-01] (user 2026-12-01: the Edge AI / VWAP tabs showed every row checked with "이 종목 평가된 항목만") the kept rows belong
+ *  to one row set: switching from the rule tab to a method tab kept the rule tab's hidden keys (_001 ...) while the method's trace
+ *  was still loading - none of them is a method row, so every row showed checked. Kept per row set now; a row set with nothing
+ *  kept yet shows no rows and `loading` until its evaluations arrive */
+function useRowPick(rows: Row[], hidden: string[], evalOnly: boolean, evaluated: Set<string>, ready: boolean, scope: string) {
+  const evalHiddenRef = useRef<{ sig: string; keys: string[] } | null>(null);
+  // scope = the tab (the Edge AI and VWAP sell rows are the same keys)
+  const sig = useMemo(() => `${scope}:${rows.map((r) => r.key).join('|')}`, [rows, scope]);
+  const { hiddenKeys, loading } = useMemo(() => {
+    if (!evalOnly) return { hiddenKeys: hidden, loading: false };
+    if (ready) {
+      evalHiddenRef.current = { sig, keys: rows.filter((r) => !evaluated.has(r.key)).map((r) => r.key) };
+      return { hiddenKeys: evalHiddenRef.current.keys, loading: false };
+    }
+    const kept = evalHiddenRef.current;
+    if (kept && kept.sig === sig) return { hiddenKeys: kept.keys, loading: false }; // same rows, next symbol on the way
+    return { hiddenKeys: rows.map((r) => r.key), loading: true };
+  }, [evalOnly, hidden, ready, rows, sig, evaluated]);
   const shownRows = useMemo(() => {
     const hide = new Set(hiddenKeys);
     const shown = rows.filter((r) => !hide.has(r.key));
     return shown.length || evalOnly ? shown : rows;
   }, [rows, hiddenKeys, evalOnly]);
-  return { hiddenKeys, shownRows };
+  return { hiddenKeys, shownRows, loading };
 }
 
 type Row = { key: string; label: string };
@@ -242,8 +256,10 @@ function YPick(props: {
   evalOnly: boolean;
   setEvalOnly: (on: boolean) => void;
   evaluated: Set<string>;
+  /** [2026-12-01] evalOnly and this symbol's evaluations not read yet (useRowPick loading) */
+  loading?: boolean;
 }) {
-  const { side, rows, shown, hidden, setHidden, evalOnly, setEvalOnly, evaluated } = props;
+  const { side, rows, shown, hidden, setHidden, evalOnly, setEvalOnly, evaluated, loading } = props;
   return (
     <>
       <details className="ypick">
@@ -277,13 +293,15 @@ function YPick(props: {
                   setHidden(e.target.checked ? hidden.filter((k) => k !== r.key) : [...hidden, r.key]);
                 }}
               />
-              <span className={evaluated.has(r.key) ? '' : 'muted'}>{r.label}</span>
+              <span className={loading || evaluated.has(r.key) ? '' : 'muted'}>{r.label}</span>
             </label>
           ))}
+          {loading && <p className="muted small">이 종목의 {side} 평가 기록을 불러오는 중입니다 - 도착하면 평가된 항목만 표시합니다.</p>}
           <p className="muted small">숨긴 항목의 점은 표시하지 않습니다. 흐린 글자 = 이 종목에서 평가 로그가 없는 항목.</p>
         </div>
       </details>
-      {evalOnly && shown === 0 && <span className="muted small">이 종목은 {side} 평가 기록이 없습니다.</span>}
+      {evalOnly && loading && <span className="muted small">{side} 평가 기록 불러오는 중…</span>}
+      {evalOnly && !loading && shown === 0 && <span className="muted small">이 종목은 {side} 평가 기록이 없습니다.</span>}
     </>
   );
 }
@@ -505,8 +523,9 @@ export function TimelineView() {
     setSellEvalOnly: sideKind ? (on: boolean) => setSidePick(sideKind, { sellEvalOnly: on }) : setSellEvalOnly,
   };
   const rowsReady = sideKind ? timelineReady && evalRows !== null : timelineReady;
-  const { hiddenKeys, shownRows } = useRowPick(buyRows, pick.buyHidden, pick.buyEvalOnly, buyKeysWithEvents, rowsReady);
-  const { hiddenKeys: sellHiddenKeys, shownRows: shownSellRows } = useRowPick(sellRows, pick.sellHidden, pick.sellEvalOnly, sellKeysWithEvents, rowsReady);
+  const rowScope = sideKind || 'rule';
+  const { hiddenKeys, shownRows, loading: buyRowsLoading } = useRowPick(buyRows, pick.buyHidden, pick.buyEvalOnly, buyKeysWithEvents, rowsReady, rowScope);
+  const { hiddenKeys: sellHiddenKeys, shownRows: shownSellRows, loading: sellRowsLoading } = useRowPick(sellRows, pick.sellHidden, pick.sellEvalOnly, sellKeysWithEvents, rowsReady, rowScope);
   const buyY = useMemo(() => new Map(shownRows.map((r, i) => [r.key, i])), [shownRows]);
   const sellY = useMemo(() => new Map(shownSellRows.map((r, i) => [r.key, i])), [shownSellRows]);
   const buyPts = useMemo(() => events.filter((e) => e.side === 'buy' && buyY.has(e.condKey)).map((ev) => ({ x: ev.ts, y: buyY.get(ev.condKey)!, ev })), [events, buyY]);
@@ -841,6 +860,7 @@ export function TimelineView() {
               evalOnly={pick.buyEvalOnly}
               setEvalOnly={pick.setBuyEvalOnly}
               evaluated={buyKeysWithEvents}
+              loading={buyRowsLoading}
             />
             {/* [2026-11-12] legend moved out of the plot (was a recharts Legend above the grid) to the right end of the head row */}
             <span className="tl-legend">
@@ -1017,6 +1037,7 @@ export function TimelineView() {
               evalOnly={pick.sellEvalOnly}
               setEvalOnly={pick.setSellEvalOnly}
               evaluated={sellKeysWithEvents}
+              loading={sellRowsLoading}
             />
             {/* [2026-11-30] legend of the sell dots (the method's own words) */}
             <span className="tl-legend">
