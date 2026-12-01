@@ -6,6 +6,9 @@
  *   Display only - every text is a value the bot wrote; nothing is judged or recomputed here
  * - [2026-11-30] type=feat - (user 2026-11-30 "매도 평가 칸도 매매 방식에 맞게") sell rows split by the exit reason the bot wrote
  *   (보유 점검 / 익절 / 손절 / 시간 · 마감 / 기타 · 체결 / 직접 매도 · 장부), exitReasonKo for live exits too, holdLevels (tp / sl prices)
+ * - [2026-12-01] type=fix - (user 2026-12-01) the live exit reasons start with the method ("VWAP_SL_1.27PCT" / "VWAP_TP_3.00PCT" /
+ *   "VWAP_CLOSE_1520"): every one fell to 기타 청산 - the prefix is dropped first (exitRowOf); exitReasonKo names them
+ *   ("손절 (VWAP_SL_1.27PCT)"); horizon = 시간 · 마감
  */
 
 import { PAPER_EXIT_KO, PAPER_STAGE_KO, type PaperTrade } from './paper';
@@ -103,15 +106,25 @@ export const SIDE_SELL_ROWS = [
 ];
 const SELL_ROWS = SIDE_SELL_ROWS;
 /** [2026-11-30] the sell row of an exit reason as the bot wrote it ("tp", "sl", "time", "eod", "close_regular", ... or Korean) */
+/** [2026-12-01] (user 2026-12-01: a VWAP stop-loss sat on 기타 청산) the live exits carry the method first - "VWAP_SL_1.27PCT",
+ *  "VWAP_TP_3.00PCT", "VWAP_CLOSE_1520" (r003 [VWAP LIVE] "청산 ..."): that prefix is dropped before the reason is read */
+const exitCore = (reason: string | undefined) => (reason || '').toLowerCase().replace(/^(vwap|edge(_live|_only)?|paper)[_\s-]+/, '');
 export function exitRowOf(reason: string | undefined): 'tp' | 'sl' | 'close' | 'exit' {
-  const r = (reason || '').toLowerCase();
+  const r = exitCore(reason);
   if (/^(tp|take|익절)/.test(r) || r.includes('target')) return 'tp';
   if (/^(sl|stop|손절)/.test(r) || r.includes('stop')) return 'sl';
-  if (/^(time|eod|close|session|시간|장 ?마감|마감)/.test(r)) return 'close';
+  if (/^(time|eod|close|session|horizon|시간|장 ?마감|마감)/.test(r)) return 'close';
   return 'exit';
 }
-/** [2026-11-30] Korean name of an exit reason (the paper names serve the live exits too) */
-export const exitReasonKo = (reason: string | undefined): string => PAPER_EXIT_KO[(reason || '').toLowerCase()] || reason || '';
+const EXIT_ROW_KO = { tp: '익절', sl: '손절', close: '시간 · 마감 청산' } as const;
+/** [2026-11-30] Korean name of an exit reason (the paper names serve the live exits too); [2026-12-01] a live reason the table does
+ *  not name ("VWAP_SL_1.27PCT") = its kind plus the bot's text: "손절 (VWAP_SL_1.27PCT)" */
+export const exitReasonKo = (reason: string | undefined): string => {
+  const named = PAPER_EXIT_KO[(reason || '').toLowerCase()] || PAPER_EXIT_KO[exitCore(reason)];
+  if (named) return named;
+  const row = exitRowOf(reason);
+  return row !== 'exit' && reason ? `${EXIT_ROW_KO[row]} (${reason})` : reason || '';
+};
 /** [2026-11-30] take-profit / stop-loss prices of a holding check line (tp / sl % of the cost as the bot wrote them) */
 export function holdLevels(h: { avg?: number; tpPct?: number; slPct?: number } | undefined): { tp?: number; sl?: number } {
   if (!h?.avg || !(h.avg > 0)) return {};

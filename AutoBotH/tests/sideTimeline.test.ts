@@ -7,7 +7,33 @@
 import { describe, expect, it } from 'vitest';
 import { DayEngine } from '../src/shared/engine';
 import { blockReasonKo, parseStrategyRest, stageRowOf, STAGE_ROWS } from '../src/shared/strategyEvents';
-import { defaultTimelineMethod, evalRowKo, paperTradesAsTrades, parseStrategyEvalRows, sideTimeline } from '../src/shared/sideTimeline';
+import { defaultTimelineMethod, evalRowKo, exitReasonKo, exitRowOf, paperTradesAsTrades, parseStrategyEvalRows, sideTimeline } from '../src/shared/sideTimeline';
+
+// [2026-12-01] (user 2026-12-01: 080580's VWAP stop-loss sat on 기타 청산) live reasons start with the method
+describe('exit reasons of the sell rows', () => {
+  it('live VWAP reasons (r003 [VWAP LIVE] "청산 ...") land on their own rows', () => {
+    expect(exitRowOf('VWAP_SL_1.27PCT')).toBe('sl');
+    expect(exitRowOf('VWAP_TP_3.00PCT')).toBe('tp');
+    expect(exitRowOf('VWAP_CLOSE_1520')).toBe('close');
+    expect(exitRowOf('EDGE_SL_1.70PCT')).toBe('sl');
+  });
+  it('the paper reasons as before', () => {
+    expect(exitRowOf('tp')).toBe('tp');
+    expect(exitRowOf('sl')).toBe('sl');
+    expect(exitRowOf('time')).toBe('close');
+    expect(exitRowOf('close_nxt')).toBe('close');
+    expect(exitRowOf('horizon')).toBe('close');
+    expect(exitRowOf('manual')).toBe('exit');
+    expect(exitRowOf(undefined)).toBe('exit');
+  });
+  it('Korean names: the table first, else the kind with the bot text', () => {
+    expect(exitReasonKo('sl')).toBe('손절');
+    expect(exitReasonKo('close_regular')).toBe('정규장 종가 청산');
+    expect(exitReasonKo('VWAP_SL_1.27PCT')).toBe('손절 (VWAP_SL_1.27PCT)');
+    expect(exitReasonKo('VWAP_CLOSE_1520')).toBe('시간 · 마감 청산 (VWAP_CLOSE_1520)');
+    expect(exitReasonKo('manual')).toBe('manual');
+  });
+});
 import { strategySummary } from '../src/shared/strategy';
 import type { PaperTrade } from '../src/shared/paper';
 
