@@ -130,6 +130,48 @@ describe('guardStart (local mode: the other host is the Raspberry Pi)', () => {
   });
 });
 
+// [2026-12-01] (user 2026-12-01: the collector / r003 buttons waited for the other host) a clean pass is reused for 60 s
+describe('guardStart reuse (GUARD_REUSE_MS)', () => {
+  it('a clean pass is reused within 60 s; forgetGuard / time / an asked host check again', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 1, 10, 0, 0));
+    const s = setup({ peer: { status: () => st(false, 'standby') } });
+    const statusCalls = () => s.peer.calls.filter((c) => c[0] === 'status').length;
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect(statusCalls()).toBe(1);
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect(statusCalls()).toBe(1); // reused: the Pi was not asked again
+    s.p.forgetGuard();
+    await s.p.guardStart(s.self.client);
+    expect(statusCalls()).toBe(2);
+    vi.setSystemTime(new Date(2026, 11, 1, 10, 1, 1)); // 61 s later
+    await s.p.guardStart(s.self.client);
+    expect(statusCalls()).toBe(3);
+    vi.useRealTimers();
+  });
+  it('a pass after the user was asked (other host unknown) is never reused', async () => {
+    dialogAnswer.response = 0;
+    const s = setup({ peer: { status: () => st(false, null) } }); // old Pi code: asks
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect(s.peer.calls.filter((c) => c[0] === 'status').length).toBe(2);
+  });
+  it("this host's role is read while the other host is asked (both started before either answers)", async () => {
+    const order: string[] = [];
+    const s = setup({
+      peer: { status: () => (order.push('peer status'), st(false, 'standby')) },
+      self: {
+        'role get': () => (order.push('self role get'), { ok: true, role: 'primary', set: true }),
+      },
+    });
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect(order[0]).toBe('self role get'); // asked first, without waiting for the other host
+    expect(order).toContain('self role get');
+    expect(order).toContain('peer status');
+    expect(s.self.calls.filter((c) => c[0] === 'role' && c[1] === 'set').length).toBe(0); // already primary: nothing written
+  });
+});
+
 describe('guardStart (remote mode: the other host is this PC)', () => {
   it('local mode never used and not set up -> old behaviour (no question)', async () => {
     const s = setup({ mode: 'remote', peer: {}, localProblem: 'no venv', everUsed: false });

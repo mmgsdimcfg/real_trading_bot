@@ -10,6 +10,9 @@
  *   the other host (timeout, dropped link, local Python error) is "unknown" -> confirmation; broken local settings count as unknown
  *   once the local mode was ever used (a detached local r003 may still trade); this host is always written primary explicitly;
  *   switching the other host to primary first makes this host standby (roles stay exclusive, undone on failure)
+ * - [2026-12-01] type=perf - (user 2026-12-01: the collector / r003 buttons waited for the other host, 2 ~ 4 s over SSH) a cleanly
+ *   passed guardStart is reused for GUARD_REUSE_MS (60 s) on the same host pair - any role change made by the app drops it, and
+ *   r016 refuses starts on a standby host itself; this host's `role get` is read while the other host is asked
  */
 
 import { ipcMain, type BrowserWindow } from 'electron';
@@ -46,11 +49,15 @@ export interface PeerDeps {
 }
 
 const errMsg = (e: unknown) => String((e as Error)?.message || e).split('\n')[0];
+/** [2026-12-01] how long a passed other-host check is used again (collector / r003 buttons pressed one after another) */
+export const GUARD_REUSE_MS = 60000;
 const isOldServer = (s: string | undefined) => /invalid choice/.test(s || '');
 
 export function createPeer(deps: PeerDeps) {
   /** role switches in progress (the run mode must not change under them) */
   let busyCount = 0;
+  /** [2026-12-01] the last guardStart that passed cleanly (see guardStart) - dropped by any role change made here */
+  let passed: { self: R016Client; key: string; at: number } | null = null;
   const peerKind = (): RunMode => (deps.mode() === 'local' ? 'remote' : 'local');
   const peerLabel = () => (peerKind() === 'remote' ? '라즈베리파이' : '이 PC (로컬)');
   const selfClient = () => (deps.mode() === 'local' ? deps.localClient : deps.remoteClient);
@@ -110,11 +117,24 @@ export function createPeer(deps: PeerDeps) {
    * the caller for the whole operation, so a run-mode switch in between cannot redirect it.
    */
   async function guardStart(self: R016Client): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> {
+    // [2026-12-01] (user 2026-12-01: the collector buttons waited) a check passed for this very host / other host within
+    // GUARD_REUSE_MS is used again: what it proved (other host standby + not trading, this host primary) can only change through a
+    // role switch, and r016 refuses r003 / collector starts on a standby host by itself - so nothing unchecked can start here
+    const key = `${peerKind()}|${deps.mode()}`;
+    if (passed && passed.self === self && passed.key === key && Date.now() - passed.at < GUARD_REUSE_MS) return { ok: true };
+    passed = null;
     const label = peerLabel();
+    // [2026-12-01] this host's role is read while the other host is asked (read-only; the write below still waits for the decision)
+    const selfRole = self.run<RoleInfo>(['role', 'get']).catch((e: unknown) => ({ ok: false, error: errMsg(e), data: null, stderr: '' }) as { ok: boolean; error?: string; data: RoleInfo | null; stderr: string });
     const ps = await peerStatus();
+    const done = async (clean: boolean) => {
+      const r = await selfPrimary(self, selfRole);
+      if (r.ok && clean) passed = { self, key, at: Date.now() };
+      return r;
+    };
     // remote-only users (the local mode never used on this PC) keep the old behaviour - this PC cannot have an r003 started by
     // the app. Once it was used, broken local settings are NOT proof that no local r003 runs (it is detached) -> ask.
-    if (!ps.ok && ps.notConfigured && peerKind() === 'local' && !deps.localEverUsed()) return selfPrimary(self);
+    if (!ps.ok && ps.notConfigured && peerKind() === 'local' && !deps.localEverUsed()) return done(true);
     const d = peerDecision(ps.ok ? ps.data! : null, ps.error, label);
     if (d.action === 'refuse') return { ok: false, error: d.reason };
     if (d.action === 'ask') {
@@ -125,22 +145,25 @@ export function createPeer(deps: PeerDeps) {
         '확인했고 계속',
       );
       if (!go) return { ok: false, cancelled: true };
+      return done(false); // an unconfirmed other host is asked again every time
     } else if (d.action === 'standby') {
       const r = await setPeerRole('standby');
       if (!r.ok) {
         if (r.oldServer) {
           const go = await confirm('r003 실행 - standby 설정 불가', r.error || '', `${label}에서 r003과 틱 수집기(g022 cron)가 돌지 않게 직접 막아야 합니다. 계속할까요?`, '계속');
           if (!go) return { ok: false, cancelled: true };
+          return done(false);
         } else return { ok: false, error: `${label}를 standby 로 바꾸지 못했습니다: ${r.error}` };
       } else deps.log(`${label}를 standby 로 바꿨습니다.`);
     }
-    return selfPrimary(self);
+    return done(true);
   }
 
-  /** this host: -> primary, written explicitly (also when there was no role file - the scheduler's collector needs it) */
-  async function selfPrimary(self: R016Client): Promise<{ ok: boolean; error?: string }> {
+  /** this host: -> primary, written explicitly (also when there was no role file - the scheduler's collector needs it).
+   *  pre [2026-12-01]: its `role get`, already asked (in parallel with the other host) */
+  async function selfPrimary(self: R016Client, pre?: Promise<{ ok: boolean; error?: string; data: RoleInfo | null; stderr: string }>): Promise<{ ok: boolean; error?: string }> {
     try {
-      const r = await self.run<RoleInfo>(['role', 'get']);
+      const r = pre ? await pre : await self.run<RoleInfo>(['role', 'get']);
       if (!r.ok) return isOldServer(`${r.error} ${r.stderr}`) ? { ok: true } : { ok: false, error: `역할 확인 실패: ${r.error}` };
       if (r.data?.role === 'primary' && r.data.set) return { ok: true };
       const s = await self.run<RoleInfo>(['role', 'set', 'primary', '--note', 'AutoBotH start']);
@@ -195,6 +218,7 @@ export function createPeer(deps: PeerDeps) {
     'peer:role',
     wrap(async (role?: 'primary' | 'standby') => {
       if (role) {
+        passed = null; // [2026-12-01] roles change: the next start checks the other host again
         if (role === 'primary') {
           if (busyCount) return { ok: false, error: '다른 역할 변경이 진행 중입니다.' };
           const go = await confirm(
@@ -275,5 +299,9 @@ export function createPeer(deps: PeerDeps) {
   );
   ipcMain.handle('peer:importKis', wrap(importKisConfig));
 
-  return { guardStart, peerStatus, syncWatchlist, peerLabel, busy: () => busyCount > 0 };
+  /** [2026-12-01] a role was changed elsewhere in the app (ctl:role on this host): check the other host again next time */
+  const forgetGuard = () => {
+    passed = null;
+  };
+  return { guardStart, forgetGuard, peerStatus, syncWatchlist, peerLabel, busy: () => busyCount > 0 };
 }

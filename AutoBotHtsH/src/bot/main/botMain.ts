@@ -132,6 +132,7 @@ const control = createControl({
   onNxt: () => void applyFunnelOpen(),
   onStatus: (s) => updateKeepAwake(s),
   beforeStart: (_verb, client) => peer.guardStart(client),
+  forgetGuard: () => peer.forgetGuard(),
 });
 
 const peer = createPeer({

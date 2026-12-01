@@ -9,6 +9,9 @@
  *   quick set starts: switches pressed one after another no longer wait ~1.2 s behind the previous change's re-reads.
  *   ctl:unset / ctl:reset take { quick } too. refreshPaper's get also reads the NXT switches (ENABLE_NXT_SESSION / _TRADING):
  *   every switch of the control / settings tabs is shown after that one read (the separate NXT re-read after a change is gone)
+ * - [2026-12-01] type=perf - (user 2026-12-01: the collector / other buttons) service settle polls every 1 s (was 2 s); the check
+ *   after a start reads every 1 s for up to 5 s and stops at an exit (was one read after a fixed 5 s); deps.forgetGuard drops
+ *   the reused other-host check (peer.ts) after a role change here or a failed / refused start
  * - [2026-11-30] type=feat - (user 2026-11-30) the 구성 적용 confirmation says what a 'split' composition is (Select / VWAP /
  *   EdgeAI selections, the 40 tick subscriptions = rule + VWAP)
  * - [2026-11-28] type=feat - A start that ends at once says why (user 2026-11-28: [실행] on a Saturday showed "start 완료 - 현재
@@ -251,6 +254,8 @@ export interface ControlDeps {
    * host primary). Returns an error to refuse, or cancelled when the user declined a confirmation.
    */
   beforeStart?: (verb: ServiceVerb, client: R016Client) => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
+  /** [2026-12-01] drop a reused beforeStart pass (a role changed here, or a start after it failed) */
+  forgetGuard?: () => void;
 }
 
 const errMsg = (e: unknown) => String((e as Error)?.message || e).split('\n')[0];
@@ -423,9 +428,11 @@ export function createControl(deps: ControlDeps) {
     timer = null;
   }
 
-  /** After a service verb: status every 2 s until the unit settles (stop: up to 100 s, start/restart: 40 s). */
+  /** After a service verb: status every SETTLE_POLL_MS until the unit settles (stop: up to 100 s, start/restart: 40 s). */
   /** [2026-11-28] after a start the status is read once more this much later (r003 ends within ~2 s when it will not trade) */
   const START_CONFIRM_MS = 5000;
+  /** [2026-12-01] (user 2026-12-01: every button's wait) was 2 s - a settled unit is seen up to a second sooner */
+  const SETTLE_POLL_MS = 1000;
 
   async function settle(verb: ServiceVerb): Promise<R016Status | null> {
     const limit = Date.now() + (verb === 'stop' ? 100000 : 40000);
@@ -434,7 +441,7 @@ export function createControl(deps: ControlDeps) {
       const st = s?.service?.active_state;
       const transitional = st === 'activating' || st === 'deactivating' || s?.service?.sub_state === 'auto-restart';
       if (s && !transitional && (verb !== 'stop' || st !== 'active')) break;
-      await sleep(2000);
+      await sleep(SETTLE_POLL_MS);
       if (!deps.isConnected()) break;
       s = await refreshStatus();
     }
@@ -517,9 +524,14 @@ export function createControl(deps: ControlDeps) {
       let after = await settle(verb);
       // [2026-11-28] r003 ends by itself within seconds on a closed day / empty watchlist / failed login: the unit is still
       // "active" right after systemctl start, so look once more before saying it runs
+      // [2026-12-01] read every SETTLE_POLL_MS within START_CONFIRM_MS and stop at an exit (was one read after a fixed 5 s)
       if (verb !== 'stop' && !unknown && r?.ok && after?.service?.active_state === 'active' && deps.isConnected()) {
-        await sleep(START_CONFIRM_MS);
-        if (deps.isConnected()) after = (await refreshStatus()) || after;
+        const until = Date.now() + START_CONFIRM_MS;
+        while (Date.now() < until && deps.isConnected()) {
+          await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, until - Date.now())));
+          after = (await refreshStatus()) || after;
+          if (after?.service?.active_state !== 'active' || exitAfterStart(cur, after)) break;
+        }
       }
       void refreshPaper(); // a (re)start applies a stored mode change: running / pending change with it
       const st = after?.service?.active_state || '?';
@@ -528,6 +540,7 @@ export function createControl(deps: ControlDeps) {
       if (unknown) res = { ok: false, error: `결과를 받지 못했습니다 (${unknown}). 상태를 다시 읽었습니다: ${st}` };
       else if (!r!.ok) res = { ok: false, error: r!.error, data: r!.data };
       else res = { ok: true, data: r!.data };
+      if (verb !== 'stop' && (!res.ok || ended)) deps.forgetGuard?.(); // [2026-12-01] check the other host again next time
       const message = !res.ok ? res.error || '실패' : ended ? `${verb} 했지만 봇이 바로 종료했습니다 - ${lastExitText(ended)}` : `${verb} 완료 - 현재 ${st}`;
       push({ lastAction: { verb, ok: res.ok && !ended, message, at: Date.now() } });
       return res;
@@ -830,6 +843,7 @@ export function createControl(deps: ControlDeps) {
     const nc = needConn();
     if (nc) return nc;
     if (role && role !== 'primary' && role !== 'standby') return { ok: false, error: `알 수 없는 역할: ${role}` };
+    if (role) deps.forgetGuard?.(); // [2026-12-01] roles change: the next start checks the other host again
     if (role === 'primary') {
       // becoming primary = the same cross-host guard as an r003 start (other host checked and made standby, then this one primary)
       const r = await guarded('role', async (c) => {
@@ -851,6 +865,7 @@ export function createControl(deps: ControlDeps) {
       const x = await c.run(['collector', 'start', ...(force ? ['--force'] : [])]);
       return { ok: x.ok, error: x.error, data: x.data };
     });
+    if (!(r as OpResult).ok) deps.forgetGuard?.(); // [2026-12-01] a refused start (e.g. standby here): check again next time
     await refreshStatus();
     return r;
   });
@@ -861,6 +876,7 @@ export function createControl(deps: ControlDeps) {
       const x = await c.run(['collector', 'restart'], { timeoutMs: R016_SERVICE_TIMEOUT });
       return { ok: x.ok, error: x.error, data: x.data };
     });
+    if (!(r as OpResult).ok) deps.forgetGuard?.();
     await refreshStatus();
     return r;
   });
