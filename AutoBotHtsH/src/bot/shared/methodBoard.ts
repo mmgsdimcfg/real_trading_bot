@@ -6,11 +6,13 @@
  *   condition evaluation; Edge AI / VWAP: the last judged bar of the r030 trace, the last log line, or the paper runner's status,
  *   whichever is newest). Nothing is judged here; a symbol the bot wrote nothing about says "기록 없음" [Codex review: the list is
  *   "watched + recorded", not a claim about what the bot will evaluate]
+ * - [2026-12-01] type=fix - the state of an exit decision / paper sale names its reason (exitReasonKo: "청산 결정 · 손절
+ *   (VWAP_SL_1.27PCT)", "가상 매도 · 익절 (목표가)") instead of the bot's code
  */
 
 import type { PaperStatusSymbol, PaperTrade } from './paper';
 import { PAPER_STAGE_KO } from './paper';
-import { evalRowKo, STAGE_KO, type StrategyEvalRowX } from './sideTimeline';
+import { evalRowKo, exitReasonKo, STAGE_KO, type StrategyEvalRowX } from './sideTimeline';
 import { stageResult, stageRowOf, type SideStrategy, type StrategyEvent } from './strategyEvents';
 import { strategyOfTrade, type TradeStrategy } from './strategy';
 import type { SymbolSummary, Trade } from './types';
@@ -268,7 +270,9 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
       // at the same time the log line wins over a trace row: it is the more specific record (signal / order / refusal)
       if (e && (r.stateTs === undefined || e.ts >= r.stateTs)) {
         const ko = EVENT_KO[e.kind] ?? '';
-        r.state = [ko, e.kind === 'note' || e.kind === 'gone' || e.kind === 'hand_sell' || !ko ? e.text : e.reason || ''].filter(Boolean).join(' · ');
+        // [2026-12-01] (user 2026-12-01) an exit / paper sale names its reason ("손절 (VWAP_SL_1.27PCT)", "익절 (목표가)") - was the code
+        const why = e.kind === 'exit' || e.kind === 'paper_sell' ? exitReasonKo(e.reason) : e.reason || '';
+        r.state = [ko, e.kind === 'note' || e.kind === 'gone' || e.kind === 'hand_sell' || !ko ? e.text : why].filter(Boolean).join(' · ');
         r.stateKind = EVENT_KIND[e.kind] || 'info';
         r.stateSrc = 'log';
         r.stateMode = e.mode;

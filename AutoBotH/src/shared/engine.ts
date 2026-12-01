@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-01] type=fix - (user 2026-12-01) a side-strategy buy was counted twice (fill block + an approx row from its SUBMIT
+ *   line): the block's 매수시각 is the decision time, 40 ~ 90 s before the SUBMIT, outside the 15 s match. An order now belongs to
+ *   a block submitted between that time and the block line (Trade.blockTs) ± 15 s
  * - [2026-11-04] type=feat - DayEngine: aggregates one trading day (main logs + daily buy_sell log) into per-symbol state,
  *   per-condition funnel counts, trades and the unknown list. Pure TypeScript (no Node/Electron APIs) so the same code runs in
  *   the worker thread and in vitest. Fed with complete lines only (see LineBuffer)
@@ -493,6 +496,7 @@ export class DayEngine {
         raw,
       };
       if (t.side === 'BUY') {
+        t.blockTs = p.ts; // [2026-12-01] when the block was written (after the fill); its 매수시각 below is the decision time
         t.strategy = buyStrategyOf(tail);
         this.lastBuyStrategy.set(code, t.strategy);
       } else t.strategy = sellStrategyOf(reason) || this.lastBuyStrategy.get(code) || 'rule';
@@ -547,12 +551,26 @@ export class DayEngine {
     // judges a symbol once per 1-minute bar and never reprices, so two of its orders are never that close.
     const used = new Set<Trade>();
     const orders = [...this.sideOrders].filter(([, o]) => o.filled > 0).sort((a, b) => a[1].ts - b[1].ts);
+    // [2026-12-01] (user 2026-12-01: 080580's one VWAP buy was listed twice, 매매 결과 counted 11 buys for 7) the block's 매수시각 is
+    // the DECISION time - the order went out 40 ~ 90 s later (13:56:39 -> SUBMIT 13:57:23 -> block line 13:58:01). An order belongs
+    // to a block when it was submitted between that time and the block line (± SIDE_BLOCK_MATCH_MS); the nearest to the decision
+    // time wins (the quantity is not compared: a partly filled order's block may print part of it)
+    const gapOf = (t: Trade, o: SideOrder): number | null => {
+      const from = t.ts - SIDE_BLOCK_MATCH_MS;
+      const to = (t.blockTs ?? t.ts) + SIDE_BLOCK_MATCH_MS;
+      if (o.ts < from || o.ts > to) return null;
+      return Math.abs(t.ts - o.ts);
+    };
     for (const [no, o] of orders) {
       let best: Trade | null = null;
+      let bestGap = Infinity;
       for (const t of this.trades) {
         if (t.side !== 'BUY' || t.code !== o.code || t.strategy !== o.strategy || used.has(t)) continue;
-        const gap = Math.abs(t.ts - o.ts);
-        if (gap <= SIDE_BLOCK_MATCH_MS && (!best || gap < Math.abs(best.ts - o.ts))) best = t;
+        const gap = gapOf(t, o);
+        if (gap !== null && gap < bestGap) {
+          best = t;
+          bestGap = gap;
+        }
       }
       if (best) {
         used.add(best);

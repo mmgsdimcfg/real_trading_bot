@@ -48,6 +48,14 @@ describe('methodRows', () => {
     expect(methodTotals(rows)).toMatchObject({ targets: 2, watched: 2, recorded: 1, holding: 1, signals: 1 });
   });
 
+  // [2026-12-01] (user 2026-12-01) the state names the exit reason, not the bot's code
+  it('an exit decision / paper sale names its reason', () => {
+    const exitSym = [sym({ code: '080580', name: 'O', side: sideSummaries([ev({ ts: 5000, code: '080580', kind: 'hold', qty: 22 }), ev({ ts: 6000, code: '080580', kind: 'exit', reason: 'VWAP_SL_1.27PCT' })]) })];
+    expect(methodRows('vwap', { symbols: exitSym, trades: [] }).find((r) => r.code === '080580')?.state).toBe('청산 결정 · 손절 (VWAP_SL_1.27PCT)');
+    const paperSym = [sym({ code: '000005', name: 'P', side: sideSummaries([ev({ ts: 5000, code: '000005', strategy: 'edge', mode: 'paper', kind: 'paper_sell', reason: 'tp' })]) })];
+    expect(methodRows('edge', { symbols: paperSym, trades: [] }).find((r) => r.code === '000005')?.state).toBe('가상 매도 · 익절 (목표가)');
+  });
+
   it('the newest record wins: a later trace row replaces the log line, an older one does not', () => {
     const row = (ts: number): StrategyEvalRowX => ({ ts, code: '000001', mode: 'live', stage: 'below_vwap', extra: { vwap: 101 } }) as StrategyEvalRowX;
     const newer = methodRows('vwap', { symbols, trades: [], evalLast: { '000001': row(9000) }, evalCount: { '000001': 12 } })[0];

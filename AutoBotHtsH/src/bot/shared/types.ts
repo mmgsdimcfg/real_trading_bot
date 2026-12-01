@@ -109,6 +109,8 @@ export interface Trade {
    *  the order's limit price and the quantity the filled quantity last seen - not a confirmed average */
   approx?: boolean;
   orderNo?: string;
+  /** [2026-12-01] a buy fill block: when its ">>> ... Buy" line was written (ts = the 매수시각 it prints, the bot's decision time) */
+  blockTs?: number;
   /** [2026-11-27] a paper (virtual) trade drawn as a marker on a method tab of the timeline - never a real fill */
   paper?: boolean;
   /** [2026-11-27] shares the method bought that were sold BY HAND - from the bot's record line ("직접 매도 N주 기록": the sale's

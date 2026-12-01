@@ -148,6 +148,24 @@ describe('a filled side order without a fill block', () => {
     expect(t.map((x) => [x.code, x.price, !!x.approx])).toEqual([['237690', 87850, false]]);
   });
 
+  // [2026-12-01] (user 2026-12-01) 080580 2026-12-01: decision 13:56:39 (the block's 매수시각), SUBMIT 13:57:23, block line 13:58:01
+  it('a block whose 매수시각 is the decision time 40 ~ 90 s before the SUBMIT is still that order (one buy, not two)', () => {
+    const e = new DayEngine('20261201', { buy: [], sell: [] } as never);
+    e.feedBuySellLines([
+      `2026-12-01 13:57:23 [INFO] [BUY SUBMIT  ] 080580_오킨스전자 | qty=22 | price=15,140 | KRX | order_no=0016686200 | reason=VWAP_LIVE VWAP_SIGNAL_gap=+0.93%_MA5_UP_TICK_OFF`,
+      `2026-12-01 13:58:01 [INFO] [BUY PENDING ] 080580_오킨스전자 | filled=22/22 | remaining=0 | order_no=0016686200`,
+      `2026-12-01 13:58:01 [INFO] >>> 080580_오킨스전자 Buy - VWAP_LIVE VWAP_SIGNAL_gap=+0.93%_MA5_UP_TICK_OFF`,
+      `2026-12-01 13:58:01 [INFO] *** 매수시각=2026-12-01 13:56:39 | 매수가격=15,140 | 매수수량=22`,
+    ]);
+    expect(e.getTrades().map((x) => [x.code, x.qty, !!x.approx])).toEqual([['080580', 22, false]]);
+    // an order submitted after the block was written is another order
+    e.feedBuySellLines([
+      `2026-12-01 14:10:00 [INFO] [BUY SUBMIT  ] 080580_오킨스전자 | qty=5 | price=15,000 | KRX | order_no=0016999999 | reason=VWAP_LIVE VWAP_SIGNAL_x`,
+      `2026-12-01 14:10:05 [INFO] [BUY PENDING ] 080580_오킨스전자 | filled=5/5 | remaining=0 | order_no=0016999999`,
+    ]);
+    expect(e.getTrades().map((x) => [x.qty, !!x.approx])).toEqual([[22, false], [5, true]]);
+  });
+
   it('one block answers one order: a second order next to it is not swallowed, and a late detail line is still matched', () => {
     // [Codex round 3] the block header arrives first, its detail line (with the order time) after the list was read once
     const e = engine();
