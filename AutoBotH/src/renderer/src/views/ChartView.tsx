@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-01] type=feat - (user 2026-12-01: 청산 사유) hovering a buy / sell marker shows the trade (lib tradeTip): price × qty,
+ *   method, exit reason ("VWAP 손절", a rule sell's condition) and P&L - the markers had no text
  * - [2026-11-23] type=fix - The chart shows every bar it gets whatever the bot's operating hours are (user 2026-11-23: displaying data
  *   is not a bot function) - the 운용 시간 = 정규장만 filter (regularOnly) is gone; the bot setting only governs trading
  * - [2026-11-06] type=feat - Chart tab (HTS-style): any symbol (watched symbols in a list, or any 6-digit code), tick / minute /
@@ -50,7 +52,7 @@ import { PriceChart, IndicatorLines, barWhen, kstDayStart, refCloseAt } from '..
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { MIN_SIZES, TICK_SIZES, groupDaily, ymdEpoch, type Bar, type ChartKind, type MarketQuote, type PriceResponse } from '../../../shared/price';
 import { computeIndicators, OSCILLATORS, type IndicatorKey, type IndicatorSet } from '../../../shared/indicators';
-import { condTitle, fmtInt } from '../lib';
+import { condTitle, fmtInt, tradeTip } from '../lib';
 import { barsUpTo } from '../../../shared/replay';
 import { peek, put } from '../dataCache';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
@@ -536,6 +538,7 @@ export function ChartView() {
               n={n}
               indicators={prefs.ind.filter((k) => k !== 'vwap' || intraday)}
               trades={trades}
+              tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
               buyPrice={sym?.position?.buyPrice}
               date={day}
               mode="index"

@@ -2,10 +2,13 @@
  * Update log
  * - [2026-11-05] type=feat - editItemsFor(): value-editor rows of a condition from values + values_meta (ENABLE_* first; keys without
  *   meta - r015/bundled copies or editable:false - are read-only), nodeEnableKey() for the node-header toggle
+ * - [2026-12-01] type=feat - tradeTip(): the tooltip of a trade marker on the price charts (side, price × qty, method, exit reason, P&L)
  * - [2026-11-04] type=feat - Renderer helpers: condition lookup by "_NNN" key, labels of the pseudo nodes, number formats
  */
 
-import type { Condition, ConditionsDoc, Side } from '../../shared/types';
+import type { Condition, ConditionsDoc, Side, Trade } from '../../shared/types';
+import { sideExitKo, strategyOfTrade, TRADE_STRATEGY_SHORT } from '../../shared/strategy';
+import { fmtKstTime } from '../../shared/time';
 import type { ValueType } from '../../shared/control';
 import type { EditItem } from './components/ValuesEditor';
 import { condKeyOf } from '../../shared/mapping';
@@ -42,6 +45,17 @@ export function condTitle(doc: ConditionsDoc | null, side: Side, key: string | u
   if (PSEUDO_LABEL[key]) return PSEUDO_LABEL[key];
   const c = condIndex(doc, side).get(key);
   return c ? `${key} ${c.title}` : `${key} (조건 목록에 없음)`;
+}
+
+/** [2026-12-01] (user 2026-12-01: 청산 사유 on the chart tab) one line about a trade marker: side, price × qty (time), its method and
+ *  exit reason (a side method's "VWAP 손절", a rule sell's condition - the names of 매매 결과) and the realized P&L */
+export function tradeTip(t: Trade, doc: ConditionsDoc | null): string {
+  const st = strategyOfTrade(t);
+  const head = `${t.side === 'BUY' ? '매수' : '매도'} ${fmtInt(t.price)}${Number.isFinite(t.qty) ? ` × ${fmtInt(t.qty)}주` : ''} (${fmtKstTime(t.ts).slice(0, 5)})`;
+  if (t.side === 'BUY') return `${head} · ${TRADE_STRATEGY_SHORT[st]}${t.approx ? ' · 주문 기록 기준 (체결 블록 없음)' : ''}`;
+  const ex = st !== 'rule' ? sideExitKo(t.reason) : '';
+  const why = ex ? `${TRADE_STRATEGY_SHORT[st]} ${ex}` : `${st !== 'rule' ? `${TRADE_STRATEGY_SHORT[st]} ` : ''}${condTitle(doc, 'sell', t.condKey)}`;
+  return `${head} · ${why}${t.pnlKrw !== undefined && Number.isFinite(t.pnlKrw) ? ` · ${fmtKrw(t.pnlKrw)}` : ''}${t.reason && /^[A-Z0-9_.]+$/.test(t.reason) ? ` (${t.reason})` : ''}`;
 }
 
 export const fmtInt = (n: number | undefined) => (n === undefined || !Number.isFinite(n) ? '-' : Math.round(n).toLocaleString('ko-KR'));

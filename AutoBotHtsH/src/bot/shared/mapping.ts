@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-01] type=fix - (user 2026-12-01: 알 수 없는 태그 521줄) [TARGET] "vwap / edge 대상 종목 아님" = ignored (another method's
+ *   note); [SELL FAIL] = a failed sell order on the sell ORDER row, reason "<error> (<exit reason>)"
  * - [2026-11-04] type=feat - Log -> condition mapping (guide 3.1 buy path, 3.2 sell path). Conditions are keyed by number ("_014"),
  *   which is matched to Condition.no of the server JSON, so a renamed function does not break the mapping. Reason prefixes are
  *   matched longest-first; anything that matches no rule is reported as unknown with the original line kept
@@ -292,6 +294,9 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
       // evaluates its buy conditions for the symbol, so only [CHECK] lines follow - shown on the PREP row. Other methods' lines
       // belong to their own tabs (strategy events)
       if (/^rule 대상 종목 아님/.test(rest.trim())) return ev({ side: 'buy', condKey: 'PREP', result: 'fail', reason: 'NOT_RULE_TARGET' });
+      // [2026-12-01] (user 2026-12-01: 520 lines in 알 수 없는 태그) the same note of the other methods ("vwap / edge 대상 종목 아님"):
+      // not the rule trade's - the method board reads the targets from the server's *_TARGET_CODES
+      if (/^(vwap|edge)\S* 대상 종목 아님/i.test(rest.trim())) return { kind: 'ignore' };
       return { kind: 'unknown', side: 'buy', reason: firstSeg(rest) };
     case 'BUY EVAL': {
       const m = /^OK\s+(\S+)/.exec(rest.trim());
@@ -354,6 +359,14 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
   if (BUY_ORDER_TAGS.has(tag)) {
     const result: EvalResult = tag === 'BUY EXEC' ? 'pass' : tag === 'BUY NOFILL' || tag === 'BUY RP ABAND' ? 'fail' : 'info';
     return ev({ side: 'buy', condKey: 'ORDER', sub: tag, result, reason: firstSeg(rest) });
+  }
+  if (tag === 'SELL FAIL') {
+    // [2026-12-01] (user 2026-12-01) "[SELL FAIL] qty=12 | UNKNOWN_ORDER_ERROR | reason=VWAP_SL_1.27PCT": the sell order was refused -
+    // a failed order dot on the sell ORDER row, the error with the exit reason it was for
+    const segs = splitSegments(rest);
+    const err = segs.find((s) => s && !/^qty=/.test(s) && !/^reason=/.test(s)) || firstSeg(rest);
+    const why = /(?:^|\s)reason=(\S+)/.exec(rest)?.[1];
+    return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'fail', reason: why ? `${err} (${why})` : err });
   }
   if (SELL_ORDER_TAGS.has(tag)) {
     const result: EvalResult = tag === 'SELL FILLED' || tag === 'SELL EXEC' ? 'pass' : 'info';

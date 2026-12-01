@@ -28,3 +28,22 @@ describe('[2026-11-30] order bookkeeping tags', () => {
     expect(evOf('SELL PENDING', 'filled=0/1 | remaining=1 | current_qty=1')).toMatchObject({ side: 'sell', condKey: 'ORDER', sub: 'SELL PENDING', result: 'hold', reason: 'filled=0/1' });
   });
 });
+
+// [2026-12-01] (user 2026-12-01) the leftovers of 2026-12-01's 알 수 없는 태그 list
+describe('[2026-12-01] SELL FAIL / other methods\' TARGET notes', () => {
+  it('SELL FAIL: a failed sell order with the error and the exit reason', () => {
+    expect(evOf('SELL FAIL', 'qty=12 | UNKNOWN_ORDER_ERROR | reason=VWAP_SL_1.27PCT')).toMatchObject({
+      side: 'sell',
+      condKey: 'ORDER',
+      sub: 'SELL FAIL',
+      result: 'fail',
+      reason: 'UNKNOWN_ORDER_ERROR (VWAP_SL_1.27PCT)',
+    });
+  });
+  it('TARGET: the VWAP / Edge AI note is ignored, the rule note stays on PREP', () => {
+    expect(classify('TARGET', 'vwap 대상 종목 아님 - 신규 매수 평가 안 함').kind).toBe('ignore');
+    expect(classify('TARGET', 'edge 대상 종목 아님 - 신규 매수 평가 안 함').kind).toBe('ignore');
+    expect(evOf('TARGET', 'rule 대상 종목 아님 - 신규 매수 평가 안 함')).toMatchObject({ condKey: 'PREP', reason: 'NOT_RULE_TARGET' });
+    expect(classify('TARGET', '무엇인가 새 문구').kind).toBe('unknown');
+  });
+});

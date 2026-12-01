@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.25_019 (2026-12-01): 봇 알 수 없는 태그 정리 ([TARGET] 다른 방식 안내 무시, [SELL FAIL] 매도 주문 실패 표시), 봇 차트 / 타임라인 거래 표시에 청산 사유 툴팁",
     "v1.1.25_018 (2026-12-01): 봇 규칙 종목 보드 - 실현 손익에 매매 방식 표시와 매도별 청산 사유 툴팁",
     "v1.1.25_017 (2026-12-01): 봇 매매 결과 / 매매 방식 현황 - VWAP / Edge AI 실제 매수가 두 번 잡히던 것 수정 (오늘 11건 -> 7건), 청산 결정 사유 한글 표시",
     "v1.1.25_016 (2026-12-01): 봇 보유 현황 - Edge AI / VWAP 보유분의 마지막 매도 평가를 그 방식의 보유 점검 / 청산 결정으로 표시 (\"-\"이던 것)",
@@ -270,7 +271,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "018",
+    "buildNumber": "019",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

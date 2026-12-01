@@ -1,4 +1,6 @@
 /*
+ * - [2026-12-01] type=feat (user 2026-12-01: 청산 사유 on the chart tab) props.tradeTip: hover text of a trade marker (the dot of an
+ *    intraday chart with a 9 px invisible target, the line of a daily one) - side, price × qty, method, exit reason, P&L
  * - [2026-11-23] type=feat (Tick / minute charts draw the previous trading day's close as a dotted reference line with its
  *    price (user 2026-11-23): the last bar of the day before among the bars, else the last warm-up bar, else props.refClose (the
  *    quote's previous close). The price scale reaches it when it is within 15 % of the shown range)
@@ -114,6 +116,8 @@ interface Props {
   n: number;
   indicators: IndicatorKey[];
   trades: Trade[];
+  /** [2026-12-01] hover text of a trade marker (side, price, method, exit reason - lib tradeTip); none = no tooltip */
+  tradeTip?: (t: Trade) => string;
   /** open position price (horizontal line) */
   buyPrice?: number;
   /** [2026-11-30] extra horizontal price lines (the timeline's take-profit / stop-loss of a method's holding); kind = colour */
@@ -1069,11 +1073,18 @@ export function PriceChart(props: Props) {
                 <g key={i}>
                   <line x1={x} x2={x} y1={TOP} y2={bottom} className={t.side === 'BUY' ? 'pc-buy' : 'pc-sell'} />
                   <circle cx={x} cy={model.sy(t.price)} r={4} className={t.side === 'BUY' ? 'pc-buy-dot' : 'pc-sell-dot'} />
+                  {props.tradeTip && (
+                    // a wider invisible target than the 4 px dot carries the hover text
+                    <circle cx={x} cy={model.sy(t.price)} r={9} fill="transparent" className="pc-trade-hit">
+                      <title>{props.tradeTip(t)}</title>
+                    </circle>
+                  )}
                 </g>
               );
             }
             return (
               <g key={i}>
+                {props.tradeTip && <title>{props.tradeTip(t)}</title>}
                 <line x1={L} x2={L + W} y1={model.sy(t.price)} y2={model.sy(t.price)} className={t.side === 'BUY' ? 'pc-buy' : 'pc-sell'} />
                 {/* label: with the level labels above (layoutLanes) */}
               </g>

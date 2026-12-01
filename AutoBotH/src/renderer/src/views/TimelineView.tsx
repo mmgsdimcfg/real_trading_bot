@@ -118,7 +118,7 @@ import { useStore } from '../store';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
-import { condTitle, fmtInt, fmtKrw, sortedConds } from '../lib';
+import { condTitle, fmtInt, fmtKrw, sortedConds, tradeTip } from '../lib';
 import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
 import { paperTradesFor } from '../../../shared/paper';
 import { levelGapKo, sellHolder } from '../../../shared/sellHolder';
@@ -1002,6 +1002,7 @@ export function TimelineView() {
                 onZoom={intradayKind ? setZoom : undefined}
                 zoomLimit={full}
                 trades={trades}
+                tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
                 buyPrice={sideTl ? (sideTl.holding?.avg ?? paperOpen?.entry) : holder.real === 'rule' || !holder.real ? sym?.position?.buyPrice : undefined}
                 levels={sellLevels}
                 date={day}
