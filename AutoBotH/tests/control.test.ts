@@ -398,6 +398,29 @@ describe('R016Client (mocked SSH exec)', () => {
     expect(order).toEqual(["'status'", "'history'", "'schema'"]);
   });
 
+  // [2026-12-01] (user 2026-12-01: a 매매 방식 switch took ~20 s) a `set` never waits behind a slow market-data read
+  it('market-data reads (bars / quote) have their own queue: a set runs while a bars call is still running', async () => {
+    let releaseBars: (() => void) | null = null;
+    const order: string[] = [];
+    const exec = vi.fn(async (cmd: string) => {
+      const verb = cmd.split('r016_control.py ')[1].split(' ')[0];
+      if (verb === "'bars'") await new Promise<void>((res) => (releaseBars = res));
+      order.push(verb);
+      return { out: '{"ok": true}', err: '', code: 0 };
+    });
+    const c = new R016Client(exec, cfg);
+    const bars = c.run(['bars', '--code', '005930']);
+    const quote = c.run(['quote', '--code', '005930']);
+    expect(c.busy).toBe(false); // market-data reads do not hold the status poll back
+    await c.run(['set', 'X=1']);
+    await c.run(['get', 'X']);
+    expect(order).toEqual(["'set'", "'get'"]); // both done while bars still runs
+    releaseBars!();
+    await bars;
+    await quote;
+    expect(order).toEqual(["'set'", "'get'", "'bars'", "'quote'"]); // quote waited for bars (serial within its lane)
+  });
+
   it('a failed call does not block the queue; unsafe args never reach exec', async () => {
     const exec = vi
       .fn()

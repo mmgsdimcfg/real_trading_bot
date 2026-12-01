@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - (user 2026-12-01: a 매매 방식 switch took ~20 s to apply) R016Client runs the market-data reads
+ *   (`bars` / `quote`: a KIS call each, 1.5 ~ 10 s, asked every 10 s by the charts in market hours) in a second serial queue -
+ *   a `set` and the reads after it waited behind one or two of them. After a change the mode states are read first (the
+ *   switches show them), then the condition JSON / status / NXT
  * - [2026-11-30] type=feat - (user 2026-11-30) the 구성 적용 confirmation says what a 'split' composition is (Select / VWAP /
  *   EdgeAI selections, the 40 tick subscriptions = rule + VWAP)
  * - [2026-11-28] type=feat - A start that ends at once says why (user 2026-11-28: [실행] on a Saturday showed "start 완료 - 현재
@@ -111,9 +115,16 @@ export interface R016Config {
  * Serial queue around r016_control.py: remote = one shell command over ssh exec (`exec`), local = argv of a child process
  * (`argv`, main/localRunner.ts). Arguments are checked the same way for both.
  */
+/** [2026-12-01] (user 2026-12-01: a 매매 방식 switch took ~20 s to apply) market-data reads - read-only, no stored state, but a KIS
+ *  call each (1.5 ~ 10 s; the charts ask every 10 s in market hours) - run in a queue of their own, so a setting change and the
+ *  reads after it never wait behind them */
+const DATA_LANE_CMDS = new Set(['bars', 'quote']);
+
 export class R016Client {
   private tail: Promise<unknown> = Promise.resolve();
   private queued = 0;
+  /** [2026-12-01] the market-data lane (DATA_LANE_CMDS): serial among themselves, beside the control lane */
+  private dataTail: Promise<unknown> = Promise.resolve();
   /** stderr lines of every call (kept for diagnostics, never parsed) */
   readonly stderrLog: string[] = [];
 
@@ -128,6 +139,7 @@ export class R016Client {
     return new R016Client(null, () => ({ remoteRoot: '', pythonPath: '', by: '' }), runner);
   }
 
+  /** control-lane calls queued or running (market-data reads do not count) */
   get busy(): boolean {
     return this.queued > 0;
   }
@@ -158,8 +170,8 @@ export class R016Client {
     } catch (e) {
       return Promise.resolve({ ok: false, rc: null, data: null, stderr: '', error: (e as Error).message });
     }
-    this.queued++;
-    const job = this.tail.then(async () => {
+    const data = DATA_LANE_CMDS.has(args[0]);
+    const work = async () => {
       const refused = opts.guard ? opts.guard() : null;
       if (refused) return { ok: false, rc: null, data: null, stderr: '', error: refused } as R016Result<T>;
       const r = await call(opts.timeoutMs ?? R016_TIMEOUT, opts.stdin);
@@ -168,8 +180,14 @@ export class R016Client {
         if (this.stderrLog.length > 50) this.stderrLog.shift();
       }
       return parseR016Output<T>(r.out, r.err, r.code);
-    });
-    const done = job.finally(() => this.queued--);
+    };
+    if (data) {
+      const done = this.dataTail.then(work);
+      this.dataTail = done.catch(() => undefined);
+      return done;
+    }
+    this.queued++;
+    const done = this.tail.then(work).finally(() => this.queued--);
     this.tail = done.catch(() => undefined);
     return done;
   }
@@ -510,11 +528,12 @@ export function createControl(deps: ControlDeps) {
     }
   }
 
+  /** [2026-12-01] the mode states first: the 매매 방식 / 자동 매도 switches show them (was read last, after the condition JSON) */
   async function afterOverrideChange(): Promise<void> {
+    await refreshPaper();
     await deps.reloadConditions();
     await refreshStatus();
     await refreshNxt();
-    await refreshPaper();
   }
 
   // ---- IPC ----
