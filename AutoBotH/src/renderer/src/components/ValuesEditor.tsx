@@ -4,9 +4,11 @@
  *   picked by type (bool toggle, int/float/str input with a "= 0.40%" hint for *_PCT, list/dict JSON textarea), a [기본값] button
  *   (unset) and the row error (input error or the server's `rejected` message verbatim). Nothing is sent while typing:
  *   useValueEditing().save() sends only the changed keys in one `set` call; input errors block the save
+ * - [2026-12-01] type=perf - save (user 2026-12-01: ~1.7 s) = ctlSet { quick }: done once stored (~0.4 s). A stored key keeps
+ *   showing what was typed (not counted as a change) until the condition JSON re-read in the background carries it, 15 s at most
  */
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { collectChanges, fmtValue, initialDraft, parseDraft, pctHint, type Draft, type ValueType } from '../../../shared/control';
 import { EDGE_LIVE_GATE_KEYS, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING } from '../../../shared/paper';
 import { useStore } from '../store';
@@ -23,6 +25,9 @@ export interface EditItem {
   current?: unknown;
 }
 
+/** [2026-12-01] how long a stored value may wait for the condition JSON before its draft is dropped anyway */
+const SETTLE_MS = 15000;
+
 export function useValueEditing(items: EditItem[]) {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
@@ -30,16 +35,50 @@ export function useValueEditing(items: EditItem[]) {
   const [msg, setMsg] = useState('');
   const bumpHistory = useStore((s) => s.bumpHistory);
 
-  const collected = useMemo(() => collectChanges(items, drafts), [items, drafts]);
+  // [2026-12-01] (user 2026-12-01: the value editor's save took ~1.7 s) a stored key keeps showing what was typed until the
+  // condition JSON (re-read in the background) carries it - then its draft is dropped; it never counts as a change meanwhile.
+  // Given up after SETTLE_MS (the draft is dropped and the server's value shows)
+  const [settling, setSettling] = useState<Record<string, number>>({});
+  const all = useMemo(() => collectChanges(items, drafts), [items, drafts]);
+  const collected = useMemo(() => {
+    if (!Object.keys(settling).length) return all;
+    const changes = { ...all.changes };
+    for (const k of Object.keys(settling)) delete changes[k];
+    return { changes, errors: all.errors };
+  }, [all, settling]);
+  useEffect(() => {
+    const keys = Object.keys(settling);
+    if (!keys.length) return;
+    const now = Date.now();
+    // carried = the saved value now equals the draft (not a change any more); or waited long enough
+    const done = keys.filter((k) => !(k in all.changes) || now - settling[k] > SETTLE_MS);
+    if (done.length) {
+      setDrafts((d) => {
+        const n = { ...d };
+        for (const k of done) delete n[k];
+        return n;
+      });
+      setSettling((s) => {
+        const n = { ...s };
+        for (const k of done) delete n[k];
+        return n;
+      });
+    }
+    if (done.length === keys.length) return;
+    const id = window.setTimeout(() => setSettling((s) => ({ ...s })), SETTLE_MS); // look again once the wait is over
+    return () => window.clearTimeout(id);
+  }, [all, settling]);
   const dirty = Object.keys(collected.changes).length > 0 || Object.keys(collected.errors).length > 0;
   const errors = { ...serverErrors, ...collected.errors };
 
   const setDraft = (key: string, v: Draft) => {
     setDrafts((d) => ({ ...d, [key]: v }));
     setServerErrors(({ [key]: _drop, ...rest }) => rest);
+    setSettling(({ [key]: _s, ...rest }) => rest); // typed again: a change of its own
   };
   const cancel = () => {
     setDrafts({});
+    setSettling({});
     setServerErrors({});
     setMsg('');
   };
@@ -69,14 +108,12 @@ export function useValueEditing(items: EditItem[]) {
     setSaving(true);
     setMsg('저장 중…');
     try {
-      const r = await window.api.ctlSet(changes);
+      // [2026-12-01] quick: answered once stored (+ the mode states); the condition JSON follows in the background
+      const r = await window.api.ctlSet(changes, { quick: true });
       const accepted = Object.keys(r.data?.accepted || {});
       const rejected = r.data?.rejected || {};
-      setDrafts((d) => {
-        const n = { ...d };
-        for (const k of accepted) delete n[k];
-        return n;
-      });
+      const at = Date.now();
+      setSettling((s) => ({ ...s, ...Object.fromEntries(accepted.map((k) => [k, at])) }));
       setServerErrors(rejected);
       if (accepted.length) bumpHistory();
       if (r.ok) setMsg(`${accepted.length}건 저장 - r003 재시작 후 반영됩니다.`);
@@ -101,6 +138,7 @@ export function useValueEditing(items: EditItem[]) {
     const r = await window.api.ctlUnset([key]);
     if (r.ok) {
       setDrafts(({ [key]: _d, ...rest }) => rest);
+      setSettling(({ [key]: _s, ...rest }) => rest);
       setServerErrors(({ [key]: _e, ...rest }) => rest);
       bumpHistory();
       setMsg(`${key} 기본값으로 되돌림 - r003 재시작 후 반영됩니다.`);

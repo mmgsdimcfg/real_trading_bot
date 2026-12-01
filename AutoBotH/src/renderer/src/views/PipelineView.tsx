@@ -500,7 +500,8 @@ export function PipelineView() {
         .map((it) => {
           const saved = savedValue(it) === true;
           const on = k === condKey && it.key in ed.drafts ? ed.drafts[it.key] === true : saved;
-          return { key: it.key, on, dirty: on !== saved };
+          // [2026-12-01] dirty = an unsaved change (a stored value waiting for the condition JSON is not one)
+          return { key: it.key, on, dirty: k === condKey && it.key in ed.changes };
         });
       if (sw.length) {
         e.optOn = sw.filter((x) => x.on).length;
@@ -530,7 +531,7 @@ export function PipelineView() {
       m.set(k, e);
     }
     return m;
-  }, [conds, condKey, ed.drafts, isLive, side]);
+  }, [conds, condKey, ed.drafts, ed.changes, isLive, side]);
 
   // [2026-11-27] the header toggle switches the WHOLE condition (server BUY_CONDITION_OFF) - same request as the rule settings
   // window: confirmed, saved at once (not a panel draft), applied after an r003 restart
