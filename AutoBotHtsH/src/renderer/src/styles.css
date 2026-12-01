@@ -774,6 +774,10 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .ord-step u { text-decoration: none; color: var(--text-3); width: 1.2em; }
 .ord-pct { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
 .ord-info { padding: 6px 8px; border: 1px solid var(--grid); border-radius: 6px; }
+.ord-venue { margin: 0; color: var(--text-3); font-size: 12px; }
+.ord-venue b { color: var(--text-2); }
+.ord-venue.nxt b { color: var(--accent, #4da3ff); }
+.ord-venue .bad { color: var(--st-fail); font-weight: 600; }
 .ord-msg { margin: 0; min-height: 1.5em; color: var(--text-3); }
 .ord-msg.ok { color: var(--st-pass); font-weight: 600; }
 .ord-msg.bad { color: var(--st-fail); font-weight: 600; }

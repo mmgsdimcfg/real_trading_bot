@@ -201,7 +201,7 @@ export class DemoTrader implements Trader {
     const time = kstHms();
     const crosses = o.type === 'market' || (o.side === 'buy' ? o.price >= now : o.price <= now);
     if (crosses) this.fill(o.code, o.side, o.qty, now, no, o.type === 'market' ? 0 : o.price);
-    else this.open.push({ no, branch: '00950', code: o.code, name: this.nameOf(o.code), side: o.side, type: o.type, price, qty: o.qty, filled: 0, remain: o.qty, time, venue: 'KRX' });
+    else this.open.push({ no, branch: '00950', code: o.code, name: this.nameOf(o.code), side: o.side, type: o.type, price, qty: o.qty, filled: 0, remain: o.qty, time, venue: o.venue || 'KRX' });
     return { no, branch: '00950', time };
   }
 

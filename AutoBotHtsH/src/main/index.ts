@@ -35,7 +35,7 @@ import { join } from 'node:path';
 import { KisClient, KisError } from './kisClient';
 import { KisMarket } from './kisMarket';
 import { DemoTrader, KisTrader, type Trader } from './kisOrder';
-import { maskAccount, orderProblem, orderText, parseAccount, reviseProblem, type OrderReq, type OrderState, type ReviseReq } from '../shared/order';
+import { maskAccount, orderProblem, orderText, orderVenue, parseAccount, reviseProblem, venueProblem, type OrderReq, type OrderState, type OrderVenue, type ReviseReq } from '../shared/order';
 import { DemoMarket, DEMO_MASTER } from './demoMarket';
 import { Master } from './master';
 import { DemoFeed, KisFeed, type Feed, type RtData, type RtStatus } from './realtime';
@@ -234,6 +234,16 @@ function trader(): Trader | null {
   }
   return null;
 }
+/** [2026-12-01] (user 2026-12-01) the exchange of a new order now (orderVenue): KST time, the symbol's NXT tradability (KIS
+ *  search_stock_info via the market backend - NXT-halted = no -, else the stock master's flag) and the server (paper = KRX only) */
+async function venueOf(code: string): Promise<{ venue: OrderVenue; label: string }> {
+  const hm = new Date(Date.now() + 9 * 3600000).toISOString().slice(11, 16).replace(':', '');
+  const env: KisEnv = client?.env || 'paper';
+  let nxt: boolean | undefined;
+  if (backend instanceof KisMarket) nxt = await backend.isNxt(code).catch(() => undefined);
+  else if (master.nxtKnown) nxt = !!master.get(code)?.nxt;
+  return orderVenue(hm, nxt, backend?.kind === 'kis' ? env : 'paper');
+}
 function orderState(): OrderState {
   const mode = backend?.kind || null;
   const env = client?.env || guestEnv || loginDefaults().env;
@@ -284,6 +294,8 @@ const noTrader = '주문할 수 없는 상태입니다 (로그인 / 계좌번호
 const nameOf = (code: string) => master.get(code)?.name || DEMO_MASTER.find((m) => m.code === code)?.name;
 
 ipcMain.handle('ord:state', () => orderState());
+// [2026-12-01] the exchange a new order of `code` would go to now (shown in the order window; ord:place decides again)
+ipcMain.handle('ord:venue', (_e, code: string) => ordRes(async () => venueOf(String(code || ''))));
 ipcMain.handle('ord:setAccount', (_e, text: string | null) =>
   ordRes(async () => {
     if (backend?.kind !== 'kis' || !client) throw new Error('KIS 로그인 후 계좌번호를 저장할 수 있습니다.');
@@ -334,7 +346,12 @@ ipcMain.handle('ord:place', (_e, raw: Partial<OrderReq>) =>
     const o: OrderReq = { code: String(raw.code || ''), side: raw.side, type: raw.type === 'market' ? 'market' : 'limit', qty: Number(raw.qty), price: Number(raw.price) || 0 };
     const bad = orderProblem(o);
     if (bad) throw new Error(bad);
-    const text = orderText(o, nameOf(o.code));
+    // [2026-12-01] the exchange is decided here, at the moment of the order (NXT pre / after-market for NXT symbols)
+    const v = await venueOf(o.code);
+    o.venue = v.venue;
+    const vbad = venueProblem(o, v.venue);
+    if (vbad) throw new Error(vbad);
+    const text = `${orderText(o, nameOf(o.code))}\n주문 시장: ${v.label}`;
     if (!(await confirmOrder(o.side === 'buy' ? '매수 주문 확인' : '매도 주문 확인', text))) throw new Error('주문을 취소했습니다 (전송하지 않음).');
     try {
       const r = await t.place(o);

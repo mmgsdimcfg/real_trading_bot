@@ -8,6 +8,8 @@ import {
   orderBody,
   orderProblem,
   orderText,
+  orderVenue,
+  venueProblem,
   parseAccount,
   psblOrderParams,
   reviseBody,
@@ -259,5 +261,31 @@ describe('DemoTrader', () => {
       ['buy', 10, 70000],
     ]);
     await expect(t.place({ code: '005930', side: 'buy', type: 'limit', qty: 1000, price: 70000 })).rejects.toThrow('주문가능금액');
+  });
+});
+
+describe('[2026-12-01] order exchange (KRX / NXT)', () => {
+  it('NXT symbols go to NXT in the pre / after-market on the real server, KRX otherwise', () => {
+    expect(orderVenue('0839', true, 'real').venue).toBe('NXT');
+    expect(orderVenue('0800', true, 'real').venue).toBe('NXT');
+    expect(orderVenue('0850', true, 'real').venue).toBe('KRX'); // 08:50 - 09:00 KRX auction
+    expect(orderVenue('0930', true, 'real').venue).toBe('KRX');
+    expect(orderVenue('1530', true, 'real').venue).toBe('KRX');
+    expect(orderVenue('1540', true, 'real').venue).toBe('NXT');
+    expect(orderVenue('1959', true, 'real').venue).toBe('NXT');
+    expect(orderVenue('2000', true, 'real').venue).toBe('KRX');
+    expect(orderVenue('0839', false, 'real').venue).toBe('KRX'); // a KRX-only symbol
+    expect(orderVenue('0839', undefined, 'real').venue).toBe('KRX'); // not known
+    expect(orderVenue('0839', true, 'paper').venue).toBe('KRX'); // the paper server has no NXT
+    expect(orderVenue('0839', true, 'real').label).toContain('프리마켓');
+  });
+  it('the body carries the exchange; NXT takes limit orders only', () => {
+    const o = { code: '103590', side: 'buy' as const, type: 'limit' as const, qty: 1, price: 59900 };
+    expect(orderBody(acct, o).EXCG_ID_DVSN_CD).toBe('KRX');
+    expect(orderBody(acct, { ...o, venue: 'NXT' }).EXCG_ID_DVSN_CD).toBe('NXT');
+    expect(orderText({ ...o, venue: 'NXT' })).toContain('[NXT]');
+    expect(venueProblem({ type: 'market' }, 'NXT')).toContain('지정가');
+    expect(venueProblem({ type: 'limit' }, 'NXT')).toBe('');
+    expect(venueProblem({ type: 'market' }, 'KRX')).toBe('');
   });
 });

@@ -126,6 +126,8 @@ const hts = {
   onReboundOpen: (cb: (code: string) => void) => on('rebound:open', cb),
   // [2026-11-26] order window: the main process confirms every order in a native dialog; the account number comes back masked
   orderState: (): Promise<OrderState> => ipcRenderer.invoke('ord:state'),
+  /** [2026-12-01] the exchange a new order of the symbol goes to now (KRX / NXT pre / after-market) */
+  orderVenue: (code: string): Promise<Res<{ venue: 'KRX' | 'NXT'; label: string }>> => ipcRenderer.invoke('ord:venue', code),
   orderSetAccount: (text: string | null): Promise<Res<OrderState>> => ipcRenderer.invoke('ord:setAccount', text),
   orderBuyable: (code: string, type: OrderType, price: number): Promise<Res<Buyable>> => ipcRenderer.invoke('ord:buyable', code, type, price),
   orderBalance: (): Promise<Res<Balance>> => ipcRenderer.invoke('ord:balance'),

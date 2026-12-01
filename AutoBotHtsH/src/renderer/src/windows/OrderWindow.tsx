@@ -70,6 +70,22 @@ export function OrderWindow({ win }: { win: Win }) {
   const [price, setPrice] = useState('');
   const [qty, setQty] = useState('');
   const [st, setSt] = useState<OrderState | null>(null);
+  // [2026-12-01] the exchange of a new order of this symbol now (KRX / NXT pre / after-market) - asked again every 30 s (the hour moves)
+  const [venue, setVenue] = useState<{ code: string; venue: 'KRX' | 'NXT'; label: string } | null>(null);
+  useEffect(() => {
+    if (!code || !window.hts.orderVenue) return;
+    let alive = true;
+    const ask = () =>
+      void window.hts.orderVenue(code).then((r) => {
+        if (alive && r.ok) setVenue({ code, ...r.data });
+      });
+    ask();
+    const t = setInterval(ask, 30_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [code, st?.mode, st?.env]);
   const [bal, setBal] = useState<Balance | null>(null);
   // [2026-11-28] (Codex review) the buyable amount is kept with what it was asked for (symbol / type / price): a late answer for
   // the previous symbol is not used for the next one (the % buttons filled the quantity from it)
@@ -265,7 +281,7 @@ export function OrderWindow({ win }: { win: Win }) {
     }
   };
   /** [2026-12-01] (user 2026-12-01) an open order's row: the window (and the linked windows) go to its symbol and its side */
-  const goOrder = (o: OpenOrder) => {
+  const goOrder = (o: { code: string; side: OrderSide }) => {
     if (o.side !== side) setOpts(win.id, { side: o.side });
     if (o.code !== code) setCodeAll(o.code);
   };
@@ -461,6 +477,13 @@ export function OrderWindow({ win }: { win: Win }) {
               </>
             )}
           </div>
+          {/* [2026-12-01] the exchange a new order goes to now (the main process decides again when the order is sent) */}
+          {!edit && venue && venue.code === code && (
+            <p className={`ord-venue${venue.venue === 'NXT' ? ' nxt' : ''}`} title="NXT 거래 가능 종목은 NXT 프리마켓(08:00~08:50) · 애프터마켓(15:40~20:00)에 NXT로, 그 밖에는 KRX로 주문합니다">
+              주문 시장 <b>{venue.label}</b>
+              {venue.venue === 'NXT' && type === 'market' ? <span className="bad"> · NXT 는 지정가만</span> : null}
+            </p>
+          )}
           <p className={`ord-msg${msg ? (msg.ok ? ' ok' : ' bad') : over ? ' bad' : ''}`}>
             {msg ? msg.text : over ? `${sideKo}가능수량(${fmtInt(maxQty)}주)을 넘는 수량입니다.` : (qtyNum > 0 || edit) && problem ? problem : loadErr || `호가 단위 ${fmtInt(tickSize(priceNum || live?.price || 0))}원`}
           </p>
@@ -522,7 +545,7 @@ export function OrderWindow({ win }: { win: Win }) {
             </thead>
             <tbody>
               {(fills || []).map((f) => (
-                <tr key={f.no + f.side} className={f.code === code ? 'sel' : ''} onClick={() => setCodeAll(f.code)} title="누르면 이 종목으로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)">
+                <tr key={f.no + f.side} className={f.code === code ? 'sel' : ''} onClick={() => goOrder(f)} title="누르면 이 체결의 종목 · 매수/매도로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)">
                   <td className="mono">{hms(f.time)}</td>
                   <td>
                     {f.name || f.code} <span className="mono muted">{f.code}</span>

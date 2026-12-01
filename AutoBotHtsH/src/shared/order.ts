@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-01] type=fix (user 2026-12-01: a buy at 08:3x went to KRX) orderVenue(): an NXT-tradable symbol on the real server is
+//   ordered on NXT in the NXT-only hours (pre-market 08:00 - 08:50, after-market 15:40 - 20:00), KRX otherwise; OrderReq.venue ->
+//   EXCG_ID_DVSN_CD (was always KRX); venueProblem(): NXT pre / after-market take limit orders only; orderText names [NXT]
 // - [2026-11-26] type=feat (Order window (user 2026-11-26: real orders from the app). Pure part (tests/order.test.ts): the trading
 //   allowlist - exactly the six account TRs the order window needs, each with its own path and tr_id per server (taken from the
 //   official examples_llm/domestic_stock/{order_cash,order_rvsecncl,inquire_psbl_order,inquire_balance,inquire_psbl_rvsecncl,
@@ -27,6 +30,28 @@ export interface OrderReq {
   qty: number;
   /** limit price; ignored for a market order */
   price: number;
+  /** [2026-12-01] exchange (EXCG_ID_DVSN_CD): set by the main process with orderVenue(); missing = KRX */
+  venue?: OrderVenue;
+}
+
+export type OrderVenue = 'KRX' | 'NXT';
+
+/**
+ * [2026-12-01] (user 2026-12-01: a buy before 08:50 went to KRX) the exchange a new order goes to, by the KST time "HHMM" and the
+ * symbol: an NXT-tradable symbol on the real server goes to NXT in the NXT-only hours - pre-market 08:00 - 08:50 and after-market
+ * 15:40 - 20:00 (KRX has no continuous trading then) -, everything else to KRX (regular session, the 08:50 - 09:00 / 15:20 - 15:30
+ * auctions, KRX-only symbols, the paper server which has no NXT). `nxt` undefined = not known -> KRX.
+ */
+export function orderVenue(hm: string, nxt: boolean | undefined, env: KisEnv): { venue: OrderVenue; label: string } {
+  if (env !== 'real' || !nxt) return { venue: 'KRX', label: 'KRX' };
+  if (hm >= '0800' && hm < '0850') return { venue: 'NXT', label: 'NXT 프리마켓 (08:00 ~ 08:50)' };
+  if (hm >= '1540' && hm < '2000') return { venue: 'NXT', label: 'NXT 애프터마켓 (15:40 ~ 20:00)' };
+  return { venue: 'KRX', label: 'KRX' };
+}
+
+/** [2026-12-01] what the exchange of a new order cannot take: NXT pre / after-market are limit orders only */
+export function venueProblem(o: Pick<OrderReq, 'type'>, venue: OrderVenue): string {
+  return venue === 'NXT' && o.type === 'market' ? 'NXT 프리 / 애프터마켓은 지정가 주문만 받습니다.' : '';
 }
 
 /** an open (unfilled) order as the window lists it */
@@ -259,10 +284,13 @@ export const ordDvsn = (t: OrderType) => (t === 'market' ? '01' : '00');
 export function orderText(o: OrderReq, name?: string): string {
   const won = (n: number) => n.toLocaleString('ko-KR');
   const head = `${o.side === 'buy' ? '매수' : '매도'} ${name ? `${name}(${o.code})` : o.code}`;
-  return o.type === 'market' ? `${head} 시장가 × ${won(o.qty)}주` : `${head} 지정가 ${won(o.price)}원 × ${won(o.qty)}주 = ${won(o.price * o.qty)}원`;
+  const where = o.venue === 'NXT' ? ' [NXT]' : '';
+  return o.type === 'market'
+    ? `${head} 시장가 × ${won(o.qty)}주${where}`
+    : `${head} 지정가 ${won(o.price)}원 × ${won(o.qty)}주 = ${won(o.price * o.qty)}원${where}`;
 }
 
-// ---- request bodies (KRX only: the window sends every order to the regular exchange) ----
+// ---- request bodies (the exchange of a new order: OrderReq.venue - orderVenue(); a revise / cancel goes to its order's exchange) ----
 
 const VENUE = 'KRX';
 
@@ -274,7 +302,7 @@ export function orderBody(a: Account, o: OrderReq): Record<string, string> {
     ORD_DVSN: ordDvsn(o.type),
     ORD_QTY: String(o.qty),
     ORD_UNPR: o.type === 'market' ? '0' : String(o.price),
-    EXCG_ID_DVSN_CD: VENUE,
+    EXCG_ID_DVSN_CD: o.venue || VENUE,
     SLL_TYPE: o.side === 'sell' ? '01' : '',
     CNDT_PRIC: '',
   };
