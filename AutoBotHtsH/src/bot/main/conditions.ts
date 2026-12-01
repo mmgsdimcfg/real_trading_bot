@@ -16,7 +16,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ConditionsDoc } from '../shared/types';
 import { shellPath, shellQuote, type SshConnection } from './ssh';
-import { R016_CONDITIONS_TIMEOUT, type R016Client } from './control';
+import { R016_CONDITIONS_TIMEOUT, type R016Runner } from './control';
 import { serverCodeDir } from '../shared/control';
 
 const cacheFile = () => join(app.getPath('userData'), 'conditions_cache.json');
@@ -54,7 +54,8 @@ export function r015Fallback(ssh: SshConnection, remoteRoot: string, pythonPath:
   };
 }
 
-export async function fetchConditions(r016: R016Client, fallback?: () => Promise<ConditionsDoc>): Promise<ConditionsDoc> {
+/** r016: the client, or its background lane (R016Client.bg(), the re-read after a quick set) */
+export async function fetchConditions(r016: R016Runner, fallback?: () => Promise<ConditionsDoc>): Promise<ConditionsDoc> {
   let doc: ConditionsDoc;
   const r = await r016.run<ConditionsDoc>(['conditions'], { timeoutMs: R016_CONDITIONS_TIMEOUT });
   if (r.ok && r.data) doc = validate(r.data);

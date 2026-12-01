@@ -4,7 +4,9 @@
  *   (`bars` / `quote`: a KIS call each, 1.5 ~ 10 s, asked every 10 s by the charts in market hours) in a second serial queue -
  *   a `set` and the reads after it waited behind one or two of them. After a change the mode states are read first (the
  *   switches show them), then the condition JSON / status / NXT. ctl:set { quick } (the mode switches) answers right
- *   after the mode states and reads the rest in the background (the value editor keeps waiting for the condition JSON)
+ *   after the mode states and reads the rest in the background (the value editor keeps waiting for the condition JSON).
+ *   Those background reads (conditions / status / get only) run in a third lane, R016Client.bg(), and are dropped once a newer
+ *   quick set starts: switches pressed one after another no longer wait ~1.2 s behind the previous change's re-reads
  * - [2026-11-30] type=feat - (user 2026-11-30) the 구성 적용 confirmation says what a 'split' composition is (Select / VWAP /
  *   EdgeAI selections, the 40 tick subscriptions = rule + VWAP)
  * - [2026-11-28] type=feat - A start that ends at once says why (user 2026-11-28: [실행] on a Saturday showed "start 완료 - 현재
@@ -120,12 +122,29 @@ export interface R016Config {
  *  call each (1.5 ~ 10 s; the charts ask every 10 s in market hours) - run in a queue of their own, so a setting change and the
  *  reads after it never wait behind them */
 const DATA_LANE_CMDS = new Set(['bars', 'quote']);
+/** [2026-12-01] the only commands the background lane takes (read-only); any other stays in the control lane */
+const BG_LANE_CMDS = new Set(['conditions', 'status', 'get']);
+
+export interface R016RunOpts {
+  timeoutMs?: number;
+  stdin?: string;
+  guard?: () => string | null;
+  /** [2026-12-01] 'bg' = the background lane (read-only re-reads only) */
+  lane?: 'bg';
+}
+/** a client whose calls all go to one lane (fetchConditions takes this or the client itself) */
+export interface R016Runner {
+  run<T = unknown>(args: string[], opts?: R016RunOpts): Promise<R016Result<T>>;
+}
 
 export class R016Client {
   private tail: Promise<unknown> = Promise.resolve();
   private queued = 0;
   /** [2026-12-01] the market-data lane (DATA_LANE_CMDS): serial among themselves, beside the control lane */
   private dataTail: Promise<unknown> = Promise.resolve();
+  /** [2026-12-01] the background lane (opts.lane 'bg'): read-only re-reads after a quick set - the next set never waits behind
+   *  them (r016 writes go through its lock + temp file + os.replace, so a read beside a write sees the old or the new file) */
+  private bgTail: Promise<unknown> = Promise.resolve();
   /** stderr lines of every call (kept for diagnostics, never parsed) */
   readonly stderrLog: string[] = [];
 
@@ -145,6 +164,11 @@ export class R016Client {
     return this.queued > 0;
   }
 
+  /** [2026-12-01] this client with every call in the background lane (read-only re-reads only) */
+  bg(): R016Runner {
+    return { run: <T = unknown>(args: string[], opts: R016RunOpts = {}) => this.run<T>(args, { ...opts, lane: 'bg' }) };
+  }
+
   command(args: string[]): string {
     const c = this.cfg();
     return buildR016Command(c.remoteRoot, c.pythonPath, c.by, args);
@@ -153,7 +177,7 @@ export class R016Client {
   /** opts.guard [2026-11-27, Codex review]: checked in the same tick the command is handed to the SSH session / the local
    *  process, i.e. after it waited in the queue: a returned text refuses the call (nothing is run) - a confirmed write is thus
    *  bound to the connection it was confirmed on */
-  run<T = unknown>(args: string[], opts: { timeoutMs?: number; stdin?: string; guard?: () => string | null } = {}): Promise<R016Result<T>> {
+  run<T = unknown>(args: string[], opts: R016RunOpts = {}): Promise<R016Result<T>> {
     let call: (timeoutMs: number, stdin?: string) => Promise<{ out: string; err: string; code: number | null }>;
     try {
       if (this.argv) {
@@ -187,6 +211,11 @@ export class R016Client {
       this.dataTail = done.catch(() => undefined);
       return done;
     }
+    if (opts.lane === 'bg' && BG_LANE_CMDS.has(args[0])) {
+      const done = this.bgTail.then(work);
+      this.bgTail = done.catch(() => undefined);
+      return done;
+    }
     this.queued++;
     const done = this.tail.then(work).finally(() => this.queued--);
     this.tail = done.catch(() => undefined);
@@ -210,7 +239,7 @@ export interface ControlDeps {
   send: (ch: string, data: unknown) => void;
   win: () => BrowserWindow | null;
   /** reload the condition JSON (values_meta) - called after set/unset/reset and when the service start time changes */
-  reloadConditions: () => Promise<unknown>;
+  reloadConditions: (bg?: boolean) => Promise<unknown>;
   /** the server NXT setting was read and changed (or read for the first time) */
   onNxt?: (nxt: NxtState) => void;
   /** every successful status (keep-awake, scheduler) */
@@ -297,7 +326,7 @@ export function createControl(deps: ControlDeps) {
   const notConnected = () => `${deps.hostLabel()}에 연결되어 있지 않습니다.`;
 
   /** `status` (coalesced: concurrent callers share one call). */
-  function refreshStatus(): Promise<R016Status | null> {
+  function refreshStatus(bg = false): Promise<R016Status | null> {
     if (statusInFlight) return statusInFlight;
     const myGen = gen;
     const p: Promise<R016Status | null> = (async () => {
@@ -306,7 +335,7 @@ export function createControl(deps: ControlDeps) {
         return null;
       }
       try {
-        const r = await cl().run<R016Status>(['status']);
+        const r = await (bg ? cl().bg() : cl()).run<R016Status>(['status']);
         if (myGen !== gen) return null; // asked before a disconnect / host switch: the answer is about the old host
         if (!r.ok || !r.data) {
           push({ error: r.error || 'status 실패' });
@@ -346,14 +375,20 @@ export function createControl(deps: ControlDeps) {
   }
 
   /** ENABLE_NXT_SESSION (base / override / running). Failures keep the last known value. */
-  async function refreshNxt(): Promise<NxtState | undefined> {
+  /** [2026-12-01] answers are applied in the order the reads started (a background read may end after a newer one) */
+  let nxtSeq = 0;
+  let nxtApplied = 0;
+  async function refreshNxt(bg = false): Promise<NxtState | undefined> {
     if (!deps.isConnected()) return state.nxt;
     const myGen = gen;
+    const mySeq = ++nxtSeq;
+    const c = bg ? cl().bg() : cl();
     try {
       // [2026-11-23] + ENABLE_NXT_TRADING. An older server reports it as unknown (rc 2) but still returns the first key
-      let r = await cl().run(['get', NXT_KEY, NXT_TRADE_KEY]);
-      if (!r.ok) r = await cl().run(['get', NXT_KEY]);
-      if (myGen !== gen) return state.nxt;
+      let r = await c.run(['get', NXT_KEY, NXT_TRADE_KEY]);
+      if (!r.ok) r = await c.run(['get', NXT_KEY]);
+      if (myGen !== gen || mySeq < nxtApplied) return state.nxt;
+      nxtApplied = mySeq;
       const nxt = r.ok ? parseNxt(r.data) : null;
       if (!nxt) return state.nxt;
       const prev = state.nxt;
@@ -561,6 +596,7 @@ export function createControl(deps: ControlDeps) {
     const r = await cl().run<SchemaDoc>(all ? ['schema', '--all'] : ['schema']);
     return { ok: r.ok, error: r.error, data: r.data };
   });
+  let quickSeq = 0;
   // [2026-12-01] opts.quick (user 2026-12-01: the ~1.6 s re-read after a 매매 방식 switch): answer once the mode states are read
   // again (all a switch shows); the condition JSON / status / NXT follow in the background and are pushed when read
   handle('ctl:set', async (changes: Record<string, unknown>, opts?: { quick?: boolean }) => {
@@ -571,10 +607,14 @@ export function createControl(deps: ControlDeps) {
     if (r.data) {
       if (opts?.quick) {
         await refreshPaper();
+        // [2026-12-01] (user 2026-12-01: switches pressed one after another) the rest in the background lane - the next set
+        // does not wait behind it - and dropped once a newer quick set started (that one reads it all again)
+        const mine = ++quickSeq;
         void (async () => {
-          await deps.reloadConditions();
-          await refreshStatus();
-          await refreshNxt();
+          for (const step of [() => deps.reloadConditions(true), () => refreshStatus(true), () => refreshNxt(true)]) {
+            if (mine !== quickSeq) return;
+            await step();
+          }
         })().catch(() => undefined);
       } else await afterOverrideChange();
     }

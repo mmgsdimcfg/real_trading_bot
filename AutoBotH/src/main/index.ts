@@ -134,7 +134,7 @@ const control = createControl({
   },
   send: (ch, data) => send(ch, data),
   win: () => win,
-  reloadConditions: () => refreshConditions(),
+  reloadConditions: (bg?: boolean) => refreshConditions(bg),
   onNxt: () => void applyFunnelOpen(),
   onStatus: (s) => updateKeepAwake(s),
   beforeStart: (_verb, client) => peer.guardStart(client),
@@ -271,10 +271,17 @@ async function serverDate(): Promise<string> {
   return d;
 }
 
-async function refreshConditions(): Promise<{ ok: boolean; error?: string; live?: boolean }> {
+/** [2026-12-01] bg = the re-read after a quick set (background lane); answers are applied in the order the reads started */
+let condSeq = 0;
+let condApplied = 0;
+async function refreshConditions(bg = false): Promise<{ ok: boolean; error?: string; live?: boolean }> {
+  const mySeq = ++condSeq;
   try {
     const s = getSettings();
-    conditions = await fetchConditions(activeClient(), mode === 'remote' ? r015Fallback(ssh, s.remoteRoot, s.pythonPath) : undefined);
+    const fresh = await fetchConditions(bg ? activeClient().bg() : activeClient(), mode === 'remote' ? r015Fallback(ssh, s.remoteRoot, s.pythonPath) : undefined);
+    if (mySeq < condApplied) return { ok: true, live: (fresh.buy || []).some((r) => 'apply_running' in r) }; // a newer read is shown
+    condApplied = mySeq;
+    conditions = fresh;
     session?.setConditions(conditions);
     send('conditions', conditions);
     setStatus({ conditionsSource: conditions.source });

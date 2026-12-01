@@ -421,6 +421,35 @@ describe('R016Client (mocked SSH exec)', () => {
     expect(order).toEqual(["'set'", "'get'", "'bars'", "'quote'"]); // quote waited for bars (serial within its lane)
   });
 
+  // [2026-12-01] (user 2026-12-01: switches pressed one after another) the next set does not wait behind the re-reads of the last
+  it('background lane (bg()): read-only re-reads beside the control lane; a write sent there stays in the control lane', async () => {
+    const hold: Record<string, () => void> = {};
+    const order: string[] = [];
+    const exec = vi.fn(async (cmd: string) => {
+      const verb = cmd.split('r016_control.py ')[1].split(' ')[0].replace(/'/g, '');
+      if (verb === 'conditions' || verb === 'unset') await new Promise<void>((res) => (hold[verb] = res));
+      order.push(verb);
+      return { out: '{"ok": true}', err: '', code: 0 };
+    });
+    const c = new R016Client(exec, cfg);
+    const cond = c.bg().run(['conditions']);
+    const status = c.bg().run(['status']);
+    expect(c.busy).toBe(false);
+    await c.run(['set', 'X=1']);
+    await c.run(['get', 'X']);
+    expect(order).toEqual(['set', 'get']); // the control lane went ahead while conditions still ran
+    const write = c.bg().run(['unset', 'X']); // not a read: goes to the control lane
+    expect(c.busy).toBe(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    hold.unset!();
+    await write;
+    hold.conditions!();
+    await cond;
+    await status;
+    expect(order).toEqual(['set', 'get', 'unset', 'conditions', 'status']); // status waited for conditions (serial in its lane)
+  });
+
   it('a failed call does not block the queue; unsafe args never reach exec', async () => {
     const exec = vi
       .fn()
