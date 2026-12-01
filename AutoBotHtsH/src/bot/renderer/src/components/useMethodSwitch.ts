@@ -9,6 +9,8 @@
  * - [2026-11-29] type=feat - setUnit: the switch of one of the six units (user 2026-11-28: the on / off of the method board moves to
  *   the control tab as it is). Moved here from MethodView unchanged for Edge AI / VWAP (paper and real: one of the two), plus the
  *   rule pair 규칙 Normal / Extended (RULE_BUY_ENABLED + RULE_TRADE_VARIANT stored in one step, one of the two on)
+ * - [2026-12-01] type=perf - every store is ctlSet(..., { quick: true }) (user 2026-12-01): the switch is free again once the mode
+ *   states are read back (~0.4 s); the condition JSON / status / NXT are re-read in the background
  */
 
 import { useStore } from '../store';
@@ -102,7 +104,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     if (on && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 VWAP 매매 매수 주문이 나갑니다. 켤까요?')) return false;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet({ [VWAP_LIVE_KEY]: on });
+      const r = await window.api.ctlSet({ [VWAP_LIVE_KEY]: on }, { quick: true });
       const rej = r.data?.rejected?.[VWAP_LIVE_KEY];
       if (!r.ok || rej) window.alert(`VWAP 매매 실제 주문 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
       else {
@@ -127,7 +129,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     setModeBusy(true);
     try {
       // the live orders go off with the trade itself (and it starts with them off): nothing stays on out of sight
-      const r = await window.api.ctlSet({ ...(vwapLive?.effective === 'true' ? { [VWAP_LIVE_KEY]: false } : {}), [VWAP_MODE_KEY]: on ? 'paper' : 'off' });
+      const r = await window.api.ctlSet({ ...(vwapLive?.effective === 'true' ? { [VWAP_LIVE_KEY]: false } : {}), [VWAP_MODE_KEY]: on ? 'paper' : 'off' }, { quick: true });
       const rej = r.data?.rejected?.[VWAP_MODE_KEY];
       if (!r.ok || rej) window.alert(`VWAP 매매 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
       else {
@@ -165,7 +167,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     if (!window.confirm(`${TRADE_KIND_KO[kind]}: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet(changes);
+      const r = await window.api.ctlSet(changes, { quick: true });
       if (!r.ok) window.alert(`매매 방식을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
       else return true;
     } finally {
@@ -202,7 +204,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     if (on && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 Edge AI 매수 주문이 나갑니다. 켤까요?')) return false;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet({ [EDGE_LIVE_KEY]: on });
+      const r = await window.api.ctlSet({ [EDGE_LIVE_KEY]: on }, { quick: true });
       if (!r.ok) window.alert(`Edge AI 실제 주문 설정을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
       else return true;
     } finally {
@@ -232,7 +234,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     if (!window.confirm(`규칙 매매 ${RULE_VARIANT_KO[variant]}: 켬\n\n${lines.join('\n\n')}\n\n바꿀까요?`)) return false;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet(changes);
+      const r = await window.api.ctlSet(changes, { quick: true });
       const rej = Object.values(r.data?.rejected || {})[0];
       if (!r.ok || rej) window.alert(`규칙 매매 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
       else {

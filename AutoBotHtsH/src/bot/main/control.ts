@@ -3,7 +3,8 @@
  * - [2026-12-01] type=perf - (user 2026-12-01: a 매매 방식 switch took ~20 s to apply) R016Client runs the market-data reads
  *   (`bars` / `quote`: a KIS call each, 1.5 ~ 10 s, asked every 10 s by the charts in market hours) in a second serial queue -
  *   a `set` and the reads after it waited behind one or two of them. After a change the mode states are read first (the
- *   switches show them), then the condition JSON / status / NXT
+ *   switches show them), then the condition JSON / status / NXT. ctl:set { quick } (the mode switches) answers right
+ *   after the mode states and reads the rest in the background (the value editor keeps waiting for the condition JSON)
  * - [2026-11-30] type=feat - (user 2026-11-30) the 구성 적용 confirmation says what a 'split' composition is (Select / VWAP /
  *   EdgeAI selections, the 40 tick subscriptions = rule + VWAP)
  * - [2026-11-28] type=feat - A start that ends at once says why (user 2026-11-28: [실행] on a Saturday showed "start 완료 - 현재
@@ -560,12 +561,23 @@ export function createControl(deps: ControlDeps) {
     const r = await cl().run<SchemaDoc>(all ? ['schema', '--all'] : ['schema']);
     return { ok: r.ok, error: r.error, data: r.data };
   });
-  handle('ctl:set', async (changes: Record<string, unknown>) => {
+  // [2026-12-01] opts.quick (user 2026-12-01: the ~1.6 s re-read after a 매매 방식 switch): answer once the mode states are read
+  // again (all a switch shows); the condition JSON / status / NXT follow in the background and are pushed when read
+  handle('ctl:set', async (changes: Record<string, unknown>, opts?: { quick?: boolean }) => {
     const args = setArgs(changes || {});
     if (!args.length) return { ok: true, data: { ok: true, accepted: {}, rejected: {} } };
     const r = await cl().run<SetResult>(['set', ...args]);
     // accepted keys are stored even when others were rejected (rc 2) -> always reload
-    if (r.data) await afterOverrideChange();
+    if (r.data) {
+      if (opts?.quick) {
+        await refreshPaper();
+        void (async () => {
+          await deps.reloadConditions();
+          await refreshStatus();
+          await refreshNxt();
+        })().catch(() => undefined);
+      } else await afterOverrideChange();
+    }
     return { ok: r.ok, error: r.error, data: r.data };
   });
   handle('ctl:unset', async (keys: string[]) => {

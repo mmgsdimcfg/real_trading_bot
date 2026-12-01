@@ -111,7 +111,8 @@ const api = {
   ctlService: (verb: 'start' | 'stop' | 'restart', opts: { dryRun?: boolean; profile?: RiskProfile }): Promise<CtlResult<ServiceResult>> =>
     ipcRenderer.invoke('ctl:service', verb, opts),
   ctlSchema: (all: boolean): Promise<CtlResult<SchemaDoc>> => ipcRenderer.invoke('ctl:schema', all),
-  ctlSet: (changes: Record<string, unknown>): Promise<CtlResult<SetResult>> => ipcRenderer.invoke('ctl:set', changes),
+  /** quick [2026-12-01]: answer after the mode states are read again (switches); the rest is re-read in the background */
+  ctlSet: (changes: Record<string, unknown>, opts?: { quick?: boolean }): Promise<CtlResult<SetResult>> => ipcRenderer.invoke('ctl:set', changes, opts),
   ctlUnset: (keys: string[]): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:unset', keys),
   ctlReset: (): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:reset'),
   ctlHistory: (n: number): Promise<CtlResult<{ rows: HistoryRow[] }>> => ipcRenderer.invoke('ctl:history', n),

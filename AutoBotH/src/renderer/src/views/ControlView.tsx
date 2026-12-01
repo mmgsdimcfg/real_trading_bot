@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - the mode switches (전략 / 규칙 변형 / 자동 매도 / 범위 / 가상 매수) store with ctlSet { quick }: free again once
+ *   the mode states are read back, the rest re-read in the background (user 2026-12-01)
  * - [2026-11-29] type=feat - 매매 방식 card (user 2026-11-28): the six units on top (규칙 Normal · Extended, Edge AI 가상 · 실전,
  *   VWAP 가상 · 실전) with the on / off switches that were on the method board (useMethodSwitch.setUnit - same confirmations; of
  *   each pair one is on) and the running bot's state beside the stored switch; 매매 시간 (정규장만 / 프리 · 애프터 + 정규장 =
@@ -489,7 +491,7 @@ export function ControlView() {
       return;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet(changes);
+      const r = await window.api.ctlSet(changes, { quick: true });
       if (!r.ok) window.alert(`매매 방식을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
     } finally {
       setModeBusy(false);
@@ -520,7 +522,7 @@ export function ControlView() {
     if (next === 'extended' && !window.confirm(`규칙 매매를 Extended 로 바꿉니다.\n\n${RULE_VARIANT_NOTE.extended}.\n\n백테스트 초기값이며 수익성이 검증된 값이 아닙니다. r003 재시작 후 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet({ [RULE_VARIANT_KEY]: next });
+      const r = await window.api.ctlSet({ [RULE_VARIANT_KEY]: next }, { quick: true });
       const rej = r.data?.rejected?.[RULE_VARIANT_KEY];
       if (!r.ok || rej) window.alert(`규칙 매매 변형을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
       else bumpHistory();
@@ -645,7 +647,7 @@ export function ControlView() {
     if (!window.confirm(`자동 매도: ${AUTO_SELL_KO[next]}\n\n${text}${edgeNote}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet({ [AUTO_SELL_KEY]: next });
+      const r = await window.api.ctlSet({ [AUTO_SELL_KEY]: next }, { quick: true });
       if (!r.ok) window.alert(`자동 매도 설정을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
     } finally {
       setModeBusy(false);
@@ -664,7 +666,7 @@ export function ControlView() {
     if (!window.confirm(`가상 매수 실행: ${on ? '켬' : '끔'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet({ [PAPER_LOG_ONLY_KEY]: !on });
+      const r = await window.api.ctlSet({ [PAPER_LOG_ONLY_KEY]: !on }, { quick: true });
       if (!r.ok) window.alert(`가상 매수 설정을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
     } finally {
       setModeBusy(false);
@@ -696,7 +698,7 @@ export function ControlView() {
     if (!window.confirm(`자동 매도 대상: ${AUTO_SELL_SCOPE_KO[next]}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
-      const r = await window.api.ctlSet({ [AUTO_SELL_SCOPE_KEY]: next });
+      const r = await window.api.ctlSet({ [AUTO_SELL_SCOPE_KEY]: next }, { quick: true });
       if (!r.ok) window.alert(`자동 매도 대상을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
     } finally {
       setModeBusy(false);
