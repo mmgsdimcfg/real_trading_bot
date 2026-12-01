@@ -16,6 +16,9 @@
  * - [2026-11-30] type=feat - 매매 방식별 (user 2026-11-30): the 구분 cell names the method of today's bot buy (규칙 / Edge AI / VWAP), and a
  *   line under the KPIs gives per method the unrealized (bot quantity) and today's realized P&L, plus 이전 매수 (bot holdings not
  *   bought today) and 직접 - all following "제세금 포함"
+ * - [2026-12-01] type=fix - (user 2026-12-01) "마지막 매도 평가" of a holding Edge AI / VWAP bought today = that method's own sell
+ *   side (shared/sideTimeline sideSellNote: its exit decision "청산 결정 · 손절 (VWAP_SL_1.27PCT)" or its last holding check with
+ *   손익 / 익절 / 손절) - it showed the rule trade's evaluation, which does not sell those quantities
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -28,6 +31,7 @@ import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { feeLabel, netTrades, pnlKrw, pnlPct } from '../../../shared/fees';
 import { strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
+import { sideSellNote } from '../../../shared/sideTimeline';
 import type { MarketQuote } from '../../../shared/price';
 import type { HoldingsDoc } from '../../../shared/control';
 import type { SymbolSummary } from '../../../shared/types';
@@ -339,6 +343,9 @@ export function PositionsView() {
             {rows.map(({ r, shown, price, live, krw, pct }) => {
               const today = r.buyTs !== undefined && new Date(r.buyTs).toDateString() === new Date(now).toDateString();
               const ls = r.sym?.lastSell;
+              // [2026-12-01] a holding a side method bought today: that method's own check / exit decision (its sells follow its rules)
+              const m = r.botQty > 0 ? methodOf.get(r.code) : undefined;
+              const sideNote = m && m !== 'rule' ? sideSellNote(r.sym?.side?.[m]) : null;
               return (
                 <tr
                   key={r.code}
@@ -372,9 +379,15 @@ export function PositionsView() {
                   </td>
                   <td className={`num ${pnlClass(krw)}`}>{fmtKrw(krw)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
-                  <td className="reason" title={ls?.raw || ''}>
-                    {ls ? `${fmtKstTime(ls.ts)} ${condTitle(conditions, 'sell', ls.condKey)}${ls.reason ? ` · ${ls.reason}` : ''}` : '-'}
-                  </td>
+                  {sideNote ? (
+                    <td className="reason" title={sideNote.raw}>
+                      {fmtKstTime(sideNote.ts)} [{TRADE_STRATEGY_SHORT[m!]}] {sideNote.text}
+                    </td>
+                  ) : (
+                    <td className="reason" title={ls?.raw || ''}>
+                      {ls ? `${fmtKstTime(ls.ts)} ${condTitle(conditions, 'sell', ls.condKey)}${ls.reason ? ` · ${ls.reason}` : ''}` : '-'}
+                    </td>
+                  )}
                 </tr>
               );
             })}

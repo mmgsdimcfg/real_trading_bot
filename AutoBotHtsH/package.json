@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.25_016 (2026-12-01): 봇 보유 현황 - Edge AI / VWAP 보유분의 마지막 매도 평가를 그 방식의 보유 점검 / 청산 결정으로 표시 (\"-\"이던 것)",
     "v1.1.25_015 (2026-12-01): 봇 매매 결과 - 방식 보유분 직접 매도를 \"VWAP 직접 매도\"로 표시 (매도 조건 \"-\" / 조건별 손익 \"알 수 없음\"이던 것)",
     "v1.1.25_014 (2026-12-01): 봇 타임라인 VWAP / Edge AI 매도 평가 - 실제 매매 손절 / 익절 / 마감 청산이 \"기타 청산\"에 찍히던 것을 각 줄로",
     "v1.1.25_013 (2026-12-01): 봇 타임라인 Edge AI / VWAP 탭의 \"이 종목 평가된 항목만\"이 모든 항목을 체크해 보이던 것 수정 (탭별 숨김 목록, 평가 기록 읽기 별도 줄)",
@@ -267,7 +268,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "015",
+    "buildNumber": "016",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

@@ -7,7 +7,29 @@
 import { describe, expect, it } from 'vitest';
 import { DayEngine } from '../src/shared/engine';
 import { blockReasonKo, parseStrategyRest, stageRowOf, STAGE_ROWS } from '../src/shared/strategyEvents';
-import { defaultTimelineMethod, evalRowKo, exitReasonKo, exitRowOf, paperTradesAsTrades, parseStrategyEvalRows, sideTimeline } from '../src/shared/sideTimeline';
+import { defaultTimelineMethod, evalRowKo, exitReasonKo, exitRowOf, paperTradesAsTrades, parseStrategyEvalRows, sideSellNote, sideTimeline } from '../src/shared/sideTimeline';
+import type { StrategyEvent } from '../src/shared/strategyEvents';
+
+// [2026-12-01] 보유 현황 "마지막 매도 평가" of a method's holding
+describe('sideSellNote', () => {
+  const ev = (p: Partial<StrategyEvent>): StrategyEvent => ({ id: 1, ts: 0, code: '080580', strategy: 'vwap', mode: 'live', kind: 'hold', text: '', raw: 'raw', ...p }) as StrategyEvent;
+  it('the last holding check with its levels', () => {
+    const h = ev({ ts: 100, kind: 'hold', pnlPct: -1.12, tpPct: 3, slPct: -1.27, raw: 'hold line' });
+    expect(sideSellNote({ holding: h })).toEqual({ ts: 100, text: '보유 점검 · 손익 -1.12% · 익절 +3.00% / 손절 -1.27%', raw: 'hold line' });
+  });
+  it('an exit decision after the check wins', () => {
+    const h = ev({ ts: 100, kind: 'hold', pnlPct: -1.12 });
+    const x = ev({ ts: 200, kind: 'exit', reason: 'VWAP_SL_1.27PCT', pnlPct: -1.45, raw: 'exit line' });
+    expect(sideSellNote({ holding: h, last: x, exitAt: 200 })).toEqual({ ts: 200, text: '청산 결정 · 손절 (VWAP_SL_1.27PCT) · 손익 -1.45%', raw: 'exit line' });
+  });
+  it('an older exit (a new holding checked since) does not', () => {
+    const x = ev({ ts: 50, kind: 'exit', reason: 'VWAP_TP_3.00PCT' });
+    const h = ev({ ts: 100, kind: 'hold', pnlPct: 0.5 });
+    expect(sideSellNote({ holding: h, last: x })?.text).toBe('보유 점검 · 손익 +0.50%');
+    expect(sideSellNote(undefined)).toBeNull();
+    expect(sideSellNote({})).toBeNull();
+  });
+});
 
 // [2026-12-01] (user 2026-12-01: 080580's VWAP stop-loss sat on 기타 청산) live reasons start with the method
 describe('exit reasons of the sell rows', () => {

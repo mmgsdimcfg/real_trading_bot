@@ -125,6 +125,20 @@ export const exitReasonKo = (reason: string | undefined): string => {
   const row = exitRowOf(reason);
   return row !== 'exit' && reason ? `${EXIT_ROW_KO[row]} (${reason})` : reason || '';
 };
+/** [2026-12-01] (user 2026-12-01: 보유 현황 "마지막 매도 평가" of a method's holding showed the rule trade's evaluation) the sell side
+ *  of a method's holding as the bot wrote it (methodBoard SideSymSummary): its exit decision when one was written after the last
+ *  check ("청산 결정 · 손절 (VWAP_SL_1.27PCT) · 손익 -1.45%"), else that check ("보유 점검 · 손익 -1.12% · 익절 +3% / 손절 -1.27%") */
+export function sideSellNote(s: { holding?: StrategyEvent; last?: StrategyEvent; exitAt?: number } | undefined): { ts: number; text: string; raw: string } | null {
+  if (!s) return null;
+  const ex = s.last && s.last.kind === 'exit' && (!s.holding || s.last.ts >= s.holding.ts) ? s.last : undefined;
+  if (ex) {
+    return { ts: ex.ts, text: `청산 결정 · ${exitReasonKo(ex.reason)}${ex.pnlPct === undefined ? '' : ` · 손익 ${sp(ex.pnlPct)}`}`, raw: ex.raw };
+  }
+  const h = s.holding;
+  if (!h) return null;
+  const lv = h.tpPct !== undefined && h.slPct !== undefined ? ` · 익절 ${sp(h.tpPct)} / 손절 ${sp(-Math.abs(h.slPct))}` : '';
+  return { ts: h.ts, text: `보유 점검 · 손익 ${h.pnlPct === undefined ? '-' : sp(h.pnlPct)}${lv}`, raw: h.raw };
+}
 /** [2026-11-30] take-profit / stop-loss prices of a holding check line (tp / sl % of the cost as the bot wrote them) */
 export function holdLevels(h: { avg?: number; tpPct?: number; slPct?: number } | undefined): { tp?: number; sl?: number } {
   if (!h?.avg || !(h.avg > 0)) return {};
