@@ -52,6 +52,7 @@
  * - [2026-11-28] type=feat - New pipeline step s1log (r021: g061 shadow log of the g002 simple profile s1 after picklog, no
  *   picks file / r004 / order change): label '선정 병행 기록(g061)' (the profile that is not live: v0 since s1 became the
  *   g002 default on 2026-11-28)
+ * - [2026-12-01] type=fix - (user 2026-12-01) the postclose hint and the ② tooltip name 선정 병행 기록(g061) too (it runs with ②)
  * - [2026-11-22] type=feat - "선별 결과 메일" texts say the picks also go to KakaoTalk (g002 sends code + name through g007 when the
  *   host has ~/.kakao; checkbox label / tooltip, plan line, last-run line, automation line). The log box follows its last line
  *   while a job writes (not while the user has scrolled up to read)
@@ -99,7 +100,7 @@ const shortCmd = (argv: string[]) => {
 const VISIBLE_JOBS = ['postclose', 'edge_ai', 'universe'];
 
 const DESC: Record<string, string> = {
-  postclose: '기준일을 고르고 실행할 단계를 체크 · ① 데이터 수집(g001) - 분봉·일봉 + 일봉 이력(g025) + HI52 신호 기록(g042) + 52주 고점 기록(g048) + HI52 모의계좌(g049) + VWAP 재돌파 기록(g055) → ② 종목 선별(g002) + 선정 성과 기록(g047) → ③ 감시목록 반영(r004) · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
+  postclose: '기준일을 고르고 실행할 단계를 체크 · ① 데이터 수집(g001) - 분봉·일봉 + 일봉 이력(g025) + HI52 신호 기록(g042) + 52주 고점 기록(g048) + HI52 모의계좌(g049) + VWAP 재돌파 기록(g055) → ② 종목 선별(g002) + 선정 성과 기록(g047) + 선정 병행 기록(g061) → ③ 감시목록 반영(r004) · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
   edge_ai: 'Edge AI 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀',
   universe: '수집 대상 종목 목록(g004) 갱신 · 신규상장/상장폐지/위험종목',
   collect: '분봉·일봉 데이터 수집 · KIS API 전 종목 (오래 걸림)',
@@ -360,7 +361,7 @@ export function JobsView() {
                 <input type="checkbox" checked={step.collect} onChange={(e) => choose('collect', e.target.checked)} />
                 <span className="step-num">1</span> 데이터 수집<span className="code-tag step-code">(g001)</span>
               </label>
-              <label className="check step" title="감시 종목 선별(g002) · 기준일 폴더에 선별 파일(_D_picks.txt, 리포트)을 만듭니다 · 이어서 선정 성과 기록(g047: 선정 종목·시장 필터 상태 기록과 1/5/10/20일 성과 리포트, 주문 없음) · 감시목록 파일(r004)은 ③이 씁니다">
+              <label className="check step" title="감시 종목 선별(g002) · 기준일 폴더에 선별 파일(_D_picks.txt, 리포트)을 만듭니다 · 이어서 선정 성과 기록(g047: 선정 종목·시장 필터 상태 기록과 1/5/10/20일 성과 리포트, 주문 없음) · 선정 병행 기록(g061: 다른 선별 프로파일이 그날 골랐을 종목을 따로 기록해 나중에 비교, 선별 파일·감시목록·주문 영향 없음) · 감시목록 파일(r004)은 ③이 씁니다">
                 <input type="checkbox" checked={step.scan} onChange={(e) => choose('scan', e.target.checked)} />
                 <span className="step-num">2</span> 종목 선별<span className="code-tag step-code">(g002)</span>
               </label>
