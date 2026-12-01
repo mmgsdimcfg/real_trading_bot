@@ -24,6 +24,10 @@ describe('trade method of a real trade', () => {
     expect(sellStrategyOf('HARD_STOP_LOSS')).toBeNull();
     expect(sideExitKo('VWAP_TIME_300')).toBe('보유 시간');
     expect(sideExitKo('HARD_STOP_LOSS')).toBe('');
+    // [2026-12-01] the 매매 결과 rows of a method's hand sale (engine HAND_SELL_REASON) and a "reason=" prefix
+    expect(sideExitKo('직접 매도 (전략 보유분 · 봇 기록)')).toBe('직접 매도');
+    expect(sideExitKo('reason=VWAP_SL_1.27PCT')).toBe('손절');
+    expect(sideExitKo('VWAP_SL_1.27PCT')).toBe('손절');
   });
 
   it('the engine tags each trade; a sell without a method reason takes the method of the last buy of the symbol', () => {

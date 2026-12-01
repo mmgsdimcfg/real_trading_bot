@@ -4,6 +4,7 @@
  *   mode each method runs in (real orders / paper / off) and the per-method day summary - for the 매매 결과 tab (user 2026-11-27:
  *   "각 매매방식의 모드에 따른 매매 결과를 쉽게 확인"). Display only: read from what r003 already logs
  *   (buy block "VWAP_LIVE ..." / "EDGE_LIVE ...", sell reasons VWAP_* / EDGE_*), no server change
+ * - [2026-12-01] type=fix - sideExitKo names a method's hand sale '직접 매도' (매매 결과: 매도 조건 "-", 조건별 손익 "알 수 없음")
  */
 
 import type { ControlState } from './control';
@@ -34,9 +35,13 @@ export function sellStrategyOf(reason: string): TradeStrategy | null {
   return null;
 }
 
-/** exit kind of a side-strategy sell ("익절" ...), '' when the reason is not one of theirs */
+/** exit kind of a side-strategy sell ("익절" ...), '' when the reason is not one of theirs.
+ *  [2026-12-01] (user 2026-12-01: 매매 결과 showed "-" / "알 수 없음" for them) a hand sale of a method's holding (the trade built from
+ *  r003's "[VWAP LIVE] 직접 매도 N주 기록" line, engine HAND_SELL_REASON) = '직접 매도'; a leading "reason=" is dropped */
 export function sideExitKo(reason: string | undefined): string {
-  const m = /^(?:VWAP|EDGE)_(TP|SL|TIME|CLOSE)/.exec(String(reason || '').trim());
+  const s = String(reason || '').trim().replace(/^reason=/, '');
+  if (/^직접 매도/.test(s)) return '직접 매도';
+  const m = /^(?:VWAP|EDGE)_(TP|SL|TIME|CLOSE)/.exec(s);
   return m ? { TP: '익절', SL: '손절', TIME: '보유 시간', CLOSE: '장 마감 청산' }[m[1] as 'TP' | 'SL' | 'TIME' | 'CLOSE'] : '';
 }
 
