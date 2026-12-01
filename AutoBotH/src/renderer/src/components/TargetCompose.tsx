@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - storing the method target lists = ctlSet { quick } (user 2026-12-01: every save that waits on re-reads)
  * - [2026-11-27] type=feat - 대상 구성 (user 2026-11-27): the target symbols of a trading method composed from the scan - A (the
  *   scanner's picks) + the scan ranking up to the method's size (rule 30, Edge AI 50), VWAP = the union - with the user's
  *   always-include / always-exclude lists (kept from day to day). This card shows the composition the server makes (r016
@@ -160,7 +161,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
       )
         return setMsg('자동 구성 끔 - 저장된 대상 목록은 그대로 둡니다 (새 선별 종목이 목록에 없으면 사지 않습니다)');
       if (hostRef.current !== host) return;
-      const r = await window.api.ctlSet(Object.fromEntries(kept.map((m) => [METHOD_TARGET_KEYS[m], []])));
+      const r = await window.api.ctlSet(Object.fromEntries(kept.map((m) => [METHOD_TARGET_KEYS[m], []])), { quick: true });
       if (hostRef.current !== host) return; // the answer of the connection left meanwhile is not shown on the new one
       setMsg(r.ok ? '자동 구성 끔 - 대상 목록을 전체(지정 없음)로 되돌렸습니다 (r003 재시작 후 적용)' : `대상 목록을 되돌리지 못했습니다: ${r.error || ''}`);
       props.onApplied();

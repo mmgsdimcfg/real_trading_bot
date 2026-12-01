@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - 운용 시간 (NXT) change / reset = { quick } (user 2026-12-01): NXT is in the quick re-read (~0.4 s, was ~1.7 s)
  * - [2026-11-23] type=feat - 운용 시간 split in two (user 2026-11-23): 모니터링 시간 (ENABLE_NXT_SESSION) and 자동매매 시간
  *   (ENABLE_NXT_TRADING - 08:00~20:00 only inside the monitoring hours); the list says what each combination does (close
  *   time, paper trading in the NXT sessions, post-close job 20:05)
@@ -521,7 +522,7 @@ function NxtSection() {
     setBusy(true);
     setMsg('저장 중…');
     // back to the r001 value = remove the override (no leftover key); otherwise store the override
-    const r = on === base ? await window.api.ctlUnset([key]) : await window.api.ctlSet({ [key]: on });
+    const r = on === base ? await window.api.ctlUnset([key], { quick: true }) : await window.api.ctlSet({ [key]: on }, { quick: true }); // [2026-12-01] NXT is in the quick re-read
     setBusy(false);
     bumpHistory();
     setMsg(r.ok ? `저장했습니다.${running ? ' r003을 재시작하면 반영됩니다.' : ' 다음 r003 실행부터 적용됩니다.'}` : `실패: ${r.error}`);

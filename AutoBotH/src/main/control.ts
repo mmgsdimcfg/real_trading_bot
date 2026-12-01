@@ -6,7 +6,9 @@
  *   switches show them), then the condition JSON / status / NXT. ctl:set { quick } (the mode switches) answers right
  *   after the mode states and reads the rest in the background (the value editor keeps waiting for the condition JSON).
  *   Those background reads (conditions / status / get only) run in a third lane, R016Client.bg(), and are dropped once a newer
- *   quick set starts: switches pressed one after another no longer wait ~1.2 s behind the previous change's re-reads
+ *   quick set starts: switches pressed one after another no longer wait ~1.2 s behind the previous change's re-reads.
+ *   ctl:unset / ctl:reset take { quick } too. refreshPaper's get also reads the NXT switches (ENABLE_NXT_SESSION / _TRADING):
+ *   every switch of the control / settings tabs is shown after that one read (the separate NXT re-read after a change is gone)
  * - [2026-11-30] type=feat - (user 2026-11-30) the 구성 적용 confirmation says what a 'split' composition is (Select / VWAP /
  *   EdgeAI selections, the 40 tick subscriptions = rule + VWAP)
  * - [2026-11-28] type=feat - A start that ends at once says why (user 2026-11-28: [실행] on a Saturday showed "start 완료 - 현재
@@ -357,7 +359,7 @@ export function createControl(deps: ControlDeps) {
             snapKey(prev) !== snapKey(s))
         ) {
           void deps.reloadConditions();
-          void refreshNxt();
+          // [2026-12-01] NXT is read by refreshPaper below (one get - was a separate refreshNxt)
           // [2026-11-26] + the mode states (paper / strategy / Edge live ...): their "running" side changes with the service too -
           // a start by the scheduler or the other app left "봇이 실행 중이 아닙니다" in the paper window
           void refreshPaper();
@@ -387,17 +389,20 @@ export function createControl(deps: ControlDeps) {
       // [2026-11-23] + ENABLE_NXT_TRADING. An older server reports it as unknown (rc 2) but still returns the first key
       let r = await c.run(['get', NXT_KEY, NXT_TRADE_KEY]);
       if (!r.ok) r = await c.run(['get', NXT_KEY]);
-      if (myGen !== gen || mySeq < nxtApplied) return state.nxt;
-      nxtApplied = mySeq;
-      const nxt = r.ok ? parseNxt(r.data) : null;
-      if (!nxt) return state.nxt;
-      const prev = state.nxt;
-      push({ nxt });
-      if (!prev || JSON.stringify(prev) !== JSON.stringify(nxt)) deps.onNxt?.(nxt);
-      return nxt;
+      if (myGen !== gen) return state.nxt;
+      return applyNxt(mySeq, r.ok ? parseNxt(r.data) : null);
     } catch {
       return state.nxt;
     }
+  }
+  /** an NXT answer (refreshNxt, or refreshPaper's combined get) started as read `seq` - older than one applied already: dropped */
+  function applyNxt(seq: number, nxt: NxtState | null): NxtState | undefined {
+    if (!nxt || seq < nxtApplied) return state.nxt;
+    nxtApplied = seq;
+    const prev = state.nxt;
+    push({ nxt });
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(nxt)) deps.onNxt?.(nxt);
+    return nxt;
   }
 
   function startPolling(): void {
@@ -535,10 +540,13 @@ export function createControl(deps: ControlDeps) {
   async function refreshPaper(): Promise<void> {
     if (!deps.isConnected()) return;
     const myGen = gen;
+    const nxtRead = ++nxtSeq;
     try {
       // [2026-11-25] + the paper exits (EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN); r016 lists unknown keys apart, so an older server still answers
       // [2026-11-25] + Edge AI live orders (EDGE_LIVE_ORDERS and its limits)
-      const r = await cl().run(['get', STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, ...Object.values(PAPER_EXIT_KEYS), RULE_BUY_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS)]);
+      // [2026-12-01] + the NXT switches (user 2026-12-01: the NXT section's change / reset): one get for every switch of the
+      // control / settings tabs, so a quick change shows them all after this one read
+      const r = await cl().run(['get', NXT_KEY, NXT_TRADE_KEY, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, ...Object.values(PAPER_EXIT_KEYS), RULE_BUY_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS)]);
       if (myGen !== gen) return;
       const m = parseModes(r.data);
       push({
@@ -559,6 +567,7 @@ export function createControl(deps: ControlDeps) {
         ruleExit: parseRuleExit(r.data) || undefined,
         targets: parseMethodTargets(r.data),
       });
+      applyNxt(nxtRead, parseNxt(r.data));
     } catch {
       /* keep the last known value */
     }
@@ -566,10 +575,9 @@ export function createControl(deps: ControlDeps) {
 
   /** [2026-12-01] the mode states first: the 매매 방식 / 자동 매도 switches show them (was read last, after the condition JSON) */
   async function afterOverrideChange(): Promise<void> {
-    await refreshPaper();
+    await refreshPaper(); // [2026-12-01] NXT included
     await deps.reloadConditions();
     await refreshStatus();
-    await refreshNxt();
   }
 
   // ---- IPC ----
@@ -603,7 +611,7 @@ export function createControl(deps: ControlDeps) {
     await refreshPaper();
     const mine = ++quickSeq;
     void (async () => {
-      for (const step of [() => deps.reloadConditions(true), () => refreshStatus(true), () => refreshNxt(true)]) {
+      for (const step of [() => deps.reloadConditions(true), () => refreshStatus(true)]) { // NXT: in refreshPaper's get
         if (mine !== quickSeq) return;
         await step();
       }
@@ -626,12 +634,12 @@ export function createControl(deps: ControlDeps) {
     if (r.ok) await (opts?.quick ? quickReload() : afterOverrideChange());
     return { ok: r.ok, error: r.error, data: r.data };
   });
-  handle('ctl:reset', async () => {
+  handle('ctl:reset', async (opts?: { quick?: boolean }) => {
     if (!(await confirm('설정값 전체 되돌리기', '저장된 오버라이드를 모두 지우고 기본값으로 되돌립니다.', '재시작 후 봇에 반영됩니다.', '전부 되돌리기'))) {
       return { ok: false, cancelled: true };
     }
     const r = await cl().run(['reset']);
-    if (r.ok) await afterOverrideChange();
+    if (r.ok) await (opts?.quick ? quickReload() : afterOverrideChange());
     return { ok: r.ok, error: r.error, data: r.data };
   });
   // [2026-11-13] account holdings snapshot with the bot's / hand-bought quantity (r016 holdings, read-only, no KIS call)

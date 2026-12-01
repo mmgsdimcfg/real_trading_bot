@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - storing a method target list = ctlSet { quick } (user 2026-12-01)
  * - [2026-11-27] type=feat - "매매 방식 현황" (user 2026-11-27: which symbols does the VWAP trade look at; one place per trading method
  *   for its symbols, their state and the results; plan reviewed with Codex). Display only: rows come from shared/methodBoard
  * - [2026-11-27] type=feat - On / off on this page through the control tab's own handlers (components/useMethodSwitch)
@@ -723,7 +724,7 @@ function MethodDetail(props: {
     setSaving(true);
     let r;
     try {
-      r = await window.api.ctlSet({ [key]: list });
+      r = await window.api.ctlSet({ [key]: list }, { quick: true });
     } finally {
       setSaving(false);
     }

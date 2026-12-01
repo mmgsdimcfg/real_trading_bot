@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - 매매 시간 / 청산 기준 / 실전 한도 / 전체 되돌리기 store with { quick } too (user 2026-12-01: every save)
  * - [2026-12-01] type=perf - the mode switches (전략 / 규칙 변형 / 자동 매도 / 범위 / 가상 매수) store with ctlSet { quick }: free again once
  *   the mode states are read back, the rest re-read in the background (user 2026-12-01)
  * - [2026-11-29] type=feat - 매매 방식 card (user 2026-11-28): the six units on top (규칙 Normal · Extended, Edge AI 가상 · 실전,
@@ -617,7 +618,7 @@ export function ControlView() {
       const changes: Record<string, boolean> = {};
       if (nxtTrade) changes[NXT_TRADE_KEY] = all;
       if (all && !nxt.effective) changes[NXT_KEY] = true;
-      const r = await window.api.ctlSet(changes);
+      const r = await window.api.ctlSet(changes, { quick: true }); // [2026-12-01] NXT is in the quick re-read
       const rej = Object.values(r.data?.rejected || {})[0];
       if (!r.ok || rej) window.alert(`매매 시간을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
       else bumpHistory();
@@ -753,7 +754,7 @@ export function ControlView() {
   };
 
   const reset = async () => {
-    const r = await window.api.ctlReset();
+    const r = await window.api.ctlReset({ quick: true });
     if (r.cancelled) return;
     setMsg(r.ok ? '모든 오버라이드를 지웠습니다 - 재시작 후 반영' : `실패: ${r.error}`);
     bumpHistory();
@@ -1648,7 +1649,7 @@ function PaperExitEdit({ st, model, real, disabled }: { st: PaperExitState; mode
       return;
     setSaving(true);
     try {
-      const r = await window.api.ctlSet(paperExitChanges(v));
+      const r = await window.api.ctlSet(paperExitChanges(v), { quick: true });
       if (!r.ok) window.alert(`Edge AI 청산 기준을 바꾸지 못했습니다:${r.error || JSON.stringify(r.data?.rejected || {})}`);
     } finally {
       setSaving(false);
@@ -1753,7 +1754,7 @@ function RuleExitEdit({ st, disabled, vwap = false }: { st: PaperExitState; disa
     if (!window.confirm(ask)) return;
     setSaving(true);
     try {
-      const r = await window.api.ctlSet(vwap ? vwapExitChanges(v) : ruleExitChanges(v));
+      const r = await window.api.ctlSet(vwap ? vwapExitChanges(v) : ruleExitChanges(v), { quick: true });
       if (!r.ok) window.alert(`${what}을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
     } finally {
       setSaving(false);
@@ -1832,7 +1833,7 @@ function EdgeLiveLimitsEdit({ st, disabled, status, vwap = false }: { st: EdgeLi
     if (!window.confirm(`${who} 실제 주문 한도\n\n${lines}\n\n한도에 닿으면 그날 ${vwap ? 'VWAP' : 'Edge'} 신규 매수를 멈춥니다(보유분 청산은 계속).\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setSaving(true);
     try {
-      const r = await window.api.ctlSet(vwap ? vwapLiveLimitChanges(v) : edgeLiveLimitChanges(v));
+      const r = await window.api.ctlSet(vwap ? vwapLiveLimitChanges(v) : edgeLiveLimitChanges(v), { quick: true });
       if (!r.ok) window.alert(`${who} 실제 주문 한도를 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
     } finally {
       setSaving(false);

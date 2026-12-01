@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-01] type=perf - ctlSet { quick }: the condition list is re-read just below anyway (was read twice)
  * - [2026-11-27] type=refactor - The whole-condition switch of a buy condition (server r001 BUY_CONDITION_OFF) taken out of
  *   RuleSettings so the pipeline node toggle uses the very same confirm text / request / result message
  */
@@ -25,7 +26,7 @@ export function useCondApply(): { busy: boolean; msg: string; setCondApply: (c: 
     setMsg(`${head}: 저장 중…`);
     try {
       // [Codex round 3] the server switches this ONE number inside its write lock, from the list stored at that moment
-      const r = await window.api.ctlSet(buyConditionSwitch(c.no, apply));
+      const r = await window.api.ctlSet(buyConditionSwitch(c.no, apply), { quick: true }); // [2026-12-01] the list is re-read just below
       const rej = r.data?.rejected?.[BUY_CONDITION_SWITCH_KEY];
       if (!r.ok || rej) setMsg(`${head}: 바꾸지 못했습니다 - ${rej || r.error || '알 수 없는 오류'}`);
       else {
