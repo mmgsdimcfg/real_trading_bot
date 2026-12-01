@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-01] type=feat (user 2026-12-01: 잔고 rows too) a holding's row goes to its symbol on the sell side (the [매도] button of
+//   the row also fills the current price, as before)
 // - [2026-12-01] type=feat (user 2026-12-01: a 미체결 row goes to its order): clicking an open order's row switches the window (and
 //   the linked windows, setCodeAll) to its symbol and its side; 정정 of another symbol's order switches first, then starts the
 //   revise (pendingEdit - a new symbol used to empty the revise); rows of the shown symbol are marked. Nothing is sent by a click
@@ -585,7 +587,12 @@ export function OrderWindow({ win }: { win: Win }) {
             </thead>
             <tbody>
               {(bal?.holdings || []).map((h) => (
-                <tr key={h.code} className={h.code === code ? 'sel' : ''} onClick={() => setCodeAll(h.code)} title="누르면 이 종목으로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)">
+                <tr
+                  key={h.code}
+                  className={h.code === code ? 'sel' : ''}
+                  onClick={() => goOrder({ code: h.code, side: 'sell' })}
+                  title="누르면 이 종목의 매도 주문으로 바꿉니다 (차트 · 현재가 등 다른 창도 함께, 가격까지 채우려면 [매도])"
+                >
                   <td>
                     {h.name || h.code} <span className="mono muted">{h.code}</span>
                   </td>
