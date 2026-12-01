@@ -137,6 +137,23 @@ export interface LastExit {
   pid?: number | null;
 }
 
+/** [2026-12-01] (user 2026-12-01: 수집기 탭) the tick collector's reasons in Korean - r016 collector_window ("weekend", "closed day
+ *  (r014 calendar)", "outside the collection window (09:00 -15 min ~ 15:30, NXT 08:00 -5 min ~ 20:00)") and the refusals of
+ *  collector start / restart / stop. Anything else is returned as it was */
+export function collectorReasonKo(s: string | null | undefined): string {
+  if (!s) return '';
+  let t = String(s).trim().replace(/^not started:\s*/, '').replace(/\s*\(--force to start anyway\)\s*$/, '');
+  const win = /^outside the collection window \((.*)\)$/.exec(t);
+  if (win) return `수집 시간 밖 (${win[1].replace(/ -(\d+) min/g, ' $1분 전')})`;
+  if (t === 'weekend') return '주말';
+  if (/^closed day/.test(t)) return '휴장일';
+  if (/^host role is standby/.test(t)) return '이 호스트는 standby - 틱 수집은 다른 호스트가 합니다 (KIS 웹소켓은 앱키당 1개)';
+  if (/^g011( tick collector)? is not running$/.test(t)) return '틱 수집기가 실행 중이 아닙니다';
+  if (/^g011 did not exit in time/.test(t)) return '틱 수집기가 제때 끝나지 않았습니다 - 5분 안에 g022 cron / r003 감시 / 앱이 다시 띄웁니다';
+  t = t.replace(/^r003 is running: its supervisor restarts g011 within ~1 min.*$/, 'r003 이 실행 중이라 1분 안에 다시 시작됩니다');
+  return t;
+}
+
 /** [2026-11-28] one Korean sentence for status.last_exit (the user pressed [실행] and r003 ended at once) */
 export function lastExitText(e: LastExit): string {
   const d = (e.detail || '').trim();

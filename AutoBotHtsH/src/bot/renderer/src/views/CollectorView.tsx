@@ -6,6 +6,8 @@
  *   user adds (next start), the daily history with disk use and a prune of old days (preview, then confirm; at least 30 days kept),
  *   the collector's own log events, and what to know about the collector. Past days are read-only views of their folder.
  * - [2026-11-18] type=perf - The date's last answer (dataCache) is shown at once when the tab or date is opened again, then refreshed
+ * - [2026-12-01] type=fix - (user 2026-12-01) the reasons of the collector in Korean (shared/control collectorReasonKo): 멈춤 사유
+ *   ("수집 시간 밖 (09:00 15분 전 ~ 15:30, ...)" / 주말 / 휴장일 - was the server's English), start / restart / stop answers
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -13,7 +15,7 @@ import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
 import { DatePicker } from '../components/DatePicker';
-import { fmtBytes, localYmd, parseTickCodes, type CollectorDetail, type CollectorPrune, type CollectorRole, type CollectorSymbol } from '../../../shared/control';
+import { collectorReasonKo, fmtBytes, localYmd, parseTickCodes, type CollectorDetail, type CollectorPrune, type CollectorRole, type CollectorSymbol } from '../../../shared/control';
 
 const ROLE_LABEL: Record<CollectorRole, string> = { watch: '감시', extra: '추가', scan: '스캔 채움', file_only: '파일만' };
 const ROLE_TITLE: Record<CollectorRole, string> = {
@@ -75,20 +77,20 @@ export function CollectorView() {
     const r = await fn();
     setBusy(false);
     if (r.cancelled) return setMsg('');
-    setMsg(r.ok ? done(r.data) : `${label} 실패: ${r.error}`);
+    setMsg(r.ok ? done(r.data) : `${label} 실패: ${collectorReasonKo(r.error)}`);
     await load();
   };
   const start = () => act('시작', () => window.api.ctlCollectorStart(false), () => '시작했습니다');
   const restart = () =>
     act('재시작', () => window.api.ctlCollectorRestart(), (x) => {
       const r = x as { restarted?: boolean; window?: string } | undefined;
-      return r?.restarted ? '재시작했습니다 (추가 종목·감시 목록이 새로 반영됨)' : `멈췄습니다 - 수집 시간이 아니라 다시 띄우지 않았습니다 (${r?.window || ''})`;
+      return r?.restarted ? '재시작했습니다 (추가 종목·감시 목록이 새로 반영됨)' : `멈췄습니다 - 수집 시간이 아니라 다시 띄우지 않았습니다 (${collectorReasonKo(r?.window)})`;
     });
   const stop = () => {
     if (!window.confirm('틱 수집기를 멈출까요? 수집이 멈춘 동안의 틱은 나중에 받을 수 없습니다.\n(r003 이 실행 중이면 1분 안에 다시 시작됩니다)')) return;
     void act('중지', () => window.api.ctlCollectorStop(), (x) => {
       const r = x as { note?: string | null } | undefined;
-      return r?.note ? `멈췄습니다 - ${r.note.includes('r003') ? 'r003 이 실행 중이라 1분 안에 다시 시작됩니다' : r.note}` : '멈췄습니다';
+      return r?.note ? `멈췄습니다 - ${r.note.includes('r003') ? 'r003 이 실행 중이라 1분 안에 다시 시작됩니다' : collectorReasonKo(r.note)}` : '멈췄습니다';
     });
   };
 
@@ -155,7 +157,7 @@ export function CollectorView() {
                 ● 수집 중 <span className="muted small">· 시작 {isoTime(st.started_at)} · 마지막 기록 {isoTime(st.last_write)}</span>
               </span>
             ) : (
-              <span className="coll-state bad">● 멈춤 {d && !d.window.ok && <span className="muted small">· {d.window.reason}</span>}</span>
+              <span className="coll-state bad">● 멈춤 {d && !d.window.ok && <span className="muted small" title={d.window.reason}>· {collectorReasonKo(d.window.reason)}</span>}</span>
             )
           ) : (
             <span className="muted">지난 날짜 - 그날 폴더의 기록입니다</span>

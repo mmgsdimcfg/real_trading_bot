@@ -14,6 +14,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ dialog: {}, ipcMain: { handle: vi.fn() } }));
 
 import {
+  collectorReasonKo,
   dayRollTarget,
   isNxtOnlyHours,
   buildR016Command,
@@ -470,6 +471,20 @@ describe('R016Client (mocked SSH exec)', () => {
     expect(r.ok).toBe(false);
     expect(r.rc).toBe(2);
     expect(exec).toHaveBeenCalledTimes(1);
+  });
+});
+
+// [2026-12-01] (user 2026-12-01: 수집기 탭) the collector's reasons in Korean
+describe('collectorReasonKo', () => {
+  it('collector_window reasons and the start refusal', () => {
+    expect(collectorReasonKo('weekend')).toBe('주말');
+    expect(collectorReasonKo('closed day (r014 calendar)')).toBe('휴장일');
+    expect(collectorReasonKo('outside the collection window (09:00 -15 min ~ 15:30, NXT 08:00 -5 min ~ 20:00)')).toBe('수집 시간 밖 (09:00 15분 전 ~ 15:30, NXT 08:00 5분 전 ~ 20:00)');
+    expect(collectorReasonKo('not started: weekend (--force to start anyway)')).toBe('주말');
+    expect(collectorReasonKo('host role is standby - the other host collects ticks (KIS websocket: one session per appkey)')).toContain('standby');
+    expect(collectorReasonKo('g011 tick collector is not running')).toBe('틱 수집기가 실행 중이 아닙니다');
+    expect(collectorReasonKo('SSH 연결 실패')).toBe('SSH 연결 실패');
+    expect(collectorReasonKo(undefined)).toBe('');
   });
 });
 

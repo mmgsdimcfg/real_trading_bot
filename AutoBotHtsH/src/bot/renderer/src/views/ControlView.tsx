@@ -76,6 +76,7 @@ import { UNIT_KO, UNIT_TAG, UNIT_VARIANT, unitInfos } from '../../../shared/meth
 import { peek, put } from '../dataCache';
 import type { RunMode } from '../../../shared/types';
 import {
+  collectorReasonKo,
   botSummary,
   fmtValue,
   historyText,
@@ -314,7 +315,7 @@ function HostPanel() {
     setMsg('틱 수집기 시작 중…');
     const res = await window.api.ctlCollectorStart(false);
     const d = res.data as { already_running?: boolean; pid?: number } | undefined;
-    setMsg(res.ok ? (d?.already_running ? `이미 실행 중 (pid ${d.pid})` : `시작했습니다 (pid ${d?.pid})`) : `실패: ${res.error}`);
+    setMsg(res.ok ? (d?.already_running ? `이미 실행 중 (pid ${d.pid})` : `시작했습니다 (pid ${d?.pid})`) : `실패: ${collectorReasonKo(res.error)}`);
   };
 
   const selfRole = self?.host?.role?.role;
