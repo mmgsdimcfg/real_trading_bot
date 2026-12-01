@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-02] type=fix owner=claude
+    summary: 사용자 요청(11/30·12/01 매매 검토) - 개장 직후 잘못된 현재가로 손절: 12/01 09:00:11 000500 가온전선의 KRX(J) 시세가 첫 체결 전
+      (acml_vol=0, 전일 종가 244,000)이라 VWAP 실매매가 -3.56% 로 손절 판정, 실제 체결가는 256,000 대. fetch_live_price 가 당일 체결이
+      없는(누적 거래량 0) 시장의 시세는 건너뛰고 다음 후보(UN 통합 - NXT 장전 체결 포함)를 씀. 모든 후보가 체결 전이면 종전처럼 첫 답.
+    impact: live (현재가를 읽는 모든 곳 - 규칙 / Edge AI / VWAP 판정 · 청산, r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-01] type=fix owner=claude
     summary: 사용자 지적 - 12/01 개장일인데 KIS 휴장일 조회(chk_holiday) 3초 timeout 한 번에 fail_closed 로 "휴장" 판정, r003 종료.
       조회를 3번까지 다시 하고, 그래도 답이 없으면 r014_market_calendar.txt(KRX 휴장일 달력)로 판정(source=calendar_fallback).
@@ -2721,8 +2727,21 @@ def fetch_1min_frame(code: str, now: datetime, nxt_tradeable: bool) -> pd.DataFr
 _LAST_QUOTE_MKT: dict[str, str] = {}
 
 
+def _quote_has_no_trade(row) -> bool:
+    """[2026-12-01] the market's quote before its first print of the day: accumulated volume 0 (KIS then answers the previous close
+    / an expected price as stck_prpr). A missing / unreadable volume is not taken as 0"""
+    try:
+        return float(row.get("acml_vol")) == 0
+    except (TypeError, ValueError):
+        return False
+
+
 def fetch_live_price(code: str, now: datetime, nxt_tradeable: bool) -> float | None:
     candidates = ["NX", "UN", "J"] if (is_nxt_session(now) and nxt_tradeable) else ["J", "UN"]
+    # [2026-12-01] a market with no print yet today is passed over while another candidate is left (09:00:11 the KRX quote of
+    # 000500 was the previous close 244,000 with volume 0 - a VWAP stop-loss at -3.56% while it traded at 256,000; UN carries the
+    # NXT pre-market prints). When every candidate has no print, the first answer is used as before
+    fallback: tuple[float, str, object] | None = None
 
     for market_div in candidates:
         try:
@@ -2745,13 +2764,24 @@ def fetch_live_price(code: str, now: datetime, nxt_tradeable: bool) -> float | N
             except (TypeError, ValueError):
                 continue
             if value > 0:
-                _record_quote_status(code, row)
-                if ENABLE_LIVE_QUOTE_LOG:
-                    record_live_quote(code, market_div, row)
-                _LAST_QUOTE_MKT[str(code).zfill(6)] = market_div
-                return value
+                if _quote_has_no_trade(row):
+                    if fallback is None:
+                        fallback = (value, market_div, row)
+                    break  # try the next market
+                return _use_live_quote(code, market_div, row, value)
 
+    if fallback is not None:
+        value, market_div, row = fallback
+        return _use_live_quote(code, market_div, row, value)
     return None
+
+
+def _use_live_quote(code: str, market_div: str, row, value: float) -> float:
+    _record_quote_status(code, row)
+    if ENABLE_LIVE_QUOTE_LOG:
+        record_live_quote(code, market_div, row)
+    _LAST_QUOTE_MKT[str(code).zfill(6)] = market_div
+    return value
 
 
 # [2026-11-04] r005 _031 시세 상태 게이트용 - fetch_live_price 응답의 상태 필드만 종목별로 보관(추가 호출 없음).
