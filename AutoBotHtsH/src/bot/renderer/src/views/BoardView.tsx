@@ -14,6 +14,9 @@
  *   (header click sorts by depth)
  * - [2026-11-27] type=feat - Column widths adjustable (user 2026-11-27): drag the right edge of a header cell (useColWidths, kept
  *   in localStorage); double click on an edge or "열 너비 초기화" = default widths. Wider than the window = sideways scroll
+ * - [2026-12-01] type=feat - (user 2026-12-01: 청산 사유) 실현 손익 is every method's sells of the symbol: a sell of Edge AI / VWAP
+ *   marks the cell with the method, and the tooltip lists each sell with its exit reason ("14:53:21 VWAP 손절 -5,258원 (VWAP_SL_1.27PCT)",
+ *   a rule sell by its sell condition) - the same names as 매매 결과
  */
 
 import { useMemo, useState } from 'react';
@@ -24,7 +27,8 @@ import { staysHere, syncCode } from '../showCode';
 import { condTitle, fmtInt, fmtKrw, pnlClass } from '../lib';
 import { netTrades, realizedByCode } from '../../../shared/fees';
 import { fmtKstTime } from '../../../shared/time';
-import type { SymbolSummary } from '../../../shared/types';
+import type { SymbolSummary, Trade } from '../../../shared/types';
+import { sideExitKo, strategyOfTrade, TRADE_STRATEGY_SHORT } from '../../../shared/strategy';
 import { WatchlistEditor } from '../components/WatchlistEditor';
 import { reasonKo } from '../../../shared/reasonKo';
 import { ColGrip, useColWidths } from '../components/useColWidths';
@@ -52,6 +56,23 @@ export function BoardView() {
   const realBy = useMemo(() => (net ? realizedByCode(netTrades(snap?.trades || [], true)) : null), [snap, net]);
   const realOf = (s: SymbolSummary) => (realBy ? (realBy.get(s.code) ?? s.realizedKrw) : s.realizedKrw);
   const conditions = useStore((s) => s.conditions);
+  // [2026-12-01] (user 2026-12-01: 청산 사유 on this board) the sells behind 실현 손익 - every method's (the total is the symbol's), so
+  // a sell that is not the rule trade's is marked with its method, and the tooltip lists each sell with its exit reason (as 매매 결과)
+  const sellsBy = useMemo(() => {
+    const m = new Map<string, Trade[]>();
+    for (const t of netTrades(snap?.trades || [], net)) {
+      if (t.side !== 'SELL') continue;
+      const l = m.get(t.code) || [];
+      l.push(t);
+      m.set(t.code, l);
+    }
+    return m;
+  }, [snap, net]);
+  const sellLabel = (t: Trade) => {
+    const st = strategyOfTrade(t);
+    const ex = st !== 'rule' ? sideExitKo(t.reason) : '';
+    return ex ? `${TRADE_STRATEGY_SHORT[st]} ${ex}` : `${st !== 'rule' ? `${TRADE_STRATEGY_SHORT[st]} ` : ''}${condTitle(conditions, 'sell', t.condKey)}`;
+  };
   const select = useStore((s) => s.select);
   const setTab = useStore((s) => s.setTab);
   const selected = useStore((s) => s.selected);
@@ -188,7 +209,18 @@ export function BoardView() {
                     <b>{depth}</b> · {tb ? `${fmtInt(tb[1])}회 ${condTitle(conditions, 'buy', tb[0])}` : '-'}
                   </td>
                   <td className="num">{s.position ? `${s.position.qty}주 @ ${fmtInt(s.position.buyPrice)}` : ''}</td>
-                  <td className={`num ${pnlClass(realOf(s))}`}>{realOf(s) ? fmtKrw(realOf(s)) : ''}</td>
+                  {(() => {
+                    const sells = sellsBy.get(s.code) || [];
+                    const others = [...new Set(sells.map(strategyOfTrade).filter((m) => m !== 'rule'))];
+                    // the bot's reason code beside the name (a text reason - a hand sale - is the name already)
+                    const tip = sells.map((t) => `${fmtKstTime(t.ts)} ${sellLabel(t)} ${fmtKrw(t.pnlKrw)}${t.reason && /^[A-Z0-9_.]+$/.test(t.reason) ? ` (${t.reason})` : ''}`).join('\n');
+                    return (
+                      <td className={`num ${pnlClass(realOf(s))}`} title={tip || undefined}>
+                        {others.length > 0 && <small className="muted">{others.map((m) => TRADE_STRATEGY_SHORT[m]).join('·')} </small>}
+                        {realOf(s) ? fmtKrw(realOf(s)) : ''}
+                      </td>
+                    );
+                  })()}
                 </tr>
               );
             })}
