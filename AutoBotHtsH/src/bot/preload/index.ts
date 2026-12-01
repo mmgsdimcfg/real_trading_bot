@@ -113,7 +113,7 @@ export const api = {
   ctlSchema: (all: boolean): Promise<CtlResult<SchemaDoc>> => ipcRenderer.invoke('ctl:schema', all),
   /** quick [2026-12-01]: answer after the mode states are read again (switches); the rest is re-read in the background */
   ctlSet: (changes: Record<string, unknown>, opts?: { quick?: boolean }): Promise<CtlResult<SetResult>> => ipcRenderer.invoke('ctl:set', changes, opts),
-  ctlUnset: (keys: string[]): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:unset', keys),
+  ctlUnset: (keys: string[], opts?: { quick?: boolean }): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:unset', keys, opts),
   ctlReset: (): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:reset'),
   ctlHistory: (n: number): Promise<CtlResult<{ rows: HistoryRow[] }>> => ipcRenderer.invoke('ctl:history', n),
   ctlHoldings: (): Promise<CtlResult<HoldingsDoc>> => ipcRenderer.invoke('ctl:holdings'),

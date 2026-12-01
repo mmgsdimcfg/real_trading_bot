@@ -6,6 +6,8 @@
  *   useValueEditing().save() sends only the changed keys in one `set` call; input errors block the save
  * - [2026-12-01] type=perf - save (user 2026-12-01: ~1.7 s) = ctlSet { quick }: done once stored (~0.4 s). A stored key keeps
  *   showing what was typed (not counted as a change) until the condition JSON re-read in the background carries it, 15 s at most
+ * - [2026-12-01] type=perf - 기본값 (unset) the same way (user 2026-12-01): done once removed, the row shows the default at once
+ *   (its "저장값" / [기본값] hidden) until the re-read lists have no override for it
  */
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
@@ -39,6 +41,8 @@ export function useValueEditing(items: EditItem[]) {
   // condition JSON (re-read in the background) carries it - then its draft is dropped; it never counts as a change meanwhile.
   // Given up after SETTLE_MS (the draft is dropped and the server's value shows)
   const [settling, setSettling] = useState<Record<string, number>>({});
+  /** [2026-12-01] keys reset to the default (unset) whose re-read has not come yet: shown without their old override */
+  const [clearing, setClearing] = useState<Record<string, true>>({});
   const all = useMemo(() => collectChanges(items, drafts), [items, drafts]);
   const collected = useMemo(() => {
     if (!Object.keys(settling).length) return all;
@@ -50,8 +54,10 @@ export function useValueEditing(items: EditItem[]) {
     const keys = Object.keys(settling);
     if (!keys.length) return;
     const now = Date.now();
-    // carried = the saved value now equals the draft (not a change any more); or waited long enough
-    const done = keys.filter((k) => !(k in all.changes) || now - settling[k] > SETTLE_MS);
+    // carried = the saved value now equals the draft (not a change any more) - for a reset: the key has no override any more;
+    // or waited long enough
+    const carried = (k: string) => (clearing[k] ? items.some((i) => i.key === k && !i.has_override) : !(k in all.changes));
+    const done = keys.filter((k) => carried(k) || now - settling[k] > SETTLE_MS);
     if (done.length) {
       setDrafts((d) => {
         const n = { ...d };
@@ -63,11 +69,16 @@ export function useValueEditing(items: EditItem[]) {
         for (const k of done) delete n[k];
         return n;
       });
+      setClearing((c) => {
+        const n = { ...c };
+        for (const k of done) delete n[k];
+        return n;
+      });
     }
     if (done.length === keys.length) return;
     const id = window.setTimeout(() => setSettling((s) => ({ ...s })), SETTLE_MS); // look again once the wait is over
     return () => window.clearTimeout(id);
-  }, [all, settling]);
+  }, [all, settling, clearing, items]);
   const dirty = Object.keys(collected.changes).length > 0 || Object.keys(collected.errors).length > 0;
   const errors = { ...serverErrors, ...collected.errors };
 
@@ -75,10 +86,12 @@ export function useValueEditing(items: EditItem[]) {
     setDrafts((d) => ({ ...d, [key]: v }));
     setServerErrors(({ [key]: _drop, ...rest }) => rest);
     setSettling(({ [key]: _s, ...rest }) => rest); // typed again: a change of its own
+    setClearing(({ [key]: _c, ...rest }) => rest);
   };
   const cancel = () => {
     setDrafts({});
     setSettling({});
+    setClearing({});
     setServerErrors({});
     setMsg('');
   };
@@ -114,6 +127,7 @@ export function useValueEditing(items: EditItem[]) {
       const rejected = r.data?.rejected || {};
       const at = Date.now();
       setSettling((s) => ({ ...s, ...Object.fromEntries(accepted.map((k) => [k, at])) }));
+      setClearing((c) => Object.fromEntries(Object.entries(c).filter(([k]) => !accepted.includes(k))) as Record<string, true>);
       setServerErrors(rejected);
       if (accepted.length) bumpHistory();
       if (r.ok) setMsg(`${accepted.length}건 저장 - r003 재시작 후 반영됩니다.`);
@@ -135,16 +149,25 @@ export function useValueEditing(items: EditItem[]) {
     )
       return;
     setMsg('기본값으로 되돌리는 중…');
-    const r = await window.api.ctlUnset([key]);
+    // [2026-12-01] quick (user 2026-12-01: ~1.7 s): done once removed; the row shows the default at once (a settling draft of the
+    // base value, its "저장값" / [기본값] hidden) until the re-read lists carry it - like a save
+    const r = await window.api.ctlUnset([key], { quick: true });
+    const it = items.find((i) => i.key === key);
     if (r.ok) {
-      setDrafts(({ [key]: _d, ...rest }) => rest);
-      setSettling(({ [key]: _s, ...rest }) => rest);
+      if (it) {
+        setDrafts((d) => ({ ...d, [key]: initialDraft({ ...it, has_override: false }) }));
+        setSettling((s) => ({ ...s, [key]: Date.now() }));
+        setClearing((c) => ({ ...c, [key]: true }));
+      } else {
+        setDrafts(({ [key]: _d, ...rest }) => rest);
+        setSettling(({ [key]: _s, ...rest }) => rest);
+      }
       setServerErrors(({ [key]: _e, ...rest }) => rest);
       bumpHistory();
       setMsg(`${key} 기본값으로 되돌림 - r003 재시작 후 반영됩니다.`);
     } else setMsg(`되돌리기 실패: ${r.error}`);
   };
-  return { drafts, setDraft, errors, dirty, changes: collected.changes, saving, msg, save, cancel, unset, setDrafts };
+  return { drafts, setDraft, errors, dirty, changes: collected.changes, clearing, saving, msg, save, cancel, unset, setDrafts };
 }
 
 export type ValueEditing = ReturnType<typeof useValueEditing>;
@@ -207,6 +230,7 @@ export function ValuesEditor({ items, ed, disabled, alerts }: { items: EditItem[
         {items.map((it) => {
           const err = ed.errors[it.key];
           const changed = it.key in ed.changes;
+          const hasOverride = it.has_override && !ed.clearing[it.key]; // [2026-12-01] reset, its re-read still on the way
           const alert = alerts?.[it.key];
           const alertCls = alert ? (alert.includes('막힘:') ? 'blocked' : 'related') : '';
           return (
@@ -224,7 +248,7 @@ export function ValuesEditor({ items, ed, disabled, alerts }: { items: EditItem[
                   <div className="vb">
                     기본 {fmtValue(it.base)}
                     {pctHint(it.key, it.base) && ` (${pctHint(it.key, it.base).slice(2)})`}
-                    {it.has_override && <b> · 저장값 {fmtValue(it.override)}</b>}
+                    {hasOverride && <b> · 저장값 {fmtValue(it.override)}</b>}
                     {!it.editable && ' · 읽기 전용'}
                   </div>
                   {alert && <div className="vblock">{alert}</div>}
@@ -233,7 +257,7 @@ export function ValuesEditor({ items, ed, disabled, alerts }: { items: EditItem[
                   <Widget it={it} ed={ed} disabled={disabled} />
                 </td>
                 <td className="va">
-                  {it.editable && it.has_override && (
+                  {it.editable && hasOverride && (
                     <button className="mini" disabled={disabled} onClick={() => void ed.unset(it.key)} title="오버라이드를 지우고 기본값으로 (unset)">
                       기본값
                     </button>

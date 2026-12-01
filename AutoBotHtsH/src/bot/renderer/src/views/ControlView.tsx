@@ -746,7 +746,8 @@ export function ControlView() {
   };
 
   const unset = async (key: string) => {
-    const r = await window.api.ctlUnset([key]);
+    // [2026-12-01] quick: the override list here re-reads on bumpHistory; the condition JSON etc. follow in the background
+    const r = await window.api.ctlUnset([key], { quick: true });
     setMsg(r.ok ? `${key} 기본값으로 되돌림 - 재시작 후 반영` : `실패: ${r.error}`);
     bumpHistory();
   };

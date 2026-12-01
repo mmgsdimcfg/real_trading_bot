@@ -597,6 +597,18 @@ export function createControl(deps: ControlDeps) {
     return { ok: r.ok, error: r.error, data: r.data };
   });
   let quickSeq = 0;
+  /** after a quick set / unset: the mode states now (the switches show them); the rest in the background lane - the next change
+   *  does not wait behind it (user 2026-12-01: switches pressed one after another) - dropped once a newer quick change started */
+  async function quickReload(): Promise<void> {
+    await refreshPaper();
+    const mine = ++quickSeq;
+    void (async () => {
+      for (const step of [() => deps.reloadConditions(true), () => refreshStatus(true), () => refreshNxt(true)]) {
+        if (mine !== quickSeq) return;
+        await step();
+      }
+    })().catch(() => undefined);
+  }
   // [2026-12-01] opts.quick (user 2026-12-01: the ~1.6 s re-read after a 매매 방식 switch): answer once the mode states are read
   // again (all a switch shows); the condition JSON / status / NXT follow in the background and are pushed when read
   handle('ctl:set', async (changes: Record<string, unknown>, opts?: { quick?: boolean }) => {
@@ -604,26 +616,14 @@ export function createControl(deps: ControlDeps) {
     if (!args.length) return { ok: true, data: { ok: true, accepted: {}, rejected: {} } };
     const r = await cl().run<SetResult>(['set', ...args]);
     // accepted keys are stored even when others were rejected (rc 2) -> always reload
-    if (r.data) {
-      if (opts?.quick) {
-        await refreshPaper();
-        // [2026-12-01] (user 2026-12-01: switches pressed one after another) the rest in the background lane - the next set
-        // does not wait behind it - and dropped once a newer quick set started (that one reads it all again)
-        const mine = ++quickSeq;
-        void (async () => {
-          for (const step of [() => deps.reloadConditions(true), () => refreshStatus(true), () => refreshNxt(true)]) {
-            if (mine !== quickSeq) return;
-            await step();
-          }
-        })().catch(() => undefined);
-      } else await afterOverrideChange();
-    }
+    if (r.data) await (opts?.quick ? quickReload() : afterOverrideChange());
     return { ok: r.ok, error: r.error, data: r.data };
   });
-  handle('ctl:unset', async (keys: string[]) => {
+  // [2026-12-01] { quick } as ctl:set (user 2026-12-01: 기본값 되돌리기 took ~1.7 s too)
+  handle('ctl:unset', async (keys: string[], opts?: { quick?: boolean }) => {
     if (!keys?.length) return { ok: true };
     const r = await cl().run(['unset', ...keys]);
-    if (r.ok) await afterOverrideChange();
+    if (r.ok) await (opts?.quick ? quickReload() : afterOverrideChange());
     return { ok: r.ok, error: r.error, data: r.data };
   });
   handle('ctl:reset', async () => {
