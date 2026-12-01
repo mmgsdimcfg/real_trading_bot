@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-02] type=feat (user 2026-12-02: RSI / ADX / VWAP on by default - default 이동평균 / 볼린저 / VWAP / RSI / MACD / ADX; a window
+//   saved before gets RSI / ADX / VWAP once (opts.indV 2), later choices are kept; 기본값으로 button in the 지표 menu)
 // - [2026-11-30] type=refactor (ParamsDialog moved to components/ParamsDialog.tsx - the index window uses it too)
 // - [2026-11-24] type=feat (Chart option 선 이름 (opts.tags, default on) -> PriceChart lineLabels: name tags on the price-pane lines)
 // - [2026-11-09] type=fix (Period settings: "RSI / ADX 계산" selects (MTS / Wilder); saved and typed parameters go through normalizeParams() -
@@ -64,6 +66,15 @@ import { INDEX_ONLY_PANES, INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILL
 
 /** [2026-11-30] the chart window's indicator choice: all but the index window's 프로그램 (a market's data) */
 const CHART_IND_KEYS: IndicatorKey[] = [...OVERLAYS, ...OSCILLATORS].filter((k) => !INDEX_ONLY_PANES.includes(k));
+/** [2026-12-02] (user 2026-12-02) RSI / ADX / VWAP are on by default (with 이동평균 / 볼린저 / MACD as before) */
+const CHART_IND_ADDED: IndicatorKey[] = ['vwap', 'rsi', 'adx'];
+export const CHART_IND_DEFAULT: IndicatorKey[] = CHART_IND_KEYS.filter((k) => ['ma', 'bb', 'macd', ...CHART_IND_ADDED].includes(k));
+/** a saved choice from before 2026-12-02 (indV < 2) gets RSI / ADX / VWAP once; later changes are kept as they are */
+export function chartIndOf(ind: IndicatorKey[] | undefined, indV: unknown): IndicatorKey[] {
+  if (!ind) return CHART_IND_DEFAULT;
+  if (indV === 2) return ind;
+  return CHART_IND_KEYS.filter((k) => ind.includes(k) || CHART_IND_ADDED.includes(k));
+}
 import { WatchStar } from './ListWindows';
 import { ParamsDialog } from '../components/ParamsDialog';
 import { FloatPop } from '../components/FloatPop';
@@ -135,6 +146,8 @@ export function ChartWindow({ win }: { win: Win }) {
     minN?: number;
     days?: number;
     ind?: IndicatorKey[];
+    /** [2026-12-02] 2 = the saved `ind` already had the RSI / ADX / VWAP default added */
+    indV?: number;
     style?: 'candle' | 'line' | 'ohlc';
     params?: IndicatorParams;
     draw?: Record<string, Draw>;
@@ -152,7 +165,11 @@ export function ChartWindow({ win }: { win: Win }) {
   const kind = o.kind || 'day';
   const n = kind === 'tick' ? o.tickN || 30 : o.minN || 1;
   const days = o.days || DEFAULT_DAYS;
-  const ind = (o.ind || ['ma', 'bb', 'macd']).filter((k) => !INDEX_ONLY_PANES.includes(k));
+  const ind = chartIndOf(o.ind, o.indV).filter((k) => !INDEX_ONLY_PANES.includes(k));
+  // [2026-12-02] the one-time RSI / ADX / VWAP addition is saved with the window (a box unchecked afterwards stays off)
+  useEffect(() => {
+    if (o.ind && o.indV !== 2) setOpts(win.id, { ind, indV: 2 });
+  }, [o.ind, o.indV]); // eslint-disable-line react-hooks/exhaustive-deps
   const params = useMemo(() => normalizeParams(o.params), [o.params]);
   const draw = o.draw?.[win.code] || { h: [], t: [] };
   const intraday = kind === 'tick' || kind === 'min';
@@ -423,8 +440,11 @@ export function ChartWindow({ win }: { win: Win }) {
           </button>
           {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { ind: v })} kind={kind} keys={CHART_IND_KEYS} params={params} volume={o.vol !== false} onVolume={(on) => setOpts(win.id, { vol: on })} />
+              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { ind: v, indV: 2 })} kind={kind} keys={CHART_IND_KEYS} params={params} volume={o.vol !== false} onVolume={(on) => setOpts(win.id, { vol: on })} />
               <span className="ind-pop-foot">
+                <button className="mini" onClick={() => setOpts(win.id, { ind: CHART_IND_DEFAULT, indV: 2, vol: true })} title="이동평균 · 볼린저 · VWAP · RSI · MACD · ADX + 거래량">
+                  기본값으로
+                </button>
                 <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
                   <input type="checkbox" checked={sig} onChange={(e) => setOpts(win.id, { sig: e.target.checked })} /> 매수/매도 신호
                 </label>
@@ -502,7 +522,7 @@ export function ChartWindow({ win }: { win: Win }) {
             viewCount={zoom[`${kind}/${n}`] || undefined}
             onViewCount={(c) => setZoom((z) => ({ ...z, [`${kind}/${n}`]: c }))}
             onReachStart={kind === 'min' && loadDays < MAX_DAYS ? () => setMore({ key: reqKey, days: Math.min(MAX_DAYS - days, moreDays + MORE_DAYS) }) : undefined}
-            onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k) }))}
+            onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k), indV: 2 }))}
             trades={[]}
             refClose={refQuote.data?.prevClose}
             priceLimits

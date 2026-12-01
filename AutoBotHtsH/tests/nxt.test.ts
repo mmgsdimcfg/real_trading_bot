@@ -139,6 +139,46 @@ describe('watchlist prices in NXT hours', () => {
     const rows = await market.multi(['010060', '006360']);
     expect(rows.map((r) => r.price)).toEqual([196600, 196600]);
   });
+
+  // [2026-12-02] (user 2026-12-02) the watchlist went to yesterday's close / 0 change before 09:00 after one failed NX call
+  it('a failed NX call keeps the last NX row and asks NX again on the next poll', async () => {
+    vi.useFakeTimers();
+    at('08:05');
+    let failNext = false;
+    const { calls, market } = fake(
+      'real',
+      (_c, mk) => (mk === 'NX' ? 207500 : 196600),
+      (api, _mk) => api === 'intstock_multprice' && failNext && !(failNext = false),
+    );
+    await market.multi(['010060', '006360']);
+    failNext = true;
+    vi.setSystemTime(Date.now() + 3000);
+    const rows = await market.multi(['010060', '006360']);
+    expect(rows.map((r) => [r.code, r.price])).toEqual([
+      ['010060', 207500], // the NX row of the call before, not KRX's yesterday close
+      ['006360', 196600],
+    ]);
+    vi.setSystemTime(Date.now() + 3000);
+    await market.multi(['010060', '006360']);
+    expect(calls[calls.length - 1].params.FID_COND_MRKT_DIV_CODE_1).toBe('NX'); // no minute on KRX
+  });
+
+  it('an NX row older than 10 minutes is not reused - KRX row then, NX asked again next time', async () => {
+    vi.useFakeTimers();
+    at('08:05');
+    let failNext = false;
+    const { calls, market } = fake(
+      'real',
+      (_c, mk) => (mk === 'NX' ? 207500 : 196600),
+      (api) => api === 'intstock_multprice' && failNext && !(failNext = false),
+    );
+    await market.multi(['010060']);
+    failNext = true;
+    vi.setSystemTime(Date.now() + 11 * 60000);
+    expect((await market.multi(['010060']))[0].price).toBe(196600);
+    await market.multi(['010060']);
+    expect(calls[calls.length - 1].params.FID_COND_MRKT_DIV_CODE_1).toBe('NX');
+  });
 });
 
 describe('current price / order book of NXT symbols', () => {

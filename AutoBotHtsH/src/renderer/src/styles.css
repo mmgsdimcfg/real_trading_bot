@@ -587,7 +587,8 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .ind-env-mid { stroke: #2aa1c9; stroke-dasharray: 4 3; stroke-width: 0.8; opacity: 0.5; }
 .ind-donchian { stroke: #b07cf2; stroke-width: 1; stroke-dasharray: 6 2; opacity: 0.7; }
 .ind-pop { width: 360px; }
-.ind-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--grid); padding-top: 6px; }
+.ind-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--grid); padding-top: 6px; flex-wrap: wrap; }
+.ind-pop-foot > * { white-space: nowrap; }
 
 /* watchlist manager */
 .watch-win { outline: none; }

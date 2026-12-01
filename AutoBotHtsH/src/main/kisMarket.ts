@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-02] type=fix (Watchlist before 09:00 (user 2026-12-02): one failed NX multi-price call put every NXT symbol on KRX for a
+//   minute = yesterday's close with 0 change / volume while the chart kept moving. A failed call keeps the symbol's last NX row (same KST
+//   day, up to 10 minutes old) and NX is asked again on the next poll; the one-minute KRX skip is only for a symbol NX answered without a price)
 // - [2026-11-06] type=feat (MarketBackend on the KIS REST API (inquiry TRs only, through KisClient): quote, order book + expected price,
 //   latest trades, minute charts (today: inquire_time_itemchartprice 30 bars/call paged back to 09:00; earlier days: inquire_time_dailychartprice
 //   120 bars/call, real accounts only, up to 1 year), day / week / month / year charts (inquire_daily_itemchartprice 100 rows/call, adjusted
@@ -155,6 +158,8 @@ export class KisMarket implements MarketBackend {
 
   /** codes whose NX row came back without a price -> asked with J until this time (epoch ms) */
   private nxSkip = new Map<string, number>();
+  /** [2026-12-02] the last NX watchlist row with a price per code - shown when an NX call fails */
+  private nxLast = new Map<string, { row: WatchRow; at: number }>();
 
   /** `nxtHint`: NXT flag of the stock master (true / false; undefined = not known) - no API call; `disk`: chart data kept across runs */
   constructor(
@@ -1172,17 +1177,29 @@ export class KisMarket implements MarketBackend {
         continue;
       }
       let rows: WatchRow[] = [];
+      let failed = false;
       try {
         const r = await this.client.get('intstock_multprice', multPriceParams(chunk, (c) => (nx.has(c) ? 'NX' : 'J')));
         rows = toWatchRows(rowsOf(r.output));
       } catch {
-        /* NX not served -> every symbol from KRX below */
+        failed = true;
+      }
+      for (const x of rows) if (nx.has(x.code) && x.price > 0) this.nxLast.set(x.code, { row: x, at: now });
+      // [2026-12-02] (user 2026-12-02: the watchlist went to 0 before 09:00 while the chart kept moving) a failed NX call (rate limit,
+      // timeout) put every NXT symbol on KRX for a minute - before 09:00 that is yesterday's close with 0 change / volume. Now a failed
+      // call keeps the last NX row of the symbol (this KST day, up to 10 minutes old) and asks NX again on the next poll
+      if (failed) {
+        for (const c of nx) {
+          const last = this.nxLast.get(c);
+          if (last && now - last.at <= 600_000 && Math.floor((last.at + KST) / 86400000) === Math.floor((now + KST) / 86400000)) rows.push(last.row);
+        }
       }
       const got = new Map(rows.map((x) => [x.code, x]));
-      // an NXT symbol without an NX price (no row, or no trade on NXT yet): its KRX row, and KRX only for the next minute
+      // an NXT symbol without an NX price (no row, or no trade on NXT yet): its KRX row, and KRX only for the next minute (not after a
+      // failed call - that says nothing about the symbol)
       const bad = chunk.filter((c) => !(Number(got.get(c)?.price) > 0));
       if (bad.length) {
-        for (const c of bad) if (nx.has(c)) this.nxSkip.set(c, now + 60000);
+        if (!failed) for (const c of bad) if (nx.has(c)) this.nxSkip.set(c, now + 60000);
         const r = await this.client.get('intstock_multprice', multPriceParams(chunk));
         const krx = new Map(toWatchRows(rowsOf(r.output)).map((x) => [x.code, x]));
         for (const c of bad) {
