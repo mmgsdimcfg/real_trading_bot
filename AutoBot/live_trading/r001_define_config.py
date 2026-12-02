@@ -1,6 +1,11 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-02] type=fix owner=claude
+#     summary: 사용자 요청(11/30·12/01 규칙 매매 0건) - BUY_CONFIRM_RECHECK_SECONDS(15) / BUY_CONFIRM_RECHECK_MAX_PER_TURN(6) /
+#       SYMBOL_OWN_CLOCK(True) 추가. 위 감시목록 90 으로 한 턴이 70~90초가 되어 _022 연속 확인(45초 창)이 성립하지 않던 것 (r003 TurnScan).
+#     impact: live (r003 재시작 후)
+#     compatibility: backward-compatible (끄기: RECHECK 0, SYMBOL_OWN_CLOCK False)
 # - [2026-11-30] type=feat owner=claude
 #     summary: 사용자 요청(매매 방식별 대상 종목 분리) - ACTIVE_WATCHLIST_SIZE 50 -> 90 (r031 split 구성 감시목록 = 규칙 25 + VWAP 15 +
 #       Edge AI 50). 라이브 오버라이드가 있는 호스트는 그 값.
@@ -1941,6 +1946,17 @@ BUY_CONFIRM_REQUIRE_SAME_BAR = True
 # 연속 확인 두 통과 사이 실시간가 이탈 상한(%, 직전 통과 시점 실시간가 대비 절대값). 초과하면 확인 횟수를 1로 되돌린다.
 # 0 이하면 검사 안 함(이전 동작). 5일 두 통과 사이 이탈은 중앙 0.09%, p90 0.32%였다.
 BUY_CONFIRM_MAX_PRICE_DRIFT_PCT = 0.3
+# [2026-12-02] 연속 확인 재확인 (사용자 요청 - 11/30, 12/01 규칙 매매 0건 분석, Codex 교차 검토 2회): 감시 종목이 60 / 90 개로
+# 늘어난 뒤 한 턴이 70 ~ 90초 걸려 같은 종목의 다음 판정이 45초 창 밖이었다(11/30 중앙 72초, 12/01 86초, 45초 이내 0%) -> _022 의
+# 두 번째 확인이 한 번도 성립하지 않아 규칙 매매가 매수할 수 없었다. 이번 판정이 _022 에서 1/2 로 멈춘 신규 진입 후보는 같은 턴에서
+# 이 시간(초) 뒤 한 번 더 판정한다(첫 관측부터 BUY_CONFIRM_MAX_GAP_SECONDS 안, 봉 / 세션이 바뀌거나 보유 / 미체결이 생기면 버림).
+# _022 의 기준(45초 / 같은 3분봉 / 0.3% 이탈)은 그대로. 0 이하 = 끔(이전 동작).
+BUY_CONFIRM_RECHECK_SECONDS = 15.0
+# 한 턴에 재확인하는 종목 수 상한 - 보유 종목 감시 / 청산이 밀리지 않게
+BUY_CONFIRM_RECHECK_MAX_PER_TURN = 6
+# [2026-12-02] 종목 판정 시각: True = 종목마다 그 종목을 판정하는 실제 시각(턴 시작 시각은 턴 관리 / 기록에만). 한 턴이 길어지면
+# 턴 시작 시각으로는 뒤쪽 종목의 크로스 나이 / 1분봉 최신성 / 연속 확인 간격이 실제와 최대 90초 어긋났다. False = 이전 동작.
+SYMBOL_OWN_CLOCK = True
 # 실시간 현재가 재조회 간격(초) - [2026-09-14] 활성 종목 순회 턴에는 더 이상 쓰이지 않음
 # (MAIN_LOOP_MIN_CYCLE_SECONDS로 대체). 정규장/NXT 외 유휴 대기, 동시호가 구간 대기 등
 # 턴 자체를 돌지 않는 구간의 폴링 간격으로만 남아있음(r003 참고).

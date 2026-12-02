@@ -21,6 +21,16 @@ Update log format (append only):
 
 Update log:
 - [2026-12-02] type=fix owner=claude
+    summary: 사용자 요청(11/30·12/01 상승장 규칙 매매 0건, Codex 교차 검토 4회) - 감시 종목이 60 / 90 개로 늘어난 뒤 한 턴이 70~90초라
+      같은 종목의 다음 판정이 _022 연속 확인 창(45초) 밖이었다(11/30 중앙 72초, 12/01 86초, 45초 이내 0%) -> 두 번째 확인이 한 번도 성립하지
+      않아 규칙 매매가 구조적으로 매수 불가. (1) 시계 두 개: 종목은 그 종목을 판정하는 실제 시각으로(SYMBOL_OWN_CLOCK), 턴 관리 / 기록은
+      턴 시작 시각(루프 뒤 복원). 날짜 / 세션 구분이 바뀌면 턴 종료. (2) TurnScan: 이번 판정이 _022 1/2 로 멈춘 규칙 신규 진입 후보는 같은
+      턴에서 BUY_CONFIRM_RECHECK_SECONDS(15초) 뒤 한 번 더 판정(첫 관측 후 BUY_CONFIRM_MAX_GAP_SECONDS 안,턴당 BUY_CONFIRM_RECHECK_MAX_PER_TURN 종목).
+      새 시세가 아니거나 봉이 바뀌었거나 창이 지났거나 보유 / 주문 진행 중이면 버림. 재확인에서는 Edge / VWAP 실매수를 다시 시도하지 않음.
+      (3) 규칙 주문 직전과 브로커 전송 직전에 실제 시각으로 진입 허용 시간 / 세션 재확인(ENTRY_WINDOW_CLOSED_AT_ORDER / _AT_SUBMIT). _022 기준(45초 / 같은 3분봉 / 0.3%)은 불변.
+    impact: live (규칙 매매 매수 판정 주기, r003 재시작 후). 끄기: r001 SYMBOL_OWN_CLOCK False / BUY_CONFIRM_RECHECK_SECONDS 0
+    compatibility: backward-compatible
+- [2026-12-02] type=fix owner=claude
     summary: 사용자 요청(11/30·12/01 매매 검토) - 개장 직후 잘못된 현재가로 손절: 12/01 09:00:11 000500 가온전선의 KRX(J) 시세가 첫 체결 전
       (acml_vol=0, 전일 종가 244,000)이라 VWAP 실매매가 -3.56% 로 손절 판정, 실제 체결가는 256,000 대. fetch_live_price 가 당일 체결이
       없는(누적 거래량 0) 시장의 시세는 건너뛰고 다음 후보(UN 통합 - NXT 장전 체결 포함)를 씀. 모든 후보가 체결 전이면 종전처럼 첫 답.
@@ -1116,6 +1126,10 @@ from r001_define_config import (
     AUX_SELL_TRIGGER_SLIPPAGE_BUFFER_PCT,
     BB_BUY_SCORE_THRESHOLD,
     BUY_CONSECUTIVE_CONFIRM_COUNT,
+    BUY_CONFIRM_MAX_GAP_SECONDS,
+    BUY_CONFIRM_RECHECK_MAX_PER_TURN,
+    BUY_CONFIRM_RECHECK_SECONDS,
+    SYMBOL_OWN_CLOCK,
     ENABLE_INTRABAR_LIVE_ENTRY_FILTER,
     ENABLE_SESSION_EXIT_HOLD_WITHIN_STOP,
     FRAME_BACKFILL_SYNC_SECONDS,
@@ -2473,6 +2487,71 @@ def classify_buy_session(now: datetime) -> str:
     if AFTERNOON_NXT_START <= current_time <= AFTERNOON_NXT_END:
         return "afternoon_nxt"
     return "regular"
+
+
+def turn_session_key(now: datetime) -> tuple:
+    """[2026-12-02] what a turn was prepared for: the date and the session flags. A symbol whose own clock gives another key
+    ends the turn (the outer loop then runs the session / close handlers)."""
+    return (now.date(), is_regular_session(now), is_regular_call_auction(now), is_nxt_session(now))
+
+
+class TurnScan:
+    """[2026-12-02] the symbol order of one turn (user request - no rule buy on 11/30 / 12/01, Codex cross-review x2).
+
+    Every code of the turn once, in order, plus at most one early re-check of a rule entry candidate that stopped at _022
+    with count 1: with 60 - 90 watched symbols a turn takes 70 - 90 s, so the next ordinary look at a symbol came after the
+    45 s confirm window and the second confirmation never happened. A re-check is taken `delay_s` after its first look
+    (before the next queued code once due; when the queue is done the scan waits for it), and dropped when `deadline_s`
+    has passed since the first look. `max_rechecks` bounds the extra work of one turn. next() -> (code, is_recheck) or None."""
+
+    def __init__(self, codes, delay_s: float, deadline_s: float, max_rechecks: int, clock=datetime.now,
+                 sleep=time.sleep, abort=lambda: False):
+        self.queue = collections.deque(codes)
+        self.delay_s, self.deadline_s, self.max_rechecks = float(delay_s), float(deadline_s), int(max_rechecks)
+        self.clock, self.sleep, self.abort = clock, sleep, abort
+        self.pending: list[tuple[datetime, datetime, str, datetime]] = []   # (due, deadline, code, first look)
+        self.requested: set[str] = set()
+        self.dropped: list[tuple[str, str]] = []                             # (code, reason) - for the log
+
+    def request(self, code: str, first_at: datetime) -> bool:
+        """a re-check of `code` whose first look (the _022 count 1) was at `first_at`; False = not taken"""
+        if self.delay_s <= 0 or self.max_rechecks <= 0 or code in self.requested or len(self.requested) >= self.max_rechecks:
+            return False
+        if self.delay_s >= self.deadline_s:
+            return False
+        self.requested.add(code)
+        self.pending.append((first_at + timedelta(seconds=self.delay_s), first_at + timedelta(seconds=self.deadline_s), code,
+                             first_at))
+        self.pending.sort()
+        return True
+
+    def first_look(self, code: str):
+        return next((p[3] for p in self.pending if p[2] == code), None)
+
+    def _expire(self, now: datetime) -> None:
+        for p in [p for p in self.pending if p[1] < now]:
+            self.pending.remove(p)
+            self.dropped.append((p[2], "DEADLINE"))
+
+    def _abort_pending(self) -> bool:
+        if self.pending and self.abort():
+            for p in self.pending:
+                self.dropped.append((p[2], "ABORT"))
+            self.pending.clear()
+            return True
+        return False
+
+    def next(self):
+        while True:
+            now = self.clock()
+            self._expire(now)
+            if self.pending and self.pending[0][0] <= now and not self._abort_pending():
+                return self.pending.pop(0)[2], True
+            if self.queue:
+                return self.queue.popleft(), False
+            if not self.pending or self._abort_pending():
+                return None
+            self.sleep(max(0.05, min(0.5, (self.pending[0][0] - now).total_seconds())))
 
 
 def can_trade_code_now(now: datetime, nxt_tradeable: bool) -> bool:
@@ -6774,6 +6853,11 @@ class TradingAPI:
             market_qty = max(1, min(market_qty, qty - 1))
             legs_spec = [("market", market_qty), ("limit", qty - market_qty)]
 
+        # [2026-12-02 Codex round 4] a rule entry: the buying-power / order-book calls above took time - the entry window is
+        # checked on the wall clock once more right before the broker call (the side strategies check their own window above)
+        if SYMBOL_OWN_CLOCK and not edge and not pyramid and not is_new_entry_allowed(datetime.now(), nxt_tradeable):
+            log(f"  [BUY SKIP    ] {_sym_label(code)} | ENTRY_WINDOW_CLOSED_AT_SUBMIT {datetime.now():%H:%M:%S}")
+            return False
         self.buy_inflight_codes.add(norm_code)
         legs: list[dict] = []
         _answer_unknown = False
@@ -8370,7 +8454,43 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         log(f"  [MKT REGIME  ] {_mk} -> {'UP' if _st[0] else ('DOWN' if _st[0] is False else 'N/A')} | {_st[1]}")
                 market_regime_state.clear()
                 market_regime_state.update(_new_regime)
-            for code in iter_codes:
+            # [2026-12-02] (user request - no rule buy on 11/30 / 12/01, Codex cross-review x2) two clocks: the turn keeps its
+            # start time for the turn's own bookkeeping (restored after the loop); each symbol is judged at its own wall-clock
+            # time (SYMBOL_OWN_CLOCK). A rule entry candidate stopped at _022 1/2 gets one early re-check in this turn (TurnScan).
+            _turn_dt = current_dt
+            _turn_key = turn_session_key(current_dt)
+            _scan = TurnScan(
+                iter_codes, BUY_CONFIRM_RECHECK_SECONDS, BUY_CONFIRM_MAX_GAP_SECONDS, BUY_CONFIRM_RECHECK_MAX_PER_TURN,
+                # [2026-12-02 Codex round 3] a pending re-check is dropped at the NXT close and at any session / date change
+                abort=lambda: (_nxt_force_exit_pending(datetime.now(), liquidation_state)
+                               or turn_session_key(datetime.now()) != _turn_key),
+            )
+            while True:
+                _next = _scan.next()
+                for _dc, _dr in _scan.dropped:
+                    log(f"  [BUY RECHECK ] {_sym_label(_dc)} | 재확인 안 함 | {_dr}")
+                _scan.dropped.clear()
+                if _next is None:
+                    break
+                code, _is_recheck = _next
+                if SYMBOL_OWN_CLOCK:
+                    current_dt = datetime.now()
+                    if turn_session_key(current_dt) != _turn_key:
+                        log(f"  [TURN        ] session / date changed at {current_dt:%H:%M:%S} - the rest of this turn is left "
+                            "to the next turn")
+                        break
+                if _is_recheck:
+                    # only a flat candidate: no holding, no pending / in-flight order (an Edge / VWAP order may have gone out
+                    # after the rule hold of the first look)
+                    _rc_pos = api.get_open_positions().get(code)
+                    if ((_rc_pos is not None and int(_rc_pos.get("quantity", 0) or 0) > 0) or api.has_pending_order(code)
+                            or api.has_buy_exposure(code)):
+                        log(f"  [BUY RECHECK ] {_sym_label(code)} | 재확인 안 함 | 보유 / 주문 진행 중")
+                        continue
+                    _first = (buy_confirm_state.get(code) or {}).get("confirmed_at")
+                    log(f"  [BUY RECHECK ] {_sym_label(code)} | _022 두 번째 확인 판정 | 첫 확인 "
+                        f"{_first:%H:%M:%S} -> {current_dt:%H:%M:%S}" if isinstance(_first, datetime) else
+                        f"  [BUY RECHECK ] {_sym_label(code)} | _022 두 번째 확인 판정")
                 if _nxt_force_exit_pending(datetime.now(), liquidation_state):
                     break  # [2026-10-05] NXT 당일 청산 대기 구간 진입 - 다음 턴에서 대기 후 청산
                 name = watch_map.get(code) or _SYMBOL_NAME_MAP.get(code) or code
@@ -8472,6 +8592,21 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         price = float(cur["close"])
                         age_text = f"{cache_age_sec:.0f}s" if cache_age_sec is not None else "unknown"
                         price_source = f"bar_close(stale_live={age_text})"
+
+                # [2026-12-02 Codex round 3] a re-check is a second observation only with a NEW quote, in the same 3-minute bar as
+                # the first look and inside the confirm window on the wall clock - otherwise it is dropped here, before any other
+                # path of the body runs for it a second time this turn (the ordinary next turn looks at the symbol again)
+                if _is_recheck:
+                    _rc_st = buy_confirm_state.get(code) or {}
+                    _rc_first = _rc_st.get("confirmed_at")
+                    _rc_why = ("NO_NEW_QUOTE" if price_source != "live"
+                               else "BAR_CHANGED" if _rc_st.get("bar_time") != bar_time
+                               else "WINDOW_PASSED" if (not isinstance(_rc_first, datetime)
+                                                        or (datetime.now() - _rc_first).total_seconds() > BUY_CONFIRM_MAX_GAP_SECONDS)
+                               else "")
+                    if _rc_why:
+                        log(f"  [BUY RECHECK ] {symbol_label} | 재확인 안 함 | {_rc_why}")
+                        continue
 
                 # [2026-10-04] 갭하락 반등 관찰(주문 없음) - 실시간가(캐시 포함)일 때만 판정
                 if (
@@ -8652,6 +8787,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     _main_method = "edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule"
                     if method_is_target(_main_method, code, _METHOD_TARGETS[_main_method]):
                         _buy_decision = check_buy_conditions(buy_ctx)
+                        # [2026-12-02] stopped at _022 with count 1 in THIS look: one re-check later in the turn (TurnScan)
+                        _cst = buy_confirm_state.get(code) or {}
+                        if (not _buy_decision.approved and _buy_decision.failed is not None
+                                and int(getattr(_buy_decision.failed, "no", 0) or 0) == 22
+                                and int(_cst.get("count", 0) or 0) == 1 and _cst.get("confirmed_at") == current_dt
+                                and SYMBOL_OWN_CLOCK and _scan.request(code, current_dt)):
+                            log(f"  [BUY RECHECK ] {symbol_label} | _022 1/2 - 이 턴에서 {BUY_CONFIRM_RECHECK_SECONDS:.0f}초 뒤 "
+                                "다시 판정")
                     else:
                         _buy_decision = _NOT_TARGET_DECISION
                         _note_not_target(_main_method, symbol_label, code, current_dt)
@@ -8672,7 +8815,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             )
                         except Exception as exc:
                             log(f"  [GATE SHADOW ] {symbol_label} error: {exc}")
-                    if not _buy_decision.approved:
+                    # [2026-12-02 Codex round 3] a re-check is for the rule confirm only: Edge / VWAP had this symbol's look already
+                    if not _buy_decision.approved and not _is_recheck:
                         # [2026-11-25] Edge AI live: the rule strategy did not order this symbol - the edge signal may
                         try:
                             _edge_live_try_buy(
@@ -8722,6 +8866,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             traded_today.discard(norm_code)
                             api.live_state["traded_today"] = traded_today
                             log(f"  [RULE BUY OFF] {symbol_label} | would BUY qty={qty} price={price:,.0f} session={session} | reason={buy_reason}")
+                            if _is_recheck:       # [2026-12-02] the side strategies had this symbol's first look already
+                                continue
                             try:                  # [2026-11-25] Edge AI live: rule buys are off, the edge signal may still buy
                                 _edge_live_try_buy(
                                 api, edge_live, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source, bar_time,
@@ -8734,6 +8880,16 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                 risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min, strategy=r023.VWAP)
                             except Exception as exc:
                                 log(f"  [EDGE LIVE   ] {symbol_label} buy error: {exc}")
+                            continue
+                        # [2026-12-02 Codex round 3] the symbol's look took API time: the entry window / session is checked once
+                        # more on the wall clock right before the order (a look started at 15:19:58 must not order in the auction)
+                        _order_now = datetime.now()
+                        if SYMBOL_OWN_CLOCK and (not is_new_entry_allowed(_order_now, nxt_tradeable)
+                                                 or turn_session_key(_order_now) != turn_session_key(current_dt)):
+                            log(f"  [BUY SKIP    ] {symbol_label} | ENTRY_WINDOW_CLOSED_AT_ORDER {_order_now:%H:%M:%S}")
+                            traded_today.discard(norm_code)
+                            api.live_state["traded_today"] = traded_today
+                            signal_buy_bar.pop(code, None)
                             continue
                         if api.place_buy_order(code, price, qty, current_dt, nxt_tradeable, session, buy_detail=buy_detail, code_name=name):
                             log(
@@ -8767,6 +8923,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             api.live_state["traded_today"] = traded_today
                             signal_buy_bar.pop(code, None)
 
+            current_dt = _turn_dt   # [2026-12-02] the turn's own time again for the bookkeeping below
             # [2026-11-19] Edge-AI-only paper trading of the tick collector's symbols outside the watchlist (r022, no orders,
             # bars / price from the tick files - no KIS call); the watched / held symbols were evaluated in the loop above
             if edge_only is not None and (is_regular_session(current_dt)
