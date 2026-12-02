@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.26_003 (2026-12-02): 봇 타임라인 - 알 수 없는 태그였던 매도 재호가 / 취소 / 주문 오류 줄([SEL RP CNCL] / [SEL RP RSUB] / [TRADE] SELL REPRICE ...)을 매도 주문 단계로 표시",
     "v1.1.26_002 (2026-12-02): 현재가 창 - 처음 열 때 10호가가 모두 보이게 높이를 한 번 맞춤 (기본 540 x 860). 앱 창 위치 / 크기 / 최대화 상태를 재시작 후에도 유지, 시작할 때 작은 창 영역 때문에 손으로 맞춘 창 크기가 줄어 저장되던 것 수정",
     "v1.1.26_001 (2026-12-02): 관심종목 - 09:00 전 NXT 시세 조회가 한 번 실패하면 1분간 전일 종가 / 대비 0 으로 보이던 것 수정 (직전 NXT 시세 유지, 다음 조회 때 다시 NXT). 차트 - RSI / ADX / VWAP 기본 표시, 지표 메뉴에 기본값으로 버튼",
     "v1.1.25_021 (2026-12-01): 봇 데이터 작업 - 장 마감 파이프라인 안내 / ② 툴팁에 선정 병행 기록(g061) 추가",
@@ -275,7 +276,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

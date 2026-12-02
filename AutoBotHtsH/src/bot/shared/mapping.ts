@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-02] type=fix - (user 2026-12-02: 알 수 없는 태그) r003 sell reprice lines mapped to the sell ORDER row: [SEL RP CNCL] /
+ *   [SEL RP RSUB] / [SEL RP SKIP] / [TRADE] SELL REPRICE CANCEL|RESUBMIT = info; [SEL RP ABORT] / [SEL CXL ERR|REJ] / [SEL RSUB REJ|ERR]
+ *   / [SELL ERROR] / [SELL NOFILL] = fail; [SELL REJECT] STALE_LIVE_PRICE = sell _001 hold
  * - [2026-12-01] type=fix - (user 2026-12-01: 알 수 없는 태그 521줄) [TARGET] "vwap / edge 대상 종목 아님" = ignored (another method's
  *   note); [SELL FAIL] = a failed sell order on the sell ORDER row, reason "<error> (<exit reason>)"
  * - [2026-11-04] type=feat - Log -> condition mapping (guide 3.1 buy path, 3.2 sell path). Conditions are keyed by number ("_014"),
@@ -186,7 +189,11 @@ const BUY_ORDER_TAGS = new Set([
   'BUY CXL REJ',
   'REENTRY LIVE',
 ]);
-const SELL_ORDER_TAGS = new Set(['SELL SUBMIT', 'SELL FILLED', 'SELL EXEC', 'SELL PARTIAL', 'SEL RSUB ERR', 'SELL RSUB ERR']);
+const SELL_ORDER_TAGS = new Set(['SELL SUBMIT', 'SELL FILLED', 'SELL EXEC', 'SELL PARTIAL', 'SEL RSUB ERR', 'SELL RSUB ERR',
+  // [2026-12-02] (user 2026-12-02: 알 수 없는 태그) r003 sell reprice / cancel / order errors
+  'SEL RP CNCL', 'SEL RP RSUB', 'SEL RP SKIP', 'SEL RP ABORT', 'SEL CXL ERR', 'SEL CXL REJ', 'SEL RSUB REJ', 'SELL ERROR', 'SELL NOFILL']);
+/** [2026-12-02] sell order lines that report a failed step (a red dot on the sell ORDER row) */
+const SELL_ORDER_FAIL_TAGS = new Set(['SEL RP ABORT', 'SEL CXL ERR', 'SEL CXL REJ', 'SEL RSUB REJ', 'SEL RSUB ERR', 'SELL RSUB ERR', 'SELL ERROR', 'SELL NOFILL']);
 
 /** sub of status events ([CHECK] / [BAR_SKIP]) - info dots on the PREP row, not condition evaluations */
 export const STATUS_SUB = 'status';
@@ -326,6 +333,9 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
     case 'TRADE': {
       // "[TRADE] <code> | BUY REPRICE RESUBMIT | qty=..." (the other [TRADE] lines carry no symbol and are global)
       if (rest.includes('BUY REPRICE RESUBMIT')) return ev({ side: 'buy', condKey: 'ORDER', sub: 'BUY REPRICE RESUBMIT', result: 'info', reason: firstSeg(rest) });
+      // [2026-12-02] the sell side of the same reprice (r003 "SELL REPRICE CANCEL" / "SELL REPRICE RESUBMIT")
+      const sr = /SELL REPRICE (CANCEL|RESUBMIT)/.exec(rest);
+      if (sr) return ev({ side: 'sell', condKey: 'ORDER', sub: `SELL REPRICE ${sr[1]}`, result: 'info', reason: firstSeg(rest) });
       return { kind: 'unknown', side: 'buy', reason: firstSeg(rest) };
     }
     case 'HOLD SKIP':
@@ -368,8 +378,13 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
     const why = /(?:^|\s)reason=(\S+)/.exec(rest)?.[1];
     return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'fail', reason: why ? `${err} (${why})` : err });
   }
+  if (tag === 'SELL REJECT') {
+    // [2026-12-02] r006 _001 stale live price guard: "[SELL REJECT] <code> | STALE_LIVE_PRICE | ..." - the sell waits for a fresh price
+    if (/STALE_LIVE_PRICE/.test(rest)) return ev({ side: 'sell', condKey: '_001', result: 'hold', reason: 'STALE_LIVE_PRICE' });
+    return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'fail', reason: firstSeg(rest) });
+  }
   if (SELL_ORDER_TAGS.has(tag)) {
-    const result: EvalResult = tag === 'SELL FILLED' || tag === 'SELL EXEC' ? 'pass' : 'info';
+    const result: EvalResult = tag === 'SELL FILLED' || tag === 'SELL EXEC' ? 'pass' : SELL_ORDER_FAIL_TAGS.has(tag) ? 'fail' : 'info';
     return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result, reason: firstSeg(rest) });
   }
   if (STATUS_TAGS.has(tag)) return ev({ side: 'buy', condKey: 'PREP', sub: STATUS_SUB, result: 'info', reason: `${tag} ${firstSeg(rest)}`.trim() });

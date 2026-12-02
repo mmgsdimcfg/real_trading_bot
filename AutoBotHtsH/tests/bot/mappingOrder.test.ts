@@ -47,3 +47,19 @@ describe('[2026-12-01] SELL FAIL / other methods\' TARGET notes', () => {
     expect(classify('TARGET', '무엇인가 새 문구').kind).toBe('unknown');
   });
 });
+
+describe('[2026-12-02] sell reprice / cancel lines (unknown list of 2026-12-02)', () => {
+  it('reprice steps are info on the sell ORDER row', () => {
+    expect(evOf('SEL RP CNCL', 'attempt=1/5 | requested=20,300 | 취소 요청 완료, 확인되는 대로 bid 재주문')).toMatchObject({ side: 'sell', condKey: 'ORDER', sub: 'SEL RP CNCL', result: 'info' });
+    expect(evOf('SEL RP RSUB', 'attempt=1/5 | mode=bid | exch=NXT | price=20,250 | qty=24 | order_no=0001796500')).toMatchObject({ side: 'sell', condKey: 'ORDER', result: 'info' });
+    expect(evOf('SEL RP SKIP', '매수1호가 조회 실패 - 다음 폴링에서 재시도')).toMatchObject({ side: 'sell', result: 'info' });
+    expect(evOf('TRADE', 'SELL REPRICE RESUBMIT | qty=24 | mode=bid | exch=NXT | price=20,250 | order_no=0001796500')).toMatchObject({ side: 'sell', condKey: 'ORDER', sub: 'SELL REPRICE RESUBMIT', result: 'info' });
+    expect(evOf('TRADE', 'SELL REPRICE CANCEL | qty=24')).toMatchObject({ side: 'sell', sub: 'SELL REPRICE CANCEL' });
+  });
+  it('failed steps are fail; the stale price guard holds sell _001', () => {
+    for (const t of ['SEL RP ABORT', 'SEL CXL ERR', 'SEL CXL REJ', 'SEL RSUB REJ', 'SELL ERROR', 'SELL NOFILL']) {
+      expect(evOf(t, '무엇인가 오류')).toMatchObject({ side: 'sell', condKey: 'ORDER', result: 'fail' });
+    }
+    expect(evOf('SELL REJECT', 'STALE_LIVE_PRICE | age=40s')).toMatchObject({ side: 'sell', condKey: '_001', result: 'hold' });
+  });
+});
