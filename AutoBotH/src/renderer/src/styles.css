@@ -1178,6 +1178,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .method-card .mc-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
 .method-card .mc-row > .muted:first-child { min-width: 92px; }
 .method-card .uc-state { padding: 2px 0 6px; }
+.method-card .mc-note { margin: 0; line-height: 1.4; }
 .method-card:not(.on) { opacity: 0.85; }
 .mc-lock { margin: 2px 16px 4px; }
 .uc-switch input { margin: 0; width: 13px; height: 13px; }

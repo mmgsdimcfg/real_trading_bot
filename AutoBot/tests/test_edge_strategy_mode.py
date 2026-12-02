@@ -281,9 +281,17 @@ class PaperSkipTest(unittest.TestCase):
         self.assertEqual(r022.open_codes_in(f), {"010060"})
         self.assertEqual(r022.open_codes_in(self.out / "none.jsonl"), set())
         logs: list[str] = []
+        import r001_define_config as cfg
+        # [2026-12-02] METHOD_OFF_HOLDS False = the earlier behaviour (OFF still closes today's open paper positions)
         with mock.patch.object(r003, "EDGE_ONLY_MODE", "off"), mock.patch.object(r003, "LIVE_RUNTIME_DIR", self.out), \
-                mock.patch.object(r003, "log", logs.append), mock.patch.object(r022.r011, "EdgeAIModel", mock.Mock()):
+                mock.patch.object(r003, "log", logs.append), mock.patch.object(r022.r011, "EdgeAIModel", mock.Mock()), \
+                mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), mock.patch.object(cfg, "METHOD_OFF_HOLDS", False):
             runner = r003._make_edge_only_runner("20261112")
+        # [2026-12-02] (user 2026-12-02: OFF = no buy and no sell) METHOD_OFF_HOLDS True: no close-only runner
+        with mock.patch.object(r003, "EDGE_ONLY_MODE", "off"), mock.patch.object(r003, "LIVE_RUNTIME_DIR", self.out), \
+                mock.patch.object(r003, "log", logs.append), mock.patch.object(r022.r011, "EdgeAIModel", mock.Mock()), \
+                mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), mock.patch.object(cfg, "METHOD_OFF_HOLDS", True):
+            self.assertIsNone(r003._make_edge_only_runner("20261112"))
         self.assertIsNotNone(runner)
         self.assertTrue(runner.close_only)
         self.assertEqual(sorted(runner.positions), ["010060"])

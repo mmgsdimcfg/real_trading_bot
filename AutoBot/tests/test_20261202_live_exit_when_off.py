@@ -36,13 +36,31 @@ class LiveExitWhenOff(unittest.TestCase):
 
     def test_edge(self):
         E = r003.r023.EDGE
-        self.assertFalse(self.check(E, EDGE_LIVE_ORDERS=False, EDGE_ONLY_MODE="paper", EDGE_LIVE_EXIT_WHEN_OFF=True))
-        self.assertTrue(self.check(E, EDGE_LIVE_ORDERS=False, EDGE_ONLY_MODE="paper", EDGE_LIVE_EXIT_WHEN_OFF=False))
-        self.assertFalse(self.check(E, EDGE_LIVE_ORDERS=True, EDGE_ONLY_MODE="paper", EDGE_LIVE_EXIT_WHEN_OFF=False))
 
-    def test_defaults_keep_the_exits(self):
-        self.assertTrue(cfg.VWAP_LIVE_EXIT_WHEN_OFF)
-        self.assertTrue(cfg.EDGE_LIVE_EXIT_WHEN_OFF)
+        def check(live, mode, keep, strategy="normal"):
+            with mock.patch.multiple(r003, EDGE_LIVE_ORDERS=live, EDGE_ONLY_MODE=mode, TRADING_STRATEGY_MODE=strategy), \
+                    mock.patch.multiple(cfg, create=True, EDGE_LIVE_EXIT_WHEN_OFF=keep):
+                return r003.side_live_exits_off(E)
+        self.assertFalse(check(False, "paper", True))
+        self.assertTrue(check(False, "paper", False))
+        self.assertFalse(check(True, "paper", False))
+        self.assertFalse(check(False, "off", False, strategy="edge"))   # TRADING_STRATEGY_MODE=edge: the Edge AI trade is the real trade
+
+    def test_defaults_hold_once_real_is_off(self):
+        # (user 2026-12-02) OFF / 가상 = no real trading: the shares bought with real orders are not sold by the bot
+        self.assertFalse(cfg.VWAP_LIVE_EXIT_WHEN_OFF)
+        self.assertFalse(cfg.EDGE_LIVE_EXIT_WHEN_OFF)
+        self.assertTrue(cfg.METHOD_OFF_HOLDS)
+
+    def test_rule_off_holds(self):
+        def check(holds, rule_on, strategy="normal"):
+            with mock.patch.multiple(r003, RULE_BUY_ENABLED=rule_on, TRADING_STRATEGY_MODE=strategy), \
+                    mock.patch.multiple(cfg, create=True, METHOD_OFF_HOLDS=holds):
+                return r003.rule_off_holds()
+        self.assertTrue(check(True, False))
+        self.assertFalse(check(True, True))
+        self.assertFalse(check(False, False))          # the earlier behaviour: OFF stops new buys only
+        self.assertFalse(check(True, False, "edge"))
 
 
 if __name__ == "__main__":

@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-02] type=fix owner=claude
+    summary: 사용자 결정("OFF = 신규 매수도 보유분 매도도 안 함, 가상 = 실제 매매 안 함") - r001 METHOD_OFF_HOLDS(True): 규칙 매매 OFF 면
+      규칙 보유분의 매도 판단 / 15:20 · 19:59 청산을 하지 않음(rule_off_holds, [HOLD SKIP] RULE_OFF). Edge AI OFF 면 오늘 열린 가상 보유의
+      close-only 러너를 만들지 않음 (VWAP 은 r029 make_runner). EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF 기본값 False (실전 꺼짐 = 실전 보유분 직접 관리).
+    impact: live (r003 재시작 후). 이전 동작: METHOD_OFF_HOLDS False / *_LIVE_EXIT_WHEN_OFF True
+    compatibility: behaviour change (사용자 결정)
 - [2026-12-02] type=feat owner=claude
     summary: 사용자 요청(VWAP 를 가상으로 바꾼 뒤 실주문으로 산 삼성생명이 VWAP 손절로 매도됨) - side_live_exits_off: 실전(EDGE_LIVE_ORDERS /
       VWAP_TRADE_LIVE_ORDERS 또는 방식 자체)이 꺼져 있고 r001 EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF 가 False 면 _edge_live_manage 가 그 방식의
@@ -3129,6 +3135,11 @@ def _make_edge_only_runner(date_str: str):
         if not still_open:
             if str(TRADING_STRATEGY_MODE).lower() == "edge" and str(EDGE_ONLY_MODE).lower() == "paper":
                 log("  [EDGE ONLY   ] paper mode skipped - TRADING_STRATEGY_MODE=edge trades the same policy with real orders")
+            return None
+        # [2026-12-02] (user 2026-12-02: OFF = no buy and no sell) the method is off: today's open paper positions are not closed either
+        import r001_define_config as _cfg_off
+        if str(TRADING_STRATEGY_MODE).lower() != "edge" and bool(getattr(_cfg_off, "METHOD_OFF_HOLDS", False)):
+            log(f"  [EDGE ONLY   ] Edge AI 매매 꺼짐 - 오늘 열린 가상 보유 {len(still_open)}개도 청산하지 않음 (METHOD_OFF_HOLDS)")
             return None
         log(f"  [EDGE ONLY   ] paper trading off - closing today's {len(still_open)} open paper position(s) only")
         close_only = True
@@ -7339,9 +7350,19 @@ def side_live_exits_off(side: str) -> bool:
         on = bool(getattr(_c, "VWAP_TRADE_LIVE_ORDERS", False)) and str(getattr(_c, "VWAP_TRADE_MODE", "off")).lower() == "paper"
         keep = bool(getattr(_c, "VWAP_LIVE_EXIT_WHEN_OFF", True))
     else:
-        on = bool(getattr(_c, "EDGE_LIVE_ORDERS", False)) and str(getattr(_c, "EDGE_ONLY_MODE", "off")).lower() == "paper"
+        # this module's names, as _edge_live_config_ok reads them (TRADING_STRATEGY_MODE=edge: the Edge AI trade IS the real trade)
+        on = (bool(EDGE_LIVE_ORDERS) and str(EDGE_ONLY_MODE).lower() == "paper") or str(TRADING_STRATEGY_MODE).lower() == "edge"
         keep = bool(getattr(_c, "EDGE_LIVE_EXIT_WHEN_OFF", True))
     return not on and not keep
+
+
+def rule_off_holds() -> bool:
+    """[2026-12-02] (user 2026-12-02: OFF = no buy and no sell) the rule trade is switched off and r001 METHOD_OFF_HOLDS: the rule
+    positions are not sold by the bot (no sell conditions, no 15:20 / 19:59 close). Only in the rule-based mode (normal)."""
+    import r001_define_config as _c
+    # RULE_BUY_ENABLED / TRADING_STRATEGY_MODE: this module's names, as the buy path reads them
+    return (bool(getattr(_c, "METHOD_OFF_HOLDS", False)) and not bool(RULE_BUY_ENABLED)
+            and str(TRADING_STRATEGY_MODE).lower() == "normal")
 
 
 def _held_note(side: str) -> str:
@@ -7674,6 +7695,9 @@ def run_scheduled_liquidations(
                 continue
             if getattr(api, "is_edge_symbol", lambda _c: False)(code) is True:
                 continue                          # [2026-11-25] Edge AI live: closed (and retried) by _edge_live_manage
+            if rule_off_holds():                  # [2026-12-02] rule trade OFF: no 15:20 close of rule holdings (user 2026-12-02)
+                log(f"  [REG CLS SKIP] {_sym_label(code)} | RULE_OFF (규칙 매매 꺼짐 - 직접 관리)")
+                continue
             if not _is_today_buy_position(code, pos, date_str, today_buy_codes):
                 log(f"  [REG CLS SKIP] {_sym_label(code)} | NOT_TODAY_BUY_POSITION")
                 continue
@@ -7707,6 +7731,9 @@ def run_scheduled_liquidations(
                 continue
             if getattr(api, "is_edge_symbol", lambda _c: False)(code) is True:
                 continue                          # [2026-11-25] Edge AI live is a regular-session strategy
+            if rule_off_holds():                  # [2026-12-02] rule trade OFF: no 19:59 close of rule holdings (user 2026-12-02)
+                log(f"  [NXT CLS SKIP] {_sym_label(code)} | RULE_OFF (규칙 매매 꺼짐 - 직접 관리)")
+                continue
             if not _is_today_buy_position(code, pos, date_str, today_buy_codes):
                 log(f"  [NXT CLS SKIP] {_sym_label(code)} | NOT_TODAY_BUY_POSITION")
                 continue
@@ -8611,6 +8638,10 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     continue
 
                 pos = api.get_open_positions().get(code)
+                # [2026-12-02] (user 2026-12-02) rule trade OFF = no rule sells either: the holding is the user's to manage
+                if pos is not None and pos.get("quantity", 0) > 0 and rule_off_holds():
+                    _edge_note(api, code, "rule_off", f"  [🔴HOLD SKIP ] {symbol_label} | RULE_OFF (규칙 매매 꺼짐 - 보유분 매도 안 함, 직접 관리)", 600.0)
+                    continue
                 if pos is not None and pos.get("quantity", 0) > 0 and not _is_today_buy_position(code, pos, date_str, traded_today):
                     log(f"  [🔴HOLD SKIP ] {symbol_label} | NOT_TODAY_BUY_POSITION")
                     continue

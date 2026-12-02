@@ -159,6 +159,8 @@ class EdgeLiveTest(unittest.TestCase):
                         mock.patch.object(r003, "_log_trade_event_banner"),
                         mock.patch.object(r003, "EDGE_ONLY_MODE", "paper"),
                         mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"),
+                        # [2026-12-02] the rule trade on (a host whose live overrides switched it off must not change these tests)
+                        mock.patch.object(r003, "RULE_BUY_ENABLED", True),
                         mock.patch.object(r003, "EDGE_LIVE_ORDERS", True), mock.patch.object(r003, "EDGE_LIVE_ORDER_KRW", 100_000),
                         mock.patch.object(r003, "EDGE_LIVE_MAX_POSITIONS", 1),
                         mock.patch.object(r003, "EDGE_LIVE_MAX_ENTRIES_PER_DAY", 1),

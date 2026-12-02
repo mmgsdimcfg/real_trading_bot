@@ -9,6 +9,9 @@
  * - [2026-11-29] type=feat - setUnit: the switch of one of the six units (user 2026-11-28: the on / off of the method board moves to
  *   the control tab as it is). Moved here from MethodView unchanged for Edge AI / VWAP (paper and real: one of the two), plus the
  *   rule pair 규칙 Normal / Extended (RULE_BUY_ENABLED + RULE_TRADE_VARIANT stored in one step, one of the two on)
+ * - [2026-12-02] type=fix - (user 2026-12-02: OFF = no buy and no sell, 가상 = no real trading) the confirmations say so: OFF stops
+ *   new buys AND the sells of the method's holdings (rule: no sell conditions / closes; Edge AI / VWAP: paper and real), real off =
+ *   paper only, the shares bought with real orders are the user's (server METHOD_OFF_HOLDS / *_LIVE_EXIT_WHEN_OFF False)
  * - [2026-12-01] type=perf - every store is ctlSet(..., { quick: true }) (user 2026-12-01): the switch is free again once the mode
  *   states are read back (~0.4 s); the condition JSON / status / NXT are re-read in the background
  */
@@ -96,9 +99,9 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     const text = on
       ? `${VWAP_LIVE_ON_WARNING}\n\n한도: ${limText}\n` +
         '주문: 정규장 14:50 까지, 매도1호가 지정가 1회 (재주문 없음). 청산: 위 청산 기준 / 15:20.\n' +
-        'VWAP 매매가 산 수량은 VWAP 매매 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다.\n' +
+        'VWAP 매매가 산 수량은 VWAP 매매 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다. 실전을 끄면(가상 / OFF) 그 보유분은 직접 관리합니다.\n' +
         '켜져 있는 동안 VWAP 가상 매매는 새로 사지 않습니다.'
-      : 'VWAP 매매 실제 매매를 끕니다 (가상 매매로 돌아갑니다).\n이미 VWAP 매매가 산 수량이 있으면 그 청산(손절 / 익절 / 시간 / 15:20)은 계속됩니다.';
+      : 'VWAP 매매 실제 매매를 끄고 가상 매매로 돌아갑니다 - 실제 주문 없이 가상 매수 / 매도만 하고 기록합니다.\n이미 실전으로 산 VWAP 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).';
     const restart = 'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요.';
     if (!window.confirm(`VWAP 매매 실제 매매: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;
     if (on && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 VWAP 매매 매수 주문이 나갑니다. 켤까요?')) return false;
@@ -122,8 +125,8 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
       ? 'VWAP 매매를 켭니다 - 가상 매매로 시작합니다 (실제 주문 없음, 가상 매매 탭의 "VWAP 매매" 장부). 실제 주문은 "실제 매매"를 따로 켜야 나갑니다.\n\n' +
         VWAP_STEPS.map(([a, b], i) => `${i + 1}. ${a}: ${b}`).join('\n') +
         '\n\n앞선 검증에서 VWAP 위치의 예측력은 확인되지 않았습니다. r003 재시작 후 적용됩니다. 켤까요?'
-      : 'VWAP 매매를 끕니다. 신규 매수를 멈추고, 오늘 열린 가상 보유는 마감 청산까지 그대로 청산됩니다.' +
-        (vwapLive?.effective === 'true' ? '\nVWAP 실제 매매도 함께 끕니다 (이미 산 수량의 청산은 계속됩니다).' : '') +
+      : 'VWAP 매매를 끕니다. 신규 매수도, 보유분 매도도 하지 않습니다 (가상 · 실전 모두).' +
+        (vwapLive?.effective === 'true' ? '\nVWAP 실제 매매도 함께 끕니다 - 실전으로 산 보유분은 직접 관리해야 합니다 (손절도 하지 않음).' : '') +
         ' r003 재시작 후 적용됩니다. 끌까요?';
     if (!window.confirm(text)) return false;
     setModeBusy(true);
@@ -153,15 +156,14 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
       kind === 'rules'
         ? on
           ? '규칙 매매를 켭니다. 규칙 매수 조건을 통과하면 실제 매수 주문을 냅니다.'
-          : '규칙 매매를 끕니다. 규칙 매수 조건을 통과해도 신규 매수 주문을 내지 않습니다(로그만).\n' +
-            `이미 보유한 종목의 매도는 자동 매도 설정(${AUTO_SELL_KO[sellMode]})대로 계속됩니다.` +
-            (sellMode === 'all' ? '' : '\n자동 매도가 전체가 아니므로 보유 종목이 남을 수 있습니다 - 직접 매도해야 합니다.')
+          : '규칙 매매를 끕니다. 규칙 매수 조건을 통과해도 신규 매수 주문을 내지 않고(로그만),\n' +
+            '이미 보유한 규칙 매매 종목도 팔지 않습니다 (익절 · 손절 · 트레일링 · 당일 청산 모두) - 직접 관리해야 합니다.'
         : on
-          ? 'Edge AI 신호로 가상 매매를 합니다 (실제 주문 없음, 가상 매매 탭).' +
+          ? 'Edge AI 매매를 가상으로 켭니다 - 실제 주문 없이 가상 매수 / 매도만 하고 가상 매매 탭에 기록합니다.' +
             (control.edgeLive?.effective === 'true' ? '\n저장돼 있던 Edge AI 실제 매매 설정은 끈 상태로 시작합니다 (켜려면 "실제 매매" 체크).' : '')
-          : '신규 가상 매수를 멈춥니다. 오늘 열린 가상 보유는 마감 청산까지 그대로 청산됩니다.' +
+          : 'Edge AI 매매를 끕니다. 신규 매수도, 보유분 매도도 하지 않습니다 (가상 · 실전 모두).' +
             (control.edgeLive?.effective === 'true'
-              ? '\nEdge AI 실제 매매도 함께 끕니다 (이미 산 Edge 수량의 청산은 계속됩니다).'
+              ? '\nEdge AI 실제 매매도 함께 끕니다 - 실전으로 산 보유분은 직접 관리해야 합니다 (손절도 하지 않음).'
               : '');
     const restart = 'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요 - 재시작하면 미체결 주문 추적이 끊깁니다.';
     if (!window.confirm(`${TRADE_KIND_KO[kind]}: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;
@@ -196,9 +198,9 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
       ? `${EDGE_LIVE_ON_WARNING.replace(/\n\n켤까요\?$/, '')}\n\n` +
         `한도: ${limText}\n` +
         '주문: 정규장 14:50 까지, 매도1호가 지정가 1회 (재주문 없음). 청산: 아래 청산 기준 / 15:20.\n' +
-        'Edge 가 산 수량은 Edge 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다.\n' +
+        'Edge 가 산 수량은 Edge 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다. 실전을 끄면(가상 / OFF) 그 보유분은 직접 관리합니다.\n' +
         '켜져 있는 동안 가상 매매는 후보만 기록합니다.'
-      : 'Edge AI 실제 매매를 끕니다 (가상 매매는 아래 체크대로).\n이미 Edge 가 산 수량이 있으면 그 청산(손절 / 익절 / 시간 / 15:20)은 계속됩니다.';
+      : 'Edge AI 실제 매매를 끄고 가상 매매로 돌아갑니다 - 실제 주문 없이 가상 매수 / 매도만 하고 기록합니다.\n이미 실전으로 산 Edge 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).';
     const restart = 'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요.';
     if (!window.confirm(`Edge AI 실제 매매: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;
     if (on && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 Edge AI 매수 주문이 나갑니다. 켤까요?')) return false;

@@ -276,6 +276,10 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         if mode != "paper":
             if not r022.open_codes_in(out_dir / f"{FILE_PREFIX}_{date_str}.jsonl"):
                 return None
+            # [2026-12-02] (user 2026-12-02: OFF = no buy and no sell) VWAP trade off: today's open paper positions are not closed either
+            if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
+                log(f"{TAG} VWAP 매매 꺼짐 - 오늘 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
+                return None
             log(f"{TAG} VWAP trade off - closing today's open paper position(s) only")
             close_only = True
         runner = VwapPaperRunner(
