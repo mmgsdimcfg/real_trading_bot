@@ -1181,6 +1181,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .method-card .mc-note { margin: 0; line-height: 1.4; }
 .method-card:not(.on) { opacity: 0.85; }
 .mc-lock { margin: 2px 16px 4px; }
+.tm-hours .tm-hours-gap { margin-left: 14px; }
 .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .unit-card dl, .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: 12.5px; }
 .unit-card dt, .method-side dt { color: var(--text-3); white-space: nowrap; }

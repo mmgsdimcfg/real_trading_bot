@@ -20,6 +20,16 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-03] type=feat owner=claude
+    summary: 사용자 요청 - 청산 시각이 매매 시간을 따르고 당일 청산을 고를 수 있게 (Codex 교차 검토). day_close_time: 매매 시간
+      "프리 / 애프터"(nxt_trading_enabled)면 NXT 거래 가능 종목 19:59:50, 그 외 15:20. Edge AI / VWAP: 신규 매수는 정규장 그대로, NXT 종목
+      보유분은 NXT 시간에도 NXT 시세 / NXT 주문으로 손절·익절·시간 청산(KRX 시세로는 가격 청산 안 함), 15:20 동시호가 청산에 NXT 여부 전달,
+      19:59:50 예약 청산에서 방식 장부 수량만 시장성 지정가로 청산(_side_day_close_nxt), 재주문은 방식 장부 수량을 넘지 않음. 규칙 적응형 엔진의
+      15:15 강제 청산은 NXT 종목(프리 / 애프터) / 당일 청산 꺼짐이면 건너뜀(r024 force_off). r001 DAY_CLOSE_ENABLED(당일 청산, 공통): False 면
+      15:20 / 19:59 예약 청산 안 함, 전날 봇이 산 보유분도 매도 조건으로 관리(AUTO_SELL_SCOPE bot_only 일 때만 - 직접 매수분 보호), 19:59 전 대기도 안 함.
+      감시목록 밖 보유 종목은 NXT 가능 여부를 직접 조회. 한계: 적응형 엔진 상태(트레일링 등)는 날을 넘겨 이어지지 않고 보유 시간은 벽시계 기준.
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible (DAY_CLOSE_ENABLED True + 정규장만 = 이전과 같음; 프리 / 애프터면 NXT 종목 Edge / VWAP 청산이 15:20 -> 19:59:50)
 - [2026-12-02] type=fix owner=claude
     summary: 사용자 결정("OFF = 신규 매수도 보유분 매도도 안 함, 가상 = 실제 매매 안 함") - r001 METHOD_OFF_HOLDS(True): 규칙 매매 OFF 면
       규칙 보유분의 매도 판단 / 15:20 · 19:59 청산을 하지 않음(rule_off_holds, [HOLD SKIP] RULE_OFF). Edge AI OFF 면 오늘 열린 가상 보유의
@@ -1150,6 +1160,7 @@ from r001_define_config import (
     BUY_CONFIRM_RECHECK_MAX_PER_TURN,
     BUY_CONFIRM_RECHECK_SECONDS,
     SYMBOL_OWN_CLOCK,
+    DAY_CLOSE_ENABLED,
     VWAP_FAST_LANE,
     VWAP_FAST_LANE_MAX_SECONDS,
     ENABLE_INTRABAR_LIVE_ENTRY_FILTER,
@@ -2576,6 +2587,24 @@ class TurnScan:
             self.sleep(max(0.05, min(0.5, (self.pending[0][0] - now).total_seconds())))
 
 
+def day_close_time(nxt_tradeable: bool):
+    """[2026-12-03] (user 2026-12-03: the closes follow 매매 시간) when a holding of the symbol is closed for the day: 19:59:50 for an
+    NXT-tradeable symbol while orders go out in the NXT sessions (매매 시간 = 프리 / 애프터 + 정규장), else 15:20 (KRX)."""
+    return AFTERNOON_NXT_FORCE_EXIT if (nxt_tradeable and nxt_trading_enabled()) else REGULAR_FORCE_EXIT
+
+
+def day_close_on() -> bool:
+    """[2026-12-03] r001 DAY_CLOSE_ENABLED (당일 청산). False = no close at the end of the day; the holdings are managed by their
+    method's exits on the next days too"""
+    return bool(DAY_CLOSE_ENABLED)
+
+
+def nxt_hold_session(now: datetime, nxt_tradeable: bool) -> bool:
+    """[2026-12-03] an NXT session in which a holding of an NXT-tradeable symbol is still watched and may be sold (orders go out in
+    the NXT sessions) - the side strategies' exits there (their new buys stay in the regular session)"""
+    return bool(nxt_tradeable) and nxt_trading_enabled() and is_nxt_session(now)
+
+
 _VWAP_FAST_STATE: dict = {}   # [2026-12-02] the last minute the VWAP fast lane ran
 
 
@@ -3246,6 +3275,15 @@ def _entry_note(kind: str, code: str, at: datetime, price: float, reason: str = 
             svc.note_fill(code, at, float(price))
     except Exception:
         pass
+
+
+def _wire_force_off(mgr, nxt_of) -> None:
+    """[2026-12-03] (user 2026-12-03) the adaptive engine's 15:15 time exit follows 매매 시간 and 당일 청산: skipped when 당일 청산 is off
+    or the symbol's day close is the NXT one (19:59:50, then r003's scheduled close does it). 
+xt_of(code) -> NXT-tradeable"""
+    eng = getattr(mgr, "engine", None)
+    if eng is not None:
+        eng.force_off = lambda code: (not day_close_on()) or day_close_time(bool(nxt_of(code))) != REGULAR_FORCE_EXIT
 
 
 def _make_exit_live_manager(date_str: str):
@@ -6727,6 +6765,20 @@ class TradingAPI:
                 self.pending_orders.pop(norm_code, None)
                 return
             qty = late
+        # [2026-12-03 Codex] a side strategy's sell (Edge AI / VWAP): the replacement never sells more than its book holds now
+        # (the shares bought by hand stay, whatever AUTO_SELL_SCOPE says) - the first order was capped the same way
+        if pending.get("strategy") in r023.SIDE:
+            # [Codex round 2] the side book from fresh fills (scope "all" skipped the refresh above)
+            if getattr(self, "_fills", None) is not None and not self.sells_bot_quantity_only() and not self._refresh_bot_fills(now, force=True):
+                log(f"  [SEL RP ABORT] {_sym_label(code)} | 봇 체결 조회 실패 - 재주문 생략")
+                self.pending_orders.pop(norm_code, None)
+                return
+            side_q = int(self.edge_quantity(norm_code))
+            if side_q <= 0:
+                log(f"  [SEL RP ABORT] {_sym_label(code)} | {pending.get('strategy')} 장부 수량 0 - 재주문 생략")
+                self.pending_orders.pop(norm_code, None)
+                return
+            qty = min(int(qty), side_q)
 
         if self.dry_run:
             log(f"DRY_RUN SELL REPRICE | {code} | qty={qty} | price={candidate:,.0f}")
@@ -7436,8 +7488,11 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     if pending is not None and pending.get("strategy") in r023.SIDE:
         api.settle_edge_pending_by_ledger(now)    # an order the ledger shows finished is closed even without its status
         pending = api.pending_orders.get(norm)
-    closing = now.time() >= REGULAR_FORCE_EXIT
-    if closing and pending is not None and pending.get("side") == "buy":
+    # [2026-12-03] (user 2026-12-03) the day's close follows 매매 시간 (an NXT-tradeable symbol at 19:59:50 when orders go out in the NXT
+    # sessions, else 15:20) and r001 DAY_CLOSE_ENABLED (off: no close - the exits below go on the next days). New buys stay regular-session
+    close_t = day_close_time(nxt_tradeable)
+    closing = day_close_on() and now.time() >= close_t
+    if now.time() >= REGULAR_FORCE_EXIT and pending is not None and pending.get("side") == "buy":
         api._edge_cancel_buy(norm, pending, now)  # no new shares after 15:20: the rest of the buy is cancelled
     if qty_e <= 0:
         return
@@ -7457,27 +7512,34 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     mode = "all"
     if auto_sell_mode() != "all":
         _edge_note(api, norm, "mode", f"{_sp.tag} {label} | AUTO_SELL_MODE={AUTO_SELL_MODE} 이지만 {_sp.ko} 보유 {qty_e}주는 "
-                                      f"Edge 규칙(손절 / 익절 / 시간 / 15:20)으로 청산", 600.0)
+                                      f"Edge 규칙(손절 / 익절 / 시간 / 당일 청산)으로 청산", 600.0)
     # [2026-11-30] a VWAP holding is also checked in the NXT pre-market (r001 VWAP_LIVE_NXT_PRE): NXT price, NXT limit sell. What is
     # left at 08:50 waits for the regular session (no market 08:50~09:00) and is checked from 09:00 on as before
     nxt_pre = not is_regular_session(now) and _vwap_nxt_pre_now(_sp.key, now, nxt_tradeable)
-    if not is_regular_session(now) and not nxt_pre:
+    # [2026-12-03] an NXT-tradeable holding is watched in the NXT sessions too while orders go out there (매매 시간 = 프리 / 애프터):
+    # NXT price, NXT order - its exits and the 19:59:50 close
+    nxt_px = nxt_pre or (not is_regular_session(now) and nxt_hold_session(now, nxt_tradeable))
+    if not is_regular_session(now) and not nxt_px:
         return
     pos = api.positions.get(norm) or {}
     px, src = None, "live"
     try:
-        px = fetch_live_price(norm, now, nxt_pre)
+        px = fetch_live_price(norm, now, nxt_px)
     except Exception as exc:
         log(f"{_sp.tag} {label} | 현재가 조회 오류: {exc}")
     if px is None or px <= 0:
         px, src = float(pos.get("current_price") or 0.0), "account"
     avg = api.edge_cost(norm)
     priced = px > 0 and avg > 0
+    # [2026-12-03 Codex] in an NXT session a take profit / stop loss needs a live NXT (or combined) price - a KRX quote there is the
+    # KRX close and the account mark is old; the time limit and the day close do not depend on it
+    if priced and nxt_px and not is_regular_session(now) and (src != "live" or _LAST_QUOTE_MKT.get(norm) == "J"):
+        priced = False
     if not priced:
         # [Codex code review] no take profit / stop loss without a price and the edge cost (a wrong cost would sell at a loss) -
         # the time limit and the 15:20 close do not need them (market order)
         _edge_note(api, norm, "noprice", f"{_sp.tag} {label} | 가격 미상(현재가 {px:,.0f} / Edge 원가 {avg:,.0f}) - "
-                                         f"익절·손절 판정 보류, 시간 상한·15:20 청산은 그대로")
+                                         f"익절·손절 판정 보류, 시간 상한·당일 청산은 그대로")
     pnl = px / avg - 1.0 if priced else 0.0
     tp, sl, hold = _sp.exits()
     try:
@@ -7486,7 +7548,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         held_min = 0.0
     reason = None
     if closing and mode == "all":
-        reason = f"{_sp.prefix}_CLOSE_1520"
+        reason = f"{_sp.prefix}_CLOSE_{close_t:%H%M}"
     elif priced and pnl <= -sl:
         reason = f"{_sp.prefix}_SL_{sl * 100:.2f}PCT"
     elif priced and mode == "all" and pnl >= tp:
@@ -7507,7 +7569,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         return
     api.trade_lock_until.pop(norm, None)          # the buy's cooldown never delays an exit
     log(f"{_sp.tag} {label} | 청산 {reason} | qty={qty_e} 원가={avg:,.0f} 현재가={px:,.0f}({src}) 손익={pnl * 100:+.2f}%")
-    if api.place_sell_order(norm, qty_e, now, reason, nxt_pre, price=px if px > 0 else None, code_name=name,
+    if api.place_sell_order(norm, qty_e, now, reason, nxt_px, price=px if px > 0 else None, code_name=name,
                             strategy=_sp.key):
         if reason.startswith(f"{_sp.prefix}_SL"):
             day = r023.edge_day(st, now.strftime("%Y%m%d"), _sp.key)
@@ -7679,6 +7741,7 @@ def run_scheduled_liquidations(
         state["done_1520"] = False
         state["done_1959"] = False
         state["auto_sell_skip_logged"] = False
+        state["day_close_off_logged"] = False
 
     # [2026-11-12] AUTO_SELL_MODE "stop_only"/"off": 예약 청산(15:20 / NXT 19:59)도 하지 않는다 - 매도는 사용자가 직접 한다.
     if str(AUTO_SELL_MODE).strip().lower() in ("stop_only", "off"):
@@ -7686,6 +7749,15 @@ def run_scheduled_liquidations(
             state["auto_sell_skip_logged"] = True
             held = [c for c, p in api.get_open_positions().items() if int(p.get("quantity", 0) or 0) > 0]
             log(f"  [AUTO SELL   ] scheduled liquidation skipped | AUTO_SELL_MODE={AUTO_SELL_MODE} | open positions={len(held)} (manual sell)")
+        return
+
+    # [2026-12-03] (user 2026-12-03) 당일 청산 off (r001 DAY_CLOSE_ENABLED False): no 15:20 / 19:59 close - the holdings stay and are
+    # managed by their sell conditions on the next days too
+    if not day_close_on():
+        if not state.get("day_close_off_logged") and current_time >= REGULAR_FORCE_EXIT:
+            state["day_close_off_logged"] = True
+            held = [c for c, p in api.get_open_positions().items() if int(p.get("quantity", 0) or 0) > 0]
+            log(f"  [REG CLS SKIP] 당일 청산 꺼짐 (DAY_CLOSE_ENABLED=False) - 15:20 / 19:59 청산 안 함 | 보유 {len(held)}종목은 다음 날에도 매도 조건으로 관리")
         return
 
     if not state["done_1520"] and current_time >= REGULAR_FORCE_EXIT:
@@ -7727,10 +7799,17 @@ def run_scheduled_liquidations(
     if nxt_trading_enabled() and (not state["done_1959"]) and current_time >= AFTERNOON_NXT_FORCE_EXIT:
         state["done_1959"] = True
         for code, pos in list(api.get_open_positions().items()):
+            if getattr(api, "is_edge_symbol", lambda _c: False)(code) is True:
+                # [2026-12-03 Codex] an Edge AI / VWAP holding of an NXT symbol is closed here too (its own book quantity, the
+                # same marketable NXT limit) - the symbol scan stops before 19:59:50, so its own manager may not reach it
+                if (nxt_map[code] if code in nxt_map else is_nxt_tradeable(code)):
+                    try:
+                        _side_day_close_nxt(api, code, current_dt, watch_map.get(code) or _SYMBOL_NAME_MAP.get(code) or code)
+                    except Exception as exc:
+                        log(f"  [NXT CLS MISS] {_sym_label(code)} | side close error: {exc}")
+                continue
             if code not in watch_map:
                 continue
-            if getattr(api, "is_edge_symbol", lambda _c: False)(code) is True:
-                continue                          # [2026-11-25] Edge AI live is a regular-session strategy
             if rule_off_holds():                  # [2026-12-02] rule trade OFF: no 19:59 close of rule holdings (user 2026-12-02)
                 log(f"  [NXT CLS SKIP] {_sym_label(code)} | RULE_OFF (규칙 매매 꺼짐 - 직접 관리)")
                 continue
@@ -7789,6 +7868,53 @@ def run_scheduled_liquidations(
             )
 
 
+def _side_day_close_nxt(api: TradingAPI, code: str, now: datetime, name: str) -> None:
+    """[2026-12-03 Codex] the 19:59:50 day close of an Edge AI / VWAP holding of an NXT symbol (매매 시간 = 프리 / 애프터): the side
+    book's quantity only (shares bought by hand stay), one marketable NXT limit like the rule close, the wall-clock deadline checked.
+    Nothing when the method's real orders are off and its holdings are handed to the user (side_live_exits_off)."""
+    norm = str(code).zfill(6)
+    side = r023.side_of(getattr(api, "_fills", None), norm)
+    if side not in r023.SIDE:
+        return
+    sp = _side_spec(side)
+    if side_live_exits_off(side):
+        log(f"  [NXT CLS SKIP] {_sym_label(norm)} | {sp.ko} 실전 꺼짐 - 직접 관리")
+        return
+    qty = int(api.edge_quantity(norm))
+    pending = api.pending_orders.get(norm)
+    if qty <= 0 or (pending is not None and pending.get("side") == "sell"):
+        return
+    if pending is not None and pending.get("side") == "buy":
+        # [Codex round 2] the rest of a side buy is cancelled first (one order of a symbol is tracked at a time), the sell next pass
+        api._edge_cancel_buy(norm, pending, now)
+        log(f"  [NXT CLS HOLD] {_sym_label(norm)} | {sp.ko} 매수 잔량 취소 확인 뒤 청산")
+        return
+    submit_dt = max(now, datetime.now())
+    if submit_dt.time() >= AFTERNOON_NXT_END:
+        log(f"  [NXT CLS MISS] {_sym_label(norm)} | {sp.ko} DEADLINE_PASSED now={submit_dt:%H:%M:%S.%f}")
+        return
+    live_px = None
+    try:
+        live_px = fetch_live_price(norm, submit_dt, True)
+    except Exception as exc:
+        log(f"  [NXT CLOSE   ] {_sym_label(norm)} | live price fetch failed: {exc}")
+    pos = api.positions.get(norm) or {}
+    price = float(live_px or pos.get("current_price") or 0.0)
+    if price <= 0:
+        log(f"  [NXT CLS HOLD] {_sym_label(norm)} | {sp.ko} INVALID_PRICE")
+        return
+    limit_px = price
+    if int(NXT_FORCE_EXIT_BID_TICKS) > 0:
+        bid_px, _ask_px = _fetch_bid_ask_price(norm, "NX")
+        limit_px = float(marketable_sell_limit(bid_px, price, int(NXT_FORCE_EXIT_BID_TICKS)))
+    reason = f"{sp.prefix}_CLOSE_{AFTERNOON_NXT_FORCE_EXIT:%H%M}"
+    if datetime.now().time() >= AFTERNOON_NXT_END:      # [Codex round 2] the lookups took time: no order after 20:00
+        log(f"  [NXT CLS MISS] {_sym_label(norm)} | {sp.ko} DEADLINE_PASSED after the price lookups")
+        return
+    log(f"  [NXT CLOSE   ] {_sym_label(norm)} | {sp.ko} {reason} | price={price:,.0f} limit={limit_px:,.0f} qty={qty}")
+    api.trade_lock_until.pop(norm, None)
+    api.place_sell_order(norm, qty, submit_dt, reason, True, price=price, code_name=name, limit_price=limit_px, strategy=sp.key)
+
 def _nxt_force_exit_pending(now: datetime, state: dict) -> bool:
     """[2026-10-05] NXT 당일 청산(19:59:58)이 아직 안 됐고 청산 시각 AFTERNOON_NXT_FORCE_EXIT_PREP_SECONDS초 전
     이후인가. 청산 시각이 지나도 미처리면 계속 True(Codex 2차: 긴 API 호출로 대기 구간을 건너뛰어도 종목 감시를
@@ -7797,6 +7923,8 @@ def _nxt_force_exit_pending(now: datetime, state: dict) -> bool:
         return False
     if str(AUTO_SELL_MODE).strip().lower() in ("stop_only", "off"):
         return False   # [2026-11-12] no scheduled liquidation in the manual-sell modes: nothing to wait for
+    if not day_close_on():
+        return False   # [2026-12-03 Codex] 당일 청산 off: no 19:59:50 close to wait for - the scan goes on
     target = datetime.combine(now.date(), AFTERNOON_NXT_FORCE_EXIT)
     return now >= target - timedelta(seconds=AFTERNOON_NXT_FORCE_EXIT_PREP_SECONDS)
 
@@ -8302,6 +8430,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 실패 - 처음 분할 그대로 시작: {exc}")
     exit_shadow = _make_exit_shadow_runner(date_str)
     sell_services.exit_live = _make_exit_live_manager(date_str)   # [2026-11-15] None unless EXIT_ENGINE_MODE="live"
+    _wire_force_off(sell_services.exit_live, lambda c: nxt_map.get(str(c).zfill(6), False))   # [2026-12-03]
     global _ENTRY_SHADOW
     _ENTRY_SHADOW = _make_entry_shadow(date_str)                  # [2026-11-15] r028 entry engine shadow (no orders)
     sell_services.is_regular_session = is_regular_session
@@ -8374,6 +8503,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     log(f"  [ENTRY ENGINE] close error: {exc}")
             _ENTRY_SHADOW = _make_entry_shadow(date_str)
             sell_services.exit_live = _make_exit_live_manager(date_str)  # [2026-11-15] live engine state is per day
+            _wire_force_off(sell_services.exit_live, lambda c: nxt_map.get(str(c).zfill(6), False))   # [2026-12-03]
             risk.reset()
             post_buy_bb_drop_state.clear()
             breakeven_fail_state.clear()
@@ -8472,7 +8602,10 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 for _ec in sorted(api.edge_codes()):
                     try:
                         if is_regular_session(current_dt):
-                            _edge_live_manage(api, _ec, watch_map.get(_ec) or _SYMBOL_NAME_MAP.get(_ec) or _ec, current_dt)
+                            # [2026-12-03 Codex] with its NXT eligibility: an NXT symbol is not closed on KRX at 15:20 while orders go out
+                            # in the NXT sessions (its day close is 19:59:50)
+                            _edge_live_manage(api, _ec, watch_map.get(_ec) or _SYMBOL_NAME_MAP.get(_ec) or _ec, current_dt,
+                                              nxt_map[_ec] if _ec in nxt_map else is_nxt_tradeable(_ec))
                         elif api.edge_quantity(_ec) > 0:
                             _edge_note(api, _ec, "left", f"  [EDGE LIVE   ] {_sym_label(_ec)} | 정규장 마감 뒤 Edge 잔량 "
                                                          f"{api.edge_quantity(_ec)}주 - 다음 정규장에서 청산 (확인 필요)", 1800.0)
@@ -8622,7 +8755,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 if _nxt_force_exit_pending(datetime.now(), liquidation_state):
                     break  # [2026-10-05] NXT 당일 청산 대기 구간 진입 - 다음 턴에서 대기 후 청산
                 name = watch_map.get(code) or _SYMBOL_NAME_MAP.get(code) or code
-                nxt_tradeable = nxt_map.get(code, False)
+                # [2026-12-03 Codex] a held symbol outside the watchlist (a carried holding) gets its real NXT eligibility
+                nxt_tradeable = nxt_map[code] if code in nxt_map else is_nxt_tradeable(code)
                 symbol_label = _symbol_log_label(code, name)
                 if not can_trade_code_now(current_dt, nxt_tradeable):
                     log(f"  [SKIP        ] {symbol_label} | can_trade_code_now=False | time={current_dt:%H:%M:%S} nxt={nxt_tradeable}")
@@ -8642,7 +8776,12 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 if pos is not None and pos.get("quantity", 0) > 0 and rule_off_holds():
                     _edge_note(api, code, "rule_off", f"  [🔴HOLD SKIP ] {symbol_label} | RULE_OFF (규칙 매매 꺼짐 - 보유분 매도 안 함, 직접 관리)", 600.0)
                     continue
-                if pos is not None and pos.get("quantity", 0) > 0 and not _is_today_buy_position(code, pos, date_str, traded_today):
+                # [2026-12-03] (user 2026-12-03) 당일 청산 off: what the bot bought on an earlier day was not closed - it is managed by
+                # the sell conditions now (the bot's own shares only; a holding bought by hand stays outside)
+                # [Codex 2026-12-03] only with AUTO_SELL_SCOPE bot_only: every sell is then capped to the bot's shares (scope "all"
+                # would sell the whole account quantity, shares bought by hand included)
+                if (pos is not None and pos.get("quantity", 0) > 0 and not _is_today_buy_position(code, pos, date_str, traded_today)
+                        and not (not day_close_on() and api.sells_bot_quantity_only() and api.bot_quantity(code) > 0)):
                     log(f"  [🔴HOLD SKIP ] {symbol_label} | NOT_TODAY_BUY_POSITION")
                     continue
                 # [2026-11-13] AUTO_SELL_SCOPE="bot_only": 봇이 산 수량이 없는 보유분(MTS 직접 매수)은 매도 평가하지 않는다.

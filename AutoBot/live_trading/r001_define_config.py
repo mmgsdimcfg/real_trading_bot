@@ -1702,7 +1702,7 @@ VWAP_LIVE_ENTRY_END = dt_time(14, 50)
 #   뒤 취소), 한도는 정규장과 공용. 청산: 장전에도 익절 / 손절 / 보유 시간을 NXT 현재가로 판정해 NXT 지정가로 매도, 08:50 에 남은
 #   보유분은 정규장으로 넘겨 09:00 부터 종전대로 청산 (08:50~09:00 은 청산 불가 구간). 장후 NXT 는 신규 매수 마감(14:50) 뒤라 해당 없음.
 #   r003 재시작 후 적용. 롤백: False.
-VWAP_LIVE_NXT_PRE = True
+VWAP_LIVE_NXT_PRE = False   # [2026-12-03] 기본 꺼짐 (사용자 결정: Edge AI / VWAP 신규 매수는 정규장만, 12/01~02 장전 매수 7건 모두 손실 쪽)
 VWAP_LIVE_NXT_PRE_ENTRY_START = dt_time(8, 0)
 VWAP_LIVE_NXT_PRE_ENTRY_END = dt_time(8, 40)   # 이 시각부터 장전 신규 매수 없음 (보유분 청산은 08:50 까지 계속)
 VWAP_NXT_PRE_FIRST_BAR_BY = dt_time(8, 10)     # 장전 첫 1분봉이 이 시각까지 없으면 그날 장전 VWAP / 시가가 아니므로 판정 안 함
@@ -1918,6 +1918,11 @@ AFTERNOON_NXT_FORCE_EXIT_PREP_SECONDS = 15
 AFTERNOON_NXT_FORCE_EXIT_PRESYNC_SECONDS = 3
 # 세션 종료 컷오프에서 전량 청산 강제 여부
 SESSION_FORCE_CLOSE_ALL_AT_CUTOFF = True
+# [2026-12-03] 당일 청산 (사용자 요청 - 규칙 / Edge AI / VWAP 공통, 앱 제어 탭 매매 시간 옆):
+#   True (기본, 이전 동작) = 매매 시간 끝에 보유분 정리 - 매매 시간 "프리 / 애프터 + 정규장"(ENABLE_NXT_TRADING)이면 NXT 거래 가능 종목은
+#   19:59:50, 그 외 종목은 15:20. "정규장만"이면 모두 15:20. (규칙 적응형 엔진의 15:15 강제 청산도 NXT 종목은 19:59 기준으로)
+#   False = 당일 청산을 하지 않고 다음 날에도 봇이 그 방식의 청산 규칙(손절 / 익절 / 시간 등)으로 관리 (전날 봇이 산 보유분 포함).
+DAY_CLOSE_ENABLED = True
 # [2026-11-11] 감시목록(r004) 밖의 보유 종목을 봇이 관리할지. False(기본) = 감시목록에 없는 보유 종목은 사지도 팔지도 않는다
 # (매도 평가 제외 [HOLD SKIP] NOT_IN_WATCHLIST, 15:20/19:59 청산은 종전부터 감시목록 종목만). 20261111 12:02 GS건설을 감시목록에서
 # 뺀 뒤 재시작하자 계좌에서 복원된 당일 매수 포지션에 ATR 손절이 바로 걸려 매도됨 - 사용자: 감시 대상에서 빠지면 매매에서도 빠져야

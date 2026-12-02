@@ -643,7 +643,9 @@ export const VWAP_STEPS: [string, string][] = [
   ['60틱봉', 'MA5/MA15 골든크로스 60초 이내 + 체결 밀도'],
   ['안전장치', '추격 제한 · 급락 방지 · 데이터 최신성'],
 ];
-export const VWAP_EXIT_NOTE = 'VWAP 매매로 산 종목은 익절 % / 손절 % / 보유 시간 중 먼저 닿는 것으로 팔고, 남으면 15:20 장 마감에 청산합니다. 세 값 모두 0보다 커야 합니다. r003 재시작 후 새 매수부터 적용됩니다.';
+/** [2026-12-03] (user 2026-12-03: the close follows 매매 시간 and 당일 청산) */
+export const vwapExitNote = (close: string): string =>
+  `VWAP 매매로 산 종목은 익절 % / 손절 % / 보유 시간 중 먼저 닿는 것으로 팔고, 남으면 ${close}. 세 값 모두 0보다 커야 합니다. r003 재시작 후 새 매수부터 적용됩니다.`;
 /** which paper book the 가상 매매 tab shows: the Edge AI trade (edge_only_* files) or the VWAP trade (vwap_paper_* files) */
 export type PaperBook = 'edge' | 'vwap';
 export const PAPER_BOOKS: PaperBook[] = ['edge', 'vwap'];
@@ -699,8 +701,8 @@ export const EDGE_LIVE_ON_WARNING =
 /** the server keys that together decide whether new Edge AI live buys can start (r003 _edge_live_config_ok) */
 export const EDGE_LIVE_GATE_KEYS: string[] = [EDGE_LIVE_KEY, 'EDGE_ONLY_MODE', 'AUTO_SELL_MODE'];
 /** what is true for shares the edge strategy bought, whatever the sell settings say */
-export const EDGE_LIVE_EXIT_NOTE =
-  'Edge AI 실제 매매로 산 수량은 자동 매도 설정과 무관하게 Edge 청산 기준(손절 / 익절 / 보유 시간 / 15:20)으로 자동 매도됩니다.';
+export const edgeLiveExitNote = (close: string): string =>
+  `Edge AI 실제 매매로 산 수량은 자동 매도 설정과 무관하게 Edge 청산 기준(손절 / 익절 / 보유 시간)으로 자동 매도되고, 남으면 ${close}.`;
 
 /** [2026-11-25] the rule strategy's own exits (server r001 RULE_EXIT_TP_PCT / RULE_EXIT_SL_PCT (%) / RULE_EXIT_HORIZON_MIN,
  *  r006 _c03_common_exit_bounds) - apart from the Edge AI ones (user: two input rows). Same kinds, ranges and value types */
@@ -712,7 +714,7 @@ export function ruleExitChanges(v: Record<PaperExitKind, number>): Record<string
 }
 /** how the rule strategy's exits act on its positions */
 export const COMMON_EXIT_NOTE =
-  '값을 넣은 항목만 규칙 매매 보유분에 적용됩니다 (빈칸은 미적용). 기존 규칙 청산(분할 익절·트레일링·적응형 엔진·15:20)은 그대로 두고, ' +
+  '값을 넣은 항목만 규칙 매매 보유분에 적용됩니다 (빈칸은 미적용). 기존 규칙 청산(분할 익절·트레일링·적응형 엔진·당일 청산)은 그대로 두고, ' +
   '익절 % 도달 / 손절 % 도달 / 보유 시간 경과 중 먼저 닿으면 잔량 전부를 매도합니다. 정규장에서만, 자동 매도가 전체일 때만 판정합니다. r003 재시작 후 적용.';
 
 /** [2026-11-25] the limits of the Edge AI live orders (r001 EDGE_LIVE_*; the ranges are r016's EDGE_LIVE_RANGES) */
@@ -913,4 +915,24 @@ export function edgeLabelKo(m: EdgeModelInfo): string {
   const tp = m.tp ?? '?';
   const sl = m.sl ?? '?';
   return m.target === 'y_tp' ? `손절(-${sl}%) 전에 +${tp}% 도달` : `+${tp}% / -${sl}% / ${m.horizon ?? '?'}분 순손익 > 0`;
+}
+
+// ---- [2026-12-03] 당일 청산 (server r001 DAY_CLOSE_ENABLED, user 2026-12-03) --------------------------------------------------------
+/** true (server default) = holdings are closed at the end of 매매 시간 (NXT-tradeable symbols 19:59:50 when 프리 / 애프터 is on, else
+ *  15:20); false = no day close - the rule / Edge AI / VWAP exits manage them on the next days too */
+export const DAY_CLOSE_KEY = 'DAY_CLOSE_ENABLED';
+export function parseDayClose(data: unknown): PaperModeState | null {
+  const v = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values?.[DAY_CLOSE_KEY];
+  if (!v || typeof v.effective !== 'boolean') return null;
+  return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
+}
+/** how a holding ends its day, for the notes: `hoursAll` = 매매 시간 프리 / 애프터 + 정규장, `dayClose` = 당일 청산 on */
+export function closeTextOf(hoursAll: boolean, dayClose: boolean): string {
+  if (!dayClose) return '당일 청산 없이 다음 날에도 청산 기준으로 관리합니다';
+  return hoursAll ? 'NXT 거래 가능 종목은 19:59:50, 그 외는 15:20 에 당일 청산합니다' : '15:20 에 당일 청산합니다';
+}
+/** the short form for chips: "19:59:50 (NXT) / 15:20", "15:20", "안 함" */
+export function closeChipOf(hoursAll: boolean, dayClose: boolean): string {
+  if (!dayClose) return '안 함';
+  return hoursAll ? '19:59:50 (NXT) / 15:20' : '15:20';
 }

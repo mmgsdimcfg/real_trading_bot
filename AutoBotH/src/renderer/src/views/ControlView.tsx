@@ -73,7 +73,7 @@
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, VWAP_EXIT_NOTE, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitChanges, paperExitInput, type PaperExitKind, type PaperExitState, comboChanges, comboLabel, TRADE_KIND_KO, type TradeKind, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, EDGE_LIVE_EXIT_NOTE, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits } from '../../../shared/paper';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitChanges, paperExitInput, type PaperExitKind, type PaperExitState, comboChanges, comboLabel, TRADE_KIND_KO, type TradeKind, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos } from '../../../shared/methodUnits';
@@ -199,7 +199,7 @@ function ProfileInfo({ current, children }: { current: RiskProfile; children?: R
           </table>
           <p className="muted small">
             모든 프로파일에서 같은 것: 하드스탑 -3.5% (매수 4분 뒤 활성, 10초 확인), ATR 손절 1.5×ATR·최소 -3.5% (4분 뒤, 20초 확인), 1차 익절 +3.0%에 40% (ATR 연동), 이익 잠금 +1.0% 뒤
-            -0.4% 반납 시 전량, 15:20 정규장 청산 (자동매매 시간이 08:00~20:00 이면 NXT 가능 종목은 19:59:50). 값은 서버 live_trading/risk_profiles/*.json 기준이며 바꾼 프로파일은 다음 실행/재시작부터
+            -0.4% 반납 시 전량, 당일 청산은 제어 탭의 매매 시간 · 당일 청산 설정을 따름 (정규장만 15:20 / 프리 · 애프터면 NXT 가능 종목 19:59:50). 값은 서버 live_trading/risk_profiles/*.json 기준이며 바꾼 프로파일은 다음 실행/재시작부터
             적용됩니다.
           </p>
         </div>
@@ -610,15 +610,37 @@ export function ControlView() {
   const hoursAll = !!nxt?.effective && (nxtTrade ? nxtTrade.effective : true);
   const hoursRunning = nxt && nxt.running !== null ? nxt.running && (nxtTrade ? nxtTrade.running !== false : true) : null;
   const hoursPending = !!nxt && !!st?.running && hoursRunning !== null && hoursRunning !== hoursAll;
+  // [2026-12-03] (user 2026-12-03) 당일 청산 (server DAY_CLOSE_ENABLED): with 매매 시간 it decides when / whether holdings close for the day
+  const dayCloseSt = control.dayClose;
+  const dayCloseOn = dayCloseSt ? dayCloseSt.effective !== 'false' : true;
+  const dayClosePending = !!dayCloseSt && !!st?.running && dayCloseSt.running !== null && (dayCloseSt.running !== 'false') !== dayCloseOn;
+  const closeText = closeTextOf(hoursAll, dayCloseOn);
+  const setDayClose = async (on: boolean) => {
+    if (!dayCloseSt || on === dayCloseOn) return;
+    const text = on
+      ? `규칙 · Edge AI · VWAP 매매 보유분을 매매 시간 끝에 정리합니다: ${closeTextOf(hoursAll, true)}.`
+      : '당일 청산을 하지 않습니다. 보유분은 다음 날로 넘어가고, 다음 날에도 봇이 각 방식의 청산 기준(손절 · 익절 · 보유 시간 등)으로 관리합니다.\n'
+        + '보유 시간 기준은 날을 넘겨 계산되므로 다음 날 장 시작 뒤 바로 시간 청산될 수 있습니다. 가상 매매 기록은 지금처럼 장 마감에 정리됩니다.';
+    if (!window.confirm(`당일 청산: ${on ? '켬' : '끔'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
+    setModeBusy(true);
+    try {
+      const r = await window.api.ctlSet({ [DAY_CLOSE_KEY]: on }, { quick: true });
+      const rej = r.data?.rejected?.[DAY_CLOSE_KEY];
+      if (!r.ok || rej) window.alert(`당일 청산 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+      else bumpHistory();
+    } finally {
+      setModeBusy(false);
+    }
+  };
   const setHours = async (all: boolean) => {
     if (!nxt || all === hoursAll) return;
     if (!all && !nxtTrade) return void window.alert('서버가 매매 시간 설정(ENABLE_NXT_TRADING)을 모릅니다. 서버 코드 갱신 후 바꿀 수 있습니다.');
     const text = all
       ? '프리 / 애프터(NXT 08:00~08:50, 15:30~20:00)와 정규장 모두에서 매매합니다.\n'
-        + 'NXT 거래 가능 종목은 19:59:50 에, 나머지는 15:20 에 당일 청산합니다.'
+        + (dayCloseOn ? 'NXT 거래 가능 종목은 19:59:50 에, 나머지는 15:20 에 당일 청산합니다 (규칙 · Edge AI · VWAP 공통).' : '당일 청산은 꺼져 있습니다 (다음 날에도 청산 기준으로 관리).')
         + (nxt.effective ? '' : '\n\n모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).')
-      : '정규장(09:00~15:30)에서만 매매합니다. NXT 시간에는 주문이 나가지 않고, 당일 매수분은 15:20 에 청산합니다.\n'
-        + '15:20 에 청산되지 않고 남은 보유분은 NXT 시간에 손절도 나가지 않으니 직접 처리해야 합니다.\n\n'
+      : '정규장(09:00~15:30)에서만 매매합니다. NXT 시간에는 주문이 나가지 않고, ' + (dayCloseOn ? '보유분은 15:20 에 당일 청산합니다.\n' : '당일 청산은 꺼져 있어 보유분은 다음 날 정규장에서 관리합니다.\n')
+        + '정규장 밖에서는 손절도 나가지 않습니다.\n\n'
         + '차트 · 현재가 등 조회 화면과 모니터링 시간은 그대로입니다.';
     if (!window.confirm(`매매 시간: ${all ? '프리 / 애프터 + 정규장' : '정규장만'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
@@ -648,11 +670,11 @@ export function ControlView() {
     }
     const text =
       next === 'all'
-        ? '봇이 익절·트레일링·손절·당일 청산(15:20 / NXT 19:59)을 모두 자동으로 합니다.\n서버 EXIT_ENGINE_MODE=live(기본)이면 적응형 청산 엔진(분할 익절·고점 되돌림·손절·15:15 청산)이 매도를 판정합니다.'
+        ? `봇이 익절·트레일링·손절을 자동으로 하고, ${closeText}.\n서버 EXIT_ENGINE_MODE=live(기본)이면 적응형 청산 엔진(분할 익절·고점 되돌림·손절·15:15 청산 - NXT 종목은 프리/애프터 설정 시 19:59 기준)이 매도를 판정합니다.`
         : next === 'stop_only'
           ? '봇은 수수료+거래세 포함 순손익 -2% 손절만 자동으로 매도합니다.\n익절·트레일링·당일 청산은 하지 않으므로 직접 매도해야 하고, 팔지 않으면 다음 날로 넘어갑니다.'
           : '봇은 어떤 매도도 하지 않습니다(손절 포함). 모든 매도를 직접 해야 하고, 팔지 않으면 다음 날로 넘어갑니다.';
-    const edgeNote = control.edgeLive ? `\n\n단, ${EDGE_LIVE_EXIT_NOTE}` : '';
+    const edgeNote = control.edgeLive ? `\n\n단, ${edgeLiveExitNote(closeText)}` : '';
     if (!window.confirm(`자동 매도: ${AUTO_SELL_KO[next]}\n\n${text}${edgeNote}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
@@ -968,8 +990,19 @@ export function ControlView() {
             </button>
           </span>
           {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {hoursRunning ? '프리 / 애프터 + 정규장' : '정규장만'})</span>}
+          {/* [2026-12-03] (user 2026-12-03) 당일 청산 next to 매매 시간 - the rule / Edge AI / VWAP holdings, one switch */}
+          <b className="tm-hours-gap">당일 청산</b>
+          <span className="seg" title={dayCloseSt ? `서버 DAY_CLOSE_ENABLED - 켬: ${closeTextOf(hoursAll, true)} · 끔: 다음 날에도 청산 기준으로 관리 (규칙 · Edge AI · VWAP 공통)` : '서버가 당일 청산 설정(DAY_CLOSE_ENABLED)을 모릅니다 - 서버 코드 갱신 필요'}>
+            <button type="button" className={dayCloseSt && dayCloseOn ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => void setDayClose(true)}>
+              켬
+            </button>
+            <button type="button" className={dayCloseSt && !dayCloseOn ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => void setDayClose(false)}>
+              끔
+            </button>
+          </span>
+          {dayClosePending && <span className="badge-warn">→ r003 재시작 후 적용</span>}
           <span className="muted small">
-            {hoursAll ? '08:00~20:00 매매 (NXT 가능 종목 19:59:50 청산, 그 외 15:20)' : '09:00~15:30 매매 (15:20 청산)'} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
+            {hoursAll ? '08:00~19:59 매매' : '09:00~15:20 매매'} · {closeText} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
           </span>
         </div>
         <p className="muted small tm-units-note">
@@ -1019,7 +1052,7 @@ export function ControlView() {
                       {RULE_EXIT_CHIPS[autoSellMode].title}
                     </div>
                     <div className="chips">
-                      {RULE_EXIT_CHIPS[autoSellMode].chips.map(([label, val]) => (
+                      {RULE_EXIT_CHIPS[autoSellMode].chips.map(([label, v]) => [label, label === '당일 청산' ? closeChipOf(hoursAll, dayCloseOn) : label === '강제 청산' && (hoursAll || !dayCloseOn) ? (dayCloseOn ? '15:15 (NXT 종목 제외)' : '안 함') : v] as [string, string?]).map(([label, val]) => (
                         <span key={label + (val || '')} className="chip">
                           {label}
                           {val && <b className={val.startsWith('-') ? 'dn' : val.startsWith('+') ? 'up' : ''}>{val}</b>}
@@ -1234,7 +1267,7 @@ export function ControlView() {
                 {control.vwapExit && (
                   <div className="tm-sec">
                     <div className="tm-lab">
-                      청산 방식 <i>먼저 닿는 것 · 남으면 15:20 청산</i>
+                      청산 방식 <i>먼저 닿는 것 · 남으면 {closeChipOf(hoursAll, dayCloseOn) === '안 함' ? '다음 날에도 관리' : `당일 청산 ${closeChipOf(hoursAll, dayCloseOn)}`}</i>
                     </div>
                     <RuleExitEdit st={control.vwapExit} vwap disabled={busy || !connected || modeBusy} />
                   </div>
@@ -1585,7 +1618,16 @@ const exitText = (k: PaperExitKind, v: number | null | undefined): string =>
  *  [2026-11-25] user: the boxes looked filled but Backspace did nothing - they were empty and showed the model's value as the
  *  placeholder. Now a box holds real text: the stored value, or (stored 0, paper) the model's value it stands for; that text can be
  *  erased like any input. An empty box is not saved (a notice says so); typing 0 stores 0 = the model's / server's value */
+/** [2026-12-03] how holdings end the day under the stored 매매 시간 + 당일 청산 (for the exit dialogs) */
+function useCloseText(): string {
+  const control = useStore((s) => s.control);
+  const nxt = control.nxt;
+  const hoursAll = !!nxt?.effective && (nxt.trade ? nxt.trade.effective : true);
+  return closeTextOf(hoursAll, control.dayClose ? control.dayClose.effective !== 'false' : true);
+}
+
 function PaperExitEdit({ st, model, real, disabled }: { st: PaperExitState; model: EdgeModelInfo | null; real: boolean; disabled: boolean }) {
+  const closeText = useCloseText();
   const modelOf = (k: PaperExitKind) => (model ? model[k] : null);
   /** the number a box shows for the stored value: the value itself, or (stored 0, paper) the model's value in use; 0 = nothing to show */
   const shown = (k: PaperExitKind): number => {
@@ -1626,7 +1668,7 @@ function PaperExitEdit({ st, model, real, disabled }: { st: PaperExitState; mode
     if (
       !window.confirm(
         real
-          ? `Edge AI 청산 기준 (실제 주문)\n\n${lines}${note}\n\nEdge AI 실제 매도 기준이 바뀝니다. r003 재시작 후부터 이미 보유한 종목에도 적용됩니다.\n${EDGE_LIVE_EXIT_NOTE}\n(Edge AI 단독 방식 edge 는 자동 매도가 전체일 때만 적용) 바꿀까요?`
+          ? `Edge AI 청산 기준 (실제 주문)\n\n${lines}${note}\n\nEdge AI 실제 매도 기준이 바뀝니다. r003 재시작 후부터 이미 보유한 종목에도 적용됩니다.\n${edgeLiveExitNote(closeText)}\n(Edge AI 단독 방식 edge 는 자동 매도가 전체일 때만 적용) 바꿀까요?`
           : `Edge AI 청산 기준 (가상 매매)\n\n${lines}${note}\n\n실제 주문은 없습니다. r003 재시작 후 새 가상 매수부터 적용되고, 이미 있는 가상 보유는 매수 때 정한 기준 그대로입니다. 가상 매매와 Edge AI 실주문 방식이 같은 값을 씁니다. 바꿀까요?`,
       )
     )
@@ -1713,6 +1755,7 @@ const RULE_EXIT_DEFAULT_TITLE =
  *  _c03_common_exit_bounds): an empty box = 0 = that bound is not applied. The rule exits stay; a set bound reached first sells all */
 /** [2026-11-27] `vwap`: the VWAP trade's exits (server VWAP_TRADE_TP_PCT / SL_PCT / HORIZON_MIN) - all three required (> 0) */
 function RuleExitEdit({ st, disabled, vwap = false }: { st: PaperExitState; disabled: boolean; vwap?: boolean }) {
+  const closeText = useCloseText();
   const fromState = (): Record<PaperExitKind, string> => ({
     tp: st.tp.effective > 0 ? String(st.tp.effective) : '',
     sl: st.sl.effective > 0 ? String(st.sl.effective) : '',
@@ -1733,7 +1776,7 @@ function RuleExitEdit({ st, disabled, vwap = false }: { st: PaperExitState; disa
     const v = vals as Record<PaperExitKind, number>;
     const lines = PAPER_EXIT_KINDS.map((k) => `${EXIT_KO[k]}: ${meaning(k, v[k])}`).join('\n');
     const ask = vwap
-      ? `${what}\n\n${lines}\n\n${VWAP_EXIT_NOTE}\n바꿀까요?`
+      ? `${what}\n\n${lines}\n\n${vwapExitNote(closeText)}\n바꿀까요?`
       : `규칙 매매 청산 기준 (실제 주문)\n\n${lines}\n\n${COMMON_EXIT_NOTE}\n이미 보유한 규칙 매매 종목에도 적용됩니다. 바꿀까요?`;
     if (!window.confirm(ask)) return;
     setSaving(true);

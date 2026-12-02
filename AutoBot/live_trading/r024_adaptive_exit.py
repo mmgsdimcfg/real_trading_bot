@@ -1018,6 +1018,18 @@ class ExitDecisionEngine:
         self.stop = StopLoss(self.cfg)
         self._force_start = _parse_hhmm(self.cfg.force_start)
         self._force_market = _parse_hhmm(self.cfg.force_market)
+        # [2026-12-03] (user 2026-12-03) code -> True when the 15:15 time exit does not apply to it (r003 sets it: 당일 청산 off, or an
+        # NXT-tradeable symbol while orders go out in the NXT sessions - its day close is 19:59:50). None = always applies (as before)
+        self.force_off: Callable[[str], bool] | None = None
+
+    def _force_skipped(self, code: str) -> bool:
+        """[2026-12-03] the force_off hook; an error keeps the time exit (fail-safe = sell as before)"""
+        if self.force_off is None:
+            return False
+        try:
+            return bool(self.force_off(code))
+        except Exception:
+            return False
 
     # -- lifecycle ---------------------------------------------------------------------------------
     def open_position(self, code: str, entry_price: float, qty: int, now: datetime,
@@ -1180,7 +1192,7 @@ class ExitDecisionEngine:
         cands: list[ExitIntent] = []
         # FORCE (time based, runs even with dead data - section 17 C7 / ※2)
         t = now.time()
-        if t >= self._force_start and st.held_qty > 0:
+        if t >= self._force_start and st.held_qty > 0 and not self._force_skipped(st.code):
             market = t >= self._force_market or mode in ("DEAD", "SAFE")
             cands.append(self._make(st, snap, "FORCE", st.held_qty, "FORCE_EXIT", market_ok=market, mode=mode))
 

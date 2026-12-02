@@ -293,6 +293,7 @@ class NxtPreOrderTest(VwapLiveTest):
 
     def test_a_vwap_holding_is_closed_in_the_pre_market_on_nxt(self):
         pos = {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 10_000.0}}
+        r003._LAST_QUOTE_MKT["005930"] = "NX"                                 # [2026-12-03] an NXT price (a KRX one is no exit)
         with mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True):
             for now, nxt, sells in ((self.PRE, True, True), (self.PRE, False, False), (self.PRE.replace(minute=55), True, False)):
                 api = _api(side_state(r023.VWAP), dict(pos))
@@ -305,13 +306,17 @@ class NxtPreOrderTest(VwapLiveTest):
                     args, kw = sell.call_args
                     self.assertEqual((args[3], args[4], kw["strategy"]), ("VWAP_SL_1.27PCT", True, r023.VWAP))
                     self.assertEqual(px.call_args[0][2], True)                   # the NXT price
-            # an Edge AI holding is not touched before 09:00
+            # [2026-12-03] (user 2026-12-03: holdings follow 매매 시간) an Edge AI holding of an NXT symbol is watched in the NXT morning
+            # session too - its stop loss goes out there on the NXT price (before, it waited for 09:00)
             api = _api(side_state(r023.EDGE), dict(pos))
             with mock.patch.object(r003, "fetch_live_price", return_value=9_000.0), \
+                    mock.patch.object(r003, "EDGE_LIVE_ORDERS", True), mock.patch.object(r003, "EDGE_ONLY_MODE", "paper"), \
+                    mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), \
                     mock.patch.object(api, "_refresh_bot_fills", return_value=True), \
                     mock.patch.object(api, "place_sell_order", return_value=True) as sell:
                 r003._edge_live_manage(api, "005930", "삼성전자", self.PRE, True)
-            self.assertEqual(sell.call_count, 0)
+            self.assertEqual(sell.call_count, 1)
+        r003._LAST_QUOTE_MKT.pop("005930", None)
 
 
 class ControlRulesTest(unittest.TestCase):

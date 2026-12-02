@@ -299,6 +299,8 @@ export interface ControlState {
   /** [2026-12-02] server EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF (shares of a side strategy once its real orders are off: exits go on /
    *  left to the user) - a method the server does not know is left out */
   exitWhenOff?: import('./paper').ExitWhenOff;
+  /** [2026-12-03] server DAY_CLOSE_ENABLED (당일 청산) - undefined until read / older server */
+  dayClose?: PaperModeState;
   /** [2026-11-27] server RULE_TRADE_VARIANT ('normal' / 'extended') - undefined until read / older server */
   ruleVariant?: PaperModeState;
   /** [2026-11-25] server EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN (paper exits, 0 = the model's label) - undefined until read / older server */

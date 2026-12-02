@@ -1174,6 +1174,7 @@
 .bot-root .method-card .mc-note { margin: 0; line-height: 1.4; }
 .bot-root .method-card:not(.on) { opacity: 0.85; }
 .bot-root .mc-lock { margin: 2px 16px 4px; }
+.bot-root .tm-hours .tm-hours-gap { margin-left: 14px; }
 .bot-root .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .bot-root .unit-card dl, .bot-root .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: var(--fs); }
 .bot-root .unit-card dt, .bot-root .method-side dt { color: var(--text-3); white-space: nowrap; }
