@@ -118,6 +118,26 @@ class TurnScanTest(unittest.TestCase):
 
 
 @unittest.skipIf(r003 is None, "r003 needs the broker SDK")
+class VwapFastLaneTest(unittest.TestCase):
+    """[2026-12-02] the VWAP fast lane runs once per minute, 3 s after the minute starts (confirm delay 2 s + 1 s), on the VWAP
+    targets of the turn only"""
+
+    def test_once_per_minute_after_the_confirm_delay(self):
+        st = {}
+        due = lambda h, m, s: r003.vwap_fast_lane_due(datetime(2026, 12, 2, h, m, s), st, 2)
+        self.assertFalse(due(9, 30, 2))     # the bar that just closed may not be fetchable yet
+        self.assertTrue(due(9, 30, 3))
+        self.assertFalse(due(9, 30, 20))    # once a minute
+        self.assertFalse(due(9, 31, 1))
+        self.assertTrue(due(9, 31, 40))     # a late turn still runs it for that minute
+
+    def test_only_the_vwap_targets_of_the_turn(self):
+        self.assertEqual(r003.vwap_fast_lane_codes(["000001", "000002", "000003"], {"000003", "000001", "999999"}),
+                         ["000001", "000003"])
+        self.assertEqual(r003.vwap_fast_lane_codes(["000001"], set()), [])   # no list = every symbol -> not a fast lane
+
+
+@unittest.skipIf(r003 is None, "r003 needs the broker SDK")
 class ConfirmWithRecheckTest(unittest.TestCase):
     """the _022 rule itself is unchanged: a second look 15 s later in the same 3-min bar confirms; 80 s later does not"""
 

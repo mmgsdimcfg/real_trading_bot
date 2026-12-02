@@ -20,6 +20,13 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-02] type=feat owner=claude
+    summary: 사용자 요청(오늘 VWAP 매수가 모두 저점 대비 단기 꼭지에서, 신호 성립 1.7~2.3분 뒤 주문) - VWAP 빠른 판정: 한 턴이 2~3분
+      (종목당 재판정 중앙 155초)이라 VWAP 신호가 그 종목 차례에야 판정됐다. 새 1분봉 확정 직후(CANDLE_CONFIRM_DELAY_SECONDS + 1초)
+      VWAP 대상 종목(VWAP_TARGET_CODES)만 먼저 VWAP 판정(_edge_live_try_buy, 조건 / 한도 / 주문 경로 동일, 같은 1분봉 한 번만).
+      r001 VWAP_FAST_LANE / VWAP_FAST_LANE_MAX_SECONDS(25초).
+    impact: live (VWAP 실매수 판정 시점, r003 재시작 후). 끄기: VWAP_FAST_LANE False
+    compatibility: backward-compatible
 - [2026-12-02] type=fix owner=claude
     summary: 사용자 요청(11/30·12/01 상승장 규칙 매매 0건, Codex 교차 검토 4회) - 감시 종목이 60 / 90 개로 늘어난 뒤 한 턴이 70~90초라
       같은 종목의 다음 판정이 _022 연속 확인 창(45초) 밖이었다(11/30 중앙 72초, 12/01 86초, 45초 이내 0%) -> 두 번째 확인이 한 번도 성립하지
@@ -1130,6 +1137,8 @@ from r001_define_config import (
     BUY_CONFIRM_RECHECK_MAX_PER_TURN,
     BUY_CONFIRM_RECHECK_SECONDS,
     SYMBOL_OWN_CLOCK,
+    VWAP_FAST_LANE,
+    VWAP_FAST_LANE_MAX_SECONDS,
     ENABLE_INTRABAR_LIVE_ENTRY_FILTER,
     ENABLE_SESSION_EXIT_HOLD_WITHIN_STOP,
     FRAME_BACKFILL_SYNC_SECONDS,
@@ -2552,6 +2561,28 @@ class TurnScan:
             if not self.pending or self._abort_pending():
                 return None
             self.sleep(max(0.05, min(0.5, (self.pending[0][0] - now).total_seconds())))
+
+
+_VWAP_FAST_STATE: dict = {}   # [2026-12-02] the last minute the VWAP fast lane ran
+
+
+def vwap_fast_lane_due(now: datetime, state: dict, confirm_delay_s: float) -> bool:
+    """[2026-12-02] True once per minute, `confirm_delay_s` + 1 s after the minute started (the 1-minute bar that just closed
+    can be fetched then); marks the minute as done. `state` keeps the last minute across turns."""
+    minute = now.replace(second=0, microsecond=0)
+    if state.get("minute") == minute or (now - minute).total_seconds() < float(confirm_delay_s) + 1.0:
+        return False
+    state["minute"] = minute
+    return True
+
+
+def vwap_fast_lane_codes(codes, targets) -> list[str]:
+    """[2026-12-02] the turn's codes that are VWAP targets, in order. No target list (= every symbol) -> none: the fast lane is
+    for a short list, the whole watch list stays with the main loop."""
+    if not targets:
+        return []
+    t = {str(c).zfill(6) for c in targets}
+    return [c for c in codes if str(c).zfill(6) in t]
 
 
 def can_trade_code_now(now: datetime, nxt_tradeable: bool) -> bool:
@@ -8466,6 +8497,45 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                or turn_session_key(datetime.now()) != _turn_key),
             )
             while True:
+                # [2026-12-02] (user 2026-12-02: VWAP buys came 1.7 - 2.3 min after the signal, at the short-term top) VWAP fast lane:
+                # right after each 1-minute bar closes, the VWAP target symbols get their VWAP judgement first instead of waiting for
+                # their place in a 2 - 3 minute turn. Same conditions / limits / order path (_edge_live_try_buy); a bar is judged once
+                # (bar_seen), so the main loop's later look at the symbol in the same minute does not judge it again.
+                if (VWAP_FAST_LANE and vwap_live.get("enabled") and is_regular_session(datetime.now())
+                        and vwap_fast_lane_due(datetime.now(), _VWAP_FAST_STATE, CANDLE_CONFIRM_DELAY_SECONDS)):
+                    _fl_start = datetime.now()
+                    _fl_n = 0
+                    for _fc in vwap_fast_lane_codes(iter_codes, _METHOD_TARGETS.get(r023.VWAP)):
+                        if (datetime.now() - _fl_start).total_seconds() > VWAP_FAST_LANE_MAX_SECONDS:
+                            break
+                        if _nxt_force_exit_pending(datetime.now(), liquidation_state):
+                            break
+                        _fpos = api.get_open_positions().get(_fc)
+                        if ((_fpos is not None and int(_fpos.get("quantity", 0) or 0) > 0) or api.has_pending_order(_fc)
+                                or api.has_buy_exposure(_fc)):
+                            continue
+                        _fframe = frame_cache.get(_fc)
+                        if _fframe is None or _fframe.empty:
+                            continue          # the main loop has not loaded this symbol yet
+                        _fdt = datetime.now()
+                        _fnxt = nxt_map.get(_fc, False)
+                        if not can_trade_code_now(_fdt, _fnxt):
+                            continue
+                        try:
+                            _fprice = fetch_live_price(_fc, _fdt, _fnxt)
+                            if _fprice is None or _fprice <= 0:
+                                continue
+                            _fname = watch_map.get(_fc) or _SYMBOL_NAME_MAP.get(_fc) or _fc
+                            _edge_live_try_buy(
+                                api, vwap_live, _fc, _fname, _symbol_log_label(_fc, _fname), _fdt, _fnxt, float(_fprice), "live",
+                                _fframe.index[-1], _fframe, {}, traded_today, hard_stop_today_codes, gap_blocked_codes,
+                                tick_nofile_logged, risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min,
+                                strategy=r023.VWAP)
+                            _fl_n += 1
+                        except Exception as exc:
+                            log(f"  [VWAP FAST   ] {_sym_label(_fc)} error: {exc}")
+                    log(f"  [VWAP FAST   ] {_fl_start:%H:%M:%S} VWAP 대상 {_fl_n}종목 판정 "
+                        f"({(datetime.now() - _fl_start).total_seconds():.1f}s)")
                 _next = _scan.next()
                 for _dc, _dr in _scan.dropped:
                     log(f"  [BUY RECHECK ] {_sym_label(_dc)} | 재확인 안 함 | {_dr}")
