@@ -1165,6 +1165,21 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .uc-switch { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); font-size: 11px; font-weight: 700; cursor: pointer; flex: none; color: var(--text-3); }
 .uc-switch.on { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
 .uc-switch.dis { opacity: 0.55; cursor: default; }
+/* [2026-12-02] three method cards: ON | OFF switch, Normal · Extended / 가상 · 실전, 실전 끄면 보유분 */
+.method-cards.unit-cards.tiles.ctl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.method-card .mc-sw { margin-left: auto; flex: none; }
+.method-card .mc-sw button { font-size: 11.5px; font-weight: 700; padding: 2px 12px; }
+.method-card .mc-sw button.on:not(.off) { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
+.method-card .mc-sw button.on.off { background: var(--surface-2, var(--bg)); color: var(--text-2); }
+.method-card .seg.dis { opacity: 0.6; }
+.method-card .seg button:disabled { cursor: default; }
+.method-card .seg button.on.live { background: var(--st-fail, #e5484d); border-color: var(--st-fail, #e5484d); color: #fff; }
+.method-card .mc-body { padding: 6px 10px 2px; display: grid; gap: 6px; }
+.method-card .mc-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; flex-wrap: wrap; }
+.method-card .mc-row > .muted:first-child { min-width: 92px; }
+.method-card .uc-state { padding: 2px 0 6px; }
+.method-card:not(.on) { opacity: 0.85; }
+.mc-lock { margin: 2px 16px 4px; }
 .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .unit-card dl, .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: 12.5px; }
 .unit-card dt, .method-side dt { color: var(--text-3); white-space: nowrap; }

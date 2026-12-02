@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-02] type=feat - v2.3.62_001: 제어 - 매매 방식을 3개 카드(규칙 / Edge AI / VWAP)로: ON / OFF 스위치, ON 이면 규칙 Normal · Extended, Edge AI / VWAP 가상 · 실전 선택, Edge AI / VWAP '실전 끄면 보유분' 청산 계속 / 직접 관리 (서버 *_LIVE_EXIT_WHEN_OFF). 매매 방식 스위치는 r003 정지 상태에서만 바꿀 수 있음",
     "[2026-12-02] type=fix - v2.3.61_019: 타임라인 - 알 수 없는 태그였던 매도 재호가 / 취소 / 주문 오류 줄([SEL RP CNCL] / [SEL RP RSUB] / [TRADE] SELL REPRICE ...)을 매도 주문 단계로 표시 (실패 줄은 실패, [SELL REJECT] STALE_LIVE_PRICE 는 매도 _001 보류)",
     "[2026-12-01] type=fix - v2.3.61_018: 데이터 작업 - 장 마감 파이프라인 안내 문구와 ② 종목 선별 툴팁에 선정 병행 기록(g061) 추가 (②와 함께 실행되는데 빠져 있었음)",
     "[2026-12-01] type=fix - v2.3.61_017: 수집기 탭 멈춤 사유 / 시작 · 재시작 · 중지 결과를 한글로 (\"수집 시간 밖 (09:00 15분 전 ~ 15:30, NXT 08:00 5분 전 ~ 20:00)\" / 주말 / 휴장일 / standby - 서버 영어 문구 그대로이던 것, 원문은 툴팁), 제어 탭 틱 수집기 시작 실패 문구도 같게",
@@ -222,7 +223,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.61",
+  "version": "2.3.62",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -270,7 +271,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "019",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

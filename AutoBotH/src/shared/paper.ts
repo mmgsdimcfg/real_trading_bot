@@ -674,6 +674,21 @@ export function parseEdgeLive(data: unknown): PaperModeState | null {
   return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
 }
 
+/** [2026-12-02] (user 2026-12-02) what happens to the shares a side strategy bought with real orders once its real orders are off:
+ *  true (server default) = its exits go on, false = left to the user (the bot does not sell them - no stop loss either) */
+export const EXIT_WHEN_OFF_KEYS = { edge: 'EDGE_LIVE_EXIT_WHEN_OFF', vwap: 'VWAP_LIVE_EXIT_WHEN_OFF' } as const;
+export type ExitWhenOff = Partial<Record<keyof typeof EXIT_WHEN_OFF_KEYS, PaperModeState>>;
+export function parseExitWhenOff(data: unknown): ExitWhenOff {
+  const vals = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values;
+  const out: ExitWhenOff = {};
+  for (const m of Object.keys(EXIT_WHEN_OFF_KEYS) as (keyof typeof EXIT_WHEN_OFF_KEYS)[]) {
+    const v = vals?.[EXIT_WHEN_OFF_KEYS[m]];
+    if (v && typeof v.effective === 'boolean')
+      out[m] = { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
+  }
+  return out;
+}
+
 /** [2026-11-25] the warning every editor shows before EDGE_LIVE_ORDERS is switched on (the control tab adds the limits) */
 export const EDGE_LIVE_ON_WARNING =
   'Edge AI 실제 매매를 켭니다 - 실제 계좌로 Edge AI 매수 주문이 나갑니다 (규칙 매매와 병행).\n\n' +

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.27_001 (2026-12-02): 봇 제어 - 매매 방식 3개 카드(ON / OFF, 규칙 Normal · Extended, Edge AI / VWAP 가상 · 실전, 실전 끄면 보유분 청산 계속 / 직접 관리), 매매 방식 스위치는 r003 정지 상태에서만",
     "v1.1.26_003 (2026-12-02): 봇 타임라인 - 알 수 없는 태그였던 매도 재호가 / 취소 / 주문 오류 줄([SEL RP CNCL] / [SEL RP RSUB] / [TRADE] SELL REPRICE ...)을 매도 주문 단계로 표시",
     "v1.1.26_002 (2026-12-02): 현재가 창 - 처음 열 때 10호가가 모두 보이게 높이를 한 번 맞춤 (기본 540 x 860). 앱 창 위치 / 크기 / 최대화 상태를 재시작 후에도 유지, 시작할 때 작은 창 영역 때문에 손으로 맞춘 창 크기가 줄어 저장되던 것 수정",
     "v1.1.26_001 (2026-12-02): 관심종목 - 09:00 전 NXT 시세 조회가 한 번 실패하면 1분간 전일 종가 / 대비 0 으로 보이던 것 수정 (직전 NXT 시세 유지, 다음 조회 때 다시 NXT). 차트 - RSI / ADX / VWAP 기본 표시, 지표 메뉴에 기본값으로 버튼",
@@ -222,7 +223,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.26",
+  "version": "1.1.27",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -276,7 +277,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

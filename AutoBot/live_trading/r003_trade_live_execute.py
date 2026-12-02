@@ -21,6 +21,13 @@ Update log format (append only):
 
 Update log:
 - [2026-12-02] type=feat owner=claude
+    summary: 사용자 요청(VWAP 를 가상으로 바꾼 뒤 실주문으로 산 삼성생명이 VWAP 손절로 매도됨) - side_live_exits_off: 실전(EDGE_LIVE_ORDERS /
+      VWAP_TRADE_LIVE_ORDERS 또는 방식 자체)이 꺼져 있고 r001 EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF 가 False 면 _edge_live_manage 가 그 방식의
+      보유분을 청산하지 않음(손절 / 익절 / 시간 / 15:20 모두, 10분마다 안내 줄). 기본 True = 이전 동작(청산 계속). 시작 줄의 "(청산은 계속)"도
+      설정대로 "(청산 안 함 - 직접 관리)".
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible
+- [2026-12-02] type=feat owner=claude
     summary: 사용자 요청(오늘 VWAP 매수가 모두 저점 대비 단기 꼭지에서, 신호 성립 1.7~2.3분 뒤 주문) - VWAP 빠른 판정: 한 턴이 2~3분
       (종목당 재판정 중앙 155초)이라 VWAP 신호가 그 종목 차례에야 판정됐다. 새 1분봉 확정 직후(CANDLE_CONFIRM_DELAY_SECONDS + 1초)
       VWAP 대상 종목(VWAP_TARGET_CODES)만 먼저 VWAP 판정(_edge_live_try_buy, 조건 / 한도 / 주문 경로 동일, 같은 1분봉 한 번만).
@@ -7323,6 +7330,24 @@ def _vwap_live_config_ok() -> tuple[bool, str]:
     return True, ""
 
 
+def side_live_exits_off(side: str) -> bool:
+    """[2026-12-02] (user request) True = the side strategy's real orders are switched off (EDGE_LIVE_ORDERS / VWAP_TRADE_LIVE_ORDERS
+    or the method itself off) and its *_LIVE_EXIT_WHEN_OFF is False: the shares it bought are the user's to manage - no stop loss,
+    take profit, time or 15:20 exit by the bot. Default (True) = the exits go on as before."""
+    import r001_define_config as _c
+    if side == r023.VWAP:
+        on = bool(getattr(_c, "VWAP_TRADE_LIVE_ORDERS", False)) and str(getattr(_c, "VWAP_TRADE_MODE", "off")).lower() == "paper"
+        keep = bool(getattr(_c, "VWAP_LIVE_EXIT_WHEN_OFF", True))
+    else:
+        on = bool(getattr(_c, "EDGE_LIVE_ORDERS", False)) and str(getattr(_c, "EDGE_ONLY_MODE", "off")).lower() == "paper"
+        keep = bool(getattr(_c, "EDGE_LIVE_EXIT_WHEN_OFF", True))
+    return not on and not keep
+
+
+def _held_note(side: str) -> str:
+    return "청산 안 함 - 직접 관리" if side_live_exits_off(side) else "청산은 계속"
+
+
 def _vwap_live_setup(api: TradingAPI) -> dict:
     """[2026-11-27] the run's VWAP live state (the same shape as _edge_live_setup): on / off and its own signal state"""
     import r001_define_config as _c
@@ -7339,7 +7364,7 @@ def _vwap_live_setup(api: TradingAPI) -> dict:
             + ((" | NXT 장전 " + (f"{_c.VWAP_LIVE_NXT_PRE_ENTRY_START:%H:%M}~{_c.VWAP_LIVE_NXT_PRE_ENTRY_END:%H:%M} 매수"
                                   if getattr(_c, "VWAP_LIVE_NXT_PRE", False) and nxt_trading_enabled() else "꺼짐"))
                if ok else "")   # [2026-11-30]
-            + (f" | VWAP 보유·주문 중: {', '.join(held)} (청산은 계속)" if held else ""))
+            + (f" | VWAP 보유·주문 중: {', '.join(held)} ({_held_note(r023.VWAP)})" if held else ""))
     return {"enabled": ok, "bar_seen": {}, "confirm": {}, "age": {}, "signal_bar": {}}
 
 
@@ -7356,7 +7381,7 @@ def _edge_live_setup(api: TradingAPI) -> dict:
     log(f"  [EDGE LIVE   ] 신규 매수 {'켜짐' if ok else '꺼짐'}" + (f" ({why})" if why else "")
         + (f" | 1회 {float(EDGE_LIVE_ORDER_KRW):,.0f}원 동시 {int(EDGE_LIVE_MAX_POSITIONS)} 하루 {int(EDGE_LIVE_MAX_ENTRIES_PER_DAY)}회 "
            f"손실 한도 {float(EDGE_LIVE_DAILY_LOSS_KRW):,.0f}원" if ok else "")
-        + (f" | Edge 보유·주문 중: {', '.join(held)} (청산은 계속)" if held else ""))
+        + (f" | Edge 보유·주문 중: {', '.join(held)} ({_held_note(r023.EDGE)})" if held else ""))
     return {"enabled": ok, "bar_seen": {}, "confirm": {}, "age": {}, "signal_bar": {}}
 
 
@@ -7399,6 +7424,12 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         return                                    # its sell is out: refresh_pending_orders follows it
     if pending is None and api.has_pending_order(norm):
         _edge_note(api, norm, "hold", f"{_sp.tag} {label} | 주문 보류(A2) 중 - 브로커 확인 뒤 청산 판정")
+        return
+    # [2026-12-02] (user request) real orders off + *_LIVE_EXIT_WHEN_OFF False: the shares are the user's now - no exit here (and the
+    # rule paths never see an edge symbol), so nothing sells them; a line once in 10 minutes says so
+    if side_live_exits_off(_sp.key):
+        _edge_note(api, norm, "handover", f"{_sp.tag} {label} | 실전 꺼짐 - 보유 {qty_e}주는 봇이 청산하지 않음 (직접 관리, "
+                                          f"{'VWAP' if _sp.key == r023.VWAP else 'EDGE'}_LIVE_EXIT_WHEN_OFF=False)", 600.0)
         return
     # [stage 4 review] the exits of what the edge strategy bought do not depend on AUTO_SELL_MODE: a position this strategy
     # opened is closed by this strategy, whatever was set, unset or reset since (that setting is for the rule strategy's sells)

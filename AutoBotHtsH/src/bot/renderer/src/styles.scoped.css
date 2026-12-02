@@ -1158,6 +1158,21 @@
 .bot-root .uc-switch { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); font-size: var(--fs); font-weight: 700; cursor: pointer; flex: none; color: var(--text-3); }
 .bot-root .uc-switch.on { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
 .bot-root .uc-switch.dis { opacity: 0.55; cursor: default; }
+/* [2026-12-02] three method cards: ON | OFF switch, Normal · Extended / 가상 · 실전, 실전 끄면 보유분 */
+.bot-root .method-cards.unit-cards.tiles.ctl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bot-root .method-card .mc-sw { margin-left: auto; flex: none; }
+.bot-root .method-card .mc-sw button { font-size: var(--fs); font-weight: 700; padding: 2px 12px; }
+.bot-root .method-card .mc-sw button.on:not(.off) { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
+.bot-root .method-card .mc-sw button.on.off { background: var(--surface-2, var(--bg)); color: var(--text-2); }
+.bot-root .method-card .seg.dis { opacity: 0.6; }
+.bot-root .method-card .seg button:disabled { cursor: default; }
+.bot-root .method-card .seg button.on.live { background: var(--st-fail, #e5484d); border-color: var(--st-fail, #e5484d); color: #fff; }
+.bot-root .method-card .mc-body { padding: 6px 10px 2px; display: grid; gap: 6px; }
+.bot-root .method-card .mc-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs); flex-wrap: wrap; }
+.bot-root .method-card .mc-row > .muted:first-child { min-width: 92px; }
+.bot-root .method-card .uc-state { padding: 2px 0 6px; }
+.bot-root .method-card:not(.on) { opacity: 0.85; }
+.bot-root .mc-lock { margin: 2px 16px 4px; }
 .bot-root .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .bot-root .unit-card dl, .bot-root .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: var(--fs); }
 .bot-root .unit-card dt, .bot-root .method-side dt { color: var(--text-3); white-space: nowrap; }

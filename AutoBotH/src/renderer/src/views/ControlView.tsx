@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-02] type=feat - (user 2026-12-02) 매매 방식: the six unit cards become three method cards (components/MethodCards: ON | OFF,
+ *   then Normal · Extended / 가상 · 실전, and for Edge AI / VWAP "실전 끄면 보유분" 청산 계속 / 직접 관리). Every method on / off switch
+ *   of the tab (the cards and the per-method cards below: on / off, Normal · Extended, 실제 매매, 가상 매수, 규칙 매매 방식으로 전환)
+ *   is usable only while r003 is stopped (methodLock) - the exits / limits stay editable
  * - [2026-12-01] type=perf - 매매 시간 / 청산 기준 / 실전 한도 / 전체 되돌리기 store with { quick } too (user 2026-12-01: every save)
  * - [2026-12-01] type=perf - the mode switches (전략 / 규칙 변형 / 자동 매도 / 범위 / 가상 매수) store with ctlSet { quick }: free again once
  *   the mode states are read back, the rest re-read in the background (user 2026-12-01)
@@ -72,7 +76,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, VWAP_EXIT_NOTE, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitChanges, paperExitInput, type PaperExitKind, type PaperExitState, comboChanges, comboLabel, TRADE_KIND_KO, type TradeKind, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, EDGE_LIVE_EXIT_NOTE, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
-import { UNIT_KO, UNIT_TAG, UNIT_VARIANT, unitInfos } from '../../../shared/methodUnits';
+import { unitInfos } from '../../../shared/methodUnits';
+import { MethodCards, methodLock } from '../components/MethodCards';
 import { peek, put } from '../dataCache';
 import type { RunMode } from '../../../shared/types';
 import {
@@ -597,6 +602,8 @@ export function ControlView() {
   const { setServerKind, setVwap, setVwapLive, setEdgeLive, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
   // [2026-11-29] the six units: what is stored (the switch) and what the running bot does (the state line)
   const units = useMemo(() => unitInfos(control, st ? !!st.running : null, { dryRun: !!st?.dry_run }), [control, st]);
+  // [2026-12-02] (user 2026-12-02) every method on / off switch of this tab is usable only while r003 is stopped
+  const methodLocked = !!methodLock(st ? !!st.running : null);
   // [2026-11-29] 매매 시간: orders in the NXT sessions too (ENABLE_NXT_TRADING, needs the monitoring hours ENABLE_NXT_SESSION)
   const nxt = control.nxt;
   const nxtTrade = nxt?.trade;
@@ -941,39 +948,15 @@ export function ControlView() {
                   서버 설정: {tradeMode === 'edge' ? 'Edge AI 실주문 (edge)' : strategy?.effective || '-'}
                   {modePending && ` → r003 재시작 후 적용 (실행 중: ${strategy?.running || '-'})`}
                 </span>
-                <button className="mini" disabled={busy || !connected || modeBusy} onClick={() => void toNormal()}>
+                <button className="mini" disabled={busy || !connected || modeBusy || methodLocked} onClick={() => void toNormal()}>
                   규칙 매매 방식으로 전환
                 </button>
               </>
             )}
           </div>
         </div>
-        <div className="unit-cards tiles ctl">
-          {units.map((u) => {
-            const off = busy || !connected || modeBusy || !!u.locked || u.switchOn === null;
-            const swTitle = UNIT_VARIANT[u.key]
-              ? `규칙 매매 ${UNIT_TAG[u.key]} 조건값으로 신규 매수 (Normal / Extended 중 하나만 켜집니다 · 끄면 규칙 매매 전체가 꺼집니다 · r003 재시작 후 적용)`
-              : u.mode === 'paper'
-                ? `${UNIT_KO[u.key]} 가상 매매 (켜면 실전은 꺼집니다 · 끄면 이 방식 전체가 꺼집니다 · r003 재시작 후 적용)`
-                : `${UNIT_KO[u.key]} 실제 주문 (켜면 가상은 꺼집니다 · 끄면 가상 매매로 돌아갑니다 · 확인 창 2회, r003 재시작 후 적용)`;
-            return (
-              <div key={u.key} className={`unit-card m-${u.method} ${u.mode}`}>
-                <div className="uc-head">
-                  <b>{UNIT_KO[u.key]}</b>
-                  <i className={`tl-mode ${UNIT_VARIANT[u.key] ? 'var' : u.mode === 'live' ? 'live' : 'paper'}`}>{UNIT_TAG[u.key]}</i>
-                  <label className={`uc-switch ${u.switchOn ? 'on' : ''} ${off ? 'dis' : ''}`} title={u.locked ? `${swTitle}\n잠김: ${u.locked}` : swTitle}>
-                    <input type="checkbox" checked={!!u.switchOn} disabled={off} onChange={(e) => setUnit(u, e.target.checked)} />
-                    <span>{u.switchOn === null ? '-' : u.switchOn ? 'ON' : 'OFF'}</span>
-                  </label>
-                </div>
-                <p className={`uc-state ust-${u.state}`} title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
-                  {u.stateKo}
-                  {u.locked ? <span className="muted"> · {u.locked}</span> : null}
-                </p>
-              </div>
-            );
-          })}
-        </div>
+        {/* [2026-12-02] (user 2026-12-02) three method cards: ON / OFF, then Normal · Extended or 가상 · 실전 - only while r003 is stopped */}
+        <MethodCards units={units} botRunning={st ? !!st.running : null} disabled={busy || !connected || modeBusy} setUnit={setUnit} onStored={bumpHistory} />
         <div className="tm-hours">
           <b>매매 시간</b>
           <span className="seg" title="서버 ENABLE_NXT_TRADING (프리 / 애프터 포함은 모니터링 시간 ENABLE_NXT_SESSION 도 필요)">
@@ -990,7 +973,7 @@ export function ControlView() {
           </span>
         </div>
         <p className="muted small tm-units-note">
-          규칙 매매의 Normal · Extended, Edge AI / VWAP 매매의 가상 · 실전은 각각 둘 중 하나만 켜집니다. 스위치는 저장되는 설정이고 r003 재시작 후 적용됩니다. 아래 카드는 방식별 청산 · 한도 설정입니다.
+          각 방식은 ON / OFF 로 켜고, ON 이면 규칙 매매는 Normal · Extended, Edge AI / VWAP 매매는 가상 · 실전 중 하나를 고릅니다. 매매 방식은 r003 을 "정지"한 뒤에 바꿀 수 있고, 다음 시작부터 적용됩니다. 아래 카드는 방식별 청산 · 한도 설정입니다.
         </p>
         {(normalMode || (tradeMode === 'edge' && control.paperExit)) && (
           <div className="tm-grid">
@@ -1005,7 +988,7 @@ export function ControlView() {
                   <span className="tm-apply">↻ 재시작 후 적용</span>
                   <Switch
                     checked={rulesOn}
-                    disabled={busy || !connected || modeBusy || !ruleBuy}
+                    disabled={busy || !connected || modeBusy || methodLocked || !ruleBuy}
                     title={ruleBuy ? '규칙 매수 조건(r005)으로 실제 매수 주문 (서버 RULE_BUY_ENABLED)' : '서버 코드 갱신 후 끌 수 있습니다'}
                     onChange={(v) => void setKind('rules', v)}
                   />
@@ -1017,7 +1000,7 @@ export function ControlView() {
                     </div>
                     <div className="seg rule-variant">
                       {RULE_VARIANTS.map((v) => (
-                        <button key={v} type="button" className={variantNow === v ? 'on' : ''} disabled={busy || !connected || modeBusy} title={RULE_VARIANT_NOTE[v]} onClick={() => void setVariant(v)}>
+                        <button key={v} type="button" className={variantNow === v ? 'on' : ''} disabled={busy || !connected || modeBusy || methodLocked} title={RULE_VARIANT_NOTE[v]} onClick={() => void setVariant(v)}>
                           {RULE_VARIANT_KO[v]}
                         </button>
                       ))}
@@ -1087,7 +1070,7 @@ export function ControlView() {
                   <span className="tm-apply">↻ 재시작 후 적용</span>
                   <Switch
                     checked={paperOn}
-                    disabled={busy || !connected || modeBusy || !paper}
+                    disabled={busy || !connected || modeBusy || methodLocked || !paper}
                     title="Edge AI 모델 신호로 매수 / 청산 (서버 EDGE_ONLY_MODE)"
                     onChange={(v) => void setKind('paper', v)}
                   />
@@ -1120,7 +1103,7 @@ export function ControlView() {
                             : '실제 매매는 서버 코드 갱신 후 쓸 수 있습니다'
                         }
                       >
-                        <input type="checkbox" checked={liveOn} disabled={busy || !connected || modeBusy || !edgeLive} onChange={(e) => void setEdgeLive(e.target.checked)} />
+                        <input type="checkbox" checked={liveOn} disabled={busy || !connected || modeBusy || methodLocked || !edgeLive} onChange={(e) => void setEdgeLive(e.target.checked)} />
                         <span className="opt-txt">
                           <b>
                             실제 매매 <span className="tag live">LIVE</span>
@@ -1145,7 +1128,7 @@ export function ControlView() {
                         <input
                           type="checkbox"
                           checked={!liveOn && paperBuys}
-                          disabled={busy || !connected || modeBusy || !logOnly || liveOn}
+                          disabled={busy || !connected || modeBusy || methodLocked || !logOnly || liveOn}
                           onChange={(e) => void setPaperBuys(e.target.checked)}
                         />
                         <span className="opt-txt">
@@ -1229,7 +1212,7 @@ export function ControlView() {
                   <span className="tm-apply">↻ 재시작 후 적용</span>
                   <Switch
                     checked={vwapOn}
-                    disabled={busy || !connected || modeBusy}
+                    disabled={busy || !connected || modeBusy || methodLocked}
                     title="VWAP 매매 (서버 VWAP_TRADE_MODE off / paper, r029). 켜면 가상 매매로 시작하고, 실제 주문은 아래 '실제 매매'를 따로 켜야 나갑니다"
                     onChange={(v) => void setVwap(v)}
                   />
@@ -1270,7 +1253,7 @@ export function ControlView() {
                             : '서버 코드 갱신 후 사용할 수 있습니다'
                         }
                       >
-                        <input type="checkbox" checked={vwapLiveOn} disabled={busy || !connected || modeBusy || !vwapLive} onChange={(e) => void setVwapLive(e.target.checked)} />
+                        <input type="checkbox" checked={vwapLiveOn} disabled={busy || !connected || modeBusy || methodLocked || !vwapLive} onChange={(e) => void setVwapLive(e.target.checked)} />
                         <span className="opt-txt">
                           <b>
                             실제 매매 <span className="tag danger">LIVE</span>
