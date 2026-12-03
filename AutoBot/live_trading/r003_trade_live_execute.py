@@ -7392,6 +7392,22 @@ def vwap_entry_limit(price) -> tuple[float | None, float | None]:
     return (float(lim), wait * 60.0) if lim and lim > 0 else (None, None)
 
 
+def side_share_over_cap(strategy: str, price) -> float | None:
+    """[2026-12-03] (user 2026-12-03) the VWAP live per-order cap (min of r001 VWAP_LIVE_ORDER_KRW and MAX_ORDER_AMOUNT_KRW, as
+    place_buy_order sizes the order) when one share at price costs more - such a symbol is never bought, so its new buy is not
+    judged at all (no signal, no 'no cash' line every bar); None = buyable / not VWAP / no price. Read when called (live overrides)."""
+    if strategy != r023.VWAP:
+        return None
+    try:
+        p = float(price)
+        cap = min(float(_side_spec(r023.VWAP).order_krw), float(MAX_ORDER_AMOUNT_KRW))
+    except (TypeError, ValueError):
+        return None
+    if not (p > 0 and cap > 0):
+        return None
+    return cap if p > cap else None
+
+
 def _vwap_nxt_pre_now(strategy: str, now: datetime, nxt_tradeable: bool) -> bool:
     """[2026-11-30] a VWAP live buy / exit of this symbol runs in the NXT pre-market now: VWAP strategy, NXT trading on, morning NXT
     session, NXT symbol, r001 VWAP_LIVE_NXT_PRE (r005 vwap_nxt_pre_session)"""
@@ -7705,6 +7721,11 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
     if price is None or price <= 0 or price_source not in ("live", "cached_live"):
         return False
     norm = str(code).zfill(6)
+    _cap = side_share_over_cap(strategy, price)
+    if _cap is not None:                          # [2026-12-03] (user) one share costs more than the per-order cap: never buyable
+        _edge_note(api, norm, "over_cap", f"{_sp.tag} {symbol_label} | 신규 매수 평가 안 함 | 1주 가격 {float(price):,.0f}원 > "
+                                          f"1회 한도 {_cap:,.0f}원", 3600.0)
+        return False
     why = api.edge_live_block_reason(norm, current_dt, strategy)
     if why:
         _edge_note(api, "*", "block", f"{_sp.tag} 신규 매수 중단 | {why}", 600.0)
