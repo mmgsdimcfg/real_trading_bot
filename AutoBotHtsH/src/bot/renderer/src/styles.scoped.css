@@ -299,6 +299,13 @@
 .bot-root .seg button + button { margin-left: -1px; }
 .bot-root .seg button.on { background: var(--primary-bg); border-color: var(--primary-bg); color: var(--primary-fg); }
 .bot-root .picker { min-width: 220px; }
+/* [2026-12-04] symbol picker colored by the day's change: the closed box follows the selected symbol, each list line its own
+   (options reset to the normal text color first so an up / down box does not tint the whole list) */
+.bot-root .picker.up { color: var(--gain); }
+.bot-root .picker.down { color: var(--loss); }
+.bot-root .picker option.flat { color: var(--text); }
+.bot-root .picker option.up { color: var(--gain); }
+.bot-root .picker option.down { color: var(--loss); }
 .bot-root .symline { color: var(--text-2); }
 .bot-root .legend { display: inline-flex; gap: 10px; margin-left: auto; font-size: var(--fs); }
 .bot-root .tl-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; font-size: var(--fs); color: var(--text-2); }
