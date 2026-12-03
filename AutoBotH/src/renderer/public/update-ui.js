@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-02] type=feat owner=copilot - Colors: black / white / gray only (gray card #2E2E2E, white title / primary button / icon / progress
+ *   bar, gray secondary button, NEW / FIX / UPD tags as white / gray / outline) - the new version name is the one colored thing (red
+ *   #FF3B30 on black, in every stage). The stage is told by the icon and the title, no longer by blue / green / red
  * - [2026-11-23] type=feat - "Restart automatically when done" is ticked by default (user request); untick it to restart later
  * - [2026-11-23] type=feat - Redesigned dialog (design A, same as TermH / BBoxH): a dark card with its own header (icon, short title, old ->
  *   new version chips) and one screen per stage - available (what is new with NEW / FIX / UPD tags and "show all", installer size,
@@ -121,65 +124,61 @@
   const CSS = `
 .uh-overlay { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; align-items:center; justify-content:center; z-index:2147483000; font-family:'Segoe UI','Malgun Gothic',sans-serif; }
 .uh-overlay.uh-open { display:flex; }
-.uh-card { position:relative; box-sizing:border-box; width:400px; max-width:92vw; background:#141926; color:#e8ecf4; border:1px solid #262d3d; border-radius:18px; padding:22px; box-shadow:0 24px 60px rgba(0,0,0,.55); text-align:left; line-height:1.4; }
+.uh-card { position:relative; box-sizing:border-box; width:400px; max-width:92vw; background:#2e2e2e; color:#ffffff; border:1px solid #4d4d4d; border-radius:18px; padding:22px; box-shadow:0 24px 60px rgba(0,0,0,.55); text-align:left; line-height:1.4; }
 .uh-card *, .uh-card *::before, .uh-card *::after { box-sizing:border-box; }
 .uh-card button { font-family:inherit; margin:0; }
-.uh-x { position:absolute; top:14px; right:14px; width:28px; height:28px; border-radius:8px; border:1px solid #2a3142; background:#1b2130; color:#8b94a7; font-size:16px; line-height:1; cursor:pointer; padding:0; }
-.uh-x:hover { color:#fff; background:#252c3d; }
+.uh-x { position:absolute; top:14px; right:14px; width:28px; height:28px; border-radius:8px; border:1px solid #555555; background:#3a3a3a; color:#b3b3b3; font-size:16px; line-height:1; cursor:pointer; padding:0; }
+.uh-x:hover { color:#ffffff; background:#4a4a4a; }
 .uh-head { display:flex; align-items:center; gap:14px; margin-bottom:16px; padding-right:34px; }
-.uh-icon { width:46px; height:46px; border-radius:13px; flex:none; display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#4f8cff,#7c5cff); }
-.uh-card[data-stage="downloaded"] .uh-icon { background:linear-gradient(135deg,#22c55e,#16a34a); }
-.uh-card[data-stage="failed"] .uh-icon { background:linear-gradient(135deg,#f87171,#dc2626); }
-.uh-icon svg { width:22px; height:22px; stroke:#fff; fill:none; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }
-.uh-title { font-size:15px; font-weight:700; margin-bottom:6px; color:#e8ecf4; }
+.uh-icon { width:46px; height:46px; border-radius:13px; flex:none; display:flex; align-items:center; justify-content:center; background:#ffffff; }
+.uh-icon svg { width:22px; height:22px; stroke:#000000; fill:none; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }
+.uh-title { font-size:15px; font-weight:700; margin-bottom:6px; color:#ffffff; }
 .uh-vers { display:flex; align-items:center; gap:7px; font-family:Consolas,monospace; font-size:11.5px; }
-.uh-old { color:#6b7487; text-decoration:line-through; }
+.uh-old { color:#9a9a9a; text-decoration:line-through; }
 .uh-old:empty { display:none; }
-.uh-arrow { color:#6b7487; }
-.uh-chip { padding:1px 8px; border-radius:9px; border:1px solid #33508f; background:#1a2747; color:#8fb4ff; font-weight:700; }
-.uh-card[data-stage="downloaded"] .uh-chip { border-color:#1f6b3d; background:#11301f; color:#6ee7a0; }
+.uh-arrow { color:#9a9a9a; }
+.uh-chip { padding:1px 8px; border-radius:9px; border:1px solid #666666; background:#111111; color:#ff3b30; font-weight:700; }
 .uh-stage { display:none; }
 .uh-card[data-stage="available"] .uh-stage[data-for="available"],
 .uh-card[data-stage="downloading"] .uh-stage[data-for="downloading"],
 .uh-card[data-stage="downloaded"] .uh-stage[data-for="downloaded"],
 .uh-card[data-stage="failed"] .uh-stage[data-for="failed"] { display:block; }
-.uh-notes { background:#0f131d; border:1px solid #232a3a; border-radius:12px; padding:12px 14px; margin-bottom:12px; }
-.uh-notes-head { display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:#8b94a7; margin-bottom:8px; }
-.uh-notes-head button { background:none; border:none; color:#6ea0ff; font-size:11.5px; font-weight:600; cursor:pointer; padding:0; }
-.uh-notes-head button:hover { color:#9dbfff; }
+.uh-notes { background:#232323; border:1px solid #444444; border-radius:12px; padding:12px 14px; margin-bottom:12px; }
+.uh-notes-head { display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:#b3b3b3; margin-bottom:8px; }
+.uh-notes-head button { background:none; border:none; color:#ffffff; font-size:11.5px; font-weight:600; cursor:pointer; padding:0; text-decoration:underline; text-underline-offset:2px; }
+.uh-notes-head button:hover { color:#cccccc; }
 .uh-notes-list { display:flex; flex-direction:column; gap:6px; max-height:74px; overflow:hidden; }
 .uh-notes.uh-wide .uh-notes-list { max-height:240px; overflow-y:auto; }
-.uh-note { display:flex; gap:8px; align-items:baseline; font-size:12.5px; line-height:1.35; }
+.uh-note { display:flex; gap:8px; align-items:baseline; font-size:12.5px; line-height:1.35; color:#e6e6e6; }
 .uh-note span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .uh-notes.uh-wide .uh-note span:last-child { white-space:normal; }
-.uh-tag { flex:none; font-family:Consolas,monospace; font-size:9.5px; font-weight:700; padding:1px 6px; border-radius:6px; }
-.uh-tag.NEW { background:#1a2747; color:#8fb4ff; }
-.uh-tag.FIX { background:#3a2a10; color:#fbbf24; }
-.uh-tag.UPD { background:#252c3d; color:#aab3c5; }
-.uh-meta { font-size:11.5px; color:#8b94a7; margin:0 2px 6px; }
+.uh-tag { flex:none; font-family:Consolas,monospace; font-size:9.5px; font-weight:700; padding:1px 6px; border-radius:6px; border:1px solid transparent; }
+.uh-tag.NEW { background:#ffffff; color:#000000; }
+.uh-tag.FIX { background:#8c8c8c; color:#000000; }
+.uh-tag.UPD { background:transparent; border-color:#7a7a7a; color:#cccccc; }
+.uh-meta { font-size:11.5px; color:#b3b3b3; margin:0 2px 6px; }
 .uh-meta:empty { display:none; }
-.uh-hint { font-size:11.5px; color:#fbbf24; margin:0 2px 10px; }
+.uh-hint { font-size:11.5px; color:#d9d9d9; margin:0 2px 10px; }
 .uh-hint:empty { display:none; }
 .uh-actions { display:flex; gap:8px; margin-top:12px; }
-.uh-btn { flex:1; height:42px; border-radius:11px; border:1px solid #2a3142; background:#1b2130; color:#e8ecf4; font-size:13px; font-weight:700; cursor:pointer; padding:0 10px; }
-.uh-btn:hover { background:#252c3d; }
-.uh-btn.uh-primary { border:none; background:linear-gradient(180deg,#4f8cff,#3b76f6); color:#fff; box-shadow:0 6px 18px rgba(59,118,246,.35); }
-.uh-btn.uh-primary:hover, .uh-btn.uh-green:hover { filter:brightness(1.08); }
-.uh-btn.uh-green { border:none; background:linear-gradient(180deg,#22c55e,#16a34a); color:#fff; box-shadow:0 6px 18px rgba(34,197,94,.3); }
-.uh-btn.uh-ghost { flex:0 0 76px; border-color:transparent; background:none; color:#aab3c5; }
-.uh-btn.uh-ghost:hover { background:#1b2130; color:#fff; }
-.uh-skip { display:block; margin:10px auto 0; background:none; border:none; color:#6b7487; font-size:11.5px; cursor:pointer; padding:2px 6px; }
-.uh-skip:hover { color:#aab3c5; }
+.uh-btn { flex:1; height:42px; border-radius:11px; border:1px solid #5c5c5c; background:#444444; color:#ffffff; font-size:13px; font-weight:700; cursor:pointer; padding:0 10px; }
+.uh-btn:hover { background:#525252; }
+.uh-btn.uh-primary, .uh-btn.uh-green { border:1px solid #ffffff; background:#ffffff; color:#000000; }
+.uh-btn.uh-primary:hover, .uh-btn.uh-green:hover { background:#e0e0e0; border-color:#e0e0e0; }
+.uh-btn.uh-ghost { flex:0 0 76px; border-color:transparent; background:none; color:#b3b3b3; }
+.uh-btn.uh-ghost:hover { background:#3a3a3a; color:#ffffff; }
+.uh-skip { display:block; margin:10px auto 0; background:none; border:none; color:#9a9a9a; font-size:11.5px; cursor:pointer; padding:2px 6px; }
+.uh-skip:hover { color:#ffffff; }
 .uh-prog-row { display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:10px; }
-.uh-pct b { font-size:30px; font-weight:800; letter-spacing:-.5px; color:#e8ecf4; }
-.uh-pct span { font-size:12px; color:#8b94a7; margin-left:3px; }
-.uh-prog-info { text-align:right; font-size:11.5px; color:#8b94a7; line-height:1.6; }
-.uh-bar { height:8px; border-radius:4px; background:#232a3a; overflow:hidden; margin-bottom:14px; }
-.uh-bar > div { height:100%; width:0; border-radius:4px; background:linear-gradient(90deg,#4f8cff,#8b6cff); transition:width .25s; }
-.uh-check-row { display:flex; align-items:center; gap:8px; font-size:12.5px; color:#c3cad8; cursor:pointer; }
-.uh-check-row input { width:15px; height:15px; margin:0; accent-color:#4f8cff; }
-.uh-ready { background:#0f2418; border:1px solid #1f6b3d; border-radius:12px; padding:14px 16px; color:#86efac; font-size:12.5px; line-height:1.6; white-space:pre-line; margin-bottom:6px; }
-.uh-error { background:#2a1416; border:1px solid #7f1d1d; border-radius:12px; padding:14px 16px; color:#fca5a5; font-size:12.5px; line-height:1.5; word-break:break-word; }
+.uh-pct b { font-size:30px; font-weight:800; letter-spacing:-.5px; color:#ffffff; }
+.uh-pct span { font-size:12px; color:#b3b3b3; margin-left:3px; }
+.uh-prog-info { text-align:right; font-size:11.5px; color:#b3b3b3; line-height:1.6; }
+.uh-bar { height:8px; border-radius:4px; background:#1c1c1c; overflow:hidden; margin-bottom:14px; }
+.uh-bar > div { height:100%; width:0; border-radius:4px; background:#ffffff; transition:width .25s; }
+.uh-check-row { display:flex; align-items:center; gap:8px; font-size:12.5px; color:#d9d9d9; cursor:pointer; }
+.uh-check-row input { width:15px; height:15px; margin:0; accent-color:#ffffff; }
+.uh-ready { background:#232323; border:1px solid #8c8c8c; border-radius:12px; padding:14px 16px; color:#ffffff; font-size:12.5px; line-height:1.6; white-space:pre-line; margin-bottom:6px; }
+.uh-error { background:#1c1c1c; border:1px solid #8c8c8c; border-radius:12px; padding:14px 16px; color:#e6e6e6; font-size:12.5px; line-height:1.5; word-break:break-word; }
 .uh-hidden { display:none !important; }
 .uh-check { margin:0 0 0 8px; padding:0; border:none; background:none; font:inherit; font-size:inherit; color:#4c9aff; cursor:pointer; }
 .uh-check:hover { text-decoration:underline; }
