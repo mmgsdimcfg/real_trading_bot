@@ -7620,6 +7620,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
             api._save_fills(now)
 
 
+_EDGE_REJECT_NO_CASH = ("INSUFFICIENT_BUYING_POWER_OR_BUDGET",)                          # [2026-12-03] repeats until cash comes in
 _EDGE_REJECT_SILENT = ("EDGE_SIGNAL_NO_TRIGGER", "EDGE_SIGNAL_REGULAR_SESSION_ONLY")      # no 1-minute trigger on this bar: nothing to explain
 _EDGE_REJECT_RARE = ("EDGE_SIGNAL_1MIN_FRAME", "EDGE_SIGNAL_INSUFFICIENT_BARS",       # the same every bar until the frame is there
                      "EDGE_SIGNAL_MODEL_NOT_PROMOTED")   # [2026-11-27] the same for every signal until the next model (r001 EDGE_LIVE_REQUIRE_PROMOTED)
@@ -7639,6 +7640,9 @@ def _edge_live_reject_note(failed, msgs: list) -> tuple[str, float] | None:
         if detail.startswith("[") and " | " in detail:        # "[REJECT      ] 005930_삼성전자 | <detail>"
             detail = detail.split(" | ", 1)[1].strip()
     text = f"{func} | {detail}" if detail else func
+    # [2026-12-03] (user 2026-12-03) no cash for one share: the same every bar until money comes in - once in 10 minutes per symbol
+    if detail.startswith(_EDGE_REJECT_NO_CASH):
+        return text, 600.0
     if no == 9:
         if detail.startswith(_EDGE_REJECT_SILENT):
             return None

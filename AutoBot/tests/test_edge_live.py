@@ -900,6 +900,10 @@ class EdgeLiveTest(unittest.TestCase):
         self.assertEqual(note(mock.Mock(no=24, func_name="_024_x"), []), ("_024_x", 0.0))
         self.assertEqual(note(None, []), ("cond_0", 600.0))
         self.assertEqual(note(e09, [rej + "MODEL_NOT_PROMOTED_p=0.400_thr=0.331 | CROSS"])[1], 600.0)
+        # [2026-12-03] no cash for one share: once in 10 minutes per symbol (was every bar)
+        self.assertEqual(note(mock.Mock(no=23, func_name="_023_affordable_buy_qty"),
+                              ["  [REJECT      ] 086450_동국제약 | INSUFFICIENT_BUYING_POWER_OR_BUDGET | price=27,900"]),
+                         ("_023_affordable_buy_qty | INSUFFICIENT_BUYING_POWER_OR_BUDGET | price=27,900", 600.0))
 
     def test_edge_orders_need_a_promoted_model(self):
         """[2026-11-27] r001 EDGE_LIVE_REQUIRE_PROMOTED: the signal is refused unless the loaded model's meta says promoted: true"""
