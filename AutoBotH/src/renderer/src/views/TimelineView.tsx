@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-04] type=fix - (user 2026-12-04: VWAP buy-judgement chart empty before 09:00) the "no evaluations yet" notice no longer
+ *   promises VWAP pre-market judging (r001 VWAP_LIVE_NXT_PRE is off by default since 2026-12-03): live buys are judged from 09:00
  * - [2026-12-01] type=fix - (user 2026-12-01: Edge AI / VWAP tabs showed every y축 항목 checked with "이 종목 평가된 항목만") useRowPick
  *   kept the rule tab's hidden keys while the method's trace loaded - none matched, so all rows showed. Kept per tab + row set now;
  *   a tab with nothing kept shows "평가 기록 불러오는 중" (no rows) until its evaluations arrive
@@ -843,9 +845,9 @@ export function TimelineView() {
           {selected && evalRows && !sideTl.traced && sym?.watch !== 'backup' && (
             // [2026-11-30] the reason the bot gave no rows: none at all for the method today (e.g. real VWAP / Edge AI buys are
             // judged in the regular session only - before 09:00 nothing is written) or none for this symbol
-            <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 하고 (VWAP 은 NXT 종목이면 장전 08:00~08:40 도), 가상 매매는 NXT 시간에도 판정합니다. 1분봉이 21개 쌓여야 판정하므로 장전 VWAP 은 08:21 무렵부터입니다. 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
+            <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 합니다. VWAP 장전 매수(r001 VWAP_LIVE_NXT_PRE)는 12-03 부터 기본 꺼짐이고, 켠 경우에만 NXT 종목을 08:00~08:40 에도 판정합니다 (1분봉 21개가 쌓이는 08:21 무렵부터). 실제 매매가 켜진 방식은 가상 매매 판정을 하지 않습니다. 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
               {evalRes && evalRes.key === sideKey && evalRes.total === 0
-                ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? (sideKind === 'vwap' ? ' - 실제 매수 판정은 정규장(09:00~), NXT 종목은 장전 08:00~08:40 도' : ' - 실제 매수 판정은 정규장(09:00~)부터') : ''}`
+                ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? ' - 실제 매수 판정은 정규장(09:00~)부터' : ''}`
                 : `ⓘ 이 종목은 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 없습니다 (이 방식의 대상 종목이 아니거나 아직 판정 전)`}
             </span>
           )}
