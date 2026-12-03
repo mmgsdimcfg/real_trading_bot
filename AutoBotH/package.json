@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-03] type=fix - v2.3.64_003: 매매 결과 - 규칙 매매 '지금 상태'가 Extended 실행 중에도 '중지'로 나오던 것 (Normal 행을 읽음) -> 실행 중인(없으면 저장된) 변형의 상태",
     "[2026-12-03] type=fix - v2.3.64_002: 타임라인 - 매수 / 매도 평가 y축 항목명이 10자에서 잘리던 것(_012 최소 변동성(ATR ...)을 전체로 표시, y축 폭은 가장 긴 항목에 맞춤(150~340px, 주가 차트도 같은 시작점). 주가 차트가 '불러오는 중'에 멈추지 않도록 요청 실패 / 45초 무응답이면 안내 문구 (늦게 온 응답은 그대로 그림)",
     "[2026-12-03] type=feat - v2.3.64_001: VWAP 설정 창 - '매수 가격 (지정가 대기)' 섹션(서버 VWAP_ENTRY_LIMIT_OFFSET_PCT 신호가 대비 지정가 낮춤 % / VWAP_ENTRY_LIMIT_WAIT_MIN 대기 분), 타임라인 · 종목 단계에 '지정가 대기 중' / '지정가 미체결 취소'",
     "[2026-12-03] type=feat - v2.3.63_001: 제어 - 매매 시간 옆에 '당일 청산 켬 / 끔'(서버 DAY_CLOSE_ENABLED), 청산 안내(규칙 칩 · VWAP / Edge 청산 기준 · 자동 매도 확인 창)가 매매 시간과 당일 청산 설정을 따름 (정규장만 15:20 / 프리 · 애프터면 NXT 종목 19:59:50)",
@@ -275,7 +276,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

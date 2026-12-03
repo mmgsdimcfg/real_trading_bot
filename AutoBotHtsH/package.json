@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.29_003 (2026-12-03): 봇 매매 결과 - 규칙 매매 '지금 상태'가 Extended 실행 중에 '중지'로 나오던 것 수정",
     "v1.1.29_002 (2026-12-03): 봇 타임라인 - 평가 y축 항목명 전체 표시(폭 자동), 주가 차트가 '불러오는 중'에 멈추지 않도록 실패 / 45초 무응답 안내",
     "v1.1.29_001 (2026-12-03): 봇 VWAP 설정 창 - '매수 가격 (지정가 대기)' (신호가 대비 지정가 낮춤 % / 대기 분), 단계 '지정가 대기 중' / '지정가 미체결 취소'",
     "v1.1.28_001 (2026-12-03): 봇 제어 - 매매 시간 옆 '당일 청산 켬 / 끔', 청산 시각 안내가 매매 시간 · 당일 청산 설정을 따름",
@@ -281,7 +282,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

@@ -41,7 +41,7 @@ import type { PaperBook, PaperTrade } from '../../../shared/paper';
 import { peek, put } from '../dataCache';
 import { usePaperBudget } from './PaperView';
 import { paperAsOf } from '../../../shared/paper';
-import { liveNotes, unitInfos } from '../../../shared/methodUnits';
+import { activeRuleUnit, liveNotes, unitInfos } from '../../../shared/methodUnits';
 import { isYmd, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 import { ymdDash } from '../../../shared/time';
 
@@ -104,6 +104,7 @@ export function TradesView() {
     () => unitInfos(control, control.status ? !!control.status.running : null, { dryRun: !!control.status?.dry_run, liveNote }),
     [control, liveNote],
   );
+  const ruleUnit = activeRuleUnit(control, control.status ? !!control.status.running : null);
   const modes = useMemo(() => strategyModes(control), [control]);
   // every method's real trades (net when the switch is on) for the summary table, whatever the filter
   const allRows = useMemo(
@@ -399,7 +400,9 @@ export function TradesView() {
                   <td>
                     <span className={`st-dot ${on ? 'on' : ''}`} />
                     {/* [2026-11-28, Codex review] the running bot's state (bot off / dry-run / pending are said), not the stored switch */}
-                    {units.find((u) => u.method === s && u.mode === mode)?.stateKo ?? '확인 안 됨'}
+                    {/* [2026-12-03] fix (user 2026-12-03: 규칙 매매 shown 중지 while Extended ran): the rule trade has two units - the one
+                        of the running (else stored) variant, not the first in the list (Normal) */}
+                    {(s === 'rule' ? units.find((u) => u.key === ruleUnit) : units.find((u) => u.method === s && u.mode === mode))?.stateKo ?? '확인 안 됨'}
                   </td>
                   <td className="num">{d ? `${d.buys}건` : '-'}</td>
                   <td className="num">
