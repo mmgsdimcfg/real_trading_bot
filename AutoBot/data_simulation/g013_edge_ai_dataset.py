@@ -136,6 +136,8 @@ def generation_params(args) -> dict:
     out = {k: getattr(args, k) for k in GEN_PARAM_KEYS}
     out.update({"feature_version": FEATURE_VERSION, "feature_history_bars": FEATURE_HISTORY_BARS,
                 "trigger_cache_bars": TRIGGER_CACHE_BARS})
+    if getattr(args, "events_digest", None):  # [2026-12-03] only with --events-file (older tags unchanged)
+        out["events"] = args.events_digest
     return out
 
 
@@ -340,8 +342,19 @@ def offline_feature_frames(raw: pd.DataFrame, m1_full: pd.DataFrame, m3_full: pd
     return feature_frames(raw.iloc[: i + 1])
 
 
+def load_entry_events(path: str, trade_date: str) -> dict[str, dict[str, str]]:
+    """[2026-12-03] --events-file: code -> {bar end label 'YYYY-MM-DD HH:MM:SS': trigger text} of one day.
+    CSV columns date, code, ts (1m bar END label, as the dataset ts) and optional trigger."""
+    df = pd.read_csv(path, dtype={"date": str, "code": str})
+    df = df[df["date"] == trade_date]
+    out: dict[str, dict[str, str]] = {}
+    for r in df.itertuples(index=False):
+        out.setdefault(str(r.code).zfill(6), {})[str(r.ts)] = str(getattr(r, "trigger", "external"))
+    return out
+
+
 def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily_file: Path | None,
-                     config, args) -> list[dict]:
+                     config, args, entries: dict[str, str] | None = None) -> list[dict]:
     if minute_file is None:
         return []
     bars = load_minute_bars(minute_file)
@@ -371,18 +384,28 @@ def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily
     last_event = -10**9
     for i in range(MIN_SESSION_BARS - 1, len(m1) - 1):
         t = times[i]
-        if t < ENTRY_START or t > ENTRY_END or i - last_event < args.min_gap:
-            continue
-        # every trigger path needs close above the 1m BB mid (r001 HYBRID_1MIN_CONTINUATION_REQUIRE_ABOVE_MID)
-        if not c[i] > mid[i]:
-            continue
         now = m1.index[i]
-        win = m1.iloc[max(0, i + 1 - TRIGGER_CACHE_BARS): i + 1]
-        info: dict = {}
-        ok, reason = hybrid_trigger_with_context(
-            win, m3_all[m3_all.index <= now] if m3_all is not None else None, float(c[i]), info)
-        if not ok:
-            continue
+        if entries is not None:
+            # [2026-12-03] external entry moments (--events-file): the given bars replace the hybrid trigger;
+            # the trigger is still evaluated for its context features
+            reason = entries.get(now.strftime("%Y-%m-%d %H:%M:%S"))
+            if reason is None or t < ENTRY_START or t > ENTRY_END:
+                continue
+            info: dict = {}
+            hybrid_trigger_with_context(m1.iloc[max(0, i + 1 - TRIGGER_CACHE_BARS): i + 1],
+                                        m3_all[m3_all.index <= now] if m3_all is not None else None, float(c[i]), info)
+        else:
+            if t < ENTRY_START or t > ENTRY_END or i - last_event < args.min_gap:
+                continue
+            # every trigger path needs close above the 1m BB mid (r001 HYBRID_1MIN_CONTINUATION_REQUIRE_ABOVE_MID)
+            if not c[i] > mid[i]:
+                continue
+            win = m1.iloc[max(0, i + 1 - TRIGGER_CACHE_BARS): i + 1]
+            info = {}
+            ok, reason = hybrid_trigger_with_context(
+                win, m3_all[m3_all.index <= now] if m3_all is not None else None, float(c[i]), info)
+            if not ok:
+                continue
         label = triple_barrier(o, h, l, c, times, i, args)
         if label is None:
             continue
@@ -479,7 +502,8 @@ def build_day(task) -> tuple[str, int, float]:
     out_path = out_dir / f"events_{trade_date}.csv.gz"
     config = build_strategy_config(cfg)
     panel = load_panel(EDGE_AI_DIR / "cache" / "turnover_panel.csv")
-    codes = universe_for(trade_date, panel, args)
+    events = load_entry_events(args.events_file, trade_date) if getattr(args, "events_file", None) else None
+    codes = sorted(events) if events is not None else universe_for(trade_date, panel, args)
     day_dir = DATA_ROOT / trade_date
     source_before = _source_state(day_dir)
     prev_dir = find_prev_data_dir(DATA_ROOT, trade_date)
@@ -488,7 +512,8 @@ def build_day(task) -> tuple[str, int, float]:
     rows: list[dict] = []
     for code in codes:
         try:
-            rows.extend(build_symbol_day(code, trade_date, minute_files.get(code), daily_files.get(code), config, args))
+            rows.extend(build_symbol_day(code, trade_date, minute_files.get(code), daily_files.get(code), config, args,
+                                         events.get(code) if events is not None else None))
         except Exception as exc:  # one bad file must not kill the day
             print(f"[WARN] {trade_date} {code}: {exc}", flush=True)
     cols = ["date", "code", "ts", "price", "trigger", *FEATURE_NAMES, "entry_px", "exit_px", "exit_reason",
@@ -600,7 +625,14 @@ def main() -> None:
     p.add_argument("--live", action="store_true", help="also label live shadow records (edge_ai/live/*.jsonl)")
     p.add_argument("--settle-minutes", type=int, default=30,
                    help="skip a day whose newest 10s file is younger than this (g001 still collecting)")
+    p.add_argument("--events-file", default=None,
+                   help="[2026-12-03] CSV date,code,ts[,trigger]: label only these entry bars (ts = 1m bar end label) "
+                        "instead of the hybrid trigger - entry-definition experiments. Its content hash goes into the tag")
     args = p.parse_args()
+    args.events_digest = None
+    if args.events_file:
+        args.events_file = str(Path(args.events_file).resolve())
+        args.events_digest = hashlib.md5(Path(args.events_file).read_bytes()).hexdigest()[:8]
     if args.live_label:
         lab = live_label()
         args.tp, args.sl, args.horizon = lab["tp"], lab["sl"], lab["horizon"]
