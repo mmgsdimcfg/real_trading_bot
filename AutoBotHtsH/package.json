@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.29_005 (2026-12-04): 업데이트 창을 검정 · 흰색 · 회색으로 변경하고 새 버전 이름만 빨간색으로 표시 (단계는 색 대신 아이콘과 제목으로 구분)",
     "v1.1.29_004 (2026-12-03): 봇 VWAP 신규 매수 마감 14:30 반영 - VWAP 실제 매매 켜기 확인 창 '정규장 14:30 까지', 가상 매매 단계 '매수 시간 밖 (Edge 09:05~14:50 · VWAP 09:05~14:30)'",
     "v1.1.29_003 (2026-12-03): 봇 매매 결과 - 규칙 매매 '지금 상태'가 Extended 실행 중에 '중지'로 나오던 것 수정",
     "v1.1.29_002 (2026-12-03): 봇 타임라인 - 평가 y축 항목명 전체 표시(폭 자동), 주가 차트가 '불러오는 중'에 멈추지 않도록 실패 / 45초 무응답 안내",
@@ -283,7 +284,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "004",
+    "buildNumber": "005",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
