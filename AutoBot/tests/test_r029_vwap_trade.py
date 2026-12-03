@@ -225,6 +225,20 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(r.sym_state["005930"]["stage"], "outside_window")
         self.assertEqual(self._runner(tick()).entry_end, dt_time(14, 50))   # not given: the r022 default
 
+    def test_the_paper_entry_end_is_exclusive_like_the_live_check(self):
+        """[2026-12-04] (user) no paper entry at entry_end itself (>=), as r003 edge_live_block_reason; just before it still enters"""
+        from datetime import time as dt_time
+        at = self._runner(tick(), entry_end=NOW.time())                     # the clock is exactly at the end
+        at.on_symbol("005930", "삼성전자", NOW, bars(RISING), 103.1)
+        self.assertEqual(self._records(), [])
+        self.assertEqual(at.sym_state["005930"]["stage"], "outside_window")
+        bar_at = self._runner(tick(), entry_end=dt_time(9, 30))             # the bar 09:30 is at the end
+        bar_at.on_symbol("005930", "삼성전자", datetime(2026, 11, 27, 9, 29, 59), bars(RISING), 103.1)
+        self.assertEqual(bar_at.sym_state["005930"]["stage"], "outside_window")
+        before = self._runner(tick(), entry_end=dt_time(9, 30, 31))         # one second later: entered
+        before.on_symbol("005930", "삼성전자", NOW, bars(RISING), 103.1)
+        self.assertEqual([x["event"] for x in self._records()], ["ENTRY"])
+
     def test_limits_and_funds(self):
         r = self._runner(tick(), max_positions=1)
         r.on_symbol("005930", "삼성전자", NOW, bars(RISING), 103.1)

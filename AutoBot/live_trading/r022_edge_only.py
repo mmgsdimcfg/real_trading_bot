@@ -878,7 +878,9 @@ class EdgeOnlyRunner:
             self._stage(code, "wait_bars")
             return
         t = pd.Timestamp(key).time()
-        if t < ENTRY_START or t > self.entry_end or now.time() > self.entry_end:
+        # [2026-12-04] (user) the end is exclusive (>=), as the live check (r003 edge_live_block_reason): no new entry from
+        # entry_end on (was '>': the bar at entry_end itself was still entered)
+        if t < ENTRY_START or t >= self.entry_end or now.time() >= self.entry_end:
             self._stage(code, "outside_window")
             return
         block = None
