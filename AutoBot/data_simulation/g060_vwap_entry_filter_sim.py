@@ -180,12 +180,22 @@ FILTERS = {
 }
 
 
+# [2026-12-03] exit grid on the live entries (no entry filter): take profit % x stop loss % x holding minutes
+EXIT_GRID = [(tp, sl, hz) for tp in (1.0, 1.5, 2.0, 3.0, 5.0) for sl in (1.0, 1.5, 2.27, 3.0) for hz in (30.0, 60.0, 120.0, 300.0)]
+
+
 def day_job(job) -> dict:
     mode, day, syms, base = job
     fn = symbol_tick if mode == "tick" else symbol_bars
     res = [r for r in map(fn, syms) if r]
     free = {**base, "max_positions": 10**6, "max_entries": 10**6, "daily_loss": 0}
     out: dict = {}
+    if base.get("exit_grid"):
+        live = [{**r, "cands": r["cands_nt"]} for r in res] if mode == "tick" else res
+        for tp, sl, hz in EXIT_GRID:
+            o = {**base, "tp": tp, "sl": sl, "horizon": hz}
+            out[f"{tp}|{sl}|{hz}"] = (g057.run_day(live, o), g057.run_day(live, {**free, "tp": tp, "sl": sl, "horizon": hz}))
+        return {"day": day, "symbol_days": len(res), "trades": out}
     if mode == "tick":
         # F3: the same tick days and symbols, tick trigger on (cands) vs off (cands_nt) - plus the other filters on the off set
         nt = [{**r, "cands": r["cands_nt"]} for r in res]
@@ -215,6 +225,8 @@ def main() -> int:
     ap.add_argument("--from", dest="d0", default="20260601")
     ap.add_argument("--to", dest="d1", default="20261203")
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--exit-grid", action="store_true", help="the live entries under EXIT_GRID instead of the entry filters")
+    ap.add_argument("--modes", default="bars,tick")
     a = ap.parse_args()
     out_dir = Path(a.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -225,8 +237,11 @@ def main() -> int:
     base = {"order_krw": float(getattr(cfg, "VWAP_LIVE_ORDER_KRW", 600_000)), "max_positions": int(getattr(cfg, "VWAP_LIVE_MAX_POSITIONS", 5)),
             "max_entries": int(getattr(cfg, "VWAP_LIVE_MAX_ENTRIES_PER_DAY", 20)), "daily_loss": float(getattr(cfg, "VWAP_LIVE_DAILY_LOSS_KRW", 50_000)),
             "tp": float(cfg.VWAP_TRADE_TP_PCT), "sl": float(cfg.VWAP_TRADE_SL_PCT), "horizon": float(cfg.VWAP_TRADE_HORIZON_MIN)}
+    if a.exit_grid:
+        base["exit_grid"] = True
     report: dict = {"params": {**base, "min_open_gap": MIN_OPEN_GAP, "signal": SIG.__dict__}}
-    for mode in ("bars", "tick"):
+    modes = [m for m in a.modes.split(",") if m in ("bars", "tick")]
+    for mode in modes:
         jobs = []
         for day in days:
             names = g057.name_map(data_root, day)
@@ -254,9 +269,31 @@ def main() -> int:
             lim = [t for r in res for t in r["trades"][key][0]]
             fre = [t for r in res for t in r["trades"][key][1]]
             rep["filters"][key] = {"with_limits": summ(lim), "no_limits": summ(fre)}
+            if fre:                              # the two halves of the period (no limits): does the order hold in both?
+                mid = res[len(res) // 2]["day"]
+                for h, part in (("h1", [t for t in fre if str(t["day"]) < mid]), ("h2", [t for t in fre if str(t["day"]) >= mid])):
+                    rep["filters"][key][h] = float(pd.DataFrame(part)["net_pct"].mean()) if part else None
             if key.startswith("base"):
                 pd.DataFrame(fre).drop(columns=["t_in", "t_out"], errors="ignore").to_csv(out_dir / f"signals_{mode}.csv", index=False, encoding="utf-8-sig")
         report[mode] = rep
+    if a.exit_grid:
+        (out_dir / "g060_exit_grid.json").write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        for mode in modes:
+            res_days = report[mode]
+            rows = []
+            for k, v in res_days["filters"].items():
+                tp, sl, hz = (float(x) for x in k.split("|"))
+                f, w = v["no_limits"], v["with_limits"]
+                rows.append({"tp": tp, "sl": sl, "hz": hz, "n": f.get("n", 0), "win": f.get("win_rate", 0), "avg": f.get("avg_net_pct", 0),
+                             "h1": v.get("h1"), "h2": v.get("h2"), "lim_krw": w.get("total_krw", 0), "lim_lossdays": w.get("losing_days", 0),
+                             "lim_days": w.get("days", 0)})
+            df = pd.DataFrame(rows).sort_values("avg", ascending=False)
+            df.to_csv(out_dir / f"exit_grid_{mode}.csv", index=False, encoding="utf-8-sig")
+            print(f"== exit grid {mode} {res_days['from']}~{res_days['to']} days={res_days['days']}")
+            print(df.head(15).to_string(index=False, float_format=lambda x: f"{x:.3f}"))
+            cur = df[(df.tp == float(base["tp"])) & (df.sl == float(base["sl"])) & (df.hz == float(base["horizon"]))]
+            print("  current:", cur.to_string(index=False, header=False, float_format=lambda x: f"{x:.3f}"))
+        return 0
     (out_dir / "g060_report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     for mode in ("bars", "tick"):
         r = report[mode]
