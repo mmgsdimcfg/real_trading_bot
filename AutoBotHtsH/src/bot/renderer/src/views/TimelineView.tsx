@@ -147,6 +147,15 @@ const SELL_ROW_H = 14;
 const ROW_H_MIN = 6;
 const ROW_H_MAX = 80;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+/** [2026-12-03] the price answer is waited for this long before the loading line gives way to a message (a late answer still draws) */
+const PRICE_WAIT_MS = 45000;
+/** [2026-12-03] (user 2026-12-03: the row labels were cut - "_012 최소 변동성(ATR") the y-axis of the evaluation charts is as wide as
+ *  its longest label (estimated at fontSize 10: ~10 px for a Hangul / wide glyph, ~6 px otherwise), between these bounds; the
+ *  price chart's plot starts at the same x so the three charts keep one time axis */
+const Y_AXIS_MIN = 150;
+const Y_AXIS_MAX = 340;
+const labelPx = (s: string) => [...s].reduce((w, ch) => w + (/[ᄀ-ᇿ　-鿿가-힯＀-￯]/.test(ch) ? 10 : 6), 0);
+export const yAxisWidth = (labels: string[]) => clamp(Math.ceil(Math.max(0, ...labels.map(labelPx)) + 14), Y_AXIS_MIN, Y_AXIS_MAX);
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { barsUpTo } from '../../../shared/replay';
 import { peek, put } from '../dataCache';
@@ -453,7 +462,7 @@ export function TimelineView() {
   const ruleBuyRows = useMemo(
     () => [
       { key: 'PREP', label: '준비' },
-      ...buyConds.map((c) => ({ key: condKeyOf(c.no), label: condKeyOf(c.no) + ' ' + c.title.slice(0, 10) })),
+      ...buyConds.map((c) => ({ key: condKeyOf(c.no), label: condKeyOf(c.no) + ' ' + c.title })),   // [2026-12-03] full title (was cut at 10)
       { key: 'ORDER', label: '주문' },
     ],
     [buyConds],
@@ -469,7 +478,7 @@ export function TimelineView() {
   const ruleSellRows = useMemo(
     () => [
       { key: 'PREP', label: '평가 제외' },
-      ...sellConds.map((c) => ({ key: condKeyOf(c.no), label: condKeyOf(c.no) + ' ' + c.title.slice(0, 10) })),
+      ...sellConds.map((c) => ({ key: condKeyOf(c.no), label: condKeyOf(c.no) + ' ' + c.title })),
       { key: 'SESSION_CLOSE', label: '세션 종료' },
       { key: 'ORDER', label: '주문' },
     ],
@@ -603,13 +612,27 @@ export function TimelineView() {
       setPrice(kept || null);
       setPriceLoading(!kept);
     }
-    void window.api.getPrice(fx.req).then((r) => {
+    // [2026-12-03] fix (user 2026-12-03: the price chart stayed at "불러오는 중"): a rejected call or one with no answer within
+    // PRICE_WAIT_MS ends the loading state with an error line - the next refresh (live) or a symbol switch asks again
+    let answered = false;
+    const finish = (r: PriceResponse) => {
+      answered = true;
       if (r.ok) put(ck, r);
       if (seq !== reqSeq.current) return;
       setPriceLoading(false);
       // a failed live refresh keeps the bars already shown (also the kept bars of a switch)
       if (r.ok || (changed && !peek(ck))) setPrice(r);
-    });
+    };
+    // the late answer still draws (finish above); the wait only ends the loading line when nothing is shown
+    const timer = setTimeout(() => {
+      if (answered || seq !== reqSeq.current || peek(ck)) return;
+      setPriceLoading(false);
+      setPrice({ ok: false, bars: [], error: `주가 응답이 ${PRICE_WAIT_MS / 1000}초 넘게 없습니다 - 응답이 오면 바로 그리고, 다음 갱신 때도 다시 요청합니다` });
+    }, PRICE_WAIT_MS);
+    void window.api
+      .getPrice(fx.req)
+      .then(finish, (e) => finish({ ok: false, bars: [], error: `주가 요청 실패: ${String((e as Error)?.message || e).split('\n')[0]}` }))
+      .finally(() => clearTimeout(timer));
   }, [reqKey, liveTick, status.conn, method]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // past-day replay: intraday bars after the replay time are not shown yet
@@ -634,6 +657,8 @@ export function TimelineView() {
   const rowHOf = (h: number, base: number, n: number) => clamp((h - base) / n, ROW_H_MIN, ROW_H_MAX);
   const priceBoxH = chartHeight(chart.ind, TL_OSC_H, layout.priceH ?? TL_PRICE_H, layout.osc);
   const sellLabel = (v: number) => shownSellRows[v]?.label || '';
+  // [2026-12-03] one y-axis width for both evaluation charts (and the price chart's left edge): the longest label shown
+  const axisW = yAxisWidth([...shownRows, ...shownSellRows].map((r) => r.label));
 
   // [2026-11-30] fix (user 2026-11-30): the fill labels were recharts line labels and ran over each other when fills were minutes
   // apart - the lines stay, their labels are laid out in lanes by markerLabels (Customized) so none overlaps another
@@ -882,7 +907,7 @@ export function TimelineView() {
               >
                 <CartesianGrid stroke="var(--grid)" />
                 <XAxis type="number" dataKey="x" domain={domain} allowDataOverflow ticks={xTicks} tickFormatter={(v) => fmtKstTime(v).slice(0, 5)} stroke="var(--text-3)" fontSize={11} scale="time" />
-                <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownRows.length - 1)]} ticks={[...Array(shownRows.length).keys()]} tickFormatter={buyLabel} width={150} stroke="var(--text-3)" fontSize={10} interval={0} />
+                <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownRows.length - 1)]} ticks={[...Array(shownRows.length).keys()]} tickFormatter={buyLabel} width={axisW} stroke="var(--text-3)" fontSize={10} interval={0} />
                 <Tooltip content={() => null} isAnimationActive={false} />
                 {markers}
                 <Customized component={markerLabelsEl} />
@@ -989,6 +1014,7 @@ export function TimelineView() {
                 bars={shownBars}
                 drawKey={selected}
                 height={priceBoxH}
+                left={8 + axisW}
                 oscHeight={TL_OSC_H}
                 oscHeights={layout.osc}
                 onResizePane={(k, h) => (k === 'price' ? setLayout({ priceH: h }) : setLayout({ osc: { [k]: h } }))}
@@ -1072,7 +1098,7 @@ export function TimelineView() {
                 >
                   <CartesianGrid stroke="var(--grid)" />
                   <XAxis type="number" dataKey="x" domain={domain} allowDataOverflow ticks={xTicks} tickFormatter={(v) => fmtKstTime(v).slice(0, 5)} stroke="var(--text-3)" fontSize={11} scale="time" />
-                  <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownSellRows.length - 1)]} ticks={[...Array(shownSellRows.length).keys()]} tickFormatter={sellLabel} width={150} stroke="var(--text-3)" fontSize={10} interval={0} />
+                  <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownSellRows.length - 1)]} ticks={[...Array(shownSellRows.length).keys()]} tickFormatter={sellLabel} width={axisW} stroke="var(--text-3)" fontSize={10} interval={0} />
                   <Tooltip content={() => null} isAnimationActive={false} />
                   {markers}
                   <Customized component={markerLabelsEl} />
