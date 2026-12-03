@@ -194,8 +194,11 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
     def __init__(self, out_dir: Path, date_str: str, log: Callable[[str], None], params: VwapParams,
                  tick_eval: Callable[[str, datetime], object] | None, max_positions: int = 3, max_entries: int = 20,
                  tp_pct: float = 3.0, sl_pct: float = 1.27, horizon_min: float = 300, exclude_funds: bool = True,
-                 no_reentry_after_sl: bool = True, close_only: bool = False, daily_root: Path | None = None):
+                 no_reentry_after_sl: bool = True, close_only: bool = False, daily_root: Path | None = None,
+                 entry_end=None):
         self.params = params
+        if entry_end is not None:                 # [2026-12-03] (user) the VWAP paper entry window ends here (r001 VWAP_TRADE_ENTRY_END)
+            self.entry_end = entry_end
         # [2026-12-03] resting paper limits: code -> {limit, since, until, price, reason, group, session, name} (set before the
         # base __init__: its _restore() rebuilds the open ones from the day's file)
         self.pending: dict[str, dict] = {}
@@ -468,7 +471,7 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             horizon_min=float(getattr(cfg, "VWAP_TRADE_HORIZON_MIN", 300)),
             exclude_funds=bool(getattr(cfg, "VWAP_TRADE_EXCLUDE_FUNDS", True)),
             no_reentry_after_sl=bool(getattr(cfg, "VWAP_TRADE_NO_REENTRY_AFTER_SL", True)), close_only=close_only,
-            daily_root=getattr(cfg, "RUNTIME_DATA_DIR", None))
+            daily_root=getattr(cfg, "RUNTIME_DATA_DIR", None), entry_end=getattr(cfg, "VWAP_TRADE_ENTRY_END", None))
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar
         # the day's KRX tick files price the paper positions r003 did not evaluate this turn (r022 poll_orphans)
         runner.tick_feed = r022.CollectorTickFeed(Path(cfg.TICK_DATA_DIR) / date_str, date_str, confirm_delay_s)

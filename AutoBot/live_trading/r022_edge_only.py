@@ -413,6 +413,8 @@ class EdgeOnlyRunner:
     # [2026-11-27] the method's target codes (r001 EDGE_TARGET_CODES / VWAP_TARGET_CODES, set by r003 after the runner is made).
     # Empty = everything as before. New entries only: an open paper position is closed whatever the list says.
     targets: frozenset = frozenset()
+    # [2026-12-03] last bar / clock time of a new regular-session entry (r029 VwapPaperRunner: r001 VWAP_TRADE_ENTRY_END)
+    entry_end = ENTRY_END
     # off unless the owner switches it on (r003 / r029.make_runner do): a runner built by a test or a study writes no trace
     trace_enabled = False
 
@@ -876,7 +878,7 @@ class EdgeOnlyRunner:
             self._stage(code, "wait_bars")
             return
         t = pd.Timestamp(key).time()
-        if t < ENTRY_START or t > ENTRY_END or now.time() > ENTRY_END:
+        if t < ENTRY_START or t > self.entry_end or now.time() > self.entry_end:
             self._stage(code, "outside_window")
             return
         block = None
@@ -1273,7 +1275,7 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         "close_only": bool(getattr(runner, "close_only", False)),
         "model_id": meta.get("model_id"), "threshold": runner._threshold(), "label": runner._label(),
         "model_label": runner._model_label(),
-        "entry_window": [ENTRY_START.strftime("%H:%M"), ENTRY_END.strftime("%H:%M")], "force_exit": FORCE_EXIT.strftime("%H:%M"),
+        "entry_window": [ENTRY_START.strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")], "force_exit": FORCE_EXIT.strftime("%H:%M"),
         # [2026-11-25] session closes: regular-only holdings / NXT holdings (null when the runner does not trade NXT)
         "close_regular": REGULAR_CLOSE.strftime("%H:%M"),
         "close_nxt": NXT_CLOSE.strftime("%H:%M:%S") if getattr(runner, "nxt", False) else None,

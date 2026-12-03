@@ -137,7 +137,7 @@ export function parsePaperLines(text: string): PaperTrade[] {
 /** [2026-11-19] outcome of a symbol's last evaluation (server r022 STAGES) */
 export const PAPER_STAGE_KO: Record<string, string> = {
   wait_bars: '봉 대기 (5개 미만)',
-  outside_window: '매수 시간 밖 (09:05~14:50)',
+  outside_window: '매수 시간 밖 (Edge 09:05~14:50 · VWAP 09:05~14:30)',
   limit: '상한 도달',
   held: '가상 보유 중',
   below_mid: '1분 BB 중심선 아래',

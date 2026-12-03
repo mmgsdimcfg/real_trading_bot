@@ -212,6 +212,19 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(self._records(), [])
         self.assertEqual(r.sym_state["005930"]["stage"], "no_tick_cross")
 
+    def test_the_vwap_paper_entry_window_has_its_own_end(self):
+        """[2026-12-03] (user) r001 VWAP_TRADE_ENTRY_END (14:30) ends the VWAP paper entries; the Edge paper keeps r022 ENTRY_END"""
+        from datetime import time as dt_time
+        import r001_define_config as r001
+        import r022_edge_only as r022
+        self.assertEqual(r001.VWAP_TRADE_ENTRY_END, dt_time(14, 30))
+        self.assertEqual(r022.EdgeOnlyRunner.entry_end, dt_time(14, 50))
+        r = r029.VwapPaperRunner(self.out, "20261127", self.logs.append, P, lambda code, now: tick(), entry_end=dt_time(9, 20))
+        r.on_symbol("005930", "삼성전자", NOW, bars(RISING), 103.1)          # the 09:30 bar is past 09:20
+        self.assertEqual(self._records(), [])
+        self.assertEqual(r.sym_state["005930"]["stage"], "outside_window")
+        self.assertEqual(self._runner(tick()).entry_end, dt_time(14, 50))   # not given: the r022 default
+
     def test_limits_and_funds(self):
         r = self._runner(tick(), max_positions=1)
         r.on_symbol("005930", "삼성전자", NOW, bars(RISING), 103.1)
