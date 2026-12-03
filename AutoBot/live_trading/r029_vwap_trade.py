@@ -19,12 +19,20 @@ Sell (user decision): + VWAP_TRADE_TP_PCT % / - VWAP_TRADE_SL_PCT % / VWAP_TRADE
 whichever comes first - the paper runner's exits (r022).
 Fill (virtual, as r022): buy = live price + 1 tick, take profit = the target, other sells = live price - 1 tick; net % includes the
 commission (0.015 % per side) and the sell tax (0.20 %).
+[2026-12-03] r001 VWAP_ENTRY_LIMIT_OFFSET_PCT > 0: the buy is a resting limit at the signal price - that % instead (filled at the
+limit when a later price trades below it within VWAP_ENTRY_LIMIT_WAIT_MIN minutes, else cancelled).
 
 Files: runtime/data/live_runtime/vwap_paper_YYYYMMDD.jsonl (ENTRY / EXIT) and vwap_paper_status_YYYYMMDD.json (per-symbol stage for the
 app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-03] type=feat owner=claude
+    summary: 지정가 대기 매수 (사용자 결정, r001 VWAP_ENTRY_LIMIT_OFFSET_PCT / VWAP_ENTRY_LIMIT_WAIT_MIN): 신호가 -x% 지정가를
+      걸고 N분 안에 그보다 낮은 가격이 나오면(지정가 관통) 지정가로 가상 체결, 아니면 취소. 기록 LIMIT / LIMIT_EXPIRED,
+      단계 limit_wait / limit_expired. 대기 중인 지정가는 동시 보유 수에 센다, r003 재시작 때 열린 지정가 복원
+    impact: paper. 0(기본) = 종전 그대로 (현재가 +1틱 즉시 가상 매수)
+    compatibility: backward-compatible
 - [2026-11-28] type=feat owner=claude
     summary: 시가 갭 하한(VWAP_TRADE_MIN_OPEN_GAP_PCT, 단계 low_gap)과 틱 조건 on/off(VWAP_TRADE_TICK_TRIGGER) 추가 (사용자 요청)
     impact: r001 기본값 = 갭 1% 이상만, 틱 조건 끔. VwapParams() 의 기본값은 종전 동작(갭 미적용, 틱 조건 사용)
@@ -39,7 +47,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -57,6 +65,7 @@ PREV_DIR_LOOKBACK = 7                                    # dated folders looked 
 PREV_RETRY_S = 120.0                                     # a previous close that could not be read is looked for again after this
 GAP_EPS = 1e-9                                           # (open / prev - 1) * 100 of an exact 0.5 % gap is 0.49999999999998934
 MIN_BARS = 21                                            # SMA20 now and one bar ago
+LIMIT_OFFSET_MAX_PCT = 3.0                               # [2026-12-03] limit entry offset cap (r016 range 0..3; never a limit <= 0)
 
 
 @dataclass(frozen=True)
@@ -70,6 +79,9 @@ class VwapParams:
     # [2026-11-28] the defaults here are the earlier behaviour; r001 sets the running values (from_config)
     tick_trigger: bool = True          # False: no 60-tick cross needed (and no chase limit against the cross bar)
     min_open_gap_pct: float = 0.0      # > 0: the day's open must be at least this % above the previous close
+    # [2026-12-03] > 0: the paper buy is a limit at the signal price - this %, resting limit_wait_min minutes (0 = buy now, +1 tick)
+    limit_offset_pct: float = 0.0
+    limit_wait_min: float = 10.0
 
     @classmethod
     def from_config(cls, cfg) -> "VwapParams":
@@ -77,7 +89,23 @@ class VwapParams:
         return cls(chase_max_pct=g("VWAP_TRADE_CHASE_MAX_PCT", 0.5), max_vwap_gap_pct=g("VWAP_TRADE_MAX_VWAP_GAP_PCT", 2.0),
                    live_drop_max_pct=g("VWAP_TRADE_LIVE_DROP_MAX_PCT", 0.4), bar_stale_s=g("VWAP_TRADE_BAR_STALE_SECONDS", 90.0),
                    tick_trigger=bool(getattr(cfg, "VWAP_TRADE_TICK_TRIGGER", False)),
-                   min_open_gap_pct=g("VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0))
+                   min_open_gap_pct=g("VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0),
+                   limit_offset_pct=min(LIMIT_OFFSET_MAX_PCT, max(0.0, g("VWAP_ENTRY_LIMIT_OFFSET_PCT", 0.0))),
+                   limit_wait_min=max(0.0, g("VWAP_ENTRY_LIMIT_WAIT_MIN", 10.0)))
+
+
+def entry_limit_price(price: float, offset_pct: float) -> float:
+    """[2026-12-03] the limit of a VWAP buy: price x (1 - offset %) rounded DOWN to the KRX tick of that level (0 / bad = price)"""
+    try:
+        p = float(price)
+        x = float(offset_pct)
+    except (TypeError, ValueError):
+        return price
+    if not (p > 0) or not (x > 0) or not math.isfinite(x):
+        return p
+    raw = p * (1.0 - x / 100.0)
+    tick = krx_tick_size(raw)
+    return float(math.floor(raw / tick + GAP_EPS) * tick)
 
 
 def session_vwap(raw: pd.DataFrame) -> float:
@@ -168,6 +196,9 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                  tp_pct: float = 3.0, sl_pct: float = 1.27, horizon_min: float = 300, exclude_funds: bool = True,
                  no_reentry_after_sl: bool = True, close_only: bool = False, daily_root: Path | None = None):
         self.params = params
+        # [2026-12-03] resting paper limits: code -> {limit, since, until, price, reason, group, session, name} (set before the
+        # base __init__: its _restore() rebuilds the open ones from the day's file)
+        self.pending: dict[str, dict] = {}
         # [2026-11-28] where the dated data folders (data/YYYYMMDD/<code>_*_daily.csv) are: the previous close of the gap floor.
         # The base runner is given the output folder as its data root (it reads nothing from it here) [Codex review]
         self.daily_root = Path(daily_root) if daily_root is not None else None
@@ -244,7 +275,154 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
             return
         reason = (f"VWAP_gap={info.get('vwap_gap_pct'):+.2f}%_{'MA5' if info.get('ma5_up') else 'BBMID'}_UP_{info.get('tick')}"
                   f"@{pd.Timestamp(info.get('tick_cross')).strftime('%H:%M:%S') if info.get('tick_cross') else '-'}")
+        if self.params.limit_offset_pct > 0 and self.params.limit_wait_min > 0:
+            self._place_limit(code, name, now, float(price), group, session, reason)
+            return
         self._open_position(code, name, now, price, group, session, prob=None, threshold=None, reason=reason, model_id=MODEL_ID)
+
+    # ---- [2026-12-03] resting limit entry ----------------------------------------------------------------------------------
+    def _restore(self) -> None:
+        super()._restore()
+        pending = getattr(self, "pending", None)
+        if pending is None or not self.out_path.is_file():
+            return
+        try:
+            import json
+            for line in self.out_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                code = str(rec.get("code") or "")
+                ev = rec.get("event")
+                if ev == "LIMIT":
+                    pending[code] = {"limit": float(rec["limit"]), "since": pd.Timestamp(rec["ts"]).to_pydatetime(),
+                                     "until": pd.Timestamp(rec["until"]).to_pydatetime(), "price": float(rec.get("price") or 0),
+                                     "reason": str(rec.get("trigger") or ""), "name": rec.get("name"),
+                                     "group": rec.get("group") if rec.get("group") in r022.GROUPS else "watch",
+                                     "session": rec.get("session") or "regular"}
+                elif ev in ("LIMIT_EXPIRED", "LIMIT_DROPPED", "ENTRY"):
+                    pending.pop(code, None)
+        except Exception as exc:
+            self.log(f"{TAG} limit restore failed ({type(exc).__name__}: {exc})")
+            pending.clear()
+
+    def _open_count(self, group: str) -> int:
+        """open paper positions plus the resting limits of the group (a limit holds its slot until it fills or expires)"""
+        own = sum(1 for p in getattr(self, "pending", {}).values() if p.get("group", "watch") == group)
+        return super()._open_count(group) + own
+
+    def _place_limit(self, code: str, name: str, now: datetime, price: float, group: str, session: str, reason: str) -> None:
+        limit = entry_limit_price(price, self.params.limit_offset_pct)
+        until = now + timedelta(minutes=float(self.params.limit_wait_min))
+        if not self._emit({"event": "LIMIT", "ts": now.isoformat(timespec="seconds"), "code": code, "name": name, "price": price,
+                           "limit": limit, "offset_pct": self.params.limit_offset_pct, "until": until.isoformat(timespec="seconds"),
+                           "trigger": reason, "group": group, "session": session}):
+            self.log(f"{TAG} {code} LIMIT record could not be written - no buy")
+            return
+        self.pending[code] = {"limit": limit, "since": now, "until": until, "price": price, "reason": reason, "name": name,
+                              "group": group, "session": session}
+        self._stage(code, "limit_wait")
+        self.log(f"{TAG} {code}_{name} | PAPER LIMIT {limit:,.0f} (신호가 {price:,.0f} -{self.params.limit_offset_pct:g}%) "
+                 f"~{until:%H:%M:%S} | {reason}")
+
+    def _expire_limit(self, code: str, now: datetime, why: str) -> None:
+        p = self.pending.get(code)
+        if p is None:
+            return
+        # [Codex] the record first: a limit whose end could not be written stays (tried again), it is never revived by a restart
+        if not self._emit({"event": "LIMIT_EXPIRED", "ts": now.isoformat(timespec="seconds"), "code": code, "name": p.get("name"),
+                           "limit": p["limit"], "price": p["price"], "why": why}):
+            self._safe_log(f"{TAG} {code} LIMIT_EXPIRED record could not be written - retried")
+            return
+        self.pending.pop(code, None)
+        st = self.sym_state.get(code)
+        if st is not None:
+            st["stage"] = "limit_expired"
+        self.log(f"{TAG} {code}_{p.get('name')} | PAPER LIMIT 취소 {p['limit']:,.0f} | {why}")
+
+    def _limit_fill(self, p: dict, now: datetime, frame_1m, price: float):
+        """(fill time, the completed bars from the fill bar on) or (None, None). A resting buy limit fills when the price trades
+        BELOW it (a print at the limit may not reach a queued order): the low of a completed 1-minute bar that started after the
+        signal and ended within the wait (filled at that bar's start), else the live price now within the wait"""
+        bars = None
+        if frame_1m is not None and len(frame_1m):
+            try:
+                raw = r011_session_raw(frame_1m, now)
+                if raw is not None and not raw.empty:
+                    idx = pd.DatetimeIndex(raw.index)
+                    start = idx - pd.Timedelta(1, "min")
+                    bars = raw[start >= pd.Timestamp(p["since"])]
+            except Exception:
+                bars = None
+        if bars is not None and len(bars):
+            inside = bars[pd.DatetimeIndex(bars.index) <= pd.Timestamp(p["until"])]
+            hit = inside[inside["low"].astype(float) < p["limit"]]
+            if len(hit):
+                first = pd.Timestamp(hit.index[0])
+                return (first - pd.Timedelta(1, "min")).to_pydatetime(), bars[pd.DatetimeIndex(bars.index) >= first]
+        if now <= p["until"] and price > 0 and price < p["limit"]:
+            return now, None
+        return None, None
+
+    def _exits_since_fill(self, code: str, now: datetime, after) -> None:
+        """[Codex] a fill found on an earlier bar: the bars since then are checked for the stop / target in time order (the fill
+        bar: the stop only - the order inside it is unknown), so a stop that came and went before this poll is not missed"""
+        pos = self.positions.get(code)
+        if pos is None or after is None or not len(after):
+            return
+        for k, (_, b) in enumerate(after.iterrows()):
+            if float(b["low"]) <= pos["sl"]:
+                self._close(code, now, "sl", r022.tick_down(pos["sl"]))
+                return
+            if k > 0 and float(b["high"]) >= pos["tp"]:
+                self._close(code, now, "tp", pos["tp"])
+                return
+
+    def _check_limit(self, code: str, name: str, now: datetime, frame_1m, price: float) -> None:
+        p = self.pending.get(code)
+        if p is None:
+            return
+        fill_at, after = self._limit_fill(p, now, frame_1m, price)
+        if fill_at is not None:
+            group = p.get("group", "watch")
+            _, max_ent = self.limits[group]
+            if self.entries[group] >= max_ent:
+                if self._emit({"event": "LIMIT_DROPPED", "ts": now.isoformat(timespec="seconds"), "code": code, "why": "max_entries"}):
+                    self.pending.pop(code, None)
+                    self.log(f"{TAG} {code} | PAPER LIMIT 체결분 버림 - 하루 매수 횟수 {max_ent} 도달")
+                return
+            self.pending.pop(code, None)
+            self._open_position(code, p.get("name") or name, fill_at, p["price"], group, p.get("session", "regular"), prob=None,
+                                threshold=None, reason=f"{p['reason']}_LIMIT-{self.params.limit_offset_pct:g}%", model_id=MODEL_ID,
+                                entry_px=p["limit"])
+            self._exits_since_fill(code, now, after)
+            return
+        if now >= p["until"]:
+            self._expire_limit(code, now, f"{self.params.limit_wait_min:g}분 안에 지정가 아래 체결 없음")
+
+    def _on_symbol(self, code: str, name: str, now: datetime, frame_1m, price: float, group: str = "watch") -> None:
+        if self.pending:
+            if self.close_only:
+                for c in list(self.pending):
+                    self._expire_limit(c, now, "VWAP 매매 꺼짐")
+            else:
+                # a resting limit of a symbol no longer evaluated (left the watchlist) still ends at its time
+                for c, p in list(self.pending.items()):
+                    if c != code and now >= p["until"] + timedelta(minutes=2):
+                        self._expire_limit(c, now, "만료 (평가되지 않음)")
+        if code in self.pending:
+            self._check_limit(code, name, now, frame_1m, float(price))
+            if code in self.pending:
+                st = self.sym_state.setdefault(code, {"stage": "limit_wait", "prob": None, "bar": None, "bars": 0})
+                st.update(name=name, group=group, price=price, at=now.isoformat(timespec="seconds"), stage="limit_wait")
+                return
+        super()._on_symbol(code, name, now, frame_1m, price, group)
+
+
+def r011_session_raw(frame_1m, now: datetime):
+    """the regular-session 1-minute bars of today (r011.session_raw_1min - end labels)"""
+    return r022.r011.session_raw_1min(frame_1m, now.date())
 
 
 def tick_feed_from_config(cfg, log: Callable[[str], None] | None = None):
@@ -300,7 +478,9 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             lab = runner._label()
             log(f"{TAG} paper mode enabled (no orders) | max_positions={runner.max_positions} max_entries={runner.max_entries} | "
                 f"open_gap>={runner.params.min_open_gap_pct:g}% tick_trigger={'on' if runner.params.tick_trigger else 'off'} | "
-                f"exits +{lab['tp']:g}% / -{lab['sl']:g}% / {lab['horizon']:g}min | out={runner.out_path}")
+                + (f"entry=limit -{runner.params.limit_offset_pct:g}% {runner.params.limit_wait_min:g}min | "
+                   if runner.params.limit_offset_pct > 0 and runner.params.limit_wait_min > 0 else "entry=now +1tick | ")
+                + f"exits +{lab['tp']:g}% / -{lab['sl']:g}% / {lab['horizon']:g}min | out={runner.out_path}")
         return runner
     except Exception as exc:
         log(f"{TAG} init failed, VWAP paper mode disabled: {type(exc).__name__}: {exc}")

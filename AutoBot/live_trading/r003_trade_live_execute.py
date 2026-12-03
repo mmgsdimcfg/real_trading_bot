@@ -5836,8 +5836,10 @@ class TradingAPI:
             # [Codex code review] Edge AI live: the time limit of an edge buy is checked whatever the status polling does
             # (a failing status backs off) - the rest of the order is cancelled, the pending stays until its end is known
             _e_sub = pending.get("submitted_at")
+            # [2026-12-03] a VWAP limit entry rests its own time (pending cancel_s = VWAP_ENTRY_LIMIT_WAIT_MIN)
             if (pending.get("strategy") in r023.SIDE and pending.get("side") == "buy" and isinstance(_e_sub, datetime)
-                    and (now - _e_sub).total_seconds() >= _side_spec(pending.get("strategy")).cancel_s):
+                    and (now - _e_sub).total_seconds() >= float(pending.get("cancel_s")
+                                                                or _side_spec(pending.get("strategy")).cancel_s)):
                 self._edge_cancel_buy(code, pending, now)
 
             next_poll_at = pending.get("next_status_poll_at")
@@ -6908,6 +6910,7 @@ class TradingAPI:
 
         exchange = order_spec["exchange"]
         market_div = "NX" if exchange == "NXT" else "J"
+        _lim_s = None                               # [2026-12-03] a VWAP limit entry's own wait (seconds) before the rest is cancelled
         bid_price, ask_price = _fetch_bid_ask_price(norm_code, market_div)
         limit_price = int(round(bid_price)) if (bid_price and bid_price > 0) else int(round(price))
         cross_price = int(round(ask_price)) if (ask_price and ask_price > 0) else limit_price
@@ -6929,6 +6932,16 @@ class TradingAPI:
             if not (ask_price and ask_price > 0):
                 log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 매도1호가 없음")
                 return False
+            # [2026-12-03] (user decision) VWAP limit entry: the signal price - r001 VWAP_ENTRY_LIMIT_OFFSET_PCT (tick-floored),
+            # resting VWAP_ENTRY_LIMIT_WAIT_MIN minutes; the best ask when that is already lower. 0 = the best ask as before
+            # [2026-12-03 Codex] KRX only: an NXT pre-market buy keeps the best ask and the short cancel (its window ends 08:40 and
+            # the NXT break 08:50~09:00 would leave a resting order unattended)
+            if strategy == r023.VWAP and exchange == "KRX":
+                _lim_px, _lim_s = vwap_entry_limit(price)
+                if _lim_px is not None:
+                    log(f"{_sp.tag} {_sym_label(code)} | 지정가 대기 매수 {int(min(cross_price, _lim_px)):,} "
+                        f"(신호가 {float(price):,.0f} 기준 {_lim_px:,.0f}, 매도1호가 {cross_price:,}) | {_lim_s / 60:g}분 뒤 미체결 취소")
+                    cross_price = int(min(cross_price, _lim_px))
             # the amount limits at the price the order really carries (the smaller of the edge and the general limit)
             qty = min(int(qty), int(min(_sp.order_krw, float(MAX_ORDER_AMOUNT_KRW)) // max(1, cross_price)))
             if qty <= 0:
@@ -7061,6 +7074,7 @@ class TradingAPI:
             "reprice_pending": False,
             "legs": legs if len(legs) > 1 else None,
             **({"strategy": strategy} if strategy else {}),
+            **({"cancel_s": float(_lim_s)} if edge and _lim_s else {}),
         }
         self._mark_trade_lock(norm_code, now)
         traded = self.live_state.setdefault("traded_today", set())
@@ -7359,6 +7373,25 @@ def _side_spec(strategy):
         entry_end=EDGE_LIVE_ENTRY_END, exits=edge_exit_values, exclude_funds=bool(getattr(_c, "EDGE_ONLY_EXCLUDE_FUNDS", True)))
 
 
+def vwap_entry_limit(price) -> tuple[float | None, float | None]:
+    """[2026-12-03] (user decision) the VWAP live buy limit: (signal price - r001 VWAP_ENTRY_LIMIT_OFFSET_PCT %, tick-floored as
+    r029.entry_limit_price, and VWAP_ENTRY_LIMIT_WAIT_MIN in seconds), or (None, None) when the offset or the wait is 0 / bad
+    (the best ask and VWAP_LIVE_UNFILLED_CANCEL_SECONDS as before). Read when called (live overrides)."""
+    import math
+    import r001_define_config as _c
+    import r029_vwap_trade as _r029
+    try:
+        x = float(getattr(_c, "VWAP_ENTRY_LIMIT_OFFSET_PCT", 0.0) or 0.0)
+        wait = float(getattr(_c, "VWAP_ENTRY_LIMIT_WAIT_MIN", 0.0) or 0.0)
+        p = float(price)
+    except (TypeError, ValueError):
+        return None, None
+    if not (x > 0 and wait > 0 and p > 0) or not (math.isfinite(x) and math.isfinite(wait)):
+        return None, None
+    lim = _r029.entry_limit_price(p, min(x, _r029.LIMIT_OFFSET_MAX_PCT))   # [Codex] never a limit at / under zero
+    return (float(lim), wait * 60.0) if lim and lim > 0 else (None, None)
+
+
 def _vwap_nxt_pre_now(strategy: str, now: datetime, nxt_tradeable: bool) -> bool:
     """[2026-11-30] a VWAP live buy / exit of this symbol runs in the NXT pre-market now: VWAP strategy, NXT trading on, morning NXT
     session, NXT symbol, r001 VWAP_LIVE_NXT_PRE (r005 vwap_nxt_pre_session)"""
@@ -7495,6 +7528,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     if now.time() >= REGULAR_FORCE_EXIT and pending is not None and pending.get("side") == "buy":
         api._edge_cancel_buy(norm, pending, now)  # no new shares after 15:20: the rest of the buy is cancelled
     if qty_e <= 0:
+        api.__dict__.get("_side_exit_latch", {}).pop(norm, None)   # [2026-12-03] nothing held: no kept exit
         return
     if pending is not None and pending.get("side") == "sell":
         return                                    # its sell is out: refresh_pending_orders follows it
@@ -7559,11 +7593,18 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
                                    f"손익={pnl * 100:+.2f}% 보유={held_min:.0f}분 | tp=+{tp * 100:.2f}% sl=-{sl * 100:.2f}% {int(hold)}분"
                                    + (f" | 계좌 {int(pos.get('quantity', 0) or 0)}주 (직접 보유분은 팔지 않음)"
                                       if int(pos.get("quantity", 0) or 0) > qty_e else ""))
+    # [2026-12-03 Codex] an exit decided while the rest of a partly filled buy was being cancelled is kept until the sell goes out:
+    # the price can come back before the cancel is confirmed (a VWAP limit entry rests up to VWAP_ENTRY_LIMIT_WAIT_MIN minutes)
+    latch = api.__dict__.setdefault("_side_exit_latch", {})
+    buy_open = pending is not None and pending.get("side") == "buy"
+    if reason is None and not buy_open and norm in latch:
+        reason = latch[norm]
     if reason is None:
         return
-    if pending is not None and pending.get("side") == "buy":
+    if buy_open:
         # [Codex code review] the edge buy is still open: its rest is cancelled first and the sell goes out when the buy is closed
         # (one order of a symbol is tracked at a time - a sell now would lose track of the open buy)
+        latch.setdefault(norm, reason)
         api._edge_cancel_buy(norm, pending, now)
         _edge_note(api, norm, "wait_buy", f"{_sp.tag} {label} | 청산 {reason} 대기 - 매수 잔량 취소 확인 뒤 매도", 10.0)
         return
@@ -7571,6 +7612,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     log(f"{_sp.tag} {label} | 청산 {reason} | qty={qty_e} 원가={avg:,.0f} 현재가={px:,.0f}({src}) 손익={pnl * 100:+.2f}%")
     if api.place_sell_order(norm, qty_e, now, reason, nxt_px, price=px if px > 0 else None, code_name=name,
                             strategy=_sp.key):
+        latch.pop(norm, None)
         if reason.startswith(f"{_sp.prefix}_SL"):
             day = r023.edge_day(st, now.strftime("%Y%m%d"), _sp.key)
             if norm not in day["sl_codes"]:

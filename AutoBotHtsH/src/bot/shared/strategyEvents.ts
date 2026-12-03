@@ -196,7 +196,7 @@ export interface StageRow {
   stages: string[];
 }
 const COMMON_TOP: StageRow[] = [
-  { key: 'order', label: '주문', stages: ['ordered', 'bought'] },
+  { key: 'order', label: '주문', stages: ['ordered', 'bought', 'limit_wait', 'limit_expired'] },
   { key: 'after', label: '수량 · 가격 · 호가 확인', stages: ['order_refused', 'cond_after'] },
   { key: 'signal', label: '매수 신호', stages: ['signal', 'candidate'] },
 ];

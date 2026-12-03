@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-03] type=feat - v2.3.64_001: VWAP 설정 창 - '매수 가격 (지정가 대기)' 섹션(서버 VWAP_ENTRY_LIMIT_OFFSET_PCT 신호가 대비 지정가 낮춤 % / VWAP_ENTRY_LIMIT_WAIT_MIN 대기 분), 타임라인 · 종목 단계에 '지정가 대기 중' / '지정가 미체결 취소'",
     "[2026-12-03] type=feat - v2.3.63_001: 제어 - 매매 시간 옆에 '당일 청산 켬 / 끔'(서버 DAY_CLOSE_ENABLED), 청산 안내(규칙 칩 · VWAP / Edge 청산 기준 · 자동 매도 확인 창)가 매매 시간과 당일 청산 설정을 따름 (정규장만 15:20 / 프리 · 애프터면 NXT 종목 19:59:50)",
     "[2026-12-02] type=fix - v2.3.62_002: 매매 방식 OFF = 신규 매수도 보유분 매도도 안 함, 가상 = 실제 주문 없이 가상 매매만 (실전 보유분은 직접 관리) - 확인 창 문구와 카드 안내를 이 동작대로, '실전 끄면 보유분' 선택 제거 (서버 METHOD_OFF_HOLDS)",
     "[2026-12-02] type=feat - v2.3.62_001: 제어 - 매매 방식을 3개 카드(규칙 / Edge AI / VWAP)로: ON / OFF 스위치, ON 이면 규칙 Normal · Extended, Edge AI / VWAP 가상 · 실전 선택, Edge AI / VWAP '실전 끄면 보유분' 청산 계속 / 직접 관리 (서버 *_LIVE_EXIT_WHEN_OFF). 매매 방식 스위치는 r003 정지 상태에서만 바꿀 수 있음",
@@ -225,7 +226,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.63",
+  "version": "2.3.64",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",

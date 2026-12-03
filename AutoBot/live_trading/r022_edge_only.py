@@ -1042,12 +1042,13 @@ class EdgeOnlyRunner:
                             model_id=(meta or {}).get("model_id"))
 
     def _open_position(self, code: str, name: str, now: datetime, price: float, group: str, session: str, prob: float | None,
-                       threshold: float | None, reason: str, model_id=None) -> None:
+                       threshold: float | None, reason: str, model_id=None, entry_px: float | None = None) -> None:
         """[2026-11-27] the paper buy itself (book, ENTRY record, log line) - split from _check_entry so another signal (r029 VWAP
-        trade, prob None) opens positions the same way"""
+        trade, prob None) opens positions the same way. [2026-12-03] entry_px: a resting limit's fill price (r029 limit entry);
+        None = the price + 1 tick as before"""
         self._stage(code, "bought", prob)
         label = self._label()
-        entry = price + krx_tick_size(price)
+        entry = float(entry_px) if entry_px is not None and entry_px > 0 else price + krx_tick_size(price)
         pos = {"name": name, "entry": entry, "ts": pd.Timestamp(now), "tp": entry * (1 + label["tp"] / 100.0),
                "sl": entry * (1 - label["sl"] / 100.0), "horizon": label["horizon"], "prob": prob, "group": group,
                "session": session,

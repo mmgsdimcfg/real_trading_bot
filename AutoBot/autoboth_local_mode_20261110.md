@@ -511,6 +511,13 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.
+- (2026-12-03) VWAP 지정가 대기 매수: `VWAP_ENTRY_LIMIT_OFFSET_PCT`(float %, 0..3, 기본 0 = 종전대로 바로 매수) /
+  `VWAP_ENTRY_LIMIT_WAIT_MIN`(float 분, 1..60, 기본 10). 0 보다 크면 매수 지정가 = 신호 시점 현재가 x (1 - %) 호가 단위 내림.
+  실주문: 매도1호가가 이미 더 낮으면 매도1호가, 대기 시간 뒤 미체결 잔량 취소(`VWAP_LIVE_UNFILLED_CANCEL_SECONDS` 대신).
+  가상: `vwap_paper_<날짜>.jsonl` 에 새 기록 `LIMIT`(limit / price / offset_pct / until / trigger / group / session) ->
+  `ENTRY`(entry = 지정가, trigger 끝에 `_LIMIT-<x>%`) 또는 `LIMIT_EXPIRED`(why) / `LIMIT_DROPPED`(하루 매수 횟수 도달).
+  지정가보다 낮은 가격(현재가 또는 신호 뒤에 시작한 1분봉 저가)이 나와야 체결. status 의 새 stage `limit_wait` / `limit_expired`.
+  대기 중인 지정가는 동시 보유 수에 센다. r003 재시작 후 적용.
 - r016 `set` 거부 사유(`rejected`): 실제 주문이 켜진 채 `VWAP_TRADE_MODE` 를 끄거나 `AUTO_SELL_MODE` / `TRADING_STRATEGY_MODE` 를 바꾸면
   `... switch VWAP_TRADE_LIVE_ORDERS off first` (같은 `set` 에 `VWAP_TRADE_LIVE_ORDERS=false` 를 함께 보내면 통과 - 앱이 그렇게 보낸다).
 - r016 `status` 에 `vwap_live`(= `edge_live` 와 같은 형식: held / open_buys / today{entries, realized, sl_codes, unpriced_sells}).

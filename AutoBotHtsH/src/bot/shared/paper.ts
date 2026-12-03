@@ -159,6 +159,9 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   chase: '추격 제한 (크로스·VWAP 대비 이격)',
   price_drop: '신호 후 급락',
   stale: '분봉 데이터 지연',
+  // [2026-12-03] limit entry (r029)
+  limit_wait: '지정가 대기 중',
+  limit_expired: '지정가 미체결 취소',
 };
 
 export interface PaperStatusSymbol {
@@ -600,6 +603,15 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_TRADE_LIVE_DROP_MAX_PCT', '급락 방지: 직전 1분 종가 대비 현재가 하락 한도 (%)'],
         ['VWAP_TRADE_BAR_STALE_SECONDS', '최신성: 마지막 확정 1분봉의 허용 지연 (초)'],
         ['VWAP_TRADE_TICK_FEED_STALE_SECONDS', '최신성: 마지막 체결의 허용 지연 (초)'],
+      ],
+    },
+    {
+      // [2026-12-03] limit entry (r001 VWAP_ENTRY_LIMIT_OFFSET_PCT / _WAIT_MIN)
+      title: '매수 가격 (지정가 대기)',
+      note: '0 이면 종전대로 바로 매수합니다 (실전 매도1호가 · 가상 현재가 +1틱). 0보다 크면 신호가보다 그만큼 낮은 지정가를 걸고 정한 시간 동안 기다리며, 그 안에 체결되지 않으면 취소합니다. 가상 매매는 지정가보다 낮은 가격이 나와야 체결로 봅니다. 가상 · 실전 공통, r003 재시작 후 적용.',
+      keys: [
+        ['VWAP_ENTRY_LIMIT_OFFSET_PCT', '신호가 대비 지정가 낮춤 (%, 0 = 바로 매수)'],
+        ['VWAP_ENTRY_LIMIT_WAIT_MIN', '지정가 대기 시간 (분)'],
       ],
     },
     {
