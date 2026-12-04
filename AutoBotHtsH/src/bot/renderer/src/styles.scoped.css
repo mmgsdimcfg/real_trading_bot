@@ -443,7 +443,7 @@
 .bot-root .tl-method .seg button.member { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .bot-root .tl-method .seg button.member.auto { box-shadow: inset 0 0 0 1px var(--accent), inset 0 -3px 0 var(--accent); font-weight: 600; }
 /* [2026-12-04] (user 2026-12-04, design A안) method picker: one colour per method, 실제 / 가상 badge, caption under it */
-.bot-root .tl-mpick { display: flex; flex-direction: column; gap: 6px; --m-rule: #3d7fe0; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
+.bot-root .tl-mpick { display: flex; flex-direction: column; gap: 6px; --m-rule: #8a8a8a; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
 .bot-root .tl-mpick .m-rule { --m: var(--m-rule); }
 .bot-root .tl-mpick .m-edge { --m: var(--m-edge); }
 .bot-root .tl-mpick .m-vwap { --m: var(--m-vwap); }
