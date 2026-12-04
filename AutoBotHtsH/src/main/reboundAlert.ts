@@ -183,7 +183,7 @@ export class AlertPopups {
       if (m) this.onOpen(m[1], id);
       else if (!url.startsWith('https://rebound.invalid/close')) return;
       if (id) this.onSeen(id);
-      if (!m) w.close();
+      w.close(); // [2026-12-04] (user 2026-12-04) 열기 closes the popup too
     });
     w.on('closed', () => {
       this.wins = this.wins.filter((x) => x !== w);

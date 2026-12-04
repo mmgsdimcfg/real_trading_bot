@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.33_002 (2026-12-04): 반등 알람 팝업의 \"열기\" 를 누르면 히스토리로 이동하면서 팝업도 닫음",
     "v1.1.33_001 (2026-12-04): 반등 알람 팝업의 \"열기\" = 바닥 반등 초입 감시 창 > 히스토리에서 그 알림을 골라 보여 줌 (목록 스크롤 포함, 차트 창 열기 대신). 알람 테스트 팝업은 예전처럼 차트",
     "v1.1.32_003 (2026-12-04): AutoBotH 스타일 동기화 (왼쪽 메뉴 모양 - AutoBotHtsH 화면에는 변화 없음)",
     "v1.1.32_002 (2026-12-04): 관심종목 · 관심종목 타일 창의 그룹 탭도 공통 세그먼트 모양으로 (둥근 상자 안의 둥근 버튼, 선택은 진한 채움 - 끌어서 순서 변경 · 더블클릭 이름 바꾸기는 그대로)",
@@ -295,7 +296,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
