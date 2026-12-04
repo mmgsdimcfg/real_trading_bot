@@ -113,9 +113,10 @@ class TradingHoursTest(unittest.TestCase):
         self.assertNotIn("limit_price", api.place_sell_order.call_args.kwargs)   # regular session: market order path
         self.assertFalse(any("REG CLS DEFR" in m for m in logs))
         self.assertFalse(pending)                                                # nothing waits for 19:59
-        api2, _logs, _state, _p = self._liquidate(True, False, at(19, 59, 51))
-        self.assertEqual(api2.place_sell_order.call_count, 1)                    # only the 15:20 pass ran (late start), no NXT close
-        self.assertNotIn("limit_price", api2.place_sell_order.call_args.kwargs)
+        api2, logs2, _state, _p = self._liquidate(True, False, at(19, 59, 51))
+        # [2026-12-04] a late start (after 15:30): no KRX order outside the regular session, no NXT close - the holding is named
+        self.assertEqual(api2.place_sell_order.call_count, 0)
+        self.assertTrue(any("REG CLS MISS" in m for m in logs2))
 
     def test_full_trading_defers_to_the_nxt_close_below_the_bid(self):
         api, logs, _state, pending = self._liquidate(True, True, at(15, 20, 1))
