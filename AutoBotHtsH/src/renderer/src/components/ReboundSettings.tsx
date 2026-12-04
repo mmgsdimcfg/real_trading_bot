@@ -29,150 +29,217 @@ interface Field {
   kind?: Kind;
   unit?: string;
 }
-const SECTIONS: { title: string; note?: string; fields: Field[] }[] = [
+/** [2026-12-04] (user 2026-12-04) grouped like the history detail: 추가 유형 / 필수 조건 / 가점 / 추세 구조 / 단계 판단, then the common
+ *  settings - each group a header, its parts sub-headers */
+interface Section {
+  title: string;
+  note?: string;
+  fields: Field[];
+}
+const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
   {
-    title: 'A 급락 봉',
-    fields: [
-      { path: 'plunge.window', label: '찾는 범위', unit: '봉', hint: '최근 몇 봉 안에서 급락 봉을 찾을지' },
-      { path: 'plunge.dropPct', label: '1봉 하락률', unit: '% 이하', hint: '전봉 종가 대비 (음수)' },
-      { path: 'plunge.wickRatio', label: '아랫꼬리 / 몸통', unit: '배 이상', hint: '하락률 대신 인정하는 긴 아랫꼬리' },
-      { path: 'plunge.wickMinPct', label: '아랫꼬리 최소 길이', unit: '% (가격 대비)' },
-      { path: 'plunge.volMult', label: '거래량 배수', unit: '배 이상', hint: '앞 봉들의 평균 거래량 대비' },
-      { path: 'plunge.volWindow', label: '평균 거래량 범위', unit: '봉' },
-      { path: 'plunge.maxFallPct', label: '낙폭 한도 (악재성 급락 제외)', unit: '% (0 = 제한 없음)', hint: '급락 봉 앞 최고가 -> 급락 봉 저가 낙폭이 이보다 크면 감지하지 않음' },
-      { path: 'plunge.fallWindow', label: '낙폭을 재는 범위', unit: '봉' },
-      { path: 'plunge.gapPct', label: '갭 하락 시가 인정', unit: '% 이하 (0 = 끔)', hint: '급락 봉이 없을 때, 당일 첫 봉 시가가 전봉 종가보다 이만큼 낮게 시작했으면 급락 선행으로 인정 (음수). 급락 봉은 시가 이후 최저가 봉' },
+    title: '추가 유형',
+    note: '바닥 반등 초입(필수 조건 + 가점)에 해당하지 않아도 아래 유형 중 하나면 감지합니다. 기본 꺼짐. 정규장에서만 판정하고, 알림 쿨다운은 종목·유형별로 따로 셉니다.',
+    sections: [
+      {
+        title: '전체',
+        fields: [
+          { path: 'setups.enabled', label: '추가 유형 감지', kind: 'bool', hint: '끄면 바닥 반등 초입만 감지합니다 (기본 꺼짐)' },
+        ],
+      },
+      {
+        title: 'V자 반전',
+        note: '거래량이 터진 장중 저점 봉 뒤, 그 봉 고가와 MA5 위로 종가 회복.',
+        fields: [
+          { path: 'setups.vTurn.on', label: '사용', kind: 'bool' },
+          { path: 'setups.vTurn.bars', label: '저점 봉 뒤 회복 기한', unit: '봉 안' },
+          { path: 'setups.vTurn.volMult', label: '저점 봉 거래량 배수', unit: '배 이상', hint: '앞 봉 평균 대비, 그리고 앞 20봉 중 최대' },
+          { path: 'setups.vTurn.minFallPct', label: '저점까지 낙폭', unit: '% 이상', hint: '앞 30봉 최고가 -> 저점 봉 저가' },
+          { path: 'setups.vTurn.minBouncePct', label: '저점 대비 반등', unit: '% 이상' },
+          { path: 'setups.openSkipMin', label: '장 시작 직후 저점 봉 제외', unit: '분' },
+        ],
+      },
+      {
+        title: '눌림목 반등',
+        note: '상승 뒤 20~50% 되돌림(VWAP 위 유지, MA5 가 MA20 까지 내려옴, 눌림 구간 거래량 감소) 후 종가가 MA5·MA20 회복.',
+        fields: [
+          { path: 'setups.pullback.on', label: '사용', kind: 'bool' },
+          { path: 'setups.pullback.legWindow', label: '상승·눌림을 찾는 범위', unit: '봉' },
+          { path: 'setups.pullback.legMinPct', label: '앞선 상승폭', unit: '% 이상' },
+          { path: 'setups.pullback.retraceMin', label: '되돌림 하한', unit: '(상승폭 대비 비율)' },
+          { path: 'setups.pullback.retraceMax', label: '되돌림 상한', unit: '(상승폭 대비 비율)' },
+          { path: 'setups.pullback.minBars', label: '고점 뒤 최소 경과', unit: '봉' },
+          { path: 'setups.pullback.vwapTolPct', label: 'VWAP 아래 허용', unit: '%' },
+          { path: 'setups.pullback.volDryMax', label: '눌림 구간 거래량', unit: '배 이하 (0 = 끔)', hint: '상승 구간 평균 거래량 대비 - 눌림이 상승보다 조용해야 합니다' },
+          { path: 'setups.pullback.trigVolMult', label: '회복 봉 거래량', unit: '배 이상 (0 = 끔)', hint: '앞 봉 평균 거래량 대비' },
+        ],
+      },
+      {
+        title: 'VWAP 지지 반등',
+        note: 'VWAP 위에 있던 주가가 거래량과 함께 VWAP 를 건드리고 다시 VWAP·MA5 위로 마감.',
+        fields: [
+          { path: 'setups.vwapHold.on', label: '사용', kind: 'bool' },
+          { path: 'setups.vwapHold.aboveWindow', label: '직전 확인 범위', unit: '봉' },
+          { path: 'setups.vwapHold.aboveMin', label: '그중 VWAP 위 종가 비율', unit: '이상 (0~1)' },
+          { path: 'setups.vwapHold.dipBars', label: '건드린 뒤 회복 기한', unit: '봉 안' },
+          { path: 'setups.vwapHold.maxUnderPct', label: '아래로 이탈 허용', unit: '% 이하' },
+          { path: 'setups.vwapHold.volMult', label: '거래량 배수', unit: '배 이상' },
+          { path: 'setups.vwapHold.sessionAboveMin', label: '당일 종가 중 VWAP 위 비율', unit: '이상 (0~1)', hint: '장 시작부터 건드리기 전까지, 0 = 끔' },
+          { path: 'setups.vwapHold.trigVolMult', label: '회복 봉 거래량', unit: '배 이상', hint: '앞 봉 평균 대비, 0 = 끔' },
+        ],
+      },
+      {
+        title: '모멘텀 전환 (참고)',
+        note: 'RSI · MACD · DI+ 동시 돌파 - 기본 꺼짐, 켜도 히스토리에만 남기고 카카오톡은 보내지 않습니다.',
+        fields: [
+          // [2026-12-04] (user 2026-12-04) a reference kind, off by default: history only, no KakaoTalk
+          {
+            path: 'setups.momentum.on',
+            label: '사용',
+            kind: 'bool',
+            hint: 'RSI · MACD · DI+ 가 몇 봉 안에 모두 위로 돌파 (MACD 0선 근처, 종가 > MA5 > MA20). 과거 643 종목·일 검증에서 아무 봉과 성과 차이가 없어 참고용 - 히스토리에만 남기고 카카오톡은 보내지 않습니다',
+          },
+          { path: 'setups.momentum.bars', label: '세 지표 돌파 기한', unit: '봉 안' },
+          { path: 'setups.momentum.zeroPct', label: 'MACD 돌파 위치', unit: '% 이내 (주가 대비, 0선에서)' },
+          { path: 'setups.momentum.rsiMax', label: 'RSI 상한', unit: '이하' },
+          { path: 'setups.momentum.popup', label: '팝업도 띄우기', kind: 'bool', hint: '끄면 히스토리에만 남습니다 (소리 · 카카오톡 없음)' },
+        ],
+      },
     ],
   },
   {
-    title: 'B~F 돌파 조건',
-    fields: [
-      { path: 'lookback', label: '돌파 인정 범위', unit: '봉', hint: 'RSI / MACD / DI / MA5-MA20 돌파가 최근 몇 봉 안에 있어야 하는지' },
-      { path: 'recent', label: '유지 확인 범위', unit: '봉' },
-      { path: 'recentMin', label: '그중 위에 있어야 하는 봉 수', unit: '봉 이상', hint: 'RSI > 시그널, DI+ > DI-' },
-      { path: 'requireCurrentAbove', label: '현재 봉도 위에 있어야 함', kind: 'bool' },
-      { path: 'rsi.min', label: 'RSI 하한' },
-      { path: 'rsi.max', label: 'RSI 상한', hint: '과매수 전' },
-      { path: 'macd.oscRising', label: 'MACD 오실레이터 연속 확대', unit: '봉' },
-      { path: 'angle.min', label: 'MA5 각도', unit: '° 이상' },
-      { path: 'angle.k', label: '각도 배율 K', hint: '각도 = atan(1봉당 % 변화 x K)' },
-      { path: 'angle.lag', label: '각도 비교 간격', unit: '봉 전' },
-      { path: 'minBars', label: '판정에 필요한 봉 수', unit: '봉', hint: '지표 안정화' },
+    title: '필수 조건 (바닥 반등 초입)',
+    note: '아래가 모두 맞고 가점이 기준 점수 이상이면 바닥 반등 초입으로 감지합니다.',
+    sections: [
+      {
+        title: '급락 선행',
+        fields: [
+          { path: 'plunge.window', label: '찾는 범위', unit: '봉', hint: '최근 몇 봉 안에서 급락 봉을 찾을지' },
+          { path: 'plunge.dropPct', label: '1봉 하락률', unit: '% 이하', hint: '전봉 종가 대비 (음수)' },
+          { path: 'plunge.wickRatio', label: '아랫꼬리 / 몸통', unit: '배 이상', hint: '하락률 대신 인정하는 긴 아랫꼬리' },
+          { path: 'plunge.wickMinPct', label: '아랫꼬리 최소 길이', unit: '% (가격 대비)' },
+          { path: 'plunge.volMult', label: '거래량 배수', unit: '배 이상', hint: '앞 봉들의 평균 거래량 대비' },
+          { path: 'plunge.volWindow', label: '평균 거래량 범위', unit: '봉' },
+          { path: 'plunge.maxFallPct', label: '낙폭 한도 (악재성 급락 제외)', unit: '% (0 = 제한 없음)', hint: '급락 봉 앞 최고가 -> 급락 봉 저가 낙폭이 이보다 크면 감지하지 않음' },
+          { path: 'plunge.fallWindow', label: '낙폭을 재는 범위', unit: '봉' },
+          { path: 'plunge.gapPct', label: '갭 하락 시가 인정', unit: '% 이하 (0 = 끔)', hint: '급락 봉이 없을 때, 당일 첫 봉 시가가 전봉 종가보다 이만큼 낮게 시작했으면 급락 선행으로 인정 (음수). 급락 봉은 시가 이후 최저가 봉' },
+        ],
+      },
+      {
+        title: 'RSI · MACD · DI+ 상향 돌파, MA5/MA20 골든크로스',
+        fields: [
+          { path: 'lookback', label: '돌파 인정 범위', unit: '봉', hint: 'RSI / MACD / DI / MA5-MA20 돌파가 최근 몇 봉 안에 있어야 하는지' },
+          { path: 'recent', label: '유지 확인 범위', unit: '봉' },
+          { path: 'recentMin', label: '그중 위에 있어야 하는 봉 수', unit: '봉 이상', hint: 'RSI > 시그널, DI+ > DI-' },
+          { path: 'requireCurrentAbove', label: '현재 봉도 위에 있어야 함', kind: 'bool' },
+          { path: 'rsi.min', label: 'RSI 하한' },
+          { path: 'rsi.max', label: 'RSI 상한', hint: '과매수 전' },
+          { path: 'macd.oscRising', label: 'MACD 오실레이터 연속 확대', unit: '봉' },
+          { path: 'minBars', label: '판정에 필요한 봉 수', unit: '봉', hint: '지표 안정화' },
+        ],
+      },
+      {
+        title: 'MA5 각도',
+        fields: [
+          { path: 'angle.min', label: 'MA5 각도', unit: '° 이상' },
+          { path: 'angle.k', label: '각도 배율 K', hint: '각도 = atan(1봉당 % 변화 x K)' },
+          { path: 'angle.lag', label: '각도 비교 간격', unit: '봉 전' },
+        ],
+      },
     ],
   },
   {
     title: '가점',
-    fields: [
-      { path: 'bonus.minScore', label: '알림 기준 점수', unit: '점 이상 (6점 만점)' },
-      { path: 'bonus.adxTroughBars', label: 'ADX 바닥 인정 범위', unit: '봉 안' },
-      { path: 'bonus.adxDropMin', label: 'ADX 앞 고점 대비 하락폭', unit: '이상' },
-      { path: 'bonus.maNearPct', label: 'MA60 / MA120 근접', unit: '% 이내' },
-      { path: 'bonus.macdZeroPct', label: 'MACD 0선 근처', unit: '% (가격 대비)' },
-      { path: 'bonus.macdZeroBars', label: 'MACD 0선 돌파 인정 범위', unit: '봉 안' },
-    ],
+    sections: [{ title: '', fields: [
+        { path: 'bonus.minScore', label: '알림 기준 점수', unit: '점 이상 (6점 만점)' },
+        { path: 'bonus.adxTroughBars', label: 'ADX 바닥 인정 범위', unit: '봉 안' },
+        { path: 'bonus.adxDropMin', label: 'ADX 앞 고점 대비 하락폭', unit: '이상' },
+        { path: 'bonus.maNearPct', label: 'MA60 / MA120 근접', unit: '% 이내' },
+        { path: 'bonus.macdZeroPct', label: 'MACD 0선 근처', unit: '% (가격 대비)' },
+        { path: 'bonus.macdZeroBars', label: 'MACD 0선 돌파 인정 범위', unit: '봉 안' },
+    ] }],
   },
   {
     // [2026-11-24] lower highs (downtrend) check
-    title: '고점 낮아짐 (우하향) 확인',
-    note: '급락 전 두 전고점(H1, H2)과 반등 고점이 차례로 낮으면(H1 > H2 > 현재) "고점 낮아짐"으로 팝업·히스토리·감지 기록에 표시합니다. 아래 "알림 안 보냄"을 켜면 이 경우 알림을 보내지 않고 감지 기록에만 남깁니다 (재알림 대기 시간도 쓰지 않음).',
-    fields: [
-      { path: 'lowerHigh.block', label: '고점 낮아짐이면 알림 안 보냄', kind: 'bool', hint: '끄면 표시만 합니다 (기본)' },
-      { path: 'lowerHigh.divExempt', label: 'RSI 상승 다이버전스면 그래도 알림', kind: 'bool', hint: '급락 저점이 H1~H2 사이 저점보다 낮은데 RSI 는 더 높을 때' },
-      { path: 'lowerHigh.pivotBars', label: '전고점 판정', unit: '봉 (좌우)', hint: '좌우로 이만큼의 봉보다 높은 봉을 전고점으로 봅니다' },
-      { path: 'lowerHigh.rangeBars', label: '전고점 찾는 범위', unit: '봉 (같은 날·같은 장)' },
-      { path: 'lowerHigh.minDropPct', label: '낮아짐으로 보는 최소 차이', unit: '% 이상', hint: 'H1 -> H2, H2 -> 현재 고점 각각' },
-      { path: 'lowerHigh.minTicks', label: '그리고 최소 호가 차이', unit: '틱 이상' },
-    ],
+    title: '추세 구조 (고점 낮아짐 확인)',
+    note: '급락 전 두 전고점(H1, H2)과 반등 고점이 차례로 낮으면(H1 > H2 > 현재) "고점 낮아짐"으로 팝업·히스토리·감지 기록에 표시합니다. "알림 안 보냄"을 켜면 이 경우 알림을 보내지 않고 감지 기록에만 남깁니다 (재알림 대기 시간도 쓰지 않음).',
+    sections: [{ title: '', fields: [
+        { path: 'lowerHigh.block', label: '고점 낮아짐이면 알림 안 보냄', kind: 'bool', hint: '끄면 표시만 합니다 (기본)' },
+        { path: 'lowerHigh.divExempt', label: 'RSI 상승 다이버전스면 그래도 알림', kind: 'bool', hint: '급락 저점이 H1~H2 사이 저점보다 낮은데 RSI 는 더 높을 때' },
+        { path: 'lowerHigh.pivotBars', label: '전고점 판정', unit: '봉 (좌우)', hint: '좌우로 이만큼의 봉보다 높은 봉을 전고점으로 봅니다' },
+        { path: 'lowerHigh.rangeBars', label: '전고점 찾는 범위', unit: '봉 (같은 날·같은 장)' },
+        { path: 'lowerHigh.minDropPct', label: '낮아짐으로 보는 최소 차이', unit: '% 이상', hint: 'H1 -> H2, H2 -> 현재 고점 각각' },
+        { path: 'lowerHigh.minTicks', label: '그리고 최소 호가 차이', unit: '틱 이상' },
+    ] }],
   },
   {
-    // [2026-11-25] the extra setups (user: 377300 09:15 / 09:41 / 12:07)
-    title: '추가 유형 (V자 반전 · 눌림목 반등 · VWAP 지지 반등 · 모멘텀 전환 참고)',
-    note: '위 A~F + 가점(바닥 반등 초입)에 해당하지 않아도 아래 유형 중 하나면 감지합니다. 정규장에서만 판정하고, 알림 쿨다운은 종목·유형별로 따로 셉니다. V자 반전: 거래량이 터진 장중 저점 봉 뒤, 그 봉 고가와 MA5 위로 종가 회복. 눌림목 반등: 상승 뒤 20~50% 되돌림(VWAP 위 유지, MA5 가 MA20 까지 내려옴, 눌림 구간 거래량 감소) 후 종가가 MA5·MA20 회복. VWAP 지지 반등: VWAP 위에 있던 주가가 거래량과 함께 VWAP 를 건드리고 다시 VWAP·MA5 위로 마감. 모멘텀 전환(참고, 기본 꺼짐): RSI · MACD · DI+ 동시 돌파 - 히스토리에만 남기고 카카오톡은 보내지 않습니다.',
-    fields: [
-      { path: 'setups.enabled', label: '추가 유형 감지', kind: 'bool', hint: '끄면 바닥 반등 초입만 감지합니다' },
-      { path: 'setups.vTurn.on', label: 'V자 반전', kind: 'bool' },
-      { path: 'setups.vTurn.bars', label: 'V자: 저점 봉 뒤 회복 기한', unit: '봉 안' },
-      { path: 'setups.vTurn.volMult', label: 'V자: 저점 봉 거래량 배수', unit: '배 이상', hint: '앞 봉 평균 대비, 그리고 앞 20봉 중 최대' },
-      { path: 'setups.vTurn.minFallPct', label: 'V자: 저점까지 낙폭', unit: '% 이상', hint: '앞 30봉 최고가 -> 저점 봉 저가' },
-      { path: 'setups.vTurn.minBouncePct', label: 'V자: 저점 대비 반등', unit: '% 이상' },
-      { path: 'setups.openSkipMin', label: 'V자: 장 시작 직후 저점 봉 제외', unit: '분' },
-      { path: 'setups.pullback.on', label: '눌림목 반등', kind: 'bool' },
-      { path: 'setups.pullback.legWindow', label: '눌림목: 상승·눌림을 찾는 범위', unit: '봉' },
-      { path: 'setups.pullback.legMinPct', label: '눌림목: 앞선 상승폭', unit: '% 이상' },
-      { path: 'setups.pullback.retraceMin', label: '눌림목: 되돌림 하한', unit: '(상승폭 대비 비율)' },
-      { path: 'setups.pullback.retraceMax', label: '눌림목: 되돌림 상한', unit: '(상승폭 대비 비율)' },
-      { path: 'setups.pullback.minBars', label: '눌림목: 고점 뒤 최소 경과', unit: '봉' },
-      { path: 'setups.pullback.vwapTolPct', label: '눌림목: VWAP 아래 허용', unit: '%' },
-      { path: 'setups.pullback.volDryMax', label: '눌림목: 눌림 구간 거래량', unit: '배 이하 (0 = 끔)', hint: '상승 구간 평균 거래량 대비 - 눌림이 상승보다 조용해야 합니다' },
-      { path: 'setups.pullback.trigVolMult', label: '눌림목: 회복 봉 거래량', unit: '배 이상 (0 = 끔)', hint: '앞 봉 평균 거래량 대비' },
-      { path: 'setups.vwapHold.on', label: 'VWAP 지지 반등', kind: 'bool' },
-      { path: 'setups.vwapHold.aboveWindow', label: 'VWAP: 직전 확인 범위', unit: '봉' },
-      { path: 'setups.vwapHold.aboveMin', label: 'VWAP: 그중 VWAP 위 종가 비율', unit: '이상 (0~1)' },
-      { path: 'setups.vwapHold.dipBars', label: 'VWAP: 건드린 뒤 회복 기한', unit: '봉 안' },
-      { path: 'setups.vwapHold.maxUnderPct', label: 'VWAP: 아래로 이탈 허용', unit: '% 이하' },
-      { path: 'setups.vwapHold.volMult', label: 'VWAP: 거래량 배수', unit: '배 이상' },
-      { path: 'setups.vwapHold.sessionAboveMin', label: 'VWAP: 당일 종가 중 VWAP 위 비율', unit: '이상 (0~1)', hint: '장 시작부터 건드리기 전까지, 0 = 끔' },
-      { path: 'setups.vwapHold.trigVolMult', label: 'VWAP: 회복 봉 거래량', unit: '배 이상', hint: '앞 봉 평균 대비, 0 = 끔' },
-      // [2026-12-04] (user 2026-12-04) a reference kind, off by default: history only, no KakaoTalk
+    // [2026-12-04] (user 2026-12-04) 낌새 -> 확인 -> 추세
+    title: '단계 판단 (낌새 → 확인 → 추세)',
+    note: '① 낌새: 거래량 급증과 RSI · MACD 상향 돌파 (구간 안 첫 돌파, MACD 는 지금도 시그널 위) → ② 확인: MA5 가 MA20 위로 (낌새 뒤로 계속 정배열) → ③ 추세: 종가가 VWAP 위. 모든 감지의 팝업 · 히스토리에 표시합니다. 감시는 1분봉만 읽으므로 틱봉의 체결 급증은 1분봉 거래량 급증으로 대신 봅니다.',
+    sections: [
       {
-        path: 'setups.momentum.on',
-        label: '모멘텀 전환 (참고)',
-        kind: 'bool',
-        hint: 'RSI · MACD · DI+ 가 몇 봉 안에 모두 위로 돌파 (MACD 0선 근처, 종가 > MA5 > MA20). 과거 643 종목·일 검증에서 아무 봉과 성과 차이가 없어 참고용 - 히스토리에만 남기고 카카오톡은 보내지 않습니다',
+        title: '',
+        fields: [
+          { path: 'stage.on', label: '단계 판단 표시', kind: 'bool' },
+          { path: 'stage.bars', label: '낌새 · 확인을 찾는 범위', unit: '봉 (당일)' },
+          { path: 'stage.volMult', label: '낌새: 거래량 급증', unit: '배 이상 (0 = 끔)', hint: '앞 봉들의 평균 거래량 대비 (평균 범위는 급락 선행의 "평균 거래량 범위")' },
+          { path: 'stage.require', label: '바닥 반등 초입은 3단계 모두 충족일 때만 알림', kind: 'bool', hint: '끄면 표시만 합니다 (기본). 추가 유형에는 적용하지 않습니다' },
+        ],
       },
-      { path: 'setups.momentum.bars', label: '모멘텀: 세 지표 돌파 기한', unit: '봉 안' },
-      { path: 'setups.momentum.zeroPct', label: '모멘텀: MACD 돌파 위치', unit: '% 이내 (주가 대비, 0선에서)' },
-      { path: 'setups.momentum.rsiMax', label: '모멘텀: RSI 상한', unit: '이하' },
-      { path: 'setups.momentum.popup', label: '모멘텀: 팝업도 띄우기', kind: 'bool', hint: '끄면 히스토리에만 남습니다 (소리 · 카카오톡 없음)' },
     ],
   },
   {
-    title: '장 경계 제외',
-    note: '각 운영 시간대의 처음 / 마지막 구간은 감지하지 않고 급락 봉으로도 치지 않습니다 (0 = 끔).',
-    fields: [
-      { path: 'edge.openMin', label: '시작 후', unit: '분' },
-      { path: 'edge.closeMin', label: '끝나기 전', unit: '분' },
-      { path: 'edge.preOpenMin', label: 'NXT 프리마켓 시작 후', unit: '분', hint: '프리마켓(08:00~08:50)은 짧아서 따로 둡니다' },
-      { path: 'edge.preCloseMin', label: 'NXT 프리마켓 끝나기 전', unit: '분' },
-    ],
-  },
-  {
-    title: '알림',
-    fields: [
-      { path: 'alert.cooldownMin', label: '같은 종목 다시 알림까지', unit: '분' },
-      { path: 'alert.sound', label: '알림음', kind: 'bool' },
-      { path: 'alert.autoCloseSec', label: '팝업 유지 시간', unit: '초 (0 = 닫지 않음)', hint: '이 시간이 지나 저절로 닫힌 알람은 미확인으로 남아 제목 줄에 개수가 표시됩니다' },
-      { path: 'alert.maxPopups', label: '화면에 두는 팝업 수', unit: '개' },
-    ],
-  },
-  {
-    title: '조회',
-    fields: [
-      { path: 'poll.delaySec', label: '매분 조회 시점', unit: '초' },
-      { path: 'poll.days', label: '분봉 조회 일수', unit: '일', hint: '전일 분봉으로 지표를 안정시킴' },
-      { path: 'poll.gapMs', label: '종목 사이 간격', unit: 'ms' },
-      { path: 'poll.tabReloadSec', label: '탭 다시 읽기', unit: '초마다' },
-      { path: 'poll.retries', label: '조회 재시도', unit: '회' },
-      { path: 'poll.backoffMs', label: '재시도 첫 대기', unit: 'ms (매번 2배)' },
-    ],
-  },
-  {
-    title: '지표 (차트 지표 설정과 같게)',
-    fields: [
-      { path: 'indicator.rsiPeriod', label: 'RSI 기간' },
-      { path: 'indicator.rsiSignal', label: 'RSI 시그널' },
-      { path: 'indicator.rsiMethod', label: 'RSI 방식', kind: 'method' },
-      { path: 'indicator.macdFast', label: 'MACD 단기' },
-      { path: 'indicator.macdSlow', label: 'MACD 장기' },
-      { path: 'indicator.macdSignal', label: 'MACD 시그널' },
-      { path: 'indicator.adxPeriod', label: 'DMI / ADX 기간' },
-      { path: 'indicator.adxMethod', label: 'DMI / ADX 방식', kind: 'method' },
-      { path: 'indicator.bbPeriod', label: '볼린저 기간' },
-      { path: 'indicator.bbMult', label: '볼린저 배수' },
-      { path: 'indicator.ichiTenkan', label: '일목 전환선' },
-      { path: 'indicator.ichiKijun', label: '일목 기준선' },
-      { path: 'indicator.ichiSenkouB', label: '일목 선행스팬 B' },
-      { path: 'indicator.ichiShift', label: '일목 선행 이동', unit: '봉' },
+    title: '공통',
+    sections: [
+      {
+        title: '장 경계 제외',
+        note: '각 운영 시간대의 처음 / 마지막 구간은 감지하지 않고 급락 봉으로도 치지 않습니다 (0 = 끔).',
+        fields: [
+          { path: 'edge.openMin', label: '시작 후', unit: '분' },
+          { path: 'edge.closeMin', label: '끝나기 전', unit: '분' },
+          { path: 'edge.preOpenMin', label: 'NXT 프리마켓 시작 후', unit: '분', hint: '프리마켓(08:00~08:50)은 짧아서 따로 둡니다' },
+          { path: 'edge.preCloseMin', label: 'NXT 프리마켓 끝나기 전', unit: '분' },
+        ],
+      },
+      {
+        title: '알림',
+        fields: [
+          { path: 'alert.cooldownMin', label: '같은 종목 다시 알림까지', unit: '분' },
+          { path: 'alert.sound', label: '알림음', kind: 'bool' },
+          { path: 'alert.autoCloseSec', label: '팝업 유지 시간', unit: '초 (0 = 닫지 않음)', hint: '이 시간이 지나 저절로 닫힌 알람은 미확인으로 남아 제목 줄에 개수가 표시됩니다' },
+          { path: 'alert.maxPopups', label: '화면에 두는 팝업 수', unit: '개' },
+        ],
+      },
+      {
+        title: '조회',
+        fields: [
+          { path: 'poll.delaySec', label: '매분 조회 시점', unit: '초' },
+          { path: 'poll.days', label: '분봉 조회 일수', unit: '일', hint: '전일 분봉으로 지표를 안정시킴' },
+          { path: 'poll.gapMs', label: '종목 사이 간격', unit: 'ms' },
+          { path: 'poll.tabReloadSec', label: '탭 다시 읽기', unit: '초마다' },
+          { path: 'poll.retries', label: '조회 재시도', unit: '회' },
+          { path: 'poll.backoffMs', label: '재시도 첫 대기', unit: 'ms (매번 2배)' },
+        ],
+      },
+      {
+        title: '지표 (차트 지표 설정과 같게)',
+        fields: [
+          { path: 'indicator.rsiPeriod', label: 'RSI 기간' },
+          { path: 'indicator.rsiSignal', label: 'RSI 시그널' },
+          { path: 'indicator.rsiMethod', label: 'RSI 방식', kind: 'method' },
+          { path: 'indicator.macdFast', label: 'MACD 단기' },
+          { path: 'indicator.macdSlow', label: 'MACD 장기' },
+          { path: 'indicator.macdSignal', label: 'MACD 시그널' },
+          { path: 'indicator.adxPeriod', label: 'DMI / ADX 기간' },
+          { path: 'indicator.adxMethod', label: 'DMI / ADX 방식', kind: 'method' },
+          { path: 'indicator.bbPeriod', label: '볼린저 기간' },
+          { path: 'indicator.bbMult', label: '볼린저 배수' },
+          { path: 'indicator.ichiTenkan', label: '일목 전환선' },
+          { path: 'indicator.ichiKijun', label: '일목 기준선' },
+          { path: 'indicator.ichiSenkouB', label: '일목 선행스팬 B' },
+          { path: 'indicator.ichiShift', label: '일목 선행 이동', unit: '봉' },
+        ],
+      },
     ],
   },
 ];
@@ -374,19 +441,25 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
             <p className="muted small">NXT 시간에는 NXT 거래 종목만 조회합니다.</p>
           </section>
 
-          {SECTIONS.map((s) => (
-            <section key={s.title}>
-              <h3>{s.title}</h3>
-              {s.note && <p className="muted small">{s.note}</p>}
-              <div className="rb-grid">
-                {s.fields.map((f) => (
-                  <label key={f.path} className={`rb-field ${changed(f) ? 'changed' : ''}`} title={`${f.hint ? `${f.hint}\n` : ''}기본값: ${String(getAt(REBOUND_DEFAULTS, f.path))}`}>
-                    <span>{f.label}</span>
-                    {input(f)}
-                    <em>{f.unit || ''}</em>
-                  </label>
-                ))}
-              </div>
+          {GROUPS.map((g) => (
+            <section key={g.title} className="rb-group">
+              <h3>{g.title}</h3>
+              {g.note && <p className="muted small">{g.note}</p>}
+              {g.sections.map((s) => (
+                <div key={s.title || g.title} className="rb-sub">
+                  {s.title && <h4>{s.title}</h4>}
+                  {s.note && <p className="muted small">{s.note}</p>}
+                  <div className="rb-grid">
+                    {s.fields.map((f) => (
+                      <label key={f.path} className={`rb-field ${changed(f) ? 'changed' : ''}`} title={`${f.hint ? `${f.hint}\n` : ''}기본값: ${String(getAt(REBOUND_DEFAULTS, f.path))}`}>
+                        <span>{f.label}</span>
+                        {input(f)}
+                        <em>{f.unit || ''}</em>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </section>
           ))}
         </div>

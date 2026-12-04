@@ -16,7 +16,7 @@ import { PriceChart } from './PriceChart';
 import { normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import type { Bar } from '../../../shared/price';
 import type { ChartRes } from '../../../shared/market';
-import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, vwapHoldLabel } from '../../../shared/rebound';
+import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageCount, vwapHoldLabel } from '../../../shared/rebound';
 import type { KakaoState, ReboundHistoryItem } from '../../../preload/index';
 
 const KST = 9 * 3600000;
@@ -267,6 +267,19 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
                     <b>{cur.res.lowerHigh.state === 'lh' ? '!' : cur.res.lowerHigh.state === 'no' ? '✓' : '·'}</b> {lowerHighLabel(cur.res.lowerHigh)}{' '}
                     <span className="muted">{cur.res.lowerHigh.note}</span>
                   </li>
+                </ul>
+              </>
+            )}
+            {cur.res.stages && (
+              <>
+                {/* [2026-12-04] (user 2026-12-04) 단계 판단: 낌새 -> 확인 -> 추세 */}
+                <h4>단계 판단 (낌새 → 확인 → 추세) {stageCount(cur.res.stages)}</h4>
+                <ul>
+                  {STAGE_KEYS.map((k) => (
+                    <li key={k} className={cur.res.stages![k].ok ? 'ok' : 'no'}>
+                      <b>{cur.res.stages![k].ok ? '✓' : '·'}</b> {STAGE_LABEL[k]} <span className="muted">{cur.res.stages![k].note}</span>
+                    </li>
+                  ))}
                 </ul>
               </>
             )}

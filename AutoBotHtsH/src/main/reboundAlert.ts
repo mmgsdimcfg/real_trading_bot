@@ -14,7 +14,7 @@
 import { app, BrowserWindow, screen, shell } from 'electron';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'fs';
 import { join } from 'path';
-import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, vwapHoldLabel, type ReboundConfig, type ReboundResult } from '../shared/rebound';
+import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageCount, vwapHoldLabel, type ReboundConfig, type ReboundResult } from '../shared/rebound';
 
 export interface AlertInfo {
   code: string;
@@ -129,6 +129,7 @@ ${a.res.setups ? `<h2>추가 유형${a.res.setup ? ` - 감지: ${esc(SETUP_LABEL
 <h2>필수 조건${a.res.setup ? ' (바닥 반등 초입 - 참고)' : ''}</h2><ul>${COND_KEYS.map((k) => li(a.res.conds[k].ok, COND_LABEL[k], a.res.conds[k].note)).join('')}</ul>
 <h2>가점 ${a.res.score}점 (기준 ${minScore}점)</h2><ul>${BONUS_KEYS.map((k) => li(a.res.bonus[k].ok, BONUS_LABEL[k], a.res.bonus[k].note)).join('')}</ul>
 ${a.res.lowerHigh ? `<h2>추세 구조</h2><ul><li class="wrap ${a.res.lowerHigh.state === 'lh' ? 'warn' : a.res.lowerHigh.state === 'no' ? 'ok' : 'no'}" title="${esc(a.res.lowerHigh.note)}"><b>${a.res.lowerHigh.state === 'lh' ? '!' : a.res.lowerHigh.state === 'no' ? '✓' : '·'}</b> ${esc(lowerHighLabel(a.res.lowerHigh))}<i>${esc(a.res.lowerHigh.note)}</i></li></ul>` : ''}
+${a.res.stages ? `<h2>단계 판단 (낌새 → 확인 → 추세) ${stageCount(a.res.stages)}</h2><ul>${STAGE_KEYS.map((k) => `<li class="wrap ${a.res.stages![k].ok ? 'ok' : 'no'}" title="${esc(a.res.stages![k].note)}"><b>${a.res.stages![k].ok ? '✓' : '·'}</b> ${esc(STAGE_LABEL[k])}<i>${esc(a.res.stages![k].note)}</i></li>`).join('')}</ul>` : ''}
 <h2>지표</h2><table>
 ${row('RSI / 시그널', `${num(s.rsi)} / ${num(s.rsiSignal)}`)}
 ${row('MACD / 시그널', `${num(s.macd)} / ${num(s.macdSignal)}`)}

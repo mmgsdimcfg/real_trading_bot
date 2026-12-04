@@ -224,6 +224,17 @@ export interface ReboundConfig {
       popup: boolean;
     };
   };
+  /** [2026-12-04] (user 2026-12-04) 단계 판단: 낌새 (volume surge + RSI and MACD crossed up) -> 확인 (MA5/MA20 golden cross after it)
+   *  -> 추세 (close above VWAP). Shown on every detection; require = the classic 바닥 반등 초입 needs all three too */
+  stage: {
+    on: boolean;
+    /** the crossings of 낌새 / 확인 are searched in the last `bars` bars of the KST day */
+    bars: number;
+    /** 낌새 also needs a bar in that window with volume >= volMult x the mean of plunge.volWindow bars before it (0 = off) -
+     *  the watcher reads 1-minute bars only, so this stands in for the tick chart's burst of trades */
+    volMult: number;
+    require: boolean;
+  };
   /** KST "HH:MM" windows; outside all of them (and on weekends) the watcher rests */
   sessions: { krx: [string, string]; nxtPre: [string, string] | null; nxtAfter: [string, string] | null };
   alert: {
@@ -272,13 +283,14 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   lowerHigh: { block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2 },
   poll: { delaySec: 2, days: 2, gapMs: 150, tabReloadSec: 300, retries: 3, backoffMs: 500 },
   setups: {
-    enabled: true,
+    enabled: false, // [2026-12-04] (user 2026-12-04) the extra setups are off by default
     openSkipMin: 5,
     vTurn: { on: true, bars: 4, volMult: 4, peakBars: 20, lowWindow: 60, fallWindow: 30, minFallPct: 1.5, minBouncePct: 0.6 },
     pullback: { on: true, legWindow: 40, legMinPct: 3, retraceMin: 0.2, retraceMax: 0.5, minBars: 5, vwapTolPct: 0.2, volDryMax: 0.8, trigVolMult: 1 },
     vwapHold: { on: true, aboveWindow: 30, aboveMin: 0.8, dipBars: 6, maxUnderPct: 0.6, volMult: 3, sessionAboveMin: 0.85, trigVolMult: 1.5 },
     momentum: { on: false, bars: 4, zeroPct: 0.15, rsiMax: 70, popup: false },
   },
+  stage: { on: true, bars: 30, volMult: 2, require: false },
   sessions: { krx: ['09:00', '15:30'], nxtPre: ['08:00', '08:50'], nxtAfter: ['15:40', '20:00'] },
   alert: { cooldownMin: 30, sound: true, autoCloseSec: 60, kakao: false, maxPopups: 6 },
 };
@@ -314,12 +326,12 @@ export type CondKey = 'plunge' | 'rsi' | 'macd' | 'dmi' | 'ma' | 'angle';
 export type BonusKey = 'adxTurn' | 'maLong' | 'bbSqueeze' | 'ichimoku' | 'macdZero' | 'volDry';
 
 export const COND_LABEL: Record<CondKey, string> = {
-  plunge: 'A 급락 선행',
-  rsi: 'B RSI 상향 돌파',
-  macd: 'C MACD 상향 돌파',
-  dmi: 'D DI+ 상향 돌파',
-  ma: 'E MA5/MA20 골든크로스',
-  angle: 'F MA5 각도',
+  plunge: '급락 선행',
+  rsi: 'RSI 상향 돌파',
+  macd: 'MACD 상향 돌파',
+  dmi: 'DI+ 상향 돌파',
+  ma: 'MA5/MA20 골든크로스',
+  angle: 'MA5 각도',
 };
 export const BONUS_LABEL: Record<BonusKey, string> = {
   adxTurn: 'ADX 바닥 후 반등',
@@ -329,6 +341,12 @@ export const BONUS_LABEL: Record<BonusKey, string> = {
   macdZero: 'MACD 0선 근처·돌파',
   volDry: '반등 구간 거래량 감소',
 };
+/** [2026-12-04] 단계 판단 (user 2026-12-04): 낌새 -> 확인 -> 추세 */
+export type StageKey = 'sign' | 'confirm' | 'trend';
+export const STAGE_LABEL: Record<StageKey, string> = { sign: '① 낌새 - 거래량 · RSI · MACD', confirm: '② 확인 - MA5/MA20 골든크로스', trend: '③ 추세 - VWAP 위' };
+export const STAGE_KEYS = Object.keys(STAGE_LABEL) as StageKey[];
+/** "충족 2/3" for a section title */
+export const stageCount = (st: Record<StageKey, Check> | undefined): string => (st ? `${STAGE_KEYS.filter((k) => st[k].ok).length}/${STAGE_KEYS.length}` : '');
 /** [2026-11-25] the extra setups */
 export type SetupKind = 'vTurn' | 'pullback' | 'vwapHold' | 'momentum';
 /** [2026-12-04] momentum last: the lowest priority when several kinds hold on one bar */
@@ -419,6 +437,8 @@ export interface ReboundResult {
   snap: ReboundSnapshot;
   /** [2026-11-24] lower highs check (missing in history items from before it) */
   lowerHigh?: LowerHigh;
+  /** [2026-12-04] 단계 판단 (missing in older history items / when stage.on is off) */
+  stages?: Record<StageKey, Check>;
   /** [2026-11-25] the extra setups' checks (missing in older history items) */
   setups?: Record<SetupKind, Check>;
   /** [2026-11-25] the setup that made this a hit - unset when the classic conditions did (or there is no hit) */
@@ -911,6 +931,79 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
   return out;
 }
 
+/** [2026-12-04] 단계 판단 of the last bar: 낌새 (volume surge + the first RSI and MACD up-crosses of the window, MACD still above) -> 확인 (MA5 crossed
+ *  MA20 and stays above it from the 낌새 on) -> 추세 (close above VWAP), searched in the last stage.bars bars of the KST day */
+export function detectStages(bars: Bar[], cfg: ReboundConfig, R: { rsi: Series; signal: Series }, M: { macd: Series; signal: Series }, ma5: Series, ma20: Series, V: Series): Record<StageKey, Check> {
+  const i = bars.length - 1;
+  const c = cfg.stage;
+  const day = kstDayOf(bars[i].t);
+  let s0 = i;
+  while (s0 > 0 && kstDayOf(bars[s0 - 1].t) === day) s0--;
+  const from = Math.max(s0 + 1, i - Math.max(1, Math.round(c.bars)) + 1);
+  const t = (k: number) => (k >= 0 ? hhmm(bars[k].t) : '없음');
+  // 낌새: the FIRST RSI / MACD cross of the window (a later re-cross does not move it); MACD (the steadier one) still above
+  const firstUp = (a: Series, b: Series) => {
+    for (let k = Math.max(1, from); k <= i; k++) if (isNum(a[k]) && isNum(b[k]) && isNum(a[k - 1]) && isNum(b[k - 1]) && a[k] > b[k] && a[k - 1] <= b[k - 1]) return k;
+    return -1;
+  };
+  const kr = firstUp(R.rsi, R.signal);
+  const km = firstUp(M.macd, M.signal);
+  const nowUp = M.macd[i] > M.signal[i];
+  let kv = -1;
+  let vx = NaN;
+  if (c.volMult > 0)
+    for (let k = i; k >= from; k--) {
+      let sum = 0;
+      let n = 0;
+      for (let j = Math.max(0, k - cfg.plunge.volWindow); j < k; j++) (sum += bars[j].v), n++;
+      const avg = n ? sum / n : NaN;
+      if (avg > 0 && bars[k].v >= c.volMult * avg) {
+        kv = k;
+        vx = bars[k].v / avg;
+        break;
+      }
+    }
+  const volOk = c.volMult <= 0 || kv >= 0;
+  /** the 낌새 is complete when both have crossed */
+  const signAt = kr >= 0 && km >= 0 ? Math.max(kr, km) : -1;
+  const vol = c.volMult > 0 ? (kv >= 0 ? `거래량 ${t(kv)} 평균의 ${f1(vx)}배` : `거래량 급증 없음 (기준 ${c.volMult}배)`) : '';
+  const signHead = `RSI 돌파 ${t(kr)} · MACD 돌파 ${t(km)}${vol ? ` · ${vol}` : ''} (최근 ${c.bars}봉)`;
+  const sign: Check =
+    kr < 0 || km < 0
+      ? { ok: false, note: `${signHead} - RSI · MACD 가 모두 돌파하지 않음` }
+      : !nowUp
+        ? { ok: false, note: `${signHead} - MACD 가 다시 시그널 아래` }
+        : !volOk
+          ? { ok: false, note: signHead }
+          : { ok: true, note: signHead };
+  // 확인
+  const kc = lastCrossUp(ma5, ma20, from, i);
+  const maUp = ma5[i] > ma20[i];
+  const confirmHead = `골든크로스 ${t(kc)}, MA5 ${f1(ma5[i])} / MA20 ${f1(ma20[i])}`;
+  // MA5 above MA20 on every bar from the 낌새 on: a cross before the 낌새 that held counts too (already aligned when it came)
+  let held = signAt >= 0;
+  for (let k = Math.max(0, signAt); signAt >= 0 && k <= i; k++) if (!(ma5[k] > ma20[k])) held = false;
+  const confirm: Check = !maUp
+    ? { ok: false, note: `${confirmHead} - MA5 가 MA20 아래` }
+    : kc < 0 && !held
+      ? { ok: false, note: `${confirmHead} - 최근 ${c.bars}봉에 없음` }
+      : signAt >= 0 && kc < signAt && !held
+        ? { ok: false, note: `${confirmHead} - 낌새(${t(signAt)}) 뒤 정배열이 끊김` }
+        : {
+            ok: true,
+            note: signAt < 0 ? confirmHead : kc >= signAt ? `${confirmHead} (낌새 ${t(signAt)} 뒤)` : `${confirmHead} (낌새 ${t(signAt)} 전부터 정배열 유지)`,
+          };
+  // 추세
+  const close = bars.map((b) => b.c);
+  const kx = lastCrossUp(close, V, from, i);
+  const vp = isNum(V[i]) && V[i] !== 0 ? (bars[i].c / V[i] - 1) * 100 : NaN;
+  const trendHead = `종가 ${won(bars[i].c)} / VWAP ${f1(V[i])} (${isNum(vp) && vp >= 0 ? '+' : ''}${f2(vp)}%)`;
+  const trend: Check = !(bars[i].c > V[i])
+    ? { ok: false, note: `${trendHead} - VWAP 아래` }
+    : { ok: true, note: `${trendHead}${kx >= 0 ? `, ${t(kx)} VWAP 위로 올라섬` : `, 최근 ${c.bars}봉 동안 VWAP 위 유지`}` };
+  return { sign, confirm, trend };
+}
+
 /**
  * Judge the last bar of `bars` (all of them completed 1-minute bars, oldest first; earlier days may be included for warm-up -
  * VWAP restarts each KST day). Returns the conditions met, the score and the indicator values at that bar.
@@ -1073,7 +1166,10 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
   const required = COND_KEYS.every((k) => conds[k].ok);
   const score = BONUS_KEYS.filter((k) => bonus[k].ok).length;
   const lowerHigh = lowerHighs(bars, i, pj, cfg, R.rsi);
-  const classic = required && score >= bz.minScore && !edge;
+  const stages = cfg.stage.on && i >= 1 ? detectStages(bars, cfg, R, M, ma5, ma20, V) : undefined;
+  const stageOk = !!stages && STAGE_KEYS.every((k) => stages[k].ok);
+  // [2026-12-04] stage.require: the classic detection needs all three stages too
+  const classic = required && score >= bz.minScore && !edge && (!cfg.stage.require || !cfg.stage.on || stageOk);
   // [2026-11-25] the extra setups: they make a hit of their own when the classic conditions do not
   const setups = cfg.setups.enabled ? detectSetups(bars, cfg, ma5, ma20, V, { R, M, D, ang }) : undefined;
   const setup = !classic && !edge && setups ? SETUP_KEYS.find((k) => setups[k].ok) : undefined;
@@ -1088,5 +1184,6 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     lowerHigh: setup ? { ...lowerHigh, blocked: false } : lowerHigh, // the lower-highs block belongs to the classic plunge
     ...(setups ? { setups } : {}),
     ...(setup ? { setup } : {}),
+    ...(stages ? { stages } : {}),
   };
 }

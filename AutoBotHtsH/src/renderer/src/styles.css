@@ -155,6 +155,11 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-body section:last-child { border-bottom: 0; }
 .rb-body h3 { margin: 0 0 6px; font-size: var(--fs); color: var(--text-2); font-weight: 600; }
 .rb-body p { margin: 4px 0; }
+/* [2026-12-04] (user 2026-12-04) the settings grouped like the history detail: group title underlined, its parts as sub-headers */
+.rb-body section.rb-group { padding: 10px 0 6px; border-bottom: 0; }
+.rb-body section.rb-group > h3 { font-size: calc(var(--fs) + 1px); color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 3px; margin-bottom: 4px; }
+.rb-sub { padding: 4px 0 4px 12px; }
+.rb-sub > h4 { margin: 4px 0 3px; font-size: var(--fs); color: var(--text-2); font-weight: 600; }
 .rb-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .rb-onoff { font-size: calc(var(--fs) + 1px); }
 .rb-warn { color: var(--st-fail); }
