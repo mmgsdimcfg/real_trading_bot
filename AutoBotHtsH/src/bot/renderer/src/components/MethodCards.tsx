@@ -110,7 +110,6 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
   return (
     <>
       <div className="unit-cards tiles ctl method-cards">{(['rule', 'edge', 'vwap'] as TradeStrategy[]).map(card)}</div>
-      {lock && <p className="muted small mc-lock">매매 방식 설정: {lock}</p>}
     </>
   );
 }

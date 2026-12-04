@@ -442,6 +442,24 @@
 /* [2026-11-30] 자동: the symbol's method tab(s) - outlined, not filled like a chosen tab */
 .bot-root .tl-method .seg button.member { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .bot-root .tl-method .seg button.member.auto { box-shadow: inset 0 0 0 1px var(--accent), inset 0 -3px 0 var(--accent); font-weight: 600; }
+/* [2026-12-04] (user 2026-12-04, design A안) method picker: one colour per method, 실제 / 가상 badge, caption under it */
+.bot-root .tl-mpick { display: flex; flex-direction: column; gap: 6px; --m-rule: #3d7fe0; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
+.bot-root .tl-mpick .m-rule { --m: var(--m-rule); }
+.bot-root .tl-mpick .m-edge { --m: var(--m-edge); }
+.bot-root .tl-mpick .m-vwap { --m: var(--m-vwap); }
+.bot-root .tl-mseg { display: inline-flex; align-items: center; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; align-self: flex-start; flex-wrap: wrap; }
+.bot-root .tl-mseg button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-2); font-size: var(--fs); cursor: pointer; }
+.bot-root .tl-mseg button:hover { background: var(--surface-2, var(--bg)); }
+.bot-root .tl-mseg button.tl-mauto { font-weight: 700; padding: 6px 14px; }
+.bot-root .tl-mseg button.tl-mauto.on { background: var(--text, #111); color: var(--surface, #fff); }
+.bot-root .tl-mseg button.tl-m.pick { background: color-mix(in srgb, var(--m) 12%, transparent); border-color: var(--m); color: var(--text); font-weight: 600; }
+.bot-root .tl-mseg button.tl-m.out { opacity: 0.55; }
+.bot-root .tl-mpick .tl-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--m, var(--text-3)); display: inline-block; flex: none; }
+.bot-root .tl-mseg .tl-mode { font-size: var(--fs); font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid transparent; line-height: 16px; }
+.bot-root .tl-mseg .tl-mode.live { color: var(--st-fail, #d05050); background: color-mix(in srgb, var(--st-fail, #d05050) 14%, transparent); }
+.bot-root .tl-mseg .tl-mode.paper { color: var(--text-2); border: 1px dashed var(--text-3); background: transparent; }
+.bot-root .tl-mseg .tl-mode.off { color: var(--text-3); border-color: var(--border); }
+.bot-root .tl-mcap { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs); color: var(--text-3); padding-left: 6px; flex-wrap: wrap; }
 /* [2026-11-30] 매도 평가 head: the method's holding summary / another method's holding note */
 .bot-root .tl-sell-pos { font-size: var(--fs); color: var(--text-2); display: inline-flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; }
 .bot-root .tl-sell-pos b.gain { color: var(--gain); }
@@ -1184,7 +1202,13 @@
 .bot-root .method-card .uc-state { padding: 2px 0 6px; }
 .bot-root .method-card .mc-note { margin: 0; line-height: 1.4; }
 .bot-root .method-card:not(.on) { opacity: 0.85; }
-.bot-root .mc-lock { margin: 2px 16px 4px; }
+/* [2026-12-04] the lock line sits under the card title (aligned with its first letter) */
+.bot-root .card-head .ch-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bot-root .mc-lock { margin: 0; }
+/* [2026-12-04] 매매 시간 개별 / 일괄: the side not in use is greyed */
+.bot-root .tm-hours .seg.dis { opacity: 0.45; }
+.bot-root .tm-sec.tm-hours-bulk .seg.tm-hours-seg button { opacity: 0.55; }
+.bot-root .tm-sec.tm-hours-bulk .seg.tm-hours-seg .badge-warn { opacity: 1; }
 .bot-root .tm-hours .tm-hours-gap { margin-left: 14px; }
 .bot-root .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .bot-root .unit-card dl, .bot-root .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: var(--fs); }

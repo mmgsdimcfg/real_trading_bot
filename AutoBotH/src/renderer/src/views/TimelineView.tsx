@@ -786,25 +786,49 @@ export function TimelineView() {
   const methodOnly = useMemo(() => (methodPick === 'auto' ? undefined : (code: string) => inMethod(methodPick, code)), [methodPick, inMethod]);
   const methodTabs = (
     <div className="toolbar tl-method">
-      <div className="seg" title="타임라인에 보일 매매 방식. 자동 = 이 종목을 보유 / 주문한 방식, 없으면 실제 주문 중인 방식, 그다음 가상 매매 중인 방식">
-        <button type="button" className={methodPick === 'auto' ? 'on' : ''} onClick={() => setMethodPick('auto')}>
-          자동
-        </button>
-        {/* [2026-11-30] 자동: no method tab is "on"; the tabs of the methods that have this symbol as a target are marked (member) */}
-        {TRADE_STRATEGIES.map((m) => (
-          <button
-            key={m}
-            type="button"
-            className={`${methodPick === m ? 'on' : ''} ${methodPick === 'auto' && members.includes(m) ? 'member' : ''} ${methodPick === 'auto' && method === m ? 'auto' : ''}`}
-            title={methodPick === 'auto' ? (members.includes(m) ? `이 종목은 ${TRADE_STRATEGY_KO[m]} 대상 종목입니다` : `${TRADE_STRATEGY_KO[m]} 대상 종목이 아닙니다`) : undefined}
-            onClick={() => setMethodPick(m)}
-          >
-            {TRADE_STRATEGY_KO[m]}
-            {status.live && <i className={`tl-mode ${modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off'}`}>{strategyModeKo(modes[m]).replace(' 매매', '')}</i>}
+      {/* [2026-12-04] (user 2026-12-04, design A안) one colour per method: a dot + name + 실제 / 가상 badge; the picked tab (or, under 자동,
+          the method it chose) is tinted with that colour; the line under it says what 자동 chose and the bot's last judgement */}
+      <div className="tl-mpick">
+        <div className="tl-mseg" title="타임라인에 보일 매매 방식. 자동 = 이 종목을 보유 / 주문한 방식, 없으면 실제 주문 중인 방식, 그다음 가상 매매 중인 방식">
+          <button type="button" className={`tl-mauto ${methodPick === 'auto' ? 'on' : ''}`} onClick={() => setMethodPick('auto')}>
+            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+              <path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+            </svg>
+            자동
           </button>
-        ))}
+          {TRADE_STRATEGIES.map((m) => {
+            const mode = modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off';
+            const pick = methodPick === m || (methodPick === 'auto' && method === m);
+            const out = methodPick === 'auto' && !members.includes(m);
+            return (
+              <button
+                key={m}
+                type="button"
+                className={`tl-m m-${m} ${pick ? 'pick' : ''} ${out ? 'out' : ''}`}
+                title={methodPick === 'auto' ? (members.includes(m) ? `이 종목은 ${TRADE_STRATEGY_KO[m]} 대상 종목입니다` : `${TRADE_STRATEGY_KO[m]} 대상 종목이 아닙니다`) : undefined}
+                onClick={() => setMethodPick(m)}
+              >
+                <i className="tl-dot" />
+                {TRADE_STRATEGY_KO[m]}
+                {status.live && <i className={`tl-mode ${mode}`}>{mode === 'live' ? '실제' : strategyModeKo(modes[m]).replace(' 매매', '')}</i>}
+              </button>
+            );
+          })}
+        </div>
+        {(methodPick === 'auto' || (sideKind && sideTl?.lastEval)) && (
+          <span className={`tl-mcap m-${method}`}>
+            <i className="tl-dot" />
+            {methodPick === 'auto' && <>자동 선택: {TRADE_STRATEGY_KO[method]}</>}
+            {methodPick === 'auto' && sideKind && sideTl?.lastEval && ' · '}
+            {sideKind && sideTl?.lastEval && (
+              <span title="봇이 마지막으로 판정한 1분봉에서 본 값 (봇 기록 그대로)">
+                마지막 판정 [{sideTl.lastEval.mode === 'paper' ? '가상' : '실제'}] {typeof sideTl.lastEval.extra?.bar === 'string' ? `${sideTl.lastEval.extra.bar} 봉 · ` : ''}
+                {fmtKstTime(sideTl.lastEval.ts)} - {evalRowKo(sideTl.lastEval)}
+              </span>
+            )}
+          </span>
+        )}
       </div>
-      {methodPick === 'auto' && <span className="muted small">자동 선택: {TRADE_STRATEGY_KO[method]}</span>}
       {/* [2026-11-30] a backup symbol of the watchlist (r003 [WL SPLIT] backup_codes): not polled, so no method judges it */}
       {sym?.watch === 'backup' && (
         <span className="badge-warn" title="r003 은 감시목록 중 동시 감시 수(ACTIVE_WATCHLIST_SIZE)만큼만 순회하고 나머지는 대기열에 둡니다. 대기열 종목은 시세 · 매수 판정을 하지 않으며, 활성 종목이 탈락 / 졸업하면 순서대로 올라옵니다 ([ACT PROMOTE])">
@@ -834,12 +858,6 @@ export function TimelineView() {
                 {sideTl.holding.pnlPct === undefined ? '-' : `${sideTl.holding.pnlPct > 0 ? '+' : ''}${sideTl.holding.pnlPct.toFixed(2)}%`}
               </b>
               {sideTl.holding.tpPct !== undefined && sideTl.holding.slPct !== undefined ? ` · 익절 ${sideTl.holding.tpPct}% / 손절 ${sideTl.holding.slPct}%` : ''} ({fmtKstTime(sideTl.holding.ts)} 봇 점검 기록)
-            </span>
-          )}
-          {sideTl.lastEval && (
-            <span className="muted small" title="봇이 마지막으로 판정한 1분봉에서 본 값 (봇 기록 그대로)">
-              마지막 판정 [{sideTl.lastEval.mode === 'paper' ? '가상' : '실제'}] {typeof sideTl.lastEval.extra?.bar === 'string' ? `${sideTl.lastEval.extra.bar} 봉 · ` : ''}
-              {fmtKstTime(sideTl.lastEval.ts)} - {evalRowKo(sideTl.lastEval)}
             </span>
           )}
           {selected && evalRows && !sideTl.traced && sym?.watch !== 'backup' && (

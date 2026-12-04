@@ -629,6 +629,17 @@ export function ControlView() {
   /** the top row: the one choice of all three (null = the methods differ) */
   const hoursSame: boolean | null = hoursEach.every((v) => v === hoursEach[0]) ? hoursEach[0] : null;
   const hoursPending = HOURS_METHODS.some(hoursPendingOf);
+  // [2026-12-04] (user 2026-12-04) 매매 시간 개별 / 일괄: 일괄 = the top row sets all three (card rows off), 개별 = each card (top row off).
+  // A view choice only (kept in localStorage); with no choice yet it follows the stored values (they differ -> 개별)
+  const [hoursModePick, setHoursModePick] = useState<'bulk' | 'each' | null>(() => {
+    const v = localStorage.getItem('ctl.hoursMode');
+    return v === 'bulk' || v === 'each' ? v : null;
+  });
+  const hoursMode: 'bulk' | 'each' = hoursModePick ?? (hoursSame === null ? 'each' : 'bulk');
+  const pickHoursMode = (m: 'bulk' | 'each') => {
+    setHoursModePick(m);
+    localStorage.setItem('ctl.hoursMode', m);
+  };
   // [2026-12-03] (user 2026-12-03) 당일 청산 (server DAY_CLOSE_ENABLED): with 매매 시간 it decides when / whether holdings close for the day
   const dayCloseSt = control.dayClose;
   const dayCloseOn = dayCloseSt ? dayCloseSt.effective !== 'false' : true;
@@ -716,16 +727,17 @@ export function ControlView() {
     const on = hoursOf(m);
     const chip = closeChipOf(on, dayCloseOn);
     const run = hoursRunningOf(m);
+    const off = busy || !connected || modeBusy || !nxt || hoursMode === 'bulk';
     return (
-      <div className="tm-sec">
+      <div className={`tm-sec${hoursMode === 'bulk' ? ' tm-hours-bulk' : ''}`}>
         <div className="tm-lab">
-          매매 시간 <i>{on ? '08:00~19:59' : '09:00~15:20'} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}{m === 'edge' && on ? ' · 실제 신규 매수는 정규장만' : ''}</i>
+          매매 시간 <i>{on ? '08:00~19:59' : '09:00~15:20'} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}{m === 'edge' && on ? ' · 실제 신규 매수는 정규장만' : ''}{hoursMode === 'bulk' ? ' · 일괄 설정 중 (위 매매 시간에서 "개별" 을 고르면 바꿀 수 있습니다)' : ''}</i>
         </div>
         <div className="seg tm-hours-seg" title={`서버 ${NXT_METHOD_KEYS[m]} - 프리 / 애프터 포함은 위 일괄 설정의 공통 스위치(ENABLE_NXT_SESSION / ENABLE_NXT_TRADING)도 켜져 있어야 합니다`}>
-          <button type="button" className={nxt && !on ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setMethodHours(m, false)}>
+          <button type="button" className={nxt && !on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, false)}>
             정규장만
           </button>
-          <button type="button" className={on ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setMethodHours(m, true)}>
+          <button type="button" className={on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, true)}>
             프리 / 애프터 + 정규장
           </button>
           {run !== null && run !== on && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {HOURS_KO(run)})</span>}
@@ -1028,8 +1040,14 @@ export function ControlView() {
         <div className="card-head">
           <div>
             <Ico n="mode" />
-            <span className="title">매매 방식</span>
-            <span className="sub">각 방식에 청산 규칙이 한 쌍으로 묶입니다</span>
+            <div className="ch-txt">
+              <div>
+                <span className="title">매매 방식</span>
+                <span className="sub">각 방식에 청산 규칙이 한 쌍으로 묶입니다</span>
+              </div>
+              {/* [2026-12-04] (user 2026-12-04) the lock line moved from under the cards to under the title */}
+              {methodLock(st ? !!st.running : null) && <p className="muted small mc-lock">매매 방식 설정: {methodLock(st ? !!st.running : null)}</p>}
+            </div>
           </div>
           <div className="card-actions">
             {strategy && normalMode && (rulesPending || modePending || comboLabel(comboNow, kinds) === '모두 꺼짐') && (
@@ -1057,17 +1075,25 @@ export function ControlView() {
         {/* [2026-12-02] (user 2026-12-02) three method cards: ON / OFF, then Normal · Extended or 가상 · 실전 - only while r003 is stopped */}
         <MethodCards units={units} botRunning={st ? !!st.running : null} disabled={busy || !connected || modeBusy} setUnit={setUnit} onStored={bumpHistory} />
         <div className="tm-hours">
-          <b title="규칙 · Edge AI · VWAP 매매에 한 번에 적용 - 방식별로는 아래 각 카드의 매매 시간에서 바꿉니다">매매 시간 · 일괄</b>
-          <span className="seg" title="세 방식 모두에 적용: 서버 RULE_ / EDGE_ / VWAP_NXT_TRADING + ENABLE_NXT_TRADING (프리 / 애프터 포함은 모니터링 시간 ENABLE_NXT_SESSION 도 필요)">
-            <button type="button" className={nxt && hoursSame === false ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(false)}>
+          <b title="개별 = 아래 각 카드의 매매 시간에서 방식별로 · 일괄 = 여기서 규칙 · Edge AI · VWAP 매매에 한 번에">매매 시간</b>
+          <span className="seg" title="개별: 각 카드에서 방식별로 정합니다 (이 줄의 일괄 버튼은 꺼짐) · 일괄: 이 줄에서 세 방식에 한 번에 정합니다 (카드의 매매 시간은 꺼짐). 화면 선택일 뿐 서버 설정은 바꾸지 않습니다">
+            <button type="button" className={hoursMode === 'each' ? 'on' : ''} onClick={() => pickHoursMode('each')}>
+              개별
+            </button>
+            <button type="button" className={hoursMode === 'bulk' ? 'on' : ''} onClick={() => pickHoursMode('bulk')}>
+              일괄
+            </button>
+          </span>
+          <span className={`seg${hoursMode === 'each' ? ' dis' : ''}`} title="세 방식 모두에 적용: 서버 RULE_ / EDGE_ / VWAP_NXT_TRADING + ENABLE_NXT_TRADING (프리 / 애프터 포함은 모니터링 시간 ENABLE_NXT_SESSION 도 필요)">
+            <button type="button" className={nxt && hoursSame === false ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt || hoursMode === 'each'} onClick={() => void setHours(false)}>
               정규장만
             </button>
-            <button type="button" className={hoursSame === true ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(true)}>
+            <button type="button" className={hoursSame === true ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt || hoursMode === 'each'} onClick={() => void setHours(true)}>
               프리 / 애프터 + 정규장
             </button>
           </span>
           {nxt && hoursSame === null && (
-            <span className="muted small" title="방식별 매매 시간 - 각 카드에서 바꿉니다">
+            <span className="muted small" title="방식별 매매 시간 - 개별: 각 카드에서 바꿉니다 · 일괄: 왼쪽에서 하나를 고르면 세 방식에 같은 값이 들어갑니다">
               방식별 다름: {HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${hoursOf(m) ? '프리 / 애프터 + 정규장' : '정규장만'}`).join(' · ')}
             </span>
           )}
