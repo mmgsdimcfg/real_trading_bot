@@ -33,7 +33,11 @@ interface Field {
  *  settings - each group a header, its parts sub-headers */
 interface Section {
   title: string;
+  /** [2026-12-04] (user 2026-12-04, design A안) the card's short line next to the title; note = its tooltip */
+  desc?: string;
   note?: string;
+  /** the bool field that is the card's switch (next to the title); off = the card folds to "꺼져 있음 · 설정 N개" */
+  toggle?: string;
   fields: Field[];
 }
 const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
@@ -42,13 +46,17 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
     note: '바닥 반등 초입(필수 조건 + 가점)에 해당하지 않아도 아래 유형 중 하나면 감지합니다. 기본으로 V자 반전만 꺼져 있습니다. 정규장에서만 판정하고, 알림 쿨다운은 종목·유형별로 따로 셉니다.',
     sections: [
       {
-        title: '전체',
+        title: '추가 유형 감지',
+        desc: '끄면 바닥 반등 초입만 감지',
+        toggle: 'setups.enabled',
         fields: [
           { path: 'setups.enabled', label: '추가 유형 감지', kind: 'bool', hint: '끄면 바닥 반등 초입만 감지합니다' },
         ],
       },
       {
         title: 'V자 반전',
+        desc: '거래량 터진 저점 봉 뒤 고가·MA5 위 회복',
+        toggle: 'setups.vTurn.on',
         note: '거래량이 터진 장중 저점 봉 뒤, 그 봉 고가와 MA5 위로 종가 회복. 기본 꺼짐.',
         fields: [
           { path: 'setups.vTurn.on', label: '사용', kind: 'bool' },
@@ -61,6 +69,8 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: '눌림목 반등',
+        desc: '상승 뒤 20~50% 눌림 후 MA5·MA20 회복',
+        toggle: 'setups.pullback.on',
         note: '상승 뒤 20~50% 되돌림(VWAP 위 유지, MA5 가 MA20 까지 내려옴, 눌림 구간 거래량 감소) 후 종가가 MA5·MA20 회복.',
         fields: [
           { path: 'setups.pullback.on', label: '사용', kind: 'bool' },
@@ -76,6 +86,8 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: 'VWAP 지지 반등',
+        desc: 'VWAP 를 건드린 뒤 다시 VWAP·MA5 위 마감',
+        toggle: 'setups.vwapHold.on',
         note: 'VWAP 위에 있던 주가가 거래량과 함께 VWAP 를 건드리고 다시 VWAP·MA5 위로 마감.',
         fields: [
           { path: 'setups.vwapHold.on', label: '사용', kind: 'bool' },
@@ -90,6 +102,8 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: '모멘텀 전환 (참고)',
+        desc: 'RSI·MACD·DI+ 동시 돌파 - 히스토리에만',
+        toggle: 'setups.momentum.on',
         note: 'RSI · MACD · DI+ 동시 돌파 - 참고용이라 히스토리에만 남기고 카카오톡은 보내지 않습니다 (팝업은 옵션).',
         fields: [
           // [2026-12-04] (user 2026-12-04) a reference kind, off by default: history only, no KakaoTalk
@@ -113,6 +127,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
     sections: [
       {
         title: '급락 선행',
+        desc: '거래량 실린 급락 봉 또는 갭 하락',
         fields: [
           { path: 'plunge.window', label: '찾는 범위', unit: '봉', hint: '최근 몇 봉 안에서 급락 봉을 찾을지' },
           { path: 'plunge.dropPct', label: '1봉 하락률', unit: '% 이하', hint: '전봉 종가 대비 (음수)' },
@@ -126,7 +141,8 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
         ],
       },
       {
-        title: 'RSI · MACD · DI+ 상향 돌파, MA5/MA20 골든크로스',
+        title: '상향 돌파 · 골든크로스',
+        desc: 'RSI · MACD · DI+ 돌파, MA5/MA20 골든크로스',
         fields: [
           { path: 'lookback', label: '돌파 인정 범위', unit: '봉', hint: 'RSI / MACD / DI / MA5-MA20 돌파가 최근 몇 봉 안에 있어야 하는지' },
           { path: 'recent', label: '유지 확인 범위', unit: '봉' },
@@ -140,6 +156,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: 'MA5 각도',
+        desc: 'MA5 기울기 = atan(1봉당 % 변화 x K)',
         fields: [
           { path: 'angle.min', label: 'MA5 각도', unit: '° 이상' },
           { path: 'angle.k', label: '각도 배율 K', hint: '각도 = atan(1봉당 % 변화 x K)' },
@@ -150,7 +167,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
   },
   {
     title: '가점',
-    sections: [{ title: '', fields: [
+    sections: [{ title: '가점 기준', desc: '6개 중 기준 점수 이상이면 알림', fields: [
         { path: 'bonus.minScore', label: '알림 기준 점수', unit: '점 이상 (6점 만점)' },
         { path: 'bonus.adxTroughBars', label: 'ADX 바닥 인정 범위', unit: '봉 안' },
         { path: 'bonus.adxDropMin', label: 'ADX 앞 고점 대비 하락폭', unit: '이상' },
@@ -163,7 +180,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
     // [2026-11-24] lower highs (downtrend) check
     title: '추세 구조 (고점 낮아짐 확인)',
     note: '급락 전 두 전고점(H1, H2)과 반등 고점이 차례로 낮으면(H1 > H2 > 현재) "고점 낮아짐"으로 팝업·히스토리·감지 기록에 표시합니다. "알림 안 보냄"을 켜면 이 경우 알림을 보내지 않고 감지 기록에만 남깁니다 (재알림 대기 시간도 쓰지 않음).',
-    sections: [{ title: '', fields: [
+    sections: [{ title: '고점 낮아짐', desc: 'H1 > H2 > 현재 고점이면 표시', fields: [
         { path: 'lowerHigh.block', label: '고점 낮아짐이면 알림 안 보냄', kind: 'bool', hint: '끄면 표시만 합니다 (기본)' },
         { path: 'lowerHigh.divExempt', label: 'RSI 상승 다이버전스면 그래도 알림', kind: 'bool', hint: '급락 저점이 H1~H2 사이 저점보다 낮은데 RSI 는 더 높을 때' },
         { path: 'lowerHigh.pivotBars', label: '전고점 판정', unit: '봉 (좌우)', hint: '좌우로 이만큼의 봉보다 높은 봉을 전고점으로 봅니다' },
@@ -178,7 +195,9 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
     note: '① 낌새: 거래량 급증과 RSI · MACD 상향 돌파 (구간 안 첫 돌파, MACD 는 지금도 시그널 위) → ② 확인: MA5 가 MA20 위로 (낌새 뒤로 계속 정배열) → ③ 추세: 종가가 VWAP 위. 모든 감지의 팝업 · 히스토리에 표시합니다. 감시는 1분봉만 읽으므로 틱봉의 체결 급증은 1분봉 거래량 급증으로 대신 봅니다.',
     sections: [
       {
-        title: '',
+        title: '단계 판단 표시',
+        desc: '① 낌새 → ② 확인 → ③ 추세',
+        toggle: 'stage.on',
         fields: [
           { path: 'stage.on', label: '단계 판단 표시', kind: 'bool' },
           { path: 'stage.bars', label: '낌새 · 확인을 찾는 범위', unit: '봉 (당일)' },
@@ -193,6 +212,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
     sections: [
       {
         title: '장 경계 제외',
+        desc: '시간대 처음·끝 구간은 감지 안 함',
         note: '각 운영 시간대의 처음 / 마지막 구간은 감지하지 않고 급락 봉으로도 치지 않습니다 (0 = 끔).',
         fields: [
           { path: 'edge.openMin', label: '시작 후', unit: '분' },
@@ -203,6 +223,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: '알림',
+        desc: '쿨다운 · 알림음 · 팝업',
         fields: [
           { path: 'alert.cooldownMin', label: '같은 종목 다시 알림까지', unit: '분' },
           { path: 'alert.sound', label: '알림음', kind: 'bool' },
@@ -212,6 +233,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: '조회',
+        desc: '분봉 조회 시점 · 재시도',
         fields: [
           { path: 'poll.delaySec', label: '매분 조회 시점', unit: '초' },
           { path: 'poll.days', label: '분봉 조회 일수', unit: '일', hint: '전일 분봉으로 지표를 안정시킴' },
@@ -223,6 +245,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: '지표 (차트 지표 설정과 같게)',
+        desc: 'RSI · MACD · DMI · 볼린저 · 일목',
         fields: [
           { path: 'indicator.rsiPeriod', label: 'RSI 기간' },
           { path: 'indicator.rsiSignal', label: 'RSI 시그널' },
@@ -243,6 +266,21 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
     ],
   },
 ];
+
+/** [2026-12-04] a small on / off switch (the settings cards) */
+function Switch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      className={`rb-switch ${on ? 'on' : ''}`}
+      onClick={(e) => (e.preventDefault(), onChange(!on))}
+    >
+      <i />
+    </button>
+  );
+}
 
 type Obj = Record<string, unknown>;
 const getAt = (o: unknown, path: string): unknown => path.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Obj)[k] : undefined), o);
@@ -335,7 +373,7 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
 
   const input = (f: Field) => {
     const v = getAt(cfg, f.path);
-    if (f.kind === 'bool') return <input type="checkbox" checked={!!v} onChange={(e) => set(f.path, e.target.checked)} />;
+    if (f.kind === 'bool') return <Switch on={!!v} onChange={(x) => set(f.path, x)} />;
     if (f.kind === 'method')
       return (
         <select value={String(v)} onChange={(e) => set(f.path, e.target.value)}>
@@ -445,21 +483,35 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
             <section key={g.title} className="rb-group">
               <h3>{g.title}</h3>
               {g.note && <p className="muted small">{g.note}</p>}
-              {g.sections.map((s) => (
-                <div key={s.title || g.title} className="rb-sub">
-                  {s.title && <h4>{s.title}</h4>}
-                  {s.note && <p className="muted small">{s.note}</p>}
-                  <div className="rb-grid">
-                    {s.fields.map((f) => (
-                      <label key={f.path} className={`rb-field ${changed(f) ? 'changed' : ''}`} title={`${f.hint ? `${f.hint}\n` : ''}기본값: ${String(getAt(REBOUND_DEFAULTS, f.path))}`}>
-                        <span>{f.label}</span>
-                        {input(f)}
-                        <em>{f.unit || ''}</em>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ))}
+              {/* [2026-12-04] (user 2026-12-04, design A안) one card per part: switch + title + short line, then the fields in two
+                  columns (label left, input and unit right); a part switched off folds to "꺼져 있음 · 설정 N개" */}
+              <div className="rb-cards">
+                {g.sections.map((s) => {
+                  const rest = s.fields.filter((f) => f.path !== s.toggle);
+                  const off = !!s.toggle && !getAt(cfg, s.toggle);
+                  return (
+                    <div key={s.title} className={`rb-card ${off ? 'off' : ''}`}>
+                      <div className="rb-card-head" title={s.note}>
+                        {s.toggle && <Switch on={!off} onChange={(v) => set(s.toggle!, v)} />}
+                        <b className={s.toggle && changed({ path: s.toggle, label: '' }) ? 'changed' : ''}>{s.title}</b>
+                        <span className="muted small">{off ? `꺼져 있음 · 설정 ${rest.length}개` : s.desc || ''}</span>
+                      </div>
+                      {!off && rest.length > 0 && (
+                        <div className="rb-grid2">
+                          {rest.map((f) => (
+                            <label key={f.path} className={`rb-field2 ${changed(f) ? 'changed' : ''}`} title={`${f.hint ? `${f.hint}
+` : ''}기본값: ${String(getAt(REBOUND_DEFAULTS, f.path))}`}>
+                              <span>{f.label}</span>
+                              {input(f)}
+                              <em>{f.unit || ''}</em>
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </section>
           ))}
         </div>
