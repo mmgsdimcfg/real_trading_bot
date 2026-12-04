@@ -1150,7 +1150,7 @@
 .bot-root .method-view tr.row-held td { background: var(--hover, rgba(127, 127, 127, 0.08)); }
 
 /* [2026-11-27] 매매 방식 현황 dashboard: method colours (rule blue / Edge AI purple / VWAP teal), unit cards, summary, split */
-.bot-root .method-view { --m-rule: #3d7fe0; --m-edge: #8a63d2; --m-vwap: #1f9d8f; display: flex; flex-direction: column; }
+.bot-root .method-view { --m-rule: #8a8a8a; --m-edge: #8a63d2; --m-vwap: #1f9d8f; display: flex; flex-direction: column; }
 .bot-root .method-view .m-rule { --m: var(--m-rule); }
 .bot-root .method-view .m-edge { --m: var(--m-edge); }
 .bot-root .method-view .m-vwap { --m: var(--m-vwap); }
@@ -1170,7 +1170,7 @@
 /* the 가상 / 실전 / Normal / Extended label and the switch keep their width on one line; a tile that does not fit moves to the next row */
 .bot-root .unit-card .uc-head .tl-mode { white-space: nowrap; flex: none; }
 .bot-root .unit-cards.tiles.ctl .unit-card { cursor: default; }
-.bot-root .unit-cards { --m-rule: #3d7fe0; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
+.bot-root .unit-cards { --m-rule: #8a8a8a; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
 .bot-root .unit-card.all { --m: var(--accent); }
 .bot-root .unit-card.m-rule { --m: var(--m-rule); }
 .bot-root .unit-card.m-edge { --m: var(--m-edge); }

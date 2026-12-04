@@ -70,7 +70,7 @@ function usePaperTrades(book: PaperBook, day: string | undefined, tick: number |
 }
 
 /** [2026-11-30] line colours of the cumulative chart (Edge AI / VWAP as their tags) */
-const CUM_COLOR: Record<TradeStrategy, string> = { rule: 'var(--st-pass)', edge: 'var(--series-1)', vwap: 'var(--st-hold)' };
+const CUM_COLOR: Record<TradeStrategy, string> = { rule: '#8a8a8a', edge: 'var(--series-1)', vwap: 'var(--st-hold)' };
 
 export function TradesView() {
   const sumCols = useColWidths('autoboth.cols.sumCols', 8);
