@@ -292,11 +292,11 @@
 
 .bot-root .toolbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; flex-wrap: wrap; }
 .bot-root .toolbar label { display: inline-flex; align-items: center; gap: 6px; }
-.bot-root .seg { display: inline-flex; }
-.bot-root .seg button { border-radius: 0; }
-.bot-root .seg button:first-child { border-radius: 4px 0 0 4px; }
-.bot-root .seg button:last-child { border-radius: 0 4px 4px 0; }
-.bot-root .seg button + button { margin-left: -1px; }
+/* [2026-12-04] (user 2026-12-04) every segment / tab bar = the timeline method picker's look: a rounded box, separate rounded
+   buttons, the picked one filled dark */
+.bot-root .seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); vertical-align: middle; }
+.bot-root .seg button { border: 1px solid transparent; border-radius: 7px; background: transparent; }
+.bot-root .seg button:hover:not(:disabled):not(.on) { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .bot-root .seg button.on { background: var(--primary-bg); border-color: var(--primary-bg); color: var(--primary-fg); }
 .bot-root .picker { min-width: 220px; }
 /* [2026-12-04] symbol picker colored by the day's change: the closed box follows the selected symbol, each list line its own
@@ -627,7 +627,7 @@
 /* [2026-12-04] a section with nothing to show this time (e.g. 실제 주문 한도 while real orders are off) takes no gap */
 .bot-root .tm-sec:empty { display: none; }
 .bot-root .seg.tm-hours-seg { align-self: flex-start; align-items: center; }
-.bot-root .seg.tm-hours-seg .badge-warn { margin-left: 10px; }
+.bot-root .tm-hours-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .bot-root .tm-inset { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .bot-root .tm-inset-t { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: var(--fs); margin-bottom: 10px; }
 .bot-root .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-idle); flex: none; }

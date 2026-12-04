@@ -282,12 +282,14 @@ export function ReboundSettings({ onClose, tab, setTab }: { onClose: () => void;
 
   return (
       <div className="rb-dialog rb-win">
-        <nav className="rb-tabs seg">
-          {([['settings', '설정'], ['history', '히스토리'], ['kakao', '카카오톡']] as [Tab, string][]).map(([k, label]) => (
-            <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-              {label}
-            </button>
-          ))}
+        <nav className="rb-tabs">
+          <span className="seg">
+            {([['settings', '설정'], ['history', '히스토리'], ['kakao', '카카오톡']] as [Tab, string][]).map(([k, label]) => (
+              <button key={k} type="button" className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+                {label}
+              </button>
+            ))}
+          </span>
           <span className="muted small rb-sub">감지·알림 전용 - 주문은 내지 않습니다</span>
         </nav>
         {tab === 'history' && <HistoryTab />}

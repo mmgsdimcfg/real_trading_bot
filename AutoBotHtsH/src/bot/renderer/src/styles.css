@@ -291,11 +291,11 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
 
 .toolbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px; flex-wrap: wrap; }
 .toolbar label { display: inline-flex; align-items: center; gap: 6px; }
-.seg { display: inline-flex; }
-.seg button { border-radius: 0; }
-.seg button:first-child { border-radius: 4px 0 0 4px; }
-.seg button:last-child { border-radius: 0 4px 4px 0; }
-.seg button + button { margin-left: -1px; }
+/* [2026-12-04] (user 2026-12-04) every segment / tab bar = the timeline method picker's look: a rounded box, separate rounded
+   buttons, the picked one filled dark */
+.seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); vertical-align: middle; }
+.seg button { border: 1px solid transparent; border-radius: 7px; background: transparent; }
+.seg button:hover:not(:disabled):not(.on) { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .seg button.on { background: var(--primary-bg); border-color: var(--primary-bg); color: var(--primary-fg); }
 .picker { min-width: 220px; }
 /* [2026-12-04] symbol picker colored by the day's change: the closed box follows the selected symbol, each list line its own
@@ -634,7 +634,7 @@ button.mini { padding: 1px 7px; font-size: 11.5px; }
 /* [2026-12-04] a section with nothing to show this time (e.g. 실제 주문 한도 while real orders are off) takes no gap */
 .tm-sec:empty { display: none; }
 .seg.tm-hours-seg { align-self: flex-start; align-items: center; }
-.seg.tm-hours-seg .badge-warn { margin-left: 10px; }
+.tm-hours-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tm-inset { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .tm-inset-t { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; margin-bottom: 10px; }
 .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-idle); flex: none; }

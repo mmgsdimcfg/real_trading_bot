@@ -733,13 +733,15 @@ export function ControlView() {
         <div className="tm-lab">
           매매 시간 <i>{on ? '08:00~19:59' : '09:00~15:20'} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}{m === 'edge' && on ? ' · 실제 신규 매수는 정규장만' : ''}{hoursMode === 'bulk' ? ' · 일괄 설정 중 (위 매매 시간에서 "개별" 을 고르면 바꿀 수 있습니다)' : ''}</i>
         </div>
-        <div className="seg tm-hours-seg" title={`서버 ${NXT_METHOD_KEYS[m]} - 프리 / 애프터 포함은 위 일괄 설정의 공통 스위치(ENABLE_NXT_SESSION / ENABLE_NXT_TRADING)도 켜져 있어야 합니다`}>
-          <button type="button" className={nxt && !on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, false)}>
-            정규장만
-          </button>
-          <button type="button" className={on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, true)}>
-            프리 / 애프터 + 정규장
-          </button>
+        <div className="tm-hours-line">
+          <div className="seg tm-hours-seg" title={`서버 ${NXT_METHOD_KEYS[m]} - 프리 / 애프터 포함은 위 일괄 설정의 공통 스위치(ENABLE_NXT_SESSION / ENABLE_NXT_TRADING)도 켜져 있어야 합니다`}>
+            <button type="button" className={nxt && !on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, false)}>
+              정규장만
+            </button>
+            <button type="button" className={on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, true)}>
+              프리 / 애프터 + 정규장
+            </button>
+          </div>
           {run !== null && run !== on && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {HOURS_KO(run)})</span>}
         </div>
       </div>
