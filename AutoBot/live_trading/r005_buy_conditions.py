@@ -19,6 +19,10 @@ Overview
 - [2026-11-08] Renumbered `_001`..`_025` in evaluation order (numbers had drifted: added gates kept 25~31 and removed
   ones left gaps). Notes and update-log entries above this line use the numbers of their date - see the 2026-11-08 entry
   for the old -> new table.
+- [2026-12-04] type=feat owner=claude
+    summary: 사용자 요청(매매 방식별 매매 시간) - vwap_nxt_pre_session 이 r001 VWAP_LIVE_NXT_PRE 대신 VWAP_NXT_TRADING 을 본다.
+    impact: live (VWAP 장전 매수, r003 재시작 후)
+    compatibility: breaking (키 이름 변경 - r001 Update log 2026-12-04)
 - [2026-11-30] type=feat owner=claude
     summary: 사용자 요청 - `_v09_vwap_signal` 이 NXT 장전(r001 VWAP_LIVE_NXT_PRE, morning_nxt, NXT 종목)에도 판정: 장전 NXT 1분봉
       (r022 nxt_raw_1min "nxt_pre")으로 VWAP 와 시가(첫 봉 시가)를 계산, 첫 봉이 VWAP_NXT_PRE_FIRST_BAR_BY 뒤면 NXT_PRE_LATE_START 반려.
@@ -1569,10 +1573,11 @@ def _vwap_tick_eval(code: str, now):
 
 
 def vwap_nxt_pre_session(session: str, nxt_tradeable: bool) -> bool:
-    """[2026-11-30] the VWAP live buy judges this turn in the NXT pre-market: r001 VWAP_LIVE_NXT_PRE on, the morning NXT session
+    """[2026-11-30] the VWAP live buy judges this turn in the NXT pre-market: r001 VWAP_NXT_TRADING (was VWAP_LIVE_NXT_PRE) on, the morning NXT session
     (r003 classify_buy_session "morning_nxt") and an NXT symbol. NXT trading on (r003 nxt_trading_enabled) is checked by r003."""
     import r001_define_config as _cfg
-    return bool(getattr(_cfg, "VWAP_LIVE_NXT_PRE", False)) and session == "morning_nxt" and bool(nxt_tradeable)
+    # [2026-12-04] VWAP 의 매매 시간 (r001 VWAP_NXT_TRADING, 사용자 요청 - 매매 방식별 매매 시간). VWAP_LIVE_NXT_PRE 는 더 쓰지 않음
+    return bool(getattr(_cfg, "VWAP_NXT_TRADING", False)) and session == "morning_nxt" and bool(nxt_tradeable)
 
 
 def _v09_vwap_signal(ctx: BuyContext) -> bool:

@@ -190,8 +190,18 @@ class VwapLiveTest(unittest.TestCase):
                                                      strategy=strategy))
 
 
+def _vwap_nxt(flag):
+    """[2026-12-04] VWAP 의 매매 시간 (r001 VWAP_NXT_TRADING, was VWAP_LIVE_NXT_PRE) - r005 reads r001, r003 its imported copy"""
+    import contextlib
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(r001, "VWAP_NXT_TRADING", flag))
+    if r003 is not None:
+        stack.enter_context(mock.patch.object(r003, "VWAP_NXT_TRADING", flag))
+    return stack
+
+
 class NxtPreSignalTest(unittest.TestCase):
-    """[2026-11-30] r005 _v09_vwap_signal in the NXT pre-market (r001 VWAP_LIVE_NXT_PRE): the session's NXT bars give the VWAP / open"""
+    """[2026-11-30] r005 _v09_vwap_signal in the NXT pre-market (r001 VWAP_NXT_TRADING): the session's NXT bars give the VWAP / open"""
     def _bars(self, first="2026-11-30 08:01", n=25):
         import pandas as pd
         idx = pd.date_range(first, periods=n, freq="1min")
@@ -213,7 +223,7 @@ class NxtPreSignalTest(unittest.TestCase):
 
     def test_the_pre_market_signal_uses_the_nxt_bars(self):
         import r005_buy_conditions as r005
-        with mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True), mock.patch.object(r001, "VWAP_TRADE_TICK_TRIGGER", False), \
+        with _vwap_nxt(True), mock.patch.object(r001, "VWAP_TRADE_TICK_TRIGGER", False), \
                 mock.patch.object(r001, "VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0):
             ctx, logs = self._ctx()
             self.assertTrue(r005._v09_vwap_signal(ctx), logs)
@@ -238,7 +248,7 @@ class NxtPreSignalTest(unittest.TestCase):
     def test_the_pre_market_needs_the_setting_and_an_nxt_symbol(self):
         import r005_buy_conditions as r005
         for flag, nxt, session in ((False, True, "morning_nxt"), (True, False, "morning_nxt"), (True, True, "afternoon_nxt")):
-            with mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", flag):
+            with _vwap_nxt(flag):
                 ctx, logs = self._ctx(session=session, nxt=nxt)
                 self.assertFalse(r005._v09_vwap_signal(ctx))
                 self.assertIn("REGULAR_SESSION_ONLY", logs[-1])
@@ -250,15 +260,15 @@ class NxtPreOrderTest(VwapLiveTest):
     PRE = datetime(2026, 11, 30, 8, 30, 0)
 
     def test_the_pre_market_window_is_vwap_only(self):
-        with mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True):
+        with mock.patch.object(r003, "nxt_trading_enabled", return_value=True), _vwap_nxt(True):
             self.assertTrue(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, True))
             self.assertFalse(r003._vwap_nxt_pre_now(r023.EDGE, self.PRE, True))        # Edge AI live stays regular only
             self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, False))       # KRX-only symbol
             self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE.replace(minute=55), True))
             self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE.replace(hour=16), True))   # afternoon NXT: no
-            with mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", False):
+            with _vwap_nxt(False):
                 self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, True))
-        with mock.patch.object(r003, "nxt_trading_enabled", return_value=False), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True):
+        with mock.patch.object(r003, "nxt_trading_enabled", return_value=False), _vwap_nxt(True):
             self.assertFalse(r003._vwap_nxt_pre_now(r023.VWAP, self.PRE, True))
         self.assertTrue(r003._vwap_nxt_pre_entry_open(self.PRE.replace(minute=0)))
         self.assertTrue(r003._vwap_nxt_pre_entry_open(self.PRE.replace(minute=39, second=59)))
@@ -273,7 +283,7 @@ class NxtPreOrderTest(VwapLiveTest):
         with mock.patch.object(api, "get_affordable_buy_qty", return_value=50), \
                 mock.patch.object(r003, "get_order_spec", return_value={"exchange": "NXT"}), \
                 mock.patch.object(r003, "_fetch_bid_ask_price", return_value=(10_000.0, 10_050.0)), \
-                mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True), \
+                mock.patch.object(r003, "nxt_trading_enabled", return_value=True), _vwap_nxt(True), \
                 mock.patch.object(r003, "_wall_now", return_value=wall or now), \
                 mock.patch.object(api, "_order_cash", side_effect=order), mock.patch.object(api, "persist_live_state"):
             ok = api.place_buy_order("005930", 10_020.0, 50, now, True, "morning_nxt", buy_detail="x", code_name="삼성전자",
@@ -294,7 +304,7 @@ class NxtPreOrderTest(VwapLiveTest):
     def test_a_vwap_holding_is_closed_in_the_pre_market_on_nxt(self):
         pos = {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 10_000.0}}
         r003._LAST_QUOTE_MKT["005930"] = "NX"                                 # [2026-12-03] an NXT price (a KRX one is no exit)
-        with mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r001, "VWAP_LIVE_NXT_PRE", True):
+        with mock.patch.object(r003, "nxt_trading_enabled", return_value=True), _vwap_nxt(True):
             for now, nxt, sells in ((self.PRE, True, True), (self.PRE, False, False), (self.PRE.replace(minute=55), True, False)):
                 api = _api(side_state(r023.VWAP), dict(pos))
                 with mock.patch.object(r003, "fetch_live_price", return_value=9_870.0) as px, \
@@ -309,7 +319,7 @@ class NxtPreOrderTest(VwapLiveTest):
             # [2026-12-03] (user 2026-12-03: holdings follow 매매 시간) an Edge AI holding of an NXT symbol is watched in the NXT morning
             # session too - its stop loss goes out there on the NXT price (before, it waited for 09:00)
             api = _api(side_state(r023.EDGE), dict(pos))
-            with mock.patch.object(r003, "fetch_live_price", return_value=9_000.0), \
+            with mock.patch.object(r003, "fetch_live_price", return_value=9_000.0), mock.patch.object(r003, "EDGE_NXT_TRADING", True), \
                     mock.patch.object(r003, "EDGE_LIVE_ORDERS", True), mock.patch.object(r003, "EDGE_ONLY_MODE", "paper"), \
                     mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), \
                     mock.patch.object(api, "_refresh_bot_fills", return_value=True), \

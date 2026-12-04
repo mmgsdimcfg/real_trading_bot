@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-04] type=feat - (user 2026-12-04) 매매 시간 per method: each method card has its own 매매 시간 (server RULE_ / EDGE_ /
+ *   VWAP_NXT_TRADING - first values rule = 프리 / 애프터 + 정규장, Edge AI / VWAP = 정규장만), the top row applies one choice to all
+ *   three (methods disagree: neither button lit, "방식별 다름"). The three method cards share one order: header -> 실행 대상 (two
+ *   boxes; the rule trade's Normal / Extended are boxes too) -> 청산 방식 -> 매수 조건 -> 실제 주문 한도 -> 매매 시간 -> links
  * - [2026-12-02] type=feat - (user 2026-12-02) 매매 방식: the six unit cards become three method cards (components/MethodCards: ON | OFF,
  *   then Normal · Extended / 가상 · 실전, and for Edge AI / VWAP "실전 끄면 보유분" 청산 계속 / 직접 관리). Every method on / off switch
  *   of the tab (the cards and the per-method cards below: on / off, Normal · Extended, 실제 매매, 가상 매수, 규칙 매매 방식으로 전환)
@@ -88,6 +92,10 @@ import {
   lastExitText,
   NXT_KEY,
   NXT_TRADE_KEY,
+  NXT_METHOD_KEYS,
+  methodNxtOn,
+  methodNxtRunning,
+  type NxtMethod,
   pctHint,
   pendingCount,
   RISK_PROFILES,
@@ -605,20 +613,34 @@ export function ControlView() {
   // [2026-12-02] (user 2026-12-02) every method on / off switch of this tab is usable only while r003 is stopped
   const methodLocked = !!methodLock(st ? !!st.running : null);
   // [2026-11-29] 매매 시간: orders in the NXT sessions too (ENABLE_NXT_TRADING, needs the monitoring hours ENABLE_NXT_SESSION)
+  // [2026-12-04] (user 2026-12-04) per method (RULE_ / EDGE_ / VWAP_NXT_TRADING) - the top row applies one choice to all three
   const nxt = control.nxt;
   const nxtTrade = nxt?.trade;
-  const hoursAll = !!nxt?.effective && (nxtTrade ? nxtTrade.effective : true);
-  const hoursRunning = nxt && nxt.running !== null ? nxt.running && (nxtTrade ? nxtTrade.running !== false : true) : null;
-  const hoursPending = !!nxt && !!st?.running && hoursRunning !== null && hoursRunning !== hoursAll;
+  const nxtMethods = nxt?.methods;
+  const hoursOf = (m: NxtMethod) => methodNxtOn(nxt, m);
+  const hoursRunningOf = (m: NxtMethod) => (nxt && st?.running ? methodNxtRunning(nxt, m) : null);
+  const hoursPendingOf = (m: NxtMethod) => {
+    const r = hoursRunningOf(m);
+    return r !== null && r !== hoursOf(m);
+  };
+  const hoursEach = HOURS_METHODS.map(hoursOf);
+  /** some method trades the NXT sessions (the common close text: NXT symbols at 19:59:50) */
+  const hoursAll = hoursEach.some(Boolean);
+  /** the top row: the one choice of all three (null = the methods differ) */
+  const hoursSame: boolean | null = hoursEach.every((v) => v === hoursEach[0]) ? hoursEach[0] : null;
+  const hoursPending = HOURS_METHODS.some(hoursPendingOf);
   // [2026-12-03] (user 2026-12-03) 당일 청산 (server DAY_CLOSE_ENABLED): with 매매 시간 it decides when / whether holdings close for the day
   const dayCloseSt = control.dayClose;
   const dayCloseOn = dayCloseSt ? dayCloseSt.effective !== 'false' : true;
   const dayClosePending = !!dayCloseSt && !!st?.running && dayCloseSt.running !== null && (dayCloseSt.running !== 'false') !== dayCloseOn;
-  const closeText = closeTextOf(hoursAll, dayCloseOn);
+  // [2026-12-04 Codex] the methods differ: each one's close time
+  const closeTextFor = (dayOn: boolean) =>
+    hoursSame !== null || !dayOn ? closeTextOf(hoursAll, dayOn) : `당일 청산 - ${HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${closeChipOf(hoursOf(m), true)}`).join(' · ')}`;
+  const closeText = closeTextFor(dayCloseOn);
   const setDayClose = async (on: boolean) => {
     if (!dayCloseSt || on === dayCloseOn) return;
     const text = on
-      ? `규칙 · Edge AI · VWAP 매매 보유분을 매매 시간 끝에 정리합니다: ${closeTextOf(hoursAll, true)}.`
+      ? `규칙 · Edge AI · VWAP 매매 보유분을 매매 시간 끝에 정리합니다: ${closeTextFor(true)}.`
       : '당일 청산을 하지 않습니다. 보유분은 다음 날로 넘어가고, 다음 날에도 봇이 각 방식의 청산 기준(손절 · 익절 · 보유 시간 등)으로 관리합니다.\n'
         + '보유 시간 기준은 날을 넘겨 계산되므로 다음 날 장 시작 뒤 바로 시간 청산될 수 있습니다. 가상 매매 기록은 지금처럼 장 마감에 정리됩니다.';
     if (!window.confirm(`당일 청산: ${on ? '켬' : '끔'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
@@ -633,20 +655,26 @@ export function ControlView() {
     }
   };
   const setHours = async (all: boolean) => {
-    if (!nxt || all === hoursAll) return;
+    // [2026-12-04 Codex] nothing to store only when every stored key already says so (a common switch off can hide a method's true)
+    const stored = nxtMethods
+      ? HOURS_METHODS.every((m) => nxtMethods[m].effective === all) && (!nxtTrade || nxtTrade.effective === all) && (!all || nxt?.effective)
+      : all === hoursSame;
+    if (!nxt || stored) return;
     if (!all && !nxtTrade) return void window.alert('서버가 매매 시간 설정(ENABLE_NXT_TRADING)을 모릅니다. 서버 코드 갱신 후 바꿀 수 있습니다.');
-    const text = all
-      ? '프리 / 애프터(NXT 08:00~08:50, 15:30~20:00)와 정규장 모두에서 매매합니다.\n'
+    const text = (nxtMethods ? '규칙 · Edge AI · VWAP 매매 모두에 같은 매매 시간을 적용합니다 (각 카드에서 방식별로 다시 바꿀 수 있습니다).\n\n' : '')
+      + (all
+      ? '프리 / 애프터(NXT 08:00~08:50, 15:30~20:00)와 정규장 모두에서 매매합니다. Edge AI 의 실제 신규 매수는 정규장에서만 합니다 (모델 미지원).\n'
         + (dayCloseOn ? 'NXT 거래 가능 종목은 19:59:50 에, 나머지는 15:20 에 당일 청산합니다 (규칙 · Edge AI · VWAP 공통).' : '당일 청산은 꺼져 있습니다 (다음 날에도 청산 기준으로 관리).')
         + (nxt.effective ? '' : '\n\n모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).')
       : '정규장(09:00~15:30)에서만 매매합니다. NXT 시간에는 주문이 나가지 않고, ' + (dayCloseOn ? '보유분은 15:20 에 당일 청산합니다.\n' : '당일 청산은 꺼져 있어 보유분은 다음 날 정규장에서 관리합니다.\n')
         + '정규장 밖에서는 손절도 나가지 않습니다.\n\n'
-        + '차트 · 현재가 등 조회 화면과 모니터링 시간은 그대로입니다.';
-    if (!window.confirm(`매매 시간: ${all ? '프리 / 애프터 + 정규장' : '정규장만'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
+        + '차트 · 현재가 등 조회 화면과 모니터링 시간은 그대로입니다.');
+    if (!window.confirm(`매매 시간 (일괄): ${HOURS_KO(all)}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
       const changes: Record<string, boolean> = {};
       if (nxtTrade) changes[NXT_TRADE_KEY] = all;
+      if (nxtMethods) for (const m of HOURS_METHODS) changes[NXT_METHOD_KEYS[m]] = all;
       if (all && !nxt.effective) changes[NXT_KEY] = true;
       const r = await window.api.ctlSet(changes, { quick: true }); // [2026-12-01] NXT is in the quick re-read
       const rej = Object.values(r.data?.rejected || {})[0];
@@ -655,6 +683,55 @@ export function ControlView() {
     } finally {
       setModeBusy(false);
     }
+  };
+  /** [2026-12-04] one method's 매매 시간. Switching the common NXT switches on for it keeps the other methods as they show now */
+  const setMethodHours = async (m: NxtMethod, all: boolean) => {
+    if (!nxt || all === hoursOf(m)) return;
+    if (!nxtMethods) {
+      return void window.alert('서버가 방식별 매매 시간 설정(RULE_ / EDGE_ / VWAP_NXT_TRADING)을 모릅니다. 서버 코드 갱신 후 바꿀 수 있습니다.\n(위 "매매 시간 · 일괄" 은 지금도 쓸 수 있습니다)');
+    }
+    const text = (all ? METHOD_HOURS_ON[m] : `${METHOD_HOURS_KO[m]}는 정규장(09:00~15:30)에서만 매매합니다. NXT 시간에는 이 방식의 주문이 나가지 않습니다.`)
+      + `\n${closeTextOf(all, dayCloseOn)} (이 방식 보유분).`
+      + (all && !nxt.effective ? '\n\n모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).' : '');
+    if (!window.confirm(`${METHOD_HOURS_KO[m]} 매매 시간: ${HOURS_KO(all)}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
+    const changes: Record<string, boolean> = { [NXT_METHOD_KEYS[m]]: all };
+    if (all && (!nxt.effective || (nxtTrade && !nxtTrade.effective))) {
+      // the common switches were off: every method showed 정규장만 - the others keep it
+      for (const o of HOURS_METHODS) if (o !== m) changes[NXT_METHOD_KEYS[o]] = false;
+      if (nxtTrade && !nxtTrade.effective) changes[NXT_TRADE_KEY] = true;
+      if (!nxt.effective) changes[NXT_KEY] = true;
+    }
+    setModeBusy(true);
+    try {
+      const r = await window.api.ctlSet(changes, { quick: true });
+      const rej = Object.values(r.data?.rejected || {})[0];
+      if (!r.ok || rej) window.alert(`매매 시간을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+      else bumpHistory();
+    } finally {
+      setModeBusy(false);
+    }
+  };
+  /** [2026-12-04] the 매매 시간 section of a method card */
+  const hoursRow = (m: NxtMethod) => {
+    const on = hoursOf(m);
+    const chip = closeChipOf(on, dayCloseOn);
+    const run = hoursRunningOf(m);
+    return (
+      <div className="tm-sec">
+        <div className="tm-lab">
+          매매 시간 <i>{on ? '08:00~19:59' : '09:00~15:20'} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}{m === 'edge' && on ? ' · 실제 신규 매수는 정규장만' : ''}</i>
+        </div>
+        <div className="seg tm-hours-seg" title={`서버 ${NXT_METHOD_KEYS[m]} - 프리 / 애프터 포함은 위 일괄 설정의 공통 스위치(ENABLE_NXT_SESSION / ENABLE_NXT_TRADING)도 켜져 있어야 합니다`}>
+          <button type="button" className={nxt && !on ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setMethodHours(m, false)}>
+            정규장만
+          </button>
+          <button type="button" className={on ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setMethodHours(m, true)}>
+            프리 / 애프터 + 정규장
+          </button>
+          {run !== null && run !== on && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {HOURS_KO(run)})</span>}
+        </div>
+      </div>
+    );
   };
   // [2026-11-12] AUTO_SELL_MODE: which sells the bot makes by itself (all / only the net -2% stop / none)
   const autoSell = control.autoSell;
@@ -674,7 +751,7 @@ export function ControlView() {
         : next === 'stop_only'
           ? '봇은 수수료+거래세 포함 순손익 -2% 손절만 자동으로 매도합니다.\n익절·트레일링·당일 청산은 하지 않으므로 직접 매도해야 하고, 팔지 않으면 다음 날로 넘어갑니다.'
           : '봇은 어떤 매도도 하지 않습니다(손절 포함). 모든 매도를 직접 해야 하고, 팔지 않으면 다음 날로 넘어갑니다.';
-    const edgeNote = control.edgeLive ? `\n\n단, ${edgeLiveExitNote(closeText)}` : '';
+    const edgeNote = control.edgeLive ? `\n\n단, ${edgeLiveExitNote(closeTextOf(hoursOf('edge'), dayCloseOn))}` : '';
     if (!window.confirm(`자동 매도: ${AUTO_SELL_KO[next]}\n\n${text}${edgeNote}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
@@ -980,19 +1057,24 @@ export function ControlView() {
         {/* [2026-12-02] (user 2026-12-02) three method cards: ON / OFF, then Normal · Extended or 가상 · 실전 - only while r003 is stopped */}
         <MethodCards units={units} botRunning={st ? !!st.running : null} disabled={busy || !connected || modeBusy} setUnit={setUnit} onStored={bumpHistory} />
         <div className="tm-hours">
-          <b>매매 시간</b>
-          <span className="seg" title="서버 ENABLE_NXT_TRADING (프리 / 애프터 포함은 모니터링 시간 ENABLE_NXT_SESSION 도 필요)">
-            <button type="button" className={nxt && !hoursAll ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(false)}>
+          <b title="규칙 · Edge AI · VWAP 매매에 한 번에 적용 - 방식별로는 아래 각 카드의 매매 시간에서 바꿉니다">매매 시간 · 일괄</b>
+          <span className="seg" title="세 방식 모두에 적용: 서버 RULE_ / EDGE_ / VWAP_NXT_TRADING + ENABLE_NXT_TRADING (프리 / 애프터 포함은 모니터링 시간 ENABLE_NXT_SESSION 도 필요)">
+            <button type="button" className={nxt && hoursSame === false ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(false)}>
               정규장만
             </button>
-            <button type="button" className={hoursAll ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(true)}>
+            <button type="button" className={hoursSame === true ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt} onClick={() => void setHours(true)}>
               프리 / 애프터 + 정규장
             </button>
           </span>
-          {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {hoursRunning ? '프리 / 애프터 + 정규장' : '정규장만'})</span>}
+          {nxt && hoursSame === null && (
+            <span className="muted small" title="방식별 매매 시간 - 각 카드에서 바꿉니다">
+              방식별 다름: {HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${hoursOf(m) ? '프리 / 애프터 + 정규장' : '정규장만'}`).join(' · ')}
+            </span>
+          )}
+          {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (방식별 매매 시간)</span>}
           {/* [2026-12-03] (user 2026-12-03) 당일 청산 next to 매매 시간 - the rule / Edge AI / VWAP holdings, one switch */}
           <b className="tm-hours-gap">당일 청산</b>
-          <span className="seg" title={dayCloseSt ? `서버 DAY_CLOSE_ENABLED - 켬: ${closeTextOf(hoursAll, true)} · 끔: 다음 날에도 청산 기준으로 관리 (규칙 · Edge AI · VWAP 공통)` : '서버가 당일 청산 설정(DAY_CLOSE_ENABLED)을 모릅니다 - 서버 코드 갱신 필요'}>
+          <span className="seg" title={dayCloseSt ? `서버 DAY_CLOSE_ENABLED - 켬: ${closeTextFor(true)} · 끔: 다음 날에도 청산 기준으로 관리 (규칙 · Edge AI · VWAP 공통)` : '서버가 당일 청산 설정(DAY_CLOSE_ENABLED)을 모릅니다 - 서버 코드 갱신 필요'}>
             <button type="button" className={dayCloseSt && dayCloseOn ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => void setDayClose(true)}>
               켬
             </button>
@@ -1002,7 +1084,7 @@ export function ControlView() {
           </span>
           {dayClosePending && <span className="badge-warn">→ r003 재시작 후 적용</span>}
           <span className="muted small">
-            {hoursAll ? '08:00~19:59 매매' : '09:00~15:20 매매'} · {closeText} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
+            {hoursSame === null ? '방식별 매매 시간' : hoursAll ? '08:00~19:59 매매' : '09:00~15:20 매매'} · {closeText} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
           </span>
         </div>
         <p className="muted small tm-units-note">
@@ -1029,16 +1111,28 @@ export function ControlView() {
                 {ruleVariant && (
                   <div className="tm-sec">
                     <div className="tm-lab">
-                      매수 조건값 <i>둘 중 하나 · r003 재시작 후 적용</i>
+                      실행 대상 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
                     </div>
-                    <div className="seg rule-variant">
-                      {RULE_VARIANTS.map((v) => (
-                        <button key={v} type="button" className={variantNow === v ? 'on' : ''} disabled={busy || !connected || modeBusy || methodLocked} title={RULE_VARIANT_NOTE[v]} onClick={() => void setVariant(v)}>
-                          {RULE_VARIANT_KO[v]}
-                        </button>
-                      ))}
-                      {variantPending && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {RULE_VARIANT_KO[ruleVariantOf(ruleVariant.running)]})</span>}
+                    {/* [2026-12-04] (user 2026-12-04) Normal / Extended as boxes like 실제 매매 / 가상 매매 */}
+                    <div className="opt-grid">
+                      {RULE_VARIANTS.map((v) => {
+                        const dis = busy || !connected || modeBusy || methodLocked;
+                        return (
+                          <label key={v} className={`opt-card${variantNow === v ? ' on' : ''}${dis ? ' dis' : ''}`} title={RULE_VARIANT_NOTE[v]}>
+                            <input type="checkbox" checked={variantNow === v} disabled={dis || variantNow === v} onChange={() => void setVariant(v)} />
+                            <span className="opt-txt">
+                              <b>{RULE_VARIANT_KO[v]}</b>
+                              <span>{RULE_VARIANT_SHORT[v]}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
                     </div>
+                    {variantPending && (
+                      <div className="tm-notes">
+                        <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {RULE_VARIANT_KO[ruleVariantOf(ruleVariant.running)]})</span>
+                      </div>
+                    )}
                     {variantNow === 'extended' && <div className="muted small rule-variant-note">{RULE_VARIANT_NOTE.extended}</div>}
                   </div>
                 )}
@@ -1052,7 +1146,7 @@ export function ControlView() {
                       {RULE_EXIT_CHIPS[autoSellMode].title}
                     </div>
                     <div className="chips">
-                      {RULE_EXIT_CHIPS[autoSellMode].chips.map(([label, v]) => [label, label === '당일 청산' ? closeChipOf(hoursAll, dayCloseOn) : label === '강제 청산' && (hoursAll || !dayCloseOn) ? (dayCloseOn ? '15:15 (NXT 종목 제외)' : '안 함') : v] as [string, string?]).map(([label, val]) => (
+                      {RULE_EXIT_CHIPS[autoSellMode].chips.map(([label, v]) => [label, label === '당일 청산' ? closeChipOf(hoursOf('rule'), dayCloseOn) : label === '강제 청산' && (hoursOf('rule') || !dayCloseOn) ? (dayCloseOn ? '15:15 (NXT 종목 제외)' : '안 함') : v] as [string, string?]).map(([label, val]) => (
                         <span key={label + (val || '')} className="chip">
                           {label}
                           {val && <b className={val.startsWith('-') ? 'dn' : val.startsWith('+') ? 'up' : ''}>{val}</b>}
@@ -1069,6 +1163,7 @@ export function ControlView() {
                     <RuleExitEdit st={control.ruleExit} disabled={busy || !connected || modeBusy} />
                   </div>
                 )}
+                {hoursRow('rule')}
                 {/* [2026-11-27] like the rebound card's "세부 설정": opens the rule settings window (conditions, thresholds, on / off per condition) */}
                 <div className="chips">
                   {condDoc?.buy?.length ? <span className="chip">매수 조건 {condDoc.buy.length}개</span> : null}
@@ -1114,12 +1209,6 @@ export function ControlView() {
                       {liveRunning ? '실행 중인 r003 은 재시작 전까지 Edge AI 실제 매매 설정으로 동작합니다. ' : ''}
                       {liveSummary ? `실제 매매 현황: ${edgeLiveSummaryText(liveSummary, null)}` : '실제 매매 현황을 읽을 수 없습니다 (체결 장부 없음)'}
                     </span>
-                  </div>
-                )}
-                {control.paperExit && (paperOn || liveHeld || liveRunning) && (
-                  <div className="tm-sec">
-                    <div className="tm-lab">청산 방식</div>
-                    <PaperExitEdit st={control.paperExit} model={edgeModel || null} real={liveOn || liveRunning || liveHeld} disabled={busy || !connected || modeBusy} />
                   </div>
                 )}
                 {paperOn && (
@@ -1186,9 +1275,19 @@ export function ControlView() {
                         {!liveOn && paperBuysPending && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {paperBuysRunning ? '가상 매매' : '후보만'})</span>}
                       </div>
                     )}
+                  </div>
+                )}
+                {control.paperExit && (paperOn || liveHeld || liveRunning) && (
+                  <div className="tm-sec">
+                    <div className="tm-lab">청산 방식</div>
+                    <PaperExitEdit st={control.paperExit} model={edgeModel || null} real={liveOn || liveRunning || liveHeld} disabled={busy || !connected || modeBusy} />
+                  </div>
+                )}
+                {paperOn && (
+                  <div className="tm-sec">
                     {(liveOn || liveRunning) && liveLimits && (
                       <>
-                        <div className="tm-lab tm-lab-gap">
+                        <div className="tm-lab">
                           실제 주문 한도 <i>한도에 닿으면 그날 Edge 신규 매수 중단</i>
                         </div>
                         <EdgeLiveLimitsEdit
@@ -1213,6 +1312,7 @@ export function ControlView() {
                     )}
                   </div>
                 )}
+                {hoursRow('edge')}
                 <div className="chips">
                   <button
                     type="button"
@@ -1250,34 +1350,12 @@ export function ControlView() {
                     onChange={(v) => void setVwap(v)}
                   />
                 </div>
-                <div className="tm-sec">
-                  <div className="tm-lab">
-                    매수 조건 <i>네 단계 모두 충족 시</i>
-                  </div>
-                  <div className="tm-inset">
-                    {VWAP_STEPS.map(([a, b], i) => (
-                      <div key={a} className="vwap-step">
-                        <span className="mono">{i + 1}</span>
-                        <b>{a}</b>
-                        <span>{b}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                {control.vwapExit && (
-                  <div className="tm-sec">
-                    <div className="tm-lab">
-                      청산 방식 <i>먼저 닿는 것 · 남으면 {closeChipOf(hoursAll, dayCloseOn) === '안 함' ? '다음 날에도 관리' : `당일 청산 ${closeChipOf(hoursAll, dayCloseOn)}`}</i>
-                    </div>
-                    <RuleExitEdit st={control.vwapExit} vwap disabled={busy || !connected || modeBusy} />
-                  </div>
-                )}
                 {vwapOn && (
                   <div className="tm-sec">
                     <div className="tm-lab">
                       실행 대상 <i>실제 매매 중에는 가상 매수 없음</i>
                     </div>
-                    <div className="opt-cards">
+                    <div className="opt-grid">
                       <label
                         className={`opt-card danger${vwapLiveOn ? ' on' : ''}${busy || !connected || modeBusy || !vwapLive ? ' dis' : ''}`}
                         title={
@@ -1307,9 +1385,35 @@ export function ControlView() {
                         <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapLiveRunning ? '실제 매매' : '실제 매매 꺼짐'})</span>
                       </div>
                     )}
+                  </div>
+                )}
+                {control.vwapExit && (
+                  <div className="tm-sec">
+                    <div className="tm-lab">
+                      청산 방식 <i>먼저 닿는 것 · 남으면 {closeChipOf(hoursOf('vwap'), dayCloseOn) === '안 함' ? '다음 날에도 관리' : `당일 청산 ${closeChipOf(hoursOf('vwap'), dayCloseOn)}`}</i>
+                    </div>
+                    <RuleExitEdit st={control.vwapExit} vwap disabled={busy || !connected || modeBusy} />
+                  </div>
+                )}
+                <div className="tm-sec">
+                  <div className="tm-lab">
+                    매수 조건 <i>네 단계 모두 충족 시</i>
+                  </div>
+                  <div className="tm-inset">
+                    {VWAP_STEPS.map(([a, b], i) => (
+                      <div key={a} className="vwap-step">
+                        <span className="mono">{i + 1}</span>
+                        <b>{a}</b>
+                        <span>{b}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {vwapOn && (vwapLiveOn || vwapLiveRunning) && vwapLimits && (
+                  <div className="tm-sec">
                     {(vwapLiveOn || vwapLiveRunning) && vwapLimits && (
                       <>
-                        <div className="tm-lab tm-lab-gap">
+                        <div className="tm-lab">
                           실제 주문 한도 <i>한도에 닿으면 그날 VWAP 신규 매수 중단</i>
                         </div>
                         <EdgeLiveLimitsEdit
@@ -1328,6 +1432,7 @@ export function ControlView() {
                     )}
                   </div>
                 )}
+                {hoursRow('vwap')}
                 <div className="chips">
                   <button
                     type="button"
@@ -1618,16 +1723,27 @@ const exitText = (k: PaperExitKind, v: number | null | undefined): string =>
  *  [2026-11-25] user: the boxes looked filled but Backspace did nothing - they were empty and showed the model's value as the
  *  placeholder. Now a box holds real text: the stored value, or (stored 0, paper) the model's value it stands for; that text can be
  *  erased like any input. An empty box is not saved (a notice says so); typing 0 stores 0 = the model's / server's value */
+/** [2026-12-04] 매매 시간 per method (user 2026-12-04) */
+const HOURS_METHODS: NxtMethod[] = ['rule', 'edge', 'vwap'];
+const HOURS_KO = (all: boolean) => (all ? '프리 / 애프터 + 정규장' : '정규장만');
+const METHOD_HOURS_KO: Record<NxtMethod, string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
+const METHOD_HOURS_ON: Record<NxtMethod, string> = {
+  rule: '규칙 매매가 정규장과 NXT 시간(08:00~08:50, 15:30~20:00) 모두에서 신규 매수 · 매도합니다.',
+  edge: 'Edge AI 매매가 NXT 시간에도 가상 매매 판정과 보유분 청산 관리를 합니다. 실제 신규 매수는 정규장에서만 합니다 (모델 미지원).',
+  vwap: 'VWAP 매매가 NXT 장전(08:00~08:40) 매수와 NXT 시간 보유분 청산까지 합니다.',
+};
+/** [2026-12-04] the rule trade's two boxes */
+const RULE_VARIANT_SHORT: Record<RuleVariant, string> = { normal: '지금까지의 조건값 (세부 설정 저장값 포함)', extended: '상승 초입 매수용 조건값 묶음 (백테스트 초기값)' };
+
 /** [2026-12-03] how holdings end the day under the stored 매매 시간 + 당일 청산 (for the exit dialogs) */
-function useCloseText(): string {
+function useCloseText(m: NxtMethod): string {
   const control = useStore((s) => s.control);
-  const nxt = control.nxt;
-  const hoursAll = !!nxt?.effective && (nxt.trade ? nxt.trade.effective : true);
-  return closeTextOf(hoursAll, control.dayClose ? control.dayClose.effective !== 'false' : true);
+  // [2026-12-04] the method's own 매매 시간
+  return closeTextOf(methodNxtOn(control.nxt, m), control.dayClose ? control.dayClose.effective !== 'false' : true);
 }
 
 function PaperExitEdit({ st, model, real, disabled }: { st: PaperExitState; model: EdgeModelInfo | null; real: boolean; disabled: boolean }) {
-  const closeText = useCloseText();
+  const closeText = useCloseText('edge');
   const modelOf = (k: PaperExitKind) => (model ? model[k] : null);
   /** the number a box shows for the stored value: the value itself, or (stored 0, paper) the model's value in use; 0 = nothing to show */
   const shown = (k: PaperExitKind): number => {
@@ -1755,7 +1871,7 @@ const RULE_EXIT_DEFAULT_TITLE =
  *  _c03_common_exit_bounds): an empty box = 0 = that bound is not applied. The rule exits stay; a set bound reached first sells all */
 /** [2026-11-27] `vwap`: the VWAP trade's exits (server VWAP_TRADE_TP_PCT / SL_PCT / HORIZON_MIN) - all three required (> 0) */
 function RuleExitEdit({ st, disabled, vwap = false }: { st: PaperExitState; disabled: boolean; vwap?: boolean }) {
-  const closeText = useCloseText();
+  const closeText = useCloseText(vwap ? 'vwap' : 'rule');
   const fromState = (): Record<PaperExitKind, string> => ({
     tp: st.tp.effective > 0 ? String(st.tp.effective) : '',
     sl: st.sl.effective > 0 ? String(st.sl.effective) : '',

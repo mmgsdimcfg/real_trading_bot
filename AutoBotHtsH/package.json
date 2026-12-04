@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.30_001 (2026-12-04): 매매 시간을 방식별로 설정 (규칙 / Edge AI / VWAP 각각 정규장만 · 프리/애프터 + 정규장, 서버 RULE_/EDGE_/VWAP_NXT_TRADING) + 맨 위 일괄 적용. 제어 > 매매 방식 카드를 같은 순서로 재구성 (실행 대상 -> 청산 방식 -> 매수 조건 -> 실제 주문 한도 -> 매매 시간 -> 바로가기), 규칙 매매 Normal / Extended 도 상자형",
     "v1.1.29_007 (2026-12-04): 타임라인 VWAP 판정 안내 문구 수정 - VWAP 장전 매수는 12-03 부터 기본 꺼짐이라 실제 매수 판정은 정규장(09:00~)부터라고 표시 (장전에도 판정한다는 안내 제거)",
     "v1.1.29_006 (2026-12-04): 종목 선택 목록에 등락 색상 - 상승 종목은 빨강, 하락 종목은 파랑 (닫힌 선택 칸은 선택한 종목의 등락 색, 보합 · 시세 없음은 기본 색)",
     "v1.1.29_005 (2026-12-04): 업데이트 창을 검정 · 흰색 · 회색으로 변경하고 새 버전 이름만 빨간색으로 표시 (단계는 색 대신 아이콘과 제목으로 구분)",
@@ -232,7 +233,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.29",
+  "version": "1.1.30",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -286,7 +287,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "007",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

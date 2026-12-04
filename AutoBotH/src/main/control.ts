@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-04] type=feat - refreshNxt / refreshPaper read RULE_ / EDGE_ / VWAP_NXT_TRADING too (매매 시간 per method, user 2026-12-04)
  * - [2026-12-01] type=perf - (user 2026-12-01: a 매매 방식 switch took ~20 s to apply) R016Client runs the market-data reads
  *   (`bars` / `quote`: a KIS call each, 1.5 ~ 10 s, asked every 10 s by the charts in market hours) in a second serial queue -
  *   a `set` and the reads after it waited behind one or two of them. After a change the mode states are read first (the
@@ -71,6 +72,7 @@ import {
   isMarketHours,
   NXT_KEY,
   NXT_TRADE_KEY,
+  NXT_METHOD_KEYS,
   parseNxt,
   parseR016Output,
   setArgs,
@@ -392,10 +394,15 @@ export function createControl(deps: ControlDeps) {
     const c = bg ? cl().bg() : cl();
     try {
       // [2026-11-23] + ENABLE_NXT_TRADING. An older server reports it as unknown (rc 2) but still returns the first key
-      let r = await c.run(['get', NXT_KEY, NXT_TRADE_KEY]);
-      if (!r.ok) r = await c.run(['get', NXT_KEY]);
+      // [2026-12-04 Codex] a server without the method keys answers rc 2 with the keys it knows: those are used as they are
+      const r = await c.run(['get', NXT_KEY, NXT_TRADE_KEY, ...Object.values(NXT_METHOD_KEYS)]);
+      let parsed = parseNxt(r.data);
+      if (!parsed) {
+        const r2 = await c.run(['get', NXT_KEY]);
+        parsed = r2.ok ? parseNxt(r2.data) : null;
+      }
       if (myGen !== gen) return state.nxt;
-      return applyNxt(mySeq, r.ok ? parseNxt(r.data) : null);
+      return applyNxt(mySeq, parsed);
     } catch {
       return state.nxt;
     }
@@ -559,7 +566,7 @@ export function createControl(deps: ControlDeps) {
       // [2026-11-25] + Edge AI live orders (EDGE_LIVE_ORDERS and its limits)
       // [2026-12-01] + the NXT switches (user 2026-12-01: the NXT section's change / reset): one get for every switch of the
       // control / settings tabs, so a quick change shows them all after this one read
-      const r = await cl().run(['get', NXT_KEY, NXT_TRADE_KEY, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, ...Object.values(PAPER_EXIT_KEYS), RULE_BUY_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY]);
+      const r = await cl().run(['get', NXT_KEY, NXT_TRADE_KEY, ...Object.values(NXT_METHOD_KEYS), STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, ...Object.values(PAPER_EXIT_KEYS), RULE_BUY_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY]);
       if (myGen !== gen) return;
       const m = parseModes(r.data);
       push({

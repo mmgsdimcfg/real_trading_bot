@@ -1,6 +1,18 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-04] type=feat owner=claude
+#     summary: 사용자 요청(제어 "매매 시간" 을 매매 방식마다 따로) - RULE_NXT_TRADING(True) / EDGE_NXT_TRADING(False) /
+#       VWAP_NXT_TRADING(False) 추가. 각 방식이 NXT 세션(프리 08:00~08:50 / 애프터 15:30~20:00)에도 매매하는지: 규칙 = NXT 신규 매수 /
+#       매도 / 19:59:50 당일 청산, Edge AI = 보유분 NXT 청산 / 19:59:50 당일 청산 / 가상 매매 NXT 판정 (Edge AI 실제 신규 매수는 모델이
+#       정규장 1분봉만 쓰므로 정규장만), VWAP = 장전 08:00~08:40 신규 매수(종전 VWAP_LIVE_NXT_PRE) / 보유분 NXT 청산 / 19:59:50 당일 청산.
+#       끄면 그 방식은 정규장만 매매하고 당일 매수분은 15:20 청산. ENABLE_NXT_TRADING 은 전체 스위치로 남는다 (False 면 세 방식 모두
+#       정규장만). VWAP_LIVE_NXT_PRE 는 VWAP_NXT_TRADING 으로 바뀌어 더 쓰지 않음 (예전 오버라이드 파일이 읽히도록 상수만 남김).
+#       첫 값은 사용자 결정(2026-12-04, 지금 동작 그대로): 규칙 True, Edge AI False, VWAP False.
+#     impact: live (r003 재시작 후). Edge AI / VWAP 보유분의 NXT 시간 청산과 19:59:50 당일 청산은 각 방식 값이 켜져야 함 (기본 꺼짐 ->
+#       당일 매수분 15:20 청산, Edge AI 가상 매매는 정규장만 판정)
+#     compatibility: breaking (Edge AI / VWAP 의 NXT 보유 청산이 ENABLE_NXT_TRADING 대신 방식별 값을 따름. 롤백: EDGE_NXT_TRADING=True,
+#       VWAP_NXT_TRADING=False 면 종전과 같음 - 단 종전 VWAP 장전 매수는 VWAP_LIVE_NXT_PRE 였음)
 # - [2026-12-02] type=fix owner=claude
 #     summary: 사용자 요청(11/30·12/01 규칙 매매 0건) - BUY_CONFIRM_RECHECK_SECONDS(15) / BUY_CONFIRM_RECHECK_MAX_PER_TURN(6) /
 #       SYMBOL_OWN_CLOCK(True) 추가. 위 감시목록 90 으로 한 턴이 70~90초가 되어 _022 연속 확인(45초 창)이 성립하지 않던 것 (r003 TurnScan).
@@ -1716,7 +1728,7 @@ VWAP_ENTRY_LIMIT_WAIT_MIN = 10.0
 #   뒤 취소), 한도는 정규장과 공용. 청산: 장전에도 익절 / 손절 / 보유 시간을 NXT 현재가로 판정해 NXT 지정가로 매도, 08:50 에 남은
 #   보유분은 정규장으로 넘겨 09:00 부터 종전대로 청산 (08:50~09:00 은 청산 불가 구간). 장후 NXT 는 신규 매수 마감(14:50) 뒤라 해당 없음.
 #   r003 재시작 후 적용. 롤백: False.
-VWAP_LIVE_NXT_PRE = False   # [2026-12-03] 기본 꺼짐 (사용자 결정: Edge AI / VWAP 신규 매수는 정규장만, 12/01~02 장전 매수 7건 모두 손실 쪽)
+VWAP_LIVE_NXT_PRE = False   # [2026-12-04] 더 쓰지 않음 - VWAP_NXT_TRADING 이 대신함 (예전 live_overrides 가 그대로 읽히도록 상수만 남김)
 VWAP_LIVE_NXT_PRE_ENTRY_START = dt_time(8, 0)
 VWAP_LIVE_NXT_PRE_ENTRY_END = dt_time(8, 40)   # 이 시각부터 장전 신규 매수 없음 (보유분 청산은 08:50 까지 계속)
 VWAP_NXT_PRE_FIRST_BAR_BY = dt_time(8, 10)     # 장전 첫 1분봉이 이 시각까지 없으면 그날 장전 VWAP / 시가가 아니므로 판정 안 함
@@ -1869,6 +1881,14 @@ ENABLE_NXT_SESSION = True  # NXT 세션 포함 운용 여부 ([2026-11-23] = 모
 # NXT 세션은 보기만(시세/차트/가상 매매는 계속) - 당일 매수분은 NXT 가능 종목도 15:20 정규장에서 청산한다.
 # ENABLE_NXT_SESSION=False 면 이 값과 무관하게 정규장만. 롤백: True.
 ENABLE_NXT_TRADING = True
+# [2026-12-04] 매매 방식별 매매 시간 (사용자 요청) - True: 그 방식이 NXT 세션에도 매매 (ENABLE_NXT_SESSION / ENABLE_NXT_TRADING 도 켜져야 함).
+#   규칙 매매: NXT 신규 매수 / 매도 / 19:59:50 당일 청산. False 면 NXT 세션에 규칙 매수 / 매도 없음, 당일 매수분은 15:20 청산.
+#   Edge AI: 보유분의 NXT 시간 청산 / 19:59:50 당일 청산 / 가상 매매의 NXT 판정. 실제 신규 매수는 정규장만 (모델이 정규장 1분봉만 씀).
+#   VWAP: 장전 08:00~08:40 신규 매수(VWAP_LIVE_NXT_PRE_ENTRY_START/_END, NXT 매도1호가 지정가) / 보유분 NXT 청산 / 19:59:50 당일 청산.
+#   AutoBotH 제어 > 매매 방식 카드의 "매매 시간" (맨 위 "매매 시간" 은 세 값을 한 번에 바꿈). r003 재시작 후 적용.
+RULE_NXT_TRADING = True
+EDGE_NXT_TRADING = False
+VWAP_NXT_TRADING = False
 MORNING_NXT_START = dt_time(8, 0)
 MORNING_NXT_END = dt_time(8, 50)
 REGULAR_START = dt_time(9, 0)

@@ -35,12 +35,13 @@ class DayCloseTest(unittest.TestCase):
     def tearDown(self):
         tel.EdgeLiveTest.tearDown(self)
 
-    def manage(self, now, price=10_050.0, nxt=False, nxt_trading=True, day_close=True):
+    def manage(self, now, price=10_050.0, nxt=False, nxt_trading=True, day_close=True, edge_nxt=True):
         api = tel._api(tel.edge_state("005930", 10, 10_000), {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": price}})
         r003._LAST_QUOTE_MKT["005930"] = "NX" if nxt else "J"           # where the price came from
         with mock.patch.object(r003, "fetch_live_price", return_value=price) as px, \
                 mock.patch.object(r003, "auto_sell_mode", return_value="all"), \
                 mock.patch.object(r003, "nxt_trading_enabled", return_value=nxt_trading), \
+                mock.patch.object(r003, "EDGE_NXT_TRADING", edge_nxt), \
                 mock.patch.object(r003, "DAY_CLOSE_ENABLED", day_close), \
                 mock.patch.object(r003, "edge_exit_values", return_value=(0.02, 0.017, 6000.0)), \
                 mock.patch.object(api, "_refresh_bot_fills", return_value=True), \
@@ -104,7 +105,7 @@ class CodexFixesTest(unittest.TestCase):
         api = tel._api(tel.edge_state("005930", 4, 10_000, manual=6),
                        {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 10_100.0}})
         with mock.patch.object(r003, "DAY_CLOSE_ENABLED", True), mock.patch.object(r003, "AUTO_SELL_MODE", "all"), \
-                mock.patch.object(r003, "nxt_trading_enabled", return_value=True), \
+                mock.patch.object(r003, "nxt_trading_enabled", return_value=True), mock.patch.object(r003, "EDGE_NXT_TRADING", True), \
                 mock.patch.object(r003, "fetch_live_price", return_value=10_100.0), \
                 mock.patch.object(r003, "_fetch_bid_ask_price", return_value=(10_050.0, 10_100.0)), \
                 mock.patch.object(r003, "datetime", wraps=datetime) as dtm, \

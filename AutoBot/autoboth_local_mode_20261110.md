@@ -368,6 +368,23 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   모델은 정규장 데이터로 학습된 것이므로 NXT 세션 성과는 session 으로 나눠서 본다.
 - 불변: 종목 선별(g002)은 정규장 09:00~15:30 행만 집계, 데이터 수집(g001)은 NXT 가능 종목이면 08:00~20:00 / 아니면 정규장만.
 
+## 매매 방식별 매매 시간 (2026-12-04)
+- 신규 r001 `RULE_NXT_TRADING`(기본 True) / `EDGE_NXT_TRADING`(기본 False) / `VWAP_NXT_TRADING`(기본 False) = 각 매매 방식이 NXT 세션
+  (프리 08:00~08:50 / 애프터 15:30~20:00)에도 매매하는지. `ENABLE_NXT_SESSION` 과 `ENABLE_NXT_TRADING` 은 세 방식 위의 전체 스위치로 남는다
+  (`r003.nxt_trading_enabled()` = 두 값 + 셋 중 하나라도 True, `r003.nxt_trading_for(method)` = 그것 + 그 방식 값).
+  - 규칙: NXT 신규 매수(`is_new_entry_allowed`), 보유분의 NXT 세션 매도, 15:20 청산을 19:59:50 으로 넘기기, 적응형 엔진 15:15 시간 청산 생략.
+    꺼지면 NXT 세션의 규칙 보유분은 매도 판정 안 함(`RULE_NXT_OFF`), 당일 매수분은 15:20 청산.
+  - Edge AI: 보유분의 NXT 시간 청산과 19:59:50 당일 청산, 가상 매매(r022)의 NXT 판정. 실제 신규 매수는 이 값과 관계없이 정규장만
+    (모델이 정규장 1분봉만 쓴다 - `r011.session_raw_1min`).
+  - VWAP: 장전 08:00~08:40 실제 신규 매수(종전 `VWAP_LIVE_NXT_PRE` - 이제 쓰지 않음, 예전 오버라이드가 읽히도록 상수만 남음),
+    보유분의 NXT 시간 청산과 19:59:50 당일 청산.
+  - 꺼진 방식의 NXT 종목 보유분은 15:20 에 청산되고 19:59:50 청산(`_side_day_close_nxt` / 규칙 NXT 청산)은 건너뛴다.
+- r016 계약 변경 없음(키 3개 추가): 앱은 `get RULE_NXT_TRADING EDGE_NXT_TRADING VWAP_NXT_TRADING` 으로 읽고 `set` / `unset` 으로 바꾼다.
+  r003 재시작 후 적용(`running` 과 `effective` 가 다르면 pending). 키를 모르는 옛 서버는 rc 2 + `unknown`.
+- 앱(AutoBotH 2.3.65 / AutoBotHtsH 1.1.30): 제어 > 매매 방식 각 카드에 "매매 시간"(정규장만 / 프리·애프터 + 정규장), 맨 위 "매매 시간" 은
+  세 방식에 일괄 적용(세 키를 한 번에 set). `ENABLE_NXT_TRADING` 은 앱이 따로 바꾸지 않는다.
+- r003 시작 로그: `[NXT TRADING ] 매매 시간 | 규칙 ... / Edge AI ... / VWAP ...`. g003(백테스트)은 종전대로 `ENABLE_NXT_TRADING` 만 본다.
+
 ## 가상 매매 청산 기준 직접 설정 (2026-11-25)
 - 신규 r001 `EDGE_ONLY_TP_PCT` / `EDGE_ONLY_SL_PCT` (%, float, 2.0 = +2.0%) / `EDGE_ONLY_HORIZON_MIN` (분, int). 기본 0 = 모델 라벨
   (`runtime/edge_ai/current_meta.json` label) 그대로. 0 보다 크면 r022 가 새 가상 매수의 목표 / 손절 / 보유 시간 상한으로 쓴다.

@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-04] type=feat - 매매 시간 per method (user 2026-12-04): NxtState.methods = r001 RULE_ / EDGE_ / VWAP_NXT_TRADING (NXT_METHOD_KEYS,
+ *   undefined on a server without the keys), methodNxtOn() - whether the method trades the NXT sessions (with ENABLE_NXT_SESSION /
+ *   ENABLE_NXT_TRADING over all three)
  * - [2026-11-30] type=feat - WatchlistDoc.selection (r016 `watchlist get`, user 2026-11-30): the scan's Select / VWAP / EdgeAI lists
  * - [2026-11-23] type=feat - 자동매매 시간 (user 2026-11-23): NxtState.trade = r001 ENABLE_NXT_TRADING as r016 `get` reports it
  *   (undefined on a server without the key), parseNxt reads both keys, nxtTradingOn(); POSTCLOSE_NXT_DEFAULT 20:10 -> 20:05
@@ -352,7 +355,10 @@ export interface NxtState {
   pending: boolean;
   /** [2026-11-23] r001 ENABLE_NXT_TRADING (orders in the NXT sessions too) - undefined: the server does not know the key yet */
   trade?: NxtFlag;
+  /** [2026-12-04] r001 RULE_ / EDGE_ / VWAP_NXT_TRADING (each method's 매매 시간) - undefined: the server does not know the keys yet */
+  methods?: Record<NxtMethod, NxtFlag>;
 }
+export type NxtMethod = 'rule' | 'edge' | 'vwap';
 export interface NxtFlag {
   effective: boolean;
   running: boolean | null;
@@ -364,6 +370,8 @@ export interface NxtFlag {
 export const NXT_KEY = 'ENABLE_NXT_SESSION';
 /** [2026-11-23] 자동매매 시간: real orders in the NXT sessions (only together with NXT_KEY) */
 export const NXT_TRADE_KEY = 'ENABLE_NXT_TRADING';
+/** [2026-12-04] 매매 시간 per method: true = 프리 / 애프터 + 정규장, false = 정규장만 (needs NXT_KEY and NXT_TRADE_KEY on) */
+export const NXT_METHOD_KEYS: Record<NxtMethod, string> = { rule: 'RULE_NXT_TRADING', edge: 'EDGE_NXT_TRADING', vwap: 'VWAP_NXT_TRADING' };
 /** r001 MORNING_NXT_START / REGULAR_START */
 export const NXT_OPEN = '08:00';
 export const REGULAR_OPEN = '09:00';
@@ -384,7 +392,26 @@ export function parseNxt(data: unknown): NxtState | null {
   const main = flag(values?.[NXT_KEY]);
   if (!main) return null;
   const trade = flag(values?.[NXT_TRADE_KEY]);
-  return trade ? { ...main, trade } : main;
+  const out: NxtState = trade ? { ...main, trade } : main;
+  const rule = flag(values?.[NXT_METHOD_KEYS.rule]);
+  const edge = flag(values?.[NXT_METHOD_KEYS.edge]);
+  const vwap = flag(values?.[NXT_METHOD_KEYS.vwap]);
+  if (rule && edge && vwap) out.methods = { rule, edge, vwap };
+  return out;
+}
+
+/** [2026-12-04] the method's stored 매매 시간 includes the NXT sessions. A server without the method keys: every method as the
+ * common switch. */
+export function methodNxtOn(nxt: NxtState | null | undefined, m: NxtMethod): boolean {
+  if (!nxt) return false;
+  return nxt.effective && (nxt.trade ? nxt.trade.effective : true) && (nxt.methods ? nxt.methods[m].effective : true);
+}
+/** [2026-12-04 Codex] the same as the running r003 uses it - null when that is not known (a switch it did not report, none off) */
+export function methodNxtRunning(nxt: NxtState | null | undefined, m: NxtMethod): boolean | null {
+  if (!nxt) return null;
+  const vals = [nxt.running, nxt.trade ? nxt.trade.running : true, nxt.methods ? nxt.methods[m].running : true];
+  if (vals.some((v) => v === false)) return false;
+  return vals.some((v) => v === null) ? null : true;
 }
 
 /** [2026-11-23] Orders go out in the NXT sessions: monitoring includes them AND trading does (a server without the key: as monitoring) */

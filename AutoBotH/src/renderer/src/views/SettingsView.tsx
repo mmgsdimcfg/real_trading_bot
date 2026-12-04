@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-04] type=docs - 자동매매 시간 = the switch over the three methods' own 매매 시간 (control tab cards, user 2026-12-04)
  * - [2026-12-01] type=perf - 운용 시간 (NXT) change / reset = { quick } (user 2026-12-01): NXT is in the quick re-read (~0.4 s, was ~1.7 s)
  * - [2026-11-23] type=feat - 운용 시간 split in two (user 2026-11-23): 모니터링 시간 (ENABLE_NXT_SESSION) and 자동매매 시간
  *   (ENABLE_NXT_TRADING - 08:00~20:00 only inside the monitoring hours); the list says what each combination does (close
@@ -576,6 +577,8 @@ function NxtSection() {
         {nxt && !trade && <span className="muted small">서버 코드가 이 설정을 아직 모릅니다 (서버 갱신 후 표시) - 지금은 모니터링 시간과 같이 움직입니다.</span>}
         {trade && tradeLocked && <span className="muted small">모니터링 시간이 정규장만이면 자동매매도 정규장만입니다.</span>}
         {trade && !tradeLocked && note(trade)}
+        {/* [2026-12-04] (user 2026-12-04) each method's own 매매 시간 is in the control tab; this is the switch over all three */}
+        {trade && <span className="muted small">세 방식 공통 스위치 - 방식별 매매 시간은 제어 탭의 각 매매 방식 카드에서 바꿉니다.</span>}
       </div>
       <p className="muted small">{msg}</p>
       <ul className="muted small">
@@ -585,7 +588,7 @@ function NxtSection() {
         </li>
         <li>
           <b>모니터링 08:00~20:00</b>: 봇·차트·타임라인·틱 수집기(KRX + NXT)가 NXT 오전 08:00~08:50, 오후 15:30~20:00 도 돌고, 가상 매매(Edge AI)도 NXT 시간에
-          매수/청산합니다(기록에 NXT 장전/장후 표시 - 모델은 정규장 데이터로 학습된 것). 장 마감 작업 20:05.
+          매수/청산합니다 (Edge AI 매매의 매매 시간이 프리 / 애프터 + 정규장일 때)(기록에 NXT 장전/장후 표시 - 모델은 정규장 데이터로 학습된 것). 장 마감 작업 20:05.
         </li>
         <li>
           <b>자동매매 08:00~20:00</b>: NXT 시간에도 실주문 - 당일 매수분 중 NXT 거래 가능 종목은 19:59:50 에 매수호가보다 3틱 낮은 지정가(NXT는 시장가 없음 - 즉시

@@ -613,6 +613,10 @@ button.mini { padding: 1px 7px; font-size: 11.5px; }
 .tm-lab { font-size: 12.5px; font-weight: 600; color: var(--text-2); }
 .tm-lab i { font-style: normal; font-weight: 400; color: var(--text-3); margin-left: 6px; }
 .tm-lab.tm-lab-gap { margin-top: 6px; }
+/* [2026-12-04] a section with nothing to show this time (e.g. 실제 주문 한도 while real orders are off) takes no gap */
+.tm-sec:empty { display: none; }
+.seg.tm-hours-seg { align-self: flex-start; align-items: center; }
+.seg.tm-hours-seg .badge-warn { margin-left: 10px; }
 .tm-inset { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .tm-inset-t { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; margin-bottom: 10px; }
 .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-idle); flex: none; }
@@ -700,7 +704,7 @@ button.xf-apply:disabled { opacity: 1; background: var(--surface-2); border-colo
 .opt-card input[type='checkbox'] { margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--primary-bg); flex: none; }
 .opt-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .opt-txt b { display: flex; align-items: center; gap: 6px; font-size: 13.5px; }
-.opt-txt > span { color: var(--text-3); font-size: 12px; line-height: 1.45; }
+.opt-txt > span { color: var(--text-3); font-size: 12px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
 /* 매도 설정 selects */
 .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
 .sel-field { display: flex; flex-direction: column; min-width: 0; padding: 8px 10px 6px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }

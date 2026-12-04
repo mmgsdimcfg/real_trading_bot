@@ -20,6 +20,17 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-04] type=feat owner=claude
+    summary: 사용자 요청 - 제어 "매매 시간" 을 매매 방식마다 따로 (r001 RULE_NXT_TRADING / EDGE_NXT_TRADING / VWAP_NXT_TRADING).
+      nxt_trading_for(method) = nxt_trading_enabled() and 그 방식 값, nxt_trading_enabled() = NXT 세션 + ENABLE_NXT_TRADING + 셋 중 하나라도.
+      (1) 규칙: is_new_entry_allowed / 15:20 청산 넘김(REG CLS DEFR) / 19:59:50 청산 / 적응형 엔진 15:15 시간 청산이 규칙 값을 따르고, 규칙
+      값이 꺼져 있으면 NXT 세션에 규칙 매도 / 매수 판정을 하지 않음 (RULE_NXT_OFF). (2) Edge AI / VWAP: day_close_time / nxt_hold_session 에
+      방식을 넘겨 보유분 NXT 청산과 19:59:50 당일 청산이 그 방식 값을 따름, _side_day_close_nxt 도 방식 값이 꺼져 있으면 건너뜀 (15:20 에
+      이미 청산). (3) VWAP 장전 매수: VWAP_LIVE_NXT_PRE 대신 VWAP_NXT_TRADING (r005 vwap_nxt_pre_session 도). Edge AI 실제 신규 매수는 정규장만
+      그대로 (모델이 정규장 1분봉만 씀). (4) Edge AI 가상 매매(r022) NXT 판정 = nxt_trading_for(edge). (5) 시작 로그에 방식별 매매 시간.
+    impact: live (r003 재시작 후). 첫 값(규칙 True / Edge AI False / VWAP False)에서 Edge AI / VWAP 당일 매수분은 15:20 청산, Edge AI 가상
+      매매는 정규장만 판정
+    compatibility: breaking (Edge AI / VWAP 의 NXT 보유 청산이 방식별 값을 따름 - r001 Update log 2026-12-04)
 - [2026-12-03] type=feat owner=claude
     summary: 사용자 요청 - 청산 시각이 매매 시간을 따르고 당일 청산을 고를 수 있게 (Codex 교차 검토). day_close_time: 매매 시간
       "프리 / 애프터"(nxt_trading_enabled)면 NXT 거래 가능 종목 19:59:50, 그 외 15:20. Edge AI / VWAP: 신규 매수는 정규장 그대로, NXT 종목
@@ -1117,6 +1128,9 @@ from r001_define_config import (
     ENABLE_BOX_RANGE_HOLD_TECH_SELL,
     ENABLE_NXT_SESSION,
     ENABLE_NXT_TRADING,
+    RULE_NXT_TRADING,
+    EDGE_NXT_TRADING,
+    VWAP_NXT_TRADING,
     NXT_FORCE_EXIT_BID_TICKS,
     ENABLE_GATE_DECISION_LOG,
     ENABLE_LIVE_QUOTE_LOG,
@@ -2500,8 +2514,17 @@ def is_regular_call_auction(now: datetime) -> bool:
 
 def nxt_trading_enabled() -> bool:
     """[2026-11-23] Orders go out in the NXT sessions too (자동매매 시간 = 08:00~20:00). ENABLE_NXT_SESSION alone only means the
-    loop watches those hours (monitoring / paper trading)."""
-    return bool(ENABLE_NXT_SESSION and ENABLE_NXT_TRADING)
+    loop watches those hours (monitoring / paper trading).
+    [2026-12-04] = some method trades in the NXT sessions (r001 RULE_ / EDGE_ / VWAP_NXT_TRADING) - what one method may do there is
+    nxt_trading_for(method)"""
+    return bool(ENABLE_NXT_SESSION and ENABLE_NXT_TRADING and (RULE_NXT_TRADING or EDGE_NXT_TRADING or VWAP_NXT_TRADING))
+
+
+def nxt_trading_for(method: str) -> bool:
+    """[2026-12-04] (user 2026-12-04: 매매 시간 per method) the method ("rule" / "edge" / "vwap") trades in the NXT sessions: its
+    r001 *_NXT_TRADING on and NXT trading on at all (nxt_trading_enabled). An unknown method follows the rule strategy."""
+    flag = {"edge": EDGE_NXT_TRADING, "vwap": VWAP_NXT_TRADING}.get(str(method or "").lower(), RULE_NXT_TRADING)
+    return bool(flag) and nxt_trading_enabled()
 
 
 def is_nxt_session(now: datetime) -> bool:
@@ -2587,10 +2610,11 @@ class TurnScan:
             self.sleep(max(0.05, min(0.5, (self.pending[0][0] - now).total_seconds())))
 
 
-def day_close_time(nxt_tradeable: bool):
+def day_close_time(nxt_tradeable: bool, method: str = "rule"):
     """[2026-12-03] (user 2026-12-03: the closes follow 매매 시간) when a holding of the symbol is closed for the day: 19:59:50 for an
-    NXT-tradeable symbol while orders go out in the NXT sessions (매매 시간 = 프리 / 애프터 + 정규장), else 15:20 (KRX)."""
-    return AFTERNOON_NXT_FORCE_EXIT if (nxt_tradeable and nxt_trading_enabled()) else REGULAR_FORCE_EXIT
+    NXT-tradeable symbol while orders go out in the NXT sessions (매매 시간 = 프리 / 애프터 + 정규장), else 15:20 (KRX).
+    [2026-12-04] the 매매 시간 of the method that holds it (nxt_trading_for)"""
+    return AFTERNOON_NXT_FORCE_EXIT if (nxt_tradeable and nxt_trading_for(method)) else REGULAR_FORCE_EXIT
 
 
 def day_close_on() -> bool:
@@ -2599,10 +2623,11 @@ def day_close_on() -> bool:
     return bool(DAY_CLOSE_ENABLED)
 
 
-def nxt_hold_session(now: datetime, nxt_tradeable: bool) -> bool:
+def nxt_hold_session(now: datetime, nxt_tradeable: bool, method: str = "edge") -> bool:
     """[2026-12-03] an NXT session in which a holding of an NXT-tradeable symbol is still watched and may be sold (orders go out in
-    the NXT sessions) - the side strategies' exits there (their new buys stay in the regular session)"""
-    return bool(nxt_tradeable) and nxt_trading_enabled() and is_nxt_session(now)
+    the NXT sessions) - the side strategies' exits there (their new buys stay in the regular session)
+    [2026-12-04] the 매매 시간 of the method that holds it (nxt_trading_for)"""
+    return bool(nxt_tradeable) and nxt_trading_for(method) and is_nxt_session(now)
 
 
 _VWAP_FAST_STATE: dict = {}   # [2026-12-02] the last minute the VWAP fast lane ran
@@ -2640,12 +2665,13 @@ def can_trade_code_now(now: datetime, nxt_tradeable: bool) -> bool:
     return False
 
 
-def is_new_entry_allowed(now: datetime, nxt_tradeable: bool) -> bool:
+def is_new_entry_allowed(now: datetime, nxt_tradeable: bool, method: str = "rule") -> bool:
+    """[2026-12-04] method: whose 매매 시간 decides the NXT sessions (the side strategies pass their own - Codex review)"""
     if is_regular_session(now):
         # [2026-10-04] 점심 구간/진입 허용창 밖 신규 매수 금지(r001 ENABLE_MIDDAY_NO_ENTRY,
         # ENABLE_REGULAR_ENTRY_WINDOW) - 보유 종목 매도는 영향 없음
         return now.time() < REGULAR_NEW_ENTRY_CUTOFF and not is_regular_new_entry_blocked_time(now.time())
-    if not nxt_trading_enabled() or not nxt_tradeable or not is_nxt_session(now):   # [2026-11-23] 자동매매 시간 = 정규장만이면 NXT 신규 매수 없음
+    if not nxt_trading_for(method) or not nxt_tradeable or not is_nxt_session(now):   # [2026-11-23] 자동매매 시간 = 정규장만이면 NXT 신규 매수 없음 ([2026-12-04] 규칙 매매의 매매 시간)
         return False
     current_time = now.time()
     if MORNING_NXT_START <= current_time <= MORNING_NXT_END:
@@ -3188,7 +3214,7 @@ def _make_edge_only_runner(date_str: str):
                                 # [2026-11-25] Edge AI live orders on: candidates only (the same signal is not counted twice)
                                 log_only=bool(getattr(_cfg_mod, "EDGE_ONLY_LOG_ONLY", False)) or _edge_live_config_ok()[0],
                                 # [2026-11-25] paper NXT follows the trading hours (nxt_trading_enabled), not EDGE_ONLY_NXT
-                                nxt=bool(nxt_trading_enabled()),
+                                nxt=bool(nxt_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
                                 close_only=close_only,
                                 # [2026-11-25] user-set exits of new paper buys (0 = the model's label)
                                 tp_pct=getattr(_cfg_mod, "EDGE_ONLY_TP_PCT", 0.0),
@@ -3283,7 +3309,7 @@ def _wire_force_off(mgr, nxt_of) -> None:
 xt_of(code) -> NXT-tradeable"""
     eng = getattr(mgr, "engine", None)
     if eng is not None:
-        eng.force_off = lambda code: (not day_close_on()) or day_close_time(bool(nxt_of(code))) != REGULAR_FORCE_EXIT
+        eng.force_off = lambda code: (not day_close_on()) or day_close_time(bool(nxt_of(code)), "rule") != REGULAR_FORCE_EXIT
 
 
 def _make_exit_live_manager(date_str: str):
@@ -7117,6 +7143,11 @@ class TradingAPI:
         order_spec = get_order_spec(now, nxt_tradeable)
         if order_spec is None:
             return False
+        # [2026-12-04 Codex] 규칙 매매의 매매 시간 = 정규장만: a rule (or untagged) sell never goes to NXT, whatever turned it up
+        # (a missed 15:20 close seen after a restart in the after-market while another method trades the NXT sessions)
+        if strategy not in r023.SIDE and order_spec["exchange"] == "NXT" and not nxt_trading_for("rule"):
+            log(f"  [SELL SKIP   ] {_sym_label(code)} | RULE_NXT_OFF - 규칙 매매는 정규장만 (NXT 매도 안 함) | reason={reason}")
+            return False
 
         current_price = float(price or pos.get("current_price") or pos["buy_price"])
         market_div = "NX" if order_spec["exchange"] == "NXT" else "J"
@@ -7410,8 +7441,8 @@ def side_share_over_cap(strategy: str, price) -> float | None:
 
 def _vwap_nxt_pre_now(strategy: str, now: datetime, nxt_tradeable: bool) -> bool:
     """[2026-11-30] a VWAP live buy / exit of this symbol runs in the NXT pre-market now: VWAP strategy, NXT trading on, morning NXT
-    session, NXT symbol, r001 VWAP_LIVE_NXT_PRE (r005 vwap_nxt_pre_session)"""
-    if strategy != r023.VWAP or not nxt_trading_enabled():
+    session, NXT symbol, r001 VWAP_LIVE_NXT_PRE (r005 vwap_nxt_pre_session) - [2026-12-04] VWAP_NXT_TRADING"""
+    if strategy != r023.VWAP or not nxt_trading_for(r023.VWAP):   # [2026-12-04] VWAP 의 매매 시간 (r001 VWAP_NXT_TRADING)
         return False
     import r005_buy_conditions as _r005
     return _r005.vwap_nxt_pre_session(classify_buy_session(now), nxt_tradeable)
@@ -7484,7 +7515,7 @@ def _vwap_live_setup(api: TradingAPI) -> dict:
         log(f"{sp.tag} 신규 매수 {'켜짐' if ok else '꺼짐'}" + (f" ({why})" if why else "")
             + (f" | 1회 {sp.order_krw:,.0f}원 동시 {sp.max_positions} 하루 {sp.max_entries}회 손실 한도 {sp.daily_loss:,.0f}원" if ok else "")
             + ((" | NXT 장전 " + (f"{_c.VWAP_LIVE_NXT_PRE_ENTRY_START:%H:%M}~{_c.VWAP_LIVE_NXT_PRE_ENTRY_END:%H:%M} 매수"
-                                  if getattr(_c, "VWAP_LIVE_NXT_PRE", False) and nxt_trading_enabled() else "꺼짐"))
+                                  if nxt_trading_for(r023.VWAP) else "꺼짐 (VWAP 매매 시간 = 정규장만)"))
                if ok else "")   # [2026-11-30]
             + (f" | VWAP 보유·주문 중: {', '.join(held)} ({_held_note(r023.VWAP)})" if held else ""))
     return {"enabled": ok, "bar_seen": {}, "confirm": {}, "age": {}, "signal_bar": {}}
@@ -7539,7 +7570,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         pending = api.pending_orders.get(norm)
     # [2026-12-03] (user 2026-12-03) the day's close follows 매매 시간 (an NXT-tradeable symbol at 19:59:50 when orders go out in the NXT
     # sessions, else 15:20) and r001 DAY_CLOSE_ENABLED (off: no close - the exits below go on the next days). New buys stay regular-session
-    close_t = day_close_time(nxt_tradeable)
+    close_t = day_close_time(nxt_tradeable, _sp.key)   # [2026-12-04] this method's 매매 시간
     closing = day_close_on() and now.time() >= close_t
     if now.time() >= REGULAR_FORCE_EXIT and pending is not None and pending.get("side") == "buy":
         api._edge_cancel_buy(norm, pending, now)  # no new shares after 15:20: the rest of the buy is cancelled
@@ -7568,7 +7599,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     nxt_pre = not is_regular_session(now) and _vwap_nxt_pre_now(_sp.key, now, nxt_tradeable)
     # [2026-12-03] an NXT-tradeable holding is watched in the NXT sessions too while orders go out there (매매 시간 = 프리 / 애프터):
     # NXT price, NXT order - its exits and the 19:59:50 close
-    nxt_px = nxt_pre or (not is_regular_session(now) and nxt_hold_session(now, nxt_tradeable))
+    nxt_px = nxt_pre or (not is_regular_session(now) and nxt_hold_session(now, nxt_tradeable, _sp.key))
     if not is_regular_session(now) and not nxt_px:
         return
     pos = api.positions.get(norm) or {}
@@ -7707,6 +7738,7 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
     if not edge_live.get("enabled"):
         return False
     # [2026-11-30] VWAP may also buy in the NXT pre-market window (r001 VWAP_LIVE_NXT_PRE); Edge AI stays regular-session only
+    # [2026-12-04] VWAP: its 매매 시간 (VWAP_NXT_TRADING). Edge AI: regular session whatever its 매매 시간 (the model reads regular bars only)
     if not is_regular_session(current_dt) and not (_vwap_nxt_pre_now(strategy, current_dt, nxt_tradeable)
                                                    and _vwap_nxt_pre_entry_open(current_dt)):
         return False
@@ -7756,7 +7788,8 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
             hard_stop_today_codes=hard_stop_today_codes, gap_blocked_codes=gap_blocked_codes,
             traded_today=traded_today, tick_nofile_logged=tick_nofile_logged,
         ),
-        risk=risk, services=_dc.replace(buy_services, log=_msgs.append),   # kept for the one reject line below, not written as they are
+        risk=risk, services=_dc.replace(buy_services, log=_msgs.append,
+                                       is_new_entry_allowed=lambda n, x: is_new_entry_allowed(n, x, strategy)),   # [2026-12-04] its own 매매 시간   # kept for the one reject line below, not written as they are
     )
     _decision = check_buy_conditions(ctx, _conds)
     _bar_label = pd.Timestamp(last_bar).strftime("%H:%M")
@@ -7840,7 +7873,7 @@ def run_scheduled_liquidations(
             if not _is_today_buy_position(code, pos, date_str, today_buy_codes):
                 log(f"  [REG CLS SKIP] {_sym_label(code)} | NOT_TODAY_BUY_POSITION")
                 continue
-            if nxt_trading_enabled() and nxt_map.get(code, False):
+            if nxt_trading_for("rule") and nxt_map.get(code, False):   # [2026-12-04] 규칙 매매의 매매 시간
                 # [2026-10-05] NXT 운용 시 NXT 가능 종목은 NXT 청산(AFTERNOON_NXT_FORCE_EXIT)으로 넘긴다.
                 # [2026-11-23] 자동매매 시간이 정규장만(ENABLE_NXT_TRADING=False)이면 넘기지 않고 여기서 청산한다.
                 log(f"  [REG CLS DEFR] {_sym_label(code)} | NXT_SESSION_CLOSE_AT {AFTERNOON_NXT_FORCE_EXIT:%H:%M:%S}")
@@ -7876,6 +7909,9 @@ def run_scheduled_liquidations(
                         log(f"  [NXT CLS MISS] {_sym_label(code)} | side close error: {exc}")
                 continue
             if code not in watch_map:
+                continue
+            if not nxt_trading_for("rule"):       # [2026-12-04] 규칙 매매 시간 = 정규장만: its holdings were closed at 15:20
+                log(f"  [NXT CLS SKIP] {_sym_label(code)} | RULE_NXT_OFF (규칙 매매 시간 = 정규장만)")
                 continue
             if rule_off_holds():                  # [2026-12-02] rule trade OFF: no 19:59 close of rule holdings (user 2026-12-02)
                 log(f"  [NXT CLS SKIP] {_sym_label(code)} | RULE_OFF (규칙 매매 꺼짐 - 직접 관리)")
@@ -7946,6 +7982,9 @@ def _side_day_close_nxt(api: TradingAPI, code: str, now: datetime, name: str) ->
     sp = _side_spec(side)
     if side_live_exits_off(side):
         log(f"  [NXT CLS SKIP] {_sym_label(norm)} | {sp.ko} 실전 꺼짐 - 직접 관리")
+        return
+    if not nxt_trading_for(side):                 # [2026-12-04] its 매매 시간 = 정규장만: closed by its manager at 15:20
+        log(f"  [NXT CLS SKIP] {_sym_label(norm)} | {sp.ko} 매매 시간 = 정규장만")
         return
     qty = int(api.edge_quantity(norm))
     pending = api.pending_orders.get(norm)
@@ -8310,6 +8349,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
 
     log(f"  [FEAT R004 WL] Watchlist source: {watch_file}")
 
+    # [2026-12-04] each method's 매매 시간
+    log("  [NXT TRADING ] 매매 시간 | " + " / ".join(f"{ko} {'프리/애프터+정규장' if nxt_trading_for(m) else '정규장만'}"
+                                                   for m, ko in (("rule", "규칙"), (r023.EDGE, "Edge AI"), (r023.VWAP, "VWAP"))))
     if nxt_trading_enabled():
         log("MODE BANNER: REGULAR+NXT_MODE")
     elif ENABLE_NXT_SESSION:
@@ -8839,6 +8881,13 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     continue
 
                 pos = api.get_open_positions().get(code)
+                # [2026-12-04] (user 2026-12-04) 규칙 매매 시간 = 정규장만: no rule sell of a holding in the NXT sessions (its today's
+                # buys were closed at 15:20). Rule buys there are refused by is_new_entry_allowed; a symbol without a holding goes on, so
+                # the side strategies (VWAP pre-market buy) still see it
+                if (pos is not None and pos.get("quantity", 0) > 0 and not is_regular_session(current_dt)
+                        and not nxt_trading_for("rule")):
+                    _edge_note(api, code, "rule_nxt_off", f"  [🔴HOLD SKIP ] {symbol_label} | RULE_NXT_OFF (규칙 매매 시간 = 정규장만 - NXT 세션 매도 안 함)", 600.0)
+                    continue
                 # [2026-12-02] (user 2026-12-02) rule trade OFF = no rule sells either: the holding is the user's to manage
                 if pos is not None and pos.get("quantity", 0) > 0 and rule_off_holds():
                     _edge_note(api, code, "rule_off", f"  [🔴HOLD SKIP ] {symbol_label} | RULE_OFF (규칙 매매 꺼짐 - 보유분 매도 안 함, 직접 관리)", 600.0)

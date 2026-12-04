@@ -606,6 +606,10 @@
 .bot-root .tm-lab { font-size: var(--fs); font-weight: 600; color: var(--text-2); }
 .bot-root .tm-lab i { font-style: normal; font-weight: 400; color: var(--text-3); margin-left: 6px; }
 .bot-root .tm-lab.tm-lab-gap { margin-top: 6px; }
+/* [2026-12-04] a section with nothing to show this time (e.g. 실제 주문 한도 while real orders are off) takes no gap */
+.bot-root .tm-sec:empty { display: none; }
+.bot-root .seg.tm-hours-seg { align-self: flex-start; align-items: center; }
+.bot-root .seg.tm-hours-seg .badge-warn { margin-left: 10px; }
 .bot-root .tm-inset { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .bot-root .tm-inset-t { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: var(--fs); margin-bottom: 10px; }
 .bot-root .sdot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-idle); flex: none; }
@@ -693,7 +697,7 @@
 .bot-root .opt-card input[type='checkbox'] { margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--primary-bg); flex: none; }
 .bot-root .opt-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bot-root .opt-txt b { display: flex; align-items: center; gap: 6px; font-size: var(--fs); }
-.bot-root .opt-txt > span { color: var(--text-3); font-size: var(--fs); line-height: 1.45; }
+.bot-root .opt-txt > span { color: var(--text-3); font-size: var(--fs); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
 /* 매도 설정 selects */
 .bot-root .sel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
 .bot-root .sel-field { display: flex; flex-direction: column; min-width: 0; padding: 8px 10px 6px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
