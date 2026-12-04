@@ -144,6 +144,8 @@ export function App() {
           {NAV.map(({ group, tabs }) => (
             <div key={group} className="nav-group">
               <div className="nav-caption">{group}</div>
+              {/* [2026-12-04] (user 2026-12-04) the tabs of a group sit in one rounded box (the common .seg look) */}
+              <div className="nav-box">
               {tabs.map(([k, label, m]) => {
                 const on = tab === k && (!m || methodTab === m);
                 return (
@@ -156,6 +158,7 @@ export function App() {
                   </button>
                 );
               })}
+              </div>
             </div>
           ))}
         </nav>

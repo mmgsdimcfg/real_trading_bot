@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-04] type=style - v2.3.66_002: 왼쪽 메뉴도 공통 세그먼트 모양으로 - 그룹마다 둥근 상자, 현재 탭은 진한 채움 (그룹 제목은 상자 위)",
     "[2026-12-04] type=style - v2.3.66_001: 세그먼트 · 탭 버튼을 모두 타임라인 방식 선택과 같은 모양으로 통일 (둥근 상자 안의 둥근 버튼, 선택은 진한 채움). 매매 결과 화면의 Edge AI · VWAP 색을 다른 화면과 같게 (보라 · 청록)",
     "[2026-12-04] type=style - v2.3.65_004: 규칙 매매 색을 모든 화면에서 회색으로 통일 (매매 방식 카드 · 매매 방식 보드 · 매매 결과 차트와 KPI)",
     "[2026-12-04] type=style - v2.3.65_003: 타임라인 방식 선택에서 규칙 매매 색을 회색으로 변경 (시안과 같게)",
@@ -285,7 +286,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
