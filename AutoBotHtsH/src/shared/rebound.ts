@@ -49,6 +49,12 @@
  *   (of the session's closes before the dip at least 85 % above VWAP - VWAP was support all day, not a line the price keeps
  *   crossing) and trigVolMult (the recovery bar's volume at least 1.5 x the mean of the plunge.volWindow bars before it). 0 switches
  *   either off. The same replay gives 0.07 per symbol-day; 377300 12:07 still passes (92 %, 3.4 x)
+ * - [2026-12-04] type=feat - momentum "모멘텀 전환 (참고)" (user 2026-12-04, 122640 예스티 09:14: RSI / MACD / DI+ all crossed up
+ *   with no plunge before, then +7 %): RSI > signal, MACD > signal and DI+ > DI- each crossed within setups.momentum.bars bars and
+ *   all hold on the judged bar, the MACD cross within zeroPct % of the price from the zero line, RSI <= rsiMax, close > MA5 > MA20,
+ *   MA5 angle >= angle.min. A REFERENCE kind, off by default: the replay of 643 symbol-days (11-18 ~ 12-03) gave 1.56 per symbol-day
+ *   with no edge over a random bar (30-minute best +0.69 % vs +0.75 %), so a hit is only kept in the history - no popup unless
+ *   setups.momentum.popup, never KakaoTalk (isReference). Lowest priority: another kind of the same bar wins
  */
 
 import { adx, bollinger, ichimoku, macd, normalizeParams, rsi, sma, vwap, HTS_PARAMS, type CalcMethod, type IndicatorParams, type Series } from './indicators';
@@ -205,6 +211,18 @@ export interface ReboundConfig {
       /** the judged bar's volume >= this x the mean of plunge.volWindow bars before it (0 = off) */
       trigVolMult: number;
     };
+    /** [2026-12-04] 모멘텀 전환 (참고) - off by default, see the update log */
+    momentum: {
+      on: boolean;
+      /** RSI, MACD and DI+ each crossed up within the last `bars` bars */
+      bars: number;
+      /** the MACD cross at most this % of the price away from the zero line */
+      zeroPct: number;
+      /** RSI on the judged bar at most this */
+      rsiMax: number;
+      /** show a popup too (default: history only) - never KakaoTalk */
+      popup: boolean;
+    };
   };
   /** KST "HH:MM" windows; outside all of them (and on weekends) the watcher rests */
   sessions: { krx: [string, string]; nxtPre: [string, string] | null; nxtAfter: [string, string] | null };
@@ -259,6 +277,7 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
     vTurn: { on: true, bars: 4, volMult: 4, peakBars: 20, lowWindow: 60, fallWindow: 30, minFallPct: 1.5, minBouncePct: 0.6 },
     pullback: { on: true, legWindow: 40, legMinPct: 3, retraceMin: 0.2, retraceMax: 0.5, minBars: 5, vwapTolPct: 0.2, volDryMax: 0.8, trigVolMult: 1 },
     vwapHold: { on: true, aboveWindow: 30, aboveMin: 0.8, dipBars: 6, maxUnderPct: 0.6, volMult: 3, sessionAboveMin: 0.85, trigVolMult: 1.5 },
+    momentum: { on: false, bars: 4, zeroPct: 0.15, rsiMax: 70, popup: false },
   },
   sessions: { krx: ['09:00', '15:30'], nxtPre: ['08:00', '08:50'], nxtAfter: ['15:40', '20:00'] },
   alert: { cooldownMin: 30, sound: true, autoCloseSec: 60, kakao: false, maxPopups: 6 },
@@ -311,9 +330,14 @@ export const BONUS_LABEL: Record<BonusKey, string> = {
   volDry: '반등 구간 거래량 감소',
 };
 /** [2026-11-25] the extra setups */
-export type SetupKind = 'vTurn' | 'pullback' | 'vwapHold';
-export const SETUP_LABEL: Record<SetupKind, string> = { vTurn: 'V자 반전', pullback: '눌림목 반등', vwapHold: 'VWAP 지지 반등' };
+export type SetupKind = 'vTurn' | 'pullback' | 'vwapHold' | 'momentum';
+/** [2026-12-04] momentum last: the lowest priority when several kinds hold on one bar */
+export const SETUP_LABEL: Record<SetupKind, string> = { vTurn: 'V자 반전', pullback: '눌림목 반등', vwapHold: 'VWAP 지지 반등', momentum: '모멘텀 전환 (참고)' };
 export const SETUP_KEYS = Object.keys(SETUP_LABEL) as SetupKind[];
+/** [2026-12-04] reference kinds: kept in the history only (no KakaoTalk; a popup only when the kind's own popup option is on) */
+export const isReference = (res: { setup?: SetupKind } | null | undefined): boolean => res?.setup === 'momentum';
+/** the kinds a result has checks for (a history item from before a kind was added has none for it) */
+export const setupKeysOf = (setups: Partial<Record<SetupKind, Check>> | undefined): SetupKind[] => (setups ? SETUP_KEYS.filter((k) => !!setups[k]) : []);
 export const CLASSIC_LABEL = '바닥 반등 초입';
 /** title of a detection: the setup that made it, or the classic name */
 export const kindLabel = (res: { setup?: SetupKind } | null | undefined): string => (res?.setup ? SETUP_LABEL[res.setup] : CLASSIC_LABEL);
@@ -713,17 +737,24 @@ function minIntoSession(cfg: ReboundConfig, t: number): number {
  * [2026-11-25] The extra setups at the last bar (see the update log). ma5 / ma20 / V (VWAP) are the series detectRebound computed.
  * Every window stays inside the judged bar's own KST day and session window.
  */
-export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20: Series, V: Series): Record<SetupKind, Check> {
+export interface MomentumSeries {
+  R: { rsi: Series; signal: Series };
+  M: { macd: Series; signal: Series };
+  D: { diPlus: Series; diMinus: Series };
+  ang: Series;
+}
+
+export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20: Series, V: Series, mo?: MomentumSeries): Record<SetupKind, Check> {
   const i = bars.length - 1;
   const z = cfg.setups;
   const no = (note: string): Check => ({ ok: false, note });
-  const out: Record<SetupKind, Check> = { vTurn: no('-'), pullback: no('-'), vwapHold: no('-') };
+  const out: Record<SetupKind, Check> = { vTurn: no('-'), pullback: no('-'), vwapHold: no('-'), momentum: no('-') };
   if (i < 2) return out;
   const b = bars[i];
   const day = kstDayOf(b.t);
   const ses = sessionIdx(cfg, b.t);
   // regular session only: the NXT pre / after market is too thin for a volume climax or a VWAP test to mean anything
-  if (ses !== 0) return { vTurn: no('정규장 밖 봉'), pullback: no('정규장 밖 봉'), vwapHold: no('정규장 밖 봉') };
+  if (ses !== 0) return { vTurn: no('정규장 밖 봉'), pullback: no('정규장 밖 봉'), vwapHold: no('정규장 밖 봉'), momentum: no('정규장 밖 봉') };
   let s0 = i;
   while (s0 > 0 && kstDayOf(bars[s0 - 1].t) === day && sessionIdx(cfg, bars[s0 - 1].t) === ses) s0--;
   const volAvg = (j: number) => {
@@ -855,6 +886,27 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
       else if (!(b.c > V[i] && b.c > ma5[i] && b.c >= b.o && b.c > bars[i - 1].c)) out.vwapHold = no(`${head} - 회복 봉 아님 (종가 ${won(b.c)} / MA5 ${f1(ma5[i])})`);
       else out.vwapHold = { ok: true, note: `${head}, 당일 VWAP 위 ${Math.round(sesRatio * 100)}% → 종가 ${won(b.c)} 가 VWAP·MA5 회복` };
     }
+  }
+
+  // ---- [2026-12-04] 모멘텀 전환 (참고): RSI / MACD / DI+ all crossed up within a few bars, near the MACD zero line, above MA5 > MA20
+  if (!z.momentum.on) out.momentum = no('꺼짐');
+  else if (!mo) out.momentum = no('-');
+  else {
+    const c = z.momentum;
+    const from = Math.max(s0 + 1, i - Math.max(1, Math.round(c.bars)) + 1);
+    const kr = lastCrossUp(mo.R.rsi, mo.R.signal, from, i);
+    const km = lastCrossUp(mo.M.macd, mo.M.signal, from, i);
+    const kd = lastCrossUp(mo.D.diPlus, mo.D.diMinus, from, i);
+    const t = (k: number) => (k >= 0 ? hhmm(bars[k].t) : '없음');
+    const head = `RSI 돌파 ${t(kr)} · MACD 돌파 ${t(km)} · DI 돌파 ${t(kd)} (최근 ${c.bars}봉)`;
+    const zeroLim = km >= 0 ? (bars[km].c * c.zeroPct) / 100 : NaN;
+    if (kr < 0 || km < 0 || kd < 0) out.momentum = no(`${head} - 세 지표가 모두 돌파하지 않음`);
+    else if (!(mo.R.rsi[i] > mo.R.signal[i] && mo.M.macd[i] > mo.M.signal[i] && mo.D.diPlus[i] > mo.D.diMinus[i])) out.momentum = no(`${head} - 현재 봉에서 다시 아래`);
+    else if (!(Math.abs(mo.M.macd[km]) <= zeroLim)) out.momentum = no(`${head} - MACD 돌파가 0선에서 멂 (${f1(mo.M.macd[km])}, 기준 ±${f1(zeroLim)})`);
+    else if (!(mo.R.rsi[i] <= c.rsiMax)) out.momentum = no(`${head} - RSI ${f1(mo.R.rsi[i])} 과열 (기준 ${c.rsiMax} 이하)`);
+    else if (!(b.c > ma5[i] && ma5[i] > ma20[i])) out.momentum = no(`${head} - 정배열 아님 (종가 ${won(b.c)} / MA5 ${f1(ma5[i])} / MA20 ${f1(ma20[i])})`);
+    else if (!(isNum(mo.ang[i]) && mo.ang[i] >= cfg.angle.min)) out.momentum = no(`${head} - MA5 각도 ${f1(mo.ang[i])}° (기준 ${cfg.angle.min}°)`);
+    else out.momentum = { ok: true, note: `${head}, MACD ${f1(mo.M.macd[km])} (0선 근처) · RSI ${f1(mo.R.rsi[i])} · 종가 ${won(b.c)} > MA5 > MA20 · 각도 ${f1(mo.ang[i])}°` };
   }
   return out;
 }
@@ -1023,7 +1075,7 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
   const lowerHigh = lowerHighs(bars, i, pj, cfg, R.rsi);
   const classic = required && score >= bz.minScore && !edge;
   // [2026-11-25] the extra setups: they make a hit of their own when the classic conditions do not
-  const setups = cfg.setups.enabled ? detectSetups(bars, cfg, ma5, ma20, V) : undefined;
+  const setups = cfg.setups.enabled ? detectSetups(bars, cfg, ma5, ma20, V, { R, M, D, ang }) : undefined;
   const setup = !classic && !edge && setups ? SETUP_KEYS.find((k) => setups[k].ok) : undefined;
   return {
     hit: classic || !!setup,

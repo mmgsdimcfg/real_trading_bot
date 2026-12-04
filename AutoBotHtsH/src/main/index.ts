@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-04] type=feat (rebound: a reference detection (모멘텀 전환, user 2026-12-04) goes to the history only - a popup without
+//   sound when setups.momentum.popup, never KakaoTalk)
 // - [2026-11-06] type=feat (HtsH main process: frameless window (TermH-style title bar in the renderer), login with a KIS app key / app
 //   secret (real or paper server) or demo mode, the market backend (KisMarket / DemoMarket) behind one IPC dispatcher with a fixed list of
 //   inquiry methods, stock master search, realtime trades / order book forwarded in 100 ms batches, shared updater + About dialog.
@@ -53,7 +55,7 @@ import { ReboundWatcher, sampleAlert } from './reboundPoller';
 import { AlertPopups, reboundDir, type AlertInfo } from './reboundAlert';
 import { ReboundHistory } from './reboundHistory';
 import { KakaoTalk, type KakaoState } from './reboundKakao';
-import { alertSummary } from '../shared/rebound';
+import { alertSummary, isReference } from '../shared/rebound';
 
 const TASKBAR_TITLE_PAD = '⠀'.repeat(40);
 app.on('browser-window-created', (_e, w) => {
@@ -561,8 +563,10 @@ const stockLink = (code: string) => `https://m.stock.naver.com/domestic/stock/${
 /** an alert: kept in the history, shown as a popup and (alert.kakao) sent to the user's KakaoTalk */
 function raiseAlert(a: AlertInfo, cfg: typeof rebound.config): void {
   const item = history.add(a);
-  popups.show(a, cfg, item.id);
-  if (!cfg.alert.kakao) return;
+  // [2026-12-04] (user 2026-12-04) a reference kind (모멘텀 전환): the history only - a popup when its own option says so, no KakaoTalk
+  const ref = isReference(a.res);
+  if (!ref || cfg.setups.momentum.popup) popups.show(a, ref ? { ...cfg, alert: { ...cfg.alert, sound: false } } : cfg, item.id);
+  if (ref || !cfg.alert.kakao) return;
   kakao.send(alertSummary(a), stockLink(a.code)).then(
     () => history.setKakao(item.id, 'sent'),
     (e) => history.setKakao(item.id, 'failed', errMsg(e)),

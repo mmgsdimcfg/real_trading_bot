@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-04] type=feat (추가 유형: 모멘텀 전환 (참고) - on / off (default off), bars, MACD zero distance, RSI cap, popup option)
 // - [2026-11-21] type=feat (☰ > 반등 감시 설정 (user 2026-11-21): the rebound watcher is set here instead of editing config.json by hand -
 //   on / off, the watchlist tab to watch (pick one or make it), the symbols of that tab (add / remove, same list as the watchlist
 //   window), every threshold of the detector, the alert, polling and session hours, the indicator periods. 저장 writes
@@ -85,8 +86,8 @@ const SECTIONS: { title: string; note?: string; fields: Field[] }[] = [
   },
   {
     // [2026-11-25] the extra setups (user: 377300 09:15 / 09:41 / 12:07)
-    title: '추가 유형 (V자 반전 · 눌림목 반등 · VWAP 지지 반등)',
-    note: '위 A~F + 가점(바닥 반등 초입)에 해당하지 않아도 아래 세 유형 중 하나면 감지합니다. 정규장에서만 판정하고, 알림 쿨다운은 종목·유형별로 따로 셉니다. V자 반전: 거래량이 터진 장중 저점 봉 뒤, 그 봉 고가와 MA5 위로 종가 회복. 눌림목 반등: 상승 뒤 20~50% 되돌림(VWAP 위 유지, MA5 가 MA20 까지 내려옴, 눌림 구간 거래량 감소) 후 종가가 MA5·MA20 회복. VWAP 지지 반등: VWAP 위에 있던 주가가 거래량과 함께 VWAP 를 건드리고 다시 VWAP·MA5 위로 마감.',
+    title: '추가 유형 (V자 반전 · 눌림목 반등 · VWAP 지지 반등 · 모멘텀 전환 참고)',
+    note: '위 A~F + 가점(바닥 반등 초입)에 해당하지 않아도 아래 유형 중 하나면 감지합니다. 정규장에서만 판정하고, 알림 쿨다운은 종목·유형별로 따로 셉니다. V자 반전: 거래량이 터진 장중 저점 봉 뒤, 그 봉 고가와 MA5 위로 종가 회복. 눌림목 반등: 상승 뒤 20~50% 되돌림(VWAP 위 유지, MA5 가 MA20 까지 내려옴, 눌림 구간 거래량 감소) 후 종가가 MA5·MA20 회복. VWAP 지지 반등: VWAP 위에 있던 주가가 거래량과 함께 VWAP 를 건드리고 다시 VWAP·MA5 위로 마감. 모멘텀 전환(참고, 기본 꺼짐): RSI · MACD · DI+ 동시 돌파 - 히스토리에만 남기고 카카오톡은 보내지 않습니다.',
     fields: [
       { path: 'setups.enabled', label: '추가 유형 감지', kind: 'bool', hint: '끄면 바닥 반등 초입만 감지합니다' },
       { path: 'setups.vTurn.on', label: 'V자 반전', kind: 'bool' },
@@ -112,6 +113,17 @@ const SECTIONS: { title: string; note?: string; fields: Field[] }[] = [
       { path: 'setups.vwapHold.volMult', label: 'VWAP: 거래량 배수', unit: '배 이상' },
       { path: 'setups.vwapHold.sessionAboveMin', label: 'VWAP: 당일 종가 중 VWAP 위 비율', unit: '이상 (0~1)', hint: '장 시작부터 건드리기 전까지, 0 = 끔' },
       { path: 'setups.vwapHold.trigVolMult', label: 'VWAP: 회복 봉 거래량', unit: '배 이상', hint: '앞 봉 평균 대비, 0 = 끔' },
+      // [2026-12-04] (user 2026-12-04) a reference kind, off by default: history only, no KakaoTalk
+      {
+        path: 'setups.momentum.on',
+        label: '모멘텀 전환 (참고)',
+        kind: 'bool',
+        hint: 'RSI · MACD · DI+ 가 몇 봉 안에 모두 위로 돌파 (MACD 0선 근처, 종가 > MA5 > MA20). 과거 643 종목·일 검증에서 아무 봉과 성과 차이가 없어 참고용 - 히스토리에만 남기고 카카오톡은 보내지 않습니다',
+      },
+      { path: 'setups.momentum.bars', label: '모멘텀: 세 지표 돌파 기한', unit: '봉 안' },
+      { path: 'setups.momentum.zeroPct', label: '모멘텀: MACD 돌파 위치', unit: '% 이내 (주가 대비, 0선에서)' },
+      { path: 'setups.momentum.rsiMax', label: '모멘텀: RSI 상한', unit: '이하' },
+      { path: 'setups.momentum.popup', label: '모멘텀: 팝업도 띄우기', kind: 'bool', hint: '끄면 히스토리에만 남습니다 (소리 · 카카오톡 없음)' },
     ],
   },
   {

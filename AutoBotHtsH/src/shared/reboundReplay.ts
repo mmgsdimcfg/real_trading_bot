@@ -9,7 +9,7 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, cooldownKey, detectRebound, hhmm, lowerHighLabel, mergeConfig, REBOUND_DEFAULTS, SETUP_KEYS, SETUP_LABEL, type ReboundConfig, type ReboundResult } from './rebound';
+import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, cooldownKey, detectRebound, hhmm, lowerHighLabel, mergeConfig, REBOUND_DEFAULTS, SETUP_LABEL, setupKeysOf, type ReboundConfig, type ReboundResult } from './rebound';
 import type { Bar } from './price';
 
 const KST = 9 * 3600000;
@@ -108,7 +108,7 @@ function table(res: ReboundResult): string[] {
     ...COND_KEYS.map((k) => `    [${mark(res.conds[k].ok)}] ${COND_LABEL[k]}: ${res.conds[k].note}`),
     ...BONUS_KEYS.map((k) => `    (${mark(res.bonus[k].ok)}) ${BONUS_LABEL[k]}: ${res.bonus[k].note}`),
     ...(res.lowerHigh ? [`    {${res.lowerHigh.state}} ${lowerHighLabel(res.lowerHigh)}: ${res.lowerHigh.note}`] : []),
-    ...(res.setups ? SETUP_KEYS.map((k) => `    <${mark(res.setups![k].ok)}> ${SETUP_LABEL[k]}: ${res.setups![k].note}`) : []),
+    ...(res.setups ? setupKeysOf(res.setups).map((k) => `    <${mark(res.setups![k].ok)}> ${SETUP_LABEL[k]}: ${res.setups![k].note}`) : []),
   ];
 }
 

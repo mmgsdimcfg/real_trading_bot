@@ -16,7 +16,7 @@ import { PriceChart } from './PriceChart';
 import { normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import type { Bar } from '../../../shared/price';
 import type { ChartRes } from '../../../shared/market';
-import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_KEYS, SETUP_LABEL, vwapHoldLabel } from '../../../shared/rebound';
+import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, vwapHoldLabel } from '../../../shared/rebound';
 import type { KakaoState, ReboundHistoryItem } from '../../../preload/index';
 
 const KST = 9 * 3600000;
@@ -224,7 +224,7 @@ export function HistoryTab() {
               <>
                 <h4>추가 유형{cur.res.setup ? ` - 감지: ${SETUP_LABEL[cur.res.setup]}` : ''}</h4>
                 <ul>
-                  {SETUP_KEYS.map((k) => (
+                  {setupKeysOf(cur.res.setups).map((k) => (
                     <li key={k} className={cur.res.setups![k].ok ? 'ok' : 'no'}>
                       <b>{cur.res.setups![k].ok ? '✓' : '·'}</b> {SETUP_LABEL[k]} <span className="muted">{cur.res.setups![k].note}</span>
                     </li>
