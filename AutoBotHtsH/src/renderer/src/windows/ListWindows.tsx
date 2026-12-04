@@ -322,6 +322,8 @@ export function WatchWindow({ win }: { win: Win }) {
   return (
     <div className="list-win watch-win" tabIndex={0} onKeyDown={onKey}>
       <div className="watch-groups">
+        {/* [2026-12-04] (user 2026-12-04) the group tabs use the common segment look (.seg) */}
+        <span className="seg watch-seg">
         {groups.map((g) =>
           rename !== null && g.id === group?.id ? (
             <input key={g.id} autoFocus className="watch-rename" value={rename} maxLength={20} onChange={(e) => setRename(e.target.value)} onBlur={doRename} onKeyDown={(e) => (e.stopPropagation(), e.key === 'Enter' ? doRename() : e.key === 'Escape' && setRename(null))} />
@@ -339,6 +341,7 @@ export function WatchWindow({ win }: { win: Win }) {
             </button>
           ),
         )}
+        </span>
         <button className="mini" onClick={addGroup} title="새 관심 그룹">
           +
         </button>

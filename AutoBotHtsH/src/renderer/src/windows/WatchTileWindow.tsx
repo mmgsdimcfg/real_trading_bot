@@ -198,11 +198,13 @@ export function WatchTileWindow({ win }: { win: Win }) {
   return (
     <div className="list-win tile-win">
       <div className="watch-groups">
+        <span className="seg watch-seg">
         {groups.map((g) => (
           <button key={g.id} className={`watch-tab ${g.id === group?.id ? 'on' : ''}`} onClick={() => (setOpts(win.id, { group: g.id }), setSel(null))} title={g.src ? `${g.src} 에서 자동 등록` : undefined}>
             {g.name} <small>{g.codes.length}</small>
           </button>
         ))}
+        </span>
       </div>
       <div className="win-tb">
         <SymbolSearch
