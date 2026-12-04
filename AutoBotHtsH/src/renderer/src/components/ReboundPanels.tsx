@@ -150,7 +150,8 @@ function HistChart({ item }: { item: ReboundHistoryItem }) {
   );
 }
 
-export function HistoryTab() {
+/** focus: "<history id>@<nonce>" - the popup's 열기 picks that alert (once per nonce) */
+export function HistoryTab({ focus = '' }: { focus?: string }) {
   const [items, setItems] = useState<ReboundHistoryItem[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const load = () => void window.hts.reboundHistory().then(setItems);
@@ -168,6 +169,16 @@ export function HistoryTab() {
     if (st.wins.some((w) => SYMBOL_WINS.includes(w.type) && w.code !== it.code)) st.setCodeAll(it.code);
     if (!it.read) void window.hts.reboundHistoryRead([it.id]).then(load);
   };
+  // [2026-12-04] (user 2026-12-04) a popup's 열기: pick its alert and scroll to it - waits for the list when the alert is new
+  const focused = useRef('');
+  useEffect(() => {
+    if (!focus || focused.current === focus) return;
+    const it = items.find((x) => x.id === focus.slice(0, focus.lastIndexOf('@')));
+    if (!it) return;
+    focused.current = focus;
+    pick(it);
+    requestAnimationFrame(() => listRef.current?.querySelector(`[data-id="${it.id}"]`)?.scrollIntoView({ block: 'center' }));
+  }, [focus, items]); // eslint-disable-line react-hooks/exhaustive-deps
   const unread = items.filter((x) => !x.read).length;
   // [2026-11-28] up / down keys move through the list (user); the row is scrolled into view
   const listRef = useRef<HTMLDivElement>(null);

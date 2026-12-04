@@ -223,10 +223,11 @@ export function ReboundWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
   const close = useStore((s) => s.close);
   const tab = (['settings', 'history', 'kakao'] as Tab[]).includes(win.opts.tab as Tab) ? (win.opts.tab as Tab) : 'settings';
-  return <ReboundSettings tab={tab} setTab={(t) => setOpts(win.id, { tab: t })} onClose={() => close(win.id)} />;
+  const focus = typeof win.opts.histFocus === 'string' ? `${win.opts.histFocus}@${String(win.opts.histFocusAt ?? '')}` : '';
+  return <ReboundSettings tab={tab} setTab={(t) => setOpts(win.id, { tab: t })} onClose={() => close(win.id)} focus={focus} />;
 }
 
-export function ReboundSettings({ onClose, tab, setTab }: { onClose: () => void; tab: Tab; setTab: (t: Tab) => void }) {
+export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose: () => void; tab: Tab; setTab: (t: Tab) => void; focus?: string }) {
   const watch = useStore((s) => s.watch);
   const setWatch = useStore((s) => s.setWatch);
   const [cfg, setCfg] = useState<ReboundConfig | null>(null);
@@ -292,7 +293,7 @@ export function ReboundSettings({ onClose, tab, setTab }: { onClose: () => void;
           </span>
           <span className="muted small rb-sub">감지·알림 전용 - 주문은 내지 않습니다</span>
         </nav>
-        {tab === 'history' && <HistoryTab />}
+        {tab === 'history' && <HistoryTab focus={focus} />}
         {tab === 'kakao' && <KakaoTab enabled={cfg.alert.kakao} onEnabled={(on) => set('alert.kakao', on)} />}
         <div className="rb-body" style={tab === 'settings' ? undefined : { display: 'none' }}>
           <section className="rb-top">

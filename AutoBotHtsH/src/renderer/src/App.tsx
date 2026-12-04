@@ -64,10 +64,17 @@ export function App() {
   // [2026-11-21] rebound alert popup > 열기
   useEffect(() => {
     // [2026-11-23] ... and the chart window comes to the front (opened when there is none, restored when minimized) - user 2026-11-23
-    const off = window.hts.onReboundOpen((code) => {
+    // [2026-12-04] (user 2026-12-04) an alert's 열기: the rebound window, 히스토리 tab, that alert picked (histFocus + a nonce so the
+    // same alert can be shown again); the test popup has no history item and still opens the chart
+    const off = window.hts.onReboundOpen(({ code, id }) => {
       const st = useStore.getState();
-      st.setCodeAll(code);
-      st.open('chart', { code });
+      if (!id) {
+        st.setCodeAll(code);
+        st.open('chart', { code });
+        return;
+      }
+      const wid = st.open('rebound');
+      st.setOpts(wid, { tab: 'history', histFocus: id, histFocusAt: Date.now() });
     });
     return () => void off();
   }, []);

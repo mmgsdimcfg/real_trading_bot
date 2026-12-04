@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "v1.1.33_001 (2026-12-04): 반등 알람 팝업의 \"열기\" = 바닥 반등 초입 감시 창 > 히스토리에서 그 알림을 골라 보여 줌 (목록 스크롤 포함, 차트 창 열기 대신). 알람 테스트 팝업은 예전처럼 차트",
     "v1.1.32_003 (2026-12-04): AutoBotH 스타일 동기화 (왼쪽 메뉴 모양 - AutoBotHtsH 화면에는 변화 없음)",
     "v1.1.32_002 (2026-12-04): 관심종목 · 관심종목 타일 창의 그룹 탭도 공통 세그먼트 모양으로 (둥근 상자 안의 둥근 버튼, 선택은 진한 채움 - 끌어서 순서 변경 · 더블클릭 이름 바꾸기는 그대로)",
     "v1.1.32_001 (2026-12-04): 세그먼트 · 탭 버튼을 모두 타임라인 방식 선택과 같은 모양으로 통일 (둥근 상자 안의 둥근 버튼, 선택은 진한 채움). 매매 결과 화면의 Edge AI · VWAP 색을 다른 화면과 같게 (보라 · 청록). 반등 감시 창 탭(설정 / 히스토리 / 카카오톡)과 차트 · 현재가 · 주문 · 로그인 창의 세그먼트도 같은 모양 (선택 색 파랑 -> 진한 채움)",
@@ -240,7 +241,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.32",
+  "version": "1.1.33",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -294,7 +295,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

@@ -147,7 +147,8 @@ export class AlertPopups {
   private wins: BrowserWindow[] = [];
 
   constructor(
-    private onOpen: (code: string) => void,
+    /** [2026-12-04] with the history id of the alert ('' = the test popup) */
+    private onOpen: (code: string, id: string) => void,
     /** the user looked at the alert of this history id: closed its popup by hand or opened the symbol */
     private onSeen: (id: string) => void = () => undefined,
   ) {}
@@ -179,7 +180,7 @@ export class AlertPopups {
     w.webContents.on('will-navigate', (e, url) => {
       e.preventDefault();
       const m = /^https:\/\/rebound\.invalid\/open\/([0-9A-Z]{6})$/.exec(url);
-      if (m) this.onOpen(m[1]);
+      if (m) this.onOpen(m[1], id);
       else if (!url.startsWith('https://rebound.invalid/close')) return;
       if (id) this.onSeen(id);
       if (!m) w.close();

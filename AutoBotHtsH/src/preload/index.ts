@@ -123,7 +123,7 @@ const hts = {
   reboundKakaoBotFiles: (): Promise<KakaoRes> => ipcRenderer.invoke('rebound:kakaoBotFiles'),
   reboundOpenDir: (): Promise<string> => ipcRenderer.invoke('rebound:openDir'),
   onReboundStatus: (cb: (s: ReboundStatus) => void) => on('rebound:status', cb),
-  onReboundOpen: (cb: (code: string) => void) => on('rebound:open', cb),
+  onReboundOpen: (cb: (a: { code: string; id: string }) => void) => on('rebound:open', cb),
   // [2026-11-26] order window: the main process confirms every order in a native dialog; the account number comes back masked
   orderState: (): Promise<OrderState> => ipcRenderer.invoke('ord:state'),
   /** [2026-12-01] the exchange a new order of the symbol goes to now (KRX / NXT pre / after-market) */

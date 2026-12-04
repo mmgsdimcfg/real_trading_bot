@@ -550,8 +550,9 @@ ipcMain.handle('watch:openDir', () => {
 const history = new ReboundHistory(() => send('rebound:unread', history.unread()));
 const kakao = new KakaoTalk(log);
 const popups = new AlertPopups(
-  (code) => {
-    send('rebound:open', code);
+  // [2026-12-04] (user 2026-12-04) 열기 = the rebound window's history with this alert picked (the test popup: the chart, as before)
+  (code, id) => {
+    send('rebound:open', { code, id });
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
       win.focus();
