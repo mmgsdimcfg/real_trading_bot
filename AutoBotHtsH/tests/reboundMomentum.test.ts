@@ -17,12 +17,12 @@ const upTo = (hm: string) => bars.filter((b) => b.t <= at(hm));
 const on = mergeConfig({ setups: { enabled: true, momentum: { on: true } } });
 
 describe('rebound momentum (reference) - 122640 2026-12-04', () => {
-  it('is off by default: 09:16 is not a detection', () => {
-    expect(REBOUND_DEFAULTS.setups.momentum.on).toBe(false);
+  it('on by default since 1.1.34 (user 2026-12-04), popup off; switched off 09:16 is not a detection', () => {
+    expect(REBOUND_DEFAULTS.setups.enabled).toBe(true);
+    expect(REBOUND_DEFAULTS.setups.momentum.on).toBe(true);
     expect(REBOUND_DEFAULTS.setups.momentum.popup).toBe(false);
-    expect(REBOUND_DEFAULTS.setups.enabled).toBe(false); // [2026-12-04] the extra setups are off by default (user)
-    expect(detectRebound(upTo('09:16')).setups).toBeUndefined();
-    const r = detectRebound(upTo('09:16'), mergeConfig({ setups: { enabled: true } }));
+    expect(detectRebound(upTo('09:16')).setup).toBe('momentum');
+    const r = detectRebound(upTo('09:16'), mergeConfig({ setups: { momentum: { on: false } } }));
     expect(r.hit).toBe(false);
     expect(r.setups?.momentum.note).toBe('꺼짐');
   });

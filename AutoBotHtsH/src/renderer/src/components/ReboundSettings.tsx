@@ -39,17 +39,17 @@ interface Section {
 const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
   {
     title: '추가 유형',
-    note: '바닥 반등 초입(필수 조건 + 가점)에 해당하지 않아도 아래 유형 중 하나면 감지합니다. 기본 꺼짐. 정규장에서만 판정하고, 알림 쿨다운은 종목·유형별로 따로 셉니다.',
+    note: '바닥 반등 초입(필수 조건 + 가점)에 해당하지 않아도 아래 유형 중 하나면 감지합니다. 기본으로 V자 반전만 꺼져 있습니다. 정규장에서만 판정하고, 알림 쿨다운은 종목·유형별로 따로 셉니다.',
     sections: [
       {
         title: '전체',
         fields: [
-          { path: 'setups.enabled', label: '추가 유형 감지', kind: 'bool', hint: '끄면 바닥 반등 초입만 감지합니다 (기본 꺼짐)' },
+          { path: 'setups.enabled', label: '추가 유형 감지', kind: 'bool', hint: '끄면 바닥 반등 초입만 감지합니다' },
         ],
       },
       {
         title: 'V자 반전',
-        note: '거래량이 터진 장중 저점 봉 뒤, 그 봉 고가와 MA5 위로 종가 회복.',
+        note: '거래량이 터진 장중 저점 봉 뒤, 그 봉 고가와 MA5 위로 종가 회복. 기본 꺼짐.',
         fields: [
           { path: 'setups.vTurn.on', label: '사용', kind: 'bool' },
           { path: 'setups.vTurn.bars', label: '저점 봉 뒤 회복 기한', unit: '봉 안' },
@@ -90,7 +90,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: '모멘텀 전환 (참고)',
-        note: 'RSI · MACD · DI+ 동시 돌파 - 기본 꺼짐, 켜도 히스토리에만 남기고 카카오톡은 보내지 않습니다.',
+        note: 'RSI · MACD · DI+ 동시 돌파 - 참고용이라 히스토리에만 남기고 카카오톡은 보내지 않습니다 (팝업은 옵션).',
         fields: [
           // [2026-12-04] (user 2026-12-04) a reference kind, off by default: history only, no KakaoTalk
           {

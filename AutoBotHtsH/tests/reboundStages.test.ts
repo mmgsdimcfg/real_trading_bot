@@ -19,9 +19,10 @@ const okOf = (hm: string, cfg = REBOUND_DEFAULTS) => {
 };
 
 describe('rebound 단계 판단 - 122640 2026-12-04', () => {
-  it('defaults: shown, not required; the extra setups off; no A~F letters', () => {
+  it('defaults: shown, not required; of the extra setups only V자 반전 off; no A~F letters', () => {
     expect(REBOUND_DEFAULTS.stage).toEqual({ on: true, bars: 30, volMult: 2, require: false });
-    expect(REBOUND_DEFAULTS.setups.enabled).toBe(false);
+    expect(REBOUND_DEFAULTS.setups.enabled).toBe(true);
+    expect([REBOUND_DEFAULTS.setups.vTurn.on, REBOUND_DEFAULTS.setups.pullback.on, REBOUND_DEFAULTS.setups.vwapHold.on, REBOUND_DEFAULTS.setups.momentum.on]).toEqual([false, true, true, true]);
     expect(Object.values(COND_LABEL).some((l) => /^[A-F] /.test(l))).toBe(false);
   });
 

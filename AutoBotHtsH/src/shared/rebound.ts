@@ -283,12 +283,12 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   lowerHigh: { block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2 },
   poll: { delaySec: 2, days: 2, gapMs: 150, tabReloadSec: 300, retries: 3, backoffMs: 500 },
   setups: {
-    enabled: false, // [2026-12-04] (user 2026-12-04) the extra setups are off by default
+    enabled: true, // [2026-12-04] (user 2026-12-04) the extra setups on; of the kinds only V자 반전 is off by default
     openSkipMin: 5,
-    vTurn: { on: true, bars: 4, volMult: 4, peakBars: 20, lowWindow: 60, fallWindow: 30, minFallPct: 1.5, minBouncePct: 0.6 },
+    vTurn: { on: false, bars: 4, volMult: 4, peakBars: 20, lowWindow: 60, fallWindow: 30, minFallPct: 1.5, minBouncePct: 0.6 },
     pullback: { on: true, legWindow: 40, legMinPct: 3, retraceMin: 0.2, retraceMax: 0.5, minBars: 5, vwapTolPct: 0.2, volDryMax: 0.8, trigVolMult: 1 },
     vwapHold: { on: true, aboveWindow: 30, aboveMin: 0.8, dipBars: 6, maxUnderPct: 0.6, volMult: 3, sessionAboveMin: 0.85, trigVolMult: 1.5 },
-    momentum: { on: false, bars: 4, zeroPct: 0.15, rsiMax: 70, popup: false },
+    momentum: { on: true, bars: 4, zeroPct: 0.15, rsiMax: 70, popup: false },
   },
   stage: { on: true, bars: 30, volMult: 2, require: false },
   sessions: { krx: ['09:00', '15:30'], nxtPre: ['08:00', '08:50'], nxtAfter: ['15:40', '20:00'] },

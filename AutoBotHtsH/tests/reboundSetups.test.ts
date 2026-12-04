@@ -14,8 +14,8 @@ const bars = parseBars(readFileSync(join(__dirname, 'rebound_377300_20261125.csv
 const KST = 9 * 3600000;
 const at = (hm: string) => Date.UTC(2026, 10, 25, +hm.slice(0, 2), +hm.slice(3, 5)) - KST;
 const upTo = (hm: string) => bars.filter((b) => b.t <= at(hm));
-// [2026-12-04] the extra setups are off by default since 1.1.34: these tests switch them on
-const ON: ReboundConfig = mergeConfig({ setups: { enabled: true } });
+// [2026-12-04] since 1.1.34 V자 반전 is off and 모멘텀 전환 on by default: these tests keep the three kinds they were written for
+const ON: ReboundConfig = mergeConfig({ setups: { enabled: true, vTurn: { on: true }, momentum: { on: false } } });
 const day = (cfg: ReboundConfig = ON) => replay(bars, cfg, at('00:00'), at('23:59'));
 
 describe('rebound setups - 377300 2026-11-25', () => {
