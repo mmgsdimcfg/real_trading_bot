@@ -568,7 +568,7 @@ input:disabled, textarea:disabled, select:disabled { opacity: 0.6; }
 .dp-head b { font-size: 14px; }
 .dp-nav { border: none; background: none; width: 30px; height: 28px; padding: 0; font-size: 18px; line-height: 1; border-radius: 6px; color: var(--text-2); }
 .dp-nav:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dp-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
 .dp-week { text-align: center; font-size: 12px; color: var(--text-3); padding: 4px 0; }
 .dp-day { border: none; background: none; height: 32px; padding: 0; border-radius: 6px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text); }
 .dp-day:hover:not(:disabled) { background: var(--hover); }
@@ -1099,7 +1099,8 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .jobs-main .job-form { gap: 8px; margin: 0 0 10px; }
 .jobs-main .job-form input { padding: 6px 12px; }
 .jobs-main .dp-field { padding: 6px 12px; width: 150px; }
-.jobs-main .job-form button { padding: 6px 18px; border-radius: 8px; }
+/* [2026-12-05] not the date picker's own buttons (the 18px padding pushed the day columns past the popup) */
+.jobs-main .job-form button:not(.datepicker button) { padding: 6px 18px; border-radius: 8px; }
 .step-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
 .step-chip-wrap { display: inline-flex; align-items: center; gap: 6px; }
 .step-arrow { color: var(--text-3); }

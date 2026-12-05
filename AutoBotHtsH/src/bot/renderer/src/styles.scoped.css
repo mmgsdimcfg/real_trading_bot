@@ -561,7 +561,7 @@
 .bot-root .dp-head b { font-size: var(--fs); }
 .bot-root .dp-nav { border: none; background: none; width: 30px; height: 28px; padding: 0; font-size: var(--fs); line-height: 1; border-radius: 6px; color: var(--text-2); }
 .bot-root .dp-nav:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.bot-root .dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.bot-root .dp-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
 .bot-root .dp-week { text-align: center; font-size: var(--fs); color: var(--text-3); padding: 4px 0; }
 .bot-root .dp-day { border: none; background: none; height: 32px; padding: 0; border-radius: 6px; font-size: var(--fs); font-variant-numeric: tabular-nums; color: var(--text); }
 .bot-root .dp-day:hover:not(:disabled) { background: var(--hover); }
@@ -1092,7 +1092,8 @@
 .bot-root .jobs-main .job-form { gap: 8px; margin: 0 0 10px; }
 .bot-root .jobs-main .job-form input { padding: 6px 12px; }
 .bot-root .jobs-main .dp-field { padding: 6px 12px; width: 150px; }
-.bot-root .jobs-main .job-form button { padding: 6px 18px; border-radius: 8px; }
+/* [2026-12-05] not the date picker's own buttons (the 18px padding pushed the day columns past the popup) */
+.bot-root .jobs-main .job-form button:not(.datepicker button) { padding: 6px 18px; border-radius: 8px; }
 .bot-root .step-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
 .bot-root .step-chip-wrap { display: inline-flex; align-items: center; gap: 6px; }
 .bot-root .step-arrow { color: var(--text-3); }
