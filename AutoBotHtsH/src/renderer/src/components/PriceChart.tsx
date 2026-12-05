@@ -10,6 +10,10 @@
 // - [2026-11-24] type=feat (Last-price tag on the right axis: price, then the change % on a second line (user 2026-11-24); colour by
 //   the sign against the previous close - red up, blue down, black flat)
  * Update log
+ * - [2026-12-05] type=fix - (user 2026-12-05) The top-left legend block gets a backdrop and the 전일 종가 label moves to the right end
+ *   when it would fall into that block (the two overlapped); an alert note box wraps its lines to about 42 % of the pane width
+ *   instead of one line as wide as the longest reason; the hovered bar's value box of the price pane sits next to that bar (above
+ *   its high, else below its low) and every value box has a solid leader line to the point it describes
  * - [2026-11-24] type=feat - line name tags also show the line's latest visible value (e.g. "MA5 70,450")
  * - [2026-11-24] type=feat - props.lineLabels: name tags (MA5 / VWAP / 볼린저 중 / 엔벨 / 채널 / 전환 / 기준) on the price-pane lines,
  *   placed by lineLabels.ts where they cover no candle, other line, legend or tag
@@ -1060,6 +1064,11 @@ export function PriceChart(props: Props) {
 
   // [2026-11-24] line name tags: avoid the candles, the other lines, the legend block (top left) and the last-price tag
   const legendRowsN = showLegend && li >= 0 ? legendRows(S, P, li).length : 0;
+  // [2026-12-05] bottom of the top-left legend block (OHLC line + indicator rows) - the 전일 종가 label keeps out of it
+  const legendBottom = showLegend ? TOP + 16 + infoY + legendRowsN * 14 : TOP;
+  /** [2026-12-05] the ref-price label: at the left like before, at the right end when the left spot lies in the legend block */
+  const refLabelAt = (x0: number, y: number): { x: number; anchor: 'start' | 'end' } =>
+    showLegend && x0 < L + 520 && y >= TOP && y <= legendBottom + 10 ? { x: L + W - 4, anchor: 'end' } : { x: x0 + 4, anchor: 'start' };
   // [2026-11-30] 상한가 / 하한가 runs (index of bars), recomputed with the bars only
   const limitRunsAll = useMemo(() => {
     if (!props.priceLimits || !bars.length || (kind !== 'min' && kind !== 'tick' && kind !== 'day')) return [];
@@ -1297,6 +1306,10 @@ export function PriceChart(props: Props) {
               )}
             </g>
           ))}
+          {/* [2026-12-05] backdrop under the legend block - the dashed reference / overlay lines crossed its text */}
+          {showLegend && li >= 0 && (
+            <rect x={L} y={TOP} width={Math.min(W, legendBlockW(S, P, li, !!h))} height={legendBottom - TOP - 2} className="pc-legend-bg" pointerEvents="none" />
+          )}
           {showLegend && <Legends S={S} P={P} i={li} x={legendX} anchor={legendAnchor} y={TOP + 12 + infoY} volY={volTop + 11} vol={li >= 0 ? bars[li]?.v : undefined} names={!!h} showVol={showVol} />}
           {showLegend && infoSlot && (
             <text x={legendX} y={TOP + 12} className="pc-legend pc-legend-halo" pointerEvents="none">
@@ -1376,9 +1389,11 @@ export function PriceChart(props: Props) {
             const y = Math.max(16, (bar ? model.sy(bar.h) : model.sy(model.hi)) - 8);
             // [2026-11-28] the alert's reasons in a box near the bell (user);
             // it takes no mouse events (the chart under it stays usable)
-            const note = (a.note || []).filter(Boolean);
-            const lineH = 14;
             const wide = (s: string) => [...s].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 11.5 : 6.4), 0);
+            // [2026-12-05] lines wrapped to about 42 % of the pane (user: the box ran across the whole chart)
+            const maxW = Math.min(W - 8, Math.max(240, Math.round(W * 0.42)));
+            const note = wrapLines((a.note || []).filter(Boolean), maxW - 14, wide);
+            const lineH = 14;
             const bw = Math.min(W - 8, Math.max(0, ...note.map(wide)) + 14);
             const bh = note.length * lineH + 8;
             // [2026-11-28] in the empty part of the pane above or below the bell, off the candles and the lines (user)
@@ -1421,9 +1436,14 @@ export function PriceChart(props: Props) {
                   <g key={`ref${g.day}`}>
                     <line x1={g.x0} x2={k === daySegs.length - 1 ? L + W : g.x1} y1={model.sy(g.ref)} y2={model.sy(g.ref)} className="pc-ref" />
                     {(k === daySegs.length - 1 ? L + W : g.x1) - g.x0 > 96 ? (
-                      <text x={g.x0 + 4} y={model.sy(g.ref) - 3} className="pc-label pc-ref-label">
-                        전일 종가 {fp(g.ref)}
-                      </text>
+                      (() => {
+                        const at = k === daySegs.length - 1 ? refLabelAt(g.x0, model.sy(g.ref) - 3) : { x: g.x0 + 4, anchor: 'start' as const };
+                        return (
+                          <text x={at.x} y={model.sy(g.ref) - 3} className="pc-label pc-ref-label pc-legend-halo" textAnchor={at.anchor}>
+                            전일 종가 {fp(g.ref)}
+                          </text>
+                        );
+                      })()
                     ) : (
                       <title>전일 종가 {fp(g.ref)}</title>
                     )}
@@ -1433,9 +1453,14 @@ export function PriceChart(props: Props) {
             : refPrice && refPrice > model.lo && refPrice < model.hi && (
                 <g>
                   <line x1={L} x2={L + W} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
-                  <text x={L + 4} y={model.sy(refPrice) - 3} className="pc-label pc-ref-label">
-                    전일 종가 {fp(refPrice)}
-                  </text>
+                  {(() => {
+                    const at = refLabelAt(L, model.sy(refPrice) - 3);
+                    return (
+                      <text x={at.x} y={model.sy(refPrice) - 3} className="pc-label pc-ref-label pc-legend-halo" textAnchor={at.anchor}>
+                        전일 종가 {fp(refPrice)}
+                      </text>
+                    );
+                  })()}
                 </g>
               )}
           {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (
@@ -1500,10 +1525,45 @@ export function PriceChart(props: Props) {
         // the names stay at the top left of each pane: a box that would cover them starts below them
         const near = (labelW: number, boxW: number) => (rightSide ? h.x + 8 < L + labelW : h.x - 8 - boxW < L + labelW);
         const rows = legendRows(S, P, h.i);
+        // [2026-12-05] the price box sits next to the hovered bar (user): above its high, else below its low, and a solid leader
+        // line joins every box to the point it describes
+        const ROW = FLY_ROW;
+        const boxH = rows.length * ROW + 4;
+        const minTop = TOP + 18 + (near(340, 300) ? 14 * rows.length : 0);
+        const hiY = model.sy(h.b.h);
+        const loY = model.sy(h.b.l);
+        let priceTop = hiY - boxH - 28;
+        if (priceTop < minTop) priceTop = loY + 28 + boxH <= TOP + priceH ? loY + 28 : minTop;
+        const cornerX = rightSide ? h.x + 8 : h.x - 8;
+        const leads: { x1: number; y1: number; x2: number; y2: number }[] = [];
+        if (rows.length) {
+          const above = priceTop + boxH <= hiY;
+          leads.push({ x1: cornerX, y1: above ? priceTop + boxH : priceTop, x2: h.x, y2: model.sy(h.b.c) });
+        }
+        for (const p of model.panes) {
+          const s0 = p.series[0];
+          const v = s0?.s[h.i];
+          if (!s0 || v === undefined || !Number.isFinite(v)) continue;
+          const top = p.top + (near(230, 130) ? 15 : 1);
+          const n = p.series.length + (p.key === 'macd' ? 1 : 0);
+          const y2 = p.y(v);
+          const y1 = Math.min(top + n * ROW + 2, Math.max(top, y2));
+          if (Math.abs(y2 - y1) > 3) leads.push({ x1: cornerX, y1, x2: h.x, y2 });
+        }
         return (
           <>
+            {leads.length > 0 && (
+              <svg className="pc-lead-layer" width={width} height={height}>
+                {leads.map((l, k) => (
+                  <g key={k}>
+                    <line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} className="pc-lead" />
+                    <circle cx={l.x2} cy={l.y2} r={2.5} className="pc-lead-dot" />
+                  </g>
+                ))}
+              </svg>
+            )}
             {rows.length > 0 && (
-              <div className="pc-fly" style={{ ...pos, top: TOP + 18 + (near(340, 300) ? 14 * rows.length : 0) }}>
+              <div className="pc-fly" style={{ ...pos, top: priceTop }}>
                 {rows.map((row, j) => (
                   <div key={j}>
                     {row.map((l, k) => (
@@ -1639,6 +1699,41 @@ function legendRows(S: IndicatorSet, P: IndicatorParams, i: number): Legend[][] 
     ]);
   }
   return rows;
+}
+
+/** [2026-12-05] height of one row of a hover value box (.pc-fly line-height) - for the leader lines */
+const FLY_ROW = 16;
+
+/** [2026-12-05] wrap note lines to `max` px (estimated by `wide`) at spaces, a long word stays whole */
+function wrapLines(lines: string[], max: number, wide: (s: string) => number): string[] {
+  const out: string[] = [];
+  for (const ln of lines) {
+    if (wide(ln) <= max) {
+      out.push(ln);
+      continue;
+    }
+    let cur = '';
+    for (const word of ln.split(' ')) {
+      const next = cur ? `${cur} ${word}` : word;
+      if (cur && wide(next) > max) {
+        out.push(cur);
+        cur = word;
+      } else cur = next;
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+/** [2026-12-05] estimated width of the top-left legend block (OHLC line ~ 560 px, indicator rows by their text) */
+function legendBlockW(S: IndicatorSet, P: IndicatorParams, i: number, names: boolean): number {
+  const wide = (s: string) => [...s].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 11 : 6.2), 0);
+  let w = 560;
+  for (const row of legendRows(S, P, i)) {
+    const txt = row.map((l) => `${l.color ? '■ ' : ''}${l.label}${names ? '' : ` ${fmtNum(l.value, l.digits ?? 1)}`}`).join('   ');
+    w = Math.max(w, wide(txt) + 12);
+  }
+  return w;
 }
 
 /** price-pane legend (right-axis layout); names = names only (the values are shown beside the hover line) */

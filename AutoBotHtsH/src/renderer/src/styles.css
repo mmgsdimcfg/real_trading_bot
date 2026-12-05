@@ -432,6 +432,11 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-legend-val { fill: var(--text); }
 .pc-legend-pct { font-size: calc(var(--fs) - 3px); }
 /* [2026-11-21] values of the hovered bar beside the vertical line (one box per pane) */
+/* [2026-12-05] leader lines from the hover value boxes to their points, backdrop under the top-left legend block */
+.pc-lead-layer { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 1; overflow: visible; }
+.pc-lead { stroke: var(--text-2); stroke-width: 1; }
+.pc-lead-dot { fill: var(--surface); stroke: var(--text-2); stroke-width: 1.2; }
+.pc-legend-bg { fill: var(--surface); fill-opacity: 0.78; }
 .pc-fly { position: absolute; pointer-events: none; z-index: 2; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; background: color-mix(in srgb, var(--surface) 90%, transparent); font-size: calc(var(--fs) - 2px); line-height: 1.4; white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .pc-fly b { color: var(--text); font-weight: 600; }
 .pc-fly span + span { margin-left: 9px; }

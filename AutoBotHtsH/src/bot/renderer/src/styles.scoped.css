@@ -413,6 +413,12 @@
 .bot-root .time-window { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
 .bot-root .time-window input[type='range'] { flex: 1; padding: 0; border: none; background: none; accent-color: var(--accent); }
 .bot-root .time-window select { padding: 1px 6px; font-size: var(--fs); }
+/* [2026-12-05] timeline zoom buttons + the scroll bar of the zoomed span */
+.bot-root .time-window .tl-zoom { margin-left: auto; }
+.bot-root .time-window .tl-zoom button { padding: 2px 10px; font-size: var(--fs); }
+.bot-root .tl-hscroll { overflow-x: auto; overflow-y: hidden; height: 14px; margin: 0 0 4px; border-radius: 7px; background: var(--surface-2); }
+.bot-root .tl-hscroll > div { height: 1px; }
+
 .bot-root .chart-head { display: flex; align-items: center; gap: 12px; }
 .bot-root .ypick { position: relative; font-size: var(--fs); }
 .bot-root .ypick summary { cursor: pointer; color: var(--text-2); list-style: none; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; }

@@ -1,5 +1,12 @@
 /*
  * Update log
+ * - [2026-12-05] type=feat - (user 2026-12-05) 축소 / 확대 buttons next to 보기 범위 (x2 around the middle of the shown span, down to
+ *   5 min) and, while zoomed, a horizontal scroll bar under them that moves the span over the day - the evaluation charts and the
+ *   price chart follow it (the same zoom as Ctrl+wheel on the price chart, any bar kind now)
+ * - [2026-12-05] type=fix - (user 2026-12-05: another day loaded, the price chart stayed at "불러오는 중") the price request is run
+ *   again with the same key when the method / connection changes; the first answer was dropped as stale and, with no second answer,
+ *   the 45 s wait found the cached answer and returned without drawing it. A late answer for the chart still asked for draws now,
+ *   and the wait draws a cached answer instead of keeping the loading line
  * - [2026-12-04] type=fix - (user 2026-12-04: VWAP buy-judgement chart empty before 09:00) the "no evaluations yet" notice no longer
  *   promises VWAP pre-market judging (r001 VWAP_LIVE_NXT_PRE is off by default since 2026-12-03): live buys are judged from 09:00
  * - [2026-12-01] type=fix - (user 2026-12-01: Edge AI / VWAP tabs showed every y축 항목 checked with "이 종목 평가된 항목만") useRowPick
@@ -105,7 +112,7 @@
  *   does not poll it, so no method judges it until [ACT PROMOTE]
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
 import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
@@ -581,8 +588,43 @@ export function TimelineView() {
   /** [2026-11-12] span picked on the price chart (wheel / drag selection); null = the range chosen above */
   const [zoom, setZoom] = useState<[number, number] | null>(null);
   useEffect(() => setZoom(null), [selected, snap?.date, span, chart.kind]);
-  const zoomOk = zoom && intradayKind && zoom[1] > zoom[0] && zoom[0] < full[1] && zoom[1] > full[0];
+  // [2026-12-05] any bar kind (the 축소 / 확대 buttons and the scroll bar set it too; day bars ignore the evaluation time axis)
+  const zoomOk = zoom && zoom[1] > zoom[0] && zoom[0] < full[1] && zoom[1] > full[0];
   const domain: [number, number] = zoomOk ? zoom : win ? [winStart, winStart + win] : full;
+  /** [2026-12-05] 축소 (f > 1) / 확대 (f < 1) around the middle of the shown span; back to the whole day when it reaches it */
+  const zoomBy = (f: number) => {
+    const len = Math.max(5 * 60000, Math.min(fullLen, (domain[1] - domain[0]) * f));
+    if (len >= fullLen - 1000) {
+      setZoom(null);
+      setSpan(0);
+      return;
+    }
+    const mid = (domain[0] + domain[1]) / 2;
+    const a = Math.max(full[0], Math.min(mid - len / 2, full[1] - len));
+    setZoom([a, a + len]);
+  };
+  // [2026-12-05] the scroll bar under 보기 범위: its thumb is the shown span within the whole day
+  const scrollBox = useRef<HTMLDivElement>(null);
+  const scrollSync = useRef(false);
+  const domLen = domain[1] - domain[0];
+  const zoomed = fullLen > 0 && domLen < fullLen - 1000;
+  useLayoutEffect(() => {
+    const el = scrollBox.current;
+    if (!el || !zoomed) return;
+    const target = ((domain[0] - full[0]) / fullLen) * el.scrollWidth;
+    if (Math.abs(el.scrollLeft - target) > 1) {
+      scrollSync.current = true;
+      el.scrollLeft = target;
+    }
+  }, [domain[0], domain[1], full[0], full[1], zoomed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onScrollBar = (el: HTMLDivElement) => {
+    if (scrollSync.current) {
+      scrollSync.current = false;
+      return;
+    }
+    const a = full[0] + (el.scrollLeft / el.scrollWidth) * fullLen;
+    setZoom([a, Math.min(full[1], a + domLen)]);
+  };
   // explicit ticks (recharts' automatic ticks on a time scale bunch up at the start); the step follows the visible span
   const xTicks = useMemo(() => {
     const len = (domain[1] - domain[0]) / 60000;
@@ -620,15 +662,25 @@ export function TimelineView() {
     const finish = (r: PriceResponse) => {
       answered = true;
       if (r.ok) put(ck, r);
-      if (seq !== reqSeq.current) return;
+      if (seq !== reqSeq.current) {
+        // [2026-12-05] a newer run of the same chart (method / connection change) may never answer - this answer draws
+        if (r.ok && lastKey.current === reqKey) {
+          setPrice(r);
+          setPriceLoading(false);
+        }
+        return;
+      }
       setPriceLoading(false);
       // a failed live refresh keeps the bars already shown (also the kept bars of a switch)
       if (r.ok || (changed && !peek(ck))) setPrice(r);
     };
     // the late answer still draws (finish above); the wait only ends the loading line when nothing is shown
     const timer = setTimeout(() => {
-      if (answered || seq !== reqSeq.current || peek(ck)) return;
+      if (answered || seq !== reqSeq.current) return;
       setPriceLoading(false);
+      // [2026-12-05] an earlier run of the same chart answered meanwhile: draw it instead of waiting on
+      const kept = peek<PriceResponse>(ck);
+      if (kept) return setPrice(kept);
       setPrice({ ok: false, bars: [], error: `주가 응답이 ${PRICE_WAIT_MS / 1000}초 넘게 없습니다 - 응답이 오면 바로 그리고, 다음 갱신 때도 다시 요청합니다` });
     }, PRICE_WAIT_MS);
     void window.api
@@ -988,6 +1040,20 @@ export function TimelineView() {
               <span className="muted small">
                 {fmtKstTime(full[0]).slice(0, 5)} ~ {fmtKstTime(full[1]).slice(0, 5)}
               </span>
+              {/* [2026-12-05] 축소 / 확대 (user 2026-12-05) - both charts follow, the bar below scrolls the span */}
+              <span className="seg tl-zoom">
+                <button onClick={() => zoomBy(2)} disabled={!zoomed} title="축소 - 보이는 시간을 2배로 (끝까지 줄이면 전체)">
+                  − 축소
+                </button>
+                <button onClick={() => zoomBy(0.5)} disabled={domLen <= 5 * 60000 + 1000} title="확대 - 보이는 시간을 절반으로 (가운데 기준) · 확대하면 아래 막대로 좌우 이동">
+                  + 확대
+                </button>
+              </span>
+            </div>
+          )}
+          {zoomed && (
+            <div className="tl-hscroll" ref={scrollBox} onScroll={(e) => onScrollBar(e.currentTarget)} title="좌우로 끌어 시간대 이동">
+              <div style={{ width: `${(fullLen / domLen) * 100}%` }} />
             </div>
           )}
           <div className="price-head">

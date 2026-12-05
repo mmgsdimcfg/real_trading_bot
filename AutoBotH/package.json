@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-05] type=feat - v2.3.68_001: 타임라인 - 축소 / 확대 버튼과 확대 시 좌우 스크롤 막대 (평가 차트와 주가 차트가 함께 따라감), 다른 날 불러오기 후 주가 차트가 '불러오는 중'에 멈추던 문제 수정",
     "[2026-12-05] type=fix - v2.3.67_003: 틱 수집기 구독 누락은 감시목록 앞 40종목(KIS 웹소켓 한도)만 따짐 - 90종목 감시목록에서 5분마다 수집기를 재시작하던 문제 수정, 제어 탭에 '한도 밖 N종목' 표시",
     "[2026-12-05] type=style - v2.3.67_002: 데이터 작업 화면을 좌우 분할로 - 왼쪽에 작업 목록(상태 점 · 마지막 실행 · 소요)과 자동 실행 요약, 오른쪽에 선택한 작업(짧은 설명, 기준일 · 작업자 · 정지 · 시작 한 줄, 단계는 ① → ② → ③ 토글 칩 + Edge AI · 메일·카톡 칩, 실행 중 단계의 진행률 줄과 막대, 더 짧은 로그). 좁은 창은 1열",
     "[2026-12-05] type=feat - v2.3.67_001: 데이터 작업 - 미수집일 수집 추가 (장 마감 파이프라인과 별도): 시작일 ~ 종료일과 일수를 정하면 미수집 거래일을 최근 날짜부터 이전으로 데이터 수집(g001) + 일봉 이력(g025)만 연속 실행",
@@ -241,7 +242,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.67",
+  "version": "2.3.68",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -289,7 +290,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

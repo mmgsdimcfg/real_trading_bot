@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-05] type=feat (Toolbar (user 2026-12-05): 종목정보 / 순위 / 지수 / 뉴스 in one menu '정보 ▾', 관심(목록) / (타일) / (요약) in one
+//   menu '관심목록 ▾' (리스트 / 타일 / 요약); 차트 / 현재가 / 주문 stay buttons)
 // - [2026-11-24] type=feat (Toolbar: + 관심종목(요약) (watchsum) after 관심종목(타일))
 // - [2026-11-06] type=feat (Title bar (TermH style, frame:false): icon + HtsH, connection badges (실전 / 모의 / 데모, 조회 전용, realtime
 //   state), KOSPI / KOSDAQ ticker, ☰ (shared app-menu.js: 설정 = 로그인 정보, 종목 마스터 새로고침, 레이아웃 초기화, 업데이트 확인, HtsH 정보)
@@ -222,7 +224,43 @@ export function OpenWinList() {
   );
 }
 
-const OPEN: WinType[] = ['chart', 'quote', 'order', 'info', 'watch', 'watchtile', 'watchsum', 'rank', 'index', 'news'];
+const OPEN: WinType[] = ['chart', 'quote', 'order'];
+/** [2026-12-05] toolbar menus (user 2026-12-05): [menu label, tooltip, [window, item label][]] */
+const OPEN_MENUS: [string, string, [WinType, string][]][] = [
+  ['관심목록', '관심목록 창 열기 - 리스트 · 타일 · 요약', [['watch', '리스트'], ['watchtile', '타일'], ['watchsum', '요약']]],
+  ['정보', '종목정보 · 순위 · 지수 · 뉴스 창 열기', [['info', '종목정보'], ['rank', '순위'], ['index', '지수'], ['news', '뉴스']]],
+];
+
+/** [2026-12-05] a toolbar menu that opens one of a few windows (closes on a pick, a click outside or Esc) */
+function OpenMenu({ label, tip, items, onOpen }: { label: string; tip: string; items: [WinType, string][]; onOpen: (t: WinType) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useOutsideClose<HTMLSpanElement>(open, () => setOpen(false));
+  const openWins = useStore((s) => s.wins);
+  return (
+    <span className="dropdown" ref={ref}>
+      <button onClick={() => setOpen(!open)} title={tip}>
+        {label} ▾
+      </button>
+      {open && (
+        <span className="dd-menu" onMouseLeave={() => setOpen(false)}>
+          {items.map(([t, name]) => (
+            <button
+              key={t}
+              className={openWins.some((w) => w.type === t) ? 'on' : ''}
+              title={`${WIN_TITLE[t]} 창 열기`}
+              onClick={() => {
+                setOpen(false);
+                onOpen(t);
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
 const ARR: [ArrangeMode | 'min' | 'restore' | 'close', string][] = [
   ['cascade', '계단식'],
   ['tile', '바둑판식'],
@@ -257,6 +295,9 @@ export function Toolbar() {
         <button key={t} onClick={() => open(t, { code: active?.code || lastCode })} title={`${WIN_TITLE[t]} 창 열기`}>
           + {WIN_TITLE[t]}
         </button>
+      ))}
+      {OPEN_MENUS.map(([label, tip, items]) => (
+        <OpenMenu key={label} label={label} tip={tip} items={items} onOpen={(t) => open(t, { code: active?.code || lastCode })} />
       ))}
       <span className="tb-sep" />
       <span className="dropdown" ref={botRef}>
