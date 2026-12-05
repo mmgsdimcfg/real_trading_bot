@@ -60,6 +60,11 @@
  *   시작일 ~ 종료일 (default: the oldest saved date ~ yesterday) and 일수 (empty = all); r016 `job missing` lists the uncollected
  *   trading days of the range, and the job runs 데이터 수집(g001) + 일봉 이력(g025) for them from the most recent day back. No scan,
  *   r004 or forward logs. The step table shows each step's day, the last-run line the range and the days done
+ * - [2026-12-05] type=style - (user 2026-12-05) Split layout: the job list on the left (state dot + name, last start and time
+ *   under it) with the 자동 실행 summary under the list; the selected job on the right. Short description (the long one is the
+ *   tooltip), date / workers / 정지 / 시작 on one line, the pipeline steps as toggle chips ① → ② → ③ (+ Edge AI, + 메일·카톡)
+ *   instead of checkboxes, and while the job runs a progress line + bar of the running step read from the last "[i/n]" log line.
+ *   The log box is shorter. One column in a narrow window
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -124,6 +129,25 @@ const DESC: Record<string, string> = {
   history: '종목별 일봉 이력 갱신 · 차트 일/주/월봉',
   scan: '수집된 데이터로 종목 선별(g002) 후 감시목록 반영(r004)',
 };
+
+/** [2026-12-05] one-line description under the job name (DESC is its tooltip) */
+const DESC_SHORT: Record<string, string> = {
+  postclose: '① 수집 → ② 선별 → ③ 감시목록 반영 · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
+  backfill: '미수집 거래일을 최근 날짜부터 수집(g001 + g025) · 선별·감시목록은 바꾸지 않음',
+};
+
+/** [2026-12-05] the last "[i/n]" of the log -> progress of the running step */
+const logProgress = (lines: string[] | undefined): { i: number; n: number } | null => {
+  if (!lines) return null;
+  for (let k = lines.length - 1; k >= 0; k--) {
+    const m = /\[(\d+)\/(\d+)\]/.exec(lines[k]);
+    if (m && Number(m[2]) > 0) return { i: Number(m[1]), n: Number(m[2]) };
+  }
+  return null;
+};
+
+/** dot kind of a job state (left list) */
+const dotKind = (st: string | undefined) => (st === 'running' ? 'run' : st === 'done' ? 'ok' : st === 'failed' || st === 'done_with_errors' ? 'fail' : 'none');
 
 const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)' };
 
@@ -331,54 +355,92 @@ export function JobsView() {
 
   if (!connected) return <div className="control"><div className="empty">연결되어 있지 않습니다 - 설정/연결 탭에서 연결하세요.</div></div>;
 
-  return (
-    <div className="control jobs">
-      <section>
-        <h3>데이터 작업</h3>
-        <p className="subtitle">
-          {local ? '이 PC' : '라즈베리파이'}에서 실행 · 한 번에 한 작업만 실행됩니다
-          {running ? ` · 지금 실행 중: ${splitTitle(list?.jobs.find((j) => j.name === running)?.title || running)[0]}` : ''}
-        </p>
-        {err && <p className="err-text small">{err}</p>}
-        <table className="grid">
-          <thead>
-            <tr>
-              <th>작업</th>
-              <th>마지막 실행</th>
-              <th>상태</th>
-              <th>소요</th>
-            </tr>
-          </thead>
-          <tbody>
-            {(list?.jobs || [])
-              // a hidden job (collect / history / scan from the CLI) stays visible while it runs or is selected, so it can be stopped
-              .filter((j) => VISIBLE_JOBS.includes(j.name) || j.name === running || j.name === sel)
-              .sort((a, b) => (VISIBLE_JOBS.indexOf(a.name) + 1 || 99) - (VISIBLE_JOBS.indexOf(b.name) + 1 || 99))
-              .map((j) => {
-                const [name, code] = splitTitle(j.title);
-                return (
-                  <tr key={j.name} className={j.name === sel ? 'sel' : ''} onClick={() => setSel(j.name)}>
-                    <td>
-                      <b>{name}</b> {code && <span className="code-tag">{code}</span>}
-                    </td>
-                    <td className="mono" title={j.last?.args?.date ? `기준일 ${j.last.args.date}` : ''}>
-                      {isoShow(j.last?.started_at)}
-                    </td>
-                    <td>
-                      <span className={stateClass(j.last?.state)}>{j.last ? stateText(j.last.state) : '없음'}</span>
-                    </td>
-                    <td className="mono">{j.last ? dur(j.last.started_at, j.last.finished_at) : ''}</td>
-                  </tr>
-                );
-              })}
-          </tbody>
-        </table>
-      </section>
+  /** [2026-12-05] progress of the running step (selected job only) */
+  const runStep = running === sel ? last?.steps.find((s) => s.state === 'running') : undefined;
+  const prog = running === sel ? logProgress(log?.lines) : null;
+  const pct = prog ? Math.min(100, Math.round((prog.i / prog.n) * 100)) : 0;
+  const stepChips: { k: StepKey; num: string; name: string; code: string; title: string }[] = [
+    { k: 'collect', num: '①', name: '데이터 수집', code: 'g001', title: '분봉·일봉 수집(g001) + 일봉 이력 갱신(g025) + HI52 신호 기록(g042, 52주 신고가 스윙 신호, 주문 없음) + 52주 고점 기록(g048, 월말 상위 30% 6개월 보유 전진 기록, 주문 없음) + HI52 모의계좌(g049, 10슬롯 40일 보유 모의 계좌와 무작위 비교 계좌, 주문 없음) + VWAP 재돌파 기록(g055, 급락 후 VWAP 재돌파·30분 유지 전진 기록, 주문 없음) · KIS API 전 종목, 오래 걸림 · 이미 수집된 날짜는 기본으로 꺼짐 (켜면 끝난 종목은 건너뛰고 이어받음)' },
+    { k: 'scan', num: '②', name: '종목 선별', code: 'g002', title: '감시 종목 선별(g002) · 기준일 폴더에 선별 파일(_D_picks.txt, 리포트)을 만듭니다 · 이어서 선정 성과 기록(g047: 선정 종목·시장 필터 상태 기록과 1/5/10/20일 성과 리포트, 주문 없음) · 선정 병행 기록(g061: 다른 선별 프로파일이 그날 골랐을 종목을 따로 기록해 나중에 비교, 선별 파일·감시목록·주문 영향 없음) · 감시목록 파일(r004)은 ③이 씁니다' },
+    { k: 'apply', num: '③', name: '감시목록 반영', code: 'r004', title: '기준일의 선별 결과를 감시목록 파일(r004)로 저장 · 기존 파일은 watchlist_backup/에 백업 · r003 재시작 후 반영 · 과거 날짜는 기본으로 꺼짐' },
+  ];
+  const shownJobs = (list?.jobs || [])
+    // a hidden job (collect / history / scan from the CLI) stays visible while it runs or is selected, so it can be stopped
+    .filter((j) => VISIBLE_JOBS.includes(j.name) || j.name === running || j.name === sel)
+    .sort((a, b) => (VISIBLE_JOBS.indexOf(a.name) + 1 || 99) - (VISIBLE_JOBS.indexOf(b.name) + 1 || 99));
 
-      <section>
-        <h3>{splitTitle(selRow?.title || sel)[0]}</h3>
-        <p className="subtitle">{DESC[sel]}</p>
-        {pipeline && <p className="small data-line">{dataLine()}</p>}
+  return (
+    <div className="control jobs jobs-split">
+      <aside className="jobs-side">
+        <div className="jobs-side-head">
+          <b>데이터 작업</b>
+          <span className="muted small">{local ? '이 PC' : '라즈베리파이'} · 한 번에 하나</span>
+        </div>
+        {err && <p className="err-text small">{err}</p>}
+        <div className="job-list">
+          {shownJobs.map((j) => {
+            const [name] = splitTitle(j.title);
+            const kind = dotKind(j.last?.state);
+            return (
+              <button type="button" key={j.name} className={`job-item${j.name === sel ? ' sel' : ''}`} onClick={() => setSel(j.name)} title={j.title}>
+                <span className="job-item-name">
+                  <i className={`job-dot ${kind}`} />
+                  {name}
+                </span>
+                <span className="job-item-sub" title={j.last?.args?.date ? `기준일 ${j.last.args.date}` : ''}>
+                  {j.last ? (
+                    <>
+                      {kind === 'run' ? <span className="run-text">실행 중</span> : kind === 'fail' ? <span className="err-text">{stateText(j.last.state)}</span> : isoShow(j.last.started_at)} · {dur(j.last.started_at, j.last.finished_at)}
+                    </>
+                  ) : (
+                    '실행 기록 없음'
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        {local && (
+          <div className="jobs-auto">
+            <div className="jobs-auto-head">자동 실행</div>
+            <div className="jobs-auto-row" title={sched?.lastCollectorMsg || ''}>
+              <span>틱 수집기</span>
+              <span className="muted">{settings?.autoCollector ? (nxtOn ? '평일 07:55~19:55' : '평일 08:45~15:35') : '꺼짐'}</span>
+            </div>
+            {sched?.lastCollectorMsg && <div className="jobs-auto-msg" title={sched.lastCollectorMsg}>{sched.lastCollectorMsg}</div>}
+            <div
+              className="jobs-auto-row"
+              title={settings?.autoPostclose ? `거래일 ${postcloseAt(settings, nxtOn)} 이후 1회 (${nxtOn ? '프리/애프터 포함' : '정규장만'} 운용) (r003 종료 후, ①②③ 전부)${settings.postcloseEdgeAi ? ' + Edge AI' : ''}${settings.postcloseEmail ? ' + 선별 결과 메일 · 카카오톡' : ''}` : ''}
+            >
+              <span>장 마감 작업</span>
+              <span className="muted">
+                {settings?.autoPostclose ? `${postcloseAt(settings, nxtOn)}${settings.postcloseEdgeAi ? ' + AI' : ''}${settings.postcloseEmail ? ' + 메일' : ''}` : '꺼짐'}
+              </span>
+            </div>
+            {sched?.lastPostcloseMsg && <div className="jobs-auto-msg" title={sched.lastPostcloseMsg}>{sched.lastPostcloseMsg}</div>}
+            <div className="jobs-auto-row">
+              <span>감시목록 복사</span>
+              <span className="muted">{settings?.syncWatchlistToPeer ? '장 마감 후' : '꺼짐'}</span>
+            </div>
+            {sched?.lastSyncMsg && (
+              <div className={`jobs-auto-msg${/fail|실패|않았/.test(sched.lastSyncMsg) ? ' err-text' : ''}`} title={sched.lastSyncMsg}>
+                {sched.lastSyncMsg}
+              </div>
+            )}
+            <button className="linklike small" onClick={() => setTab('settings')} title='설정/연결 탭의 "실행 위치 / 자동 실행"에서 바꿉니다'>
+              자동 실행 설정
+            </button>
+          </div>
+        )}
+      </aside>
+
+      <section className="jobs-main">
+        <div className="jobs-main-head">
+          <h3>{splitTitle(selRow?.title || sel)[0]}</h3>
+          <span className="muted small" title={DESC[sel]}>
+            {DESC_SHORT[sel] || DESC[sel]}
+          </span>
+        </div>
         <div className="job-form">
           {backfill ? (
             <>
@@ -411,44 +473,49 @@ export function JobsView() {
               type="number"
               min={1}
               max={32}
-              style={{ width: 120 }}
+              style={{ width: 110 }}
               value={workers}
               onChange={(e) => setWorkers(e.target.value)}
               placeholder="작업자 수"
               title="g001 수집 스레드 / Edge AI 프로세스 수 (비우면 기본값)"
             />
           )}
-          {pipeline && (
-            <div className="steps">
-              <label className="check step" title="분봉·일봉 수집(g001) + 일봉 이력 갱신(g025) + HI52 신호 기록(g042, 52주 신고가 스윙 신호, 주문 없음) + 52주 고점 기록(g048, 월말 상위 30% 6개월 보유 전진 기록, 주문 없음) + HI52 모의계좌(g049, 10슬롯 40일 보유 모의 계좌와 무작위 비교 계좌, 주문 없음) + VWAP 재돌파 기록(g055, 급락 후 VWAP 재돌파·30분 유지 전진 기록, 주문 없음) · KIS API 전 종목, 오래 걸림 · 이미 수집된 날짜는 기본으로 꺼짐 (켜면 끝난 종목은 건너뛰고 이어받음)">
-                <input type="checkbox" checked={step.collect} onChange={(e) => choose('collect', e.target.checked)} />
-                <span className="step-num">1</span> 데이터 수집<span className="code-tag step-code">(g001)</span>
-              </label>
-              <label className="check step" title="감시 종목 선별(g002) · 기준일 폴더에 선별 파일(_D_picks.txt, 리포트)을 만듭니다 · 이어서 선정 성과 기록(g047: 선정 종목·시장 필터 상태 기록과 1/5/10/20일 성과 리포트, 주문 없음) · 선정 병행 기록(g061: 다른 선별 프로파일이 그날 골랐을 종목을 따로 기록해 나중에 비교, 선별 파일·감시목록·주문 영향 없음) · 감시목록 파일(r004)은 ③이 씁니다">
-                <input type="checkbox" checked={step.scan} onChange={(e) => choose('scan', e.target.checked)} />
-                <span className="step-num">2</span> 종목 선별<span className="code-tag step-code">(g002)</span>
-              </label>
-              <label className="check step" title="기준일의 선별 결과를 감시목록 파일(r004)로 저장 · 기존 파일은 watchlist_backup/에 백업 · r003 재시작 후 반영 · 과거 날짜는 기본으로 꺼짐">
-                <input type="checkbox" checked={step.apply} onChange={(e) => choose('apply', e.target.checked)} />
-                <span className="step-num">3</span> 감시목록 반영<span className="code-tag step-code">(r004)</span>
-              </label>
-              <label className="check" title="③ 감시목록 반영(r004) 뒤에 Edge AI 재학습(g013/g014/g024)을 이어서 실행">
-                <input type="checkbox" checked={edgeAi} onChange={(e) => setEdgeAi(e.target.checked)} /> Edge AI 포함
-              </label>
-              <label className="check" title={`② 종목 선별(g002)이 끝나면 선별 종목(본문)과 리포트 파일(첨부)을 이메일로 전송 (g002 --notify-email) · 카카오톡으로도 종목코드와 종목명을 전송 · ${local ? '이 PC' : '라즈베리파이'}의 ~/.mail/mail_config.json 설정 필요, 카카오톡은 같은 곳의 ~/.kakao 로그인 파일이 있을 때만 (없으면 메일만) · ②를 켜야 보냅니다 · 전송 결과는 아래 로그의 [EMAIL] / [KAKAO] 줄 (실패해도 작업은 계속)`}>
-                <input type="checkbox" checked={step.scan && email} disabled={!step.scan} onChange={(e) => setEmail(e.target.checked)} /> 선별 결과 메일 · 카카오톡
-              </label>
-            </div>
-          )}
           {busy && <i className="spinner" />}
           <span className="push-right" />
-          <button className="primary wide" disabled={busy || !!running || !!problem} title={running ? '다른 작업이 실행 중입니다' : problem} onClick={() => void start()}>
-            시작
-          </button>
-          <button className="wide" disabled={busy || running !== sel} onClick={() => void stop()}>
+          <button disabled={busy || running !== sel} onClick={() => void stop()}>
             정지
           </button>
+          <button className="primary" disabled={busy || !!running || !!problem} title={running ? '다른 작업이 실행 중입니다' : problem} onClick={() => void start()}>
+            시작
+          </button>
         </div>
+        {pipeline && (
+          <div className="step-chips">
+            {stepChips.map((c, i) => (
+              <span key={c.k} className="step-chip-wrap">
+                {i > 0 && <span className="step-arrow">›</span>}
+                <button type="button" className={`step-chip${step[c.k] ? ' on' : ''}`} aria-pressed={step[c.k]} title={c.title} onClick={() => choose(c.k, !step[c.k])}>
+                  {c.num} {c.name}
+                  <span className="code-tag step-code">({c.code})</span>
+                </button>
+              </span>
+            ))}
+            <span className="step-gap" />
+            <button type="button" className={`step-chip${edgeAi ? ' on' : ''}`} aria-pressed={edgeAi} title="③ 감시목록 반영(r004) 뒤에 Edge AI 재학습(g013/g014/g024)을 이어서 실행" onClick={() => setEdgeAi(!edgeAi)}>
+              + Edge AI
+            </button>
+            <button
+              type="button"
+              className={`step-chip${step.scan && email ? ' on' : ''}`}
+              aria-pressed={step.scan && email}
+              disabled={!step.scan}
+              title={`② 종목 선별(g002)이 끝나면 선별 종목(본문)과 리포트 파일(첨부)을 이메일로 전송 (g002 --notify-email) · 카카오톡으로도 종목코드와 종목명을 전송 · ${local ? '이 PC' : '라즈베리파이'}의 ~/.mail/mail_config.json 설정 필요, 카카오톡은 같은 곳의 ~/.kakao 로그인 파일이 있을 때만 (없으면 메일만) · ②를 켜야 보냅니다 · 전송 결과는 아래 로그의 [EMAIL] / [KAKAO] 줄 (실패해도 작업은 계속)`}
+              onClick={() => setEmail(!email)}
+            >
+              + 메일 · 카톡
+            </button>
+          </div>
+        )}
         {pipeline && (
           <p className="small plan-line">
             {problem ? (
@@ -465,6 +532,7 @@ export function JobsView() {
             {msg && <span className="muted"> · {msg}</span>}
           </p>
         )}
+        {pipeline && <p className="small data-line">{dataLine()}</p>}
         {backfill && (
           <p className="small plan-line">
             {problem ? (
@@ -487,6 +555,26 @@ export function JobsView() {
           </p>
         )}
         {!pipeline && !backfill && msg && <p className="muted small">{msg}</p>}
+        {running === sel && (
+          <div className="job-progress">
+            <div className="job-progress-line">
+              <i className="job-dot run" />
+              <b>{runStep ? STEP_LABEL[runStep.name] || runStep.name : '실행 중'}</b>
+              {runStep?.date && <span className="muted mono">{md(runStep.date)}</span>}
+              {prog && (
+                <span className="muted">
+                  {num(prog.i)} / {num(prog.n)} · {pct}%
+                </span>
+              )}
+              <span className="push-right muted mono">{dur(runStep?.started_at || last?.started_at, null)}</span>
+            </div>
+            {prog && (
+              <div className="job-bar">
+                <i style={{ width: `${pct}%` }} />
+              </div>
+            )}
+          </div>
+        )}
         {pipeline && infoOk?.picks && (
           <div className="picks">
             <div className="picks-head">
@@ -520,9 +608,9 @@ export function JobsView() {
         )}
         {last && (
           <>
-            <p className="muted small">
+            <p className="muted small last-line">
               마지막 실행 {isoShow(last.started_at)}
-              {last.args?.scheduled === true && <b title="스케줄러가 시작한 실행입니다 · 실행 단계는 설정/연결 탭의 자동 실행 설정을 따릅니다 (위 체크박스와 무관)"> · 자동 실행 (스케줄러)</b>}
+              {last.args?.scheduled === true && <b title="스케줄러가 시작한 실행입니다 · 실행 단계는 설정/연결 탭의 자동 실행 설정을 따릅니다 (위 단계 선택과 무관)"> · 자동 실행 (스케줄러)</b>}
               {last.args?.scheduled === false && <b title="[시작] 버튼 또는 명령줄로 시작한 실행입니다"> · 수동 실행</b>}
               {last.name === 'backfill' ? (
                 <>
@@ -532,45 +620,44 @@ export function JobsView() {
               ) : (
                 <>{' '}· 기준일 {last.args?.date}</>
               )}
-              {last.steps.length && last.name !== 'backfill' ? ` · ${last.steps.map((s) => STEP_LABEL[s.name] || s.name).join(' → ')}` : ''}
               {last.args?.email ? ' · 선별 결과 메일 · 카카오톡 전송' : ''}
+              {pipeline && last.args?.scheduled === true && <span title="자동 실행의 단계(Edge AI·메일 포함 여부)는 설정/연결 탭의 자동 실행 설정을 따릅니다 - 위 단계 선택은 [시작]으로 직접 실행할 때만 적용됩니다."> · 단계는 자동 실행 설정을 따름</span>}
             </p>
-            {pipeline && last.args?.scheduled === true && (
-              <p className="muted small">자동 실행의 단계(Edge AI·메일 포함 여부)는 설정/연결 탭의 자동 실행 설정을 따릅니다 - 위 체크박스는 [시작]으로 직접 실행할 때만 적용됩니다.</p>
-            )}
             {last.error && <p className={last.state === 'failed' ? 'err-text small' : 'muted small'}>{last.error}</p>}
             {last.note && <p className="warn-text small">{last.note}</p>}
-            <table className="grid">
-              <thead>
-                <tr>
-                  <th>단계</th>
-                  <th>상태</th>
-                  <th>rc</th>
-                  <th>소요</th>
-                  <th>명령</th>
-                </tr>
-              </thead>
-              <tbody>
-                {last.steps.map((s, i) => (
-                  <tr key={`${s.name}-${i}`} className="nohover">
-                    <td>
-                      {STEP_LABEL[s.name] || s.name}
-                      {s.date && <span className="muted mono"> · {md(s.date)}</span>}
-                    </td>
-                    <td>
-                      <span className={stateClass(s.state)}>{stateText(s.state)}</span>
-                    </td>
-                    <td className="mono">{s.rc ?? ''}</td>
-                    <td className="mono" title={s.started_at ? `시작 ${isoShow(s.started_at)}` : ''}>
-                      {dur(s.started_at, s.finished_at)}
-                    </td>
-                    <td className="mono wrap" title={s.argv.join(' ')}>
-                      {s.argv.length ? shortCmd(s.argv) : <span className="muted">{s.note || ''}</span>}
-                    </td>
+            {last.steps.length > 0 && (
+              <table className="grid job-steps">
+                <thead>
+                  <tr>
+                    <th>단계</th>
+                    <th>상태</th>
+                    <th>rc</th>
+                    <th>소요</th>
+                    <th>명령</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {last.steps.map((s, i) => (
+                    <tr key={`${s.name}-${i}`} className="nohover">
+                      <td>
+                        {STEP_LABEL[s.name] || s.name}
+                        {s.date && <span className="muted mono"> · {md(s.date)}</span>}
+                      </td>
+                      <td>
+                        <span className={stateClass(s.state)}>{stateText(s.state)}</span>
+                      </td>
+                      <td className="mono">{s.rc ?? ''}</td>
+                      <td className="mono" title={s.started_at ? `시작 ${isoShow(s.started_at)}` : ''}>
+                        {dur(s.started_at, s.finished_at)}
+                      </td>
+                      <td className="mono wrap" title={s.argv.join(' ')}>
+                        {s.argv.length ? shortCmd(s.argv) : <span className="muted">{s.note || ''}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
             {pipeline && last.state.startsWith('done') && lastApplied && last.steps.some((s) => s.name === 'apply' && s.state === 'done') && (
               <p className="small">
                 새 감시목록은{' '}
@@ -595,6 +682,7 @@ export function JobsView() {
         <div
           className="log-box mono"
           ref={logBox}
+          title={log?.log || ''}
           onScroll={(e) => {
             const el = e.currentTarget;
             logStick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
@@ -602,27 +690,8 @@ export function JobsView() {
         >
           {log?.lines?.length ? log.lines.map((l, i) => <div key={i}>{l}</div>) : <span className="muted">로그 없음</span>}
         </div>
-        {log?.log && <p className="muted small mono">{log.log}</p>}
+        {log?.log && <p className="muted small mono log-path">{log.log}</p>}
       </section>
-
-      {local && (
-        <section>
-          <h3>자동 실행 (이 PC, 앱이 켜져 있을 때)</h3>
-          <ul className="small">
-            <li>
-              틱 수집기: {settings?.autoCollector ? (nxtOn ? '평일 07:55~19:55 5분마다 확인해 없으면 시작 (KRX 정규장 + NXT 08:00~20:00)' : '평일 08:45~15:35 5분마다 확인해 없으면 시작 (정규장만 - KRX)') : '꺼짐'} {sched?.lastCollectorMsg && <span className="muted">- {sched.lastCollectorMsg}</span>}
-            </li>
-            <li>
-              장 마감 작업: {settings?.autoPostclose ? `거래일 ${postcloseAt(settings, nxtOn)} 이후 1회 (${nxtOn ? '프리/애프터 포함' : '정규장만'} 운용) (r003 종료 후, ①②③ 전부)${settings.postcloseEdgeAi ? ' + Edge AI' : ''}${settings.postcloseEmail ? ' + 선별 결과 메일 · 카카오톡' : ''}` : '꺼짐'}{' '}
-              {sched?.lastPostcloseMsg && <span className="muted">- {sched.lastPostcloseMsg}</span>}
-            </li>
-            <li>
-              라즈베리파이로 감시목록 복사: {settings?.syncWatchlistToPeer ? '장 마감 작업 완료 후' : '꺼짐'} {sched?.lastSyncMsg && <span className="muted">- {sched.lastSyncMsg}</span>}
-            </li>
-          </ul>
-          <p className="muted small">설정/연결 탭의 "실행 위치 / 자동 실행"에서 바꿉니다.</p>
-        </section>
-      )}
     </div>
   );
 }

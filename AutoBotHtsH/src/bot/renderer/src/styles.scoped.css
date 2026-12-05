@@ -18,6 +18,8 @@
  *   (white on dark, black on light), sidebar groups with icons and a rounded highlight, flat sections split by rules (title +
  *   .subtitle) instead of cards, tables with plain muted headers and row rules, state as dot + text (.st), muted script codes
  *   (.code-tag), title bar with the secondary items on the right as one "a · b · c" line; base font 14px
+ * - [2026-12-05] type=style - Data jobs split layout (.jobs-split / .jobs-side / .job-item / .jobs-auto / .jobs-main), pipeline
+ *   step toggle chips (.step-chip), running-step progress line and bar (.job-progress / .job-bar); one column under 860px
  */
 
 .bot-root {
@@ -1056,6 +1058,61 @@
 .bot-root .step-num { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--border); font-size: var(--fs); color: var(--text-2); }
 .bot-root .plan-line { margin: -10px 0 14px; }
 .bot-root .ok-text { color: var(--st-pass); }
+/* [2026-12-05] (user 2026-12-05) data jobs split layout: job list + 자동 실행 on the left, the selected job on the right */
+.bot-root .control.jobs-split { display: grid; grid-template-columns: 248px minmax(0, 1fr); overflow: hidden; padding: 0; }
+.bot-root .jobs-side { border-right: 1px solid var(--border); padding: 18px 12px 16px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.bot-root .jobs-side-head { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 10px; }
+.bot-root .jobs-side-head b { font-size: var(--fs); }
+.bot-root .job-list { display: flex; flex-direction: column; gap: 2px; }
+.bot-root .job-item { display: flex; flex-direction: column; align-items: stretch; gap: 2px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; text-align: left; font-weight: 400; }
+.bot-root .job-item:hover:not(.sel) { background: var(--hover); }
+.bot-root .job-item.sel { background: var(--nav-active); }
+.bot-root .job-item-name { display: flex; align-items: center; gap: 8px; font-size: var(--fs); color: var(--text); }
+.bot-root .job-item.sel .job-item-name { font-weight: 600; }
+.bot-root .job-item-sub { padding-left: 15px; font-size: var(--fs); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.bot-root .job-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: transparent; border: 1px solid var(--text-3); box-sizing: border-box; }
+.bot-root .job-dot.ok { background: var(--st-pass); border-color: var(--st-pass); }
+.bot-root .job-dot.run { background: var(--st-hold); border-color: var(--st-hold); }
+.bot-root .job-dot.fail { background: var(--st-fail); border-color: var(--st-fail); }
+.bot-root .run-text { color: var(--st-hold); }
+.bot-root .jobs-auto { margin-top: 14px; padding: 12px 10px 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px; font-size: var(--fs); }
+.bot-root .jobs-auto-head { color: var(--text-3); margin-bottom: 2px; }
+.bot-root .jobs-auto-row { display: flex; justify-content: space-between; gap: 8px; color: var(--text-2); }
+.bot-root .jobs-auto-msg { color: var(--text-3); font-size: var(--fs); margin: -2px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-root .jobs-auto .linklike { align-self: flex-start; margin-top: 6px; color: var(--text-3); }
+.bot-root .control.jobs-split section.jobs-main { margin: 0; padding: 18px 22px 26px; border-bottom: none; overflow: auto; min-width: 0; }
+.bot-root .jobs-main-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.bot-root .control.jobs-split .jobs-main-head h3 { margin: 0; }
+.bot-root .jobs-main .job-form { gap: 8px; margin: 0 0 10px; }
+.bot-root .jobs-main .job-form input { padding: 6px 12px; }
+.bot-root .jobs-main .dp-field { padding: 6px 12px; width: 150px; }
+.bot-root .jobs-main .job-form button { padding: 6px 18px; border-radius: 8px; }
+.bot-root .step-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+.bot-root .step-chip-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.bot-root .step-arrow { color: var(--text-3); }
+.bot-root .step-gap { width: 10px; }
+.bot-root .step-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-3); font-weight: 400; font-size: var(--fs); }
+.bot-root .step-chip:hover:not(:disabled):not(.on) { color: var(--text-2); border-color: var(--text-3); }
+.bot-root .step-chip.on { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.bot-root .step-chip.on .code-tag { color: inherit; opacity: .75; }
+.bot-root .step-chip:disabled { opacity: .5; cursor: default; }
+.bot-root .jobs-main .plan-line { margin: 0 0 4px; }
+.bot-root .jobs-main .data-line { margin: 0 0 12px; }
+.bot-root .job-progress { margin: 4px 0 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.bot-root .job-progress-line { display: flex; align-items: center; gap: 10px; font-size: var(--fs); }
+.bot-root .job-progress-line b { font-weight: 600; }
+.bot-root .job-bar { margin-top: 8px; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.bot-root .job-bar i { display: block; height: 100%; background: var(--st-hold); border-radius: 3px; transition: width .4s; }
+.bot-root .jobs-main .last-line { margin: 4px 0 6px; }
+.bot-root .jobs-main .grid.job-steps { font-size: var(--fs); }
+.bot-root .jobs-main .grid.job-steps th, .bot-root .jobs-main .grid.job-steps td { padding: 6px 10px; }
+.bot-root .jobs-main .log-box { margin-top: 10px; max-height: 240px; }
+.bot-root .jobs-main .log-path { margin: 4px 0 0; }
+@media (max-width: 860px) {
+  .bot-root .control.jobs-split { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+  .bot-root .jobs-side { border-right: none; border-bottom: 1px solid var(--border); overflow: visible; }
+  .bot-root .control.jobs-split section.jobs-main { overflow: visible; }
+}
 
 /* [2026-11-12] NXT-tradable symbol mark */
 .bot-root .nxt-tag { display: inline-block; padding: 0 4px; border-radius: 3px; font-size: calc(var(--fs) - 3px); font-weight: 700; line-height: 14px; letter-spacing: 0.2px; vertical-align: 1px; border: 1px solid var(--accent); color: var(--accent); }
