@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-05] type=feat - v2.3.67_001: 데이터 작업 - 미수집일 수집 추가 (장 마감 파이프라인과 별도): 시작일 ~ 종료일과 일수를 정하면 미수집 거래일을 최근 날짜부터 이전으로 데이터 수집(g001) + 일봉 이력(g025)만 연속 실행",
     "[2026-12-04] type=style - v2.3.66_002: 왼쪽 메뉴도 공통 세그먼트 모양으로 - 그룹마다 둥근 상자, 현재 탭은 진한 채움 (그룹 제목은 상자 위)",
     "[2026-12-04] type=style - v2.3.66_001: 세그먼트 · 탭 버튼을 모두 타임라인 방식 선택과 같은 모양으로 통일 (둥근 상자 안의 둥근 버튼, 선택은 진한 채움). 매매 결과 화면의 Edge AI · VWAP 색을 다른 화면과 같게 (보라 · 청록)",
     "[2026-12-04] type=style - v2.3.65_004: 규칙 매매 색을 모든 화면에서 회색으로 통일 (매매 방식 카드 · 매매 방식 보드 · 매매 결과 차트와 KPI)",
@@ -238,7 +239,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.66",
+  "version": "2.3.67",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -286,7 +287,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

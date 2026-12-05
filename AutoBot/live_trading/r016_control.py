@@ -35,6 +35,8 @@
                                    postclose = 수집 -> 이력 -> 선별 -> r004 반영, --no-* 로 단계를 뺀다)
   job data --date D                그 날짜 폴더의 수집 데이터 유무 + g002 선별 결과 (r021) + r004 와의 비교 블록(r004: scan_date,
                                    same_codes, applied, count, mtime)
+  job missing --since A --date B   [2026-12-05] 범위 안의 미수집 거래일 (최근 먼저). job start backfill --since A --date B [--days N]
+                                   = 그 날짜들을 최근부터 g001 + g025 로 연속 수집 (r021 backfill)
 
 서비스 백엔드: Linux = systemd --user autobot-r003.service, Windows = r020_supervisor.py (분리 실행 감시 프로세스, 같은 상태 JSON).
 AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는 /proc 이 없어 r003/g011 실행 여부를 각자의 단일 실행

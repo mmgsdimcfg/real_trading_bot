@@ -329,3 +329,103 @@ class TestApplyGuard(unittest.TestCase):
             st = self._run(root, "raise SystemExit(9)", r021.JobArgs(date="20261110", collect=False, scan=False))
             self.assertEqual([(s["name"], s["state"]) for s in st["steps"]], [("apply", "done")])
             self.assertIs(st["args"]["scheduled"], False)  # [2026-11-11] manual run; --scheduled -> True
+
+
+class TestBackfill(unittest.TestCase):
+    """[2026-12-05] backfill (미수집일 수집): collect + history for each uncollected trading day of --since..--date, newest first
+    (user 2026-12-05), at most --days of them."""
+
+    @staticmethod
+    def _root(tmp: str) -> Path:
+        root = Path(tmp)
+        for ymd, files in {"20261201": ["_20261201_collected.txt", "005930_x_10s.txt"],   # collected
+                           "20261202": ["005930_x_10s.txt"],                               # interrupted run
+                           "20261128": ["today_buys.txt"]}.items():                        # a Saturday folder
+            d = root / "data" / ymd
+            d.mkdir(parents=True)
+            for f in files:
+                (d / f).write_text("x\n", encoding="utf-8")
+        return root
+
+    def test_missing_dates(self):
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(r021, "is_trading_day", side_effect=lambda d: d not in ("20261128", "20261129", "20261203")):
+            paths = r021.Paths(self._root(tmp))
+            out = r021.missing_dates(paths, "20261127", "20261205", today="20261205")
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["until"], "20261204")                       # today and later are the post-close job's
+            self.assertEqual(out["dates"], ["20261204", "20261202", "20261130", "20261127"])
+            self.assertEqual(out["partial"], ["20261202"])
+            self.assertEqual(out["trading_days"], 5)
+            self.assertEqual(r021.missing_dates(paths, "20261205", "20261205", today="20261205")["dates"], [])
+            self.assertFalse(r021.missing_dates(paths, "20241201", "20261204", today="20261205")["ok"])   # too long
+            self.assertFalse(r021.missing_dates(paths, "2026-12-01", "20261204")["ok"])
+
+    def test_runner_collects_each_day_and_stops_after_a_failed_collect(self):
+        import tempfile
+        from unittest import mock
+
+        steps = {"collect": r021.Step("collect", lambda a, rc: ["-c", "raise SystemExit(1)" if a.date == "20261202" else "print('c')"]),
+                 "history": r021.Step("history", lambda a, rc: ["-c", "print('h')"], required=False, after_failure=True)}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(r021.STEPS, steps), \
+                mock.patch.object(r021, "is_trading_day", return_value=True), mock.patch.object(r021, "_today", return_value="20261205"):
+            paths = r021.Paths(Path(tmp))
+            rc = r021.run_detached_entry("backfill", r021.JobArgs(date="20261203", since="20261201"), "t", paths)
+            st = r021.read_state(paths, "backfill")
+        self.assertEqual(rc, 1)
+        self.assertEqual(st["state"], "failed")
+        self.assertEqual(st["args"]["dates"], ["20261203", "20261202", "20261201"])
+        self.assertEqual(st["args"]["since"], "20261201")
+        self.assertEqual([(s["name"], s["date"], s["state"]) for s in st["steps"]],
+                         [("collect", "20261203", "done"), ("history", "20261203", "done"),
+                          ("collect", "20261202", "failed"), ("history", "20261202", "done")])
+        self.assertIn("collect 20261202 failed", st["error"])
+        self.assertIn("20261201", st["error"])
+
+    def test_runner_done_and_start_argv(self):
+        import tempfile
+        from unittest import mock
+
+        steps = {n: r021.Step(n, lambda a, rc: ["-c", "print('ok')"]) for n in ("collect", "history")}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(r021.STEPS, steps), \
+                mock.patch.object(r021, "is_trading_day", return_value=True), mock.patch.object(r021, "_today", return_value="20261205"),                 mock.patch.object(r021, "START_CONFIRM_SEC", 0.3):
+            paths = r021.Paths(Path(tmp))
+            self.assertEqual(r021.run_detached_entry("backfill", r021.JobArgs(date="20261205", since="20261202", days=2), "t", paths), 0)
+            st = r021.read_state(paths, "backfill")
+            self.assertEqual(st["state"], "done")
+            self.assertEqual((st["args"]["days"], st["args"]["dates"]), (2, ["20261204", "20261203"]))   # the 2 most recent
+            self.assertEqual([s["date"] for s in st["steps"]], ["20261204", "20261204", "20261203", "20261203"])
+            seen: list = []
+            out = r021.start_job(paths, "backfill", r021.JobArgs(date="20261204", since="20261202", days=1), "t",
+                                 spawn=lambda argv, **k: seen.append(argv) or 1)
+            self.assertFalse(out["ok"])                                       # the runner never starts in this test
+            self.assertIn("--since", seen[0])
+            self.assertEqual(seen[0][seen[0].index("--since") + 1], "20261202")
+            self.assertEqual(seen[0][seen[0].index("--days") + 1], "1")
+            for d in ("20261203", "20261204"):                                 # all collected -> refused before spawning
+                (Path(tmp) / "data" / d).mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / "data" / d / f"_{d}_collected.txt").write_text("x\n", encoding="utf-8")
+            out = r021.start_job(paths, "backfill", r021.JobArgs(date="20261204", since="20261203"), "t", spawn=lambda *a, **k: 1)
+            self.assertIn("no uncollected trading day", out["error"])
+            out = r021.start_job(paths, "backfill", r021.JobArgs(date="20261204"), "t", spawn=lambda *a, **k: 1)
+            self.assertFalse(out["ok"])                                       # no --since
+
+    def test_cli_missing_action(self):
+        import argparse
+        import tempfile
+        from unittest import mock
+
+        sub = argparse.ArgumentParser().add_subparsers(dest="cmd")
+        r021.add_job_parser(sub)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(r021, "is_trading_day", return_value=True), \
+                mock.patch.object(r021, "_today", return_value="20261205"):
+            ns = sub.choices["job"].parse_args(["missing", "--since", "20261203", "--date", "20261204"])
+            out, rc = r021.run_job_command(ns, "t", r021.Paths(Path(tmp)))
+            self.assertEqual((rc, out["dates"]), (0, ["20261204", "20261203"]))
+            ns = sub.choices["job"].parse_args(["start", "backfill", "--since", "20261203", "--days", "3"])
+            self.assertEqual((r021._job_args(ns, "20261204").since, r021._job_args(ns, "20261204").days), ("20261203", 3))
+            out, rc = r021.run_job_command(sub.choices["job"].parse_args(["missing"]), "t", r021.Paths(Path(tmp)))
+            self.assertEqual(rc, 2)

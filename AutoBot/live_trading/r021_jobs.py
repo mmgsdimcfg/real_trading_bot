@@ -48,9 +48,23 @@ CPU 를 많이 쓰는 일이다.
   [2026-11-11] --scheduled: 앱 스케줄러(자동 실행)가 시작한 작업이라는 표시 - 상태 파일 args.scheduled 에만 기록되고 실행
     내용은 같다 (앱이 마지막 실행을 "자동 실행 / 수동 실행"으로 구분해 보여준다).
 
+  [2026-12-05] backfill   미수집일 수집: --since A --date B 사이의 거래일(주말 / r014 휴장일 제외, 오늘 제외) 중 g001 완료 표시
+    (_D_collected.txt)가 없는 날짜마다 collect(g001 --date D) -> history(g025 --append D) 를 최근 날짜부터 이전 날짜로 실행한다
+    (사용자 2026-12-05). --days N 이면 그중 최근 N일만. 장 마감
+    파이프라인의 선별 / 감시목록 / 전진 기록(hi52 등)은 하지 않는다 (과거 날짜를 live 기록으로 남기지 않게). collect 가 실패하면
+    그 날짜의 history 만 하고 남은 날짜는 건너뛴다(failed) - 다시 시작하면 g001 이 끝난 종목을 건너뛰고 이어받는다.
+    r016 job missing --since A --date B   그 범위의 미수집 거래일 목록 (읽기 전용, 앱 미리보기)
+
 파일: <runtime>/data/jobs/<NAME>.json (상태), <NAME>.stop (정지 요청), <runtime>/log/jobs/<YYYYMMDD>/<NAME>_<HHMMSS>.log
 
 Update log:
+- [2026-12-05] type=feat owner=claude
+    summary: 사용자 요청 "데이터 작업 창에서 장 마감 동작을 분리해서 미수집된 날의 데이터 수집만 연속으로" - 새 작업 backfill
+      (미수집일 수집: 범위 안의 미수집 거래일마다 g001 + g025, 최근 날짜부터 이전으로, --days N 이면 N일만) 과 읽기 전용
+      action `job missing`. 옵션 --since / --days. 단계 행에 date 키(그 단계의 날짜), 상태 args 에 since / days / dates(시작 때
+      정한 날짜 목록, 실행 순서).
+    impact: tooling (주문 / r004 / 전진 기록 불변)
+    compatibility: backward-compatible (새 작업 / action / 키 - 앱과 계약 문서 autoboth_local_mode_20261110.md 갱신)
 - [2026-11-28] type=feat owner=claude
     summary: postclose 에 s1log 단계 추가 (picklog 다음, apply 앞) - g061_s1_shadow_log.py --date D: g002 단순 프로파일 s1 이
       그날 골랐을 종목을 <runtime>/data/pick_shadow_s1/picks_D.json 에 기록 (사용자 요청 2026-11-28: s1 을 바로 전환하지 않고
@@ -169,6 +183,8 @@ class JobArgs:
     email: bool = False  # [2026-11-11] scan step: g002 --notify-email (picks + report files by mail, g016)
     scheduled: bool = False  # [2026-11-11] started by the app's scheduler (recorded in the state file only)
     by: str = "cli"  # who started it - recorded in the r004 header / history by the apply step
+    since: str | None = None  # [2026-12-05] backfill: first date of the range (date = the last one)
+    days: int | None = None  # [2026-12-05] backfill: at most this many days (the most recent ones); None = all
 
     @property
     def keep_watchlist(self) -> bool:  # old name (2026-11-11 morning): r004 untouched
@@ -241,7 +257,11 @@ JOBS: dict[str, dict] = {
     "universe": {"title": "유니버스 갱신 (g010)", "steps": ["universe"]},
     "postclose": {"title": "장 마감 파이프라인 (데이터 수집(g001) -> 종목 선별(g002) -> 감시목록 반영(r004))",
                   "steps": ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log", "apply"]},
+    # [2026-12-05] collect + history for every uncollected trading day of a range (Runner._run_backfill)
+    "backfill": {"title": "미수집일 수집 (g001)", "steps": ["collect", "history"]},
 }
+
+BACKFILL_MAX_DAYS = 400  # KIS minute bars reach about a year back
 
 STEP_SWITCH = {"collect": "collect", "history": "collect", "hi52": "collect", "gh52": "collect", "hi52acct": "collect", "vwaplog": "collect", "scan": "scan", "picklog": "scan", "s1log": "scan", "apply": "apply"}  # step -> JobArgs flag
 
@@ -256,6 +276,13 @@ def job_steps(name: str, args: JobArgs) -> list[Step]:
 def check_steps(paths: "Paths", name: str, args: JobArgs) -> str | None:
     """[2026-11-11] a skipped earlier step must have left its output: scan without collect needs the date's 10-second files,
     apply without scan needs the date's picks file. Returns the refusal text (None = fine)."""
+    if name == "backfill":
+        out = missing_dates(paths, args.since or "", args.date)
+        if not out.get("ok"):
+            return out.get("error") or "bad range"
+        if not out["dates"]:
+            return f"no uncollected trading day between {out['since']} and {out['until']}"
+        return None
     names = [s.name for s in job_steps(name, args)]
     if not names:
         return "no steps selected"
@@ -371,6 +398,10 @@ def start_job(paths: Paths, name: str, args: JobArgs, by: str, spawn=r019.spawn_
     if args.edge_ai:
         argv.append("--edge-ai")
     argv += [f"--no-{k}" for k in ("collect", "scan", "apply") if not getattr(args, k)]
+    if args.since:
+        argv += ["--since", args.since]
+    if args.days:
+        argv += ["--days", str(args.days)]
     if args.email:
         argv.append("--email")
     if args.scheduled:
@@ -505,6 +536,49 @@ def list_data_dates(paths: Paths) -> dict:
     return out
 
 
+def missing_dates(paths: Paths, since: str, until: str, today: str | None = None) -> dict:
+    """[2026-12-05] Trading days in [since, until] without g001's _D_collected.txt, newest first (the backfill order, user
+    2026-12-05). Weekends and r014 closed days
+    are left out, and so is today and later (the post-close pipeline collects today). partial = a missing date whose folder
+    already holds 10-second files (an interrupted run - g001 resumes it)."""
+    from datetime import timedelta
+
+    today = today or _today()
+    for v in (since, until):
+        if not (len(v) == 8 and v.isdigit()):
+            return {"ok": False, "error": f"bad date {v!r} (YYYYMMDD)"}
+    try:
+        a, b = datetime.strptime(since, "%Y%m%d"), datetime.strptime(until, "%Y%m%d")
+        last = datetime.strptime(today, "%Y%m%d") - timedelta(days=1)
+    except ValueError as exc:
+        return {"ok": False, "error": f"bad date ({exc})"}
+    b = min(b, last)
+    out: dict = {"ok": True, "since": since, "until": b.strftime("%Y%m%d"), "trading_days": 0, "dates": [], "partial": [],
+                 "generated_at": _now()}
+    if a > b:
+        return out
+    if (b - a).days > BACKFILL_MAX_DAYS:
+        return {"ok": False, "error": f"range too long ({(b - a).days} days, at most {BACKFILL_MAX_DAYS})"}
+    root = paths.root / "data"
+    d = a
+    while d <= b:
+        ymd = d.strftime("%Y%m%d")
+        d += timedelta(days=1)
+        if not is_trading_day(ymd):
+            continue
+        out["trading_days"] += 1
+        folder = root / ymd
+        if (folder / f"_{ymd}_collected.txt").is_file():
+            continue
+        out["dates"].append(ymd)
+        with contextlib.suppress(OSError):
+            if any(p.name.endswith("_10s.txt") for p in folder.iterdir()):
+                out["partial"].append(ymd)
+    out["dates"].reverse()
+    out["partial"].reverse()
+    return out
+
+
 def tail_log(paths: Paths, name: str, n: int = 200) -> dict:
     st = read_state(paths, name)
     if not st or not st.get("log"):
@@ -536,7 +610,8 @@ class Runner:
                       "started_at": now.isoformat(timespec="seconds"), "finished_at": None, "rc": None,
                       "args": {"date": args.date, "workers": args.workers, "edge_ai": args.edge_ai,
                                "collect": args.collect, "scan": args.scan, "apply": args.apply,
-                               "email": args.email, "scheduled": args.scheduled},
+                               "email": args.email, "scheduled": args.scheduled,
+                               **({"since": args.since, "days": args.days} if name == "backfill" else {})},
                       "log": str(self.log_path), "steps": [], "error": None, "note": None}
 
     def _save(self) -> None:
@@ -578,6 +653,8 @@ class Runner:
     def _run_step(self, step: Step, rcs: dict, fh) -> tuple[int | None, bool]:
         argv = [r019.python_exe(), *step.build(self.args, rcs)]
         row = {"name": step.name, "argv": argv[1:], "state": "running", "rc": None, "started_at": _now(), "finished_at": None}
+        if self.name == "backfill":
+            row["date"] = self.args.date  # [2026-12-05] which day this step collected
         self.state["steps"].append(row)
         self._save()
         self._log(fh, f"step {step.name}: {' '.join(argv[1:])}")
@@ -616,6 +693,46 @@ class Runner:
         self._log(fh, f"step {step.name} rc={rc}{' (stopped)' if stopped else ''}")
         return rc, stopped
 
+    def _run_backfill(self, fh) -> int:
+        """[2026-12-05] collect (g001) + history (g025) for each uncollected trading day, newest first (at most args.days of them).
+        A failed collect still gets
+        its history step (the codes it saved), then the remaining days are skipped - a KIS outage would fail them all."""
+        plan = missing_dates(self.paths, self.args.since or "", self.args.date)
+        found = plan.get("dates") or []
+        dates = found[: self.args.days] if self.args.days and self.args.days > 0 else found
+        self.state["args"]["dates"] = dates
+        self._save()
+        if not plan.get("ok"):
+            self.state.update(state="failed", error=plan.get("error") or "bad range")
+            return 2
+        self._log(fh, f"backfill {plan['since']}..{plan['until']}: {len(found)} of {plan['trading_days']} trading days uncollected"
+                      f", this run {len(dates)} (newest first){': ' + ' '.join(dates) if dates else ''}")
+        final_rc = 0
+        for i, day in enumerate(dates):
+            if self._stop_requested():
+                self.state.update(state="stopped")
+                break
+            self.args.date = day
+            rc, stopped = self._run_step(STEPS["collect"], {}, fh)
+            if stopped:
+                self.state.update(state="stopped")
+                break
+            hrc, hstopped = self._run_step(STEPS["history"], {}, fh)  # after_failure: also after a partial collect
+            if hstopped:
+                self.state.update(state="stopped")
+                break
+            if rc != 0:
+                final_rc = rc or 1
+                rest = dates[i + 1:]
+                self.state.update(state="failed", error=f"collect {day} failed (rc={rc})"
+                                  + (f" - {len(rest)} later day(s) skipped: {' '.join(rest)}" if rest else ""))
+                break
+            if hrc != 0 and not self.state.get("error"):
+                self.state["error"] = f"history {day} failed (rc={hrc}) - continued"
+        if self.state["state"] == "running":
+            self.state["state"] = "done_with_errors" if self.state.get("error") else "done"
+        return final_rc
+
     def run(self) -> int:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self._save()
@@ -624,6 +741,14 @@ class Runner:
         failed_step = None  # [2026-11-19] a required step that failed: only after_failure steps still run
         with open(self.log_path, "ab") as fh:
             self._log(fh, f"job {self.name} start date={self.args.date} by={self.by}")
+            if self.name == "backfill":
+                final_rc = self._run_backfill(fh)
+                self.state.update(rc=final_rc, finished_at=_now())
+                self._save()
+                self._log(fh, f"job {self.name} {self.state['state']} rc={final_rc}")
+                with contextlib.suppress(OSError):
+                    self.paths.stop(self.name).unlink()
+                return 0 if self.state["state"] in ("done", "stopped") else 1
             for step in job_steps(self.name, self.args):
                 if self._stop_requested():
                     self.state.update(state="stopped")
@@ -680,8 +805,8 @@ def _today() -> str:
 
 def add_job_parser(sub) -> None:
     """r016 `job` sub-commands (shared with this file's own CLI)."""
-    p = sub.add_parser("job", help="data jobs: list | start NAME | stop NAME | log NAME | data --date D | dates")
-    p.add_argument("action", choices=["list", "start", "stop", "log", "data", "dates"])
+    p = sub.add_parser("job", help="data jobs: list | start NAME | stop NAME | log NAME | data --date D | dates | missing --since A --date B")
+    p.add_argument("action", choices=["list", "start", "stop", "log", "data", "dates", "missing"])
     p.add_argument("name", nargs="?", default=None)
     p.add_argument("--date", default=None)
     p.add_argument("--workers", type=int, default=None)
@@ -698,13 +823,17 @@ def _add_step_switches(p) -> None:
     p.add_argument("--keep-watchlist", action="store_true", help="old name of --no-apply")
     p.add_argument("--email", action="store_true", help="postclose/scan: mail the picks of the scan step (g002 --notify-email)")
     p.add_argument("--scheduled", action="store_true", help="started by the app's scheduler (recorded in the state file)")
+    p.add_argument("--since", default=None, help="backfill / missing: first date of the range (YYYYMMDD; --date = the last one)")
+    p.add_argument("--days", type=int, default=None, help="backfill: collect at most N uncollected days, the most recent first")
 
 
 def _job_args(args, date: str) -> JobArgs:
     return JobArgs(date=date, workers=args.workers, edge_ai=args.edge_ai,
                    collect=not getattr(args, "no_collect", False), scan=not getattr(args, "no_scan", False),
                    apply=not (getattr(args, "no_apply", False) or getattr(args, "keep_watchlist", False)),
-                   email=bool(getattr(args, "email", False)), scheduled=bool(getattr(args, "scheduled", False)))
+                   email=bool(getattr(args, "email", False)), scheduled=bool(getattr(args, "scheduled", False)),
+                   since=getattr(args, "since", None) or None,
+                   days=(getattr(args, "days", None) or None))
 
 
 def is_trading_day(ymd: str) -> bool:
@@ -730,6 +859,11 @@ def run_job_command(args, by: str, paths: Paths | None = None) -> tuple[dict, in
     if args.action == "dates":  # [2026-11-17] every date folder and what it holds (app calendar marks)
         out = list_data_dates(paths)
         return out, 0 if out.get("ok") else 3
+    if args.action == "missing":  # [2026-12-05] uncollected trading days of a range (backfill preview)
+        if not getattr(args, "since", None):
+            return {"ok": False, "error": "--since YYYYMMDD required"}, 2
+        out = missing_dates(paths, args.since, args.date or _today())
+        return out, 0 if out.get("ok") else 2
     if not args.name:
         return {"ok": False, "error": "job name required"}, 2
     if args.name not in JOBS:

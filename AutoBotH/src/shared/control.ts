@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-05] type=feat - Data job backfill (미수집일 수집, user 2026-12-05): JOB_NAMES + 'backfill', JobStartOpts.since,
+ *   days, JobMissingInfo (r016 `job missing`), JobStep.date, JobRun.args since / days / dates
  * - [2026-12-04] type=feat - 매매 시간 per method (user 2026-12-04): NxtState.methods = r001 RULE_ / EDGE_ / VWAP_NXT_TRADING (NXT_METHOD_KEYS,
  *   undefined on a server without the keys), methodNxtOn() - whether the method trades the NXT sessions (with ENABLE_NXT_SESSION /
  *   ENABLE_NXT_TRADING over all three)
@@ -807,7 +809,7 @@ export function historyText(r: HistoryRow): string {
 
 // ---- data jobs (r021 via r016 `job`) / doctor - 2026-11-10 --------------------------------------
 
-export const JOB_NAMES = ['postclose', 'collect', 'history', 'scan', 'edge_ai', 'universe'];
+export const JOB_NAMES = ['postclose', 'collect', 'history', 'scan', 'edge_ai', 'universe', 'backfill'];
 
 export interface JobStep {
   name: string;
@@ -818,6 +820,8 @@ export interface JobStep {
   rc: number | null;
   started_at: string;
   finished_at: string | null;
+  /** [2026-12-05] backfill: the day this step collected */
+  date?: string;
 }
 
 export interface JobRun {
@@ -833,7 +837,7 @@ export interface JobRun {
   rc: number | null;
   /** [2026-11-11] collect / scan / apply = the pipeline steps that were selected (older state files: keep_watchlist);
    *  scheduled = started by the app's scheduler (r021 --scheduled; undefined in older state files) */
-  args: { date: string; workers: number | null; edge_ai: boolean; collect?: boolean; scan?: boolean; apply?: boolean; keep_watchlist?: boolean; email?: boolean; scheduled?: boolean };
+  args: { date: string; workers: number | null; edge_ai: boolean; collect?: boolean; scan?: boolean; apply?: boolean; keep_watchlist?: boolean; email?: boolean; scheduled?: boolean; since?: string; days?: number | null; dates?: string[] };
   log: string;
   steps: JobStep[];
   error: string | null;
@@ -870,6 +874,22 @@ export interface JobStartOpts {
   email?: boolean;
   /** scheduler: no confirmation dialog */
   noConfirm?: boolean;
+  /** [2026-12-05] backfill: first day of the range (date = the last one) */
+  since?: string;
+  /** [2026-12-05] backfill: at most this many uncollected days, the most recent first (undefined = all) */
+  days?: number;
+}
+
+/** [2026-12-05] r016 `job missing --since A --date B`: trading days of the range without g001's collected marker (newest first;
+ *  weekends / r014 closed days / today and later left out). partial = folder already holds 10-second files (g001 resumes) */
+export interface JobMissingInfo {
+  ok: boolean;
+  since?: string;
+  until?: string;
+  trading_days?: number;
+  dates: string[];
+  partial: string[];
+  error?: string;
 }
 
 /** [2026-11-11] r016 `job data --date D`: what <runtime>/data/D holds (g001 files, the collected list, the g002 picks) and how

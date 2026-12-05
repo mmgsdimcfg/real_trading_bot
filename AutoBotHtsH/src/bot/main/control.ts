@@ -59,6 +59,8 @@
  *   keepWatchlist; the r003-running note names ③ r004 반영. ctl:picksApply removed - r004 is written by the job's apply step
  * - [2026-11-17] type=feat - ctl:jobDates (r016 `job dates`): the saved date folders for the pipeline card's calendar marks
  * - [2026-11-19] type=fix - r003-running confirm notes use the jobs-tab step names (① 데이터 수집(g001), ③ 감시목록 반영(r004))
+ * - [2026-12-05] type=feat - ctl:jobMissing (r016 `job missing --since A --date B`) and ctl:jobStart since / days (-> --since / --days) for the
+ *   backfill job (미수집일 수집); the r003-running confirm warns about its KIS calls too
  */
 
 import { METHOD_TARGET_KEYS, parseMethodTargets, type TargetsDoc } from '../shared/methodUnits';
@@ -86,6 +88,7 @@ import {
   type JobDataInfo,
   type JobDatesInfo,
   type JobList,
+  type JobMissingInfo,
   type JobLog,
   type JobStartOpts,
   type NxtState,
@@ -829,6 +832,14 @@ export function createControl(deps: ControlDeps) {
     const r = await cl().run<JobDataInfo>(['job', 'data', '--date', date]);
     return { ok: r.ok, error: r.error, data: r.data };
   });
+  // [2026-12-05] backfill card: the uncollected trading days of a range (read-only)
+  handle('ctl:jobMissing', async (since: string, until: string) => {
+    const nc = needConn();
+    if (nc) return nc;
+    if (!/^\d{8}$/.test(String(since)) || !/^\d{8}$/.test(String(until))) return { ok: false, error: '날짜는 YYYYMMDD' };
+    const r = await cl().run<JobMissingInfo>(['job', 'missing', '--since', since, '--date', until]);
+    return { ok: r.ok && !!r.data?.ok, error: r.data?.error || r.error, data: r.data };
+  });
 
 
   // [2026-11-10] host role / tick collector / data jobs / doctor (same r016 commands on both hosts)
@@ -949,6 +960,11 @@ export function createControl(deps: ControlDeps) {
     if (o.workers) args.push('--workers', String(Math.max(1, Math.min(32, Math.floor(Number(o.workers)) || 1))));
     if (o.edgeAi) args.push('--edge-ai');
     if (o.tradingDayOnly) args.push('--trading-day-only');
+    if (name === 'backfill') {
+      if (!o.since || !/^\d{8}$/.test(o.since)) return { ok: false, error: '시작일은 YYYYMMDD' };
+      args.push('--since', o.since);
+      if (o.days) args.push('--days', String(Math.max(1, Math.min(400, Math.floor(Number(o.days)) || 1))));
+    }
     // [2026-11-11] pipeline steps: a step set to false is skipped (r021 --no-*); undefined keeps the server default (on)
     const stepOn = (k: 'collect' | 'scan' | 'apply') => o[k] !== false;
     for (const k of ['collect', 'scan', 'apply'] as const) if (!stepOn(k)) args.push(`--no-${k}`);
@@ -956,6 +972,7 @@ export function createControl(deps: ControlDeps) {
     if (o.email && stepOn('scan') && (name === 'postclose' || name === 'scan')) args.push('--email');
     if (!o.noConfirm && state.status?.running) {
       const notes: string[] = [];
+      if (name === 'backfill') notes.push('미수집일 수집(g001)은 날짜마다 KIS API를 많이 호출해 r003의 시세 조회와 호출 한도를 나눠 씁니다.');
       if ((name === 'collect' || name === 'postclose') && stepOn('collect')) notes.push('① 데이터 수집(g001)은 KIS API를 많이 호출해 r003의 시세 조회와 호출 한도를 나눠 씁니다.');
       if ((name === 'scan' || name === 'postclose') && stepOn('apply')) {
         notes.push('③ 감시목록 반영(r004)은 감시목록을 덮어씁니다 - 지금 감시 중인 종목이 다음 실행/재시작부터 바뀝니다. 감시목록을 그대로 두려면 ③을 끄세요.');

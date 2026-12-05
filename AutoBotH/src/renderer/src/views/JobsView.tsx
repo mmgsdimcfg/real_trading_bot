@@ -56,6 +56,10 @@
  * - [2026-11-22] type=feat - "선별 결과 메일" texts say the picks also go to KakaoTalk (g002 sends code + name through g007 when the
  *   host has ~/.kakao; checkbox label / tooltip, plan line, last-run line, automation line). The log box follows its last line
  *   while a job writes (not while the user has scrolled up to read)
+ * - [2026-12-05] type=feat - 미수집일 수집 (user 2026-12-05, r021 backfill): a job of its own next to the post-close pipeline -
+ *   시작일 ~ 종료일 (default: the oldest saved date ~ yesterday) and 일수 (empty = all); r016 `job missing` lists the uncollected
+ *   trading days of the range, and the job runs 데이터 수집(g001) + 일봉 이력(g025) for them from the most recent day back. No scan,
+ *   r004 or forward logs. The step table shows each step's day, the last-run line the range and the days done
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -63,7 +67,7 @@ import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
 import { DatePicker, type DayMark } from '../components/DatePicker';
-import { JOB_STATE_LABEL, localYmd, nxtSessionOn, postcloseAt, type JobDataInfo, type JobList, type JobLog, type JobRun } from '../../../shared/control';
+import { JOB_STATE_LABEL, localYmd, nxtSessionOn, postcloseAt, type JobDataInfo, type JobList, type JobLog, type JobMissingInfo, type JobRun } from '../../../shared/control';
 
 const isoShow = (s: string | null | undefined) => (s ? s.replace('T', ' ').slice(5, 16) : '-');
 const num = (n: number) => n.toLocaleString('ko-KR');
@@ -96,13 +100,26 @@ const shortCmd = (argv: string[]) => {
   return [code ? code[1] : base, ...args].join(' ');
 };
 
-/** jobs shown in the table - collect / history / scan are steps of the pipeline card now (r021 keeps them for the CLI) */
-const VISIBLE_JOBS = ['postclose', 'edge_ai', 'universe'];
+/** jobs shown in the table, in this order - collect / history / scan are steps of the pipeline card now (r021 keeps them for the CLI) */
+const VISIBLE_JOBS = ['postclose', 'backfill', 'edge_ai', 'universe'];
+/** YYYYMMDD `n` days before today */
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return localYmd(d);
+};
+const md = (ymd: string) => `${ymd.slice(4, 6)}/${ymd.slice(6, 8)}`;
+/** [2026-12-05] backfill default start: the oldest saved date folder, else 60 days back */
+const oldestMark = (m: Record<string, unknown> | undefined) => {
+  const keys = Object.keys(m || {}).sort();
+  return keys[0] || daysAgo(60);
+};
 
 const DESC: Record<string, string> = {
   postclose: '기준일을 고르고 실행할 단계를 체크 · ① 데이터 수집(g001) - 분봉·일봉 + 일봉 이력(g025) + HI52 신호 기록(g042) + 52주 고점 기록(g048) + HI52 모의계좌(g049) + VWAP 재돌파 기록(g055) → ② 종목 선별(g002) + 선정 성과 기록(g047) + 선정 병행 기록(g061) → ③ 감시목록 반영(r004) · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
   edge_ai: 'Edge AI 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀',
   universe: '수집 대상 종목 목록(g004) 갱신 · 신규상장/상장폐지/위험종목',
+  backfill: '기간 안의 미수집 거래일(주말·휴장일·오늘 제외)을 최근 날짜부터 이전 날짜로 연속 수집 · 날짜마다 데이터 수집(g001) + 일봉 이력(g025) · 종목 선별·감시목록·전진 기록은 하지 않음 · KIS API 전 종목, 하루치도 오래 걸림',
   collect: '분봉·일봉 데이터 수집 · KIS API 전 종목 (오래 걸림)',
   history: '종목별 일봉 이력 갱신 · 차트 일/주/월봉',
   scan: '수집된 데이터로 종목 선별(g002) 후 감시목록 반영(r004)',
@@ -142,6 +159,7 @@ export function JobsView() {
   const [busy, setBusy] = useState(false);
   const isToday = date === localYmd();
   const pipeline = sel === 'postclose';
+  const backfill = sel === 'backfill';
 
   /** what the date folder holds (r016 job data) - drives the step defaults and the refusals */
   const [info, setInfo] = useState<JobDataInfo | null>(() => peek<JobDataInfo>(`jobs:data/${localYmd()}`) || null);
@@ -157,6 +175,16 @@ export function JobsView() {
   const choose = (k: StepKey, v: boolean) => setChoice((c) => ({ ...c, [k]: v }));
   /** [2026-11-17] dates that already hold data (r016 job dates) -> calendar marks */
   const [dateMarks, setDateMarks] = useState<Record<string, DayMark> | undefined>(() => peek<Record<string, DayMark>>('jobs:dates'));
+  /** [2026-12-05] 미수집일 수집: range (since ~ until), how many days (empty = all), the uncollected days of the range */
+  const yesterday = daysAgo(1);
+  const [bfSince, setBfSince] = useState<string | null>(null); // null = follows the oldest saved date
+  const since = bfSince ?? oldestMark(dateMarks);
+  const [bfUntil, setBfUntil] = useState(yesterday);
+  const [bfDays, setBfDays] = useState('');
+  const [missing, setMissing] = useState<JobMissingInfo | null>(null);
+  const missingOk = missing && missing.since === since && missing.until === (bfUntil < yesterday ? bfUntil : yesterday) ? missing : null;
+  const bfCount = Math.max(0, Math.floor(Number(bfDays)) || 0);
+  const bfDates = missingOk ? (bfCount ? missingOk.dates.slice(0, bfCount) : missingOk.dates) : [];
 
   // log box: stays on the last line as lines arrive; scrolling up to read stops that until the box is back at the end
   const logBox = useRef<HTMLDivElement>(null);
@@ -196,6 +224,12 @@ export function JobsView() {
     }
     setDateMarks(put('jobs:dates', m));
   };
+  const loadMissing = async () => {
+    if (!/^\d{8}$/.test(since) || !/^\d{8}$/.test(bfUntil) || since > bfUntil) return setMissing(null);
+    const r = await window.api.ctlJobMissing(since, bfUntil);
+    if (r.ok && r.data) setMissing(r.data);
+    else setMissing({ ok: false, since, until: bfUntil, dates: [], partial: [], error: r.error || '확인 실패' });
+  };
   const loadInfo = async (d = date) => {
     if (!/^\d{8}$/.test(d)) return;
     const kept = peek<JobDataInfo>(`jobs:data/${d}`);
@@ -225,11 +259,16 @@ export function JobsView() {
     if (!connected || !pipeline) return;
     void loadInfo(date);
   }, [connected, pipeline, date, last?.finished_at, last?.state]); // eslint-disable-line react-hooks/exhaustive-deps
-  // [2026-11-17] saved dates for the calendar: with the pipeline card and again when a run ends (a new date may be collected)
+  // [2026-11-17] saved dates for the calendar: with the pipeline / backfill card and again when a run ends (a new date may be collected)
   useEffect(() => {
-    if (!connected || !pipeline) return;
+    if (!connected || !(pipeline || backfill)) return;
     void loadDates();
-  }, [connected, pipeline, last?.finished_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connected, pipeline, backfill, last?.finished_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // [2026-12-05] uncollected days of the backfill range: when the range changes and when a run ends
+  useEffect(() => {
+    if (!connected || !backfill) return;
+    void loadMissing();
+  }, [connected, backfill, since, bfUntil, last?.finished_at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- pipeline checks (the server refuses the same cases; here they disable 시작 with the reason) ----
   const chosen = pipeline ? (['collect', 'scan', 'apply'] as StepKey[]).filter((k) => step[k]) : [];
@@ -238,21 +277,26 @@ export function JobsView() {
     if (!chosen.length) problem = '실행할 단계를 하나 이상 체크하세요';
     else if (step.scan && !step.collect && infoOk && !infoOk.scannable) problem = `${date} 수집 데이터가 없습니다 - ① 데이터 수집(g001)을 켜세요`;
     else if (step.apply && !step.scan && infoOk && !infoOk.picks) problem = `${date} 선별 결과가 없습니다 - ② 종목 선별(g002)을 켜세요`;
+  } else if (backfill) {
+    if (since > bfUntil) problem = '시작일이 종료일보다 늦습니다';
+    else if (missing && !missing.ok) problem = `미수집일 확인 실패: ${missing.error || ''}`;
+    else if (missingOk && !missingOk.dates.length) problem = `${md(since)} ~ ${md(missingOk.until || bfUntil)} 사이에 미수집 거래일이 없습니다`;
   }
   const planText = chosen.length
     ? chosen.map((k) => ({ collect: '데이터 수집(g001)', scan: step.scan && email ? '종목 선별(g002) + 메일 · 카카오톡 전송' : '종목 선별(g002)', apply: '감시목록 반영(r004)' })[k]).join(' → ') + (edgeAi ? ' → Edge AI 재학습' : '')
     : '';
 
   const start = async () => {
-    if (!/^\d{8}$/.test(date)) return setMsg('날짜는 YYYYMMDD');
+    if (!/^\d{8}$/.test(backfill ? bfUntil : date)) return setMsg('날짜는 YYYYMMDD');
     if (problem) return setMsg(problem);
     setBusy(true);
     setMsg('시작 중…');
     const r = await window.api.ctlJobStart(sel, {
-      date,
+      date: backfill ? bfUntil : date,
       workers: Number(workers) || undefined,
       edgeAi: pipeline && edgeAi,
       ...(pipeline ? { collect: step.collect, scan: step.scan, apply: step.apply, email: step.scan && email } : {}),
+      ...(backfill ? { since, days: bfCount || undefined } : {}),
     });
     setBusy(false);
     if (r.cancelled) return setMsg('');
@@ -309,6 +353,7 @@ export function JobsView() {
             {(list?.jobs || [])
               // a hidden job (collect / history / scan from the CLI) stays visible while it runs or is selected, so it can be stopped
               .filter((j) => VISIBLE_JOBS.includes(j.name) || j.name === running || j.name === sel)
+              .sort((a, b) => (VISIBLE_JOBS.indexOf(a.name) + 1 || 99) - (VISIBLE_JOBS.indexOf(b.name) + 1 || 99))
               .map((j) => {
                 const [name, code] = splitTitle(j.title);
                 return (
@@ -335,15 +380,33 @@ export function JobsView() {
         <p className="subtitle">{DESC[sel]}</p>
         {pipeline && <p className="small data-line">{dataLine()}</p>}
         <div className="job-form">
-          <DatePicker
-            value={date}
-            onChange={setDate}
-            today={localYmd()}
-            max={localYmd()}
-            title="기준일 (누르면 달력, 기본은 오늘) - 굵은 날짜는 이미 데이터가 저장된 날"
-            marks={pipeline ? dateMarks : undefined}
-          />
-          {(sel === 'postclose' || sel === 'edge_ai' || sel === 'collect') && (
+          {backfill ? (
+            <>
+              <DatePicker value={since} onChange={setBfSince} today={localYmd()} max={bfUntil} title="시작일 - 이 날짜부터 (기본: 가장 오래된 저장 날짜) · 굵은 날짜는 이미 수집된 날" marks={dateMarks} />
+              <span className="muted">~</span>
+              <DatePicker value={bfUntil} onChange={setBfUntil} today={localYmd()} max={yesterday} title="종료일 - 이 날짜까지 (기본: 어제 · 오늘은 장 마감 파이프라인이 수집)" marks={dateMarks} />
+              <input
+                type="number"
+                min={1}
+                max={400}
+                style={{ width: 130 }}
+                value={bfDays}
+                onChange={(e) => setBfDays(e.target.value)}
+                placeholder="일수 (비우면 전부)"
+                title="이번에 수집할 날 수 - 미수집일 중 최근 날짜부터 이 날 수만큼 (비우면 기간 안의 미수집일 전부)"
+              />
+            </>
+          ) : (
+            <DatePicker
+              value={date}
+              onChange={setDate}
+              today={localYmd()}
+              max={localYmd()}
+              title="기준일 (누르면 달력, 기본은 오늘) - 굵은 날짜는 이미 데이터가 저장된 날"
+              marks={pipeline ? dateMarks : undefined}
+            />
+          )}
+          {(sel === 'postclose' || sel === 'edge_ai' || sel === 'collect' || backfill) && (
             <input
               type="number"
               min={1}
@@ -402,7 +465,28 @@ export function JobsView() {
             {msg && <span className="muted"> · {msg}</span>}
           </p>
         )}
-        {!pipeline && msg && <p className="muted small">{msg}</p>}
+        {backfill && (
+          <p className="small plan-line">
+            {problem ? (
+              <span className="warn-text">{problem}</span>
+            ) : !missingOk ? (
+              <span className="muted">미수집일 확인 중…</span>
+            ) : (
+              <>
+                <span className="muted">실행: </span>
+                {md(since)} ~ {md(missingOk.until || bfUntil)} 거래일 {missingOk.trading_days ?? 0}일 중 미수집 {missingOk.dates.length}일
+                {bfCount && bfCount < missingOk.dates.length ? ` → 최근 ${bfDates.length}일` : ''} · 최근 날짜부터:{' '}
+                <span className="mono" title={bfDates.join(' ')}>
+                  {bfDates.slice(0, 15).map((d) => md(d) + (missingOk.partial.includes(d) ? '*' : '')).join(', ')}
+                  {bfDates.length > 15 ? ` 외 ${bfDates.length - 15}일` : ''}
+                </span>
+                {bfDates.some((d) => missingOk.partial.includes(d)) && <span className="muted"> · * 일부만 받은 날 (끝난 종목은 건너뛰고 이어받음)</span>}
+              </>
+            )}
+            {msg && <span className="muted"> · {msg}</span>}
+          </p>
+        )}
+        {!pipeline && !backfill && msg && <p className="muted small">{msg}</p>}
         {pipeline && infoOk?.picks && (
           <div className="picks">
             <div className="picks-head">
@@ -440,8 +524,15 @@ export function JobsView() {
               마지막 실행 {isoShow(last.started_at)}
               {last.args?.scheduled === true && <b title="스케줄러가 시작한 실행입니다 · 실행 단계는 설정/연결 탭의 자동 실행 설정을 따릅니다 (위 체크박스와 무관)"> · 자동 실행 (스케줄러)</b>}
               {last.args?.scheduled === false && <b title="[시작] 버튼 또는 명령줄로 시작한 실행입니다"> · 수동 실행</b>}
-              {' '}· 기준일 {last.args?.date}
-              {last.steps.length ? ` · ${last.steps.map((s) => STEP_LABEL[s.name] || s.name).join(' → ')}` : ''}
+              {last.name === 'backfill' ? (
+                <>
+                  {' '}· 기간 {last.args?.since ? md(last.args.since) : '?'} ~ {md(last.args?.date || '')}
+                  {last.args?.dates ? ` · ${last.args.dates.length}일 중 ${last.steps.filter((s) => s.name === 'collect' && s.state === 'done').length}일 수집 완료 (최근부터)` : ''}
+                </>
+              ) : (
+                <>{' '}· 기준일 {last.args?.date}</>
+              )}
+              {last.steps.length && last.name !== 'backfill' ? ` · ${last.steps.map((s) => STEP_LABEL[s.name] || s.name).join(' → ')}` : ''}
               {last.args?.email ? ' · 선별 결과 메일 · 카카오톡 전송' : ''}
             </p>
             {pipeline && last.args?.scheduled === true && (
@@ -462,7 +553,10 @@ export function JobsView() {
               <tbody>
                 {last.steps.map((s, i) => (
                   <tr key={`${s.name}-${i}`} className="nohover">
-                    <td>{STEP_LABEL[s.name] || s.name}</td>
+                    <td>
+                      {STEP_LABEL[s.name] || s.name}
+                      {s.date && <span className="muted mono"> · {md(s.date)}</span>}
+                    </td>
                     <td>
                       <span className={stateClass(s.state)}>{stateText(s.state)}</span>
                     </td>
