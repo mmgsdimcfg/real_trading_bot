@@ -19,6 +19,7 @@ Update log:
 - [2026-12-05] type=feat owner=claude
     summary: 사용자 요청 실험 규칙(백테스트 전용, 환경변수로만 켬): G003_EXP_VWAP_MIN_GAP_PCT (현재가 / 당일 VWAP - 1 이 이 % 이상일 때만
       매수), G003_EXP_MA_SPLIT_EXIT=1 (현재가 <= 1분봉 MA5 -> 진입 수량 60% 매도, 그 뒤 <= 1분봉 MA20 -> 나머지). 기존 매도 규칙과 함께 동작.
+      G003_EXP_MA_SPLIT_BASIS=close: 이탈 판정을 매수 분 이후 확정된 1분봉 종가로 (A안).
     impact: simulation only (환경변수가 없으면 이전과 같음, 실전 r003 에는 없음)
     compatibility: backward-compatible
 - [2026-11-28] type=fix owner=claude
@@ -1136,16 +1137,19 @@ _EXP_VWAP_GAP_RAW = os.environ.get("G003_EXP_VWAP_MIN_GAP_PCT", "").strip()
 EXP_VWAP_MIN_GAP_PCT: float | None = float(_EXP_VWAP_GAP_RAW) if _EXP_VWAP_GAP_RAW else None
 EXP_MA_SPLIT_EXIT: bool = os.environ.get("G003_EXP_MA_SPLIT_EXIT", "").strip() == "1"
 EXP_MA_SPLIT_FIRST_RATIO = 0.6
+#   G003_EXP_MA_SPLIT_BASIS=close : MA5 / MA20 이탈을 현재가 대신 마지막 확정 1분봉 종가로 판정 (기본 price = 현재가)
+EXP_MA_SPLIT_BASIS: str = "close" if os.environ.get("G003_EXP_MA_SPLIT_BASIS", "").strip().lower() == "close" else "price"
 
 
-def _exp_1min_mas(frame_1min: pd.DataFrame | None) -> tuple[float | None, float | None]:
-    """확정 1분봉 종가의 (MA5, MA20). 봉이 모자라면 None."""
+def _exp_1min_mas(frame_1min: pd.DataFrame | None) -> tuple[float | None, float | None, float | None]:
+    """확정 1분봉 종가의 (MA5, MA20, 마지막 종가). 봉이 모자라면 None."""
     if frame_1min is None or "close" not in frame_1min.columns:
-        return None, None
+        return None, None, None
     closes = frame_1min["close"].astype(float).dropna()
     ma5 = float(closes.tail(5).mean()) if len(closes) >= 5 else None
     ma20 = float(closes.tail(20).mean()) if len(closes) >= 20 else None
-    return ma5, ma20
+    last = float(closes.iloc[-1]) if len(closes) else None
+    return ma5, ma20, last
 
 
 def _day_refs_at(
@@ -2954,9 +2958,15 @@ def simulate_date(
 
                 # [2026-12-05] 실험: 1분봉 MA5 이탈 60% / MA20 이탈 나머지 (G003_EXP_MA_SPLIT_EXIT=1)
                 if EXP_MA_SPLIT_EXIT:
-                    _x_ma5, _x_ma20 = _exp_1min_mas(buy_available_1min)
+                    _x_ma5, _x_ma20, _x_last = _exp_1min_mas(buy_available_1min)
+                    # [2026-12-05] A안: 판정 가격 = 확정 1분봉 종가 (매수 전에 확정된 봉으로는 판정하지 않음), 매도 체결은 현재가
+                    _x_px = price
+                    if EXP_MA_SPLIT_BASIS == "close":
+                        _x_bar_t = buy_available_1min.index[-1] if buy_available_1min is not None and len(buy_available_1min) else None
+                        _x_px = _x_last if (_x_bar_t is not None and isinstance(pos.buy_time, pd.Timestamp)
+                                            and _x_bar_t > pos.buy_time.floor("1min")) else None
                     _x_entry_qty = pos.entry_quantity if pos.entry_quantity > 0 else pos.quantity
-                    if not getattr(pos, "exp_ma5_done", False) and _x_ma5 is not None and price <= _x_ma5:
+                    if not getattr(pos, "exp_ma5_done", False) and _x_ma5 is not None and _x_px is not None and _x_px <= _x_ma5:
                         _x_qty = min(max(1, int(round(_x_entry_qty * EXP_MA_SPLIT_FIRST_RATIO))), pos.quantity)
                         _x_reason = "EXP_MA5_EXIT_60PCT" if _x_qty < pos.quantity else "EXP_MA5_EXIT_ALL"
                         if sim.sell(code, price, ts, _x_reason, session, qty=_x_qty):
@@ -2966,7 +2976,7 @@ def simulate_date(
                         signal_sell_bar[code] = ts
                         log(f"  [SELL_EXECUTED] {code} | {_x_reason} | qty={_x_qty} price={price:,.0f} ma5={_x_ma5:,.1f} pnl={profit_pct*100:.2f}%")
                         continue
-                    if getattr(pos, "exp_ma5_done", False) and _x_ma20 is not None and price <= _x_ma20:
+                    if getattr(pos, "exp_ma5_done", False) and _x_ma20 is not None and _x_px is not None and _x_px <= _x_ma20:
                         sim.sell(code, price, ts, "EXP_MA20_EXIT_REST", session)
                         signal_sell_bar[code] = ts
                         log(f"  [SELL_EXECUTED] {code} | EXP_MA20_EXIT_REST | price={price:,.0f} ma20={_x_ma20:,.1f} pnl={profit_pct*100:.2f}%")
