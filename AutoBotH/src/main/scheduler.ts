@@ -23,6 +23,9 @@
  * - [2026-12-05] type=fix - The collector restart for missing codes happens once per missing set: when the same codes are still
  *   missing after a restart, it is not repeated (r016 now counts only the first 40 watch codes, the KIS websocket limit - a
  *   90-code watchlist had restarted g011 every 5 minutes on 12-04, 114 times)
+ * - [2026-12-05] type=fix - (user 2026-12-05) a failed / stopped post-close job no longer closes the day's watchlist copy: the
+ *   scheduler keeps checking (every 5 min) and sends the watchlist when a later run of the same day ends done (12-04: the 20:05 run
+ *   failed on 32 KIS timeouts, the 21:34 rerun finished, and the Raspberry Pi never got the new list). The next day's job ends it
  */
 
 import { collectorWindow, localYmd, postcloseAt, postcloseDue, type JobList, type R016Status } from '../shared/control';
@@ -54,6 +57,8 @@ export interface SchedDeps {
 
 const COLLECTOR_EVERY_MS = 5 * 60 * 1000;
 const SYNC_RETRY_MS = 10 * 60 * 1000;
+/** [2026-12-05] how often the job list is read again after a failed post-close run (waiting for a rerun of that day) */
+const SYNC_RECHECK_MS = 5 * 60 * 1000;
 const TICK_MS = 60 * 1000;
 const errMsg = (e: unknown) => String((e as Error)?.message || e).split('\n')[0];
 const hm = (d = new Date()) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -62,6 +67,9 @@ export function createScheduler(deps: SchedDeps) {
   let timer: NodeJS.Timeout | null = null;
   let busy = false;
   let lastSyncTryAt = 0;
+  /** [2026-12-05] the failed run already reported (day / run id) and when the job list was last read for the copy */
+  let failedRunNoted = '';
+  let lastSyncCheckAt = 0;
   /** [2026-12-05] day + missing codes of the last collector restart - the same set again is not restarted again */
   let lastRestartKey = '';
   let state: SchedState = { enabled: false };
@@ -143,8 +151,10 @@ export function createScheduler(deps: SchedDeps) {
         deps.active() &&
         jobDay &&
         meta.lastPostcloseSyncYmd !== jobDay &&
-        (!lastSyncTryAt || Date.now() - lastSyncTryAt >= SYNC_RETRY_MS)
+        (!lastSyncTryAt || Date.now() - lastSyncTryAt >= SYNC_RETRY_MS) &&
+        (!failedRunNoted.startsWith(`${jobDay}/`) || Date.now() - lastSyncCheckAt >= SYNC_RECHECK_MS)
       ) {
+        lastSyncCheckAt = Date.now();
         const r = await deps.client().run<JobList>(['job', 'list']);
         const last = r.data?.jobs.find((j) => j.name === 'postclose')?.last;
         const finished = last && last.args?.date === jobDay && last.state !== 'running';
@@ -158,8 +168,12 @@ export function createScheduler(deps: SchedDeps) {
               lastSyncMsg: `${hm()} ${sr.ok ? `라즈베리파이로 감시목록 ${sr.count}종목 보냄` : `라즈베리파이 감시목록 보내기 실패: ${sr.error} (10분 뒤 다시 시도)`}`,
             });
           } else {
-            deps.setMeta({ lastPostcloseSyncYmd: jobDay });
-            push({ lastSyncMsg: `${hm()} 장 마감 작업이 ${last.state} - 감시목록을 보내지 않았습니다` });
+            // [2026-12-05] not closed for the day: a rerun of the same day that ends done still sends the list
+            const runKey = `${jobDay}/${last.run_id || last.started_at}`;
+            if (failedRunNoted !== runKey) {
+              failedRunNoted = runKey;
+              push({ lastSyncMsg: `${hm()} 장 마감 작업이 ${last.state} - 감시목록을 보내지 않았습니다 (같은 날짜로 다시 실행해 끝나면 보냄)` });
+            }
           }
         }
       }
