@@ -27,8 +27,9 @@ def _ctx(realized=0.0, traded=(), exposure=(), bid=10000, ask=10010, price=10000
     logs = []
     api = SimpleNamespace(live_state={"realized_pnl_krw": realized}, has_buy_exposure=lambda c: c in exposure)
     services = SimpleNamespace(get_order_spec=lambda now, nxt: {"exchange": "KRX"},
-                               fetch_bid_ask=lambda code, mkt: (bid, ask))
+                               fetch_bid_ask=lambda code, mkt: (bid, ask), record_gate_decision=None)
     return SimpleNamespace(api=api, services=services, log=logs.append, symbol_label="X", norm_code="000001", price=price,
+                           eval_mode="live", price_source="test", bar_time=None, day_open=None, day_vwap=None, buy_reason="",
                            current_dt=datetime(2026, 10, 23, 10), nxt_tradeable=False,
                            code="000001", state=SimpleNamespace(traded_today=set(traded), buy_confirm_state={})), logs
 
@@ -119,6 +120,32 @@ class TestPortfolioGates(unittest.TestCase):
             with mock.patch.object(r005, "TICK_COST_MAX_PCT", 0.1):
                 self.assertTrue(r005._021_entry_spread(_ctx(price=10000)[0]))     # 0.1000% == limit
                 self.assertFalse(r005._021_entry_spread(_ctx(price=9990)[0]))
+
+    def test_tick_cost_shadow_records_only_while_the_gate_is_off(self):
+        # [2026-12-05] A안: 게이트가 꺼져 있으면 1틱 비율 > TICK_COST_SHADOW_MAX_PCT 인 후보를 기록만 한다 (통과는 그대로)
+        recs = []
+        with mock.patch.object(r005, "ENABLE_TICK_COST_GATE", False), mock.patch.object(r005, "ENABLE_SPREAD_GATE", False),                 mock.patch.object(r005, "TICK_COST_SHADOW_MAX_PCT", 0.105):
+            for price, recorded in ((4995, False), (3840, True), (19990, False), (7690, True)):
+                ctx, _ = _ctx(price=price)
+                ctx.services.record_gate_decision = recs.append
+                self.assertTrue(r005._021_entry_spread(ctx), msg=str(price))
+                self.assertEqual(bool(recs) and recs[-1]["price"] == price, recorded, msg=str(price))
+            self.assertEqual({r["kind"] for r in recs}, {"TICK_COST_SHADOW"})
+            self.assertEqual(recs[0]["result"], "would_block")
+            self.assertAlmostEqual(recs[0]["tick_pct"], 0.1302, places=3)
+            with mock.patch.object(r005, "TICK_COST_SHADOW_MAX_PCT", 0):
+                n = len(recs)
+                ctx, _ = _ctx(price=3840)
+                ctx.services.record_gate_decision = recs.append
+                self.assertTrue(r005._021_entry_spread(ctx))
+                self.assertEqual(len(recs), n)
+        # the gate on: it blocks, nothing is recorded as a shadow
+        with mock.patch.object(r005, "ENABLE_TICK_COST_GATE", True), mock.patch.object(r005, "ENABLE_SPREAD_GATE", False):
+            n = len(recs)
+            ctx, _ = _ctx(price=3840)
+            ctx.services.record_gate_decision = recs.append
+            self.assertFalse(r005._021_entry_spread(ctx))
+            self.assertEqual(len(recs), n)
 
     def test_tick_cost_gate_passes_a_missing_price_and_runs_before_the_quote_query(self):
         calls = []

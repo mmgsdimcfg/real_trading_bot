@@ -1,6 +1,14 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-05] type=feat owner=claude
+#     summary: 사용자 결정(Edge AI 데이터셋으로 규칙 매매 조건 분석 - A안 "기록만 먼저") - TICK_COST_SHADOW_MAX_PCT(0.105) 신설.
+#       호가단위 비용 게이트(ENABLE_TICK_COST_GATE)가 꺼져 있을 때, 1틱/현재가 x 100 이 이 값을 넘는 진입 후보를 게이트 로그
+#       (gate_decisions_YYYYMMDD.jsonl, kind=TICK_COST_SHADOW, tick_pct)로만 남긴다. 주문 영향 없음. 116거래일 데이터셋에서
+#       조건 중 이것만 학습/검증 구간 모두 같은 방향이었다 (<=0.105% 검증 구간 거래당 +0.13%p, 95% 하한 > 0). 2~3주 실전
+#       기록을 본 뒤 0.14 / 0.105 로 게이트를 켤지 정한다.
+#     impact: live (기록만, r003 재시작 후)
+#     compatibility: backward-compatible (끄기: r016 set TICK_COST_SHADOW_MAX_PCT=0)
 # - [2026-12-04] type=feat owner=claude
 #     summary: 사용자 요청(제어 "매매 시간" 을 매매 방식마다 따로) - RULE_NXT_TRADING(True) / EDGE_NXT_TRADING(False) /
 #       VWAP_NXT_TRADING(False) 추가. 각 방식이 NXT 세션(프리 08:00~08:50 / 애프터 15:30~20:00)에도 매매하는지: 규칙 = NXT 신규 매수 /
@@ -2270,6 +2278,9 @@ MAX_ENTRY_SPREAD_TICKS = 2
 #   다시 켜기: r016 set ENABLE_TICK_COST_GATE=true (TICK_COST_MAX_PCT 값은 그대로 둔다).
 ENABLE_TICK_COST_GATE = False
 TICK_COST_MAX_PCT = 0.13
+# [2026-12-05] 게이트가 꺼져 있을 때 1틱/현재가 x 100 > 이 값인 진입 후보를 kind=TICK_COST_SHADOW 로 기록만 한다 (주문 영향 없음,
+#   r005 _021). 이 단계 통과 기록이며 이후 조건(_022~_025) 통과까지 뜻하지는 않는다. <=0 이면 기록하지 않음.
+TICK_COST_SHADOW_MAX_PCT = 0.105
 
 # =============================================================================
 # [2026-11-12] 골든크로스 변동성 게이트 (사용자 요청: "골든크로스 후 +2~5% 변동이 확인되는 매수 조건을 현재 조건에 접목")

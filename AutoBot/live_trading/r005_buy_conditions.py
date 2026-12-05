@@ -19,6 +19,11 @@ Overview
 - [2026-11-08] Renumbered `_001`..`_025` in evaluation order (numbers had drifted: added gates kept 25~31 and removed
   ones left gaps). Notes and update-log entries above this line use the numbers of their date - see the 2026-11-08 entry
   for the old -> new table.
+- [2026-12-05] type=feat owner=claude
+    summary: 사용자 결정(규칙 매매 조건 분석 A안) - `_021` 은 호가단위 비용 게이트가 꺼져 있으면 1틱/현재가 x 100 >
+      TICK_COST_SHADOW_MAX_PCT(0.105) 인 후보를 게이트 로그 kind=TICK_COST_SHADOW 로만 기록 (주문 영향 없음).
+    impact: live (기록만, r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-04] type=feat owner=claude
     summary: 사용자 요청(매매 방식별 매매 시간) - vwap_nxt_pre_session 이 r001 VWAP_LIVE_NXT_PRE 대신 VWAP_NXT_TRADING 을 본다.
     impact: live (VWAP 장전 매수, r003 재시작 후)
@@ -309,6 +314,7 @@ from r001_define_config import (
     REGULAR_START,
     ENABLE_TICK_COST_GATE,
     TICK_COST_MAX_PCT,
+    TICK_COST_SHADOW_MAX_PCT,
     ENABLE_GC_VOLATILITY_GATE,
     GC_VOLATILITY_MIN_ATR_1MIN_PCT,
 )
@@ -645,6 +651,14 @@ def _021_entry_spread(ctx: BuyContext) -> bool:
             ctx.log(f"  [REJECT      ] {ctx.symbol_label} | TICK_COST_TOO_HIGH {ratio:.3f}% > {float(TICK_COST_MAX_PCT):.3f}% "
                     f"(tick={krx_tick_size(float(ctx.price))} price={float(ctx.price):,.0f})")
             return False
+    elif float(TICK_COST_SHADOW_MAX_PCT) > 0:
+        # [2026-12-05] 관찰 전용(주문 영향 없음): 게이트가 꺼져 있는 동안 켰다면 막혔을 후보를 기록 (PREV_CLOSE_RISE_SHADOW 와 같은 방식)
+        ratio = tick_cost_pct(ctx.price)
+        if ratio is not None and ratio > float(TICK_COST_SHADOW_MAX_PCT) + 1e-9:
+            _record_gate(ctx, kind="TICK_COST_SHADOW",
+                         result="would_block" if ctx.eval_mode == "live" else f"would_block@{ctx.eval_mode}", reason=None,
+                         evaluation_mode=ctx.eval_mode, tick_pct=round(ratio, 4),
+                         shadow_threshold=float(TICK_COST_SHADOW_MAX_PCT), gate_threshold=float(TICK_COST_MAX_PCT))
     if not ENABLE_SPREAD_GATE or ctx.services.fetch_bid_ask is None:
         return True
     spec = ctx.services.get_order_spec(ctx.current_dt, ctx.nxt_tradeable)
