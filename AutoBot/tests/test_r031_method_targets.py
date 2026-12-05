@@ -267,7 +267,13 @@ if __name__ == "__main__":
 
 
 class SplitTest(unittest.TestCase):
-    """[2026-11-30] mode split: Select / VWAP / Edge AI from the selection files, rule 25 / VWAP 15 / Edge AI 50, watch order"""
+    """[2026-11-30] mode split: Select / VWAP / Edge AI from the selection files, rule 25 / VWAP 15 / Edge AI 50, watch order.
+    These check each method's own list: the rule list's extra VWAP codes (2026-12-05) are switched off here and checked below."""
+
+    def setUp(self):
+        p = mock.patch.object(r031, "SPLIT_RULE_WATCHES_VWAP", False)
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_split_lists_heads_no_overlap_and_watch_order(self):
         sel = picks(50)
@@ -349,6 +355,26 @@ class SplitTest(unittest.TestCase):
         cfg["include"]["vwap"] = ["000002"]
         self.assertEqual(r031.split_rule_head([f"{i:06d}" for i in range(1, 31)], cfg), [f"{i:06d}" for i in range(3, 28)])
 
+    def test_split_rule_list_also_watches_the_vwap_targets(self):
+        # [2026-12-05] (user) rule = Select head + the VWAP targets; rule-excluded codes stay out; watchlist / tick slots unchanged
+        vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
+        ed = [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 251)]
+        cfg = r031.default_config()
+        cfg["exclude"]["rule"] = ["000102"]
+        with mock.patch.object(r031, "SPLIT_RULE_WATCHES_VWAP", False):
+            off = r031.compose_split(picks(20), vw, ed, cfg)
+        with mock.patch.object(r031, "SPLIT_RULE_WATCHES_VWAP", True):
+            on = r031.compose_split(picks(20), vw, ed, cfg)
+        own = off["lists"]["rule"]
+        self.assertEqual(on["lists"]["vwap"], off["lists"]["vwap"])
+        self.assertEqual(on["lists"]["rule"], own + [c for c in on["lists"]["vwap"] if c != "000102"])
+        self.assertEqual(on["rule_vwap"], [c for c in on["lists"]["vwap"] if c != "000102"])
+        self.assertEqual(off["rule_vwap"], [])
+        self.assertEqual(on["watch"], off["watch"])
+        self.assertEqual((on["no_tick"], on["tick_short"]), (off["no_tick"], off["tick_short"]))
+        self.assertIn("rule", on["rows"]["000101"]["in"])
+        self.assertNotIn("rule", on["rows"]["000102"]["in"])
+
     def test_split_tick_short_lists_rule_and_vwap_codes_past_the_tick_slots(self):
         sel = picks(50)
         vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
@@ -380,7 +406,7 @@ class SplitControlTest(ControlTest):
         out = r016.targets_compose(self.paths, DAY)
         c = out["composition"]
         self.assertEqual(c["mode"], "split")
-        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 3, "vwap": 20, "edge": 50})   # VWAP 15 + the 22 slots rule left (only 20 there)
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 23, "vwap": 20, "edge": 50})   # VWAP 15 + the 22 slots rule left (only 20 there); rule = 3 + the 20 VWAP (2026-12-05)
         res = r016.targets_apply(self.paths, "test", DAY)
         self.assertTrue(res["ok"], res.get("error"))
         wl = r016.read_watchlist(self.paths)

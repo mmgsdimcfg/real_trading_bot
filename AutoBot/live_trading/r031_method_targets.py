@@ -26,7 +26,17 @@ VWAP[:split_sizes.vwap] (15), Edge AI = Edge AI[:split_sizes.edge] (50); the wat
 the tick collector's 40 subscriptions go to the two methods that need ticks (the rule trade's tick trigger, the VWAP trade's
 60-tick cross); Edge AI judges on 1-minute bars and needs none. Without the two selection files the old mode "ranking" is used.
 
+[2026-12-05] (user 2026-12-05) split mode: the rule list also watches the VWAP targets (SPLIT_RULE_WATCHES_VWAP) - rule =
+Select head + the VWAP list. One symbol is still held by one method only: r003 never starts a rule buy on a held / ordering
+symbol, and the VWAP buy skips a symbol another method holds or orders (user choice (가): the first method to buy keeps it).
+The watchlist and the 40 tick slots do not change (the VWAP codes were in them already).
+
 Update log:
+- [2026-12-05] type=feat owner=claude
+    summary: 사용자 결정 - split 구성의 규칙 대상에 VWAP 대상 종목을 더한다(SPLIT_RULE_WATCHES_VWAP, 규칙 항상 제외는 빼고). 한 종목은
+      먼저 산 방식만 보유((가) - r003 의 기존 보유 / 주문 중 확인 그대로). 감시목록 · 틱 구독은 그대로, 구성 결과에 rule_vwap 추가.
+    impact: live (r016 targets apply 와 r003 재시작 뒤 - 규칙매매가 VWAP 종목도 신규 매수 평가)
+    compatibility: backward-compatible (구성 결과 필드 추가만)
 - [2026-12-01] type=feat owner=claude
     summary: 사용자 결정 - 규칙 목록이 split_sizes.rule 보다 짧으면(g002 s1 최대 20) 남는 틱 칸을 VWAP 에 (vwap_fill, 지금 15 -> 20).
       split_rule_head / include_claims (r016 watchlist_vs_picks 가 항상 제외 / 다른 방식 포함을 반영해 판정).
@@ -65,6 +75,7 @@ MODES = ("split", "ranking")
 SPLIT_ORDER = ("rule", "vwap", "edge")  # split mode: watchlist order (tick methods first) and the owner of a doubly included code
 DEFAULT_SPLIT_SIZES = {"rule": 25, "vwap": 15, "edge": 50}
 SPLIT_SIZE_RANGE = {"rule": (1, 100), "vwap": (1, 100), "edge": (1, 100)}
+SPLIT_RULE_WATCHES_VWAP = True   # [2026-12-05] (user) split mode: rule targets = Select head + the VWAP targets
 SPLIT_FILES = {"vwap": "_{d}_vwap_picks.txt", "edge": "_{d}_edgeai_picks.txt"}
 TICK_CAP = 40                    # g011 MAX_SUBSCRIPTIONS / r003 _TICK_COLLECTOR_MAX_CODES
 WATCH_MAX = 100                  # r016 WATCHLIST_MAX_CODES
@@ -458,6 +469,13 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     if dropped:
         gone = set(dropped)
         lists = {m: [c for c in v if c not in gone] for m, v in lists.items()}
+    # [2026-12-05] (user 2026-12-05) the rule trade also watches the VWAP targets; a code always-excluded for the rule trade stays out.
+    # Added after the watchlist order is fixed: the VWAP codes keep their place (and their tick slots)
+    rule_vwap: list[str] = []
+    if SPLIT_RULE_WATCHES_VWAP:
+        ex_rule = set(cfg["exclude"]["rule"])
+        rule_vwap = [c for c in lists["vwap"] if c not in ex_rule and c not in set(lists["rule"])]
+        lists["rule"] = lists["rule"] + rule_vwap
     rows: dict[str, dict] = {}
     rank_in = {**{c: i + 1 for i, c in enumerate(e_all)}, **{c: i + 1 for i, c in enumerate(v_all)}, **{c: i + 1 for i, c in enumerate(a)}}
     for c in order:
@@ -473,6 +491,8 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),
         # [2026-12-01] VWAP targets added on the tick slots the rule list left empty
         "vwap_fill": vwap_fill,
+        # [2026-12-05] VWAP targets the rule list watches too (SPLIT_RULE_WATCHES_VWAP)
+        "rule_vwap": rule_vwap,
         # fewer than asked for: the selection had fewer symbols
         "short": {"rule": max(0, sz["rule"] - len(a)), "vwap": max(0, sz["vwap"] - len(v_all)), "edge": max(0, sz["edge"] - len(e_all))},
         "excluded": {m: [c for c in cfg["exclude"][m] if c in full[m]] for m in METHODS},

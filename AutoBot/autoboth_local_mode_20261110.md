@@ -655,6 +655,10 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
       `composition.vwap_fill` (= min(rule, 40 - vwap) - 규칙 목록 길이, 0 이상). `short.vwap` 은 설정 수 기준 그대로.
       `watchlist_vs_picks` split 판정은 `r031.split_rule_head`(규칙 항상 제외 / 다른 방식 포함을 뺀 뒤 앞 rule 개).
       g060 `assign`: 소유 방식이 잘라낸 공유 종목은 다른 쪽이 받는다(양방향, 종목마다 한 번).
+    - (사용자 2026-12-05) split 의 규칙 대상(`lists.rule`, RULE_TARGET_CODES)에 VWAP 대상도 들어간다(`r031.SPLIT_RULE_WATCHES_VWAP`,
+      규칙 항상 제외 종목은 빼고): `composition.rule_vwap` = 그렇게 더해진 VWAP 종목. 감시목록 순서 · 틱 40 · `tabs` 는 그대로.
+      한 종목은 먼저 산 방식만 보유한다((가)): r003 은 보유 / 주문 중인 종목에 규칙 신규 매수를 평가하지 않고, VWAP 매수도
+      다른 방식이 보유 / 주문 중이면 건너뛴다. 앱의 보유 종목 매매법 표시는 실제 매수 기록 기준이라 겹쳐도 하나다.
     - 앱 `ctl:targetsApply` 결과에 `r003Restart: started | declined | not_running | busy | unknown | failed` (+ `r003RestartError`):
       main 이 재시작을 묻고, 승인 뒤 바쁨 구간 안에서 r003 이 실행 중일 때만 재시작해 결과를 기다린다(호출 쪽은 다시 재시작하지
       않는다). AutoBotHtsH 탭 변경을 봇에 저장하지 못하면 그 변경만 탭에서 되돌린다.

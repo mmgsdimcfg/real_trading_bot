@@ -16,6 +16,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-05] type=feat owner=claude
+    summary: 사용자 요청 실험 규칙(백테스트 전용, 환경변수로만 켬): G003_EXP_VWAP_MIN_GAP_PCT (현재가 / 당일 VWAP - 1 이 이 % 이상일 때만
+      매수), G003_EXP_MA_SPLIT_EXIT=1 (현재가 <= 1분봉 MA5 -> 진입 수량 60% 매도, 그 뒤 <= 1분봉 MA20 -> 나머지). 기존 매도 규칙과 함께 동작.
+    impact: simulation only (환경변수가 없으면 이전과 같음, 실전 r003 에는 없음)
+    compatibility: backward-compatible
 - [2026-11-28] type=fix owner=claude
     summary: resolve_picks_file - r004 가 없을 때 쓰는 선별 파일을 '시뮬레이션 날짜 이전의 마지막 선별'로 변경
       (이전: 그 날짜 폴더의 _D_picks.txt = 그날 장 마감 뒤 만든 목록, 미래 정보).
@@ -1121,6 +1126,26 @@ def _build_day_ref_frame(raw_df: pd.DataFrame) -> pd.DataFrame | None:
         return out
     except Exception:
         return None
+
+
+# [2026-12-05] 실험 규칙 (사용자 요청 2026-12-05, 백테스트 전용 - 실전 r003/r005/r006 에는 없음). 환경변수로만 켠다.
+#   G003_EXP_VWAP_MIN_GAP_PCT=-1 : 매수는 (현재가 / 당일 VWAP - 1) x 100 >= 이 값일 때만 (VWAP 없으면 통과)
+#   G003_EXP_MA_SPLIT_EXIT=1     : 보유 중 현재가 <= 1분봉 MA5 이면 진입 수량의 60% 매도, 그 뒤 현재가 <= 1분봉 MA20 이면 나머지 매도
+#                                  (확정된 1분봉 종가 기준, 기존 매도 규칙은 그대로 함께 동작)
+_EXP_VWAP_GAP_RAW = os.environ.get("G003_EXP_VWAP_MIN_GAP_PCT", "").strip()
+EXP_VWAP_MIN_GAP_PCT: float | None = float(_EXP_VWAP_GAP_RAW) if _EXP_VWAP_GAP_RAW else None
+EXP_MA_SPLIT_EXIT: bool = os.environ.get("G003_EXP_MA_SPLIT_EXIT", "").strip() == "1"
+EXP_MA_SPLIT_FIRST_RATIO = 0.6
+
+
+def _exp_1min_mas(frame_1min: pd.DataFrame | None) -> tuple[float | None, float | None]:
+    """확정 1분봉 종가의 (MA5, MA20). 봉이 모자라면 None."""
+    if frame_1min is None or "close" not in frame_1min.columns:
+        return None, None
+    closes = frame_1min["close"].astype(float).dropna()
+    ma5 = float(closes.tail(5).mean()) if len(closes) >= 5 else None
+    ma20 = float(closes.tail(20).mean()) if len(closes) >= 20 else None
+    return ma5, ma20
 
 
 def _day_refs_at(
@@ -2927,6 +2952,26 @@ def simulate_date(
                     continue
 
 
+                # [2026-12-05] 실험: 1분봉 MA5 이탈 60% / MA20 이탈 나머지 (G003_EXP_MA_SPLIT_EXIT=1)
+                if EXP_MA_SPLIT_EXIT:
+                    _x_ma5, _x_ma20 = _exp_1min_mas(buy_available_1min)
+                    _x_entry_qty = pos.entry_quantity if pos.entry_quantity > 0 else pos.quantity
+                    if not getattr(pos, "exp_ma5_done", False) and _x_ma5 is not None and price <= _x_ma5:
+                        _x_qty = min(max(1, int(round(_x_entry_qty * EXP_MA_SPLIT_FIRST_RATIO))), pos.quantity)
+                        _x_reason = "EXP_MA5_EXIT_60PCT" if _x_qty < pos.quantity else "EXP_MA5_EXIT_ALL"
+                        if sim.sell(code, price, ts, _x_reason, session, qty=_x_qty):
+                            _x_rem = sim.positions.get(code)
+                            if _x_rem is not None:
+                                _x_rem.exp_ma5_done = True
+                        signal_sell_bar[code] = ts
+                        log(f"  [SELL_EXECUTED] {code} | {_x_reason} | qty={_x_qty} price={price:,.0f} ma5={_x_ma5:,.1f} pnl={profit_pct*100:.2f}%")
+                        continue
+                    if getattr(pos, "exp_ma5_done", False) and _x_ma20 is not None and price <= _x_ma20:
+                        sim.sell(code, price, ts, "EXP_MA20_EXIT_REST", session)
+                        signal_sell_bar[code] = ts
+                        log(f"  [SELL_EXECUTED] {code} | EXP_MA20_EXIT_REST | price={price:,.0f} ma20={_x_ma20:,.1f} pnl={profit_pct*100:.2f}%")
+                        continue
+
                 # 2-3. 익절 (r006 parity): 1차 ATR동적목표@40%, 급등 사다리, 잔량은 트레일링 위임.
                 # [2026-11-04] 2차 익절(STAGED_TP2)/TP3 무장/구형 2단계(ENABLE_STAGED_TAKE_PROFIT=False) 경로 삭제 - r006 _008/_009/_010 삭제와 동일.
                 entry_qty = pos.entry_quantity if pos.entry_quantity > 0 else pos.quantity
@@ -3445,6 +3490,14 @@ def simulate_date(
                         f"vwap={_day_vwap or float('nan'):,.1f} price={_gate_price:,.0f}"
                     )
                     should_buy = False
+            if should_buy and EXP_VWAP_MIN_GAP_PCT is not None:  # [2026-12-05] 실험: VWAP 대비 하한
+                _x_open, _x_vwap, _x_last = _day_refs_at(day_ref_frames.get(code), ts)
+                if _x_vwap:
+                    _x_gap = (price / _x_vwap - 1.0) * 100.0
+                    if _x_gap < EXP_VWAP_MIN_GAP_PCT:
+                        buy_confirm_state.pop(code, None)
+                        log_detail(f"  [REJECT] {code} | EXP_VWAP_GAP_{_x_gap:.2f}%_LT_{EXP_VWAP_MIN_GAP_PCT:.2f}% | vwap={_x_vwap:,.1f} price={price:,.0f}")
+                        should_buy = False
             if should_buy:
                 _confirm_state = buy_confirm_state.setdefault(code, {"count": 0, "first_ts": ts})
                 _confirm_state["count"] += 1
