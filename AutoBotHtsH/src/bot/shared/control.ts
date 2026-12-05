@@ -112,8 +112,10 @@ export interface R016Status {
     last_write: string | null;
     /** codes g011 was started with (null = unknown) */
     subscribed?: string[] | null;
-    /** watch codes g011 does not collect (started before the watchlist changed) */
+    /** watch codes g011 does not collect (started before the watchlist changed) - [2026-12-05] only the first 40 watch codes */
     missing?: string[];
+    /** [2026-12-05] watch codes after the 40th - g011 never subscribes them (KIS websocket limit); older servers: absent */
+    over_cap?: string[];
   };
   env: Record<string, string>;
   /** [2026-12-01] r003's own running snapshot (written after its login / market-day check - later than the service start) */

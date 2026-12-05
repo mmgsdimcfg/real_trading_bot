@@ -51,6 +51,12 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-05] type=fix owner=claude
+    summary: collector status 의 missing 은 g011 이 구독할 수 있는 감시목록 앞 40종목(KIS 웹소켓 세션 한도, g011 load_codes 와 같은
+      순서/중복 제거)만 비교한다. 감시목록이 40종목을 넘으면(12-04 90종목) 나머지가 늘 missing 이라 AutoBotH 스케줄러가 5분마다
+      g011 을 재시작했다(12-04 하루 114회, 재시작마다 틱 몇 초 공백). 41번째 이후는 새 키 over_cap 에 따로 준다.
+    impact: control CLI (collector status / watchlist set·apply 의 collector_missing 이 줄어듦 - 불필요한 수집기 재시작 없음)
+    compatibility: backward-compatible (새 키 over_cap)
 - [2026-12-01] type=fix owner=claude
     summary: Codex 검토 - 지금 picks 와 다른 picks 로 만든 VWAP / EdgeAI 선별 파일(같은 날 재선별)은 split 에 쓰지 않고 ranking 으로
       (mode_fallback "older picks"), watchlist get selection 에서도 null. 빈 선별 목록은 composition.split_warn 으로 알림.
@@ -908,14 +914,22 @@ def _pid_started_at(pid: int, proc_root: Path = Path("/proc")) -> str | None:
         return None
 
 
+COLLECTOR_MAX_SUBSCRIPTIONS = 40  # g011 MAX_SUBSCRIPTIONS (KIS: 40 subscriptions per websocket session)
+
+
 def collector_status(paths: ControlPaths, watch_codes: list[str], now: datetime | None = None) -> dict:
     now = now or datetime.now()
+    # [2026-12-05] g011 subscribes only the first 40 watch codes (its load_codes: file order, duplicates dropped) - the rest can
+    # never be "missing", or every check restarts it for nothing (12-04: 90 codes -> 114 restarts)
+    uniq = list(dict.fromkeys(str(c).zfill(6) for c in watch_codes))
+    watch_codes, over_cap = uniq[:COLLECTOR_MAX_SUBSCRIPTIONS], uniq[COLLECTOR_MAX_SUBSCRIPTIONS:]
     day = paths.ticks_dir / now.strftime("%Y%m%d")
     procs = _g011_processes(paths)
     started = (procs[0].get("started_at") or _pid_started_at(procs[0]["pid"])) if procs else None
     out = {"running": bool(procs), "pid": procs[0]["pid"] if procs else None, "pids": [p["pid"] for p in procs],
            "started_at": started,
-           "subscribed": None, "symbols": 0, "last_write": None, "stale": [], "missing": [], "ticks_dir": str(day)}
+           "subscribed": None, "symbols": 0, "last_write": None, "stale": [], "missing": [], "over_cap": over_cap,
+           "ticks_dir": str(day)}
     subscribed = _collector_codes_of(procs[0]["argv"], day) if procs else None
     if subscribed is not None:
         out["subscribed"] = sorted(subscribed)

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-05] type=feat - Bot line: "· 한도 밖 N종목" (r016 collector.over_cap - watch codes after the 40th, never subscribed by g011);
+ *   구독 누락 counts only the first 40 now
  * - [2026-12-04] type=feat - (user 2026-12-04) 매매 시간 per method: each method card has its own 매매 시간 (server RULE_ / EDGE_ /
  *   VWAP_NXT_TRADING - first values rule = 프리 / 애프터 + 정규장, Edge AI / VWAP = 정규장만), the top row applies one choice to all
  *   three (methods disagree: neither button lit, "방식별 다름"). The three method cards share one order: header -> 실행 대상 (two
@@ -379,6 +381,11 @@ function HostPanel() {
                     </button>
                   )}
                 </>
+              )}
+              {coll?.running && !!coll.over_cap?.length && (
+                <span title={`KIS 웹소켓은 한 세션에 40종목까지 - 감시목록 41번째부터는 틱을 받지 않습니다 (그 종목은 틱 트리거 없이 1분봉 조건으로 판단, Edge AI · VWAP 은 1분봉만 씀): ${coll.over_cap.join(', ')}`}>
+                  {' '}· 한도 밖 {coll.over_cap.length}종목
+                </span>
               )}
             </>
           )}

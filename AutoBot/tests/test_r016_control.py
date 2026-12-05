@@ -634,3 +634,24 @@ class LazyChartImportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCollectorMissingCap(unittest.TestCase):
+    """[2026-12-05] collector status: only the first 40 watch codes can be missing (g011 subscribes at most 40) - the rest is over_cap."""
+
+    def test_missing_counts_the_first_40_only(self):
+        import tempfile
+        from unittest import mock
+
+        codes = [f"{i:06d}" for i in range(1, 91)]
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = mock.Mock(ticks_dir=Path(tmp))
+            with mock.patch.object(r016, "_g011_processes", return_value=[{"pid": 1, "argv": [], "started_at": "x"}]), \
+                    mock.patch.object(r016, "_collector_codes_of", return_value=set(codes[:40])):
+                out = r016.collector_status(paths, codes + codes[:3])
+            self.assertEqual(out["missing"], [])
+            self.assertEqual(out["over_cap"], codes[40:])
+            with mock.patch.object(r016, "_g011_processes", return_value=[{"pid": 1, "argv": [], "started_at": "x"}]), \
+                    mock.patch.object(r016, "_collector_codes_of", return_value=set(codes[:39])):
+                out = r016.collector_status(paths, codes)
+            self.assertEqual(out["missing"], [codes[39]])

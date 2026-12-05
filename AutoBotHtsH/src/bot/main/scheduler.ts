@@ -20,6 +20,9 @@
  *   (sharedSched.ts) - this one stays off and says so
  * - [2026-11-20] type=feat - 운용 시간 (deps.nxtOn = r001 ENABLE_NXT_SESSION): regular session only -> collector check 08:45-15:35 and
  *   the post-close job at settings.postcloseTimeRegular (15:40); NXT -> 07:55-19:55 and settings.postcloseTime (20:10)
+ * - [2026-12-05] type=fix - The collector restart for missing codes happens once per missing set: when the same codes are still
+ *   missing after a restart, it is not repeated (r016 now counts only the first 40 watch codes, the KIS websocket limit - a
+ *   90-code watchlist had restarted g011 every 5 minutes on 12-04, 114 times)
  */
 
 import { collectorWindow, localYmd, postcloseAt, postcloseDue, type JobList, type R016Status } from '../shared/control';
@@ -59,6 +62,8 @@ export function createScheduler(deps: SchedDeps) {
   let timer: NodeJS.Timeout | null = null;
   let busy = false;
   let lastSyncTryAt = 0;
+  /** [2026-12-05] day + missing codes of the last collector restart - the same set again is not restarted again */
+  let lastRestartKey = '';
   let state: SchedState = { enabled: false };
   const push = (p: Partial<SchedState>) => {
     state = { ...state, ...p };
@@ -91,7 +96,12 @@ export function createScheduler(deps: SchedDeps) {
             // a running g011 that misses watch codes (list changed after its start) is restarted with the current list
             const coll = deps.status()?.collector;
             const missing = coll?.running ? coll.missing || [] : [];
-            if (missing.length) {
+            const missKey = missing.length ? `${localYmd(now)} ${[...missing].sort().join(',')}` : '';
+            if (!missKey) lastRestartKey = '';
+            if (missKey && missKey === lastRestartKey) {
+              push({ lastCollectorMsg: `${hm()} 틱 수집기 실행 중 - 구독 누락 ${missing.length}종목은 재시작 뒤에도 그대로라 다시 시작하지 않음 (${missing.join(', ')})` });
+            } else if (missing.length) {
+              lastRestartKey = missKey;
               const r = await deps.client().run<{ restarted?: boolean; pid?: number; window?: string }>(['collector', 'restart'], { timeoutMs: 60000 });
               push({
                 lastCollectorMsg: r.ok
