@@ -258,6 +258,18 @@ export function methodMembership(targets: MethodTargets | undefined, botRunning:
   return (m, code) => !!code && (sets[m] === null || sets[m]!.has(code));
 }
 
+/** [2026-12-05] r016 `targets history --date D` data (the lists the bot traded with on D, from the change history) -> state, as a
+ *  running list so methodMembership uses it whether a bot runs now or not. A method the answer lacks is left out (= every symbol) */
+export function parseDayTargets(data: unknown): MethodTargets {
+  const vals = (data as { values?: Record<string, { codes?: unknown }> } | null)?.values;
+  const out: MethodTargets = {};
+  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
+    const c = codes(vals?.[METHOD_TARGET_KEYS[m]]?.codes);
+    if (c) out[m] = { effective: c, running: c, pending: false };
+  }
+  return out;
+}
+
 export const targetsKo = (list: string[]): string => (list.length ? `${list.length}종목 지정` : '전체 (지정 없음)');
 
 // ---- automatic composition of the target lists (server r031 / r016 `targets`) -------------------------------------------------

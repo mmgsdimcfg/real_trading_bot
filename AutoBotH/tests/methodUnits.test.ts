@@ -181,3 +181,17 @@ describe('[2026-11-30] methodMembership (타임라인 매매 방식 탭)', () =>
     expect(methodMembership({ rule: { effective: ['A'], running: null, pending: false } }, false)('rule', 'B')).toBe(false);
   });
 });
+
+import { parseDayTargets } from '../src/shared/methodUnits';
+describe('parseDayTargets (2026-12-05: a past day uses that day\'s lists)', () => {
+  it('uses the day lists whether a bot runs now or not; empty = whole scope; a missing method = every symbol', () => {
+    const t = parseDayTargets({ ok: true, values: { RULE_TARGET_CODES: { codes: ['000002', '000001'] }, EDGE_TARGET_CODES: { codes: [] } } });
+    expect(t.rule).toEqual({ effective: ['000001', '000002'], running: ['000001', '000002'], pending: false });
+    const inM = methodMembership(t, true);
+    expect(inM('rule', '000001')).toBe(true);
+    expect(inM('rule', '000003')).toBe(false);
+    expect(inM('edge', '000003')).toBe(true);
+    expect(inM('vwap', '000003')).toBe(true);
+    expect(parseDayTargets(null)).toEqual({});
+  });
+});

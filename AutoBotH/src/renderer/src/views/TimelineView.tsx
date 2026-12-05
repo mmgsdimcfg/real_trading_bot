@@ -116,7 +116,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
 import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
-import { methodMembership } from '../../../shared/methodUnits';
+import { methodMembership, parseDayTargets, type MethodTargets } from '../../../shared/methodUnits';
 import { defaultTimelineMethod, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
 import { PriceTag } from '../components/PriceTag';
@@ -405,8 +405,24 @@ export function TimelineView() {
   const ruleTraded = !!timeline && timeline.code === selected && timeline.trades.some((t) => strategyOfTrade(t) === 'rule');
   // [2026-11-30] (user 2026-11-30) which methods have this symbol as a target; 자동 picks among them (the symbol's own method), and a
   // method tab lists only its targets
+  // [2026-12-05] (user 2026-12-05: the 12/04 rule list differed from the 12/04 watchlist) a past day / a replay uses the lists the
+  // bot traded with THAT day (r016 `targets history`), not today's (composed after the close for the next day). Live today: as before
   const botRunningX = control.status ? !!control.status.running : null;
-  const inMethod = useMemo(() => methodMembership(control.targets, botRunningX), [control.targets, botRunningX]);
+  const pastDay = !status.live || !!snap?.replay ? snap?.date || status.date || null : null;
+  const [dayTargets, setDayTargets] = useState<{ date: string; targets: MethodTargets } | null>(null);
+  useEffect(() => {
+    if (!pastDay) return;
+    let alive = true;
+    void window.api
+      .targetsHistory(pastDay)
+      .then((r) => alive && setDayTargets(r.ok && r.data ? { date: pastDay, targets: parseDayTargets(r.data) } : null))
+      .catch(() => alive && setDayTargets(null));
+    return () => {
+      alive = false;
+    };
+  }, [pastDay]);
+  const usedTargets = pastDay && dayTargets?.date === pastDay ? dayTargets.targets : control.targets;
+  const inMethod = useMemo(() => methodMembership(usedTargets, pastDay && dayTargets?.date === pastDay ? false : botRunningX), [usedTargets, pastDay, dayTargets, botRunningX]);
   // the bot's own word wins: its log said "rule 대상 종목 아님" ([TARGET] NOT_RULE_TARGET) for this symbol
   const ruleSaysNo = !!timeline && timeline.code === selected && timeline.events.some((e) => e.reason === 'NOT_RULE_TARGET');
   const members = useMemo(() => TRADE_STRATEGIES.filter((m) => inMethod(m, selected) && !(m === 'rule' && ruleSaysNo)), [inMethod, selected, ruleSaysNo]);

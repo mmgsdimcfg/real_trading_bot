@@ -123,6 +123,9 @@ const api = {
   watchlistSet: (rows: WatchEntry[]): Promise<CtlResult<WatchlistSetResult>> => ipcRenderer.invoke('ctl:watchlistSet', rows),
   /** [2026-11-27] per-method target symbols composed from the scan: read / change the stored config / apply (confirmed in a native dialog) */
   targetsGet: (date?: string): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc>> => ipcRenderer.invoke('ctl:targetsGet', date),
+  /** [2026-12-05] the per-method lists the bot traded with on `date` (YYYYMMDD), from the change history */
+  targetsHistory: (date: string): Promise<CtlResult<{ ok: boolean; date?: string; values?: Record<string, { codes: string[]; source: string }>; error?: string }>> =>
+    ipcRenderer.invoke('ctl:targetsHistory', date),
   targetsConfig: (patch: Record<string, unknown>): Promise<CtlResult<{ ok: boolean; config?: import('../shared/methodUnits').TargetsConfig; error?: string }>> =>
     ipcRenderer.invoke('ctl:targetsConfig', patch),
   /** r003Restart: what the main process did about r003 after the apply (it offers the restart itself; callers only report it) */

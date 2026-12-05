@@ -655,3 +655,37 @@ class TestCollectorMissingCap(unittest.TestCase):
                     mock.patch.object(r016, "_collector_codes_of", return_value=set(codes[:39])):
                 out = r016.collector_status(paths, codes)
             self.assertEqual(out["missing"], [codes[39]])
+
+
+class TestTargetsOnDay(unittest.TestCase):
+    """[2026-12-05] targets history --date D: the lists the bot traded with on D, rebuilt from the change history."""
+
+    def test_lists_of_a_past_day(self):
+        import json as _json
+        import tempfile
+        from unittest import mock
+
+        rows = [
+            {"ts": "2026-12-01T07:08:00", "action": "targets", "changes": {"RULE_TARGET_CODES": {"from": None, "to": ["000001"]}}},
+            {"ts": "2026-12-03T20:58:23", "action": "targets", "changes": {"RULE_TARGET_CODES": {"from": ["000001"], "to": ["000002", "000003"]},
+                                                                           "EDGE_TARGET_CODES": {"from": [], "to": ["000009"]}}},
+            {"ts": "2026-12-04T21:40:00", "action": "targets", "changes": {"RULE_TARGET_CODES": {"from": ["000002", "000003"], "to": ["000004"]}}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            hist = Path(tmp) / "h.jsonl"
+            hist.write_text("\n".join(_json.dumps(r) for r in rows) + "\nnot json\n", encoding="utf-8")
+            paths = mock.Mock(history=hist)
+            with mock.patch.object(r016, "read_overrides", return_value={"VWAP_TARGET_CODES": "5,6"}):
+                d4 = r016.targets_on_day(paths, "20261204")
+                d1 = r016.targets_on_day(paths, "20261201")
+                d0 = r016.targets_on_day(paths, "20261130")
+                d7 = r016.targets_on_day(paths, "20261207")
+                bad = r016.targets_on_day(paths, "2026-12-04")
+        v = lambda d, k: d["values"][k]["codes"]
+        self.assertEqual(v(d4, "RULE_TARGET_CODES"), ["000002", "000003"])   # set the evening before
+        self.assertEqual(v(d4, "EDGE_TARGET_CODES"), ["000009"])
+        self.assertEqual(v(d4, "VWAP_TARGET_CODES"), ["000005", "000006"])   # never changed: today's value
+        self.assertEqual(v(d1, "RULE_TARGET_CODES"), ["000001"])             # a pre-open edit counts for that day
+        self.assertEqual(v(d0, "RULE_TARGET_CODES"), [])                     # before the first change: its from (none = whole scope)
+        self.assertEqual(v(d7, "RULE_TARGET_CODES"), ["000004"])
+        self.assertFalse(bad["ok"])

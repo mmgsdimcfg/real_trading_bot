@@ -51,6 +51,13 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-05] type=feat owner=claude
+    summary: targets history --date D (읽기 전용) - 그날 매매에 쓰인 방식별 대상 종목(RULE_ / EDGE_ / VWAP_TARGET_CODES)을 설정 변경
+      이력(live_overrides_history.jsonl 의 changes from/to)으로 되살린다: D 09:00 전의 마지막 변경 값, 없으면 그 뒤 첫 변경의 from,
+      변경이 없으면 지금 값. AutoBotH 타임라인이 지난 날짜를 볼 때 지금 목록(다음 거래일용) 대신 이 목록으로 방식별 종목을 고른다
+      (사용자 2026-12-05: 12/04 타임라인 규칙 매매 종목이 12/04 관심목록과 달랐다).
+    impact: control CLI (새 읽기 전용 action)
+    compatibility: backward-compatible
 - [2026-12-05] type=fix owner=claude
     summary: collector status 의 missing 은 g011 이 구독할 수 있는 감시목록 앞 40종목(KIS 웹소켓 세션 한도, g011 load_codes 와 같은
       순서/중복 제거)만 비교한다. 감시목록이 40종목을 넘으면(12-04 90종목) 나머지가 늘 missing 이라 AutoBotH 스케줄러가 5분마다
@@ -1667,6 +1674,48 @@ def _stable_read(read, path: Path, tries: int = 3):
     return (*res, None)
 
 
+TARGET_KEYS = ("RULE_TARGET_CODES", "EDGE_TARGET_CODES", "VWAP_TARGET_CODES")
+
+
+def _code_list(v) -> list[str]:
+    if isinstance(v, str):
+        v = [x for x in v.split(",")]
+    if not isinstance(v, (list, tuple)):
+        return []
+    return sorted({str(x).strip().zfill(6) for x in v if str(x).strip()})
+
+
+def targets_on_day(paths: ControlPaths, date: str) -> dict:
+    """[2026-12-05] The per-method target lists the bot traded with on D, from the change history (`changes` {KEY: {from, to}}):
+    the last change before D 09:00 (the post-close composition of the day before, a pre-open edit), else the `from` of the first
+    change after it, else today's stored value. An empty list = the method's whole scope (no list)."""
+    if not (isinstance(date, str) and len(date) == 8 and date.isdigit()):
+        return {"ok": False, "error": f"bad date {date!r} (YYYYMMDD)"}
+    cutoff = f"{date[:4]}-{date[4:6]}-{date[6:]}T09:00:00"
+    rows: list[dict] = []
+    if paths.history.is_file():
+        for line in paths.history.read_text(encoding="utf-8").splitlines():
+            with contextlib.suppress(Exception):
+                r = json.loads(line)
+                if isinstance(r, dict) and isinstance(r.get("changes"), dict) and isinstance(r.get("ts"), str):
+                    rows.append(r)
+    rows.sort(key=lambda r: r["ts"])
+    current = read_overrides(paths)
+    out: dict = {"ok": True, "date": date, "cutoff": cutoff, "values": {}}
+    for key in TARGET_KEYS:
+        before = [r for r in rows if key in r["changes"] and r["ts"] < cutoff]
+        after = [r for r in rows if key in r["changes"] and r["ts"] >= cutoff]
+        ch = before[-1]["changes"][key] if before else after[0]["changes"][key] if after else None
+        if before:
+            codes, source = _code_list((ch or {}).get("to")), f"change {before[-1]['ts']}"
+        elif after:
+            codes, source = _code_list((ch or {}).get("from")), f"before change {after[0]['ts']}"
+        else:
+            codes, source = _code_list(current.get(key)), "current"
+        out["values"][key] = {"codes": codes, "source": source}
+    return out
+
+
 def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
     """the composition for a scan date (default: the scan date r004 came from) with the stored config. Read only.
     {ok, date, config, config_state, composition | error, stored: {method: [codes]}, watch_now: [codes]}"""
@@ -2046,8 +2095,8 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
     p.add_argument("--date", default=None, help="apply: the scan date whose _D_picks.txt becomes r004")
     p.add_argument("--restart-collector", action="store_true", help="apply: restart a running g011 that misses the new codes")
     p = sub.add_parser("targets")   # [2026-11-27] per-method target symbols composed from the scan (r031)
-    p.add_argument("action", choices=["get", "config", "apply"])
-    p.add_argument("--date", default=None, help="scan date YYYYMMDD (default: the scan date of r004)")
+    p.add_argument("action", choices=["get", "config", "apply", "history"])
+    p.add_argument("--date", default=None, help="scan date YYYYMMDD (default: the scan date of r004); history: the trading day")
     p.add_argument("--json", default=None, dest="patch", help='config: {"auto": true, "sizes": {"rule": 30}, "exclude": {"vwap": ["005930"]}}')
     p.add_argument("--stdin", action="store_true", help="config: read the JSON from stdin")
     p.add_argument("--restart-collector", action="store_true", help="apply: restart a running g011 that misses the new codes")
@@ -2286,6 +2335,9 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
         return _emit(conditions(paths, diff, snapshot))
 
     if args.cmd == "targets":
+        if args.action == "history":  # [2026-12-05] the lists the bot traded with on --date (read-only)
+            out = targets_on_day(paths, args.date or datetime.now().strftime("%Y%m%d"))
+            return _emit(out, 0 if out.get("ok") else 2)
         if args.action == "get":
             out = targets_compose(paths, args.date)
             return _emit(out, 0 if out.get("ok") else 2)

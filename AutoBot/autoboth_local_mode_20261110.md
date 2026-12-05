@@ -612,6 +612,10 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   - `r016 targets get [--date D]` -> `{ok, date, config, config_state, composition{a, rule_extra, edge_extra, lists, watch, rows{code:
     {name, src, rank, score, eligible, fail, in, included}}, tick_cap, no_tick, dropped, short, excluded, digest}, stored, watch_now,
     active_size}` (읽기 전용).
+  - [2026-12-05] `r016 targets history --date D` (읽기 전용) -> `{ok, date, cutoff, values{RULE_TARGET_CODES|EDGE_TARGET_CODES|
+    VWAP_TARGET_CODES: {codes[], source}}}`: D 에 매매에 쓰인 목록을 `live_overrides_history.jsonl` 로 되살린다 (D 09:00 전 마지막
+    변경의 to, 없으면 그 뒤 첫 변경의 from, 변경이 없으면 지금 값; 빈 목록 = 방식 전체). 타임라인이 지난 날짜 / 재생을 볼 때 이 목록으로
+    방식별 종목을 고른다 (지금 목록은 장 마감 뒤 다음 거래일용으로 구성된 것).
   - `r016 targets config --stdin` (JSON: `auto`, `sizes`, `exclude_funds`, `include` / `exclude` 전체 교체, 또는 한 종목씩
     `include_add` / `include_remove` / `exclude_add` / `exclude_remove` `{method: [codes]}`).
   - `r016 targets apply [--date D] [--expect DIGEST] [--restart-collector]`: 세 대상 목록을 먼저 저장하고 r004 를 쓴다

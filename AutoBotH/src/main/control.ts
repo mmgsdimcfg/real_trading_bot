@@ -751,6 +751,14 @@ export function createControl(deps: ControlDeps) {
     const r = await cl().run<TargetsDoc>(['targets', 'get', ...d]);
     return { ok: r.ok || !!r.data, error: r.error, data: r.data };
   });
+  // [2026-12-05] the per-method lists the bot traded with on a past day (read-only; rebuilt by r016 from the change history)
+  handle('ctl:targetsHistory', async (date: string) => {
+    const nc = needConn();
+    if (nc) return nc;
+    if (!/^\d{8}$/.test(String(date))) return { ok: false, error: '날짜 형식이 올바르지 않습니다.' };
+    const r = await cl().run<{ ok: boolean; values?: Record<string, { codes: string[]; source: string }>; error?: string }>(['targets', 'history', '--date', String(date)]);
+    return { ok: r.ok && !!r.data?.ok, error: r.error || r.data?.error, data: r.data };
+  });
   handle('ctl:targetsConfig', async (patch: unknown) => {
     const nc = needConn();
     if (nc) return nc;
