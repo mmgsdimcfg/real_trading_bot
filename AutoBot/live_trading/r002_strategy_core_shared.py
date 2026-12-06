@@ -18,6 +18,10 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: is_rule_regular_buy_closed / rule_regular_no_buy_after_time 추가 - r001 RULE_REGULAR_NO_BUY_AFTER("0935") 이후 정규장 규칙 매매 신규 매수 마감 (r003 is_new_entry_allowed(method=rule) / g003 공용).
+    impact: common
+    compatibility: backward-compatible (새 함수)
 - [2026-11-18] type=feat owner=claude
     summary: clamp_cross_age_to_regular_open() 신설 - 같은 날 정규장 전(NXT 장전) 1분 크로스의 나이를 09:00 부터 센다
       (r001 TRIPLE_1MIN_AGE_FROM_REGULAR_OPEN, 214450 20261118 08:47 크로스 -> 09:02 ABOVE_TOO_OLD 사례).
@@ -486,6 +490,7 @@ from r001_define_config import (
     GAPDIP_WINDOW_START,
     REGULAR_ENTRY_WINDOW_END,
     REGULAR_ENTRY_WINDOW_START,
+    RULE_REGULAR_NO_BUY_AFTER,
     MIDDAY_NO_ENTRY_END,
     MIDDAY_NO_ENTRY_START,
     ATR_PERIOD,
@@ -2561,6 +2566,21 @@ def is_midday_no_entry_time(t) -> bool:
     if not ENABLE_MIDDAY_NO_ENTRY:
         return False
     return MIDDAY_NO_ENTRY_START <= t < MIDDAY_NO_ENTRY_END
+
+
+def rule_regular_no_buy_after_time():
+    """[2026-12-06] r001 RULE_REGULAR_NO_BUY_AFTER ("HHMM") -> datetime.time, 빈 값 / 잘못된 값이면 None (= 마감 없음)."""
+    from datetime import time as _t
+    raw = str(RULE_REGULAR_NO_BUY_AFTER or "").strip().replace(":", "")
+    if len(raw) == 4 and raw.isdigit() and int(raw[:2]) < 24 and int(raw[2:]) < 60:
+        return _t(int(raw[:2]), int(raw[2:]))
+    return None
+
+
+def is_rule_regular_buy_closed(t) -> bool:
+    """[2026-12-06] 정규장 규칙 매매 신규 매수 마감 시각(RULE_REGULAR_NO_BUY_AFTER) 이후면 True. 규칙 매매 매수에만 쓴다."""
+    cut = rule_regular_no_buy_after_time()
+    return cut is not None and t >= cut
 
 
 def is_regular_new_entry_blocked_time(t) -> bool:

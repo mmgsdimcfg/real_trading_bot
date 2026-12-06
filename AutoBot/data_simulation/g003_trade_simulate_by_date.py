@@ -16,6 +16,10 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: r003 parity - is_new_entry_allowed 가 r001 RULE_REGULAR_NO_BUY_AFTER("0935", 사용자 승인 "v1 적용") 이후 정규장 신규 매수를 막는다 (기본 시뮬레이션 = 실전). 마감 없는 이전 기준과 비교하려면 live_overrides 에 RULE_REGULAR_NO_BUY_AFTER="".
+    impact: sim
+    compatibility: breaking (기본 결과가 09:35 마감 기준으로 바뀜)
 - [2026-12-05] type=feat owner=claude
     summary: 사용자 요청 실험 규칙(백테스트 전용, 환경변수로만 켬): G003_EXP_VWAP_MIN_GAP_PCT (현재가 / 당일 VWAP - 1 이 이 % 이상일 때만
       매수), G003_EXP_MA_SPLIT_EXIT=1 (현재가 <= 1분봉 MA5 -> 진입 수량 60% 매도, 그 뒤 <= 1분봉 MA20 -> 나머지). 기존 매도 규칙과 함께 동작.
@@ -601,6 +605,7 @@ from r002_strategy_core_shared import (
     anti_chase_day_gate,
     anti_chase_day_metrics,
     is_regular_new_entry_blocked_time,
+    is_rule_regular_buy_closed,
     calculate_indicators,
     calculate_indicators_with_warmup,
     check_buy_condition as shared_check_buy_condition,
@@ -1310,6 +1315,8 @@ def is_new_entry_allowed(ts: pd.Timestamp, nxt_tradeable: bool) -> bool:
     """
     if is_regular_session(ts):
         # [2026-10-04] r003 parity: 점심 구간/진입 허용창 밖 신규 매수 금지
+        if is_rule_regular_buy_closed(ts.time()):   # [2026-12-06] r003 parity: 규칙 매매 정규장 신규 매수 마감 (RULE_REGULAR_NO_BUY_AFTER)
+            return False
         return ts.time() < REGULAR_NEW_ENTRY_CUTOFF and not is_regular_new_entry_blocked_time(ts.time())
     if not nxt_trading_enabled():   # [2026-11-23] r003 parity
         return False

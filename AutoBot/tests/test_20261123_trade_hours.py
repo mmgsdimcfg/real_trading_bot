@@ -75,7 +75,7 @@ class TradingHoursTest(unittest.TestCase):
                 self.assertFalse(r003.is_new_entry_allowed(t, True))
                 self.assertIsNone(r003.get_order_spec(t, True))
             self.assertEqual(r003.get_order_spec(at(10, 0), True)["exchange"], "KRX")
-            self.assertTrue(r003.is_new_entry_allowed(at(10, 0), True))
+            self.assertTrue(r003.is_new_entry_allowed(at(9, 20), True))   # [2026-12-06] before RULE_REGULAR_NO_BUY_AFTER 09:35
 
     def test_full_trading_is_unchanged(self):
         r003 = self.r003

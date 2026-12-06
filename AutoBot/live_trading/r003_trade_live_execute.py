@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 승인("v1 적용") - 규칙 매매 정규장 신규 매수 마감 RULE_REGULAR_NO_BUY_AFTER="0935" (09:35 이후 정규장 새 매수 금지, "" = 끔). g003 25일 재시뮬레이션: DEV 14일 순 -0.27% -> -0.07%, HOLD 11일 -0.46% -> -0.16%, 21일 개선 (AutoBot/g003_entry_rules_backtest_20261206.md). VWAP / Edge AI 매매, 매도 / 청산, NXT 세션은 영향 없음.
+      is_new_entry_allowed: method 가 edge / vwap 이 아니면(규칙 매매) 정규장 마감 시각 이후 False.
+    impact: live (r003 재시작 후)
+    compatibility: breaking (롤백: r016 set RULE_REGULAR_NO_BUY_AFTER="")
 - [2026-12-04] type=fix owner=claude
     summary: 사용자 요청 - 예약 청산의 남은 위험 2건. (1) AUTO_SELL_MODE stop_only / off 이면 규칙 보유분의 15:20 / 19:59:50 청산만 하지 않고
       Edge AI / VWAP 보유분의 19:59:50 NXT 청산은 계속 (각 방식 청산 기준이 자동 매도 설정과 무관한 것과 같게, _nxt_force_exit_pending 도
@@ -1263,6 +1268,7 @@ from r002_strategy_core_shared import (
     market_regime_ok,
     StrategyConfig,
     is_regular_new_entry_blocked_time,
+    is_rule_regular_buy_closed,
     is_midday_no_entry_time,
     gapdip_shadow_step,
     calculate_indicators,
@@ -2681,6 +2687,8 @@ def is_new_entry_allowed(now: datetime, nxt_tradeable: bool, method: str = "rule
     if is_regular_session(now):
         # [2026-10-04] 점심 구간/진입 허용창 밖 신규 매수 금지(r001 ENABLE_MIDDAY_NO_ENTRY,
         # ENABLE_REGULAR_ENTRY_WINDOW) - 보유 종목 매도는 영향 없음
+        if str(method or "").lower() not in ("edge", "vwap") and is_rule_regular_buy_closed(now.time()):
+            return False   # [2026-12-06] 규칙 매매 정규장 신규 매수 마감 (r001 RULE_REGULAR_NO_BUY_AFTER, 사용자 승인 "v1 적용")
         return now.time() < REGULAR_NEW_ENTRY_CUTOFF and not is_regular_new_entry_blocked_time(now.time())
     if not nxt_trading_for(method) or not nxt_tradeable or not is_nxt_session(now):   # [2026-11-23] 자동매매 시간 = 정규장만이면 NXT 신규 매수 없음 ([2026-12-04] 규칙 매매의 매매 시간)
         return False

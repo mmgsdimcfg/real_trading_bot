@@ -1,6 +1,10 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-06] type=feat owner=claude
+#     summary: 사용자 승인("v1 적용") - 규칙 매매 정규장 신규 매수 마감 RULE_REGULAR_NO_BUY_AFTER="0935" (09:35 이후 정규장 새 매수 금지, "" = 끔). g003 25일 재시뮬레이션: DEV 14일 순 -0.27% -> -0.07%, HOLD 11일 -0.46% -> -0.16%, 21일 개선 (AutoBot/g003_entry_rules_backtest_20261206.md). VWAP / Edge AI 매매, 매도 / 청산, NXT 세션은 영향 없음.
+#     impact: live (r003 재시작 후) / g003 기본 시뮬레이션도 같은 마감 적용
+#     compatibility: breaking (09:35 이후 규칙 매매 정규장 신규 매수 없음. 롤백: r016 set RULE_REGULAR_NO_BUY_AFTER="")
 # - [2026-12-05] type=feat owner=claude
 #     summary: 사용자 결정(Edge AI 데이터셋으로 규칙 매매 조건 분석 - A안 "기록만 먼저") - TICK_COST_SHADOW_MAX_PCT(0.105) 신설.
 #       호가단위 비용 게이트(ENABLE_TICK_COST_GATE)가 꺼져 있을 때, 1틱/현재가 x 100 이 이 값을 넘는 진입 후보를 게이트 로그
@@ -1923,6 +1927,10 @@ MIDDAY_NO_ENTRY_END = dt_time(14, 0)      # 이 시각부터 다시 허용 (STAR
 ENABLE_REGULAR_ENTRY_WINDOW = False
 REGULAR_ENTRY_WINDOW_START = dt_time(9, 30)
 REGULAR_ENTRY_WINDOW_END = dt_time(11, 0)
+# [2026-12-06] 규칙 매매 정규장 신규 매수 마감 (사용자 승인 "v1 적용"). "HHMM" 이후 정규장에서는 규칙 매매 새 매수를 하지 않는다
+#   (보유 종목 매도 / 청산, VWAP / Edge AI 매매, NXT 세션은 그대로). "" = 끔. 근거: AutoBot/g003_entry_rules_backtest_20261206.md
+#   (g003 25일, normal 변형 기준: DEV 순 -0.27% -> -0.07%, HOLD -0.46% -> -0.16%). r003 재시작 후 적용.
+RULE_REGULAR_NO_BUY_AFTER = "0935"
 # [2026-10-04] 갭하락 반등(GAPDIP) 후보 전략 - 관찰(shadow) 전용, 실제 주문 없음. 34거래일 1분봉 분석에서 유일하게
 # 비용 차감 후 플러스였던 진입(전일종가 대비 시가 갭 <= -1% 이고 09:05~09:45 사이 현재가가 당일 시가 대비
 # -1% 이하로 밀린 종목을 종목당 하루 1회 매수, +2% 익절 / -2% 손절 / 15:19 청산 -> 369건 순 +0.19%/건, 승률 59%)
