@@ -31,6 +31,10 @@ Run:
   python data_simulation/g062_edge_exit_search.py --select   # selection only
 
 Update log:
+- [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정(원본 120거래일 유지) - 격자와 선택 모두 데이터셋의 최근 r001 DATA_KEEP_DAYS(120) 일만 쓴다(g014 와 같은 기간).
+    impact: sim
+    compatibility: 선택 기간이 데이터셋 전체 -> 최근 120일
 - [2026-12-06] type=feat owner=claude
     summary: 신규 - Edge AI 청산값(익절 / 손절 / 보유 시간) 학습 선택. 사용자 지정값(EDGE_ONLY_TP_PCT 등)과 코드 기본값
       (+2 / -1.77 / 400) 대신 이 파일의 선택을 쓴다. 후보 격자(GRID)는 탐색 범위일 뿐이고 값은 검증으로 정해진다.
@@ -75,6 +79,12 @@ SLIP_TICKS = 1
 
 def combo_key(tp: float, sl: float, h: int) -> str:
     return f"tp{tp:g}_sl{sl:g}_h{h}"
+
+
+def window(items: list) -> list:
+    """[2026-12-07] the newest r001 DATA_KEEP_DAYS dataset days (g014 --window-days; older raw data is archived by g063)"""
+    n = int(getattr(g013.cfg, "DATA_KEEP_DAYS", 120) or 0)
+    return items[-n:] if n > 0 else items
 
 
 def grid_dir(tag: str) -> Path:
@@ -204,7 +214,7 @@ def update_grid(tag: str, workers: int, rebuild: bool = False) -> None:
     if spec_path.exists() and json.loads(spec_path.read_text(encoding="utf-8")) != spec:
         rebuild = True  # a changed grid: every day again
     spec_path.write_text(json.dumps(spec), encoding="utf-8")
-    days = sorted(p.name[7:15] for p in (EDGE_AI_DIR / "dataset" / tag).glob("events_*.csv.gz"))
+    days = window(sorted(p.name[7:15] for p in (EDGE_AI_DIR / "dataset" / tag).glob("events_*.csv.gz")))
     todo = [d for d in days if rebuild or not (gd / f"grid_{d}.npz").exists()]
     print(f"exit grid {tag}: {len(days)} day(s), {len(todo)} to build, {len(COMBOS)} exits", flush=True)
     if not todo:
@@ -221,7 +231,7 @@ def update_grid(tag: str, workers: int, rebuild: bool = False) -> None:
 def load_all(tag: str) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
     """features of the base dataset joined with the grid (rows in the same order), ETF / ETN left out like g014"""
     frames, nets, ytps = [], [], []
-    for f in sorted((EDGE_AI_DIR / "dataset" / tag).glob("events_*.csv.gz")):
+    for f in window(sorted((EDGE_AI_DIR / "dataset" / tag).glob("events_*.csv.gz"))):
         day = f.name[7:15]
         gpath = grid_dir(tag) / f"grid_{day}.npz"
         if not gpath.exists():

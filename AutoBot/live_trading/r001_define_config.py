@@ -1,6 +1,11 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-07] type=feat owner=claude
+#     summary: 사용자 결정 "원본 데이터는 최근 120거래일 유지, 그 이전은 압축" - DATA_KEEP_DAYS = 120 신설. g063 이 그보다 오래된 날짜
+#       폴더의 종목 파일을 압축하고, Edge AI(g014 검증 / g062 청산값 선택)도 최근 120 데이터일만 쓴다(60일 학습 + 약 60일 검증).
+#     impact: sim (g063 / g013 / g014 / g062)
+#     compatibility: Edge AI 검증 기간이 데이터셋 전체 -> 최근 120일
 # - [2026-12-06] type=feat owner=claude
 #     summary: 사용자 결정 "Edge AI 손절 / 익절 기준은 수동 지정값을 모두 무시, 삭제하고 학습으로 도출한 값을 사용" - EDGE_ONLY_TP_PCT /
 #       EDGE_ONLY_SL_PCT / EDGE_ONLY_HORIZON_MIN 삭제. Edge AI 가상 매매(r022)와 실주문(r006 _e10~_e12)은 쓰는 모델의 라벨(g062 청산값
@@ -897,6 +902,10 @@ DATA_DIR_NAME = "data"
 # 환경변수 AUTO_TRADING_RUNTIME으로 다른 위치를 지정할 수 있다.
 RUNTIME_ROOT = Path(os.environ.get("AUTO_TRADING_RUNTIME") or Path(__file__).resolve().parents[3] / "runtime")
 RUNTIME_DATA_DIR = RUNTIME_ROOT / DATA_DIR_NAME   # 날짜별 수집 데이터(data/YYYYMMDD), live_runtime 등
+# [2026-12-07] 사용자 결정: 원본(g001 종목 파일)은 최근 이만큼의 데이터일(수집된 날짜 폴더)만 그대로 두고, 그 이전 날짜는 g063 이
+# 날짜마다 _archive_YYYYMMDD.tar.gz 하나로 압축한다(r021 작업 archive / 해제는 unarchive). Edge AI 는 같은 기간만 쓴다:
+# g014 walk-forward 검증 / g062 청산값 선택 = 데이터셋의 최근 DATA_KEEP_DAYS 일 (배포 모델 학습은 그중 최근 60일).
+DATA_KEEP_DAYS = 120
 RUNTIME_LOG_DIR = RUNTIME_ROOT / "log"            # r003 실매매 로그, g003 결과 csv/compare
 # ---------------------------------------------------------------------------
 # Feature: R004 watchlist pipeline (scanner -> r004 -> r003 live)

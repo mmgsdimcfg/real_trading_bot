@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-07] type=feat - raw data archive (user 2026-12-07): JOB_NAMES + 'archive' / 'unarchive', JobDateRow.archived,
+ *   JobDataInfo.archived, JobMissingInfo.archived (r021 / g063)
  * - [2026-12-06] type=feat - ControlState.paperExit removed (server EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN deleted, user 2026-12-06)
  * - [2026-12-06] type=feat - backfill Edge AI codes only: JobStartOpts.edgeOnly, JobMissingInfo.edge_only, JobRun.args.edge_only
  * - [2026-12-05] type=feat - Data job backfill (미수집일 수집, user 2026-12-05): JOB_NAMES + 'backfill', JobStartOpts.since,
@@ -811,7 +813,7 @@ export function historyText(r: HistoryRow): string {
 
 // ---- data jobs (r021 via r016 `job`) / doctor - 2026-11-10 --------------------------------------
 
-export const JOB_NAMES = ['postclose', 'collect', 'history', 'scan', 'edge_ai', 'universe', 'backfill'];
+export const JOB_NAMES = ['postclose', 'collect', 'history', 'scan', 'edge_ai', 'universe', 'backfill', 'archive', 'unarchive'];
 
 export interface JobStep {
   name: string;
@@ -898,6 +900,8 @@ export interface JobMissingInfo {
   incomplete?: Record<string, number>;
   /** [2026-12-06] days collected for Edge AI only (g001 --codes-file): still missing for a full collection */
   edge_only?: string[];
+  /** [2026-12-07] days g063 packed: counted as collected (never collected again) */
+  archived?: string[];
   error?: string;
 }
 
@@ -919,6 +923,8 @@ export interface JobDataInfo {
   picks_file: string;
   picks_mtime: string | null;
   scan_log_mtime: string | null;
+  /** [2026-12-07] g063 packed the day's stock files (unarchive restores them) */
+  archived?: boolean;
   r004?: { scan_date: string | null; same_codes: boolean; applied: boolean; count: number; mtime: string | null };
   generated_at: string;
   error?: string;
@@ -933,6 +939,8 @@ export interface JobDateRow {
   scannable: boolean;
   /** g002 picks file (_D_picks.txt) */
   picks: boolean;
+  /** [2026-12-07] g063 packed the day's stock files (_archive_D.tar.gz) - undefined from an older server */
+  archived?: boolean;
 }
 
 export interface JobDatesInfo {

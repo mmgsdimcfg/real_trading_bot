@@ -62,9 +62,21 @@ CPU 를 많이 쓰는 일이다.
     기준으로는 계속 미수집(missing 의 edge_only 목록)이고 --edge-only 기준으로는 끝난 날이다. 완료 표시가 있고 실패 종목만
     남은 날(incomplete)은 --edge-only 에서도 보통 collect(+history) 로 실패 종목만 다시 받는다.
 
+  [2026-12-07] archive    g063                               원본 압축: 최근 r001 DATA_KEEP_DAYS(120) 데이터일만 그대로 두고 그 이전
+    날짜 폴더의 종목 파일(<코드>_*_10s.txt / _daily.csv)을 날짜마다 _archive_D.tar.gz 하나로 (사용자 2026-12-07). 표시 파일은 남아
+    달력에는 수집된 날 그대로이고, missing / backfill 은 압축된 날을 수집된 날로 본다(목록 archived).
+  [2026-12-07] unarchive  g063 --restore --since A --until B  그 범위의 압축을 풀어 원본 파일로 되돌린다 (백테스트 / 데이터셋 재생성용).
+    다음 archive 실행이 보존 기간 밖의 날을 다시 압축한다.
+    r016 job dates / data 의 archived = 그 날짜가 압축돼 있음 (scannable 은 false).
+
 파일: <runtime>/data/jobs/<NAME>.json (상태), <NAME>.stop (정지 요청), <runtime>/log/jobs/<YYYYMMDD>/<NAME>_<HHMMSS>.log
 
 Update log:
+- [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정(원본 120거래일 유지, 그 이전 압축) - 작업 archive(g063) / unarchive(g063 --restore --since --date).
+      job dates / data 에 archived, missing 은 압축된 날을 수집된 날로 친다(archived 목록).
+    impact: ops (앱 데이터 작업 메뉴)
+    compatibility: backward-compatible (새 키 archived)
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 결정 "Edge AI 손절 / 익절은 수동 지정값 대신 학습으로 도출한 값" - edge_ai(와 postclose --edge-ai) 첫 단계 exit_search
       (g062_edge_exit_search.py: 청산값 격자 갱신 + 다음 시점 검증으로 필터 / 매매 모델의 익절 / 손절 / 보유 시간 선택 ->
@@ -278,6 +290,10 @@ STEPS: dict[str, Step] = {
                                                        str(rc.get("edge_dataset", 0)), "--rc-train",
                                                        str(rc.get("edge_train", 0))), required=False),
     "universe": Step("universe", lambda a, rc: _py("g010_universe_update.py")),
+    # [2026-12-07] raw data archive (g063): pack the stock files of days older than r001 DATA_KEEP_DAYS / unpack a range
+    "archive": Step("archive", lambda a, rc: _py("g063_data_archive.py")),
+    "unarchive": Step("unarchive", lambda a, rc: _py("g063_data_archive.py", "--restore", "--since", a.since or a.date,
+                                                     "--until", a.date)),
     # [2026-12-06] backfill --edge-only: the day's Edge AI codes (and the next trading day's), then g001 on those codes only
     "edge_codes": Step("edge_codes", lambda a, rc: _py("g013_edge_ai_dataset.py", "--edge-codes", a.date, "--out", a.codes_file or "")),
     "collect_codes": Step("collect_codes", lambda a, rc: _py("g001_data_collect_symbols_daily.py", "--date", a.date,
@@ -294,6 +310,9 @@ JOBS: dict[str, dict] = {
     "universe": {"title": "유니버스 갱신 (g010)", "steps": ["universe"]},
     "postclose": {"title": "장 마감 파이프라인 (데이터 수집(g001) -> 종목 선별(g002) -> 감시목록 반영(r004))",
                   "steps": ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log", "apply"]},
+    # [2026-12-07] raw data archive / restore (g063)
+    "archive": {"title": "원본 데이터 압축 (g063)", "steps": ["archive"]},
+    "unarchive": {"title": "압축 해제 (g063 --restore)", "steps": ["unarchive"]},
     # [2026-12-05] collect + history for every uncollected trading day of a range (Runner._run_backfill)
     "backfill": {"title": "미수집일 수집 (g001)", "steps": ["collect", "history"]},
 }
@@ -313,6 +332,12 @@ def job_steps(name: str, args: JobArgs) -> list[Step]:
 def check_steps(paths: "Paths", name: str, args: JobArgs) -> str | None:
     """[2026-11-11] a skipped earlier step must have left its output: scan without collect needs the date's 10-second files,
     apply without scan needs the date's picks file. Returns the refusal text (None = fine)."""
+    if name == "unarchive":   # [2026-12-07] a range with at least one archived day
+        if not args.since or not (len(args.since) == 8 and args.since.isdigit()) or args.since > args.date:
+            return "unarchive needs --since YYYYMMDD <= --date"
+        if not any(e["archived"] for e in list_data_dates(paths)["dates"] if args.since <= e["date"] <= args.date):
+            return f"no archived day between {args.since} and {args.date}"
+        return None
     if name == "backfill":
         out = missing_dates(paths, args.since or "", args.date, edge_only=args.edge_only)
         if not out.get("ok"):
@@ -535,6 +560,7 @@ def date_data_info(paths: Paths, date: str) -> dict:
     if latest:
         out["data_mtime"] = datetime.fromtimestamp(latest).isoformat(timespec="seconds")
     out["scannable"] = out["files_10s"] > 0
+    out["archived"] = _archived(d)   # [2026-12-07] g063 packed the stock files (unarchive to read them again)
     marker = d / f"_{date}_collected.txt"
     if marker.is_file():
         out["collected"] = True
@@ -571,8 +597,13 @@ def list_data_dates(paths: Paths) -> dict:
                     scannable = True
                     break
         out["dates"].append({"date": date, "collected": (d / f"_{date}_collected.txt").is_file(), "scannable": scannable,
-                             "picks": (d / f"_{date}_picks.txt").is_file()})
+                             "picks": (d / f"_{date}_picks.txt").is_file(), "archived": _archived(d)})
     return out
+
+
+def _archived(folder: Path) -> bool:
+    """[2026-12-07] g063 packed the day's stock files (_archive_D.json = its manifest)"""
+    return (folder / f"_archive_{folder.name}.json").is_file()
 
 
 def _done_info(folder: Path) -> dict:
@@ -610,7 +641,7 @@ def missing_dates(paths: Paths, since: str, until: str, today: str | None = None
         return {"ok": False, "error": f"bad date ({exc})"}
     b = min(b, last)
     out: dict = {"ok": True, "since": since, "until": b.strftime("%Y%m%d"), "trading_days": 0, "dates": [], "partial": [],
-                 "incomplete": {}, "edge_only": [], "generated_at": _now()}
+                 "incomplete": {}, "edge_only": [], "archived": [], "generated_at": _now()}
     if a > b:
         return out
     if (b - a).days > BACKFILL_MAX_DAYS:
@@ -624,6 +655,9 @@ def missing_dates(paths: Paths, since: str, until: str, today: str | None = None
             continue
         out["trading_days"] += 1
         folder = root / ymd
+        if _archived(folder):   # [2026-12-07] packed by g063: collected (unarchive restores it), never collected again
+            out["archived"].append(ymd)
+            continue
         if (folder / f"_{ymd}_collected.txt").is_file():
             failed = _done_failed(folder)
             if not failed:
@@ -642,6 +676,7 @@ def missing_dates(paths: Paths, since: str, until: str, today: str | None = None
     out["dates"].reverse()
     out["partial"].reverse()
     out["edge_only"].reverse()
+    out["archived"].reverse()
     return out
 
 
@@ -678,7 +713,8 @@ class Runner:
                                "collect": args.collect, "scan": args.scan, "apply": args.apply,
                                "email": args.email, "scheduled": args.scheduled,
                                **({"since": args.since, "days": args.days, "edge_only": args.edge_only}
-                                  if name == "backfill" else {})},
+                                  if name == "backfill" else {}),
+                               **({"since": args.since} if name == "unarchive" else {})},
                       "log": str(self.log_path), "steps": [], "error": None, "note": None}
 
     def _save(self) -> None:
@@ -912,7 +948,7 @@ def _add_step_switches(p) -> None:
     p.add_argument("--keep-watchlist", action="store_true", help="old name of --no-apply")
     p.add_argument("--email", action="store_true", help="postclose/scan: mail the picks of the scan step (g002 --notify-email)")
     p.add_argument("--scheduled", action="store_true", help="started by the app's scheduler (recorded in the state file)")
-    p.add_argument("--since", default=None, help="backfill / missing: first date of the range (YYYYMMDD; --date = the last one)")
+    p.add_argument("--since", default=None, help="backfill / missing / unarchive: first date of the range (YYYYMMDD; --date = the last one)")
     p.add_argument("--days", type=int, default=None, help="backfill: collect at most N uncollected days, the most recent first")
     p.add_argument("--edge-only", action="store_true",
                    help="backfill / missing: only the codes Edge AI retraining reads (g013 --edge-codes -> g001 --codes-file)")

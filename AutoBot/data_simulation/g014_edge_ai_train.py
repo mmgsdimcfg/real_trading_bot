@@ -24,6 +24,11 @@ current_meta.json whose "model_file" points at it. The meta file alone selects t
 publish interrupted at any point) never pairs a new booster with an old threshold/promoted flag.
 
 Update log:
+- [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정(원본 120거래일 유지) - --window-days(기본 r001 DATA_KEEP_DAYS=120): 데이터셋의 최근 N 일만 읽어 walk-forward
+      검증 / 배포 학습(그중 최근 60일)을 한다. 그 이전 날짜는 원본이 압축(g063)돼 라벨을 다시 만들 수 없으므로 검증에도 쓰지 않는다.
+    impact: sim (r021 edge_ai, g015)
+    compatibility: 검증 기간이 데이터셋 전체 -> 최근 120일 (0 = 전체, 예전 동작)
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 결정 "Edge AI 청산 기준은 학습으로 도출한 값" - 필터 모델(--role gate)의 데이터셋은 g013.gate_label()(g062 청산값
       탐색의 gate 선택), 매매 모델은 live_label()(trade 선택) 라벨로 고른다. 배포 meta 의 label 이 그 값이고 r022 / r006 이 그것을 쓴다.
@@ -441,6 +446,8 @@ def main() -> None:
     p.add_argument("--test-days", type=int, default=5)
     p.add_argument("--embargo-days", type=int, default=1)
     p.add_argument("--train-window", type=int, default=60, help="rolling train window in days (0 = expanding)")
+    p.add_argument("--window-days", type=int, default=int(getattr(cfg, "DATA_KEEP_DAYS", 120)),
+                   help="[2026-12-07] only the newest N dataset days (r001 DATA_KEEP_DAYS; 0 = all)")
     p.add_argument("--val-frac", type=float, default=0.2)
     p.add_argument("--halflife", type=float, default=0.0, help="recency weight half-life in days (0 = off)")
     p.add_argument("--max-rounds", type=int, default=600)
@@ -486,6 +493,8 @@ def main() -> None:
         raise SystemExit(f"no dataset for feature v{FEATURE_VERSION} under {root}")
     ds_dir = tags[-1]
     files = sorted(ds_dir.glob("events_*.csv.gz"))
+    if args.window_days > 0:
+        files = files[-args.window_days:]   # [2026-12-07] the newest DATA_KEEP_DAYS days (older raw data is archived by g063)
     frames = [pd.read_csv(f, dtype={"date": str, "code": str}) for f in files]
     df = pd.concat([f for f in frames if not f.empty], ignore_index=True)
     target = target_of(args)

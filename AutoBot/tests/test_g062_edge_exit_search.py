@@ -134,6 +134,32 @@ class DonorTest(unittest.TestCase):
             self.assertIsNone(g013.donor_file("20261205", args))
 
 
+class WindowTest(unittest.TestCase):
+    """[2026-12-07] Edge AI uses only the newest r001 DATA_KEEP_DAYS dataset days (older raw data is archived by g063)"""
+
+    def test_window_keeps_the_newest_days(self):
+        days = [f"d{i:03d}" for i in range(130)]
+        with mock.patch.object(g013.cfg, "DATA_KEEP_DAYS", 120):
+            self.assertEqual(g062.window(days), days[-120:])
+        with mock.patch.object(g013.cfg, "DATA_KEEP_DAYS", 0):
+            self.assertEqual(g062.window(days), days)
+
+    def test_g013_knows_archived_days(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t) / "20260601"
+            d.mkdir()
+            self.assertFalse(g013.is_archived(d))
+            (d / "_archive_20260601.json").write_text("{}", encoding="utf-8")
+            self.assertTrue(g013.is_archived(d))
+
+    def test_g014_window_option_defaults_to_the_keep_days(self):
+        import g014_edge_ai_train as g014
+
+        src = Path(g014.__file__).read_text(encoding="utf-8")
+        self.assertIn('"--window-days", type=int, default=int(getattr(cfg, "DATA_KEEP_DAYS", 120))', src)
+        self.assertIn("files = files[-args.window_days:]", src)
+
+
 class JobStepTest(unittest.TestCase):
     def test_edge_ai_job_starts_with_the_exit_search(self):
         import r021_jobs as r021

@@ -713,3 +713,17 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (VWAP 가상 매매 r029 는 자기 `VWAP_TRADE_*` 값을 그대로 쓴다).
 - r021 `edge_ai` 작업 첫 단계 `exit_search` (required=false - 실패해도 기존 선택으로 계속). g015_edge_ai_daily.sh 도 g013 앞에서 g062 를 실행.
 - 앱: Edge AI 청산 방식은 모델 라벨을 읽기 전용으로 표시 (`edgeExitLearnedText`), 작업 단계 이름 exit_search = "Edge AI 청산값 탐색(g062)".
+
+## 원본 데이터 압축 / 해제 (2026-12-07, 사용자 "120일 유지하고 그 이전은 압축")
+
+- r001 `DATA_KEEP_DAYS = 120`: 최근 120 데이터일(종목 파일이나 압축이 있는 YYYYMMDD 폴더)은 그대로, 그 이전은 g063 이 압축한다.
+- g063 `data_simulation/g063_data_archive.py`: 날짜 폴더의 종목 파일(`<6자리 코드>_*.txt / .csv` = 10초봉 · 일봉)을 `_archive_D.tar.gz` 하나로
+  (tmp 에 쓰고 다시 읽어 파일 수 · 크기 확인 -> 이름 바꿈 -> 목록 `_archive_D.json` -> 원본 삭제). 표시 · 선별 · 보고서 등 나머지 파일은 남는다.
+  g001 이 수집 중인 날(.g001.lock)과 오늘은 건드리지 않는다. `--restore --since A --until B` 는 풀고 확인한 뒤 압축 파일과 목록을 지운다.
+- r021 새 작업: `job start archive` (g063), `job start unarchive --since A --date B` (g063 --restore). 한 번에 한 작업 규칙 그대로.
+- 새 키: `job dates` 의 `dates[].archived`, `job data` 의 `archived`, `job missing` 의 `archived: [YYYYMMDD]` (압축된 날은 수집된 날로 쳐서
+  dates 에 들어가지 않는다 - backfill 이 다시 받지 않게). 압축된 날은 scannable=false.
+- Edge AI: g013 은 압축된 날을 만들지 않는다(한 줄 요약), g014 `--window-days`(기본 DATA_KEEP_DAYS) / g062 는 데이터셋의 최근 120일만 쓴다
+  (배포 모델 학습은 그중 최근 60일).
+- 앱: 데이터 작업에 "원본 데이터 압축 (g063)" (보존 기간과 이번에 압축할 날 수 미리보기), "압축 해제 (g063 --restore)" (기간 선택, 기본 =
+  압축된 날 전체). 노트북 / 파이 어느 쪽에 연결해도 그 호스트의 데이터에 대해 실행된다.

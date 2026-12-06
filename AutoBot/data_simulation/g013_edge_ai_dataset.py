@@ -32,6 +32,11 @@ Run:
   ~/venv/bin/python data_simulation/g013_edge_ai_dataset.py --edge-codes 20260604 --out codes.txt   # codes a partial g001 needs
 
 Update log:
+- [2026-12-07] type=feat owner=claude
+    summary: g063 이 압축한 날짜(_archive_D.json)는 원본 종목 파일이 없으므로 만들지 않는다(날짜마다 skip 줄 대신 한 줄 요약).
+      다시 쓰려면 r021 unarchive(g063 --restore)로 풀면 된다.
+    impact: sim
+    compatibility: backward-compatible
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 결정 "수동으로 지정한 익절 / 손절 / 기준값은 모두 무시, 삭제 - 학습으로 도출한 값을 사용" - 라벨의 tp / sl /
       horizon 을 g062 청산값 탐색의 선택(<edge_ai>/exit_choice.json: gate = 필터 모델, trade = 매매 모델)에서 읽는다. 앱의
@@ -732,6 +737,11 @@ def _source_state(day_dir: Path) -> tuple:
     return (marker.stat().st_mtime_ns if marker.exists() else None, max(mtimes, default=None), len(mtimes))
 
 
+def is_archived(day_dir: Path) -> bool:
+    """[2026-12-07] g063 packed the day's raw files into _archive_D.tar.gz (its manifest _archive_D.json is the mark)"""
+    return (day_dir / f"_archive_{day_dir.name}.json").exists()
+
+
 def _g001_collecting(day_dir: Path) -> bool:
     """True while a g001 run holds the date folder lock (g001 DATE_LOCK_FILE)."""
     return r019.is_locked(day_dir / ".g001.lock")  # [2026-11-10] r019 (Windows has no shared flock)
@@ -824,6 +834,10 @@ def main() -> None:
     out_dir = EDGE_AI_DIR / "dataset" / dataset_tag(args)
     if not args.rebuild:
         days = [d for d in days if not (out_dir / f"events_{d}.csv.gz").exists()]
+    archived = [d for d in days if is_archived(DATA_ROOT / d)]   # [2026-12-07] g063 packed the day's raw files
+    if archived:
+        print(f"  skip {len(archived)} archived day(s) {archived[0]}~{archived[-1]} (g063 --restore to use them)", flush=True)
+        days = [d for d in days if d not in set(archived)]
     days = [d for d in days if _day_settled(DATA_ROOT / d, args.settle_minutes, verbose=True)]
     if args.live:
         for d in sorted(p.name.split("_")[-1].split(".")[0] for p in (EDGE_AI_DIR / "live").glob("edge_ai_*.jsonl")):

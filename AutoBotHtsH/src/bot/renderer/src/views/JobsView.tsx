@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-07] type=feat - (user 2026-12-07: 원본은 최근 120거래일 유지, 그 이전은 압축) jobs 원본 데이터 압축 (r021 archive / g063) and
+ *   압축 해제 (r021 unarchive --since --date): the archive card shows the keep window and how many old days it would pack, the restore
+ *   card a range (default = the archived days) and how many archived days it holds; Edge AI note: 검증 = 최근 120일
  * - [2026-12-06] type=feat - Edge AI 재학습: first step exit_search (g062 청산값 탐색 - the exits are learned, not set by hand)
  * - [2026-12-06] type=fix - Edge AI 재학습: no date picker (the job takes no date - g013 builds every day not built yet,
  *   g014 validates on the whole dataset and trains the model on the last 60 trading days); a note says so instead.
@@ -113,7 +116,9 @@ const shortCmd = (argv: string[]) => {
 };
 
 /** jobs shown in the table, in this order - collect / history / scan are steps of the pipeline card now (r021 keeps them for the CLI) */
-const VISIBLE_JOBS = ['postclose', 'backfill', 'edge_ai', 'universe'];
+const VISIBLE_JOBS = ['postclose', 'backfill', 'edge_ai', 'universe', 'archive', 'unarchive'];
+/** [2026-12-07] server r001 DATA_KEEP_DAYS: data days kept as they are (older ones are packed by the archive job) */
+const KEEP_DAYS = 120;
 /** YYYYMMDD `n` days before today */
 const daysAgo = (n: number) => {
   const d = new Date();
@@ -129,7 +134,9 @@ const oldestMark = (m: Record<string, unknown> | undefined) => {
 
 const DESC: Record<string, string> = {
   postclose: '기준일을 고르고 실행할 단계를 체크 · ① 데이터 수집(g001) - 분봉·일봉 + 일봉 이력(g025) + HI52 신호 기록(g042) + 52주 고점 기록(g048) + HI52 모의계좌(g049) + VWAP 재돌파 기록(g055) → ② 종목 선별(g002) + 선정 성과 기록(g047) + 선정 병행 기록(g061) → ③ 감시목록 반영(r004) · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
-  edge_ai: 'Edge AI 청산값 탐색(익절 / 손절 / 보유 시간을 검증으로 선택) → 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀 · 날짜 선택 없음: 데이터셋은 아직 만들지 않은 날짜 전부, 검증은 데이터셋 전체 기간, 배포 모델은 최근 60거래일로 학습',
+  edge_ai: 'Edge AI 청산값 탐색(익절 / 손절 / 보유 시간을 검증으로 선택) → 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀 · 날짜 선택 없음: 데이터셋은 아직 만들지 않은 날짜 전부, 검증은 최근 120 데이터일, 배포 모델은 최근 60거래일로 학습',
+  archive: `최근 ${KEEP_DAYS} 데이터일(수집된 날짜)은 그대로 두고 그 이전 날짜 폴더의 종목 파일(10초봉 · 일봉)을 날짜마다 압축 파일 하나로 (약 13배 작아짐) · 수집 표시 · 선별 결과 등 작은 파일은 그대로라 달력과 미수집일 수집에는 수집된 날로 보임 · 압축된 날은 백테스트(g003 등)와 Edge AI 데이터셋 생성에서 빠짐 - 필요하면 압축 해제 · 실행 중인 수집(g001)과 오늘은 건드리지 않음`,
+  unarchive: '기간 안의 압축된 날짜를 원본 파일로 되돌림 (백테스트 · 데이터셋 재생성용) · 보존 기간 밖의 날은 다음 압축 실행 때 다시 압축됨',
   universe: '수집 대상 종목 목록(g004) 갱신 · 신규상장/상장폐지/위험종목',
   backfill: '기간 안의 미수집 거래일(주말·휴장일·오늘 제외)을 최근 날짜부터 이전 날짜로 연속 수집 · 날짜마다 데이터 수집(g001) + 일봉 이력(g025) · 종목 선별·감시목록·전진 기록은 하지 않음 · KIS API 전 종목, 하루치도 오래 걸림 (약 40분) · "Edge AI 종목만"을 켜면 Edge AI 재학습에 쓰는 종목만 받음 (하루 약 300종목, 3~4분, 일봉 이력 제외)',
   collect: '분봉·일봉 데이터 수집 · KIS API 전 종목 (오래 걸림)',
@@ -141,6 +148,8 @@ const DESC: Record<string, string> = {
 const DESC_SHORT: Record<string, string> = {
   postclose: '① 수집 → ② 선별 → ③ 감시목록 반영 · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
   backfill: '미수집 거래일을 최근 날짜부터 수집(g001 + g025) · 선별·감시목록은 바꾸지 않음',
+  archive: `최근 ${KEEP_DAYS} 데이터일은 그대로, 그 이전 날짜의 원본(10초봉 · 일봉)을 날짜마다 압축`,
+  unarchive: '압축된 날짜를 원본 파일로 되돌림 (백테스트 · 데이터셋 재생성용)',
 };
 
 /** [2026-12-05] the last "[i/n]" of the log -> progress of the running step */
@@ -156,7 +165,7 @@ const logProgress = (lines: string[] | undefined): { i: number; n: number } | nu
 /** dot kind of a job state (left list) */
 const dotKind = (st: string | undefined) => (st === 'running' ? 'run' : st === 'done' ? 'ok' : st === 'failed' || st === 'done_with_errors' ? 'fail' : 'none');
 
-const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', exit_search: 'Edge AI 청산값 탐색(g062)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)', edge_codes: 'Edge AI 대상 종목(g013)', collect_codes: 'Edge AI 종목 수집(g001)' };
+const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', exit_search: 'Edge AI 청산값 탐색(g062)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)', edge_codes: 'Edge AI 대상 종목(g013)', collect_codes: 'Edge AI 종목 수집(g001)', archive: '원본 압축(g063)', unarchive: '압축 해제(g063)' };
 
 /** state as a dot + text (.st), colored by kind */
 function stateClass(st: string | undefined) {
@@ -191,6 +200,7 @@ export function JobsView() {
   const isToday = date === localYmd();
   const pipeline = sel === 'postclose';
   const backfill = sel === 'backfill';
+  const archiveJob = sel === 'archive' || sel === 'unarchive';
 
   /** what the date folder holds (r016 job data) - drives the step defaults and the refusals */
   const [info, setInfo] = useState<JobDataInfo | null>(() => peek<JobDataInfo>(`jobs:data/${localYmd()}`) || null);
@@ -219,6 +229,15 @@ export function JobsView() {
   const missingOk = missing && missingEdge === bfEdge && missing.since === since && missing.until === (bfUntil < yesterday ? bfUntil : yesterday) ? missing : null;
   const bfCount = Math.max(0, Math.floor(Number(bfDays)) || 0);
   const bfDates = missingOk ? (bfCount ? missingOk.dates.slice(0, bfCount) : missingOk.dates) : [];
+  /** [2026-12-07] archive / unarchive: the data days (folders with stock files or an archive) and the archived ones, oldest first */
+  const [dataDays, setDataDays] = useState<{ all: string[]; archived: string[] } | null>(() => peek<{ all: string[]; archived: string[] }>('jobs:datadays') || null);
+  const [uaSince, setUaSince] = useState<string | null>(null);
+  const [uaUntil, setUaUntil] = useState<string | null>(null);
+  const uaFrom = uaSince ?? dataDays?.archived[0] ?? daysAgo(200);
+  const uaTo = uaUntil ?? dataDays?.archived[dataDays.archived.length - 1] ?? yesterday;
+  const uaDays = (dataDays?.archived || []).filter((d) => uaFrom <= d && d <= uaTo);
+  /** days the archive job would pack now (the server decides again at start: the same rule) */
+  const toPack = dataDays ? dataDays.all.slice(0, Math.max(0, dataDays.all.length - KEEP_DAYS)).filter((d) => !dataDays.archived.includes(d)) : [];
 
   // log box: stays on the last line as lines arrive; scrolling up to read stops that until the box is back at the end
   const logBox = useRef<HTMLDivElement>(null);
@@ -257,6 +276,9 @@ export function JobsView() {
       else if (row.scannable || row.picks) m[row.date] = 'partial';
     }
     setDateMarks(put('jobs:dates', m));
+    // [2026-12-07] data days = a folder with 10-second files or an archive (a weekend folder with only today_buys.txt is not one)
+    const rows = [...r.data.dates].sort((a, b) => a.date.localeCompare(b.date));
+    setDataDays(put('jobs:datadays', { all: rows.filter((x) => x.scannable || x.archived).map((x) => x.date), archived: rows.filter((x) => x.archived).map((x) => x.date) }));
   };
   const loadMissing = async () => {
     if (!/^\d{8}$/.test(since) || !/^\d{8}$/.test(bfUntil) || since > bfUntil) return setMissing(null);
@@ -297,9 +319,9 @@ export function JobsView() {
   }, [connected, pipeline, date, last?.finished_at, last?.state]); // eslint-disable-line react-hooks/exhaustive-deps
   // [2026-11-17] saved dates for the calendar: with the pipeline / backfill card and again when a run ends (a new date may be collected)
   useEffect(() => {
-    if (!connected || !(pipeline || backfill)) return;
+    if (!connected || !(pipeline || backfill || archiveJob)) return;
     void loadDates();
-  }, [connected, pipeline, backfill, last?.finished_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connected, pipeline, backfill, archiveJob, last?.finished_at]); // eslint-disable-line react-hooks/exhaustive-deps
   // [2026-12-05] uncollected days of the backfill range: when the range changes and when a run ends
   useEffect(() => {
     if (!connected || !backfill) return;
@@ -317,22 +339,27 @@ export function JobsView() {
     if (since > bfUntil) problem = '시작일이 종료일보다 늦습니다';
     else if (missing && !missing.ok) problem = `미수집일 확인 실패: ${missing.error || ''}`;
     else if (missingOk && !missingOk.dates.length) problem = `${md(since)} ~ ${md(missingOk.until || bfUntil)} 사이에 미수집 거래일이 없습니다`;
+  } else if (sel === 'unarchive') {
+    if (uaFrom > uaTo) problem = '시작일이 종료일보다 늦습니다';
+    else if (dataDays && !uaDays.length) problem = dataDays.archived.length ? '기간 안에 압축된 날짜가 없습니다' : '압축된 날짜가 없습니다';
   }
   const planText = chosen.length
     ? chosen.map((k) => ({ collect: '데이터 수집(g001)', scan: step.scan && email ? '종목 선별(g002) + 메일 · 카카오톡 전송' : '종목 선별(g002)', apply: '감시목록 반영(r004)' })[k]).join(' → ') + (edgeAi ? ' → Edge AI 재학습' : '')
     : '';
 
   const start = async () => {
-    if (!/^\d{8}$/.test(backfill ? bfUntil : date)) return setMsg('날짜는 YYYYMMDD');
+    if (!/^\d{8}$/.test(backfill ? bfUntil : sel === 'unarchive' ? uaTo : date)) return setMsg('날짜는 YYYYMMDD');
     if (problem) return setMsg(problem);
     setBusy(true);
     setMsg('시작 중…');
     const r = await window.api.ctlJobStart(sel, {
-      date: backfill ? bfUntil : sel === 'edge_ai' ? localYmd() : date, // [2026-12-06] edge_ai takes no date (recorded only)
+      // [2026-12-06] edge_ai takes no date (recorded only); [2026-12-07] archive neither, unarchive = the range end
+      date: backfill ? bfUntil : sel === 'unarchive' ? uaTo : sel === 'edge_ai' || sel === 'archive' ? localYmd() : date,
       workers: Number(workers) || undefined,
       edgeAi: pipeline && edgeAi,
       ...(pipeline ? { collect: step.collect, scan: step.scan, apply: step.apply, email: step.scan && email } : {}),
       ...(backfill ? { since, days: bfCount || undefined, edgeOnly: bfEdge || undefined } : {}),
+      ...(sel === 'unarchive' ? { since: uaFrom } : {}),
     });
     setBusy(false);
     if (r.cancelled) return setMsg('');
@@ -479,9 +506,19 @@ export function JobsView() {
                 Edge AI 종목만
               </button>
             </>
+          ) : sel === 'unarchive' ? (
+            <>
+              <DatePicker value={uaFrom} onChange={setUaSince} today={localYmd()} max={uaTo} title="시작일 - 이 날짜부터 (기본: 가장 오래된 압축 날짜)" marks={dateMarks} />
+              <span className="muted">~</span>
+              <DatePicker value={uaTo} onChange={setUaUntil} today={localYmd()} max={localYmd()} title="종료일 - 이 날짜까지 (기본: 가장 최근 압축 날짜)" marks={dateMarks} />
+            </>
+          ) : sel === 'archive' ? (
+            <span className="muted small" title={DESC.archive}>
+              보존: 최근 {KEEP_DAYS} 데이터일{dataDays && dataDays.all.length > KEEP_DAYS ? ` (${md(dataDays.all[dataDays.all.length - KEEP_DAYS])} 부터)` : ''} · 그 이전은 압축
+            </span>
           ) : sel === 'edge_ai' ? (
             <span className="muted small" title="Edge AI 재학습은 날짜를 받지 않습니다 - g013 은 데이터 폴더 중 아직 만들지 않은 날짜를 모두 만들고, g014 는 데이터셋 전체로 다음 시점 검증(실전 적용 판정)을 한 뒤 최근 60거래일로 배포 모델을 학습합니다">
-              데이터셋: 아직 만들지 않은 날짜 전부 · 검증: 전체 기간 · 모델: 최근 60거래일
+              데이터셋: 아직 만들지 않은 날짜 전부 · 검증: 최근 120 데이터일 · 모델: 최근 60거래일
             </span>
           ) : (
             <DatePicker
@@ -582,7 +619,35 @@ export function JobsView() {
             {msg && <span className="muted"> · {msg}</span>}
           </p>
         )}
-        {!pipeline && !backfill && msg && <p className="muted small">{msg}</p>}
+        {archiveJob && (
+          <p className="small plan-line">
+            {problem ? (
+              <span className="warn-text">{problem}</span>
+            ) : !dataDays ? (
+              <span className="muted">데이터 날짜 확인 중…</span>
+            ) : sel === 'archive' ? (
+              <>
+                <span className="muted">실행: </span>
+                데이터일 {dataDays.all.length}일 중 압축됨 {dataDays.archived.length}일 · 이번에 압축 {toPack.length}일
+                {toPack.length ? (
+                  <span className="mono" title={toPack.join(' ')}>
+                    {' '}({md(toPack[0])} ~ {md(toPack[toPack.length - 1])})
+                  </span>
+                ) : (
+                  <span className="muted"> - 보존 기간 밖에 압축할 날이 없습니다 (시작해도 바뀌는 것 없음)</span>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="muted">실행: </span>
+                {md(uaFrom)} ~ {md(uaTo)} 압축된 날짜 {uaDays.length}일을 원본으로 되돌림
+                {uaDays.length ? <span className="muted"> · 하루 약 1~1.6GB 필요</span> : null}
+              </>
+            )}
+            {msg && <span className="muted"> · {msg}</span>}
+          </p>
+        )}
+        {!pipeline && !backfill && !archiveJob && msg && <p className="muted small">{msg}</p>}
         {running === sel && (
           <div className="job-progress">
             <div className="job-progress-line">

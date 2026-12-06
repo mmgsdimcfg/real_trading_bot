@@ -239,9 +239,9 @@ class TestListDataDates(unittest.TestCase):
             out = r021.list_data_dates(r021.Paths(Path(tmp)))
             self.assertTrue(out["ok"])
             self.assertEqual(out["dates"], [
-                {"date": "20261117", "collected": False, "scannable": False, "picks": False},
-                {"date": "20261116", "collected": False, "scannable": True, "picks": False},
-                {"date": "20261113", "collected": True, "scannable": True, "picks": True},
+                {"date": "20261117", "collected": False, "scannable": False, "picks": False, "archived": False},
+                {"date": "20261116", "collected": False, "scannable": True, "picks": False, "archived": False},
+                {"date": "20261113", "collected": True, "scannable": True, "picks": True, "archived": False},
             ])
             ns = argparse.Namespace(action="dates", name=None, date=None, n=10)
             out2, rc = r021.run_job_command(ns, "t", r021.Paths(Path(tmp)))

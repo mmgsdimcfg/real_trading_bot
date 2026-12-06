@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-07] type=feat - ctl:jobStart unarchive -> r016 job start unarchive --since A --date B (raw data restore, g063)
  * - [2026-12-06] type=feat - refreshPaper no longer reads EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN (deleted on the server, user 2026-12-06)
  * - [2026-12-06] type=feat - ctl:jobMissing / ctl:jobStart edgeOnly -> r016 --edge-only (backfill: Edge AI 학습 종목만, user 2026-12-06)
  * - [2026-12-04] type=feat - refreshNxt / refreshPaper read RULE_ / EDGE_ / VWAP_NXT_TRADING too (매매 시간 per method, user 2026-12-04)
@@ -974,6 +975,11 @@ export function createControl(deps: ControlDeps) {
       args.push('--since', o.since);
       if (o.days) args.push('--days', String(Math.max(1, Math.min(400, Math.floor(Number(o.days)) || 1))));
       if (o.edgeOnly) args.push('--edge-only'); // [2026-12-06] Edge AI codes only (g013 --edge-codes -> g001 --codes-file)
+    }
+    if (name === 'unarchive') {
+      // [2026-12-07] restore the archived days of since .. date (g063 --restore)
+      if (!o.since || !/^\d{8}$/.test(o.since)) return { ok: false, error: '시작일은 YYYYMMDD' };
+      args.push('--since', o.since);
     }
     // [2026-11-11] pipeline steps: a step set to false is skipped (r021 --no-*); undefined keeps the server default (on)
     const stepOn = (k: 'collect' | 'scan' | 'apply') => o[k] !== false;
