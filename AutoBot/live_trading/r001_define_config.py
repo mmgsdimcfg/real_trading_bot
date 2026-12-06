@@ -2,6 +2,10 @@
 
 # Update log
 # - [2026-12-06] type=feat owner=claude
+#     summary: 사용자 요청 - 규칙 매매 체결·잔량 대기 매수 RULE_BUY_FLOW_WAIT_SECONDS(60) / RULE_BUY_FLOW_OFI10_MIN(0.3) / RULE_BUY_FLOW_L1IMB_MIN(0.0) / RULE_BUY_FLOW_STALE_SECONDS(30) 신설. 정규장 규칙 매수 신호 뒤 최대 60초 안에 10초 체결 불균형 >= 0.3 이고 매수1잔량 >= 매도1잔량인 첫 순간 주문, 안 되면 60초에 주문 (research 17 r003_timing: 거래당 약 +0.04%p).
+#     impact: live (r003 재시작 후)
+#     compatibility: backward-compatible (롤백: r016 set RULE_BUY_FLOW_WAIT_SECONDS=0)
+# - [2026-12-06] type=feat owner=claude
 #     summary: 사용자 승인("v1 적용") - 규칙 매매 정규장 신규 매수 마감 RULE_REGULAR_NO_BUY_AFTER="0935" (09:35 이후 정규장 새 매수 금지, "" = 끔). g003 25일 재시뮬레이션: DEV 14일 순 -0.27% -> -0.07%, HOLD 11일 -0.46% -> -0.16%, 21일 개선 (AutoBot/g003_entry_rules_backtest_20261206.md). VWAP / Edge AI 매매, 매도 / 청산, NXT 세션은 영향 없음.
 #     impact: live (r003 재시작 후) / g003 기본 시뮬레이션도 같은 마감 적용
 #     compatibility: breaking (09:35 이후 규칙 매매 정규장 신규 매수 없음. 롤백: r016 set RULE_REGULAR_NO_BUY_AFTER="")
@@ -1931,6 +1935,17 @@ REGULAR_ENTRY_WINDOW_END = dt_time(11, 0)
 #   (보유 종목 매도 / 청산, VWAP / Edge AI 매매, NXT 세션은 그대로). "" = 끔. 근거: AutoBot/g003_entry_rules_backtest_20261206.md
 #   (g003 25일, normal 변형 기준: DEV 순 -0.27% -> -0.07%, HOLD -0.46% -> -0.16%). r003 재시작 후 적용.
 RULE_REGULAR_NO_BUY_AFTER = "0935"
+# [2026-12-06] 규칙 매매 체결·잔량 대기 매수 (사용자 요청 "r003에 60초 체결·잔량 대기 매수 적용"). 정규장 규칙 매수 신호가 나면
+#   바로 주문하지 않고 최대 RULE_BUY_FLOW_WAIT_SECONDS 초 기다리며 g011 틱 파일을 본다: 최근 10초 체결 불균형
+#   (매수체결량 - 매도체결량) / 합 >= RULE_BUY_FLOW_OFI10_MIN 이고 1호가 잔량 불균형 (매수1잔량 - 매도1잔량) / 합
+#   >= RULE_BUY_FLOW_L1IMB_MIN (잔량 기록 없으면 통과) 이 되는 첫 순간 주문. 시간 안에 안 되면 대기 끝에 그대로 주문 (건너뛰지
+#   않음). 틱 파일이 없으면 바로 주문. 대기 중 신규 매수 시간이 끝나면 (09:35 마감 등) 주문하지 않는다.
+#   근거: runtime/research/17_uptrend_scenario/r003_timing.txt (g003 25일 규칙 매수 + 틱, 학습/검증 모두 거래당 약 +0.04%p).
+#   0 = 끔 (예전처럼 신호 즉시 주문). VWAP / Edge AI 매매, NXT 세션, 피라미딩은 영향 없음. r003 재시작 후 적용.
+RULE_BUY_FLOW_WAIT_SECONDS = 60
+RULE_BUY_FLOW_OFI10_MIN = 0.3
+RULE_BUY_FLOW_L1IMB_MIN = 0.0
+RULE_BUY_FLOW_STALE_SECONDS = 30   # 마지막 체결 수신이 이보다 오래되면 조건 판단 안 함 (대기 끝까지 기다렸다가 주문)
 # [2026-10-04] 갭하락 반등(GAPDIP) 후보 전략 - 관찰(shadow) 전용, 실제 주문 없음. 34거래일 1분봉 분석에서 유일하게
 # 비용 차감 후 플러스였던 진입(전일종가 대비 시가 갭 <= -1% 이고 09:05~09:45 사이 현재가가 당일 시가 대비
 # -1% 이하로 밀린 종목을 종목당 하루 1회 매수, +2% 익절 / -2% 손절 / 15:19 청산 -> 369건 순 +0.19%/건, 승률 59%)

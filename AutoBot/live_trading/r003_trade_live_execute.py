@@ -21,6 +21,14 @@ Update log format (append only):
 
 Update log:
 - [2026-12-06] type=feat owner=claude
+    summary: 사용자 요청("r003에 60초 체결·잔량 대기 매수 적용") - 정규장 규칙 매수 신호를 바로 주문하지 않고 api.buy_flow_waits 에 넣고(최대 r001 RULE_BUY_FLOW_WAIT_SECONDS=60초),
+      종목 루프 한 걸음마다 _poll_flow_waits 가 g011 틱 파일(r032_buy_flow_wait.read_flow)을 본다: 10초 체결 불균형 >= 0.3 이고 매수1잔량 >= 매도1잔량이면 그때
+      주문, 아니면 60초에 주문(건너뛰지 않음), 틱 파일 없으면 바로 주문. 대기 중 신규 매수 시간이 끝나면 주문 없이 예약(traded_today) 해제. 주문 + 기록은
+      _rule_buy_order 로 묶음(예전 인라인 코드와 같은 내용). 대기 중인 종목은 Edge AI / VWAP 매수도 하지 않는다. 로그 [BUY WAIT] / [BUY FLOW].
+      근거: runtime/research/17_uptrend_scenario/r003_timing.txt (거래당 약 +0.04%p). g003 시뮬레이션에는 반영 안 함(10초 단위 시뮬레이터).
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible (롤백: r016 set RULE_BUY_FLOW_WAIT_SECONDS=0)
+- [2026-12-06] type=feat owner=claude
     summary: 사용자 승인("v1 적용") - 규칙 매매 정규장 신규 매수 마감 RULE_REGULAR_NO_BUY_AFTER="0935" (09:35 이후 정규장 새 매수 금지, "" = 끔). g003 25일 재시뮬레이션: DEV 14일 순 -0.27% -> -0.07%, HOLD 11일 -0.46% -> -0.16%, 21일 개선 (AutoBot/g003_entry_rules_backtest_20261206.md). VWAP / Edge AI 매매, 매도 / 청산, NXT 세션은 영향 없음.
       is_new_entry_allowed: method 가 edge / vwap 이 아니면(규칙 매매) 정규장 마감 시각 이후 False.
     impact: live (r003 재시작 후)
@@ -1224,6 +1232,11 @@ from r001_define_config import (
     SELL_UNKNOWN_RECONCILE_SECONDS,
     TRADING_STRATEGY_MODE,
     RULE_BUY_ENABLED,
+    RULE_BUY_FLOW_WAIT_SECONDS,
+    RULE_BUY_FLOW_OFI10_MIN,
+    RULE_BUY_FLOW_L1IMB_MIN,
+    RULE_BUY_FLOW_STALE_SECONDS,
+    TICK_DATA_DIR as _FLOW_TICK_DIR,
     method_target_codes,
     method_is_target,
     PENDING_STATUS_BACKOFF_MAX_SECONDS,
@@ -1307,6 +1320,7 @@ import kis_auth as ka
 import domestic_stock_functions as dsf
 import r019_platform as r019  # [2026-11-10] Linux/Windows locks + processes
 import r023_bot_holdings as r023  # [2026-11-13] bot / manual quantity ledger + holdings snapshot
+import r032_buy_flow_wait as r032  # [2026-12-06] rule buy: 60 s trade-flow / L1 book wait
 
 
 class _KisRequestsWithTimeout:
@@ -4482,6 +4496,7 @@ class TradingAPI:
         self.positions: dict[str, dict] = {}
         self.pending_orders: dict[str, dict] = {}
         self.buy_inflight_codes: set[str] = set()
+        self.buy_flow_waits: dict[str, r032.FlowWait] = {}   # [2026-12-06] rule buy signals waiting for trade flow (r032)
         self.startup_position_codes: set[str] = set()
         self.trade_lock_until: dict[str, datetime] = {}
         # 종목별 가장 최근 매도 체결가(_confirm_pending_sell 기록). 1차 익절 체결가를 급등 사다리 기준가로
@@ -7771,6 +7786,9 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
     _conds = VWAP_BUY_CONDITIONS if strategy == r023.VWAP else EDGE_BUY_CONDITIONS
     if api.is_edge_symbol(code) or api.has_pending_order(str(code).zfill(6)):
         return False                              # another strategy holds / is ordering the symbol
+    _flow_waits = getattr(api, "buy_flow_waits", None)
+    if isinstance(_flow_waits, dict) and str(code).zfill(6) in _flow_waits:
+        return False                              # [2026-12-06] a rule buy of this symbol waits for its trade flow (r032)
     if not method_is_target(strategy, code, _METHOD_TARGETS.get(strategy)):   # [2026-11-27] this method's target list
         _note_not_target(strategy, symbol_label, code, current_dt)
         return False
@@ -8736,6 +8754,90 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     regular_session_watchlist_reset_done = False
     tick_collector_codes = list(watch_map.keys())
     log(f"  [R003 MODE   ] ENTRY_TRIGGER_MODE={ENTRY_TRIGGER_MODE}")
+    if int(RULE_BUY_FLOW_WAIT_SECONDS or 0) > 0:
+        log(f"  [BUY WAIT    ] 규칙 매수 체결·잔량 대기 켜짐 | 최대 {int(RULE_BUY_FLOW_WAIT_SECONDS)}초, 10초 체결 불균형 >= "
+            f"{float(RULE_BUY_FLOW_OFI10_MIN):g}, 1호가 잔량 >= {float(RULE_BUY_FLOW_L1IMB_MIN):g} (안 되면 대기 끝에 주문)")
+
+    def _rule_buy_order(p: dict, order_dt: datetime, price: float, flow_note: str = "") -> bool:
+        """[2026-12-06] the rule buy order + its bookkeeping (was inline at the signal; also called when a flow wait ends)"""
+        nonlocal traded_today
+        code, norm = p["code"], p["norm_code"]
+        ok = api.place_buy_order(code, price, p["qty"], order_dt, p["nxt_tradeable"], p["session"],
+                                 buy_detail=p["buy_detail"], code_name=p["name"])
+        if ok:
+            log(p["eval_msg"])
+            log(f"  [BUY EXEC    ] {p['symbol_label']} | {p['buy_reason']} | qty={p['qty']} price={price:,.0f} "
+                f"session={p['session']}{flow_note}")
+            _re = p.get("re_st")
+            if p.get("is_reentry") and _re is not None:
+                _re["used"] = int(_re.get("used", 0)) + 1
+                _re["readded"] = False
+                # [2026-11-04] 새 포지션 시작 - 직전 청산의 수익 플래그/손익 누계를 지운다. 매도 확정 전
+                # 재시작으로 청산 손익이 누락되면 플래그가 False로 남아 한도가 1로 보수 적용된다(Codex HIGH).
+                _re["last_exit_profit"] = False
+                _re["pos_net_krw"] = 0.0
+                log_trade(
+                    f"[REENTRY LIVE] {_sym_label(code)}({p['name']}) | BUY qty={p['qty']} price={price:,.0f} "
+                    f"used={_re['used']}/{_reentry_limit(_re)} | reason={p['buy_reason']}"
+                )
+            buy_confirm_state.pop(code, None)
+            buy_trigger_age_state.pop(code, None)
+            log("=" * 110)
+        else:
+            traded_today.discard(norm)
+            api.live_state["traded_today"] = traded_today
+            signal_buy_bar.pop(code, None)
+        return ok
+
+    def _poll_flow_waits(only: str | None = None) -> None:
+        """[2026-12-06] rule buy signals waiting for trade flow (r032): order at the first moment the 10 s flow / L1 book
+        condition holds, else when the wait ends; dropped (no order, reservation released) when new buys are no longer
+        allowed. Never raises."""
+        nonlocal traded_today
+        for norm in list(api.buy_flow_waits):
+            if only is not None and norm != only:
+                continue
+            w = api.buy_flow_waits.get(norm)
+            if w is None:
+                continue
+            p = w.payload
+            now = datetime.now()
+            try:
+                if (not is_new_entry_allowed(now, p["nxt_tradeable"]) or turn_session_key(now) != p["turn_key"]
+                        or not is_regular_session(now)):
+                    api.buy_flow_waits.pop(norm, None)
+                    traded_today.discard(norm)
+                    api.live_state["traded_today"] = traded_today
+                    signal_buy_bar.pop(p["code"], None)
+                    log(f"  [BUY WAIT    ] {p['symbol_label']} | 주문 안 함 | 대기 중 신규 매수 시간 끝 {now:%H:%M:%S} "
+                        f"({(now - w.started).total_seconds():.0f}초 대기)")
+                    continue
+                path = Path(_FLOW_TICK_DIR) / now.strftime("%Y%m%d") / f"{norm}.csv"
+                exists = path.is_file()
+                snap = r032.read_flow(path) if exists else None
+                w.checks += 1
+                w.last_snap = snap
+                why = r032.decide(w, now, snap, exists, RULE_BUY_FLOW_OFI10_MIN, RULE_BUY_FLOW_L1IMB_MIN,
+                                  RULE_BUY_FLOW_STALE_SECONDS)
+            except Exception as exc:
+                why, snap = "error", None
+                log(f"  [BUY WAIT    ] {p['symbol_label']} | 대기 판정 오류 - 바로 주문: {exc}")
+            if why is None:
+                continue
+            api.buy_flow_waits.pop(norm, None)
+            waited = (now - w.started).total_seconds()
+            note = {"flow": "체결·잔량 충족", "timeout": "대기 끝 (조건 미충족)", "no_tick_file": "틱 파일 없음",
+                    "error": "판정 오류"}.get(why, why)
+            log(f"  [BUY FLOW    ] {p['symbol_label']} | {note} | {waited:.0f}초 대기, 확인 {w.checks}회 | {r032.describe(snap)}")
+            fresh = snap is not None and not r032.is_stale(snap, now, RULE_BUY_FLOW_STALE_SECONDS) and snap.price > 0
+            try:
+                _rule_buy_order(p, now, float(snap.price) if fresh else float(p["price"]),
+                                f" | flow={why} wait={waited:.0f}s")
+            except Exception as exc:
+                traded_today.discard(norm)
+                api.live_state["traded_today"] = traded_today
+                signal_buy_bar.pop(p["code"], None)
+                log(f"  [BUY FLOW    ] {p['symbol_label']} | 주문 오류: {exc}")
 
     while True:
         current_dt = datetime.now()
@@ -9016,6 +9118,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             log(f"  [VWAP FAST   ] {_sym_label(_fc)} error: {exc}")
                     log(f"  [VWAP FAST   ] {_fl_start:%H:%M:%S} VWAP 대상 {_fl_n}종목 판정 "
                         f"({(datetime.now() - _fl_start).total_seconds():.1f}s)")
+                if api.buy_flow_waits:           # [2026-12-06] rule buys waiting for trade flow: checked every symbol step
+                    _poll_flow_waits()
                 _next = _scan.next()
                 for _dc, _dr in _scan.dropped:
                     log(f"  [BUY RECHECK ] {_sym_label(_dc)} | 재확인 안 함 | {_dr}")
@@ -9458,37 +9562,34 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             api.live_state["traded_today"] = traded_today
                             signal_buy_bar.pop(code, None)
                             continue
-                        if api.place_buy_order(code, price, qty, current_dt, nxt_tradeable, session, buy_detail=buy_detail, code_name=name):
-                            log(
-                                f"  [BUY EVAL    ] {symbol_label} | OK {buy_reason} | {current_dt:%H:%M:%S} | "
-                                f"LIVE {price:,.0f} | BB {_num(prev_bar, 'BB_MIDDLE'):.1f}->{_num(buy_frame.iloc[-1], 'BB_MIDDLE'):.1f} | "
-                                f"RSI={_num(buy_frame.iloc[-1], 'RSI'):.1f} SIG={_num(buy_frame.iloc[-1], 'RSI_SIGNAL'):.1f} | "
-                                f"K={_num(prev_bar, 'STOCH_K'):.1f}->{_num(buy_frame.iloc[-1], 'STOCH_K'):.1f} D={_num(buy_frame.iloc[-1], 'STOCH_D'):.1f} | "
-                                f"WR={_num(prev_bar, 'WILLIAMS_R'):.1f}->{_num(buy_frame.iloc[-1], 'WILLIAMS_R'):.1f} WD={_num(buy_frame.iloc[-1], 'WILLIAMS_D'):.1f} | "
-                                f"MACD {_num(prev_bar, 'MACD'):.2f}->{_num(buy_frame.iloc[-1], 'MACD'):.2f} SIG={_num(buy_frame.iloc[-1], 'MACD_SIGNAL'):.2f} | "
-                                f"ADX={_num(buy_frame.iloc[-1], 'ADX'):.1f} +DI={_num(buy_frame.iloc[-1], 'DI_PLUS'):.1f} -DI={_num(buy_frame.iloc[-1], 'DI_MINUS'):.1f} | "
-                                f"VOL={_num(buy_frame.iloc[-1], 'volume'):,.0f} VOLMA={_num(buy_frame.iloc[-1], 'VOL_MA20'):,.0f} | "
-                                f"VWAP={_num(buy_frame.iloc[-1], 'VWAP'):,.0f} OBV={_num(buy_frame.iloc[-1], 'OBV'):,.0f} OBVMA={_num(buy_frame.iloc[-1], 'OBV_MA'):,.0f}"
-                            )
-                            log(f"  [BUY EXEC    ] {symbol_label} | {buy_reason} | qty={qty} price={price:,.0f} session={session}")
-                            if _is_reentry:
-                                _re_st["used"] = int(_re_st.get("used", 0)) + 1
-                                _re_st["readded"] = False
-                                # [2026-11-04] 새 포지션 시작 - 직전 청산의 수익 플래그/손익 누계를 지운다. 매도 확정 전
-                                # 재시작으로 청산 손익이 누락되면 플래그가 False로 남아 한도가 1로 보수 적용된다(Codex HIGH).
-                                _re_st["last_exit_profit"] = False
-                                _re_st["pos_net_krw"] = 0.0
-                                log_trade(
-                                    f"[REENTRY LIVE] {_sym_label(code)}({name}) | BUY qty={qty} price={price:,.0f} "
-                                    f"used={_re_st['used']}/{_reentry_limit(_re_st)} | reason={buy_reason}"
-                                )
-                            buy_confirm_state.pop(code, None)
-                            buy_trigger_age_state.pop(code, None)
-                            log("=" * 110)
-                        else:
-                            traded_today.discard(norm_code)
-                            api.live_state["traded_today"] = traded_today
-                            signal_buy_bar.pop(code, None)
+                        # [2026-12-06] BUY EVAL line written when the order goes out (now or after the flow wait)
+                        _eval_msg = (
+                            f"  [BUY EVAL    ] {symbol_label} | OK {buy_reason} | {current_dt:%H:%M:%S} | "
+                            f"LIVE {price:,.0f} | BB {_num(prev_bar, 'BB_MIDDLE'):.1f}->{_num(buy_frame.iloc[-1], 'BB_MIDDLE'):.1f} | "
+                            f"RSI={_num(buy_frame.iloc[-1], 'RSI'):.1f} SIG={_num(buy_frame.iloc[-1], 'RSI_SIGNAL'):.1f} | "
+                            f"K={_num(prev_bar, 'STOCH_K'):.1f}->{_num(buy_frame.iloc[-1], 'STOCH_K'):.1f} D={_num(buy_frame.iloc[-1], 'STOCH_D'):.1f} | "
+                            f"WR={_num(prev_bar, 'WILLIAMS_R'):.1f}->{_num(buy_frame.iloc[-1], 'WILLIAMS_R'):.1f} WD={_num(buy_frame.iloc[-1], 'WILLIAMS_D'):.1f} | "
+                            f"MACD {_num(prev_bar, 'MACD'):.2f}->{_num(buy_frame.iloc[-1], 'MACD'):.2f} SIG={_num(buy_frame.iloc[-1], 'MACD_SIGNAL'):.2f} | "
+                            f"ADX={_num(buy_frame.iloc[-1], 'ADX'):.1f} +DI={_num(buy_frame.iloc[-1], 'DI_PLUS'):.1f} -DI={_num(buy_frame.iloc[-1], 'DI_MINUS'):.1f} | "
+                            f"VOL={_num(buy_frame.iloc[-1], 'volume'):,.0f} VOLMA={_num(buy_frame.iloc[-1], 'VOL_MA20'):,.0f} | "
+                            f"VWAP={_num(buy_frame.iloc[-1], 'VWAP'):,.0f} OBV={_num(buy_frame.iloc[-1], 'OBV'):,.0f} OBVMA={_num(buy_frame.iloc[-1], 'OBV_MA'):,.0f}"
+                        )
+                        _buy_p = dict(code=code, norm_code=norm_code, name=name, symbol_label=symbol_label, price=price, qty=qty,
+                                      session=session, buy_detail=buy_detail, buy_reason=buy_reason, nxt_tradeable=nxt_tradeable,
+                                      turn_key=turn_session_key(current_dt), eval_msg=_eval_msg, is_reentry=_is_reentry, re_st=_re_st)
+                        # [2026-12-06] (user) regular-session rule buy: wait up to RULE_BUY_FLOW_WAIT_SECONDS for the 10 s trade flow / L1 book
+                        # (r032) - the traded_today reservation of _024 stays while it waits; the order goes out from _poll_flow_waits
+                        if int(RULE_BUY_FLOW_WAIT_SECONDS or 0) > 0 and is_regular_session(current_dt):
+                            if norm_code not in api.buy_flow_waits:
+                                _w_now = datetime.now()
+                                api.buy_flow_waits[norm_code] = r032.FlowWait(
+                                    code=norm_code, started=_w_now, deadline=_w_now + timedelta(seconds=int(RULE_BUY_FLOW_WAIT_SECONDS)),
+                                    payload=_buy_p)
+                                log(f"  [BUY WAIT    ] {symbol_label} | 체결·잔량 대기 최대 {int(RULE_BUY_FLOW_WAIT_SECONDS)}초 | "
+                                    f"qty={qty} price={price:,.0f} | {buy_reason}")
+                                _poll_flow_waits(only=norm_code)   # the print at the signal counts (as in the research)
+                            continue
+                        _rule_buy_order(_buy_p, current_dt, price)
 
             current_dt = _turn_dt   # [2026-12-02] the turn's own time again for the bookkeeping below
             # [2026-11-19] Edge-AI-only paper trading of the tick collector's symbols outside the watchlist (r022, no orders,
