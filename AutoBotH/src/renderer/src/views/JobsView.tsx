@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-06] type=fix - Edge AI 재학습: no date picker (the job takes no date - g013 builds every day not built yet,
+ *   g014 validates on the whole dataset and trains the model on the last 60 trading days); a note says so instead.
  * - [2026-12-06] type=feat - 미수집일 수집: "Edge AI 종목만" chip (r021 --edge-only: the day's and the next day's Edge AI codes,
  *   about 300 of 3260, no daily history); the preview follows the chip; days collected that way are marked "(Edge AI만)".
  * - [2026-12-06] type=fix - 미수집일 수집 preview: a day with the collected marker but failed symbols (r021 missing.incomplete) is
@@ -126,7 +128,7 @@ const oldestMark = (m: Record<string, unknown> | undefined) => {
 
 const DESC: Record<string, string> = {
   postclose: '기준일을 고르고 실행할 단계를 체크 · ① 데이터 수집(g001) - 분봉·일봉 + 일봉 이력(g025) + HI52 신호 기록(g042) + 52주 고점 기록(g048) + HI52 모의계좌(g049) + VWAP 재돌파 기록(g055) → ② 종목 선별(g002) + 선정 성과 기록(g047) + 선정 병행 기록(g061) → ③ 감시목록 반영(r004) · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
-  edge_ai: 'Edge AI 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀',
+  edge_ai: 'Edge AI 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀 · 날짜 선택 없음: 데이터셋은 아직 만들지 않은 날짜 전부, 검증은 데이터셋 전체 기간, 배포 모델은 최근 60거래일로 학습',
   universe: '수집 대상 종목 목록(g004) 갱신 · 신규상장/상장폐지/위험종목',
   backfill: '기간 안의 미수집 거래일(주말·휴장일·오늘 제외)을 최근 날짜부터 이전 날짜로 연속 수집 · 날짜마다 데이터 수집(g001) + 일봉 이력(g025) · 종목 선별·감시목록·전진 기록은 하지 않음 · KIS API 전 종목, 하루치도 오래 걸림 (약 40분) · "Edge AI 종목만"을 켜면 Edge AI 재학습에 쓰는 종목만 받음 (하루 약 300종목, 3~4분, 일봉 이력 제외)',
   collect: '분봉·일봉 데이터 수집 · KIS API 전 종목 (오래 걸림)',
@@ -325,7 +327,7 @@ export function JobsView() {
     setBusy(true);
     setMsg('시작 중…');
     const r = await window.api.ctlJobStart(sel, {
-      date: backfill ? bfUntil : date,
+      date: backfill ? bfUntil : sel === 'edge_ai' ? localYmd() : date, // [2026-12-06] edge_ai takes no date (recorded only)
       workers: Number(workers) || undefined,
       edgeAi: pipeline && edgeAi,
       ...(pipeline ? { collect: step.collect, scan: step.scan, apply: step.apply, email: step.scan && email } : {}),
@@ -476,6 +478,10 @@ export function JobsView() {
                 Edge AI 종목만
               </button>
             </>
+          ) : sel === 'edge_ai' ? (
+            <span className="muted small" title="Edge AI 재학습은 날짜를 받지 않습니다 - g013 은 데이터 폴더 중 아직 만들지 않은 날짜를 모두 만들고, g014 는 데이터셋 전체로 다음 시점 검증(실전 적용 판정)을 한 뒤 최근 60거래일로 배포 모델을 학습합니다">
+              데이터셋: 아직 만들지 않은 날짜 전부 · 검증: 전체 기간 · 모델: 최근 60거래일
+            </span>
           ) : (
             <DatePicker
               value={date}
@@ -640,7 +646,7 @@ export function JobsView() {
                   {last.args?.dates ? ` · ${last.args.dates.length}일 중 ${last.steps.filter((s) => (s.name === 'collect' || s.name === 'collect_codes') && s.state === 'done').length}일 수집 완료 (최근부터)` : ''}
                 </>
               ) : (
-                <>{' '}· 기준일 {last.args?.date}</>
+                last.name === 'edge_ai' ? null : <>{' '}· 기준일 {last.args?.date}</>
               )}
               {last.args?.email ? ' · 선별 결과 메일 · 카카오톡 전송' : ''}
               {pipeline && last.args?.scheduled === true && <span title="자동 실행의 단계(Edge AI·메일 포함 여부)는 설정/연결 탭의 자동 실행 설정을 따릅니다 - 위 단계 선택은 [시작]으로 직접 실행할 때만 적용됩니다."> · 단계는 자동 실행 설정을 따름</span>}
