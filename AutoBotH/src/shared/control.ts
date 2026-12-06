@@ -883,7 +883,9 @@ export interface JobStartOpts {
 }
 
 /** [2026-12-05] r016 `job missing --since A --date B`: trading days of the range without g001's collected marker (newest first;
- *  weekends / r014 closed days / today and later left out). partial = folder already holds 10-second files (g001 resumes) */
+ *  weekends / r014 closed days / today and later left out). partial = folder already holds 10-second files (g001 resumes).
+ *  [2026-12-06] incomplete = date -> failed-symbol count: the collected marker is there but _g001_done.json still counts failed
+ *  codes, so the day is listed too (g001 refetches only those) */
 export interface JobMissingInfo {
   ok: boolean;
   since?: string;
@@ -891,6 +893,7 @@ export interface JobMissingInfo {
   trading_days?: number;
   dates: string[];
   partial: string[];
+  incomplete?: Record<string, number>;
   error?: string;
 }
 

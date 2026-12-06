@@ -339,12 +339,15 @@ class TestBackfill(unittest.TestCase):
     def _root(tmp: str) -> Path:
         root = Path(tmp)
         for ymd, files in {"20261201": ["_20261201_collected.txt", "005930_x_10s.txt"],   # collected
+                           "20261130": ["_20261130_collected.txt", "005930_x_10s.txt"],   # collected, 2 codes failed
                            "20261202": ["005930_x_10s.txt"],                               # interrupted run
                            "20261128": ["today_buys.txt"]}.items():                        # a Saturday folder
             d = root / "data" / ymd
             d.mkdir(parents=True)
             for f in files:
                 (d / f).write_text("x\n", encoding="utf-8")
+        (root / "data" / "20261130" / "_g001_done.json").write_text('{"failed": 2}', encoding="utf-8")
+        (root / "data" / "20261201" / "_g001_done.json").write_text('{"failed": 0}', encoding="utf-8")
         return root
 
     def test_missing_dates(self):
@@ -358,13 +361,14 @@ class TestBackfill(unittest.TestCase):
             self.assertTrue(out["ok"])
             self.assertEqual(out["until"], "20261204")                       # today and later are the post-close job's
             self.assertEqual(out["dates"], ["20261204", "20261202", "20261130", "20261127"])
-            self.assertEqual(out["partial"], ["20261202"])
+            self.assertEqual(out["partial"], ["20261202", "20261130"])
+            self.assertEqual(out["incomplete"], {"20261130": 2})            # [2026-12-06] marker + failed codes = not done
             self.assertEqual(out["trading_days"], 5)
             self.assertEqual(r021.missing_dates(paths, "20261205", "20261205", today="20261205")["dates"], [])
             self.assertFalse(r021.missing_dates(paths, "20241201", "20261204", today="20261205")["ok"])   # too long
             self.assertFalse(r021.missing_dates(paths, "2026-12-01", "20261204")["ok"])
 
-    def test_runner_collects_each_day_and_stops_after_a_failed_collect(self):
+    def test_runner_collects_each_day_and_goes_on_after_a_failed_collect(self):
         import tempfile
         from unittest import mock
 
@@ -376,14 +380,15 @@ class TestBackfill(unittest.TestCase):
             rc = r021.run_detached_entry("backfill", r021.JobArgs(date="20261203", since="20261201"), "t", paths)
             st = r021.read_state(paths, "backfill")
         self.assertEqual(rc, 1)
-        self.assertEqual(st["state"], "failed")
+        self.assertEqual(st["state"], "done_with_errors")                  # [2026-12-06] the later day still ran
         self.assertEqual(st["args"]["dates"], ["20261203", "20261202", "20261201"])
         self.assertEqual(st["args"]["since"], "20261201")
         self.assertEqual([(s["name"], s["date"], s["state"]) for s in st["steps"]],
                          [("collect", "20261203", "done"), ("history", "20261203", "done"),
-                          ("collect", "20261202", "failed"), ("history", "20261202", "done")])
-        self.assertIn("collect 20261202 failed", st["error"])
-        self.assertIn("20261201", st["error"])
+                          ("collect", "20261202", "failed"), ("history", "20261202", "done"),
+                          ("collect", "20261201", "done"), ("history", "20261201", "done")])
+        self.assertIn("collect failed on 1 day(s): 20261202", st["error"])
+        self.assertNotIn("skipped", st["error"])
 
     def test_runner_done_and_start_argv(self):
         import tempfile

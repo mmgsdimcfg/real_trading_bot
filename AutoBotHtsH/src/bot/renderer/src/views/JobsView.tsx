@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-06] type=fix - 미수집일 수집 preview: a day with the collected marker but failed symbols (r021 missing.incomplete) is
+ *   listed as "(N종목 실패)"; the backfill goes on after a failed day (r021).
  * - [2026-11-10] type=feat - 데이터 작업 tab (r016 `job` -> live_trading/r021_jobs.py on the connected host): post-close pipeline
  *   (collect -> daily history -> watchlist selection [-> Edge AI]) and each step alone, with the target date (default today),
  *   workers, start / stop, the last run's steps (rc, times) and a log tail refreshed while it runs. Only one job runs at a time
@@ -545,10 +547,11 @@ export function JobsView() {
                 {md(since)} ~ {md(missingOk.until || bfUntil)} 거래일 {missingOk.trading_days ?? 0}일 중 미수집 {missingOk.dates.length}일
                 {bfCount && bfCount < missingOk.dates.length ? ` → 최근 ${bfDates.length}일` : ''} · 최근 날짜부터:{' '}
                 <span className="mono" title={bfDates.join(' ')}>
-                  {bfDates.slice(0, 15).map((d) => md(d) + (missingOk.partial.includes(d) ? '*' : '')).join(', ')}
+                  {bfDates.slice(0, 15).map((d) => md(d) + (missingOk.incomplete?.[d] ? `(${missingOk.incomplete[d]}종목 실패)` : missingOk.partial.includes(d) ? '*' : '')).join(', ')}
                   {bfDates.length > 15 ? ` 외 ${bfDates.length - 15}일` : ''}
                 </span>
-                {bfDates.some((d) => missingOk.partial.includes(d)) && <span className="muted"> · * 일부만 받은 날 (끝난 종목은 건너뛰고 이어받음)</span>}
+                {bfDates.some((d) => missingOk.partial.includes(d) && !missingOk.incomplete?.[d]) && <span className="muted"> · * 일부만 받은 날 (끝난 종목은 건너뛰고 이어받음)</span>}
+                {bfDates.some((d) => missingOk.incomplete?.[d]) && <span className="muted"> · (N종목 실패) 수집은 끝났지만 실패한 종목이 남은 날 (실패 종목만 다시 받음)</span>}
               </>
             )}
             {msg && <span className="muted"> · {msg}</span>}

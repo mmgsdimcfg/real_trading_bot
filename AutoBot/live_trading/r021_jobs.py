@@ -52,12 +52,22 @@ CPU 를 많이 쓰는 일이다.
     (_D_collected.txt)가 없는 날짜마다 collect(g001 --date D) -> history(g025 --append D) 를 최근 날짜부터 이전 날짜로 실행한다
     (사용자 2026-12-05). --days N 이면 그중 최근 N일만. 장 마감
     파이프라인의 선별 / 감시목록 / 전진 기록(hi52 등)은 하지 않는다 (과거 날짜를 live 기록으로 남기지 않게). collect 가 실패하면
-    그 날짜의 history 만 하고 남은 날짜는 건너뛴다(failed) - 다시 시작하면 g001 이 끝난 종목을 건너뛰고 이어받는다.
+    그 날짜의 history 를 하고 남은 날짜를 계속 수집한다 (2026-12-06, 실패한 날짜는 error 에 모아 done_with_errors) - 다시
+    시작하면 g001 이 끝난 종목을 건너뛰고 이어받는다. 완료 표시가 있어도 _g001_done.json 의 failed 가 1 이상인 날(일부 종목
+    실패)은 미수집으로 본다 (incomplete).
     r016 job missing --since A --date B   그 범위의 미수집 거래일 목록 (읽기 전용, 앱 미리보기)
 
 파일: <runtime>/data/jobs/<NAME>.json (상태), <NAME>.stop (정지 요청), <runtime>/log/jobs/<YYYYMMDD>/<NAME>_<HHMMSS>.log
 
 Update log:
+- [2026-12-06] type=fix owner=claude
+    summary: 사용자 지적 "6/4 데이터가 있다고 나오는데 왜 failed" - g001 은 종목 일부가 실패해도 _D_collected.txt 를 쓰고 rc=1 로
+      끝나는데(6/4: 3160 저장, 319400 / 319660 EGW00316 실패), missing 은 완료 표시만 봐서 그날을 수집됨으로 보였다. 이제
+      _g001_done.json failed > 0 인 날도 미수집(dates)에 넣고 incomplete {date: 실패 종목 수} 로 알린다 (재실행하면 g001 이 실패
+      종목만 다시 받는다). 그리고 backfill 은 collect 가 실패해도 남은 날짜를 계속한다 (사용자 요청 "failed 된 날 제외하고 나머지
+      계속 진행") - 실패한 날짜는 끝에 error 로 모아 상태 done_with_errors, 각 날짜는 단계 행에 남는다.
+    impact: tooling (주문 / r004 / 전진 기록 불변)
+    compatibility: backward-compatible (missing 결과에 incomplete 키 추가 - 앱과 계약 문서 갱신)
 - [2026-12-05] type=feat owner=claude
     summary: 사용자 요청 "데이터 작업 창에서 장 마감 동작을 분리해서 미수집된 날의 데이터 수집만 연속으로" - 새 작업 backfill
       (미수집일 수집: 범위 안의 미수집 거래일마다 g001 + g025, 최근 날짜부터 이전으로, --days N 이면 N일만) 과 읽기 전용
@@ -536,9 +546,18 @@ def list_data_dates(paths: Paths) -> dict:
     return out
 
 
+def _done_failed(folder: Path) -> int:
+    """[2026-12-06] failed-symbol count of g001's _g001_done.json (0 when absent / unreadable)."""
+    try:
+        v = json.loads((folder / "_g001_done.json").read_text(encoding="utf-8")).get("failed")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return v if isinstance(v, int) and v > 0 else 0
+
+
 def missing_dates(paths: Paths, since: str, until: str, today: str | None = None) -> dict:
     """[2026-12-05] Trading days in [since, until] without g001's _D_collected.txt, newest first (the backfill order, user
-    2026-12-05). Weekends and r014 closed days
+    2026-12-05), plus days whose _g001_done.json still counts failed symbols (incomplete, 2026-12-06). Weekends and r014 closed days
     are left out, and so is today and later (the post-close pipeline collects today). partial = a missing date whose folder
     already holds 10-second files (an interrupted run - g001 resumes it)."""
     from datetime import timedelta
@@ -554,7 +573,7 @@ def missing_dates(paths: Paths, since: str, until: str, today: str | None = None
         return {"ok": False, "error": f"bad date ({exc})"}
     b = min(b, last)
     out: dict = {"ok": True, "since": since, "until": b.strftime("%Y%m%d"), "trading_days": 0, "dates": [], "partial": [],
-                 "generated_at": _now()}
+                 "incomplete": {}, "generated_at": _now()}
     if a > b:
         return out
     if (b - a).days > BACKFILL_MAX_DAYS:
@@ -569,7 +588,10 @@ def missing_dates(paths: Paths, since: str, until: str, today: str | None = None
         out["trading_days"] += 1
         folder = root / ymd
         if (folder / f"_{ymd}_collected.txt").is_file():
-            continue
+            failed = _done_failed(folder)
+            if not failed:
+                continue
+            out["incomplete"][ymd] = failed  # [2026-12-06] collected marker, but some codes failed: g001 refetches them
         out["dates"].append(ymd)
         with contextlib.suppress(OSError):
             if any(p.name.endswith("_10s.txt") for p in folder.iterdir()):
@@ -696,7 +718,8 @@ class Runner:
     def _run_backfill(self, fh) -> int:
         """[2026-12-05] collect (g001) + history (g025) for each uncollected trading day, newest first (at most args.days of them).
         A failed collect still gets
-        its history step (the codes it saved), then the remaining days are skipped - a KIS outage would fail them all."""
+        its history step (the codes it saved), and the remaining days go on (user 2026-12-06); the failed days are listed in error
+        at the end (done_with_errors)."""
         plan = missing_dates(self.paths, self.args.since or "", self.args.date)
         found = plan.get("dates") or []
         dates = found[: self.args.days] if self.args.days and self.args.days > 0 else found
@@ -708,7 +731,9 @@ class Runner:
         self._log(fh, f"backfill {plan['since']}..{plan['until']}: {len(found)} of {plan['trading_days']} trading days uncollected"
                       f", this run {len(dates)} (newest first){': ' + ' '.join(dates) if dates else ''}")
         final_rc = 0
-        for i, day in enumerate(dates):
+        failed_days: list[str] = []
+        history_failed: list[str] = []
+        for day in dates:
             if self._stop_requested():
                 self.state.update(state="stopped")
                 break
@@ -721,14 +746,21 @@ class Runner:
             if hstopped:
                 self.state.update(state="stopped")
                 break
-            if rc != 0:
-                final_rc = rc or 1
-                rest = dates[i + 1:]
-                self.state.update(state="failed", error=f"collect {day} failed (rc={rc})"
-                                  + (f" - {len(rest)} later day(s) skipped: {' '.join(rest)}" if rest else ""))
-                break
-            if hrc != 0 and not self.state.get("error"):
-                self.state["error"] = f"history {day} failed (rc={hrc}) - continued"
+            if rc != 0:  # [2026-12-06] the other days still go on
+                final_rc = final_rc or rc or 1
+                failed_days.append(day)
+                failed = _done_failed(self.paths.root / "data" / day)
+                self._log(fh, f"collect {day} failed (rc={rc}{f', {failed} symbol(s)' if failed else ''}) - continuing with the other days")
+            if hrc != 0:
+                history_failed.append(day)
+            errs = []
+            if failed_days:
+                errs.append(f"collect failed on {len(failed_days)} day(s): {' '.join(failed_days)} - other days continued")
+            if history_failed:
+                errs.append(f"history failed on {' '.join(history_failed)} - continued")
+            if errs:
+                self.state["error"] = "; ".join(errs)
+                self._save()
         if self.state["state"] == "running":
             self.state["state"] = "done_with_errors" if self.state.get("error") else "done"
         return final_rc
