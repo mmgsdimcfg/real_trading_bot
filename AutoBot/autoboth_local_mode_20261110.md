@@ -65,7 +65,7 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 | `job log NAME [-n N]` | `{ok, name, log, lines[], state}` | 0 |
 | `job data --date D` | `{ok, date, dir, exists, scannable, collected, collected_count, files_10s, files_daily, data_mtime, picks: [{code,name}]\|null, picks_file, picks_mtime, scan_log_mtime, r004: {scan_date, same_codes, applied, count, mtime}}` - [2026-11-11] 그 날짜 폴더의 수집 데이터 유무와 g002 선별 결과, r004 가 그 선별과 같은지 | 0 / 2 |
 | `job dates` | `{ok, dir, dates: [{date, collected, scannable, picks}], generated_at}` (최신 날짜 먼저) / 목록 실패 `{ok:false, error}` - [2026-11-17] `<runtime>/data` 의 YYYYMMDD 폴더마다 collected(g001 `_D_collected.txt`), scannable(`*_10s.txt` 있음), picks(`_D_picks.txt`). AutoBotH 장 마감 파이프라인 달력의 저장 날짜 표시 | 0 / 3 |
-| `job missing --since A --date B` | `{ok, since, until, trading_days, dates: [YYYYMMDD], partial: [YYYYMMDD], incomplete: {YYYYMMDD: 실패 종목 수}, generated_at}` (최신 날짜 먼저) / 잘못된 범위 `{ok:false, error}` - [2026-12-05] 범위 안의 거래일(주말·r014 휴장일·오늘 이후 제외) 중 g001 `_D_collected.txt` 가 없는 날짜. partial = 그 폴더에 `*_10s.txt` 가 있음(중단된 수집, g001 이 이어받음). [2026-12-06] `_D_collected.txt` 가 있어도 `_g001_done.json` 의 failed > 0 이면 dates 에 넣고 incomplete 에 실패 종목 수를 적는다(g001 이 실패 종목만 다시 받음). 범위 최대 400일. AutoBotH 미수집일 수집 카드의 미리보기 | 0 / 2 |
+| `job missing --since A --date B` | `{ok, since, until, trading_days, dates: [YYYYMMDD], partial: [YYYYMMDD], incomplete: {YYYYMMDD: 실패 종목 수}, edge_only: [YYYYMMDD], generated_at}` (최신 날짜 먼저) / 잘못된 범위 `{ok:false, error}` - [2026-12-05] 범위 안의 거래일(주말·r014 휴장일·오늘 이후 제외) 중 g001 `_D_collected.txt` 가 없는 날짜. partial = 그 폴더에 `*_10s.txt` 가 있음(중단된 수집, g001 이 이어받음). [2026-12-06] `_D_collected.txt` 가 있어도 `_g001_done.json` 의 failed > 0 이면 dates 에 넣고 incomplete 에 실패 종목 수를 적는다(g001 이 실패 종목만 다시 받음). 범위 최대 400일. AutoBotH 미수집일 수집 카드의 미리보기 | 0 / 2 |
 | `watchlist apply --date D [--restart-collector]` | `watchlist set` 과 같은 `{ok, count, backup, path, restart_required, collector_missing, collector_note}` + `date, picks_file, for_trading_day` (+ `collector_restart` when --restart-collector and a running g011 misses new codes) / picks 파일 없음 `{ok:false, error}` - [2026-11-11] 그 날짜의 `_D_picks.txt` 를 r004 로 (헤더 scan_date / for_trading_day) | 0 / 2 |
 
 - 작업(`live_trading/r021_jobs.py`): `collect`(g001 --date D), `history`(g025 --append D), `scan`(g002 --date D --no-export-watchlist ->
@@ -674,6 +674,13 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   날짜마다 collect(g001 --date D) -> history(g025 --append D). 선별 / r004 / 전진 기록(g042 g048 g049 g055 g047 g061)은 하지 않는다.
 - collect 실패: 그 날짜의 history 는 실행하고 남은 날짜를 계속 수집한다 (2026-12-06 변경, 사용자 "failed 된 날 제외하고 나머지 계속 진행"). 끝나면 state done_with_errors, error = `collect failed on N day(s): D ... - other days continued`. 다시 시작하면 g001 이 끝난 종목을 건너뛰고 이어받는다.
 - 일부 종목 실패 (2026-12-06): g001 은 종목 일부가 실패해도 `_D_collected.txt` 를 쓰고 rc=1 로 끝난다. `_g001_done.json` 의 failed > 0 인 날은 미수집으로 다시 잡힌다 (`job missing` 의 incomplete).
+- Edge AI 종목만 (2026-12-06, 사용자 "Edge AI 학습에 필요한 데이터만 수집"): `job start backfill ... --edge-only`, `job missing ... --edge-only`.
+  - 날짜마다 단계 `edge_codes` (g013 `--edge-codes D --out <runtime>/data/jobs/edge_codes_D.txt`: 그날과 다음 거래일의 Edge AI 대상 종목, 하루 약 300개) -> `collect_codes` (g001 `--date D --codes-file ...`). history(g025) 는 하지 않는다.
+  - g001 `--codes-file`: `_g001_done.json` = `{scope: "codes", codes: [...], failed, ...}`, `_D_collected.txt` 는 쓰지 않는다. 이미 scope=full 인 날짜는 거부.
+  - `job missing` 결과 `edge_only: [YYYYMMDD]` = Edge AI 종목만 받은 날 (실패 0). 전체 기준으로는 dates 에 남고, `--edge-only` 기준으로는 빠진다.
+  - g013 은 scope=codes 날짜도 쓰되 그날 universe 가 그 날짜(와 이전 폴더가 일부 수집이면 그 폴더)의 codes 에 다 있을 때만 저장한다. 거래대금 패널은 일부 수집 폴더를 건너뛴다.
+  - incomplete 날짜는 `--edge-only` 에서도 보통 collect + history (실패 종목만 다시 받음).
+  - 앱: 상태 JSON args.edge_only, 단계 이름 edge_codes / collect_codes.
 - 상태 JSON: args.since / args.days / args.dates(이번 실행의 날짜, 실행 순서), steps[].date(그 단계의 날짜). 미수집 날짜가 없으면 start 거부.
 - r014 달력에 지난 2026년 휴장일 추가 (거래일 판정용).
 - 한 번에 한 작업 규칙은 그대로라, 장 마감 작업 시각에 backfill 이 돌고 있으면 스케줄러의 장 마감 작업은 끝날 때까지 매분 다시 시도한다.

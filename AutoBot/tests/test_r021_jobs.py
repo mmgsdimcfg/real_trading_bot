@@ -434,3 +434,96 @@ class TestBackfill(unittest.TestCase):
             self.assertEqual((r021._job_args(ns, "20261204").since, r021._job_args(ns, "20261204").days), ("20261203", 3))
             out, rc = r021.run_job_command(sub.choices["job"].parse_args(["missing"]), "t", r021.Paths(Path(tmp)))
             self.assertEqual(rc, 2)
+
+
+class TestBackfillEdgeOnly(unittest.TestCase):
+    """[2026-12-06] backfill --edge-only: g013 --edge-codes -> g001 --codes-file, no g025 history; a partial (scope=codes) day is
+    done for --edge-only and still missing for a full collection."""
+
+    @staticmethod
+    def _day(root: Path, ymd: str, files: dict) -> None:
+        d = root / "data" / ymd
+        d.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (d / name).write_text(text, encoding="utf-8")
+
+    def test_missing_dates_edge_only(self):
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(r021, "is_trading_day", return_value=True):
+            root = Path(tmp)
+            self._day(root, "20261201", {"_g001_done.json": '{"scope": "codes", "failed": 0, "codes": ["005930"]}'})
+            self._day(root, "20261202", {"_g001_done.json": '{"scope": "codes", "failed": 1, "codes": ["005930"]}'})
+            self._day(root, "20261203", {"_20261203_collected.txt": "x\n", "_g001_done.json": '{"scope": "full", "failed": 0}'})
+            paths = r021.Paths(root)
+            full = r021.missing_dates(paths, "20261201", "20261204", today="20261205")
+            self.assertEqual(full["dates"], ["20261204", "20261202", "20261201"])   # a partial day still needs a full run
+            self.assertEqual(full["edge_only"], ["20261201"])                        # a failed partial day is not done
+            edge = r021.missing_dates(paths, "20261201", "20261204", today="20261205", edge_only=True)
+            self.assertEqual(edge["dates"], ["20261204", "20261202"])
+
+    def test_runner_edge_only_steps(self):
+        import tempfile
+        from unittest import mock
+
+        def step(name):
+            return r021.Step(name, lambda a, rc: ["-c", f"print({name!r}, {a.date!r}, {a.codes_file!r})"])
+
+        steps = {n: step(n) for n in ("collect", "history", "edge_codes", "collect_codes")}
+        steps["history"] = r021.Step("history", lambda a, rc: ["-c", "print('h')"], required=False, after_failure=True)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(r021.STEPS, steps), \
+                mock.patch.object(r021, "is_trading_day", return_value=True), mock.patch.object(r021, "_today", return_value="20261205"):
+            root = Path(tmp)
+            # 20261203: collected with one failed code -> the normal collect + history (only the failed code is refetched)
+            self._day(root, "20261203", {"_20261203_collected.txt": "x\n", "_g001_done.json": '{"scope": "full", "failed": 1}'})
+            paths = r021.Paths(root)
+            rc = r021.run_detached_entry("backfill", r021.JobArgs(date="20261204", since="20261202", edge_only=True), "t", paths)
+            st = r021.read_state(paths, "backfill")
+        self.assertEqual(rc, 0)
+        self.assertEqual(st["state"], "done")
+        self.assertTrue(st["args"]["edge_only"])
+        self.assertEqual([(s["name"], s["date"]) for s in st["steps"]],
+                         [("edge_codes", "20261204"), ("collect_codes", "20261204"),
+                          ("collect", "20261203"), ("history", "20261203"),
+                          ("edge_codes", "20261202"), ("collect_codes", "20261202")])
+
+    def test_edge_codes_failure_skips_the_collect_and_goes_on(self):
+        import tempfile
+        from unittest import mock
+
+        steps = {"edge_codes": r021.Step("edge_codes", lambda a, rc: ["-c", "raise SystemExit(1)" if a.date == "20261204" else "print(1)"]),
+                 "collect_codes": r021.Step("collect_codes", lambda a, rc: ["-c", "print(1)"])}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(r021.STEPS, steps), \
+                mock.patch.object(r021, "is_trading_day", return_value=True), mock.patch.object(r021, "_today", return_value="20261205"):
+            paths = r021.Paths(Path(tmp))
+            rc = r021.run_detached_entry("backfill", r021.JobArgs(date="20261204", since="20261203", edge_only=True), "t", paths)
+            st = r021.read_state(paths, "backfill")
+        self.assertEqual(rc, 1)
+        self.assertEqual(st["state"], "done_with_errors")
+        self.assertEqual([(s["name"], s["date"], s["state"]) for s in st["steps"]],
+                         [("edge_codes", "20261204", "failed"), ("edge_codes", "20261203", "done"), ("collect_codes", "20261203", "done")])
+        self.assertIn("20261204", st["error"])
+
+    def test_steps_argv_and_cli(self):
+        import argparse
+
+        a = r021.JobArgs(date="20261204", workers=3, edge_only=True, codes_file="C:/x/edge_codes_20261204.txt")
+        self.assertEqual(r021.STEPS["edge_codes"].build(a, {})[1:], ["--edge-codes", "20261204", "--out", a.codes_file])
+        argv = r021.STEPS["collect_codes"].build(a, {})
+        self.assertEqual(argv[1:], ["--date", "20261204", "--codes-file", a.codes_file, "--workers", "3"])
+        sub = argparse.ArgumentParser().add_subparsers(dest="cmd")
+        r021.add_job_parser(sub)
+        ns = sub.choices["job"].parse_args(["start", "backfill", "--since", "20261203", "--edge-only"])
+        self.assertTrue(r021._job_args(ns, "20261204").edge_only)
+
+    def test_start_forwards_edge_only(self):
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(r021, "is_trading_day", return_value=True), \
+                mock.patch.object(r021, "_today", return_value="20261205"), mock.patch.object(r021, "START_CONFIRM_SEC", 0.3):
+            seen: list = []
+            r021.start_job(r021.Paths(Path(tmp)), "backfill", r021.JobArgs(date="20261204", since="20261203", edge_only=True), "t",
+                           spawn=lambda argv, **k: seen.append(argv) or 1)
+        self.assertIn("--edge-only", seen[0])

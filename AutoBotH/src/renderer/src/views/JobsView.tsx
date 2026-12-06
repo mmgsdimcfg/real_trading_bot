@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - 미수집일 수집: "Edge AI 종목만" chip (r021 --edge-only: the day's and the next day's Edge AI codes,
+ *   about 300 of 3260, no daily history); the preview follows the chip; days collected that way are marked "(Edge AI만)".
  * - [2026-12-06] type=fix - 미수집일 수집 preview: a day with the collected marker but failed symbols (r021 missing.incomplete) is
  *   listed as "(N종목 실패)"; the backfill goes on after a failed day (r021).
  * - [2026-11-10] type=feat - 데이터 작업 tab (r016 `job` -> live_trading/r021_jobs.py on the connected host): post-close pipeline
@@ -126,7 +128,7 @@ const DESC: Record<string, string> = {
   postclose: '기준일을 고르고 실행할 단계를 체크 · ① 데이터 수집(g001) - 분봉·일봉 + 일봉 이력(g025) + HI52 신호 기록(g042) + 52주 고점 기록(g048) + HI52 모의계좌(g049) + VWAP 재돌파 기록(g055) → ② 종목 선별(g002) + 선정 성과 기록(g047) + 선정 병행 기록(g061) → ③ 감시목록 반영(r004) · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
   edge_ai: 'Edge AI 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀',
   universe: '수집 대상 종목 목록(g004) 갱신 · 신규상장/상장폐지/위험종목',
-  backfill: '기간 안의 미수집 거래일(주말·휴장일·오늘 제외)을 최근 날짜부터 이전 날짜로 연속 수집 · 날짜마다 데이터 수집(g001) + 일봉 이력(g025) · 종목 선별·감시목록·전진 기록은 하지 않음 · KIS API 전 종목, 하루치도 오래 걸림',
+  backfill: '기간 안의 미수집 거래일(주말·휴장일·오늘 제외)을 최근 날짜부터 이전 날짜로 연속 수집 · 날짜마다 데이터 수집(g001) + 일봉 이력(g025) · 종목 선별·감시목록·전진 기록은 하지 않음 · KIS API 전 종목, 하루치도 오래 걸림 (약 40분) · "Edge AI 종목만"을 켜면 Edge AI 재학습에 쓰는 종목만 받음 (하루 약 300종목, 3~4분, 일봉 이력 제외)',
   collect: '분봉·일봉 데이터 수집 · KIS API 전 종목 (오래 걸림)',
   history: '종목별 일봉 이력 갱신 · 차트 일/주/월봉',
   scan: '수집된 데이터로 종목 선별(g002) 후 감시목록 반영(r004)',
@@ -151,7 +153,7 @@ const logProgress = (lines: string[] | undefined): { i: number; n: number } | nu
 /** dot kind of a job state (left list) */
 const dotKind = (st: string | undefined) => (st === 'running' ? 'run' : st === 'done' ? 'ok' : st === 'failed' || st === 'done_with_errors' ? 'fail' : 'none');
 
-const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)' };
+const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)', edge_codes: 'Edge AI 대상 종목(g013)', collect_codes: 'Edge AI 종목 수집(g001)' };
 
 /** state as a dot + text (.st), colored by kind */
 function stateClass(st: string | undefined) {
@@ -208,7 +210,10 @@ export function JobsView() {
   const [bfUntil, setBfUntil] = useState(yesterday);
   const [bfDays, setBfDays] = useState('');
   const [missing, setMissing] = useState<JobMissingInfo | null>(null);
-  const missingOk = missing && missing.since === since && missing.until === (bfUntil < yesterday ? bfUntil : yesterday) ? missing : null;
+  /** [2026-12-06] Edge AI codes only (r021 --edge-only) - the preview below is asked with the same switch */
+  const [bfEdge, setBfEdge] = useState(false);
+  const [missingEdge, setMissingEdge] = useState(false);
+  const missingOk = missing && missingEdge === bfEdge && missing.since === since && missing.until === (bfUntil < yesterday ? bfUntil : yesterday) ? missing : null;
   const bfCount = Math.max(0, Math.floor(Number(bfDays)) || 0);
   const bfDates = missingOk ? (bfCount ? missingOk.dates.slice(0, bfCount) : missingOk.dates) : [];
 
@@ -252,7 +257,9 @@ export function JobsView() {
   };
   const loadMissing = async () => {
     if (!/^\d{8}$/.test(since) || !/^\d{8}$/.test(bfUntil) || since > bfUntil) return setMissing(null);
-    const r = await window.api.ctlJobMissing(since, bfUntil);
+    const edge = bfEdge;
+    const r = await window.api.ctlJobMissing(since, bfUntil, edge);
+    setMissingEdge(edge);
     if (r.ok && r.data) setMissing(r.data);
     else setMissing({ ok: false, since, until: bfUntil, dates: [], partial: [], error: r.error || '확인 실패' });
   };
@@ -294,7 +301,7 @@ export function JobsView() {
   useEffect(() => {
     if (!connected || !backfill) return;
     void loadMissing();
-  }, [connected, backfill, since, bfUntil, last?.finished_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [connected, backfill, since, bfUntil, bfEdge, last?.finished_at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- pipeline checks (the server refuses the same cases; here they disable 시작 with the reason) ----
   const chosen = pipeline ? (['collect', 'scan', 'apply'] as StepKey[]).filter((k) => step[k]) : [];
@@ -322,7 +329,7 @@ export function JobsView() {
       workers: Number(workers) || undefined,
       edgeAi: pipeline && edgeAi,
       ...(pipeline ? { collect: step.collect, scan: step.scan, apply: step.apply, email: step.scan && email } : {}),
-      ...(backfill ? { since, days: bfCount || undefined } : {}),
+      ...(backfill ? { since, days: bfCount || undefined, edgeOnly: bfEdge || undefined } : {}),
     });
     setBusy(false);
     if (r.cancelled) return setMsg('');
@@ -459,6 +466,15 @@ export function JobsView() {
                 placeholder="일수 (비우면 전부)"
                 title="이번에 수집할 날 수 - 미수집일 중 최근 날짜부터 이 날 수만큼 (비우면 기간 안의 미수집일 전부)"
               />
+              <button
+                type="button"
+                className={`step-chip${bfEdge ? ' on' : ''}`}
+                aria-pressed={bfEdge}
+                title="Edge AI 재학습(g013)이 읽는 종목만 수집 - 그날과 다음 거래일의 학습 대상 종목 (하루 약 300종목, 전 종목 약 40분 -> 3~4분) · 일봉 이력(g025)은 하지 않음 · 그날은 전체 수집 기준으로는 미수집으로 남아 나중에 전체 수집을 하면 받은 종목은 건너뜀"
+                onClick={() => setBfEdge(!bfEdge)}
+              >
+                Edge AI 종목만
+              </button>
             </>
           ) : (
             <DatePicker
@@ -547,10 +563,12 @@ export function JobsView() {
                 {md(since)} ~ {md(missingOk.until || bfUntil)} 거래일 {missingOk.trading_days ?? 0}일 중 미수집 {missingOk.dates.length}일
                 {bfCount && bfCount < missingOk.dates.length ? ` → 최근 ${bfDates.length}일` : ''} · 최근 날짜부터:{' '}
                 <span className="mono" title={bfDates.join(' ')}>
-                  {bfDates.slice(0, 15).map((d) => md(d) + (missingOk.incomplete?.[d] ? `(${missingOk.incomplete[d]}종목 실패)` : missingOk.partial.includes(d) ? '*' : '')).join(', ')}
+                  {bfDates.slice(0, 15).map((d) => md(d) + (missingOk.incomplete?.[d] ? `(${missingOk.incomplete[d]}종목 실패)` : missingOk.edge_only?.includes(d) ? '(Edge AI만)' : missingOk.partial.includes(d) ? '*' : '')).join(', ')}
                   {bfDates.length > 15 ? ` 외 ${bfDates.length - 15}일` : ''}
                 </span>
-                {bfDates.some((d) => missingOk.partial.includes(d) && !missingOk.incomplete?.[d]) && <span className="muted"> · * 일부만 받은 날 (끝난 종목은 건너뛰고 이어받음)</span>}
+                {bfDates.some((d) => missingOk.partial.includes(d) && !missingOk.incomplete?.[d] && !missingOk.edge_only?.includes(d)) && <span className="muted"> · * 일부만 받은 날 (끝난 종목은 건너뛰고 이어받음)</span>}
+                {bfDates.some((d) => missingOk.edge_only?.includes(d)) && <span className="muted"> · (Edge AI만) Edge AI 종목만 받은 날 (전체 수집은 받은 종목을 건너뜀)</span>}
+                {bfEdge && <span className="muted"> · Edge AI 재학습 종목만 (하루 약 300종목, 일봉 이력 제외)</span>}
                 {bfDates.some((d) => missingOk.incomplete?.[d]) && <span className="muted"> · (N종목 실패) 수집은 끝났지만 실패한 종목이 남은 날 (실패 종목만 다시 받음)</span>}
               </>
             )}
@@ -618,7 +636,8 @@ export function JobsView() {
               {last.name === 'backfill' ? (
                 <>
                   {' '}· 기간 {last.args?.since ? md(last.args.since) : '?'} ~ {md(last.args?.date || '')}
-                  {last.args?.dates ? ` · ${last.args.dates.length}일 중 ${last.steps.filter((s) => s.name === 'collect' && s.state === 'done').length}일 수집 완료 (최근부터)` : ''}
+                  {last.args?.edge_only ? ' · Edge AI 종목만' : ''}
+                  {last.args?.dates ? ` · ${last.args.dates.length}일 중 ${last.steps.filter((s) => (s.name === 'collect' || s.name === 'collect_codes') && s.state === 'done').length}일 수집 완료 (최근부터)` : ''}
                 </>
               ) : (
                 <>{' '}· 기준일 {last.args?.date}</>

@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - ctlJobMissing edgeOnly (r016 job missing --edge-only)
  * - [2026-11-04] type=feat - v2 bridge: window.api (settings, connection, day selection, conditions, snapshots, timelines) and
  *   window.updater for the shared update dialog. Read-only by design - no channel writes to the server
  * - [2026-11-05] type=feat - r003 remote control channels (ctl:*): state/status, service start/stop/restart, schema, set/unset/
@@ -159,7 +160,7 @@ export const api = {
   /** [2026-11-11] the date folder's collected data + g002 picks (r016 job data) - pipeline step defaults / refusals */
   ctlJobData: (date: string): Promise<CtlResult<JobDataInfo>> => ipcRenderer.invoke('ctl:jobData', date),
   ctlJobDates: (): Promise<CtlResult<JobDatesInfo>> => ipcRenderer.invoke('ctl:jobDates'),
-  ctlJobMissing: (since: string, until: string): Promise<CtlResult<JobMissingInfo>> => ipcRenderer.invoke('ctl:jobMissing', since, until),
+  ctlJobMissing: (since: string, until: string, edgeOnly?: boolean): Promise<CtlResult<JobMissingInfo>> => ipcRenderer.invoke('ctl:jobMissing', since, until, !!edgeOnly),
   ctlDoctor: (): Promise<CtlResult<DoctorReport>> => ipcRenderer.invoke('ctl:doctor'),
   // the other host (local mode: Raspberry Pi, remote mode: this PC)
   peerInfo: (): Promise<{ kind: 'remote' | 'local'; label: string }> => ipcRenderer.invoke('peer:info'),

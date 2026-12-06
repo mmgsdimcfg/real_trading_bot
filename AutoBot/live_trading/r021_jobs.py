@@ -56,10 +56,21 @@ CPU 를 많이 쓰는 일이다.
     시작하면 g001 이 끝난 종목을 건너뛰고 이어받는다. 완료 표시가 있어도 _g001_done.json 의 failed 가 1 이상인 날(일부 종목
     실패)은 미수집으로 본다 (incomplete).
     r016 job missing --since A --date B   그 범위의 미수집 거래일 목록 (읽기 전용, 앱 미리보기)
+    [2026-12-06] --edge-only: Edge AI 재학습에 필요한 종목만 받는다 - 날짜마다 edge_codes(g013 --edge-codes D: 그날과 다음
+    거래일의 Edge AI 대상 종목, 약 300개) -> collect_codes(g001 --codes-file). history(g025) 는 하지 않는다(일봉 이력에 일부
+    종목짜리 날이 섞이지 않게). g001 은 그날을 scope=codes 로 표시하고 _D_collected.txt 는 쓰지 않아, 그날은 전체 수집
+    기준으로는 계속 미수집(missing 의 edge_only 목록)이고 --edge-only 기준으로는 끝난 날이다. 완료 표시가 있고 실패 종목만
+    남은 날(incomplete)은 --edge-only 에서도 보통 collect(+history) 로 실패 종목만 다시 받는다.
 
 파일: <runtime>/data/jobs/<NAME>.json (상태), <NAME>.stop (정지 요청), <runtime>/log/jobs/<YYYYMMDD>/<NAME>_<HHMMSS>.log
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 요청 "Edge AI 학습에 필요한 데이터만 수집" - backfill --edge-only (단계 edge_codes -> collect_codes, history
+      없음), missing --edge-only, missing 결과에 edge_only(일부 수집만 된 날) 목록. 실험: 하루 학습 종목 50 -> 116개에서 OOS AUC
+      0.711 -> 0.712, 매매 모델은 모든 크기에서 AUC 0.50~0.52 - 학습 종목 수는 그대로 두고 수집만 줄인다 (하루 약 40분 -> 3~4분).
+    impact: tooling (주문 / r004 / 전진 기록 불변)
+    compatibility: backward-compatible (새 옵션 / 키 - 앱과 계약 문서 갱신)
 - [2026-12-06] type=fix owner=claude
     summary: 사용자 지적 "6/4 데이터가 있다고 나오는데 왜 failed" - g001 은 종목 일부가 실패해도 _D_collected.txt 를 쓰고 rc=1 로
       끝나는데(6/4: 3160 저장, 319400 / 319660 EGW00316 실패), missing 은 완료 표시만 봐서 그날을 수집됨으로 보였다. 이제
@@ -195,6 +206,8 @@ class JobArgs:
     by: str = "cli"  # who started it - recorded in the r004 header / history by the apply step
     since: str | None = None  # [2026-12-05] backfill: first date of the range (date = the last one)
     days: int | None = None  # [2026-12-05] backfill: at most this many days (the most recent ones); None = all
+    edge_only: bool = False  # [2026-12-06] backfill: only the codes Edge AI retraining reads (g013 --edge-codes)
+    codes_file: str | None = None  # [2026-12-06] set by the runner per day: g013 writes it, g001 --codes-file reads it
 
     @property
     def keep_watchlist(self) -> bool:  # old name (2026-11-11 morning): r004 untouched
@@ -257,6 +270,10 @@ STEPS: dict[str, Step] = {
                                                        str(rc.get("edge_dataset", 0)), "--rc-train",
                                                        str(rc.get("edge_train", 0))), required=False),
     "universe": Step("universe", lambda a, rc: _py("g010_universe_update.py")),
+    # [2026-12-06] backfill --edge-only: the day's Edge AI codes (and the next trading day's), then g001 on those codes only
+    "edge_codes": Step("edge_codes", lambda a, rc: _py("g013_edge_ai_dataset.py", "--edge-codes", a.date, "--out", a.codes_file or "")),
+    "collect_codes": Step("collect_codes", lambda a, rc: _py("g001_data_collect_symbols_daily.py", "--date", a.date,
+                                                             "--codes-file", a.codes_file or "", "--workers", _workers(a, 4))),
 }
 
 JOBS: dict[str, dict] = {
@@ -287,7 +304,7 @@ def check_steps(paths: "Paths", name: str, args: JobArgs) -> str | None:
     """[2026-11-11] a skipped earlier step must have left its output: scan without collect needs the date's 10-second files,
     apply without scan needs the date's picks file. Returns the refusal text (None = fine)."""
     if name == "backfill":
-        out = missing_dates(paths, args.since or "", args.date)
+        out = missing_dates(paths, args.since or "", args.date, edge_only=args.edge_only)
         if not out.get("ok"):
             return out.get("error") or "bad range"
         if not out["dates"]:
@@ -412,6 +429,8 @@ def start_job(paths: Paths, name: str, args: JobArgs, by: str, spawn=r019.spawn_
         argv += ["--since", args.since]
     if args.days:
         argv += ["--days", str(args.days)]
+    if args.edge_only:
+        argv.append("--edge-only")
     if args.email:
         argv.append("--email")
     if args.scheduled:
@@ -546,20 +565,28 @@ def list_data_dates(paths: Paths) -> dict:
     return out
 
 
+def _done_info(folder: Path) -> dict:
+    """[2026-12-06] g001's _g001_done.json ({} when absent / unreadable)."""
+    try:
+        v = json.loads((folder / "_g001_done.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
 def _done_failed(folder: Path) -> int:
     """[2026-12-06] failed-symbol count of g001's _g001_done.json (0 when absent / unreadable)."""
-    try:
-        v = json.loads((folder / "_g001_done.json").read_text(encoding="utf-8")).get("failed")
-    except (OSError, ValueError, AttributeError):
-        return 0
-    return v if isinstance(v, int) and v > 0 else 0
+    v = _done_info(folder).get("failed")
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
 
 
-def missing_dates(paths: Paths, since: str, until: str, today: str | None = None) -> dict:
+def missing_dates(paths: Paths, since: str, until: str, today: str | None = None, edge_only: bool = False) -> dict:
     """[2026-12-05] Trading days in [since, until] without g001's _D_collected.txt, newest first (the backfill order, user
     2026-12-05), plus days whose _g001_done.json still counts failed symbols (incomplete, 2026-12-06). Weekends and r014 closed days
     are left out, and so is today and later (the post-close pipeline collects today). partial = a missing date whose folder
-    already holds 10-second files (an interrupted run - g001 resumes it)."""
+    already holds 10-second files (an interrupted run - g001 resumes it).
+    [2026-12-06] edge_only = days g001 collected for Edge AI only (--codes-file, scope=codes, no failed code): still missing for a
+    full collection, done for an --edge-only one (edge_only=True leaves them out of dates)."""
     from datetime import timedelta
 
     today = today or _today()
@@ -573,7 +600,7 @@ def missing_dates(paths: Paths, since: str, until: str, today: str | None = None
         return {"ok": False, "error": f"bad date ({exc})"}
     b = min(b, last)
     out: dict = {"ok": True, "since": since, "until": b.strftime("%Y%m%d"), "trading_days": 0, "dates": [], "partial": [],
-                 "incomplete": {}, "generated_at": _now()}
+                 "incomplete": {}, "edge_only": [], "generated_at": _now()}
     if a > b:
         return out
     if (b - a).days > BACKFILL_MAX_DAYS:
@@ -592,12 +619,19 @@ def missing_dates(paths: Paths, since: str, until: str, today: str | None = None
             if not failed:
                 continue
             out["incomplete"][ymd] = failed  # [2026-12-06] collected marker, but some codes failed: g001 refetches them
+        else:
+            info = _done_info(folder)
+            if info.get("scope") == "codes" and not _done_failed(folder):
+                out["edge_only"].append(ymd)  # [2026-12-06] Edge AI codes only
+                if edge_only:
+                    continue
         out["dates"].append(ymd)
         with contextlib.suppress(OSError):
             if any(p.name.endswith("_10s.txt") for p in folder.iterdir()):
                 out["partial"].append(ymd)
     out["dates"].reverse()
     out["partial"].reverse()
+    out["edge_only"].reverse()
     return out
 
 
@@ -633,7 +667,8 @@ class Runner:
                       "args": {"date": args.date, "workers": args.workers, "edge_ai": args.edge_ai,
                                "collect": args.collect, "scan": args.scan, "apply": args.apply,
                                "email": args.email, "scheduled": args.scheduled,
-                               **({"since": args.since, "days": args.days} if name == "backfill" else {})},
+                               **({"since": args.since, "days": args.days, "edge_only": args.edge_only}
+                                  if name == "backfill" else {})},
                       "log": str(self.log_path), "steps": [], "error": None, "note": None}
 
     def _save(self) -> None:
@@ -720,7 +755,7 @@ class Runner:
         A failed collect still gets
         its history step (the codes it saved), and the remaining days go on (user 2026-12-06); the failed days are listed in error
         at the end (done_with_errors)."""
-        plan = missing_dates(self.paths, self.args.since or "", self.args.date)
+        plan = missing_dates(self.paths, self.args.since or "", self.args.date, edge_only=self.args.edge_only)
         found = plan.get("dates") or []
         dates = found[: self.args.days] if self.args.days and self.args.days > 0 else found
         self.state["args"]["dates"] = dates
@@ -728,7 +763,8 @@ class Runner:
         if not plan.get("ok"):
             self.state.update(state="failed", error=plan.get("error") or "bad range")
             return 2
-        self._log(fh, f"backfill {plan['since']}..{plan['until']}: {len(found)} of {plan['trading_days']} trading days uncollected"
+        self._log(fh, f"backfill{' (Edge AI codes only)' if self.args.edge_only else ''} {plan['since']}..{plan['until']}: "
+                      f"{len(found)} of {plan['trading_days']} trading days uncollected"
                       f", this run {len(dates)} (newest first){': ' + ' '.join(dates) if dates else ''}")
         final_rc = 0
         failed_days: list[str] = []
@@ -738,14 +774,25 @@ class Runner:
                 self.state.update(state="stopped")
                 break
             self.args.date = day
-            rc, stopped = self._run_step(STEPS["collect"], {}, fh)
-            if stopped:
-                self.state.update(state="stopped")
-                break
-            hrc, hstopped = self._run_step(STEPS["history"], {}, fh)  # after_failure: also after a partial collect
-            if hstopped:
-                self.state.update(state="stopped")
-                break
+            if self.args.edge_only and day not in (plan.get("incomplete") or {}):
+                # [2026-12-06] Edge AI codes only: no g025 history (the daily history must not get a few-codes day)
+                self.args.codes_file = str(self.paths.root / "data" / "jobs" / f"edge_codes_{day}.txt")
+                rc, stopped = self._run_step(STEPS["edge_codes"], {}, fh)
+                if not stopped and rc == 0:
+                    rc, stopped = self._run_step(STEPS["collect_codes"], {}, fh)
+                if stopped:
+                    self.state.update(state="stopped")
+                    break
+                hrc = 0
+            else:
+                rc, stopped = self._run_step(STEPS["collect"], {}, fh)
+                if stopped:
+                    self.state.update(state="stopped")
+                    break
+                hrc, hstopped = self._run_step(STEPS["history"], {}, fh)  # after_failure: also after a partial collect
+                if hstopped:
+                    self.state.update(state="stopped")
+                    break
             if rc != 0:  # [2026-12-06] the other days still go on
                 final_rc = final_rc or rc or 1
                 failed_days.append(day)
@@ -857,6 +904,8 @@ def _add_step_switches(p) -> None:
     p.add_argument("--scheduled", action="store_true", help="started by the app's scheduler (recorded in the state file)")
     p.add_argument("--since", default=None, help="backfill / missing: first date of the range (YYYYMMDD; --date = the last one)")
     p.add_argument("--days", type=int, default=None, help="backfill: collect at most N uncollected days, the most recent first")
+    p.add_argument("--edge-only", action="store_true",
+                   help="backfill / missing: only the codes Edge AI retraining reads (g013 --edge-codes -> g001 --codes-file)")
 
 
 def _job_args(args, date: str) -> JobArgs:
@@ -865,7 +914,7 @@ def _job_args(args, date: str) -> JobArgs:
                    apply=not (getattr(args, "no_apply", False) or getattr(args, "keep_watchlist", False)),
                    email=bool(getattr(args, "email", False)), scheduled=bool(getattr(args, "scheduled", False)),
                    since=getattr(args, "since", None) or None,
-                   days=(getattr(args, "days", None) or None))
+                   days=(getattr(args, "days", None) or None), edge_only=bool(getattr(args, "edge_only", False)))
 
 
 def is_trading_day(ymd: str) -> bool:
@@ -894,7 +943,7 @@ def run_job_command(args, by: str, paths: Paths | None = None) -> tuple[dict, in
     if args.action == "missing":  # [2026-12-05] uncollected trading days of a range (backfill preview)
         if not getattr(args, "since", None):
             return {"ok": False, "error": "--since YYYYMMDD required"}, 2
-        out = missing_dates(paths, args.since, args.date or _today())
+        out = missing_dates(paths, args.since, args.date or _today(), edge_only=bool(getattr(args, "edge_only", False)))
         return out, 0 if out.get("ok") else 2
     if not args.name:
         return {"ok": False, "error": "job name required"}, 2

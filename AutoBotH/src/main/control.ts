@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - ctl:jobMissing / ctl:jobStart edgeOnly -> r016 --edge-only (backfill: Edge AI 학습 종목만, user 2026-12-06)
  * - [2026-12-04] type=feat - refreshNxt / refreshPaper read RULE_ / EDGE_ / VWAP_NXT_TRADING too (매매 시간 per method, user 2026-12-04)
  * - [2026-12-01] type=perf - (user 2026-12-01: a 매매 방식 switch took ~20 s to apply) R016Client runs the market-data reads
  *   (`bars` / `quote`: a KIS call each, 1.5 ~ 10 s, asked every 10 s by the charts in market hours) in a second serial queue -
@@ -841,11 +842,11 @@ export function createControl(deps: ControlDeps) {
     return { ok: r.ok, error: r.error, data: r.data };
   });
   // [2026-12-05] backfill card: the uncollected trading days of a range (read-only)
-  handle('ctl:jobMissing', async (since: string, until: string) => {
+  handle('ctl:jobMissing', async (since: string, until: string, edgeOnly?: boolean) => {
     const nc = needConn();
     if (nc) return nc;
     if (!/^\d{8}$/.test(String(since)) || !/^\d{8}$/.test(String(until))) return { ok: false, error: '날짜는 YYYYMMDD' };
-    const r = await cl().run<JobMissingInfo>(['job', 'missing', '--since', since, '--date', until]);
+    const r = await cl().run<JobMissingInfo>(['job', 'missing', '--since', since, '--date', until, ...(edgeOnly ? ['--edge-only'] : [])]);
     return { ok: r.ok && !!r.data?.ok, error: r.data?.error || r.error, data: r.data };
   });
 
@@ -972,6 +973,7 @@ export function createControl(deps: ControlDeps) {
       if (!o.since || !/^\d{8}$/.test(o.since)) return { ok: false, error: '시작일은 YYYYMMDD' };
       args.push('--since', o.since);
       if (o.days) args.push('--days', String(Math.max(1, Math.min(400, Math.floor(Number(o.days)) || 1))));
+      if (o.edgeOnly) args.push('--edge-only'); // [2026-12-06] Edge AI codes only (g013 --edge-codes -> g001 --codes-file)
     }
     // [2026-11-11] pipeline steps: a step set to false is skipped (r021 --no-*); undefined keeps the server default (on)
     const stepOn = (k: 'collect' | 'scan' | 'apply') => o[k] !== false;

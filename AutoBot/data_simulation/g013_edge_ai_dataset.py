@@ -29,8 +29,18 @@ Output: runtime/edge_ai/live_labeled/<tag>/live_YYYYMMDD.csv.gz.
 Run:
   ~/venv/bin/python data_simulation/g013_edge_ai_dataset.py                # all days not built yet
   ~/venv/bin/python data_simulation/g013_edge_ai_dataset.py --dates 20261022 --rebuild
+  ~/venv/bin/python data_simulation/g013_edge_ai_dataset.py --edge-codes 20260604 --out codes.txt   # codes a partial g001 needs
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 요청 "Edge AI 학습에 필요한 데이터만 수집" (실험: 하루 학습 종목 50 -> 116개에서 OOS AUC 0.711 -> 0.712 로
+      변화 없음, 수집은 3260종목 40분 중 학습에 쓰는 건 150종목). --edge-codes D --out F: D 의 universe 와 다음 거래일의
+      universe(그날은 D 폴더의 daily.csv 를 읽는다)의 합집합을 F 에 쓴다 - g001 --codes-file 의 입력. g001 의 일부 수집 표시
+      (_g001_done.json scope=codes, failed 0)도 완료로 보되, build_day 는 그날 universe 가 그 날짜(와 이전 폴더가 일부
+      수집이면 그 폴더)의 codes 에 다 들어 있을 때만 저장한다(빠진 종목이 있으면 저장 안 함, 사유 출력 - 조용히 작은 날이
+      되지 않게). 거래대금 패널은 일부 수집 폴더를 건너뛴 가장 최근 폴더에서 만든다.
+    impact: sim (r021 backfill --edge-only)
+    compatibility: backward-compatible (전체 수집 날짜의 동작과 데이터셋 태그 불변)
 - [2026-11-27] type=feat owner=claude
     summary: Edge AI 재설계 (2) 실전 재현 라벨 - --live-label: --tp / --sl / --horizon 을 실제 쓰는 청산값(live_label: r001
       EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT / EDGE_ONLY_HORIZON_MIN, 0 이면 +2 / -1.77 / 400)으로 만든다. 전에는 Edge AI 매매는
@@ -504,6 +514,10 @@ def build_day(task) -> tuple[str, int, float]:
     panel = load_panel(EDGE_AI_DIR / "cache" / "turnover_panel.csv")
     events = load_entry_events(args.events_file, trade_date) if getattr(args, "events_file", None) else None
     codes = sorted(events) if events is not None else universe_for(trade_date, panel, args)
+    gap = coverage_gap(trade_date, codes)
+    if gap:  # [2026-12-06] a partial g001 day without every universe code: not saved (retried on the next run)
+        print(f"[WARN] {trade_date}: {gap} - not saved", flush=True)
+        return trade_date, -1, time.time() - started
     day_dir = DATA_ROOT / trade_date
     source_before = _source_state(day_dir)
     prev_dir = find_prev_data_dir(DATA_ROOT, trade_date)
@@ -535,8 +549,71 @@ G001_DONE_MARKER = "_g001_done.json"
 G001_MARKER_REQUIRED_FROM = "20261103"  # g001 writes the marker since 2026-11-02; older days never have one
 
 
+def _g001_marker(day_dir: Path | None) -> dict | None:
+    """[2026-12-06] g001's _g001_done.json of a folder (None when absent / unreadable)."""
+    if day_dir is None:
+        return None
+    try:
+        info = json.loads((day_dir / G001_DONE_MARKER).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def _partial_codes(day_dir: Path | None) -> set[str] | None:
+    """[2026-12-06] the requested codes of a g001 --codes-file day (scope=codes), None for any other folder."""
+    info = _g001_marker(day_dir)
+    if not info or info.get("scope") != "codes":
+        return None
+    return {str(c).zfill(6) for c in info.get("codes") or []}
+
+
+def latest_panel_dir() -> Path:
+    """Newest folder that already has daily.csv (today's folder may only hold today_buys.txt mid-session).
+    [2026-12-06] a partial (--codes-file) folder is skipped: its few daily.csv files would shrink the turnover panel."""
+    return next(d for d in sorted((d for d in DATA_ROOT.iterdir() if d.is_dir() and d.name.isdigit()), reverse=True)
+                if _partial_codes(d) is None and any(d.glob("*_daily.csv")))
+
+
+def coverage_gap(trade_date: str, codes: list[str]) -> str | None:
+    """[2026-12-06] why a day built from partial g001 folders would miss universe codes (None = complete)."""
+    for label, folder in (("day", DATA_ROOT / trade_date), ("previous folder", find_prev_data_dir(DATA_ROOT, trade_date))):
+        have = _partial_codes(folder)
+        if have is None:
+            continue
+        missing = sorted(set(codes) - have)
+        if missing:
+            return (f"{label} {folder.name} is a partial g001 day without {len(missing)} universe code(s) "
+                    f"({', '.join(missing[:5])}{' ...' if len(missing) > 5 else ''}) - collect it fully or again with --edge-codes")
+    return None
+
+
+def next_trading_day(ymd: str) -> str:
+    """[2026-12-06] the next weekday that r014 does not list as closed."""
+    from datetime import datetime, timedelta
+
+    try:
+        from r014_market_calendar import session_hours
+    except Exception:  # noqa: BLE001
+        session_hours = None
+    d = datetime.strptime(ymd, "%Y%m%d")
+    for _ in range(20):
+        d += timedelta(days=1)
+        if d.weekday() < 5 and (session_hours is None or session_hours(d) is not None):
+            break
+    return d.strftime("%Y%m%d")
+
+
+def edge_codes(trade_date: str, args) -> list[str]:
+    """[2026-12-06] codes a partial g001 run of trade_date must collect: its own universe, plus the next trading day's
+    (that day's features read the daily.csv of this folder)."""
+    panel = turnover_panel(latest_panel_dir(), EDGE_AI_DIR / "cache" / "turnover_panel.csv")
+    return sorted(set(universe_for(trade_date, panel, args)) | set(universe_for(next_trading_day(trade_date), panel, args)))
+
+
 def _g001_finished(day_dir: Path) -> tuple[bool, str]:
-    """(finished, reason). From G001_MARKER_REQUIRED_FROM a day needs g001's done marker with failed == 0."""
+    """(finished, reason). From G001_MARKER_REQUIRED_FROM a day needs g001's done marker with failed == 0.
+    [2026-12-06] a partial g001 day (scope=codes) is finished too (reason "codes"); build_day checks its codes."""
     if _g001_collecting(day_dir):
         return False, "g001 is collecting this day (.g001.lock held)"
     if day_dir.name < G001_MARKER_REQUIRED_FROM:
@@ -548,14 +625,14 @@ def _g001_finished(day_dir: Path) -> tuple[bool, str]:
         return False, "g001 not finished (no done marker)"
     except ValueError:
         return False, "g001 done marker is not valid JSON"
-    if not isinstance(info, dict) or info.get("scope") != "full":
+    if not isinstance(info, dict) or info.get("scope") not in ("full", "codes"):
         return False, "g001 done marker is not from a full-universe run"
     failed = info.get("failed")
     if not isinstance(failed, int) or isinstance(failed, bool) or failed < 0:
         return False, f"g001 done marker has invalid failed={failed!r}"
     if failed:
         return False, f"g001 finished with {failed} failed symbol(s) - rerun g001"
-    return True, "ok"
+    return True, "codes" if info.get("scope") == "codes" else "ok"
 
 
 def _source_state(day_dir: Path) -> tuple:
@@ -584,7 +661,7 @@ def _day_settled(day_dir: Path, settle_minutes: int, verbose: bool = False) -> b
         newest = max((e.stat().st_mtime for e in os.scandir(day_dir) if e.name.endswith("_10s.txt")), default=None)
     except OSError:
         return False
-    if reason == "ok" and newest is not None:
+    if reason in ("ok", "codes") and newest is not None:
         # [2026-11-10] g001 writes the done marker after the last 10s file. If no 10s file is newer than the marker
         # (lock already released), the day is complete - no settle wait. Otherwise postclose (g001 -> g013 a minute
         # later) silently skipped the day it had just collected. A file rewritten after the marker still waits.
@@ -628,7 +705,21 @@ def main() -> None:
     p.add_argument("--events-file", default=None,
                    help="[2026-12-03] CSV date,code,ts[,trigger]: label only these entry bars (ts = 1m bar end label) "
                         "instead of the hybrid trigger - entry-definition experiments. Its content hash goes into the tag")
+    p.add_argument("--edge-codes", default=None, metavar="YYYYMMDD",
+                   help="[2026-12-06] write the codes a partial g001 run of this date needs (see --out) and exit")
+    p.add_argument("--out", default=None, help="--edge-codes: output file (one code per line)")
     args = p.parse_args()
+    if args.edge_codes:
+        if not args.out:
+            raise SystemExit("--edge-codes needs --out")
+        codes = edge_codes(args.edge_codes, args)
+        if not codes:
+            raise SystemExit(f"no Edge AI universe for {args.edge_codes} (turnover panel has under 10 earlier days)")
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text("".join(f"{c}\n" for c in codes), encoding="utf-8")
+        print(f"edge codes {args.edge_codes} (+ next trading day {next_trading_day(args.edge_codes)}): {len(codes)} -> {args.out}",
+              flush=True)
+        return
     args.events_digest = None
     if args.events_file:
         args.events_file = str(Path(args.events_file).resolve())
@@ -655,10 +746,7 @@ def main() -> None:
     if not days:
         print("nothing to build")
         return
-    # newest folder that already has daily.csv (today's folder may only hold today_buys.txt mid-session)
-    latest = next(d for d in sorted((d for d in DATA_ROOT.iterdir() if d.is_dir() and d.name.isdigit()), reverse=True)
-                  if any(d.glob("*_daily.csv")))
-    turnover_panel(latest, EDGE_AI_DIR / "cache" / "turnover_panel.csv")
+    turnover_panel(latest_panel_dir(), EDGE_AI_DIR / "cache" / "turnover_panel.csv")
     out_dir.mkdir(parents=True, exist_ok=True)
     params_path = out_dir / "params.json"
     params = generation_params(args)

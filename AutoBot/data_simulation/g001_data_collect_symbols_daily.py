@@ -45,6 +45,13 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 요청 "Edge AI 재학습에 필요한 데이터만 수집" - --codes-file PATH: 그 파일의 종목만 받는 일부 수집(한 줄에 한
+      종목, 첫 칸이 코드). 끝나면 _g001_done.json 을 scope="codes" + codes(요청 종목 목록) 로 쓰고 _D_collected.txt 는 쓰지
+      않는다 - 그날은 여전히 미수집(전체 수집 전)으로 남아 나중에 전체 수집이 받은 종목을 건너뛰고 이어받는다. 이미 전체 완료
+      표시(scope=full)가 있는 날짜는 거부(전체 수집의 _daily_close 등 요약 파일을 일부 종목으로 덮지 않게).
+    impact: collector (r021 backfill --edge-only, g013 이 scope=codes 날짜를 읽음)
+    compatibility: backward-compatible (새 옵션 - 없으면 동작 불변)
 - [2026-11-18] type=fix owner=claude
     summary: KIS OPSQ0008("호출 후처리(MCI전송) 오류", HTTP 200 + rt_cd=1)를 재시도 없이 실패 처리해 2026-11-18 장 마감 수집에서
       3260종목 중 1479종목이 실패(같은 날 16:43부터 r003 에서도 발생 - KIS 측 일시 장애, 11-17 이전 로그에는 0건).
@@ -533,6 +540,13 @@ def parse_args() -> argparse.Namespace:
         "--no-resume",
         action="store_true",
         help="Ignore already-collected symbols for the date and re-download everything",
+    )
+    parser.add_argument(
+        "--codes-file",
+        type=str,
+        default="",
+        help="[2026-12-06] Partial day: collect only the codes in this file (one per line, first field). Writes "
+             "_g001_done.json scope=codes with the code list and no _{date}_collected.txt; refuses a date with a full marker",
     )
     return parser.parse_args()
 
@@ -2015,6 +2029,17 @@ def main() -> None:
 
     ka.auth(svr="prod" if args.env == "real" else "vps")
     selected_codes = _parse_code_filter(args.code)
+    codes_scope: list[str] | None = None  # [2026-12-06] --codes-file: the requested codes of a partial day
+    if args.codes_file:
+        try:
+            lines = Path(args.codes_file).read_text(encoding="utf-8-sig").splitlines()
+        except OSError as exc:
+            raise SystemExit(f"--codes-file {args.codes_file}: {exc}")
+        codes_scope = sorted({ln.split(",", 1)[0].strip().zfill(6) for ln in lines
+                              if ln.strip() and not ln.strip().startswith("#")})
+        if not codes_scope:
+            raise SystemExit(f"--codes-file {args.codes_file}: no codes")
+        selected_codes |= set(codes_scope)
     # Only a run over the whole default universe may (re)issue the done marker g013 relies on.
     full_universe = (not selected_codes and not args.watchlist_only
                      and symbols_file.resolve() == (SCRIPT_DIR / "g004_universe_symbols_master.txt").resolve())
@@ -2037,6 +2062,16 @@ def main() -> None:
 
         logger.info("collect start: date=%s, symbols=%d, include_nxt=%s", target_date, len(symbols), include_nxt)
         if full_universe:
+            (output_dir / DONE_MARKER_FILE).unlink(missing_ok=True)
+        elif codes_scope is not None:
+            # [2026-12-06] a partial day never replaces a finished full day (its summary files would be cut to these codes)
+            try:
+                old_scope = json.loads((output_dir / DONE_MARKER_FILE).read_text(encoding="utf-8")).get("scope")
+            except (OSError, ValueError, AttributeError):
+                old_scope = None
+            if old_scope == "full":
+                date_lock.close()
+                raise SystemExit(f"{target_date} already has a full-universe done marker - --codes-file refused")
             (output_dir / DONE_MARKER_FILE).unlink(missing_ok=True)
 
         # 시장 레짐/RS(상대강도) 계산용 KOSPI/KOSDAQ 일자별 지수 스냅샷 (KIS API, 종목당
@@ -2412,7 +2447,8 @@ def main() -> None:
             )
 
         # Save the list of symbols collected for this date (_{date}_collected.txt).
-        if saved_symbols:
+        # [2026-12-06] not for a --codes-file partial day: the day stays uncollected until a full run
+        if saved_symbols and codes_scope is None:
             picks_lines = [f"{code},{name}" for code, name in saved_symbols]
             picks_payload = "\n".join(picks_lines) + "\n"
 
@@ -2434,6 +2470,15 @@ def main() -> None:
             tmp_marker.write_text(json.dumps({
                 "date": target_date, "scope": "full", "symbols": len(symbols), "saved": saved_count,
                 "empty": empty_count, "failed": counters["failed"],
+                "finished_at": datetime.now().isoformat(timespec="seconds"),
+            }, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp_marker, output_dir / DONE_MARKER_FILE)
+        elif codes_scope is not None and not STOP_EVENT.is_set():
+            # [2026-12-06] partial day: the requested codes (g013 checks its universe against them)
+            tmp_marker = output_dir / (DONE_MARKER_FILE + ".tmp")
+            tmp_marker.write_text(json.dumps({
+                "date": target_date, "scope": "codes", "symbols": len(symbols), "saved": saved_count,
+                "empty": empty_count, "failed": counters["failed"], "codes": codes_scope,
                 "finished_at": datetime.now().isoformat(timespec="seconds"),
             }, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp_marker, output_dir / DONE_MARKER_FILE)

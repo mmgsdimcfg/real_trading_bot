@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - backfill Edge AI codes only: JobStartOpts.edgeOnly, JobMissingInfo.edge_only, JobRun.args.edge_only
  * - [2026-12-05] type=feat - Data job backfill (미수집일 수집, user 2026-12-05): JOB_NAMES + 'backfill', JobStartOpts.since,
  *   days, JobMissingInfo (r016 `job missing`), JobStep.date, JobRun.args since / days / dates
  * - [2026-12-04] type=feat - 매매 시간 per method (user 2026-12-04): NxtState.methods = r001 RULE_ / EDGE_ / VWAP_NXT_TRADING (NXT_METHOD_KEYS,
@@ -839,7 +840,7 @@ export interface JobRun {
   rc: number | null;
   /** [2026-11-11] collect / scan / apply = the pipeline steps that were selected (older state files: keep_watchlist);
    *  scheduled = started by the app's scheduler (r021 --scheduled; undefined in older state files) */
-  args: { date: string; workers: number | null; edge_ai: boolean; collect?: boolean; scan?: boolean; apply?: boolean; keep_watchlist?: boolean; email?: boolean; scheduled?: boolean; since?: string; days?: number | null; dates?: string[] };
+  args: { date: string; workers: number | null; edge_ai: boolean; collect?: boolean; scan?: boolean; apply?: boolean; keep_watchlist?: boolean; email?: boolean; scheduled?: boolean; since?: string; days?: number | null; dates?: string[]; edge_only?: boolean };
   log: string;
   steps: JobStep[];
   error: string | null;
@@ -880,6 +881,8 @@ export interface JobStartOpts {
   since?: string;
   /** [2026-12-05] backfill: at most this many uncollected days, the most recent first (undefined = all) */
   days?: number;
+  /** [2026-12-06] backfill: only the codes Edge AI retraining reads (r021 --edge-only, about 300 a day, no g025 history) */
+  edgeOnly?: boolean;
 }
 
 /** [2026-12-05] r016 `job missing --since A --date B`: trading days of the range without g001's collected marker (newest first;
@@ -894,6 +897,8 @@ export interface JobMissingInfo {
   dates: string[];
   partial: string[];
   incomplete?: Record<string, number>;
+  /** [2026-12-06] days collected for Edge AI only (g001 --codes-file): still missing for a full collection */
+  edge_only?: string[];
   error?: string;
 }
 

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-06] type=feat - v2.3.69_001: 데이터 작업 미수집일 수집 - \"Edge AI 종목만\" 선택 추가: Edge AI 재학습에 쓰는 종목만 수집 (그날과 다음 거래일의 학습 대상, 하루 약 300종목 / 전 종목 약 40분 -> 3~4분, 일봉 이력 제외). 그렇게 받은 날은 \"(Edge AI만)\"으로 표시되고 나중에 전체 수집하면 받은 종목은 건너뜀",
     "[2026-12-06] type=fix - v2.3.68_005: 데이터 작업 미수집일 수집 - 한 날짜 수집이 실패해도 남은 날짜를 계속 수집 (실패한 날짜는 끝에 모아 \"일부 실패\"로 표시), 수집 완료 표시가 있어도 실패 종목이 남은 날은 미수집으로 보고 \"(N종목 실패)\"로 표시 (실패 종목만 다시 받음)",
     "[2026-12-05] type=fix - v2.3.68_004: 데이터 작업 - 날짜 선택 달력의 요일 칸과 날짜 칸이 어긋나던 문제 수정 (작업 화면의 버튼 여백이 달력 날짜 버튼에도 붙어 금 / 토 열이 달력 밖으로 밀렸음)",
     "[2026-12-05] type=fix - v2.3.68_003: 타임라인 - 지난 날짜 / 재생은 그날 매매에 쓰인 방식별 대상 종목으로 규칙 / Edge AI / VWAP 종목을 고름 (전에는 장 마감 뒤 다음 거래일용으로 구성된 지금 목록을 써서 12/04 규칙 종목이 7개만 보였음)",
@@ -246,7 +247,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.68",
+  "version": "2.3.69",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -294,7 +295,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "005",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
