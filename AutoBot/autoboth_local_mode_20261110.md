@@ -727,3 +727,15 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (배포 모델 학습은 그중 최근 60일).
 - 앱: 데이터 작업에 "원본 데이터 압축 (g063)" (보존 기간과 이번에 압축할 날 수 미리보기), "압축 해제 (g063 --restore)" (기간 선택, 기본 =
   압축된 날 전체). 노트북 / 파이 어느 쪽에 연결해도 그 호스트의 데이터에 대해 실행된다.
+
+## Edge AI 가상 매매 탐색 (2026-12-07, 사용자 "1.0 기준이면 무조건 차단하지 말고 일정 확률이면 가상매매로" -> 상위 20%)
+
+- r001 `EDGE_PAPER_EXPLORE_TOP_PCT` (기본 20.0, 0 = 끔). trade 모델 기준이 없을 때(threshold >= 1.0, no_trade) r022 가상 매매만
+  모델 확률 상위 N% 컷으로 매수한다. `EDGE_ONLY_MIN_PROB` > 0 이면 그 값이 우선. 실주문 경로(r005 `_e09`, Edge AI 실매매)는
+  이 키와 `explore_cut` 을 읽지 않는다 (tests/test_g014_explore_meta.py 가 확인).
+- g014 meta 추가: `prob_quantiles` `{q:[...], p:[...], n, days}` (최근 20 데이터일의 배포 모델 확률 분포),
+  `oos_top` `[{top_pct, n, mean_net, win_rate, days_positive}]` (walk-forward 검증에서 상위 N% 성과, 100 = 전체).
+  `prob_quantiles` 가 없는 예전 모델은 탐색하지 않는다 (재학습 후부터 동작).
+- r022 상태 파일: `explore_top_pct`, `model_threshold` 추가 (`threshold` 는 러너가 실제로 쓰는 컷). ENTRY 레코드: 탐색 매수면
+  `explore: true`, `explore_top_pct`.
+- 앱: 가상 매매 탭 상태 줄 "탐색: 상위 N%", 매수 목록 확률 옆 `*`, 제어 탭 모델 툴팁에 `oos_top`, Edge AI 설정에 키 편집.

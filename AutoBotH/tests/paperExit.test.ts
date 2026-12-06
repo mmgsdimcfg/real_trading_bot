@@ -53,3 +53,22 @@ describe('[2026-11-25] session close reasons', () => {
     expect([t.reason, t.estimated]).toEqual(['close_nxt', true]);
   });
 });
+
+describe('[2026-12-07] paper exploration (top N % while the trade model has no cut)', () => {
+  it('status explore fields, the exploring check, entry marks and the model oos_top table', async () => {
+    const { paperExploring, parsePaperLines, parseEdgeMeta } = await import('../src/shared/paper');
+    const st = parsePaperStatus(JSON.stringify({ asof: '2026-12-07 09:30:00', date: '20261207', threshold: 0.512, model_threshold: 1.0, explore_top_pct: 20, groups: {}, symbols: [] }))!;
+    expect([st.exploreTopPct, st.modelThreshold]).toEqual([20, 1]);
+    expect(paperExploring(st)).toBe(true);
+    expect(paperExploring({ ...st, exploreTopPct: 0 })).toBe(false);
+    expect(paperExploring({ threshold: 0.6, modelThreshold: 0.6, exploreTopPct: 20 })).toBe(false); // the model has its own cut
+    expect(paperExploring({ threshold: 1, modelThreshold: 1, exploreTopPct: 20 })).toBe(false); // no quantiles yet
+    const line = (x: object) => JSON.stringify({ event: 'ENTRY', code: '005930', ts: '2026-12-07T09:31:00', entry: 70000, prob: 0.55, ...x });
+    const [a] = parsePaperLines(line({ explore: true, explore_top_pct: 20 }));
+    const [b] = parsePaperLines(line({}));
+    expect([a.explore, b.explore]).toEqual([true, undefined]);
+    const m = parseEdgeMeta(JSON.stringify({ model_id: 'x', threshold: 1.0, no_trade: true, role: 'trade', label: { tp: 5, sl: 2.5, horizon: 30 },
+      oos_top: [{ top_pct: 20, n: 900, mean_net: -0.5, win_rate: 0.3 }, { top_pct: 100, n: 4500, mean_net: -0.56 }, { bad: 1 }] }))!;
+    expect(m.oosTop).toEqual([{ topPct: 20, n: 900, meanNet: -0.5, winRate: 0.3 }, { topPct: 100, n: 4500, meanNet: -0.56, winRate: null }]);
+  });
+});

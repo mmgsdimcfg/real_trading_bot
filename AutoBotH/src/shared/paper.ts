@@ -52,6 +52,8 @@ export interface PaperTrade {
   entry: number;
   prob?: number;
   threshold?: number;
+  /** [2026-12-07] bought under the top-N % exploration cut (the model had no cut) */
+  explore?: boolean;
   trigger?: string;
   tpPx?: number;
   slPx?: number;
@@ -114,6 +116,7 @@ export function parsePaperLines(text: string): PaperTrade[] {
         entry,
         prob: num(r.prob),
         threshold: num(r.threshold),
+        explore: r.explore === true || undefined,
         trigger: typeof r.trigger === 'string' ? r.trigger : undefined,
         tpPx: num(r.tp_px),
         slPx: num(r.sl_px),
@@ -199,6 +202,11 @@ export interface PaperStatus {
   label?: { tp?: number; sl?: number; horizon?: number };
   /** [2026-11-25] the model's own label (absent on an older server = same as label) */
   modelLabel?: { tp?: number; sl?: number; horizon?: number };
+  /** [2026-12-07] r001 EDGE_PAPER_EXPLORE_TOP_PCT (0 = off); set together with exploring = the paper cut is the top N % of the model's
+   *  probabilities because the model has no cut of its own (threshold >= 1). Live orders never use it. */
+  exploreTopPct?: number;
+  /** [2026-12-07] the model's own cut (threshold = the cut the runner uses; differs while exploring) */
+  modelThreshold?: number;
   entryWindow?: [string, string];
   /** [2026-11-20] server r001 EDGE_ONLY_LOG_ONLY: no new paper buys, trigger bars are only recorded as candidates */
   logOnly?: boolean;
@@ -270,6 +278,8 @@ export function parsePaperStatus(text: string): PaperStatus | null {
     threshold: num(j.threshold),
     label: (j.label as PaperStatus['label']) || undefined,
     modelLabel: (j.model_label as PaperStatus['modelLabel']) || undefined,
+    exploreTopPct: num(j.explore_top_pct),
+    modelThreshold: num(j.model_threshold),
     entryWindow: win,
     logOnly: j.log_only === true,
     nxt: j.nxt === true,
@@ -545,6 +555,7 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
       note: '1분 하이브리드 트리거 + 모델 확률 >= 기준일 때 매수합니다.',
       keys: [
         ['EDGE_ONLY_MIN_PROB', '매수 확률 기준 (0 = 모델과 함께 배포된 기준)'],
+        ['EDGE_PAPER_EXPLORE_TOP_PCT', '모델 기준이 없을 때 가상 매매 탐색: 확률 상위 N% (0 = 끔, 실주문은 항상 차단)'],
         ['EDGE_ONLY_MAX_POSITIONS', '감시 종목 동시 가상 보유 수'],
         ['EDGE_ONLY_MAX_ENTRIES_PER_DAY', '감시 종목 하루 가상 매수 횟수'],
         ['EDGE_ONLY_EXCLUDE_FUNDS', 'ETF · ETN 제외'],
@@ -866,11 +877,18 @@ export interface EdgeModelInfo {
   /** share of kept / all entries that reached +2 / +3 / +5 % before the stop, and the stopped share (new label only) */
   runKept: { tp2: number; tp3: number; tp5: number; stopped: number } | null;
   runBase: { tp2: number; tp3: number; tp5: number; stopped: number } | null;
+  /** [2026-12-07] g014 oos_top: what the top N % of the walk-forward probabilities did (100 = all); [] on an older model */
+  oosTop: { topPct: number; n: number; meanNet: number; winRate: number | null }[];
 }
 
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** [2026-11-27] the Edge AI buy cut as text: '없음 (매수 안 함)' when the model has no cut with a positive expectancy */
+/** [2026-12-07] the paper runner is exploring: the model has no cut (>= 1) and the runner uses a top-N % cut below 1 */
+export function paperExploring(st: Pick<PaperStatus, 'threshold' | 'modelThreshold' | 'exploreTopPct'>): boolean {
+  return !!st.exploreTopPct && st.modelThreshold !== undefined && st.modelThreshold >= 1 && st.threshold !== undefined && st.threshold < 1;
+}
+
 export function edgeCutText(threshold: number | null | undefined, noTrade = false): string {
   if (threshold === null || threshold === undefined) return '-';
   return noTrade || threshold >= 1 ? '없음 (매수 안 함)' : threshold.toFixed(3);
@@ -908,6 +926,9 @@ export function parseEdgeMeta(text: string): EdgeModelInfo | null {
     base: stat(pm.base),
     runKept: run(pm.run_kept),
     runBase: run(pm.run_base),
+    oosTop: (Array.isArray(m.oos_top) ? m.oos_top : [])
+      .filter((r: any) => r && numOrNull(r.top_pct) !== null && numOrNull(r.n) !== null && numOrNull(r.mean_net) !== null)
+      .map((r: any) => ({ topPct: r.top_pct as number, n: r.n as number, meanNet: r.mean_net as number, winRate: numOrNull(r.win_rate) })),
   };
 }
 

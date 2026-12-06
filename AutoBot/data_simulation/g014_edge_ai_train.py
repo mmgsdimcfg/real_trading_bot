@@ -25,6 +25,11 @@ publish interrupted at any point) never pairs a new booster with an old threshol
 
 Update log:
 - [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정(매수 기준이 없어도 가상 매매는 확률 상위 20% 탐색) - meta 에 prob_quantiles(배포 모델의 학습 마지막 20일 신호
+      확률 분위수, r022 탐색 기준)와 oos_top(검증 구간에서 날마다 확률 상위 5/10/20/30% 신호의 평균 순손익 / 승률 / 이익 난 날 비율) 추가.
+    impact: sim + live paper (r022)
+    compatibility: 새 키
+- [2026-12-07] type=feat owner=claude
     summary: 사용자 결정(원본 120거래일 유지) - --window-days(기본 r001 DATA_KEEP_DAYS=120): 데이터셋의 최근 N 일만 읽어 walk-forward
       검증 / 배포 학습(그중 최근 60일)을 한다. 그 이전 날짜는 원본이 압축(g063)돼 라벨을 다시 만들 수 없으므로 검증에도 쓰지 않는다.
     impact: sim (r021 edge_ai, g015)
@@ -199,6 +204,40 @@ def choose_buy_threshold(p: np.ndarray, net: np.ndarray, dates: np.ndarray, min_
         if lcb == lcb and lcb > 0:
             best = (t, m)
     return best[0] if best else None
+
+
+PROB_Q_LEVELS = (0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.975, 0.99)
+
+
+def prob_quantiles(booster, final_df: pd.DataFrame, days: int = 20) -> dict | None:
+    """[2026-12-07] the deployed model's probabilities on the signals of the last `days` training days, as quantiles
+    {"q": [levels], "p": [probabilities], "n": signals, "days": "A~B"} - r022 explore_cut turns "top N %" into a cut with it"""
+    dates = sorted(final_df["date"].unique())[-days:]
+    sub = final_df[final_df["date"].isin(dates)]
+    if len(sub) < 100:
+        return None
+    p = booster.predict(sub[list(FEATURE_NAMES)].to_numpy(np.float32))
+    qs = [float(np.quantile(p, q)) for q in PROB_Q_LEVELS]
+    for i in range(1, len(qs)):   # monotone for interpolation
+        qs[i] = max(qs[i], qs[i - 1])
+    return {"q": list(PROB_Q_LEVELS), "p": [round(v, 6) for v in qs], "n": int(len(sub)), "days": f"{dates[0]}~{dates[-1]}"}
+
+
+def oos_top_table(oos: pd.DataFrame, tops=(5, 10, 20, 30)) -> list[dict]:
+    """[2026-12-07] walk-forward test signals in the top N % of each day's probabilities: count, mean net %, win rate, share of days
+    whose mean was > 0 (the base row = every signal) - what a "top N %" paper exploration could expect"""
+    if oos is None or oos.empty or "net_ret" not in oos.columns:
+        return []
+    rank = oos.groupby("date")["p"].rank(pct=True)
+    rows = []
+    for top in (100, *tops):
+        k = oos if top == 100 else oos[rank > 1 - top / 100.0 + 1e-9]
+        if k.empty:
+            continue
+        day = k.groupby("date")["net_ret"].mean()
+        rows.append({"top_pct": top, "n": int(len(k)), "mean_net": round(float(k["net_ret"].mean()), 4),
+                     "win_rate": round(float((k["net_ret"] > 0).mean()), 4), "days_positive": round(float((day > 0).mean()), 3)})
+    return rows
 
 
 def recency_weights(dates: pd.Series, halflife_days: float) -> np.ndarray | None:
@@ -533,6 +572,8 @@ def main() -> None:
     final_df = df[df["date"].isin(final_dates)]
     booster, best_iter, threshold = fit_with_inner_val(final_df, args, args.threads)
     no_trade = bool(threshold >= NO_TRADE_THRESHOLD)
+    prob_q = prob_quantiles(booster, final_df)
+    top_table = oos_top_table(oos)
     gains = booster.feature_importance(importance_type="gain")
     importance = sorted(zip(FEATURE_NAMES, map(float, gains)), key=lambda x: -x[1])
     params_path = ds_dir / "params.json"
@@ -549,6 +590,7 @@ def main() -> None:
         "lgb_params": LGB_PARAMS, "args": vars(args), "feature_importance": importance,
         "live_feedback": live_feedback(ds_dir.name),
         "excluded_funds": excluded,
+        "prob_quantiles": prob_q, "oos_top": top_table,
     }
     reports = out_dir / "reports"
     reports.mkdir(parents=True, exist_ok=True)

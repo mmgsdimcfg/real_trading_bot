@@ -57,6 +57,7 @@ import {
   type PaperStatus,
   type PaperTrade,
   edgeCutText,
+  paperExploring,
   PAPER_BOOKS,
   PAPER_BOOK_KO,
   type PaperBook,
@@ -373,7 +374,9 @@ export function PaperView() {
               );
             })}
           <span className="muted">
-            확률 기준 {edgeCutText(pst.threshold)}
+            {paperExploring(pst)
+              ? `확률 기준 ${pst.threshold!.toFixed(3)} (탐색: 상위 ${pst.exploreTopPct}% - 모델 기준 없음, 가상 매매만)`
+              : `확률 기준 ${edgeCutText(pst.threshold)}`}
             {pst.label?.tp !== undefined ? ` · 목표 +${pst.label.tp}% / 손절 -${pst.label.sl}% / ${pst.label.horizon}분` : ''}
             {exitDiffers(pst) ? ` (직접 설정 - 모델 +${pst.modelLabel!.tp}% / -${pst.modelLabel!.sl}% / ${pst.modelLabel!.horizon}분)` : ''}
             {pst.entryWindow ? ` · 매수 ${pst.entryWindow[0]}~${pst.entryWindow[1]}` : ''}
@@ -488,7 +491,7 @@ export function PaperView() {
                   </td>
                   <td className="num">{fmtInt(t.entry)}</td>
                   <BuySize entry={t.entry} budget={orderKrw} />
-                  <td className="num">{t.prob !== undefined ? t.prob.toFixed(3) : '-'}</td>
+                  <td className="num" title={t.explore ? '탐색 매수: 모델 기준이 없어 확률 상위 N% 기준으로 가상 매수' : undefined}>{t.prob !== undefined ? t.prob.toFixed(3) : '-'}{t.explore ? ' *' : ''}</td>
                   <td className="num">{fmtInt(price)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtKrw(ev?.krw)}</td>
@@ -553,7 +556,7 @@ export function PaperView() {
                   )}
                 </td>
                 <td className="num">{t.heldMin !== undefined ? Math.round(t.heldMin) : '-'}</td>
-                <td className="num">{t.prob !== undefined ? t.prob.toFixed(3) : '-'}</td>
+                <td className="num" title={t.explore ? '탐색 매수: 모델 기준이 없어 확률 상위 N% 기준으로 가상 매수' : undefined}>{t.prob !== undefined ? t.prob.toFixed(3) : '-'}{t.explore ? ' *' : ''}</td>
                 <td className={`num ${pnlClass(t.netPct)}`}>{fmtPct(t.netPct)}</td>
                 <td className={`num ${pnlClass(t.netPct)}`}>{fmtKrw(paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }))}</td>
               </tr>

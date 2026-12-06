@@ -33,6 +33,12 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정 - 모델에 매수 기준이 없으면(threshold >= 1.0) 가상 매매는 explore_top_pct(r001 EDGE_PAPER_EXPLORE_TOP_PCT=20)
+      의 탐색 기준(meta prob_quantiles 의 상위 N% 지점)으로 산다. ENTRY 기록 explore=true, 상태 파일 explore_top_pct / model_threshold.
+      EDGE_ONLY_MIN_PROB > 0 이면 종전처럼 그 값. 분포가 없는 옛 모델은 종전처럼 차단.
+    impact: live paper (r003 재시작 후)
+    compatibility: 새 인자 기본 0 = 종전
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 결정 "수동 지정 익절 / 손절 무시, 삭제 - 학습으로 도출한 값" - tp_pct / sl_pct / horizon_min 인자(앱 값 덮어쓰기)를
       없앴다. 새 가상 매수의 목표 / 손절 / 보유 시간 = 모델 라벨 (g062 가 고르고 g014 가 그 값으로 학습한 모델의 meta label).
@@ -210,6 +216,29 @@ STAGES = ("wait_bars", "outside_window", "limit", "held", "below_mid", "no_trigg
           "bought", "sold", "fund", "sl_today", "candidate")   # [2026-11-20] fund = ETF/ETN not bought, sl_today = stopped out today
 GROUP_KO = {"watch": "", "collector": " [수집기]"}
 _CODE_RE = re.compile(r"^[0-9A-Z]{6}$")
+
+
+def explore_cut(meta: dict, top_pct: float) -> float | None:
+    """[2026-12-07] the probability above which the top `top_pct` % of the model's signals lie: meta["prob_quantiles"] =
+    {"q": [quantile levels 0..1, ascending], "p": [probabilities]} (g014: the final model on the last 20 training days' signals).
+    None when off or the model has no distribution (older models: no exploration)."""
+    if not top_pct or top_pct <= 0:
+        return None
+    pq = (meta or {}).get("prob_quantiles") or {}
+    try:
+        qs, ps = [float(x) for x in pq["q"]], [float(x) for x in pq["p"]]
+    except (KeyError, TypeError, ValueError):
+        return None
+    if len(qs) < 2 or len(qs) != len(ps) or any(b < a for a, b in zip(qs, qs[1:])):
+        return None
+    level = 1.0 - min(100.0, float(top_pct)) / 100.0
+    if level < qs[0] or level > qs[-1]:
+        return None
+    for (q0, p0), (q1, p1) in zip(zip(qs, ps), zip(qs[1:], ps[1:])):
+        if q0 <= level <= q1:
+            cut = p0 if q1 == q0 else p0 + (p1 - p0) * (level - q0) / (q1 - q0)
+            return float(cut) if r011.valid_prob(cut) and cut < r011.NO_TRADE_THRESHOLD else None
+    return None
 
 
 def open_codes_in(path: Path) -> set[str]:
@@ -417,7 +446,10 @@ class EdgeOnlyRunner:
                  min_prob: float = 0.0, max_positions: int = 3, max_entries: int = 10, model=None,
                  collector_max_positions: int = 0, collector_max_entries: int = 0,
                  exclude_funds: bool = True, no_reentry_after_sl: bool = True, log_only: bool = False, nxt: bool = False,
-                 close_only: bool = False):
+                 close_only: bool = False, explore_top_pct: float = 0.0):
+        # [2026-12-07] paper exploration when the model has no cut: buy the top N % of the model's probabilities (0 = off)
+        self.explore_top_pct = max(0.0, min(100.0, float(explore_top_pct or 0.0)))
+        self.exploring = False
         # [2026-11-27] the trade model (edge_ai/trade, g014 --role trade) when there is one, else the filter model as before
         self.model = model if model is not None else r011.EdgeAIModel(Path(model_dir), prefer_subdir=r011.TRADE_MODEL_SUBDIR)
         self.data_root = Path(data_root)
@@ -542,10 +574,16 @@ class EdgeOnlyRunner:
             reload = getattr(self.model, "maybe_reload", None)
             if callable(reload):
                 reload()
-            t = (self.model.meta or {}).get("threshold")
+            meta = self.model.meta or {}
+            t = meta.get("threshold")
         except Exception:
-            t = None
-        return float(t) if r011.valid_prob(t) else None
+            meta, t = {}, None
+        if not r011.valid_prob(t):
+            self.exploring = False
+            return None
+        cut = explore_cut(meta, self.explore_top_pct) if float(t) >= r011.NO_TRADE_THRESHOLD else None
+        self.exploring = cut is not None   # [2026-12-07] no model cut: the exploration cut of paper trading
+        return cut if cut is not None else float(t)
 
     def _append(self, code: str, raw: pd.DataFrame) -> pd.DataFrame:
         old = self.bars.get(code)
@@ -1051,11 +1089,14 @@ class EdgeOnlyRunner:
                "nxt": bool(self.nxt and (session != "regular" or (group == "watch" and self.nxt_ok.get(code, False))))}
         self.positions[code] = pos
         self.entries[group] += 1
+        explore = bool(getattr(self, "exploring", False)) and prob is not None
+        pos["explore"] = explore
         self._emit({"event": "ENTRY", "ts": now.isoformat(timespec="seconds"), "code": code, "name": name, "entry": entry,
                     "price": price, "prob": prob, "threshold": threshold, "trigger": reason, "tp_px": pos["tp"],
                     "sl_px": pos["sl"], "horizon": label["horizon"], "model_id": model_id, "group": group,
-                    "session": session, "nxt": pos["nxt"]})
-        self.log(f"{TAG} {code}_{name}{GROUP_KO[group]}{'' if session == 'regular' else f' [{session}]'} | PAPER BUY {entry:,.0f} {f'p={prob:.3f} thr={threshold:.3f} ' if prob is not None and threshold is not None else ''}{reason} "
+                    "session": session, "nxt": pos["nxt"],
+                    **({"explore": True, "explore_top_pct": self.explore_top_pct} if explore else {})})
+        self.log(f"{TAG} {code}_{name}{GROUP_KO[group]}{'' if session == 'regular' else f' [{session}]'} | PAPER BUY {entry:,.0f} {f'p={prob:.3f} thr={threshold:.3f} ' if prob is not None and threshold is not None else ''}{f'탐색 상위 {self.explore_top_pct:g}% ' if explore else ''}{reason} "
                  f"| tp {pos['tp']:,.0f} sl {pos['sl']:,.0f} {label['horizon']:.0f}min | open={self._open_count(group)} "
                  f"entries={self.entries[group]}/{self.limits[group][1]}")
 
@@ -1267,6 +1308,9 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         "asof": now.isoformat(timespec="seconds"), "date": runner.date_str, "log_only": bool(getattr(runner, "log_only", False)),
         "close_only": bool(getattr(runner, "close_only", False)),
         "model_id": meta.get("model_id"), "threshold": runner._threshold(), "label": runner._label(),
+        # [2026-12-07] the model has no cut and paper trading explores the top N % (null = the model's own cut / off)
+        "explore_top_pct": runner.explore_top_pct if getattr(runner, "exploring", False) else None,
+        "model_threshold": meta.get("threshold"),
         "model_label": runner._model_label(),
         "entry_window": [ENTRY_START.strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")], "force_exit": FORCE_EXIT.strftime("%H:%M"),
         # [2026-11-25] session closes: regular-only holdings / NXT holdings (null when the runner does not trade NXT)

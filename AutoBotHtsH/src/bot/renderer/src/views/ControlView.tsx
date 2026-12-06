@@ -1710,7 +1710,11 @@ function EdgeModelLine({ m, tradeMode, filterOn = true }: { m: EdgeModelInfo | n
     `학습 대상: ${edgeLabelKo(m)}${m.horizon && m.target === 'y_tp' ? ` · 당일 장 마감까지 관찰` : ''}`,
     `데이터셋 ${m.dataset || '-'} · ${m.nDays ?? '?'}일 · 최종 학습 구간 ${m.trainRange || '-'}`,
     `매수 기준 ${edgeCutText(m.threshold, m.noTrade)} · 검증 AUC ${m.aucOos === null ? '-' : m.aucOos.toFixed(3)}`,
-    m.noTrade ? '매수 기준 없음: 검증 구간에서 기대 순손익이 0보다 큰 기준이 없어 Edge AI 매매(가상/실제)는 매수하지 않습니다. 매일 재학습 때 다시 판단합니다.' : '',
+    m.noTrade ? '매수 기준 없음: 검증 구간에서 기대 순손익이 0보다 큰 기준이 없어 Edge AI 실매매는 매수하지 않습니다. 매일 재학습 때 다시 판단합니다.' : '',
+    m.noTrade && m.role === 'trade' ? '가상 매매는 r001 EDGE_PAPER_EXPLORE_TOP_PCT 가 0보다 크면 확률 상위 N% 로 탐색 매수합니다 (성능 확인용, 실주문 없음).' : '',
+    m.oosTop.length
+      ? `검증 구간 확률 상위 N%: ${m.oosTop.map((r) => `${r.topPct === 100 ? '전체' : `상위 ${r.topPct}%`} ${r.meanNet.toFixed(3)}% (${r.n.toLocaleString()}건)`).join(' · ')}`
+      : '',
     m.role === 'trade' ? 'Edge AI 매매 전용 모델입니다 (runtime/edge_ai/trade). 규칙 매매의 매수 필터(_020)는 예전 모델(runtime/edge_ai/current_meta.json)을 그대로 씁니다.' : '',
     m.kept && m.base ? `검증 구간 순손익: 통과 ${m.kept.n.toLocaleString()}건 ${m.kept.meanNet.toFixed(3)}% / 전체 ${m.base.n.toLocaleString()}건 ${m.base.meanNet.toFixed(3)}%` : '',
     m.runKept && m.runBase

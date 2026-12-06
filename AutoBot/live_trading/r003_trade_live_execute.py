@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정 - EdgeOnlyRunner 에 r001 EDGE_PAPER_EXPLORE_TOP_PCT 를 넘긴다(모델에 매수 기준이 없을 때 가상 매매만 확률 상위
+      N% 로 탐색). 실주문 경로(_e09 / _edge_live_try_buy)는 그대로 모델 기준.
+    impact: live paper (재시작 후)
+    compatibility: backward-compatible
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 결정 "Edge AI 익절 / 손절은 학습으로 도출한 값" - EdgeOnlyRunner 에 EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN 을 더 넘기지
       않는다 (r001 에서 삭제). 가상 매수의 청산은 모델 라벨, Edge AI 실주문은 r006 edge_exit_values(모델 라벨).
@@ -3253,7 +3258,9 @@ def _make_edge_only_runner(date_str: str):
                                 log_only=bool(getattr(_cfg_mod, "EDGE_ONLY_LOG_ONLY", False)) or _edge_live_config_ok()[0],
                                 # [2026-11-25] paper NXT follows the trading hours (nxt_trading_enabled), not EDGE_ONLY_NXT
                                 nxt=bool(nxt_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
-                                close_only=close_only)  # [2026-12-06] exits = the model's label (no user-set values)
+                                close_only=close_only,  # [2026-12-06] exits = the model's label (no user-set values)
+                                # [2026-12-07] the model has no cut: paper trading explores the top N % (live orders never do)
+                                explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0))
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes
         # [2026-11-20] the day's KRX tick files also price the paper positions r003 did not evaluate (poll_orphans)
@@ -3267,7 +3274,8 @@ def _make_edge_only_runner(date_str: str):
             f"max_positions={EDGE_ONLY_MAX_POSITIONS} max_entries={EDGE_ONLY_MAX_ENTRIES_PER_DAY} | "
             f"collector={'on' if collector else 'off'}"
             f"{f' max_positions={c_pos} max_entries={c_ent}' if collector else ''} | exclude_funds={runner.exclude_funds} "
-            f"no_reentry_after_sl={runner.no_reentry_after_sl} log_only={runner.log_only} | out={runner.out_path}")
+            f"no_reentry_after_sl={runner.no_reentry_after_sl} log_only={runner.log_only} "
+            f"explore_top_pct={runner.explore_top_pct:g} | out={runner.out_path}")
         return runner
     except Exception as exc:
         log(f"  [EDGE ONLY   ] init failed, paper mode disabled: {exc}")

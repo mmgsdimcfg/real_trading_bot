@@ -232,6 +232,49 @@ class RestartTest(Base):
         self.assertIn("error: RuntimeError: boom", self.logs[-1])
 
 
+class ExploreTest(Base):
+    """[2026-12-07] the model has no cut (threshold 1.0): paper trading explores the top N % of the model's probabilities"""
+    PQ = {"q": [0.5, 0.8, 0.9, 0.99], "p": [0.20, 0.30, 0.35, 0.50]}
+
+    def model(self, prob, threshold=1.0, pq=PQ):
+        m = FakeModel(prob, threshold=threshold)
+        if pq is not None:
+            m.meta["prob_quantiles"] = pq
+        return m
+
+    def test_explore_cut_interpolates_the_quantiles(self):
+        self.assertAlmostEqual(r022.explore_cut({"prob_quantiles": self.PQ}, 20), 0.30)
+        self.assertAlmostEqual(r022.explore_cut({"prob_quantiles": self.PQ}, 15), 0.325)
+        self.assertIsNone(r022.explore_cut({"prob_quantiles": self.PQ}, 0))
+        self.assertIsNone(r022.explore_cut({"prob_quantiles": self.PQ}, 70))          # below the lowest level
+        self.assertIsNone(r022.explore_cut({}, 20))                                   # an older model: no distribution
+        self.assertIsNone(r022.explore_cut({"prob_quantiles": {"q": [0.9, 0.5], "p": [0.3, 0.2]}}, 20))
+
+    def test_no_model_cut_buys_the_top_share_and_marks_it(self):
+        r = self.runner(model=self.model(0.31), explore_top_pct=20, min_prob=0)
+        self.assertAlmostEqual(r._threshold(), 0.30)
+        self.assertTrue(r.exploring)
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        rec = self.records()[-1]
+        self.assertEqual((rec["event"], rec["explore"], rec["explore_top_pct"]), ("ENTRY", True, 20.0))
+        self.assertTrue(any("탐색 상위 20%" in x for x in self.logs))
+
+    def test_below_the_exploration_cut_buys_nothing(self):
+        r = self.runner(model=self.model(0.29), explore_top_pct=20, min_prob=0)
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        self.assertEqual(self.records(), [])
+
+    def test_off_old_model_or_a_real_cut_behave_as_before(self):
+        self.assertEqual(self.runner(model=self.model(0.9), explore_top_pct=0, min_prob=0)._threshold(), 1.0)       # off
+        self.assertEqual(self.runner(model=self.model(0.9, pq=None), explore_top_pct=20, min_prob=0)._threshold(), 1.0)  # no distribution
+        r = self.runner(model=self.model(0.5, threshold=0.4), explore_top_pct=20, min_prob=0)                   # the model has a cut
+        self.assertEqual(r._threshold(), 0.4)
+        self.assertFalse(r.exploring)
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        self.assertNotIn("explore", self.records()[-1])
+        self.assertEqual(self.runner(model=self.model(0.9), explore_top_pct=20, min_prob=0.6)._threshold(), 0.6)
+
+
 class SimulatorTest(unittest.TestCase):
     def test_g029_book_rules(self):
         import g029_edge_only_sim as g029
