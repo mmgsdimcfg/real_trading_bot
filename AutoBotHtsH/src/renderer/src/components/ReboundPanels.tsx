@@ -16,7 +16,7 @@ import { PriceChart } from './PriceChart';
 import { normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import type { Bar } from '../../../shared/price';
 import type { ChartRes } from '../../../shared/market';
-import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageCount, vwapHoldLabel } from '../../../shared/rebound';
+import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel } from '../../../shared/rebound';
 import type { KakaoState, ReboundHistoryItem } from '../../../preload/index';
 
 const KST = 9 * 3600000;
@@ -243,22 +243,46 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
                 </ul>
               </>
             )}
-            <h4>필수 조건{cur.res.setup ? ' (바닥 반등 초입 - 참고)' : ''}</h4>
-            <ul>
-              {COND_KEYS.map((k) => (
-                <li key={k} className={cur.res.conds[k].ok ? 'ok' : 'no'}>
-                  <b>{cur.res.conds[k].ok ? '✓' : '·'}</b> {COND_LABEL[k]} <span className="muted">{cur.res.conds[k].note}</span>
-                </li>
-              ))}
-            </ul>
-            <h4>가점</h4>
-            <ul>
-              {BONUS_KEYS.map((k) => (
-                <li key={k} className={cur.res.bonus[k].ok ? 'ok' : 'no'}>
-                  <b>{cur.res.bonus[k].ok ? '✓' : '·'}</b> {BONUS_LABEL[k]} <span className="muted">{cur.res.bonus[k].note}</span>
-                </li>
-              ))}
-            </ul>
+            {/* [2026-12-06] an extra kind made the hit: the classic conditions did not take part - folded */}
+            {(() => {
+              const classic = (
+                <>
+                  <h4>필수 조건</h4>
+                  <ul>
+                    {COND_KEYS.map((k) => (
+                      <li key={k} className={cur.res.conds[k].ok ? 'ok' : 'no'}>
+                        <b>{cur.res.conds[k].ok ? '✓' : '·'}</b> {COND_LABEL[k]} <span className="muted">{cur.res.conds[k].note}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <h4>가점</h4>
+                  <ul>
+                    {BONUS_KEYS.map((k) => (
+                      <li key={k} className={cur.res.bonus[k].ok ? 'ok' : 'no'}>
+                        <b>{cur.res.bonus[k].ok ? '✓' : '·'}</b> {BONUS_LABEL[k]} <span className="muted">{cur.res.bonus[k].note}</span>
+                      </li>
+                    ))}
+                    {/* [2026-12-06] a history item from before v1.1.38 counted 반등 구간 거래량 감소 in its score - shown so the count adds up */}
+                    {(() => {
+                      const old = (cur.res.bonus as Record<string, { ok: boolean; note: string } | undefined>).volDry;
+                      return old ? (
+                        <li className={old.ok ? 'ok' : 'no'}>
+                          <b>{old.ok ? '✓' : '·'}</b> 반등 구간 거래량 감소 <span className="muted">{old.note} (v1.1.38 에서 삭제된 가점{old.ok ? ' - 이 기록의 점수에는 1점 포함' : ''})</span>
+                        </li>
+                      ) : null;
+                    })()}
+                  </ul>
+                </>
+              );
+              return cur.res.setup ? (
+                <details>
+                  <summary className="muted">바닥 반등 초입 조건 (이번 감지에 쓰이지 않음)</summary>
+                  {classic}
+                </details>
+              ) : (
+                classic
+              );
+            })()}
             {cur.res.lowerHigh && (
               <>
                 <h4>추세 구조</h4>
@@ -273,7 +297,7 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
             {cur.res.stages && (
               <>
                 {/* [2026-12-04] (user 2026-12-04) 단계 판단: 낌새 -> 확인 -> 추세 */}
-                <h4>단계 판단 (낌새 → 확인 → 추세) {stageCount(cur.res.stages)}</h4>
+                <h4>단계 판단 (낌새 → 확인 → 추세) {stageSummary(cur.res.stages)}</h4>
                 <ul>
                   {STAGE_KEYS.map((k) => (
                     <li key={k} className={cur.res.stages![k].ok ? 'ok' : 'no'}>

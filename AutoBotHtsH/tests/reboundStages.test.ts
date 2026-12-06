@@ -28,14 +28,14 @@ describe('rebound 단계 판단 - 122640 2026-12-04', () => {
 
   it('09:13: only 확인 (MA5 crossed MA20 at 09:01) - MACD has not crossed yet', () => {
     expect(okOf('09:13')).toBe('.O.');
-    expect(detectRebound(upTo('09:13')).stages!.sign.note).toContain('MACD 돌파 없음');
+    expect(detectRebound(upTo('09:13')).stages!.sign.note).toContain('MACD 첫 돌파 없음');
   });
 
   it('09:14: all three - RSI 09:08 and MACD 09:14 crossed with the 09:09 volume burst, MA5 aligned since before, close above VWAP', () => {
     const st = detectRebound(upTo('09:14')).stages!;
     expect(okOf('09:14')).toBe('OOO');
     expect(stageCount(st)).toBe('3/3');
-    expect(st.sign.note).toContain('RSI 돌파 09:08 · MACD 돌파 09:14 · 거래량 09:09');
+    expect(st.sign.note).toContain('RSI 첫 돌파 09:08 (마지막 돌파 09:14) · MACD 첫 돌파 09:14 · 거래량 09:09');
     expect(st.confirm.note).toContain('전부터 정배열 유지');
     // a later RSI re-cross does not move the 낌새
     expect(okOf('09:20')).toBe('OOO');

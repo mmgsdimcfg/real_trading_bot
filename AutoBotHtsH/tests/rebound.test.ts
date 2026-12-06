@@ -57,8 +57,8 @@ describe('reference case 448900 2026-11-20', () => {
     expect(hm(r.snap.plungeT)).toBe('14:33');
     expect(r.snap.plungeLow).toBe(38000);
     expect(Object.values(r.conds).every((c) => c.ok)).toBe(true);
-    expect(r.score).toBe(3);
-    expect(r.bonus.adxTurn.ok && r.bonus.bbSqueeze.ok && r.bonus.volDry.ok).toBe(true);
+    expect(r.score).toBe(2); // [2026-12-06] 반등 구간 거래량 감소 (volDry) removed, minScore 3 -> 2
+    expect(r.bonus.adxTurn.ok && r.bonus.bbSqueeze.ok).toBe(true);
     expect(r.snap.vwapPct).toBeLessThan(0); // still under VWAP: shown, not a condition
   });
 
@@ -75,7 +75,7 @@ describe('reference case 448900 2026-11-20', () => {
     // with the window stretched over 14:55 the same bar is "edge": required conditions still hold, no detection
     const wide = applySets(REBOUND_DEFAULTS, ['edge.closeMin=40']);
     const r = detectRebound(upTo(at('14:55')), wide);
-    expect(r.required && r.score >= 3 && r.edge && !r.hit).toBe(true);
+    expect(r.required && r.score >= 2 && r.edge && !r.hit).toBe(true);
     // the KRX window ending right after the 14:33 plunge bar: it is an edge bar, so there is no plunge any more
     const cut = mergeConfig({ ...REBOUND_DEFAULTS, sessions: { ...REBOUND_DEFAULTS.sessions, krx: ['09:00', '14:40'], nxtAfter: null } });
     expect(detectRebound(upTo(at('14:55')), cut).conds.plunge.ok).toBe(false);
@@ -224,7 +224,9 @@ describe('helpers', () => {
   it('inEdge: first / last 15 minutes of each session window', () => {
     const c = REBOUND_DEFAULTS;
     expect([inEdge(c, at('09:00')), inEdge(c, at('09:14')), inEdge(c, at('09:15'))]).toEqual([true, true, false]);
-    expect([inEdge(c, at('15:15')), inEdge(c, at('15:16')), inEdge(c, at('15:30'))]).toEqual([false, true, true]);
+    // [2026-12-06] KRX: the last 15 minutes count back from 15:20 (end of continuous trading); the 15:20 - 15:30 auction is edge too
+    expect([inEdge(c, at('15:05')), inEdge(c, at('15:06')), inEdge(c, at('15:15')), inEdge(c, at('15:20')), inEdge(c, at('15:30'))]).toEqual([false, true, true, true, true]);
+    expect(inEdge(applySets(c, ['edge.closeMin=0']), at('15:25'))).toBe(true);
     expect([inEdge(c, at('08:20')), inEdge(c, at('15:42')), inEdge(c, at('16:00')), inEdge(c, at('19:50'))]).toEqual([false, true, false, true]);
     // [2026-11-23] NXT pre-market 08:00 - 08:50: its own edges, 5 / 5 minutes
     expect([inEdge(c, at('08:00')), inEdge(c, at('08:04')), inEdge(c, at('08:05')), inEdge(c, at('08:45')), inEdge(c, at('08:46')), inEdge(c, at('08:50'))]).toEqual([true, true, false, false, true, true]);
@@ -404,7 +406,7 @@ describe('watcher pass', () => {
     expect(calls.filter((c) => c === '000001')).toHaveLength(REBOUND_DEFAULTS.poll.retries);
     expect(watcher.status).toMatchObject({ state: 'run', codes: 2, judged: 1, failed: 1, alerts: 1 });
     expect(csv()).toHaveLength(2);
-    expect(csv()[1].split(',').slice(1, 6)).toEqual(['14:55', '448900', '한국피아이엠', '1', '3']);
+    expect(csv()[1].split(',').slice(1, 6)).toEqual(['14:55', '448900', '한국피아이엠', '1', '2']);
   });
 
   it('the same minute again: nothing new is judged', async () => {

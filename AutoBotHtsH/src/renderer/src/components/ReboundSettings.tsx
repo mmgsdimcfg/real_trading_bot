@@ -167,8 +167,8 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
   },
   {
     title: '가점',
-    sections: [{ title: '가점 기준', desc: '6개 중 기준 점수 이상이면 알림', fields: [
-        { path: 'bonus.minScore', label: '알림 기준 점수', unit: '점 이상 (6점 만점)' },
+    sections: [{ title: '가점 기준', desc: '5개 중 기준 점수 이상이면 알림', fields: [
+        { path: 'bonus.minScore', label: '알림 기준 점수', unit: '점 이상 (5점 만점)' },
         { path: 'bonus.adxTroughBars', label: 'ADX 바닥 인정 범위', unit: '봉 안' },
         { path: 'bonus.adxDropMin', label: 'ADX 앞 고점 대비 하락폭', unit: '이상' },
         { path: 'bonus.maNearPct', label: 'MA60 / MA120 근접', unit: '% 이내' },
@@ -213,7 +213,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       {
         title: '장 경계 제외',
         desc: '시간대 처음·끝 구간은 감지 안 함',
-        note: '각 운영 시간대의 처음 / 마지막 구간은 감지하지 않고 급락 봉으로도 치지 않습니다 (0 = 끔).',
+        note: '각 운영 시간대의 처음 / 마지막 구간은 감지하지 않고 급락 봉으로도 치지 않습니다 (0 = 끔). KRX 는 연속매매가 끝나는 15:20 기준으로 세고, 15:20~15:30 동시호가는 0 이어도 항상 제외합니다.',
         fields: [
           { path: 'edge.openMin', label: '시작 후', unit: '분' },
           { path: 'edge.closeMin', label: '끝나기 전', unit: '분' },

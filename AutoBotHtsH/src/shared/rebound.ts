@@ -55,6 +55,16 @@
  *   MA5 angle >= angle.min. A REFERENCE kind, off by default: the replay of 643 symbol-days (11-18 ~ 12-03) gave 1.56 per symbol-day
  *   with no edge over a random bar (30-minute best +0.69 % vs +0.75 %), so a hit is only kept in the history - no popup unless
  *   setups.momentum.popup, never KakaoTalk (isReference). Lowest priority: another kind of the same bar wins
+ * - [2026-12-06] type=fix - popup review (user 2026-12-06, two 모멘텀 전환 / V자 반전 popups): (1) no plunge -> the RSI / MACD / DI /
+ *   MA notes, 볼린저 and 추세 구조 say "급락 없음 - 판단 안 함" (they said "돌파 없음" / "급락 뒤 봉 없음" while 모멘텀 showed the crossings);
+ *   (2) a re-cross is labelled "(재돌파, 첫 돌파 HH:MM)" (conds, 모멘텀) and 단계 판단 shows "첫 돌파" plus the last one; (3) the MACD zero
+ *   line notes name their base (모멘텀: the cross bar, setups.momentum.zeroPct; 가점: now, bonus.macdZeroPct) - two settings, not one
+ *   rule; (4) fall / volume figures name their window (fallWindow / volWindow), VWAP 지지 shows the dip bar's own VWAP;
+ *   (5) 눌림목 deeper than the leg = "상승 시작점 아래로 하락"; (6) stageSummary ("2/3 - ③ 추세 미충족").
+ *   Decisions: (7) inEdge - KRX continuous trading ends 15:20: the closing edge counts back from 15:20 and 15:20 - 15:30 (closing
+ *   auction) is edge (a 15:15 bar was judged); (8) ADX 바닥 후 반등 only while DI+ > DI- (ADX has no direction); (9) 반등 구간 거래량
+ *   감소 removed (compared with the plunge bar, itself >= plunge.volMult x the mean - nearly always met) and bonus.minScore 3 -> 2
+ *   (a saved setting keeps its value); (10) MA60/120 label "MA60 또는 MA120 돌파·근접" (what it measures)
  */
 
 import { adx, bollinger, ichimoku, macd, normalizeParams, rsi, sma, vwap, HTS_PARAMS, type CalcMethod, type IndicatorParams, type Series } from './indicators';
@@ -279,7 +289,7 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   rsi: { min: 45, max: 68 },
   macd: { oscRising: 3 },
   angle: { lag: 3, k: 10, min: 14 },
-  bonus: { minScore: 3, adxTroughBars: 4, adxDropMin: 2, maNearPct: 0.2, macdZeroPct: 0.05, macdZeroBars: 3 },
+  bonus: { minScore: 2, adxTroughBars: 4, adxDropMin: 2, maNearPct: 0.2, macdZeroPct: 0.05, macdZeroBars: 3 },
   lowerHigh: { block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2 },
   poll: { delaySec: 2, days: 2, gapMs: 150, tabReloadSec: 300, retries: 3, backoffMs: 500 },
   setups: {
@@ -323,7 +333,7 @@ export function mergeConfig(saved: unknown, base: ReboundConfig = REBOUND_DEFAUL
 }
 
 export type CondKey = 'plunge' | 'rsi' | 'macd' | 'dmi' | 'ma' | 'angle';
-export type BonusKey = 'adxTurn' | 'maLong' | 'bbSqueeze' | 'ichimoku' | 'macdZero' | 'volDry';
+export type BonusKey = 'adxTurn' | 'maLong' | 'bbSqueeze' | 'ichimoku' | 'macdZero';
 
 export const COND_LABEL: Record<CondKey, string> = {
   plunge: '급락 선행',
@@ -335,11 +345,10 @@ export const COND_LABEL: Record<CondKey, string> = {
 };
 export const BONUS_LABEL: Record<BonusKey, string> = {
   adxTurn: 'ADX 바닥 후 반등',
-  maLong: 'MA60/120 돌파·근접',
+  maLong: 'MA60 또는 MA120 돌파·근접',
   bbSqueeze: '볼린저 폭 축소 + 중심선 위',
   ichimoku: '전환선>기준선 + 구름 안/위',
   macdZero: 'MACD 0선 근처·돌파',
-  volDry: '반등 구간 거래량 감소',
 };
 /** [2026-12-04] 단계 판단 (user 2026-12-04): 낌새 -> 확인 -> 추세 */
 export type StageKey = 'sign' | 'confirm' | 'trend';
@@ -347,6 +356,9 @@ export const STAGE_LABEL: Record<StageKey, string> = { sign: '① 낌새 - 거�
 export const STAGE_KEYS = Object.keys(STAGE_LABEL) as StageKey[];
 /** "충족 2/3" for a section title */
 export const stageCount = (st: Record<StageKey, Check> | undefined): string => (st ? `${STAGE_KEYS.filter((k) => st[k].ok).length}/${STAGE_KEYS.length}` : '');
+/** [2026-12-06] the section title: the count, and "③ 추세 미충족" when the trend stage fails (2/3 must not read as nearly there) */
+export const stageSummary = (st: Record<StageKey, Check> | undefined): string =>
+  st ? `${stageCount(st)}${st.trend.ok ? '' : ' - ③ 추세 미충족'}` : '';
 /** [2026-11-25] the extra setups */
 export type SetupKind = 'vTurn' | 'pullback' | 'vwapHold' | 'momentum';
 /** [2026-12-04] momentum last: the lowest priority when several kinds hold on one bar */
@@ -475,7 +487,7 @@ export function vwapHoldLabel(hold: number | undefined): string {
 /** epoch ms -> "HH:MM" (KST) */
 export const hhmm = (t: number) => (isNum(t) ? new Date(t + KST).toISOString().slice(11, 16) : '-');
 
-const BONUS_SHORT: Record<BonusKey, string> = { adxTurn: 'ADX 반등', maLong: 'MA60/120', bbSqueeze: '볼린저', ichimoku: '일목', macdZero: 'MACD 0선', volDry: '거래량 감소' };
+const BONUS_SHORT: Record<BonusKey, string> = { adxTurn: 'ADX 반등', maLong: 'MA60/120', bbSqueeze: '볼린저', ichimoku: '일목', macdZero: 'MACD 0선' };
 
 /**
  * Summary of an alert for a text message (KakaoTalk: at most `max` characters). When it gets too long the VWAP, DI and RSI lines
@@ -533,6 +545,11 @@ export function sessionOf(cfg: ReboundConfig, now: number): 'krx' | 'nxt' | null
   return null;
 }
 
+/** KRX continuous trading ends 15:20 (minutes of the day) */
+const KRX_CONT_END = 15 * 60 + 20;
+/** the KRX closing auction runs to 15:30 */
+const KRX_AUCTION_END = 15 * 60 + 30;
+
 /** `t` (epoch ms) is within the first edge.openMin or the last edge.closeMin minutes of a session window */
 export function inEdge(cfg: ReboundConfig, t: number): boolean {
   const d = new Date(t + KST);
@@ -545,7 +562,12 @@ export function inEdge(cfg: ReboundConfig, t: number): boolean {
     const pre = w === cfg.sessions.nxtPre;
     const open = pre ? cfg.edge.preOpenMin : cfg.edge.openMin;
     const close = pre ? cfg.edge.preCloseMin : cfg.edge.closeMin;
-    if ((m >= s && m < s + open) || (m <= e && m > e - close)) return true;
+    // [2026-12-06] KRX: continuous trading ends at 15:20 (15:20 - 15:30 is the closing auction) - the closing edge counts back
+    // from 15:20 and the auction minutes are edge too
+    const krx = w === cfg.sessions.krx;
+    const ce = krx ? Math.min(e, KRX_CONT_END) : e;
+    if (krx && m >= s && m >= KRX_CONT_END && m <= KRX_AUCTION_END) return true; // also when sessions.krx ends before 15:30
+    if ((m >= s && m < s + open) || (m <= ce && m > ce - close)) return true;
   }
   return false;
 }
@@ -591,6 +613,21 @@ export function lastCrossUp(a: Series, b: Series, from: number, to: number): num
     if (isNum(a[k]) && isNum(b[k]) && isNum(a[k - 1]) && isNum(b[k - 1]) && a[k] > b[k] && a[k - 1] <= b[k - 1]) return k;
   }
   return -1;
+}
+
+/** [2026-12-06] first index in [from, to] where a crosses above b; -1 when there is none */
+export function firstCrossUp(a: Series, b: Series, from: number, to: number): number {
+  for (let k = Math.max(1, from); k <= to; k++) {
+    if (isNum(a[k]) && isNum(b[k]) && isNum(a[k - 1]) && isNum(b[k - 1]) && a[k] > b[k] && a[k - 1] <= b[k - 1]) return k;
+  }
+  return -1;
+}
+
+/** [2026-12-06] " (재돌파, 첫 돌파 HH:MM)" when a crossed above b earlier in [from, k - 1] too - the cross at k is a re-cross */
+function reCrossNote(bars: Bar[], a: Series, b: Series, from: number, k: number): string {
+  if (k < 0) return '';
+  const f = firstCrossUp(a, b, from, k - 1);
+  return f >= 0 ? ` (재돌파, 첫 돌파 ${hhmm(bars[f].t)})` : '';
 }
 
 const countAbove = (a: Series, b: Series, from: number, to: number) => {
@@ -677,7 +714,8 @@ export function lowerHighLabel(x: LowerHigh | undefined): string {
 export function lowerHighs(bars: Bar[], i: number, pj: number, cfg: ReboundConfig, rsiS: Series): LowerHigh {
   const c = cfg.lowerHigh;
   const na = (note: string): LowerHigh => ({ state: 'na', div: false, blocked: false, note });
-  if (i < 1 || pj < 0 || pj >= i) return na('급락 뒤 봉 없음');
+  if (pj < 0) return na('급락 없음 - 판정 안 함');
+  if (i < 1 || pj >= i) return na('급락 뒤 봉 없음');
   const L = Math.max(1, Math.round(c.pivotBars));
   // the judged bar's own day and session window
   const day = kstDayOf(bars[i].t);
@@ -805,7 +843,7 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
       for (let k = Math.max(s0, j - c.fallWindow + 1); k <= j; k++) hi = Math.max(hi, bars[k].h);
       const fall = hi > 0 ? (x.l / hi - 1) * 100 : NaN;
       const bounce = x.l > 0 ? (b.c / x.l - 1) * 100 : NaN;
-      const head = `저점 봉 ${hhmm(x.t)} ${won(x.l)} 거래량 ${x.v} (평균의 ${f1(x.v / avg)}배) 낙폭 ${f1(fall)}%`;
+      const head = `저점 봉 ${hhmm(x.t)} ${won(x.l)} 거래량 ${x.v} (직전 ${cfg.plunge.volWindow}봉 평균의 ${f1(x.v / avg)}배) 낙폭 ${f1(fall)}% (${c.fallWindow}봉 고점 대비)`;
       if (!(x.l < lowBefore)) note = `${head} - 장중 저점 아님`;
       else if (!(lowAfter >= x.l)) note = `${head} - 저점 이탈`;
       else if (!(-fall >= c.minFallPct)) note = `${head} - 낙폭 부족 (기준 -${c.minFallPct}%)`;
@@ -857,7 +895,9 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
       const top = Math.max(ma5[i], ma20[i]);
       const prevTop = Math.max(ma5[i - 1], ma20[i - 1]);
       const head = `상승 ${hhmm(bars[lk].t)} ${won(L)} → ${hhmm(bars[hk].t)} ${won(H)} (+${f1(leg)}%), 눌림 저점 ${hhmm(bars[pk].t)} ${won(PL)} (되돌림 ${isNum(retr) ? Math.round(retr * 100) : '-'}%)`;
-      if (!(leg >= c.legMinPct)) out.pullback = no(`${head} - 상승폭 부족 (기준 +${c.legMinPct}%)`);
+      // [2026-12-06 Codex] text only: the same bars fail as before (retr > 1 is reported first only when it is outside the range too)
+      if (isNum(retr) && retr > 1 && retr > c.retraceMax) out.pullback = no(`${head} - 상승 시작점 아래로 하락 (눌림 아님)`);
+      else if (!(leg >= c.legMinPct)) out.pullback = no(`${head} - 상승폭 부족 (기준 +${c.legMinPct}%)`);
       else if (broke) out.pullback = no(`${head} - 이미 고점 돌파`);
       else if (!(retr >= c.retraceMin && retr <= c.retraceMax)) out.pullback = no(`${head} - 되돌림 범위 밖 (${Math.round(c.retraceMin * 100)}~${Math.round(c.retraceMax * 100)}%)`);
       else if (!(isNum(V[pk]) && PL >= V[pk] * (1 - c.vwapTolPct / 100))) out.pullback = no(`${head} - 눌림 저점이 VWAP ${f1(V[pk])} 아래`);
@@ -896,7 +936,7 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
       for (let k = s0; k < d0; k++) if (isNum(V[k])) (sesN++, bars[k].c > V[k] && sesAbove++);
       const sesRatio = sesN ? sesAbove / sesN : 0;
       const trig = b.v / volAvg(i);
-      const head = `VWAP ${f1(V[i])}, 저점 ${dk >= 0 ? `${hhmm(bars[dk].t)} ${won(bars[dk].l)}` : '-'} (VWAP 대비 ${f2(-under)}%), 거래량 최대 ${vmax} (평균의 ${f1(vmax / avg)}배)`;
+      const head = `VWAP ${f1(V[i])}, VWAP 대비 가장 깊은 봉 ${dk >= 0 ? `${hhmm(bars[dk].t)} 저가 ${won(bars[dk].l)} (그 봉 VWAP ${f1(V[dk])} 대비 ${f2(-under)}%)` : '-'}, 거래량 최대 ${vmax} (구간 전 ${cfg.plunge.volWindow}봉 평균의 ${f1(vmax / avg)}배)`;
       if (!(ratio >= c.aboveMin)) out.vwapHold = no(`${head} - 직전 ${c.aboveWindow}봉 중 ${above}봉만 VWAP 위`);
       else if (!(under >= 0)) out.vwapHold = no(`${head} - VWAP 까지 내려오지 않음`);
       else if (!(under <= c.maxUnderPct)) out.vwapHold = no(`${head} - VWAP 이탈 과대 (기준 ${c.maxUnderPct}%)`);
@@ -918,15 +958,16 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
     const km = lastCrossUp(mo.M.macd, mo.M.signal, from, i);
     const kd = lastCrossUp(mo.D.diPlus, mo.D.diMinus, from, i);
     const t = (k: number) => (k >= 0 ? hhmm(bars[k].t) : '없음');
-    const head = `RSI 돌파 ${t(kr)} · MACD 돌파 ${t(km)} · DI 돌파 ${t(kd)} (최근 ${c.bars}봉)`;
+    const rf = Math.max(s0 + 1, i - Math.max(1, Math.round(cfg.stage.bars)) + 1); // [2026-12-06] earlier crosses: the 단계 판단 window
+    const head = `RSI 돌파 ${t(kr)}${reCrossNote(bars, mo.R.rsi, mo.R.signal, rf, kr)} · MACD 돌파 ${t(km)}${reCrossNote(bars, mo.M.macd, mo.M.signal, rf, km)} · DI 돌파 ${t(kd)}${reCrossNote(bars, mo.D.diPlus, mo.D.diMinus, rf, kd)} (최근 ${c.bars}봉)`;
     const zeroLim = km >= 0 ? (bars[km].c * c.zeroPct) / 100 : NaN;
     if (kr < 0 || km < 0 || kd < 0) out.momentum = no(`${head} - 세 지표가 모두 돌파하지 않음`);
     else if (!(mo.R.rsi[i] > mo.R.signal[i] && mo.M.macd[i] > mo.M.signal[i] && mo.D.diPlus[i] > mo.D.diMinus[i])) out.momentum = no(`${head} - 현재 봉에서 다시 아래`);
-    else if (!(Math.abs(mo.M.macd[km]) <= zeroLim)) out.momentum = no(`${head} - MACD 돌파가 0선에서 멂 (${f1(mo.M.macd[km])}, 기준 ±${f1(zeroLim)})`);
+    else if (!(Math.abs(mo.M.macd[km]) <= zeroLim)) out.momentum = no(`${head} - 돌파 시점 MACD ${f1(mo.M.macd[km])} 가 0선에서 멂 (기준: 그 봉 가격의 ${c.zeroPct}% = ±${f1(zeroLim)})`);
     else if (!(mo.R.rsi[i] <= c.rsiMax)) out.momentum = no(`${head} - RSI ${f1(mo.R.rsi[i])} 과열 (기준 ${c.rsiMax} 이하)`);
     else if (!(b.c > ma5[i] && ma5[i] > ma20[i])) out.momentum = no(`${head} - 정배열 아님 (종가 ${won(b.c)} / MA5 ${f1(ma5[i])} / MA20 ${f1(ma20[i])})`);
     else if (!(isNum(mo.ang[i]) && mo.ang[i] >= cfg.angle.min)) out.momentum = no(`${head} - MA5 각도 ${f1(mo.ang[i])}° (기준 ${cfg.angle.min}°)`);
-    else out.momentum = { ok: true, note: `${head}, MACD ${f1(mo.M.macd[km])} (0선 근처) · RSI ${f1(mo.R.rsi[i])} · 종가 ${won(b.c)} > MA5 > MA20 · 각도 ${f1(mo.ang[i])}°` };
+    else out.momentum = { ok: true, note: `${head}, 돌파 시점 MACD ${f1(mo.M.macd[km])} (0선 ±${f1(zeroLim)} 이내, 가격의 ${c.zeroPct}%) · RSI ${f1(mo.R.rsi[i])} · 종가 ${won(b.c)} > MA5 > MA20 · 각도 ${f1(mo.ang[i])}°` };
   }
   return out;
 }
@@ -966,8 +1007,13 @@ export function detectStages(bars: Bar[], cfg: ReboundConfig, R: { rsi: Series; 
   const volOk = c.volMult <= 0 || kv >= 0;
   /** the 낌새 is complete when both have crossed */
   const signAt = kr >= 0 && km >= 0 ? Math.max(kr, km) : -1;
-  const vol = c.volMult > 0 ? (kv >= 0 ? `거래량 ${t(kv)} 평균의 ${f1(vx)}배` : `거래량 급증 없음 (기준 ${c.volMult}배)`) : '';
-  const signHead = `RSI 돌파 ${t(kr)} · MACD 돌파 ${t(km)}${vol ? ` · ${vol}` : ''} (최근 ${c.bars}봉)`;
+  const vol = c.volMult > 0 ? (kv >= 0 ? `거래량 ${t(kv)} 직전 ${cfg.plunge.volWindow}봉 평균의 ${f1(vx)}배` : `거래량 급증 없음 (기준 ${c.volMult}배)`) : '';
+  // [2026-12-06] the first cross is the 낌새; a later re-cross is shown too (other sections show the last cross)
+  const lastOf = (a: Series, b: Series, k: number) => {
+    const l = k >= 0 ? lastCrossUp(a, b, k + 1, i) : -1;
+    return l >= 0 ? ` (마지막 돌파 ${t(l)})` : '';
+  };
+  const signHead = `RSI 첫 돌파 ${t(kr)}${lastOf(R.rsi, R.signal, kr)} · MACD 첫 돌파 ${t(km)}${lastOf(M.macd, M.signal, km)}${vol ? ` · ${vol}` : ''} (최근 ${c.bars}봉)`;
   const sign: Check =
     kr < 0 || km < 0
       ? { ok: false, note: `${signHead} - RSI · MACD 가 모두 돌파하지 않음` }
@@ -1076,8 +1122,8 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
       : crash
         ? no(`${hhmm(bars[pj].t)} 저가 ${bars[pj].l} - 낙폭 ${f1(snap.plungeFallPct)}% 가 기준 -${cfg.plunge.maxFallPct}% 보다 큼 (급락 과대, 제외)`)
         : gap
-          ? { ok: true, note: `갭 하락 시가 ${hhmm(bars[gap.open].t)} ${f1(gap.gapPct)}% (전봉 종가 대비), 저점 ${hhmm(bars[pj].t)} ${bars[pj].l} 낙폭 ${f1(snap.plungeFallPct)}%` }
-          : { ok: true, note: `${hhmm(bars[pj].t)} 저가 ${bars[pj].l} 거래량 ${bars[pj].v} 낙폭 ${f1(snap.plungeFallPct)}%` };
+          ? { ok: true, note: `갭 하락 시가 ${hhmm(bars[gap.open].t)} ${f1(gap.gapPct)}% (전봉 종가 대비), 저점 ${hhmm(bars[pj].t)} ${bars[pj].l} 낙폭 ${f1(snap.plungeFallPct)}% (${cfg.plunge.fallWindow}봉 고점 대비)` }
+          : { ok: true, note: `${hhmm(bars[pj].t)} 저가 ${bars[pj].l} 거래량 ${bars[pj].v} 낙폭 ${f1(snap.plungeFallPct)}% (${cfg.plunge.fallWindow}봉 고점 대비)` };
 
   // B. RSI crossed its signal, stays above on most of the last M bars, not overbought yet
   {
@@ -1085,7 +1131,8 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     const n = countAbove(R.rsi, R.signal, recFrom, i);
     const inBand = snap.rsi >= cfg.rsi.min && snap.rsi <= cfg.rsi.max;
     const now = !cur || snap.rsi > snap.rsiSignal;
-    conds.rsi = { ok: k >= 0 && n >= cfg.recentMin && inBand && now, note: `돌파 ${k >= 0 ? hhmm(bars[k].t) : '없음'}, 최근 ${cfg.recent}봉 중 ${n}봉 위, RSI ${f1(snap.rsi)}/${f1(snap.rsiSignal)}${now ? '' : ' (현재 봉은 시그널 아래)'}` };
+    const pre = pj < 0 ? '급락 없음 - 돌파 판단 안 함' : `돌파 ${k >= 0 ? hhmm(bars[k].t) : '없음'}${reCrossNote(bars, R.rsi, R.signal, from, k)}`;
+    conds.rsi = { ok: k >= 0 && n >= cfg.recentMin && inBand && now, note: `${pre}, 최근 ${cfg.recent}봉 중 ${n}봉 위, RSI ${f1(snap.rsi)}/${f1(snap.rsiSignal)}${now ? '' : ' (현재 봉은 시그널 아래)'}` };
   }
 
   // C. MACD crossed its signal below the zero line and stayed above since; the oscillator keeps growing
@@ -1099,7 +1146,7 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     for (let t = i; t >= 1 && isNum(M.hist[t]) && isNum(M.hist[t - 1]) && M.hist[t] > M.hist[t - 1]; t--) grow++;
     conds.macd = {
       ok: inWin && below0 && grow >= cfg.macd.oscRising,
-      note: `돌파 ${cross >= 0 ? `${hhmm(bars[cross].t)}(MACD ${f1(M.macd[cross])})` : '없음'}, 오실레이터 ${grow}봉 연속 확대, MACD ${f1(snap.macd)}/${f1(snap.macdSignal)}`,
+      note: `${pj < 0 ? `급락 없음 - 판단 안 함 (참고: ${cross >= 0 ? `MACD 시그널 위 ${hhmm(bars[cross].t)}부터, MACD ${f1(M.macd[cross])}` : '현재 MACD 가 시그널 위 아님'})` : `돌파 ${cross >= 0 ? `${hhmm(bars[cross].t)}(MACD ${f1(M.macd[cross])})` : '없음'}`}, 오실레이터 ${grow}봉 연속 확대, MACD ${f1(snap.macd)}/${f1(snap.macdSignal)}`,
     };
   }
 
@@ -1108,14 +1155,15 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     const k = pj >= 0 ? lastCrossUp(D.diPlus, D.diMinus, from, i) : -1;
     const n = countAbove(D.diPlus, D.diMinus, recFrom, i);
     const now = !cur || snap.diPlus > snap.diMinus;
-    conds.dmi = { ok: k >= 0 && n >= cfg.recentMin && now, note: `돌파 ${k >= 0 ? hhmm(bars[k].t) : '없음'}, 최근 ${cfg.recent}봉 중 ${n}봉 위, DI ${f1(snap.diPlus)}/${f1(snap.diMinus)}${now ? '' : ' (현재 봉은 DI- 아래)'}` };
+    const pre = pj < 0 ? '급락 없음 - 돌파 판단 안 함' : `돌파 ${k >= 0 ? hhmm(bars[k].t) : '없음'}${reCrossNote(bars, D.diPlus, D.diMinus, from, k)}`;
+    conds.dmi = { ok: k >= 0 && n >= cfg.recentMin && now, note: `${pre}, 최근 ${cfg.recent}봉 중 ${n}봉 위, DI ${f1(snap.diPlus)}/${f1(snap.diMinus)}${now ? '' : ' (현재 봉은 DI- 아래)'}` };
   }
 
   // E. MA5 golden cross over MA20, close > MA5 > MA20
   {
     const k = pj >= 0 ? lastCrossUp(ma5, ma20, from, i) : -1;
     const order = snap.close > snap.ma5 && snap.ma5 > snap.ma20;
-    conds.ma = { ok: k >= 0 && order, note: `골든크로스 ${k >= 0 ? hhmm(bars[k].t) : '없음'}, 종가 ${snap.close} / MA5 ${f1(snap.ma5)} / MA20 ${f1(snap.ma20)}` };
+    conds.ma = { ok: k >= 0 && order, note: `${pj < 0 ? '급락 없음 - 판단 안 함' : `골든크로스 ${k >= 0 ? hhmm(bars[k].t) : '없음'}`}, 종가 ${snap.close} / MA5 ${f1(snap.ma5)} / MA20 ${f1(snap.ma20)}` };
   }
 
   // F. MA5 angle
@@ -1130,7 +1178,13 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     let hi = -Infinity;
     for (let k = Math.max(0, i - N + 1); k < lo; k++) if (isNum(D.adx[k])) hi = Math.max(hi, D.adx[k]);
     const turned = lo < i && i - lo <= bz.adxTroughBars && D.adx[i] > D.adx[i - 1];
-    bonus.adxTurn = { ok: turned && hi - D.adx[lo] >= bz.adxDropMin, note: `저점 ${hhmm(bars[lo].t)} ${f1(D.adx[lo])} (앞 고점 ${f1(hi)}), 현재 ${f1(snap.adx)}` };
+    // [2026-12-06] ADX has no direction: a rising ADX counts as a rebound only while DI+ > DI- (with DI- on top it is a stronger fall)
+    const upDir = snap.diPlus > snap.diMinus;
+    const dnRise = snap.diMinus > snap.diPlus && D.adx[i] > D.adx[i - 1];
+    bonus.adxTurn = {
+      ok: turned && hi - D.adx[lo] >= bz.adxDropMin && upDir,
+      note: `저점 ${hhmm(bars[lo].t)} ${f1(D.adx[lo])} (앞 고점 ${f1(hi)}), 현재 ${f1(snap.adx)}${upDir ? '' : ` - DI+ 가 DI- 위 아님 (DI+ ${f1(snap.diPlus)} / DI- ${f1(snap.diMinus)})${dnRise ? ', DI- 위에서 ADX 상승 = 하락 추세 강화' : ''}`}`,
+    };
   }
   {
     const near = (ma: number) => isNum(ma) && ma !== 0 && Math.abs(snap.close / ma - 1) * 100 <= bz.maNearPct;
@@ -1140,7 +1194,7 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
   }
   {
     const w0 = pj >= 0 ? bbW(pj) : NaN;
-    bonus.bbSqueeze = { ok: isNum(w0) && snap.bbWidthPct < w0 && snap.close >= snap.bbMid, note: `폭 ${f2(snap.bbWidthPct)}% (급락 때 ${f2(w0)}%), 중심선 ${f1(snap.bbMid)}` };
+    bonus.bbSqueeze = { ok: isNum(w0) && snap.bbWidthPct < w0 && snap.close >= snap.bbMid, note: pj < 0 ? `급락 없음 - 판단 안 함 · 폭 ${f2(snap.bbWidthPct)}%, 중심선 ${f1(snap.bbMid)}` : `폭 ${f2(snap.bbWidthPct)}% (급락 때 ${f2(w0)}%), 중심선 ${f1(snap.bbMid)}` };
   }
   {
     const a = I.senkouA[i];
@@ -1153,14 +1207,7 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     const lim = (snap.close * bz.macdZeroPct) / 100;
     let crossed = false;
     for (let k = Math.max(1, i - bz.macdZeroBars + 1); k <= i; k++) if (M.macd[k] > 0 && M.macd[k - 1] <= 0) crossed = true;
-    bonus.macdZero = { ok: Math.abs(snap.macd) <= lim || (crossed && snap.macd > 0), note: `MACD ${f1(snap.macd)} (0선 기준 ±${f1(lim)})${crossed ? ', 0선 돌파' : ''}` };
-  }
-  {
-    let s = 0;
-    let n = 0;
-    if (pj >= 0) for (let k = pj + 1; k <= i; k++) (s += bars[k].v), n++;
-    const avg = n ? s / n : NaN;
-    bonus.volDry = { ok: n > 0 && avg < bars[pj].v, note: `반등 구간 평균 ${f1(avg)} / 급락 봉 ${pj >= 0 ? bars[pj].v : '-'}` };
+    bonus.macdZero = { ok: Math.abs(snap.macd) <= lim || (crossed && snap.macd > 0), note: `현재 MACD ${f1(snap.macd)} (0선 기준: 현재가의 ${bz.macdZeroPct}% = ±${f1(lim)})${crossed ? ', 0선 돌파' : ''}` };
   }
 
   const required = COND_KEYS.every((k) => conds[k].ok);
@@ -1169,7 +1216,8 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
   const stages = cfg.stage.on && i >= 1 ? detectStages(bars, cfg, R, M, ma5, ma20, V) : undefined;
   const stageOk = !!stages && STAGE_KEYS.every((k) => stages[k].ok);
   // [2026-12-04] stage.require: the classic detection needs all three stages too
-  const classic = required && score >= bz.minScore && !edge && (!cfg.stage.require || !cfg.stage.on || stageOk);
+  // [2026-12-06 Codex] a saved minScore above the five bonus items (6 from the six-item days) would make the classic kind impossible
+  const classic = required && score >= Math.min(bz.minScore, BONUS_KEYS.length) && !edge && (!cfg.stage.require || !cfg.stage.on || stageOk);
   // [2026-11-25] the extra setups: they make a hit of their own when the classic conditions do not
   const setups = cfg.setups.enabled ? detectSetups(bars, cfg, ma5, ma20, V, { R, M, D, ang }) : undefined;
   const setup = !classic && !edge && setups ? SETUP_KEYS.find((k) => setups[k].ok) : undefined;

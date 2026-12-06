@@ -14,7 +14,7 @@
 import { app, BrowserWindow, screen, shell } from 'electron';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'fs';
 import { join } from 'path';
-import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageCount, vwapHoldLabel, type ReboundConfig, type ReboundResult } from '../shared/rebound';
+import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel, type ReboundConfig, type ReboundResult } from '../shared/rebound';
 
 export interface AlertInfo {
   code: string;
@@ -119,6 +119,7 @@ ul{list-style:none;margin:0 0 6px;padding:0}li{white-space:nowrap;overflow:hidde
 li b{display:inline-block;width:12px}li.ok b{color:#5fd38d}li.warn{color:#ffb347}li.warn b{color:#ffb347}li.wrap{white-space:normal}li.wrap i{display:block;margin-left:12px}li.no{color:#737985}li i{font-style:normal;color:#8a909b;margin-left:6px;font-size:11px}
 h2{margin:4px 0 2px;font-size:11px;color:#9aa0aa;font-weight:normal;border-bottom:1px solid #2c3038}
 table{border-collapse:collapse;width:100%}th{text-align:left;color:#9aa0aa;font-weight:normal;padding:0 6px 0 0;white-space:nowrap}td{text-align:right}
+summary{cursor:pointer;color:#9aa0aa;font-size:11px;margin:4px 0 2px}
 footer{padding:3px 8px;color:#737985;font-size:11px;border-top:1px solid #2c3038}
 </style></head><body>
 <header><b>${esc(kindLabel(a.res))}</b><span>${esc(kst(a.at).slice(11, 19))} 감지 · 봉 ${esc(hhmm(s.t))}</span><a href="https://rebound.invalid/open/${esc(a.code)}" title="앱에서 이 종목 열기">열기</a><a href="https://rebound.invalid/close" title="닫기">✕</a></header>
@@ -126,10 +127,10 @@ footer{padding:3px 8px;color:#737985;font-size:11px;border-top:1px solid #2c3038
 <h1>${esc(a.name)} <small>(${esc(a.code)})</small></h1>
 <div class="px ${up ? 'up' : 'dn'}">${num(price, 0)}${a.changePct === undefined ? '' : ` &nbsp;${up ? '+' : ''}${num(a.changePct, 2)}%`}</div>
 ${a.res.setups ? `<h2>추가 유형${a.res.setup ? ` - 감지: ${esc(SETUP_LABEL[a.res.setup])}` : ''}</h2><ul>${setupKeysOf(a.res.setups).map((k) => `<li class="wrap ${a.res.setups![k].ok ? 'ok' : 'no'}" title="${esc(a.res.setups![k].note)}"><b>${a.res.setups![k].ok ? '✓' : '·'}</b> ${esc(SETUP_LABEL[k])}<i>${esc(a.res.setups![k].note)}</i></li>`).join('')}</ul>` : ''}
-<h2>필수 조건${a.res.setup ? ' (바닥 반등 초입 - 참고)' : ''}</h2><ul>${COND_KEYS.map((k) => li(a.res.conds[k].ok, COND_LABEL[k], a.res.conds[k].note)).join('')}</ul>
-<h2>가점 ${a.res.score}점 (기준 ${minScore}점)</h2><ul>${BONUS_KEYS.map((k) => li(a.res.bonus[k].ok, BONUS_LABEL[k], a.res.bonus[k].note)).join('')}</ul>
+${a.res.setup ? '<details><summary>바닥 반등 초입 조건 (이번 감지에 쓰이지 않음)</summary>' : ''}<h2>필수 조건</h2><ul>${COND_KEYS.map((k) => li(a.res.conds[k].ok, COND_LABEL[k], a.res.conds[k].note)).join('')}</ul>
+<h2>가점 ${a.res.score}점 (기준 ${Math.min(minScore, BONUS_KEYS.length)}점)</h2><ul>${BONUS_KEYS.map((k) => li(a.res.bonus[k].ok, BONUS_LABEL[k], a.res.bonus[k].note)).join('')}</ul>${a.res.setup ? '</details>' : ''}
 ${a.res.lowerHigh ? `<h2>추세 구조</h2><ul><li class="wrap ${a.res.lowerHigh.state === 'lh' ? 'warn' : a.res.lowerHigh.state === 'no' ? 'ok' : 'no'}" title="${esc(a.res.lowerHigh.note)}"><b>${a.res.lowerHigh.state === 'lh' ? '!' : a.res.lowerHigh.state === 'no' ? '✓' : '·'}</b> ${esc(lowerHighLabel(a.res.lowerHigh))}<i>${esc(a.res.lowerHigh.note)}</i></li></ul>` : ''}
-${a.res.stages ? `<h2>단계 판단 (낌새 → 확인 → 추세) ${stageCount(a.res.stages)}</h2><ul>${STAGE_KEYS.map((k) => `<li class="wrap ${a.res.stages![k].ok ? 'ok' : 'no'}" title="${esc(a.res.stages![k].note)}"><b>${a.res.stages![k].ok ? '✓' : '·'}</b> ${esc(STAGE_LABEL[k])}<i>${esc(a.res.stages![k].note)}</i></li>`).join('')}</ul>` : ''}
+${a.res.stages ? `<h2>단계 판단 (낌새 → 확인 → 추세) ${esc(stageSummary(a.res.stages))}</h2><ul>${STAGE_KEYS.map((k) => `<li class="wrap ${a.res.stages![k].ok ? 'ok' : 'no'}" title="${esc(a.res.stages![k].note)}"><b>${a.res.stages![k].ok ? '✓' : '·'}</b> ${esc(STAGE_LABEL[k])}<i>${esc(a.res.stages![k].note)}</i></li>`).join('')}</ul>` : ''}
 <h2>지표</h2><table>
 ${row('RSI / 시그널', `${num(s.rsi)} / ${num(s.rsiSignal)}`)}
 ${row('MACD / 시그널', `${num(s.macd)} / ${num(s.macdSignal)}`)}
