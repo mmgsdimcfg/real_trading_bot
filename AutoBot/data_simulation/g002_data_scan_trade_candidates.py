@@ -24,6 +24,14 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 요청 선별 재검토 1단계 (선정 결과는 그대로) - s1 단계별 통과 수(S0 구조 / S1 유동성 / S2 추세 / S3 과열,
+      첫 탈락 단계 1회만 셈)를 summary["s1_funnel"] / 리포트 "Selection Stages (s1)" 에 기록, 같은 순위 21~30위를
+      _D_reserve.txt 에 기록만(r016 / r031 / r004 / g060 / g011 은 읽지 않음), g062 로 picks + 예비의 섹터 / 테마 / 수급 /
+      경고 태그를 _D_tags.csv 에 기록(실패해도 picks 영향 없음). 근거: runtime/research/16_selection_rebuild,
+      AutoBot/selection_rebuild_brief_20261206.md (codex 5회 + gemini 1회 검토 - 태그류 선별 가점은 검증 이득 없음).
+    impact: scanner
+    compatibility: backward-compatible
 - [2026-12-01] type=fix owner=claude
     summary: Codex 검토 - _D_picks.txt 를 임시 파일 -> 교체로 써서 r016 / r031 이 반쯤 쓴 목록을 읽지 않게.
     impact: scanner
@@ -1677,8 +1685,20 @@ S1_MIN_AMOUNT = 5_000_000_000   # 20일 평균 거래대금 하한(원)
 S1_MAX_VS_MA20 = 0.15           # 종가가 MA20 대비 +15% 초과면 과열
 S1_MAX_RSI = 70.0               # RSI(14) 상한
 S1_MAX_PICKS = 20               # 하루 선정 상한
+# [2026-12-06] 연구 예비(사용자 결정 "20 매매 + 예비 10"): 같은 s1 순위의 21~30위를 _D_reserve.txt 에 기록만 한다.
+# 어떤 매매 경로(r016 / r031 / r004 / g060 / g011)도 이 파일을 읽지 않는다 - 자동 편입 꺼짐. 근거: 2026-06-29~11-27 재현에서
+# 30개 목록이 20개보다 일별 -0.066%p (selection_rebuild_brief_20261206.md 10장). 확장은 전진 검증 후 별도 결정.
+S1_RESERVE_PICKS = 10
 S1_KEEP_FAILS = ("price_floor", "price_ceiling", "preferred_or_spac_excluded", "derivative_etf_excluded",
                  "admin_issue_or_halt_excluded", "pattern_unknown")
+# [2026-12-06] 단계 퍼널(표시용): 종목마다 처음 걸린 단계 하나로 센다. 판정은 apply_simple_profile 그대로이고, 아래는 그 결과
+# (fail_reasons / skip_reason)를 단계로 묶기만 한다. S0 = 구조·입력 (S1_KEEP_FAILS + s1_fund_excluded).
+S1_STAGES = (
+    ("S0 구조/입력", tuple(S1_KEEP_FAILS) + ("s1_fund_excluded",)),
+    ("S1 유동성(20일 평균 거래대금)", ("s1_low_turnover",)),
+    ("S2 추세(종가 > MA20)", ("s1_below_ma20",)),
+    ("S3 과열(MA20 이격 / RSI14)", ("s1_overheated",)),
+)
 
 
 def _s1_tick_ratio(price) -> float | None:
@@ -1752,6 +1772,58 @@ def apply_simple_profile(candidates: list[dict]) -> None:
         row["score_breakdown"] = {"score": row["score"], "penalties": [], "gains": [
             {"key": "s1_volume_ratio", "value": round(50.0 * a, 2), "max": 50.0},
             {"key": "s1_low_tick_cost", "value": round(50.0 * b, 2), "max": 50.0}]}
+
+
+def s1_stage_funnel(candidates: list[dict], total: int, n_selected: int, n_reserve: int) -> dict:
+    """[2026-12-06] s1 단계 퍼널. 입력 total -> 데이터 없음(평가 전) -> 평가 중 스킵 -> S0~S3 최초 탈락(종목당 1회) -> 적격 ->
+    선정 / 예비 / 적격 미선정. 사유별 건수(복수)는 summary['fail_counts'] 가 그대로 맡는다. 합계 검산: 최초 탈락 합 + 적격 + 스킵 =
+    평가 종목 수."""
+    stage_counts = {name: 0 for name, _ in S1_STAGES}
+    other = 0
+    skipped_eval = 0
+    eligible = 0
+    for row in candidates:
+        if row.get("skip_reason") is not None:
+            skipped_eval += 1
+            continue
+        if row.get("eligible"):
+            eligible += 1
+            continue
+        fails = set(row.get("fail_reasons") or [])
+        for name, reasons in S1_STAGES:
+            if fails & set(reasons):
+                stage_counts[name] += 1
+                break
+        else:
+            other += 1
+    return {
+        "input": total,
+        "no_data": total - len(candidates),
+        "skipped_eval": skipped_eval,
+        "stages": stage_counts,
+        "other_fail": other,
+        "eligible": eligible,
+        "selected": n_selected,
+        "reserve": n_reserve,
+        "eligible_not_selected": eligible - n_selected - n_reserve,
+        "max_picks": S1_MAX_PICKS,
+        "max_reserve": S1_RESERVE_PICKS,
+    }
+
+
+def format_s1_funnel(f: dict) -> list[str]:
+    """퍼널을 사람이 읽는 줄들로 (스캔 로그 / 리포트 공용)."""
+    left = f["input"] - f["no_data"] - f["skipped_eval"]
+    out = [f"입력 {f['input']:,} -> 대상일 데이터 없음 {f['no_data']:,} / 평가 중 스킵 {f['skipped_eval']:,} -> 평가 {left:,}"]
+    for name, n in f["stages"].items():
+        left -= n
+        out.append(f"{name}: 탈락 {n:,} -> 남음 {left:,}")
+    if f.get("other_fail"):
+        left -= f["other_fail"]
+        out.append(f"기타 탈락: {f['other_fail']:,} -> 남음 {left:,}")
+    out.append(f"적격 {f['eligible']:,} -> 순위(거래량 배수 50 + 낮은 1틱 비용 50) -> 선정 {f['selected']}/{f['max_picks']}, "
+               f"연구 예비 {f['reserve']}/{f['max_reserve']} (자동 편입 꺼짐), 적격 미선정 {f['eligible_not_selected']:,}")
+    return out
 
 
 # [2026-11-28] 실거래 선정 기본값 = s1 (사용자 결정: "s1 적용해서 사용하자"). 이전 기본값은 v0 - G002_FILTER_PROFILE=v0 로 되돌릴 수 있다.
@@ -3165,11 +3237,24 @@ def render_report(data_root, target_date, config, scan_result, comparison_rows):
             ", ".join(f"{item['sector']} {item['avg_return']:+.2%} ({item['members']})" for item in scan_result.get("hot_sectors") or []) or "none",
         ),
         "",
+    ]
+    if summary.get("s1_funnel"):
+        # [2026-12-06] 선정 단계 퍼널 + 예비 (종목당 처음 걸린 단계 1회. 사유별 건수는 아래 Filter Counts)
+        lines.extend(["## Selection Stages (s1)", ""])
+        lines.extend(f"- {line}" for line in format_s1_funnel(summary["s1_funnel"]))
+        reserve = scan_result.get("reserve_rows") or []
+        lines.extend([
+            "- 연구 예비(_D_reserve.txt)는 기록만 - r016 / r031 / r004 / g060 / g011 은 읽지 않는다. "
+            "picks 밖 종목이 매매 대상에 들어오는 경로는 기존 그대로(r031 ranking 보충 / g011 수집 보충, scan_all 순서).",
+            "- 예비: " + (", ".join(f"{row['code']} {row['name']}" for row in reserve) or "없음"),
+            "",
+        ])
+    lines.extend([
         "## Ranked Picks",
         "",
         "| rank | code | name | score | price | ATR/price | vol MA20 | amount MA20 | trend | MA정배열 | RSI | up/5 | vol trend | 52w pos | listing | repeat(d) |",
         "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
+    ])
 
     for rank, row in enumerate(scan_result["selected_rows"], start=1):
         lines.append(
@@ -3927,9 +4012,13 @@ def scan(
 
     selected_rows = eligible_rows
     selection_mode = "strict_eligible"
+    reserve_rows = []
 
     if simple_profile:
-        selected_rows = eligible_rows[: min(S1_MAX_PICKS, config.max_picks or S1_MAX_PICKS)]
+        _n_pick = min(S1_MAX_PICKS, config.max_picks or S1_MAX_PICKS)
+        selected_rows = eligible_rows[:_n_pick]
+        # [2026-12-06] 연구 예비: 같은 순위의 다음 S1_RESERVE_PICKS 개 (picked 표시 없음, 매매 경로는 읽지 않음)
+        reserve_rows = eligible_rows[_n_pick:_n_pick + S1_RESERVE_PICKS]
         selection_mode = "simple_s1"
     elif config.max_picks is not None:
         # [2026-08-29] pick_diversified_top_pool -> pick_with_tie_randomization으로 교체.
@@ -4047,6 +4136,12 @@ def scan(
 
     selected = [f"{row['code']},{row['name']}" for row in selected_rows]
     summary = summarize_candidates(candidates, selected_rows, skipped)
+    if simple_profile:
+        summary["s1_funnel"] = s1_stage_funnel(candidates, total, len(selected_rows), len(reserve_rows))
+        if verbose:
+            print("\n========== 선정 단계 (s1) ==========")
+            for line in format_s1_funnel(summary["s1_funnel"]):
+                print(line)
 
     if verbose:
         print("\n========== 스캔 완료 ==========")
@@ -4079,6 +4174,7 @@ def scan(
         return {
             "selected": selected,
             "selected_rows": selected_rows,
+            "reserve_rows": reserve_rows,
             "eligible_rows": eligible_rows,
             "all_rows": all_rows,
             "summary": summary,
@@ -4258,6 +4354,21 @@ if __name__ == "__main__":
     else:
         _retire_stale_picks(out_dir / picks_filename)
 
+    # [2026-12-06] 연구 예비 21~30위 - 기록만(매매 경로는 읽지 않음). 부가 산출물이라 실패해도 picks / 적용에는 영향 없음.
+    if scan_result.get("selection_mode") == "simple_s1" and output_prefix:
+        try:
+            reserve_file = out_dir / f"_{output_prefix}_reserve.txt"
+            reserve = [f"{row['code']},{row['name']}" for row in scan_result.get("reserve_rows") or []]
+            if reserve:
+                _tmp = reserve_file.with_name(reserve_file.name + f".tmp{os.getpid()}")
+                _tmp.write_text("\n".join(reserve), encoding="utf-8")
+                os.replace(_tmp, reserve_file)
+                print(f"연구 예비 목록을 저장했습니다(자동 편입 꺼짐): {reserve_file}")
+            else:
+                _retire_stale_picks(reserve_file)
+        except Exception as exc:
+            print(f"[WARN] 연구 예비 목록 저장 실패 (스캔 결과에는 영향 없음): {exc}")
+
     try:
         from r001_define_config import FEATURE_SCAN_EXPORT_TO_R004
     except Exception:
@@ -4332,6 +4443,17 @@ if __name__ == "__main__":
             print(f"종목별 선정 이유 리포트를 저장했습니다: {reason_file}")
     except Exception as exc:
         print(f"[WARN] 종목별 선정 이유 리포트 생성 실패(스캔 결과에는 영향 없음): {exc}")
+
+    # [2026-12-06] 선정 / 예비 종목 태그(g062, 표시 전용 - 점수·탈락에 쓰지 않음) + 원천 마스터 날짜별 저장. 실패해도 영향 없음.
+    if output_prefix and scan_result.get("selection_mode") == "simple_s1":
+        try:
+            from g062_selection_tags import write_tags
+
+            tags_file = write_tags(output_prefix, data_root, out_dir, scan_result)
+            if tags_file:
+                print(f"선정 종목 태그를 저장했습니다(표시 전용): {tags_file}")
+        except Exception as exc:
+            print(f"[WARN] 선정 종목 태그(g062) 실패 (스캔 결과에는 영향 없음): {exc}")
 
     # [2026-11-30] 매매 방식별 선별 (g060, 사용자 요청): VWAP 50 / EdgeAI 50 을 picks(Select) 와 겹치지 않게 골라
     # _D_vwap_picks.txt / _D_edgeai_picks.txt / _D_method_selection.md 를 쓴다. 부가 산출물 - 실패해도 picks / 감시목록에는 영향 없음.
