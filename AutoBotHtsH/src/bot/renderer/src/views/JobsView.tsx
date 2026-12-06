@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - Edge AI 재학습: first step exit_search (g062 청산값 탐색 - the exits are learned, not set by hand)
  * - [2026-12-06] type=fix - Edge AI 재학습: no date picker (the job takes no date - g013 builds every day not built yet,
  *   g014 validates on the whole dataset and trains the model on the last 60 trading days); a note says so instead.
  * - [2026-12-06] type=feat - 미수집일 수집: "Edge AI 종목만" chip (r021 --edge-only: the day's and the next day's Edge AI codes,
@@ -128,7 +129,7 @@ const oldestMark = (m: Record<string, unknown> | undefined) => {
 
 const DESC: Record<string, string> = {
   postclose: '기준일을 고르고 실행할 단계를 체크 · ① 데이터 수집(g001) - 분봉·일봉 + 일봉 이력(g025) + HI52 신호 기록(g042) + 52주 고점 기록(g048) + HI52 모의계좌(g049) + VWAP 재돌파 기록(g055) → ② 종목 선별(g002) + 선정 성과 기록(g047) + 선정 병행 기록(g061) → ③ 감시목록 반영(r004) · 앞 단계를 끄면 그 산출물이 이미 있어야 합니다',
-  edge_ai: 'Edge AI 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀 · 날짜 선택 없음: 데이터셋은 아직 만들지 않은 날짜 전부, 검증은 데이터셋 전체 기간, 배포 모델은 최근 60거래일로 학습',
+  edge_ai: 'Edge AI 청산값 탐색(익절 / 손절 / 보유 시간을 검증으로 선택) → 데이터셋 생성 → 학습 → 점검 · CPU 많이 씀 · 날짜 선택 없음: 데이터셋은 아직 만들지 않은 날짜 전부, 검증은 데이터셋 전체 기간, 배포 모델은 최근 60거래일로 학습',
   universe: '수집 대상 종목 목록(g004) 갱신 · 신규상장/상장폐지/위험종목',
   backfill: '기간 안의 미수집 거래일(주말·휴장일·오늘 제외)을 최근 날짜부터 이전 날짜로 연속 수집 · 날짜마다 데이터 수집(g001) + 일봉 이력(g025) · 종목 선별·감시목록·전진 기록은 하지 않음 · KIS API 전 종목, 하루치도 오래 걸림 (약 40분) · "Edge AI 종목만"을 켜면 Edge AI 재학습에 쓰는 종목만 받음 (하루 약 300종목, 3~4분, 일봉 이력 제외)',
   collect: '분봉·일봉 데이터 수집 · KIS API 전 종목 (오래 걸림)',
@@ -155,7 +156,7 @@ const logProgress = (lines: string[] | undefined): { i: number; n: number } | nu
 /** dot kind of a job state (left list) */
 const dotKind = (st: string | undefined) => (st === 'running' ? 'run' : st === 'done' ? 'ok' : st === 'failed' || st === 'done_with_errors' ? 'fail' : 'none');
 
-const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)', edge_codes: 'Edge AI 대상 종목(g013)', collect_codes: 'Edge AI 종목 수집(g001)' };
+const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', exit_search: 'Edge AI 청산값 탐색(g062)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)', edge_codes: 'Edge AI 대상 종목(g013)', collect_codes: 'Edge AI 종목 수집(g001)' };
 
 /** state as a dot + text (.st), colored by kind */
 function stateClass(st: string | undefined) {

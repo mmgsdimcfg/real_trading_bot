@@ -24,6 +24,11 @@ current_meta.json whose "model_file" points at it. The meta file alone selects t
 publish interrupted at any point) never pairs a new booster with an old threshold/promoted flag.
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 결정 "Edge AI 청산 기준은 학습으로 도출한 값" - 필터 모델(--role gate)의 데이터셋은 g013.gate_label()(g062 청산값
+      탐색의 gate 선택), 매매 모델은 live_label()(trade 선택) 라벨로 고른다. 배포 meta 의 label 이 그 값이고 r022 / r006 이 그것을 쓴다.
+    impact: sim (r021 edge_ai)
+    compatibility: backward-compatible (선택 파일이 없으면 종전 기본 라벨)
 - [2026-11-27] type=feat owner=claude
     summary: Edge AI 재설계 (2)(3) - vwap_indicator_review_20261126.md 2 / 6 / 7. 모델을 둘로 나눈다(사용자 결정: 규칙 매매
       필터는 지금처럼 유지).
@@ -83,7 +88,7 @@ import r001_define_config as cfg  # noqa: E402
 from r011_edge_ai import FEATURE_NAMES, FEATURE_VERSION, NO_TRADE_THRESHOLD, TRADE_MODEL_SUBDIR, fund_codes_in  # noqa: E402
 
 sys.path.insert(0, str(HERE))
-from g013_edge_ai_dataset import DEFAULT_LABEL, live_label  # noqa: E402
+from g013_edge_ai_dataset import gate_label, live_label  # noqa: E402  [2026-12-06] both = g062's exit choice
 
 EDGE_AI_DIR = Path(getattr(cfg, "EDGE_AI_DIR", Path(cfg.RUNTIME_ROOT) / "edge_ai"))
 
@@ -476,7 +481,7 @@ def main() -> None:
                   f"(g013_edge_ai_dataset.py --live-label)", flush=True)
             return
     else:
-        tags = label_tags(tags, DEFAULT_LABEL) or tags
+        tags = label_tags(tags, gate_label()) or tags
     if not tags:
         raise SystemExit(f"no dataset for feature v{FEATURE_VERSION} under {root}")
     ds_dir = tags[-1]

@@ -33,6 +33,13 @@ Run:
 
 Update log:
 - [2026-12-06] type=feat owner=claude
+    summary: 사용자 결정 "수동으로 지정한 익절 / 손절 / 기준값은 모두 무시, 삭제 - 학습으로 도출한 값을 사용" - 라벨의 tp / sl /
+      horizon 을 g062 청산값 탐색의 선택(<edge_ai>/exit_choice.json: gate = 필터 모델, trade = 매매 모델)에서 읽는다. 앱의
+      EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN 은 더 읽지 않는다. 선택이 아직 없을 때만 DEFAULT_LABEL(+2 / -1.77 / 400). 청산값만
+      다른 새 태그는 같은 생성 설정의 다른 태그(donor)에 그날 파일이 있으면 피처를 그대로 쓰고 라벨만 다시 계산한다(피처 재계산 없음).
+    impact: sim (r021 edge_ai: exit_search -> edge_dataset / trade_dataset)
+    compatibility: 라벨이 바뀌면 새 데이터셋 태그 (옛 태그 그대로 둠)
+- [2026-12-06] type=feat owner=claude
     summary: 사용자 요청 "Edge AI 학습에 필요한 데이터만 수집" (실험: 하루 학습 종목 50 -> 116개에서 OOS AUC 0.711 -> 0.712 로
       변화 없음, 수집은 3260종목 40분 중 학습에 쓰는 건 150종목). --edge-codes D --out F: D 의 universe 와 다음 거래일의
       universe(그날은 D 폴더의 daily.csv 를 읽는다)의 합집합을 F 에 쓴다 - g001 --codes-file 의 입력. g001 의 일부 수집 표시
@@ -121,24 +128,34 @@ TRIGGER_CACHE_BARS = 200   # r003 1m cache cap (_merge_bar_frame) - the live tri
 GEN_PARAM_KEYS = ("tp", "sl", "horizon", "slip_ticks", "min_gap", "min_turnover", "min_price", "max_codes")
 
 
+# [2026-12-06] only until g062 has written its first choice (exit_choice.json) - the labels come from that walk-forward choice
 DEFAULT_LABEL = {"tp": 2.0, "sl": 1.77, "horizon": 400}
+EXIT_CHOICE_FILE = EDGE_AI_DIR / "exit_choice.json"
+
+
+def chosen_label(role: str) -> dict:
+    """[2026-12-06] the exits g062 chose for a role ("gate" = the rule-trade filter model, "trade" = the Edge AI trade model):
+    tp / sl in %, horizon in minutes. DEFAULT_LABEL when there is no choice (yet) or it is unreadable."""
+    try:
+        ch = json.loads(EXIT_CHOICE_FILE.read_text(encoding="utf-8")).get(role) or {}
+        out = {k: float(ch[k]) for k in ("tp", "sl", "horizon")}
+        if not all(math.isfinite(v) and v > 0 for v in out.values()):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        out = dict(DEFAULT_LABEL)
+    out["horizon"] = int(round(out["horizon"]))
+    return out
+
+
+def gate_label() -> dict:
+    """[2026-12-06] the filter model's label (g013 default, g014 --role gate)"""
+    return chosen_label("gate")
 
 
 def live_label(config=cfg) -> dict:
-    """[2026-11-27] The exits the Edge AI trades use right now: r001 EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT / EDGE_ONLY_HORIZON_MIN
-    (%, minutes; the control tab values, live overrides applied) where > 0, else DEFAULT_LABEL. --live-label labels the dataset
-    with these, so the trade model (g014 --role trade) is trained and judged on the exits that are really used (before: always
-    +2 / -1.77 / 400 while the trades ran +3 / -1.27 / 300). A changed exit makes a new dataset tag, built from scratch."""
-    out = dict(DEFAULT_LABEL)
-    for key, name in (("tp", "EDGE_ONLY_TP_PCT"), ("sl", "EDGE_ONLY_SL_PCT"), ("horizon", "EDGE_ONLY_HORIZON_MIN")):
-        try:
-            v = float(getattr(config, name, 0) or 0)
-        except (TypeError, ValueError):
-            v = 0.0
-        if math.isfinite(v) and v > 0:
-            out[key] = v
-    out["horizon"] = int(round(out["horizon"]))
-    return out
+    """[2026-11-27] The exits the Edge AI trades use (--live-label, g014 --role trade). [2026-12-06] g062's "trade" choice -
+    the app's EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN are no longer read (user 2026-12-06). `config` is kept for callers."""
+    return chosen_label("trade")
 
 
 def generation_params(args) -> dict:
@@ -434,6 +451,73 @@ def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily
     return events
 
 
+LABEL_COLUMNS = ("entry_px", "exit_px", "exit_reason", "hold_bars", "net_ret", "y", "mfe_pct", "mae_pct", "fwd_10", "fwd_30",
+                 "fwd_60", "run_mfe_pct", "run_stopped", "run_tp_bars", "y_tp")
+
+
+def donor_file(trade_date: str, args) -> Path | None:
+    """[2026-12-06] events_D of another dataset tag made with the same generation settings except tp / sl / horizon (so the
+    same entries and features): a label change then needs no feature computation."""
+    want = {k: v for k, v in generation_params(args).items() if k not in ("tp", "sl", "horizon")}
+    me = dataset_tag(args)
+    root = EDGE_AI_DIR / "dataset"
+    try:
+        dirs = sorted((d for d in root.iterdir() if d.is_dir() and d.name != me and d.name.startswith(f"v{FEATURE_VERSION}_")),
+                      key=lambda d: d.stat().st_mtime, reverse=True)
+    except OSError:
+        return None
+    for d in dirs:
+        f = d / f"events_{trade_date}.csv.gz"
+        if not f.exists():
+            continue
+        try:
+            got = json.loads((d / "params.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if all(got.get(k) == v for k, v in want.items()):
+            return f
+    return None
+
+
+def relabel_day(donor: Path, trade_date: str, args, out_path: Path, started: float) -> tuple[str, int, float]:
+    """[2026-12-06] the donor day's events with labels for this tag's exits (g013.triple_barrier / run_up on the day's bars)"""
+    day_dir = DATA_ROOT / trade_date
+    source_before = _source_state(day_dir)
+    df = pd.read_csv(donor, dtype={"date": str, "code": str})
+    minute_files = _index_dir(day_dir, "_10s.txt")
+    keep = np.zeros(len(df), bool)
+    labels: dict[str, list] = {c: [None] * len(df) for c in LABEL_COLUMNS}
+    for code, sub in df.groupby("code"):
+        f = minute_files.get(str(code).zfill(6)) or minute_files.get(code)
+        bars = load_minute_bars(f) if f else None
+        raw = session_raw_1min(bars, pd.Timestamp(trade_date)) if bars is not None else None
+        if raw is None:
+            continue
+        idx = {t.strftime("%Y-%m-%d %H:%M:%S"): k for k, t in enumerate(raw.index)}
+        o, h, l, c = (raw[col].to_numpy(float) for col in ("open", "high", "low", "close"))
+        times = raw.index.time
+        for row, ts in zip(sub.index, sub["ts"]):
+            i = idx.get(ts)
+            lab = triple_barrier(o, h, l, c, times, i, args) if i is not None else None
+            if lab is None:
+                continue
+            keep[row] = True
+            for col in LABEL_COLUMNS:
+                labels[col][row] = lab.get(col)
+    for col in LABEL_COLUMNS:
+        df[col] = labels[col]
+    df = df[keep]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out_path.with_suffix(".tmp.gz")
+    df.to_csv(tmp, index=False, compression="gzip")
+    if _g001_collecting(day_dir) or _source_state(day_dir) != source_before:
+        tmp.unlink(missing_ok=True)
+        print(f"[WARN] {trade_date}: g001 changed the source while relabelling - not saved", flush=True)
+        return trade_date, -1, time.time() - started
+    os.replace(tmp, out_path)
+    return trade_date, len(df), time.time() - started
+
+
 def build_live_day(trade_date: str, args) -> int:
     src = EDGE_AI_DIR / "live" / f"edge_ai_{trade_date}.jsonl"
     if not src.exists():
@@ -513,6 +597,9 @@ def build_day(task) -> tuple[str, int, float]:
     config = build_strategy_config(cfg)
     panel = load_panel(EDGE_AI_DIR / "cache" / "turnover_panel.csv")
     events = load_entry_events(args.events_file, trade_date) if getattr(args, "events_file", None) else None
+    donor = donor_file(trade_date, args) if events is None else None
+    if donor is not None:  # [2026-12-06] same events and features, other exits: only the labels are computed again
+        return relabel_day(donor, trade_date, args, out_path, started)
     codes = sorted(events) if events is not None else universe_for(trade_date, panel, args)
     gap = coverage_gap(trade_date, codes)
     if gap:  # [2026-12-06] a partial g001 day without every universe code: not saved (retried on the next run)
@@ -686,12 +773,13 @@ def main() -> None:
     p.add_argument("--dates", nargs="*", help="YYYYMMDD list (default: every data folder)")
     p.add_argument("--rebuild", action="store_true", help="rebuild days that already have a file")
     p.add_argument("--workers", type=int, default=3)
-    p.add_argument("--tp", type=float, default=DEFAULT_LABEL["tp"], help="take-profit barrier %%")
+    lab = gate_label()  # [2026-12-06] g062's choice for the filter model
+    p.add_argument("--tp", type=float, default=lab["tp"], help="take-profit barrier %% (default: g062 exit choice)")
     # [2026-11-12] defaults follow the manual-sell regime (r001 AUTO_SELL_MODE="stop_only"): the only automatic exit is the
     # stop at -2% net (about -1.77% in price) and nothing is sold by time, so the label watches until FORCE_EXIT (15:15).
     # Old label: --sl 1.7 --horizon 60.
-    p.add_argument("--sl", type=float, default=DEFAULT_LABEL["sl"], help="stop-loss barrier %% (-2%% net of costs = AUTO_SELL_STOP_NET_PCT)")
-    p.add_argument("--horizon", type=int, default=DEFAULT_LABEL["horizon"], help="time barrier in 1m bars (400 = to the 15:15 force exit)")
+    p.add_argument("--sl", type=float, default=lab["sl"], help="stop-loss barrier %% (default: g062 exit choice)")
+    p.add_argument("--horizon", type=int, default=lab["horizon"], help="time barrier in 1m bars (default: g062 exit choice)")
     p.add_argument("--live-label", action="store_true",
                    help="[2026-11-27] --tp / --sl / --horizon = the exits the Edge AI trades use now (live_label) - trade model dataset")
     p.add_argument("--slip-ticks", type=int, default=1)

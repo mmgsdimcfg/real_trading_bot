@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - ControlState.paperExit removed (server EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN deleted, user 2026-12-06)
  * - [2026-12-06] type=feat - backfill Edge AI codes only: JobStartOpts.edgeOnly, JobMissingInfo.edge_only, JobRun.args.edge_only
  * - [2026-12-05] type=feat - Data job backfill (미수집일 수집, user 2026-12-05): JOB_NAMES + 'backfill', JobStartOpts.since,
  *   days, JobMissingInfo (r016 `job missing`), JobStep.date, JobRun.args since / days / dates
@@ -311,8 +312,6 @@ export interface ControlState {
   dayClose?: PaperModeState;
   /** [2026-11-27] server RULE_TRADE_VARIANT ('normal' / 'extended') - undefined until read / older server */
   ruleVariant?: PaperModeState;
-  /** [2026-11-25] server EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN (paper exits, 0 = the model's label) - undefined until read / older server */
-  paperExit?: PaperExitState;
   /** [2026-11-25] server RULE_EXIT_TP_PCT / SL_PCT / HORIZON_MIN (the rule strategy's own exit bounds, 0 = not applied) - older server: undefined */
   ruleExit?: PaperExitState;
   /** [2026-11-25] server EDGE_LIVE_ORDERS ('true' = Edge AI live orders beside the rule strategy) - undefined until read / older server */

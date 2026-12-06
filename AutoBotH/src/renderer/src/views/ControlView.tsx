@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - (user 2026-12-06: 수동 지정 익절 / 손절은 모두 삭제, 학습으로 도출한 값을 쓴다) Edge AI 카드의 청산 방식 입력칸
+ *   (PaperExitEdit, server EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN) -> EdgeExitLearned: 모델 라벨(서버 g062 선택 -> g014 학습)을 표시만
  * - [2026-12-05] type=feat - Bot line: "· 한도 밖 N종목" (r016 collector.over_cap - watch codes after the 40th, never subscribed by g011);
  *   구독 누락 counts only the first 40 now
  * - [2026-12-04] type=feat - (user 2026-12-04) 매매 시간 per method: each method card has its own 매매 시간 (server RULE_ / EDGE_ /
@@ -79,7 +81,7 @@
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitChanges, paperExitInput, type PaperExitKind, type PaperExitState, comboChanges, comboLabel, TRADE_KIND_KO, type TradeKind, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboChanges, comboLabel, TRADE_KIND_KO, type TradeKind, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos } from '../../../shared/methodUnits';
@@ -1125,7 +1127,7 @@ export function ControlView() {
         <p className="muted small tm-units-note">
           각 방식은 ON / OFF 로 켜고, ON 이면 규칙 매매는 Normal · Extended, Edge AI / VWAP 매매는 가상 · 실전 중 하나를 고릅니다. 매매 방식은 r003 을 "정지"한 뒤에 바꿀 수 있고, 다음 시작부터 적용됩니다. 아래 카드는 방식별 청산 · 한도 설정입니다.
         </p>
-        {(normalMode || (tradeMode === 'edge' && control.paperExit)) && (
+        {(normalMode || tradeMode === 'edge') && (
           <div className="tm-grid">
             {normalMode && (
               <div className={`tm-card${rulesOn ? ' on' : ''}`}>
@@ -1312,10 +1314,10 @@ export function ControlView() {
                     )}
                   </div>
                 )}
-                {control.paperExit && (paperOn || liveHeld || liveRunning) && (
+                {(paperOn || liveHeld || liveRunning) && (
                   <div className="tm-sec">
                     <div className="tm-lab">청산 방식</div>
-                    <PaperExitEdit st={control.paperExit} model={edgeModel || null} real={liveOn || liveRunning || liveHeld} disabled={busy || !connected || modeBusy} />
+                    <EdgeExitLearned model={edgeModel} />
                   </div>
                 )}
                 {paperOn && (
@@ -1501,7 +1503,7 @@ export function ControlView() {
                 )}
               </div>
             )}
-            {tradeMode === 'edge' && control.paperExit && (
+            {tradeMode === 'edge' && (
               <div className="tm-card on">
                 <div className="tm-top">
                   <Ico n="edge" />
@@ -1512,7 +1514,7 @@ export function ControlView() {
                 </div>
                 <div className="tm-sec">
                   <div className="tm-lab">청산 방식</div>
-                  <PaperExitEdit st={control.paperExit} model={edgeModel || null} real disabled={busy || !connected || modeBusy} />
+                  <EdgeExitLearned model={edgeModel} />
                 </div>
               </div>
             )}
@@ -1751,13 +1753,6 @@ const EXIT_LAB: Record<PaperExitKind, string> = { tp: '익절', sl: '손절', ho
 const exitText = (k: PaperExitKind, v: number | null | undefined): string =>
   v === null || v === undefined ? '?' : k === 'tp' ? `+${v}%` : k === 'sl' ? `-${v}%` : `${v}분`;
 
-/** [2026-11-25] the Edge AI exits (server r001 EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT / EDGE_ONLY_HORIZON_MIN), one place for the paper
- *  runner (r022) and the edge strategy's real sells (r006 _e10~_e12). An empty box = 0 = paper: the model's label (the placeholder),
- *  edge: the server's EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES. Paper: new paper buys after the next r003 start (open paper
- *  positions keep theirs); edge: every evaluation after the restart, held positions too. real = the server runs the edge strategy
- *  [2026-11-25] user: the boxes looked filled but Backspace did nothing - they were empty and showed the model's value as the
- *  placeholder. Now a box holds real text: the stored value, or (stored 0, paper) the model's value it stands for; that text can be
- *  erased like any input. An empty box is not saved (a notice says so); typing 0 stores 0 = the model's / server's value */
 /** [2026-12-04] 매매 시간 per method (user 2026-12-04) */
 const HOURS_METHODS: NxtMethod[] = ['rule', 'edge', 'vwap'];
 const HOURS_KO = (all: boolean) => (all ? '프리 / 애프터 + 정규장' : '정규장만');
@@ -1777,104 +1772,30 @@ function useCloseText(m: NxtMethod): string {
   return closeTextOf(methodNxtOn(control.nxt, m), control.dayClose ? control.dayClose.effective !== 'false' : true);
 }
 
-function PaperExitEdit({ st, model, real, disabled }: { st: PaperExitState; model: EdgeModelInfo | null; real: boolean; disabled: boolean }) {
-  const closeText = useCloseText('edge');
-  const modelOf = (k: PaperExitKind) => (model ? model[k] : null);
-  /** the number a box shows for the stored value: the value itself, or (stored 0, paper) the model's value in use; 0 = nothing to show */
-  const shown = (k: PaperExitKind): number => {
-    if (st[k].effective > 0) return st[k].effective;
-    const m = real ? null : modelOf(k);
-    return typeof m === 'number' && m > 0 ? m : 0;
-  };
-  const fromState = (): Record<PaperExitKind, string> => ({
-    tp: shown('tp') > 0 ? String(shown('tp')) : '',
-    sl: shown('sl') > 0 ? String(shown('sl')) : '',
-    horizon: shown('horizon') > 0 ? String(shown('horizon')) : '',
-  });
-  const [text, setText] = useState(fromState);
-  const [saving, setSaving] = useState(false);
-  const stKey = PAPER_EXIT_KINDS.map((k) => `${st[k].effective}:${shown(k)}`).join(',');
-  useEffect(() => setText(fromState()), [stKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const vals = { tp: paperExitInput('tp', text.tp), sl: paperExitInput('sl', text.sl), horizon: paperExitInput('horizon', text.horizon) };
-  const bad = PAPER_EXIT_KINDS.filter((k) => vals[k] === null);
-  /** an empty box is not a value: nothing is saved while one is empty */
-  const empty = PAPER_EXIT_KINDS.filter((k) => text[k].trim() === '');
-  /** a box still showing what the state gave it (the stored value, or the model's value standing for a stored 0) */
-  const same = (k: PaperExitKind) => vals[k] === st[k].effective || vals[k] === shown(k);
-  /** fresh state with an empty box (stored 0 and no value to show): nothing was erased, so no "변경됨" */
-  const touched = PAPER_EXIT_KINDS.some((k) => text[k].trim() !== (shown(k) > 0 ? String(shown(k)) : ''));
-  const changed = !bad.length && !empty.length && PAPER_EXIT_KINDS.some((k) => !same(k));
-  const pending = PAPER_EXIT_KINDS.some((k) => st[k].running !== null && (st[k].pending || st[k].running !== st[k].effective));
-  /** what a stored value means: the set value, or the model's */
-  const meaning = (k: PaperExitKind, v: number) =>
-    v > 0 ? exitText(k, v) : real ? '서버 기본값 (EDGE_TP_PCT 등)' : `모델 값 ${exitText(k, modelOf(k))}`;
-  const save = async () => {
-    if (!changed) return;
-    // a box the user did not change keeps what is stored (a stored 0 stays 0, not the model's value shown for it)
-    const v = Object.fromEntries(PAPER_EXIT_KINDS.map((k) => [k, same(k) ? st[k].effective : vals[k]])) as Record<PaperExitKind, number>;
-    const lines = PAPER_EXIT_KINDS.map((k) => `${EXIT_KO[k]}: ${meaning(k, v[k])}`).join('\n');
-    const custom = PAPER_EXIT_KINDS.some((k) => v[k] > 0);
-    const note =
-      custom ? '\n\n모델 확률은 모델 라벨 기준(익절/손절/시간)으로 학습된 값이라, 기준을 바꾸면 확률의 뜻과 어긋납니다.' : '';
-    if (
-      !window.confirm(
-        real
-          ? `Edge AI 청산 기준 (실제 주문)\n\n${lines}${note}\n\nEdge AI 실제 매도 기준이 바뀝니다. r003 재시작 후부터 이미 보유한 종목에도 적용됩니다.\n${edgeLiveExitNote(closeText)}\n(Edge AI 단독 방식 edge 는 자동 매도가 전체일 때만 적용) 바꿀까요?`
-          : `Edge AI 청산 기준 (가상 매매)\n\n${lines}${note}\n\n실제 주문은 없습니다. r003 재시작 후 새 가상 매수부터 적용되고, 이미 있는 가상 보유는 매수 때 정한 기준 그대로입니다. 가상 매매와 Edge AI 실주문 방식이 같은 값을 씁니다. 바꿀까요?`,
-      )
-    )
-      return;
-    setSaving(true);
-    try {
-      const r = await window.api.ctlSet(paperExitChanges(v), { quick: true });
-      if (!r.ok) window.alert(`Edge AI 청산 기준을 바꾸지 못했습니다:${r.error || JSON.stringify(r.data?.rejected || {})}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const box = (k: PaperExitKind) => (
-    <ExitField kind={k} label={EXIT_LAB[k]} sign={EXIT_SIGN[k]} unit={EXIT_UNIT[k]} bad={vals[k] === null} has={text[k].trim() !== ''}>
-      <input
-        type="text"
-        inputMode="decimal"
-        value={text[k]}
-        placeholder="입력"
-        disabled={disabled || saving}
-        aria-invalid={vals[k] === null}
-        onChange={(e) => setText((t) => ({ ...t, [k]: e.target.value }))}
-        onKeyDown={(e) => e.key === 'Enter' && void save()}
-      />
-    </ExitField>
-  );
+/** [2026-12-06] the Edge AI exits in use, read only (user 2026-12-06: the hand-set values are deleted, the learned ones are used): the
+ *  label of the Edge AI model in use (trade model, else the filter model) - the server's g062 walk-forward search chose it and g014
+ *  trained on it; the paper runner (r022) and the edge sells (r006 _e10~_e12) read the same label. No model: the server's safety
+ *  values (EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES) for held positions, no new buys. */
+function EdgeExitLearned({ model }: { model: EdgeModelInfo | null | undefined }) {
+  const text = edgeExitLearnedText(model);
   return (
     <div
-      className="xf-wrap"
-      title={`Edge AI 청산 기준 - 가상 매매와 Edge AI 실주문 공통 (서버 EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT / EDGE_ONLY_HORIZON_MIN). 가격 기준(수수료 제외). 빈칸은 저장되지 않습니다. 0 = 가상: 모델 값, 실주문: 서버 기본(+2.0% / -1.7% / 60분). 규칙 매매는 위의 규칙 매매 줄을 씁니다. 익절·손절 0~30%, 보유 시간 0~720분. r003 재시작 후 적용`}
+      className="tm-notes"
+      title={
+        'Edge AI 청산 기준 - 학습으로 정한 값 (가상 매매와 Edge AI 실주문 공통).\n' +
+        '서버 g062 가 익절 / 손절 / 보유 시간 후보를 walk-forward 로 검증해 고르고, g014 가 그 값으로 모델을 학습합니다. 앱에서 바꾸지 않습니다.\n' +
+        '새 모델은 Edge AI 재학습 후 r003 이 1분 안에 다시 읽습니다 (새 가상 매수부터, 이미 있는 가상 보유는 매수 때 값 그대로).'
+      }
     >
-      <div className="xf-set">
-        {box('tp')}
-        {box('sl')}
-        {box('horizon')}
-        <button className="xf-apply" disabled={disabled || saving || !changed} onClick={() => void save()}>
-          적용
-        </button>
-      </div>
-      <div className="tm-notes">
-      {changed && <span className="dirty-note">변경 사항이 있습니다 · 적용을 눌러 저장</span>}
-      {empty.length > 0 && (
-        <span className={touched ? 'badge-warn' : 'muted small'} title="빈칸은 저장할 수 없습니다. 모델 값(가상) / 서버 기본값(실주문)을 쓰려면 0 을 입력하세요">
-          {touched
-            ? `${empty.map((k) => EXIT_KO[k]).join(', ')} 빈칸은 저장되지 않습니다 · 값을 입력하세요 (0 = ${real ? '서버 기본값' : '모델 값'})`
-            : `저장된 값 없음 - 지금은 ${real ? '서버 기본값' : '모델 값'}으로 동작 · 바꾸려면 값을 입력하세요`}
+      {model === undefined ? (
+        <span className="muted small">모델 정보를 읽는 중…</span>
+      ) : text ? (
+        <span>
+          {text} <span className="muted small">· 학습 값 (모델 {model!.role === 'trade' ? 'Edge AI 매매' : '규칙 필터'} {model!.created.slice(0, 10)}){model!.noTrade ? ' · 지금 모델은 매수 안 함 (검증된 기대 수익 없음)' : ''}</span>
         </span>
+      ) : (
+        <span className="badge-warn">모델 라벨을 읽지 못했습니다 - 서버 안전값(EDGE_TP_PCT 등)으로 보유분만 청산, 신규 매수 없음</span>
       )}
-      {bad.length > 0 && <span className="badge-warn">{bad.map((k) => EXIT_KO[k]).join(', ')} 값 확인</span>}
-      {pending && (
-        <span className="badge-warn">
-          → r003 재시작 후 적용 (실행 중: {PAPER_EXIT_KINDS.map((k) => meaning(k, st[k].running ?? st[k].effective)).join(' / ')})
-        </span>
-      )}
-      </div>
     </div>
   );
 }

@@ -21,6 +21,11 @@ Update log format (append only):
 
 Update log:
 - [2026-12-06] type=feat owner=claude
+    summary: 사용자 결정 "Edge AI 익절 / 손절은 학습으로 도출한 값" - EdgeOnlyRunner 에 EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN 을 더 넘기지
+      않는다 (r001 에서 삭제). 가상 매수의 청산은 모델 라벨, Edge AI 실주문은 r006 edge_exit_values(모델 라벨).
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible
+- [2026-12-06] type=feat owner=claude
     summary: 사용자 요청("r003에 60초 체결·잔량 대기 매수 적용") - 정규장 규칙 매수 신호를 바로 주문하지 않고 api.buy_flow_waits 에 넣고(최대 r001 RULE_BUY_FLOW_WAIT_SECONDS=60초),
       종목 루프 한 걸음마다 _poll_flow_waits 가 g011 틱 파일(r032_buy_flow_wait.read_flow)을 본다: 10초 체결 불균형 >= 0.3 이고 매수1잔량 >= 매도1잔량이면 그때
       주문, 아니면 60초에 주문(건너뛰지 않음), 틱 파일 없으면 바로 주문. 대기 중 신규 매수 시간이 끝나면 주문 없이 예약(traded_today) 해제. 주문 + 기록은
@@ -3248,11 +3253,7 @@ def _make_edge_only_runner(date_str: str):
                                 log_only=bool(getattr(_cfg_mod, "EDGE_ONLY_LOG_ONLY", False)) or _edge_live_config_ok()[0],
                                 # [2026-11-25] paper NXT follows the trading hours (nxt_trading_enabled), not EDGE_ONLY_NXT
                                 nxt=bool(nxt_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
-                                close_only=close_only,
-                                # [2026-11-25] user-set exits of new paper buys (0 = the model's label)
-                                tp_pct=getattr(_cfg_mod, "EDGE_ONLY_TP_PCT", 0.0),
-                                sl_pct=getattr(_cfg_mod, "EDGE_ONLY_SL_PCT", 0.0),
-                                horizon_min=getattr(_cfg_mod, "EDGE_ONLY_HORIZON_MIN", 0))
+                                close_only=close_only)  # [2026-12-06] exits = the model's label (no user-set values)
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes
         # [2026-11-20] the day's KRX tick files also price the paper positions r003 did not evaluate (poll_orphans)

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-06] type=feat - v2.3.70_001: Edge AI 청산 기준(익절 / 손절 / 보유 시간)을 앱에서 정하지 않음 - 직접 넣던 값(+3% / -1.27% / 300분)을 서버에서 삭제하고, 서버 g062 가 후보 294개를 walk-forward 로 검증해 고른 값으로 모델을 학습해 그 라벨을 씀. 제어 탭의 Edge AI \"청산 방식\" 입력칸은 학습 값 표시로 바뀜, 데이터 작업 Edge AI 재학습에 첫 단계 \"Edge AI 청산값 탐색(g062)\" 추가",
     "[2026-12-06] type=fix - v2.3.69_002: 데이터 작업 Edge AI 재학습 - 의미 없던 날짜 선택 칸을 없애고 \"데이터셋: 아직 만들지 않은 날짜 전부 · 검증: 전체 기간 · 모델: 최근 60거래일\" 안내로 바꿈 (이 작업은 날짜를 받지 않음)",
     "[2026-12-06] type=feat - v2.3.69_001: 데이터 작업 미수집일 수집 - \"Edge AI 종목만\" 선택 추가: Edge AI 재학습에 쓰는 종목만 수집 (그날과 다음 거래일의 학습 대상, 하루 약 300종목 / 전 종목 약 40분 -> 3~4분, 일봉 이력 제외). 그렇게 받은 날은 \"(Edge AI만)\"으로 표시되고 나중에 전체 수집하면 받은 종목은 건너뜀",
     "[2026-12-06] type=fix - v2.3.68_005: 데이터 작업 미수집일 수집 - 한 날짜 수집이 실패해도 남은 날짜를 계속 수집 (실패한 날짜는 끝에 모아 \"일부 실패\"로 표시), 수집 완료 표시가 있어도 실패 종목이 남은 날은 미수집으로 보고 \"(N종목 실패)\"로 표시 (실패 종목만 다시 받음)",
@@ -248,7 +249,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.69",
+  "version": "2.3.70",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -296,7 +297,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

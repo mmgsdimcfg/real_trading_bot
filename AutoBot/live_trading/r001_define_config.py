@@ -2,6 +2,12 @@
 
 # Update log
 # - [2026-12-06] type=feat owner=claude
+#     summary: 사용자 결정 "Edge AI 손절 / 익절 기준은 수동 지정값을 모두 무시, 삭제하고 학습으로 도출한 값을 사용" - EDGE_ONLY_TP_PCT /
+#       EDGE_ONLY_SL_PCT / EDGE_ONLY_HORIZON_MIN 삭제. Edge AI 가상 매매(r022)와 실주문(r006 _e10~_e12)은 쓰는 모델의 라벨(g062 청산값
+#       탐색 -> g013 / g014)을 쓴다. EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES 는 모델 메타가 없을 때 보유분 안전값으로만 남김.
+#     impact: live (r003 재시작 후). live_overrides 에 남은 옛 키는 [WARN] 으로 무시된다 (r016 unset 으로 지움)
+#     compatibility: breaking (앱의 Edge AI 청산 입력칸 없어짐 - 앱 2.3.70 / 1.1.40)
+# - [2026-12-06] type=feat owner=claude
 #     summary: 사용자 요청 - 규칙 매매 체결·잔량 대기 매수 RULE_BUY_FLOW_WAIT_SECONDS(60) / RULE_BUY_FLOW_OFI10_MIN(0.3) / RULE_BUY_FLOW_L1IMB_MIN(0.0) / RULE_BUY_FLOW_STALE_SECONDS(30) 신설. 정규장 규칙 매수 신호 뒤 최대 60초 안에 10초 체결 불균형 >= 0.3 이고 매수1잔량 >= 매도1잔량인 첫 순간 주문, 안 되면 60초에 주문 (research 17 r003_timing: 거래당 약 +0.04%p).
 #     impact: live (r003 재시작 후)
 #     compatibility: backward-compatible (롤백: r016 set RULE_BUY_FLOW_WAIT_SECONDS=0)
@@ -1578,7 +1584,8 @@ TICK_FEED_WARN_AFTER_SECONDS = 180.0
 #         + Edge AI 신호(_e09: 1분 하이브리드 트리거 + 모델 확률 >= EDGE_ONLY_MIN_PROB, 정규장만, 모델 없음/오류는 매수 안 함)
 #         + 매수 가능 수량/현재가 신선도/호가 잔량(_023~_025). 3분 컨텍스트·3중 크로스 등 normal 필터는 쓰지 않는다
 #         (ENTRY_TRIGGER_MODE="triple" 보다 우선).
-#   매도: +EDGE_TP_PCT 전량 익절 / -EDGE_SL_PCT 전량 손절 / EDGE_MAX_HOLD_MINUTES 경과 전량 매도 (모델 라벨 정의와 같음).
+#   매도: 모델 라벨의 익절 / 손절 / 보유 시간 (r006 edge_exit_values, [2026-12-06] g062 가 고른 값). 아래 EDGE_TP_PCT /
+#         EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES 는 모델 메타가 없을 때 보유분 안전값으로만 쓴다.
 #         당일 강제청산(15:20)은 그대로 유지.
 #   주의: 과거 검증(g029, 2026-08-14~11-11 58일)에서 모든 확률 기준이 거래당 -0.43 ~ -0.58% 였다.
 #   "edge" 일 때는 가상 매매(EDGE_ONLY_MODE="paper")를 돌리지 않는다(같은 방식의 중복).
@@ -2401,15 +2408,9 @@ EDGE_ONLY_LOG_ONLY = False
 # [2026-11-25] 사용 안 함 (사용자 결정, Codex 검토): 가상 매매의 NXT 운용은 자동매매 시간(nxt_trading_enabled = ENABLE_NXT_SESSION and
 # ENABLE_NXT_TRADING)을 따른다. 예전 live_overrides 에 남아 있어도 오류가 나지 않게 상수만 남긴다.
 EDGE_ONLY_NXT = True
-# [2026-11-25] Edge AI 익절 / 손절 / 보유 시간 상한 - 앱 제어 탭 한 곳에서 정하는 값(사용자 결정). 가상 매매(r022)와 Edge AI 실주문(edge
-# 전략 r006 _e10~_e12, 0 이면 아래 EDGE_TP_PCT 등) 공통. 규칙 매매·반등 알림에는 쓰지 않는다(다단계 / 매수가 없음).
-# 가상 매매: 0 = 모델 라벨(current_meta.json
-# label, 현재 +2.0% / -1.77% / 400분 같은 값) 그대로. 0 보다 크면 그 값으로 새 가상 매수의 목표/손절/시간을 정한다(이미 있는 가상
-# 보유는 매수 때 정한 값 유지). 단위: % (2.0 = +2.0%), 분. 모델 확률은 라벨 기준으로 학습된 것이라 바꾸면 확률의 뜻과 어긋난다.
-# EDGE_ONLY_MODE="paper" 일 때만(주문 없음). r003 재시작 후 적용. 롤백: 0.
-EDGE_ONLY_TP_PCT = 0.0
-EDGE_ONLY_SL_PCT = 0.0
-EDGE_ONLY_HORIZON_MIN = 0
+# [2026-12-06] Edge AI 익절 / 손절 / 보유 시간은 설정값이 아니다 (사용자 결정: 수동 지정값 삭제): 가상 매매(r022)와 Edge AI 실주문(r006
+# _e10~_e12)은 쓰는 Edge AI 모델의 라벨(edge_ai/trade/current_meta.json label)을 쓰고, 그 값은 g062 청산값 탐색이 다음 시점 검증으로
+# 고른다(edge_ai/exit_choice.json). 예전 EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT / EDGE_ONLY_HORIZON_MIN 은 없앴다.
 # [2026-11-25] 규칙 매매 청산 기준 (사용자 결정: 상한·하한으로 추가, 입력칸은 Edge AI 와 따로 - r006 _c03_common_exit_bounds).
 # 0 보다 크게 정한 항목만 규칙 매매 보유분에 쓴다: 기존 규칙 청산(분할 익절 / 트레일링 / 적응형 엔진 / 15:20)은 그대로 두고,
 # 익절 % 도달 / 손절 % 도달 / 보유 시간 경과 중 먼저 닿으면 잔량 전부 매도. 정규장에서만, AUTO_SELL_MODE=all 일 때만.

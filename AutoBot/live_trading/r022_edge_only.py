@@ -33,6 +33,11 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 결정 "수동 지정 익절 / 손절 무시, 삭제 - 학습으로 도출한 값" - tp_pct / sl_pct / horizon_min 인자(앱 값 덮어쓰기)를
+      없앴다. 새 가상 매수의 목표 / 손절 / 보유 시간 = 모델 라벨 (g062 가 고르고 g014 가 그 값으로 학습한 모델의 meta label).
+    impact: live paper (r003 재시작 후)
+    compatibility: breaking for callers passing tp_pct / sl_pct / horizon_min (r003 갱신)
 - [2026-11-25] type=feat owner=claude
     summary: 남은 과제 B(Codex 계획 검토 반영) - close_missed_days(): r003 이 마감 전에 멈춰 지난 날짜 파일에 남은 가상 보유를 그날 파일에
       EXIT(reason close_missed) 로 정리. 시각 = 그날 예정 청산(15:20 / NXT 19:59:50), 가격 = 단일가 체결 / NXT 마지막 체결(19:59:50 까지)
@@ -129,7 +134,6 @@ Update log:
 from __future__ import annotations
 
 import json
-import math
 import re
 from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
@@ -206,15 +210,6 @@ STAGES = ("wait_bars", "outside_window", "limit", "held", "below_mid", "no_trigg
           "bought", "sold", "fund", "sl_today", "candidate")   # [2026-11-20] fund = ETF/ETN not bought, sl_today = stopped out today
 GROUP_KO = {"watch": "", "collector": " [수집기]"}
 _CODE_RE = re.compile(r"^[0-9A-Z]{6}$")
-
-
-def _pos_or_zero(v) -> float:
-    """a finite number > 0, else 0.0 (= not set)"""
-    try:
-        f = float(v)
-    except (TypeError, ValueError):
-        return 0.0
-    return f if math.isfinite(f) and f > 0 else 0.0
 
 
 def open_codes_in(path: Path) -> set[str]:
@@ -422,7 +417,7 @@ class EdgeOnlyRunner:
                  min_prob: float = 0.0, max_positions: int = 3, max_entries: int = 10, model=None,
                  collector_max_positions: int = 0, collector_max_entries: int = 0,
                  exclude_funds: bool = True, no_reentry_after_sl: bool = True, log_only: bool = False, nxt: bool = False,
-                 tp_pct: float = 0.0, sl_pct: float = 0.0, horizon_min: float = 0.0, close_only: bool = False):
+                 close_only: bool = False):
         # [2026-11-27] the trade model (edge_ai/trade, g014 --role trade) when there is one, else the filter model as before
         self.model = model if model is not None else r011.EdgeAIModel(Path(model_dir), prefer_subdir=r011.TRADE_MODEL_SUBDIR)
         self.data_root = Path(data_root)
@@ -433,8 +428,6 @@ class EdgeOnlyRunner:
         self.min_prob = float(min_prob or 0.0)
         # [2026-11-25] paper trading switched off with positions still open: close them only (no new buys / candidates)
         self.close_only = bool(close_only)
-        # [2026-11-25] exit overrides of new paper buys (% / % / minutes); 0 or less = the model's label
-        self.exit_override = {"tp": _pos_or_zero(tp_pct), "sl": _pos_or_zero(sl_pct), "horizon": _pos_or_zero(horizon_min)}
         self.max_positions = int(max_positions)
         self.max_entries = int(max_entries)
         # [2026-11-19] per-group limits: the watchlist (r003's symbols) and the collector-only symbols count separately
@@ -537,10 +530,8 @@ class EdgeOnlyRunner:
         return {k: float(lab.get(k) or DEFAULT_LABEL[k]) for k in DEFAULT_LABEL}
 
     def _label(self) -> dict:
-        """the exits of a new paper buy: the model's label, each value replaced by its r001 override when that is > 0"""
-        lab = self._model_label()
-        ov = getattr(self, "exit_override", None) or {}
-        return {k: (ov[k] if ov.get(k, 0) > 0 else v) for k, v in lab.items()}
+        """the exits of a new paper buy: the model's label ([2026-12-06] no user-set values - g062 chose them, g014 trained on them)"""
+        return self._model_label()
 
     def _threshold(self) -> float | None:
         if self.min_prob > 0:

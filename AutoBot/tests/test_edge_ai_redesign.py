@@ -26,15 +26,26 @@ import r011_edge_ai as r011  # noqa: E402
 
 
 class LiveLabelTest(unittest.TestCase):
-    def test_overrides_above_zero_replace_the_defaults(self):
-        cfg = SimpleNamespace(EDGE_ONLY_TP_PCT=3, EDGE_ONLY_SL_PCT=1.27, EDGE_ONLY_HORIZON_MIN=300)
-        self.assertEqual(g013.live_label(cfg), {"tp": 3.0, "sl": 1.27, "horizon": 300})
+    # [2026-12-06] the labels come from g062's exit_choice.json; the app's EDGE_ONLY_* values are no longer read
+    def test_labels_follow_the_exit_choice(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "exit_choice.json"
+            f.write_text(json.dumps({"trade": {"no_trade": True, "tp": 1.5, "sl": 1.0, "horizon": 120.0},
+                                     "gate": {"tp": 2.5, "sl": 1.27, "horizon": 200}}), encoding="utf-8")
+            with mock.patch.object(g013, "EXIT_CHOICE_FILE", f):
+                cfg = SimpleNamespace(EDGE_ONLY_TP_PCT=3, EDGE_ONLY_SL_PCT=1.27, EDGE_ONLY_HORIZON_MIN=300)
+                self.assertEqual(g013.live_label(cfg), {"tp": 1.5, "sl": 1.0, "horizon": 120})
+                self.assertEqual(g013.gate_label(), {"tp": 2.5, "sl": 1.27, "horizon": 200})
 
-    def test_zero_missing_or_bad_values_keep_the_defaults(self):
-        self.assertEqual(g013.live_label(SimpleNamespace()), {"tp": 2.0, "sl": 1.77, "horizon": 400})
-        cfg = SimpleNamespace(EDGE_ONLY_TP_PCT=0.0, EDGE_ONLY_SL_PCT="x", EDGE_ONLY_HORIZON_MIN=float("nan"))
-        self.assertEqual(g013.live_label(cfg), {"tp": 2.0, "sl": 1.77, "horizon": 400})
-        self.assertEqual(g013.live_label(SimpleNamespace(EDGE_ONLY_SL_PCT=-1))["sl"], 1.77)
+    def test_missing_or_bad_choice_falls_back_to_the_default_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "exit_choice.json"
+            with mock.patch.object(g013, "EXIT_CHOICE_FILE", f):
+                self.assertEqual(g013.live_label(), dict(g013.DEFAULT_LABEL))
+                f.write_text(json.dumps({"trade": {"tp": 0, "sl": "x", "horizon": 300}}), encoding="utf-8")
+                self.assertEqual(g013.live_label(), dict(g013.DEFAULT_LABEL))
+                f.write_text("{bad", encoding="utf-8")
+                self.assertEqual(g013.gate_label(), dict(g013.DEFAULT_LABEL))
 
     def test_the_trainer_picks_the_dataset_by_label(self):
         with tempfile.TemporaryDirectory() as tmp:

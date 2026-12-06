@@ -34,6 +34,13 @@ Order [numbers = evaluation order since 2026-11-08, old number in brackets]
     번호는 재사용하지 않는다(로그/문서 호환).
 
 Update log (append only):
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 결정 "수동으로 지정한 익절 / 손절 / 기준값은 모두 무시, 삭제 - Edge AI 학습으로 도출한 값을 사용" - edge 매도
+      (_e10~_e12, Edge AI 실주문)의 익절 / 손절 / 보유 시간 = 쓰고 있는 Edge AI 모델의 라벨(edge_ai/trade/current_meta.json, 없으면
+      edge_ai/current_meta.json 의 label: g062 청산값 탐색이 고르고 g014 가 그 값으로 학습한 모델). 앱 값 EDGE_ONLY_TP_PCT 등은 없앴다.
+      모델 메타를 읽지 못할 때만 EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES (보유 종목 안전값).
+    impact: live (TRADING_STRATEGY_MODE="edge" / Edge AI 실주문, r003 재시작 후 - 매 평가 때 메타를 읽어 재학습 뒤 보유분에도 적용)
+    compatibility: 앱 값을 쓰지 않음 (롤백: git revert)
 - [2026-11-25] type=feat owner=claude
     summary: 사용자 결정(익절/손절은 한 곳에서, Codex 검토 권고: 규칙 매매에는 적용 안 함) - edge 매도(_e10~_e12)도 앱 제어 탭의
       Edge AI 익절/손절 값(r001 EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT (%) / EDGE_ONLY_HORIZON_MIN (분))을 쓴다: 0 보다 크면 그 값,
@@ -147,9 +154,6 @@ from r001_define_config import (
     EDGE_TP_PCT,
     EDGE_SL_PCT,
     EDGE_MAX_HOLD_MINUTES,
-    EDGE_ONLY_TP_PCT,
-    EDGE_ONLY_SL_PCT,
-    EDGE_ONLY_HORIZON_MIN,
     RULE_EXIT_TP_PCT,
     RULE_EXIT_SL_PCT,
     RULE_EXIT_HORIZON_MIN,
@@ -1230,13 +1234,45 @@ def _pct_txt(ratio: float) -> str:
     return f"{ratio * 100:.2f}".rstrip("0").rstrip(".") if abs(ratio * 1000 - round(ratio * 1000)) > 1e-9 else f"{ratio * 100:.1f}"
 
 
+_EDGE_LABEL_CACHE: dict = {"key": None, "label": None}
+
+
+def edge_model_label() -> dict | None:
+    """[2026-12-06] {"tp", "sl" (%), "horizon" (minutes)} of the Edge AI model in use - edge_ai/trade/current_meta.json (the trade
+    model, as r005 / r022 load it), else edge_ai/current_meta.json; its label = the exits g062 chose and g014 trained on.
+    None when no meta is readable or a value is not a finite number > 0. Re-read when the meta file changes."""
+    import json
+    from pathlib import Path
+
+    import r001_define_config as _c
+
+    base = Path(getattr(_c, "EDGE_AI_DIR", Path(_c.RUNTIME_ROOT) / "edge_ai"))
+    for p in (base / "trade" / "current_meta.json", base / "current_meta.json"):
+        try:
+            key = (str(p), p.stat().st_mtime_ns)
+        except OSError:
+            continue
+        if _EDGE_LABEL_CACHE["key"] == key:
+            return _EDGE_LABEL_CACHE["label"]
+        try:
+            lab = json.loads(p.read_text(encoding="utf-8")).get("label") or {}
+            out = {k: _pos_num(lab.get(k)) for k in ("tp", "sl", "horizon")}
+        except (OSError, ValueError, AttributeError):
+            out = {}
+        label = out if out and all(v > 0 for v in out.values()) else None
+        _EDGE_LABEL_CACHE.update(key=key, label=label)
+        return label
+    return None
+
+
 def edge_exit_values() -> tuple[float, float, float]:
-    """[2026-11-25] (take profit ratio, stop ratio, max hold minutes) of the edge sells: the app's Edge AI exits
-    (EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT in %, EDGE_ONLY_HORIZON_MIN) where set (> 0), else EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES"""
-    tp = _pos_num(EDGE_ONLY_TP_PCT) / 100.0 or float(EDGE_TP_PCT)
-    sl = _pos_num(EDGE_ONLY_SL_PCT) / 100.0 or float(EDGE_SL_PCT)
-    hold = _pos_num(EDGE_ONLY_HORIZON_MIN) or float(EDGE_MAX_HOLD_MINUTES)
-    return tp, sl, hold
+    """(take profit ratio, stop ratio, max hold minutes) of the edge sells. [2026-12-06] the label of the Edge AI model in use
+    (edge_model_label: the exits chosen by g062 and trained by g014); EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES only when
+    no model meta can be read (a safety value for held positions - no model means no new edge buys)."""
+    lab = edge_model_label()
+    if lab:
+        return lab["tp"] / 100.0, lab["sl"] / 100.0, float(lab["horizon"])
+    return float(EDGE_TP_PCT), float(EDGE_SL_PCT), float(EDGE_MAX_HOLD_MINUTES)
 
 
 def vwap_exit_values() -> tuple[float, float, float]:

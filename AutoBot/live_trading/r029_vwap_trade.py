@@ -27,6 +27,11 @@ app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-06] type=fix owner=claude
+    summary: r022 EdgeOnlyRunner 가 tp_pct / sl_pct / horizon_min 인자(Edge AI 수동 청산값)를 없앴다 - VWAP 가상 매매의 청산값
+      (VWAP_TRADE_TP_PCT / SL_PCT / HORIZON_MIN, VWAP 전략 자체 설정)은 이 러너의 _label() 이 직접 돌려준다(동작 동일).
+    impact: live paper
+    compatibility: 없음
 - [2026-12-03] type=feat owner=claude
     summary: 지정가 대기 매수 (사용자 결정, r001 VWAP_ENTRY_LIMIT_OFFSET_PCT / VWAP_ENTRY_LIMIT_WAIT_MIN): 신호가 -x% 지정가를
       걸고 N분 안에 그보다 낮은 가격이 나오면(지정가 관통) 지정가로 가상 체결, 아니면 취소. 기록 LIMIT / LIMIT_EXPIRED,
@@ -177,6 +182,15 @@ def trace_fields(stage: str, info: dict | None) -> dict:
     return out
 
 
+def _pos(v) -> float:
+    """a finite number > 0, else 0.0 (= not set)"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if math.isfinite(f) and f > 0 else 0.0
+
+
 class _RuleModel:
     """stands in for the Edge AI model object the base runner reads (meta only; nothing is predicted)"""
     meta = {"model_id": MODEL_ID}
@@ -211,7 +225,13 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         super().__init__(Path(out_dir), Path(out_dir), out_dir, date_str, lambda m: log(str(m).replace(r022.TAG, TAG)), None,
                          max_positions=max_positions, max_entries=max_entries, model=_RuleModel(),
                          exclude_funds=exclude_funds, no_reentry_after_sl=no_reentry_after_sl, log_only=False, nxt=False,
-                         tp_pct=tp_pct, sl_pct=sl_pct, horizon_min=horizon_min, close_only=close_only)
+                         close_only=close_only)
+        # [2026-12-06] the VWAP strategy's own exits (r001 VWAP_TRADE_*); a value <= 0 or not a number = r022's default label
+        self.vwap_exits = {"tp": _pos(tp_pct), "sl": _pos(sl_pct), "horizon": _pos(horizon_min)}
+
+    def _label(self) -> dict:
+        lab = self._model_label()
+        return {k: (self.vwap_exits[k] if self.vwap_exits.get(k, 0) > 0 else v) for k, v in lab.items()}
 
     def _threshold(self):
         return None     # no probability cut: the status file shows none

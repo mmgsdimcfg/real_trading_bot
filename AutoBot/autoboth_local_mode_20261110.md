@@ -424,6 +424,7 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   청산한다. 상태 파일에 `"close_only"`(bool).
 
 ## Edge AI 익절/손절 한 곳에서 (2026-11-25, trade_modes_plan_20261125.md 3단계)
+- **2026-12-06 폐지**: 아래 `EDGE_ONLY_TP_PCT` / `EDGE_ONLY_SL_PCT` / `EDGE_ONLY_HORIZON_MIN` 는 삭제됐다. 맨 아래 "Edge AI 청산값 학습 선택" 절 참고.
 - 새 키 없음: 앱 제어 탭 "Edge AI 청산" 칸 = r001 `EDGE_ONLY_TP_PCT` / `EDGE_ONLY_SL_PCT` (%) / `EDGE_ONLY_HORIZON_MIN` (분) 이 유일한 입력처.
   r022 가상 매매(0 = 모델 라벨)와 r006 edge 전략 실주문 매도 _e10~_e12(0 = `EDGE_TP_PCT` / `EDGE_SL_PCT` 비율 / `EDGE_MAX_HOLD_MINUTES`)가 같이 쓴다.
   r006 은 매 평가 때 읽음 - r003 재시작 후 이미 보유한 종목에도 적용(edge + AUTO_SELL_MODE all 일 때만). 매도 사유 `EDGE_TP_1.54PCT` 처럼 설정 정밀도.
@@ -693,3 +694,22 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   하루 한 번만 재시작한다.
 - 감시목록 순서(r031 split): 규칙 매매 -> VWAP -> Edge AI. 틱을 쓰는 것은 규칙 매매의 틱 트리거뿐이고(VWAP_TRADE_TICK_TRIGGER 기본 꺼짐,
   Edge AI 는 1분봉), 규칙 + VWAP 종목이 앞 40 안에 들어 있으면 한도 밖 종목은 잃는 데이터가 없다.
+
+## Edge AI 청산값 학습 선택 (2026-12-06, 사용자 "수동 지정 익절 / 손절은 모두 무시, 삭제 - 학습으로 도출한 값")
+
+- 삭제: r001 `EDGE_ONLY_TP_PCT` / `EDGE_ONLY_SL_PCT` / `EDGE_ONLY_HORIZON_MIN`. r016 `get` / `set` 에서 unknown 키가 되고, 남아 있던 live override 는
+  r001 이 "unknown constant" 로 무시한다 (`r016 unset` 으로 지운다). 앱 제어 탭의 Edge AI "청산 방식" 입력칸과 ControlState.paperExit 도 삭제.
+- 새 g062 `data_simulation/g062_edge_exit_search.py`: 익절 7 x 손절 7 x 보유 시간 6 = 294개 후보를 g013 과 같은 규칙(삼중 장벽)으로 이벤트마다 계산
+  (`<runtime>/edge_ai/exit_grid/<tag>/grid_D.npz`), 모델 역할별(trade / gate)로 g014 와 같은 walk-forward(30일 시작, 5일 검증, 1일 간격, 60일 창)
+  안에서 후보를 고르고 다음 5일로 검증한다.
+- 선택 파일 `<runtime>/edge_ai/exit_choice.json` (보고서 사본 `edge_ai/reports/exit_choice_*.json`):
+  `{trade: {validated, no_trade?, tp, sl, horizon, label_from, base_best, oos, folds}, gate: {...}, base_tag, days, generated_at}`.
+  - validated = 검증 구간 합계 kept 거래 50건 이상, kept 평균 순손익 > 기준(trade 는 > 0 도), fold 의 60% 이상에서 기준보다 나음.
+  - 검증 실패: trade 는 `no_trade: true` (모델이 매수 안 함), 라벨 값은 이전에 검증된 선택, 없으면 최근 60일 평균 순손익이 가장 좋은 후보(base_best).
+    gate 는 이전에 검증된 선택, 없으면 지금 쓰는 필터 모델의 라벨(검증 없이 실매매 필터를 바꾸지 않음). label_from = search / previous / base_best / current_model.
+- 사용처: g013 `chosen_label("trade" | "gate")` 로 데이터셋 라벨(같은 생성 조건의 다른 tag 가 있으면 특징은 재사용하고 라벨만 다시 계산),
+  g014 가 그 라벨로 학습, 모델 meta `label` -> r022 가상 매매와 r006 `edge_exit_values()` (trade 모델 meta, 없으면 필터 모델 meta, 둘 다 없으면
+  `EDGE_TP_PCT` / `EDGE_SL_PCT` / `EDGE_MAX_HOLD_MINUTES` 안전값). r022 EdgeOnlyRunner 는 tp_pct / sl_pct / horizon_min 인자를 받지 않는다
+  (VWAP 가상 매매 r029 는 자기 `VWAP_TRADE_*` 값을 그대로 쓴다).
+- r021 `edge_ai` 작업 첫 단계 `exit_search` (required=false - 실패해도 기존 선택으로 계속). g015_edge_ai_daily.sh 도 g013 앞에서 g062 를 실행.
+- 앱: Edge AI 청산 방식은 모델 라벨을 읽기 전용으로 표시 (`edgeExitLearnedText`), 작업 단계 이름 exit_search = "Edge AI 청산값 탐색(g062)".

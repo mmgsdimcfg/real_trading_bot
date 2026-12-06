@@ -19,6 +19,7 @@ import r006_sell_conditions as r006  # noqa: E402
 import r011_edge_ai as r011  # noqa: E402
 
 NOW = datetime(2026, 11, 12, 10, 0, 5)
+REAL_EDGE_MODEL_LABEL = r006.edge_model_label
 
 
 def bars(n=60, start="2026-11-12 09:01", last_close=None) -> pd.DataFrame:
@@ -178,6 +179,12 @@ class _Api:
 class SellRulesTest(unittest.TestCase):
     ENTRY = 10000.0
 
+    def setUp(self):
+        # [2026-12-06] the edge exits follow the model meta of the runtime; the tests use the fallback values unless they patch it
+        p = mock.patch.object(r006, "edge_model_label", return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+
     def ctx(self, price, held_min=5.0, api=None):
         api = api or _Api()
         logs: list[str] = []
@@ -188,11 +195,12 @@ class SellRulesTest(unittest.TestCase):
             peak_pnl_pct=max(0.0, price / self.ENTRY - 1), bar_time=None, state=SimpleNamespace(signal_sell_bar={}))
         return c, api, logs
 
-    def test_app_exits_replace_the_edge_defaults(self):
-        # [2026-11-25] one place for the Edge AI exits: EDGE_ONLY_TP_PCT / SL_PCT (%) / HORIZON_MIN > 0 win, 0 keeps EDGE_TP_PCT etc.
+    def test_exits_come_from_the_model_label(self):
+        # [2026-12-06] the Edge AI exits = the label of the model in use (g062's choice, trained by g014); the app's EDGE_ONLY_*
+        # values are gone. No readable meta -> EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES (safety value).
         self.assertEqual(r006.edge_exit_values(), (r006.EDGE_TP_PCT, r006.EDGE_SL_PCT, float(r006.EDGE_MAX_HOLD_MINUTES)))
-        with mock.patch.multiple(r006, EDGE_ONLY_TP_PCT=1.5, EDGE_ONLY_SL_PCT=0.0, EDGE_ONLY_HORIZON_MIN=90):
-            self.assertEqual(r006.edge_exit_values(), (0.015, r006.EDGE_SL_PCT, 90.0))
+        with mock.patch.object(r006, "edge_model_label", return_value={"tp": 1.5, "sl": 1.54, "horizon": 90.0}):
+            self.assertEqual(r006.edge_exit_values(), (0.015, 0.0154, 90.0))
             c, api, _ = self.ctx(10149.0)
             self.assertFalse(r006._e10_edge_take_profit(c))
             c, api, _ = self.ctx(10150.0)
@@ -201,14 +209,28 @@ class SellRulesTest(unittest.TestCase):
             c, api, _ = self.ctx(10000.0, held_min=91.0)
             self.assertTrue(r006._e12_edge_time_exit(c))
             self.assertEqual(api.orders, [(7, "EDGE_TIME_90MIN")])
-        with mock.patch.multiple(r006, EDGE_ONLY_TP_PCT=0.0, EDGE_ONLY_SL_PCT=1.54, EDGE_ONLY_HORIZON_MIN=0):
             c, api, _ = self.ctx(9847.0)                                     # -1.53%: kept
             self.assertFalse(r006._e11_edge_stop_loss(c))
             c, api, _ = self.ctx(9846.0)                                     # -1.54%
             self.assertTrue(r006._e11_edge_stop_loss(c))
             self.assertEqual(api.orders, [(7, "EDGE_SL_1.54PCT")])
-        with mock.patch.multiple(r006, EDGE_ONLY_TP_PCT=float("inf"), EDGE_ONLY_SL_PCT=float("nan"), EDGE_ONLY_HORIZON_MIN=10**400):
-            self.assertEqual(r006.edge_exit_values(), (r006.EDGE_TP_PCT, r006.EDGE_SL_PCT, float(r006.EDGE_MAX_HOLD_MINUTES)))
+
+    def test_model_label_reads_the_trade_meta_first(self):
+        import json
+        import tempfile
+
+        import r001_define_config as r001
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "trade").mkdir()
+            (base / "current_meta.json").write_text(json.dumps({"label": {"tp": 2, "sl": 1.77, "horizon": 400}}), encoding="utf-8")
+            with mock.patch.object(r001, "EDGE_AI_DIR", base, create=True),                     mock.patch.dict(r006._EDGE_LABEL_CACHE, {"key": None, "label": None}):
+                self.assertEqual(REAL_EDGE_MODEL_LABEL(), {"tp": 2.0, "sl": 1.77, "horizon": 400.0})
+                (base / "trade" / "current_meta.json").write_text(json.dumps({"label": {"tp": 3, "sl": 1.27, "horizon": 300}}),
+                                                                  encoding="utf-8")
+                self.assertEqual(REAL_EDGE_MODEL_LABEL(), {"tp": 3.0, "sl": 1.27, "horizon": 300.0})
+                (base / "trade" / "current_meta.json").write_text(json.dumps({"label": {"tp": 0, "sl": "x"}}), encoding="utf-8")
+                self.assertIsNone(REAL_EDGE_MODEL_LABEL())
 
     def test_take_profit_sells_everything_at_two_percent(self):
         c, api, logs = self.ctx(10199.0)

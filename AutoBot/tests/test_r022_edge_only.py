@@ -199,18 +199,13 @@ class ExitTest(Base):
         self.assertAlmostEqual(pos["sl"], 10310.0 * 0.99)
         self.assertEqual(pos["horizon"], 30.0)
 
-    def test_user_exit_overrides_replace_the_model_label(self):
-        # [2026-11-25] r001 EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN > 0 win over the model label; 0 / bad values keep the model's
-        r = self.runner(model=FakeModel(0.6, label={"tp": 3.0, "sl": 1.0, "horizon": 30}), tp_pct=1.5, sl_pct=0, horizon_min=90)
-        self.assertEqual(r._label(), {"tp": 1.5, "sl": 1.0, "horizon": 90.0})
-        self.assertEqual(r._model_label(), {"tp": 3.0, "sl": 1.0, "horizon": 30.0})
-        pos = self.open(r)
-        self.assertAlmostEqual(pos["tp"], 10310.0 * 1.015)
-        self.assertAlmostEqual(pos["sl"], 10310.0 * 0.99)
-        self.assertEqual(pos["horizon"], 90.0)
-        r2 = self.runner(model=FakeModel(0.6, label={"tp": 3.0, "sl": 1.0, "horizon": 30}), tp_pct=-1, sl_pct="x",
-                         horizon_min=float("nan"))
-        self.assertEqual(r2._label(), r2._model_label())
+    def test_only_the_model_label_sets_the_exits(self):
+        # [2026-12-06] the user's EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN are gone: the runner takes no exit override
+        r = self.runner(model=FakeModel(0.6, label={"tp": 1.5, "sl": 1.2, "horizon": 120}))
+        self.assertEqual(r._label(), r._model_label())
+        self.assertEqual(r._label(), {"tp": 1.5, "sl": 1.2, "horizon": 120.0})
+        with self.assertRaises(TypeError):
+            self.runner(tp_pct=1.5)
 
 
 class RestartTest(Base):

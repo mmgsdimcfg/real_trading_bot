@@ -22,7 +22,7 @@ CPU 를 많이 쓰는 일이다.
                                                              (매일 다음 시가 주문 목록 동결. 주문 없음, postclose 에서만)
   scan       g002 --date D --no-export-watchlist             그 날짜의 선별 파일(_D_picks.txt, 리포트)만 만든다 (r004 는 안 건드림)
              -> apply                                         r016 watchlist apply --date D: 선별 파일을 r004 에 반영(백업/이력)
-  edge_ai    g013 --live, g014, g024 --edge-ai                Edge AI 데이터셋/학습/점검 (g015_edge_ai_daily.sh 와 같음)
+  edge_ai    g062, g013 --live, g014, g024 --edge-ai          Edge AI 청산값 선택/데이터셋/학습/점검 (g015_edge_ai_daily.sh 와 같음)
   universe   g010                                             수집 대상 종목 목록(g004) 갱신
   postclose  collect -> history -> hi52 -> gh52 -> hi52acct -> vwaplog -> scan -> picklog -> s1log -> apply [-> edge_ai] 장 마감 후 한 번에. collect 가 실패하면 뒤 단계는 하지
              않는다 (오래된 데이터로 감시목록을 만들지 않게). history / hi52 실패는 건너뛰고 계속. hi52 는 collect 와 함께 켜지고
@@ -65,6 +65,12 @@ CPU 를 많이 쓰는 일이다.
 파일: <runtime>/data/jobs/<NAME>.json (상태), <NAME>.stop (정지 요청), <runtime>/log/jobs/<YYYYMMDD>/<NAME>_<HHMMSS>.log
 
 Update log:
+- [2026-12-06] type=feat owner=claude
+    summary: 사용자 결정 "Edge AI 손절 / 익절은 수동 지정값 대신 학습으로 도출한 값" - edge_ai(와 postclose --edge-ai) 첫 단계 exit_search
+      (g062_edge_exit_search.py: 청산값 격자 갱신 + 다음 시점 검증으로 필터 / 매매 모델의 익절 / 손절 / 보유 시간 선택 ->
+      edge_ai/exit_choice.json). 실패해도 다음 단계는 직전 선택으로 진행 (required=False).
+    impact: tooling (Edge AI 재학습 시간 + 수 분 ~ 20분)
+    compatibility: backward-compatible (단계 추가)
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 요청 "Edge AI 학습에 필요한 데이터만 수집" - backfill --edge-only (단계 edge_codes -> collect_codes, history
       없음), missing --edge-only, missing 결과에 edge_only(일부 수집만 된 날) 목록. 실험: 하루 학습 종목 50 -> 116개에서 OOS AUC
@@ -257,6 +263,8 @@ STEPS: dict[str, Step] = {
     "s1log": Step("s1log", lambda a, rc: _py("g061_s1_shadow_log.py", "--date", a.date), required=False),
     "apply": Step("apply", lambda a, rc: [str(HERE / "r016_control.py"), "--by", a.by, "watchlist", "apply", "--date", a.date,
                                           "--restart-collector"]),
+    # [2026-12-06] Edge AI exits by walk-forward (user: no hand-set take profit / stop) -> exit_choice.json; a failure keeps the last choice
+    "exit_search": Step("exit_search", lambda a, rc: _py("g062_edge_exit_search.py", "--workers", _workers(a, 2)), required=False),
     "edge_dataset": Step("edge_dataset", lambda a, rc: _py("g013_edge_ai_dataset.py", "--workers", _workers(a, 2), "--live"),
                          required=False),
     "edge_train": Step("edge_train", lambda a, rc: _py("g014_edge_ai_train.py", "--threads", _workers(a, 2)), required=False),
@@ -280,7 +288,9 @@ JOBS: dict[str, dict] = {
     "collect": {"title": "데이터 수집 (g001)", "steps": ["collect"]},
     "history": {"title": "일봉 이력 (g025)", "steps": ["history"]},
     "scan": {"title": "감시 종목 선별 (g002 -> r004)", "steps": ["scan", "apply"]},
-    "edge_ai": {"title": "Edge AI 재학습 (g013/g014/g024)", "steps": ["edge_dataset", "edge_train", "edge_check", "trade_dataset", "trade_train"]},
+    # [2026-12-06] exit_search first: g062 chooses the exits (tp / sl / horizon) both models are labelled and trained with
+    "edge_ai": {"title": "Edge AI 재학습 (g062/g013/g014/g024)", "steps": ["exit_search", "edge_dataset", "edge_train", "edge_check",
+                                                                       "trade_dataset", "trade_train"]},
     "universe": {"title": "유니버스 갱신 (g010)", "steps": ["universe"]},
     "postclose": {"title": "장 마감 파이프라인 (데이터 수집(g001) -> 종목 선별(g002) -> 감시목록 반영(r004))",
                   "steps": ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log", "apply"]},

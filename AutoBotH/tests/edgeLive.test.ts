@@ -9,7 +9,6 @@ import {
   parseEdgeLive,
   parseEdgeLiveLimits,
   parseEdgeLiveSummary,
-  parsePaperExit,
   parseRuleExit,
   ruleExitChanges,
 } from '../src/shared/paper';
@@ -24,7 +23,6 @@ describe('RULE_EXIT_* (the rule strategy has its own exits row)', () => {
     };
     expect(parseRuleExit({ values })?.sl).toEqual({ effective: 1.5, running: 0, pending: true });
     expect(parseRuleExit({ values })?.tp.effective).toBe(0);
-    expect(parsePaperExit({ values })?.tp.effective).toBe(2);
     expect(parseRuleExit({ values: { EDGE_ONLY_TP_PCT: val(2) } })).toBeNull(); // an older server: no rule row
     expect(ruleExitChanges({ tp: 0, sl: 1.5, horizon: 90.4 })).toEqual({ RULE_EXIT_TP_PCT: 0, RULE_EXIT_SL_PCT: 1.5, RULE_EXIT_HORIZON_MIN: 90 });
   });

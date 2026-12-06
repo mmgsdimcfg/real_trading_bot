@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-06] type=feat - (user 2026-12-06) Edge AI 익절 / 손절 / 보유 시간은 앱에서 정하지 않는다 - 서버 g062 가 고르고 모델 라벨로 학습한 값을 표시만: PAPER_EXIT_KEYS /
+ *   parsePaperExit / paperExitChanges / 설정 '청산' 묶음(EDGE_ONLY_TP_PCT 등) 삭제, edgeExitLearnedText 추가
  * - [2026-11-30] type=feat - paperTradesFor() / paperEval(): the 가상 매매 tab's "제세금 포함" (closed trades before costs when off,
  *   open positions net of the selling costs when on)
  * - [2026-11-25] type=feat - trading kinds combined in the control tab (user 2026-11-25, Codex review): 규칙 매매 (server r001
@@ -379,12 +381,11 @@ export function parsePaperLogOnly(data: unknown): PaperModeState | null {
   return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
 }
 
-/** [2026-11-25] r001 EDGE_ONLY_TP_PCT / EDGE_ONLY_SL_PCT (%) / EDGE_ONLY_HORIZON_MIN (minutes): the exits of new paper buys,
- *  0 = the model's label (user 2026-11-25: set them in the app) */
-export const PAPER_EXIT_KEYS = { tp: 'EDGE_ONLY_TP_PCT', sl: 'EDGE_ONLY_SL_PCT', horizon: 'EDGE_ONLY_HORIZON_MIN' } as const;
-export type PaperExitKind = keyof typeof PAPER_EXIT_KEYS;
+/** the three exit values of a strategy (take profit %, stop %, max hold minutes). [2026-12-06] the Edge AI ones are no longer set in
+ *  the app (user 2026-12-06: hand-set values deleted - g062 chooses them, the model's label shows them; EDGE_ONLY_TP_PCT etc. gone) */
+export type PaperExitKind = 'tp' | 'sl' | 'horizon';
 export const PAPER_EXIT_KINDS: PaperExitKind[] = ['tp', 'sl', 'horizon'];
-/** allowed range of a set value (0 = the model's label) */
+/** allowed range of a set value (0 = not set) */
 export const PAPER_EXIT_MAX: Record<PaperExitKind, number> = { tp: 30, sl: 30, horizon: 720 };
 export interface PaperExitValue {
   /** value r003 uses at its next start (0 = the model's label) */
@@ -394,11 +395,6 @@ export interface PaperExitValue {
   pending: boolean;
 }
 export type PaperExitState = Record<PaperExitKind, PaperExitValue>;
-
-/** `get EDGE_ONLY_TP_PCT EDGE_ONLY_SL_PCT EDGE_ONLY_HORIZON_MIN` data -> state; null on a server without the keys */
-export function parsePaperExit(data: unknown): PaperExitState | null {
-  return parseExitKeys(data, PAPER_EXIT_KEYS);
-}
 
 /** the three exit values under the given server keys (all three or null) */
 function parseExitKeys(data: unknown, keys: Record<PaperExitKind, string>): PaperExitState | null {
@@ -424,9 +420,11 @@ export function paperExitInput(kind: PaperExitKind, text: string): number | null
   return Math.round(n * 100) / 100;
 }
 
-/** the r016 set changes: percentages as floats, minutes as an integer (r001 kinds: float / float / int) */
-export function paperExitChanges(v: Record<PaperExitKind, number>): Record<string, number> {
-  return { [PAPER_EXIT_KEYS.tp]: v.tp, [PAPER_EXIT_KEYS.sl]: v.sl, [PAPER_EXIT_KEYS.horizon]: Math.round(v.horizon) };
+/** [2026-12-06] the Edge AI exits in use = the label of the Edge AI model (trade model, else the filter model): chosen by the server's
+ *  g062 walk-forward search and trained by g014 - "익절 +3% · 손절 -1.27% · 보유 300분"; null without a readable model label */
+export function edgeExitLearnedText(m: EdgeModelInfo | null | undefined): string | null {
+  if (!m || m.tp === null || m.sl === null || m.horizon === null) return null;
+  return `익절 +${m.tp}% · 손절 -${m.sl}% · 보유 ${m.horizon}분`;
 }
 
 /** `get EDGE_ONLY_MODE` data -> state; null when the server does not know the key (older server code) */
@@ -561,15 +559,6 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['EDGE_ONLY_COLLECTOR_MAX_POSITIONS', '수집기 종목 동시 가상 보유 수'],
         ['EDGE_ONLY_COLLECTOR_MAX_ENTRIES_PER_DAY', '수집기 종목 하루 가상 매수 횟수'],
         ['EDGE_ONLY_COLLECTOR_POLL_SECONDS', '수집기 종목 평가 간격 (초)'],
-      ],
-    },
-    {
-      title: '청산',
-      note: '익절 / 손절 / 보유 시간은 카드의 "청산 방식"과 같은 값입니다 (%, 분 · 0 = 모델 라벨 값).',
-      keys: [
-        ['EDGE_ONLY_TP_PCT', '익절 %'],
-        ['EDGE_ONLY_SL_PCT', '손절 %'],
-        ['EDGE_ONLY_HORIZON_MIN', '보유 시간 상한 (분)'],
       ],
     },
     {
