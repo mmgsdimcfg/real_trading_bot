@@ -92,5 +92,31 @@ class TestTags(unittest.TestCase):
             self.assertEqual(g062.build_tags("20261204", Path(d), {"all_rows": [], "selected_rows": [], "reserve_rows": []}), [])
 
 
+class TestS1ReasonReport(unittest.TestCase):
+    """[2026-12-06] s1 선정 리포트는 v0 채점표 / 0.0 내역 / RSI 손실 문구 대신 s1 기준으로."""
+
+    def _row(self):
+        return {"code": "000001", "name": "가", "score": 90.0, "price": 10000, "prev_day_return": 0.01, "amount_ma20": 6e9,
+                "close_ma20_ratio": 0.05, "rsi14": 60.0, "rsi": 65.0, "ret_20d": 0.1, "high_52w_ratio": 0.5,
+                "s1_vol_ratio": 2.0, "s1_tick_ratio": 0.001, "soft_flags": [], "trend_state": "up",
+                "score_breakdown": {"score": 90.0, "penalties": [], "gains": [
+                    {"key": "s1_volume_ratio", "value": 45.0, "max": 50.0}, {"key": "s1_low_tick_cost", "value": 45.0, "max": 50.0}]}}
+
+    def test_s1_report(self):
+        import g008_selection_reason_report as g008
+        f = g002.s1_stage_funnel([_row(eligible=True)], total=1, n_selected=1, n_reserve=0)
+        self.assertEqual(f["rules"]["max_rsi"], g002.S1_MAX_RSI)
+        summary = {"s1_funnel": f, "eligible_pool_count": 1, "fail_counts": {"pattern_unknown": 1}, "soft_counts": {}}
+        for lang in ("ko", "en"):
+            t = g008.render_selection_reason_report([self._row()], target_label="20261204", summary=summary, config=g002.DEFAULT_CONFIG,
+                                                    load_daily_df=lambda c: None, has_volume_thrust_reversal=lambda *a, **k: False, lang=lang)
+            self.assertIn("S3", t)
+            self.assertIn("45.0/50", t)
+            self.assertNotIn("ATR 0.0", t)
+            self.assertNotIn("손실", t)
+            self.assertNotIn("상승 초입 패턴", t)
+            self.assertNotIn("points lost", t)
+
+
 if __name__ == "__main__":
     unittest.main()

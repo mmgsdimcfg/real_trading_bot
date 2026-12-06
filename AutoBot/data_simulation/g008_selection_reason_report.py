@@ -17,6 +17,13 @@ g002를 import하지 않는다(g002가 __main__으로 실행되므로 재import 
 일봉 로더와 반전 신호 판정 함수는 g002가 인자로 넘겨준다.
 
 Update log:
+- [2026-12-06] type=fix owner=claude
+    summary: 외부 검토 지적 - 기본 선정이 s1 인데 리포트가 v0 패턴 조건 / 채점표를 설명하고, s1 에는 v0 채점 내역이 없어
+      "ATR 0.0 + 거래대금 0.0 + RSI 0.0 ... = 97.34", "RSI 점수 8점 손실" 같은 모순 문구가 나오던 문제. s1 선정(summary
+      s1_funnel 또는 s1 채점 키)이면 s1 기준(S0~S3 조건, 거래량 배수 50 + 1틱 비용 50, 단계별 통과 수)으로 적고, v0 경고는
+      "참고 - 선정에 쓰지 않은 주의점"으로만 둔다. v0 선정 리포트는 그대로. 주의점 계산은 _risk_items 로 분리(공용).
+    impact: scanner report
+    compatibility: backward-compatible
 - [2026-11-19] type=docs owner=claude
     summary: g002 상승 초입 패턴의 당일 마감 조건 변경(양봉 필수 -> 장대음봉/종가=저가만 탈락)에 맞춰
       pattern_no_bullish_close 문구, A/B 등급 설명, 읽는 법 갱신.
@@ -289,6 +296,47 @@ def _classify(row: dict, lang: str) -> str:
     return _pick(lang, ("횡보 후 반전 시도형", "Sideways, attempting a reversal"))
 
 
+def _risk_items(row: dict, feat: dict, lang: str, later_flags: list[str]) -> list[str]:
+    """점수에 반영 안 된 주의점 (v0 / s1 공용)."""
+    ko = lang == "ko"
+    pr = _num(row.get("prev_day_return"))
+    high = _num(row.get("high_52w_ratio"))
+    trend = row.get("trend_state")
+    vtr = row.get("vol_trend_ratio")
+    candles = _candles(feat["candles"], lang)
+    risk = []
+    if pr >= 0.05:
+        risk.append(f"당일 {_pct(pr)} 급등 마감 → 다음 날 갭/차익 매물 주의" if ko
+                    else f"closed up {_pct(pr)} → watch for a gap / profit-taking next day")
+    if feat["last_vol_x"] is not None and feat["last_vol_x"] < 0.5 and trend != "up":
+        risk.append(f"반등일 거래량이 직전 5일 평균의 {feat['last_vol_x']:.1f}배로 적어 반전 신뢰도가 낮음" if ko
+                    else f"rebound-day volume only {feat['last_vol_x']:.1f}x the prior 5-day average: weak reversal")
+    if vtr is not None and vtr < 0.4:
+        risk.append(f"최근 5일 거래량이 직전 5일의 {vtr:.2f}배로 급감 (관심 식는 중)" if ko
+                    else f"last-5-day volume collapsed to {vtr:.2f}x the prior 5 days (interest fading)")
+    if feat["candles"].count("D") >= 4:
+        if ko:
+            gap_fade = " (갭 상승 후 밀리는 패턴)" if feat["reversals"] and feat["candles"].endswith("D") else ""
+            risk.append(f"최근 5일 캔들 {candles}: 음봉 위주{gap_fade}")
+        else:
+            gap_fade = " (gap up then fade)" if feat["reversals"] and feat["candles"].endswith("D") else ""
+            risk.append(f"last 5 candles {candles}: mostly bearish{gap_fade}")
+    if high >= 0.9:
+        risk.append(f"52주 고가의 {high * 100:.0f}%: 신고가 부근 매물" if ko else f"{high * 100:.0f}% of the 52-week high: supply near the high")
+    for flag in later_flags:
+        if flag == "sector_cap_swapped_in":
+            risk.append("업종 쏠림 제한으로 다른 종목 대신 교체 편입됨" if ko else "swapped in by the sector cap")
+        elif flag == "fallback_selected":
+            if row.get("pattern_tier"):
+                risk.append("적격 종목 부족으로 보충(fallback) 편입됨" if ko else "added as fallback (not enough eligible stocks)")
+            else:
+                risk.append("상승 초입 패턴 미충족 - 패턴 종목 부족으로 보충(fallback) 편입됨(MA20 이격 +10% 이내)" if ko
+                            else "not a base-breakout pattern - added as fallback (MA20 gap within +10%)")
+        else:
+            risk.append(_soft_flag_label(flag, row, lang))
+    return risk
+
+
 def _render_stock(rank: int, row: dict, feat: dict, config, lang: str = "ko") -> str:
     ko = lang == "ko"
     bd = row.get("score_breakdown") or {"gains": [], "penalties": []}
@@ -445,37 +493,7 @@ def _render_stock(rank: int, row: dict, feat: dict, config, lang: str = "ko") ->
         weight = 1.5 if flag.endswith("_reversal_override") else 0.7
         bad.append(f"{_soft_flag_label(flag, row, lang)} → -{weight}{pt}")
 
-    # ---- 점수에 반영 안 된 주의점 / unscored risks
-    risk = []
-    if pr >= 0.05:
-        risk.append(f"당일 {_pct(pr)} 급등 마감 → 다음 날 갭/차익 매물 주의" if ko
-                    else f"closed up {_pct(pr)} → watch for a gap / profit-taking next day")
-    if feat["last_vol_x"] is not None and feat["last_vol_x"] < 0.5 and trend != "up":
-        risk.append(f"반등일 거래량이 직전 5일 평균의 {feat['last_vol_x']:.1f}배로 적어 반전 신뢰도가 낮음" if ko
-                    else f"rebound-day volume only {feat['last_vol_x']:.1f}x the prior 5-day average: weak reversal")
-    if vtr is not None and vtr < 0.4:
-        risk.append(f"최근 5일 거래량이 직전 5일의 {vtr:.2f}배로 급감 (관심 식는 중)" if ko
-                    else f"last-5-day volume collapsed to {vtr:.2f}x the prior 5 days (interest fading)")
-    if feat["candles"].count("D") >= 4:
-        if ko:
-            gap_fade = " (갭 상승 후 밀리는 패턴)" if feat["reversals"] and feat["candles"].endswith("D") else ""
-            risk.append(f"최근 5일 캔들 {candles}: 음봉 위주{gap_fade}")
-        else:
-            gap_fade = " (gap up then fade)" if feat["reversals"] and feat["candles"].endswith("D") else ""
-            risk.append(f"last 5 candles {candles}: mostly bearish{gap_fade}")
-    if high >= 0.9:
-        risk.append(f"52주 고가의 {high * 100:.0f}%: 신고가 부근 매물" if ko else f"{high * 100:.0f}% of the 52-week high: supply near the high")
-    for flag in later_flags:
-        if flag == "sector_cap_swapped_in":
-            risk.append("업종 쏠림 제한으로 다른 종목 대신 교체 편입됨" if ko else "swapped in by the sector cap")
-        elif flag == "fallback_selected":
-            if row.get("pattern_tier"):
-                risk.append("적격 종목 부족으로 보충(fallback) 편입됨" if ko else "added as fallback (not enough eligible stocks)")
-            else:
-                risk.append("상승 초입 패턴 미충족 - 패턴 종목 부족으로 보충(fallback) 편입됨(MA20 이격 +10% 이내)" if ko
-                            else "not a base-breakout pattern - added as fallback (MA20 gap within +10%)")
-        else:
-            risk.append(_soft_flag_label(flag, row, lang))
+    risk = _risk_items(row, feat, lang, later_flags)
 
     # ---- 필터 통과 근거 / filters passed
     hf = []
@@ -545,7 +563,160 @@ def _render_stock(rank: int, row: dict, feat: dict, config, lang: str = "ko") ->
     return "\n".join(lines)
 
 
-def _render_counts(summary: dict, lang: str) -> list[str]:
+S1_DEFAULT_RULES = {"min_amount": 5_000_000_000, "max_vs_ma20": 0.15, "max_rsi": 70.0}
+
+
+def _is_s1(selected_rows: list[dict], summary: dict) -> bool:
+    """[2026-12-06] s1 선정이면 v0 패턴 / 채점 설명 대신 s1 기준으로 적는다 (v0 breakdown 이 없어 0.0 으로 보이던 문제)."""
+    if summary.get("s1_funnel"):
+        return True
+    return any(g.get("key") == "s1_volume_ratio" for r in selected_rows for g in (r.get("score_breakdown") or {}).get("gains", []))
+
+
+def _s1_parts(row: dict) -> tuple[float, float]:
+    gains = {g["key"]: g["value"] for g in (row.get("score_breakdown") or {}).get("gains", [])}
+    return _num(gains.get("s1_volume_ratio")), _num(gains.get("s1_low_tick_cost"))
+
+
+def _render_stock_s1(rank: int, row: dict, feat: dict, rules: dict, n_eligible, lang: str = "ko") -> str:
+    ko = lang == "ko"
+    a, b = _s1_parts(row)
+    score = _num(row.get("score"))
+    price = _num(row.get("price"))
+    pr = _num(row.get("prev_day_return"))
+    cm = _num(row.get("close_ma20_ratio"))
+    rt = _num(row.get("ret_20d"))
+    high = _num(row.get("high_52w_ratio"))
+    rsi14 = row.get("rsi14")
+    vr = row.get("s1_vol_ratio")
+    tick = row.get("s1_tick_ratio")
+    amt_eok = _num(row.get("amount_ma20")) / 1e8
+    amt_txt = f"{amt_eok:,.0f}억" if ko else f"{amt_eok / 10:,.1f}bn KRW"
+    candles = _candles(feat["candles"], lang)
+    rsi_txt = "-" if rsi14 is None else f"{rsi14:.1f}"
+    vr_txt = "-" if vr is None else f"{vr:.2f}"
+    tick_txt = "-" if tick is None else f"{tick * 100:.3f}%"
+    min_amt_eok = rules["min_amount"] / 1e8
+    risk = _risk_items(row, feat, lang, list(row.get("soft_flags") or []))
+    if ko:
+        lines = [
+            f"### {rank}위. {row.get('name')} ({row.get('code')}) — {score:.2f}점", "",
+            (f"- **핵심 수치**: 종가 {price:,.0f}원 (당일 {_pct(pr)}) · 거래대금(20일 평균) {amt_txt} · 20일선 {_pct(cm)} · RSI(14) {rsi_txt} · "
+             f"20일 {_pct(rt)} · 52주고가 대비 {high * 100:.0f}% · 최근 5일 캔들 {candles or '-'}"),
+            (f"- **점수 계산**: 거래량 배수 {vr_txt}배 → {a:.1f}/50 + 1틱 비용 {tick_txt} → {b:.1f}/50 = **{score:.2f}** "
+             f"(적격 {n_eligible}종목 안의 백분위 순위)"),
+            "", "**✅ 통과한 선정 조건**", "",
+            "- S0 구조/입력: 가격 범위, 우선주·스팩·파생 ETF·ETF/ETN 제외, 관리/정지 아님, 일봉 지표 있음",
+            f"- S1 유동성: 20일 평균 거래대금 {amt_txt} (기준 {min_amt_eok:,.0f}억 이상)",
+            f"- S2 추세: 종가가 20일선 위 ({_pct(cm)})",
+            f"- S3 과열 아님: 20일선 이격 {_pct(cm)} (기준 +{rules['max_vs_ma20'] * 100:.0f}% 이하), RSI(14) {rsi_txt} (기준 {rules['max_rsi']:.0f} 이하)",
+        ]
+        if risk:
+            lines += ["", "**⚠️ 참고 - 선정에 쓰지 않은 주의점**", "", *[f"- {r}" for r in risk]]
+    else:
+        lines = [
+            f"### #{rank}. {row.get('name')} ({row.get('code')}) — {score:.2f} pts", "",
+            (f"- **Key numbers**: close {price:,.0f} KRW (day {_pct(pr)}) · traded value (20d avg) {amt_txt} · vs MA20 {_pct(cm)} · "
+             f"RSI(14) {rsi_txt} · 20-day {_pct(rt)} · {high * 100:.0f}% of 52w high · last 5 candles {candles or '-'}"),
+            (f"- **Score**: volume multiple {vr_txt}x → {a:.1f}/50 + one-tick cost {tick_txt} → {b:.1f}/50 = **{score:.2f}** "
+             f"(percentile rank within {n_eligible} eligible stocks)"),
+            "", "**✅ Selection conditions passed**", "",
+            "- S0 structure/input: price range, no preferred / SPAC / derivative ETF / ETF-ETN, not administrative or halted, daily indicators present",
+            f"- S1 liquidity: 20-day average traded value {amt_txt} (minimum {min_amt_eok / 10:,.1f}bn KRW)",
+            f"- S2 trend: close above MA20 ({_pct(cm)})",
+            f"- S3 not overheated: {_pct(cm)} vs MA20 (max +{rules['max_vs_ma20'] * 100:.0f}%), RSI(14) {rsi_txt} (max {rules['max_rsi']:.0f})",
+        ]
+        if risk:
+            lines += ["", "**⚠️ For reference - cautions not used in selection**", "", *[f"- {r}" for r in risk]]
+    lines += ["", "---", ""]
+    return "\n".join(lines)
+
+
+def _render_s1_head(selected_rows: list[dict], target_label: str, summary: dict, rules: dict, lang: str) -> list[str]:
+    ko = lang == "ko"
+    f = summary.get("s1_funnel") or {}
+    n_el = summary.get("eligible_pool_count", "-")
+    min_amt_eok = rules["min_amount"] / 1e8
+    if ko:
+        out = [
+            f"# 종목 선별 리포트 (종목별 선정 이유) — {target_label}", "",
+            f"> g002 스캐너 s1 선정 {len(selected_rows)}종목의 선정 이유. 적격 {n_el}종목을 점수 순으로 선정 "
+            f"(같은 순위의 다음 {f.get('reserve', 0)}종목은 `_D_reserve.txt` 에 기록만).", "",
+            "## 읽는 법 — 선정 방식 (s1)", "",
+            "**1) 조건** (차례로 모두 통과해야 적격)", "",
+            "- S0 구조/입력: 가격 범위, 우선주·스팩·파생 ETF·ETF/ETN 제외, 관리/정지 아님, 일봉 지표(거래량 배수, 20일선 이격 등) 있음",
+            f"- S1 유동성: 20일 평균 거래대금 {min_amt_eok:,.0f}억 이상",
+            "- S2 추세: 종가가 20일선 위",
+            f"- S3 과열 아님: 20일선 대비 +{rules['max_vs_ma20'] * 100:.0f}% 이하, RSI(14) {rules['max_rsi']:.0f} 이하 (RSI 없으면 통과)", "",
+            "**2) 점수** (적격 종목 안에서 백분위 순위, 100점 만점)", "",
+            "| 항목 | 배점 | 높을수록 |", "| --- | ---: | --- |",
+            "| 거래량 배수 (당일 거래량 / 20일 평균) | 50 | 당일 거래량이 평소보다 많음 |",
+            "| 낮은 1틱 비용 (호가 한 칸 / 가격) | 50 | 호가 한 칸의 비용이 작음 |", "",
+            "- v0 의 패턴 등급, ATR / 거래대금 / RSI 가점, 과열·음봉·반복 선정 감점, 업종 상한, 보충(fallback)은 s1 에 쓰지 않는다.",
+            "- 종목별 \"참고\" 항목은 선정에 쓰지 않은 관찰 정보다.",
+            "- 캔들 표기: 양 = 양봉, 음 = 음봉, 보 = 보합 (왼쪽이 5일 전, 오른쪽이 기준일)",
+        ]
+        if f:
+            out += ["", "**3) 단계별 통과 수** (종목당 처음 걸린 단계 1회)", ""]
+            out += [f"- {line}" for line in _s1_funnel_lines(f)]
+        out += ["", "## 순위표", "",
+                "| 순위 | 종목 | 점수 | 거래량 배수 | 1틱 비용 | 종가 | 당일 | 거래대금(20일평균) | 20일선 이격 | RSI(14) | 20일 수익률 | 52주고가 대비 |",
+                "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    else:
+        out = [
+            f"# Stock Selection Report (why each stock was picked) — {target_label}", "",
+            f"> Reasons for the {len(selected_rows)} s1 picks of the g002 scanner, ranked by score among {n_el} eligible stocks "
+            f"(the next {f.get('reserve', 0)} of the same ranking are only recorded in `_D_reserve.txt`).", "",
+            "## How to read — selection method (s1)", "",
+            "**1) Conditions** (all, in order)", "",
+            "- S0 structure/input: price range, no preferred / SPAC / derivative ETF / ETF-ETN, not administrative or halted, daily indicators present",
+            f"- S1 liquidity: 20-day average traded value at least {min_amt_eok / 10:,.1f}bn KRW",
+            "- S2 trend: close above MA20",
+            f"- S3 not overheated: at most +{rules['max_vs_ma20'] * 100:.0f}% above MA20, RSI(14) at most {rules['max_rsi']:.0f} (passes when RSI is missing)", "",
+            "**2) Score** (percentile ranks within the eligible stocks, 100 max)", "",
+            "| item | points | higher when |", "| --- | ---: | --- |",
+            "| volume multiple (day volume / 20-day average) | 50 | more volume than usual |",
+            "| low one-tick cost (tick size / price) | 50 | cheaper price step |", "",
+            "- s1 does not use the v0 pattern tiers, ATR / turnover / RSI points, overheating / bearish / repeat penalties, sector cap or fallback.",
+            "- The per-stock \"for reference\" items are observations that were not used in selection.",
+            "- Candles: U = bullish, D = bearish, = = flat (left is 5 days ago, right is the scan date)",
+        ]
+        if f:
+            out += ["", "**3) Stage counts** (first failing stage once per stock)", ""]
+            out += [f"- {line}" for line in _s1_funnel_lines(f, "en")]
+        out += ["", "## Ranking", "",
+                "| rank | stock | score | volume x | tick cost | close | day | traded value (20d avg) | vs MA20 | RSI(14) | 20-day return | vs 52w high |",
+                "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    for rank, row in enumerate(selected_rows, start=1):
+        amt = _num(row.get("amount_ma20")) / 1e8
+        amt_txt = f"{amt:,.0f}억" if ko else f"{amt / 10:,.1f}bn"
+        vr, tick, rsi14 = row.get("s1_vol_ratio"), row.get("s1_tick_ratio"), row.get("rsi14")
+        out.append(
+            f"| {rank} | {row.get('name')}({row.get('code')}) | {_num(row.get('score')):.2f} | "
+            f"{'-' if vr is None else f'{vr:.2f}'} | {'-' if tick is None else f'{tick * 100:.3f}%'} | "
+            f"{_num(row.get('price')):,.0f} | {_pct(row.get('prev_day_return'))} | {amt_txt} | {_pct(row.get('close_ma20_ratio'))} | "
+            f"{'-' if rsi14 is None else f'{rsi14:.1f}'} | {_pct(row.get('ret_20d'))} | {_num(row.get('high_52w_ratio')) * 100:.0f}% |"
+        )
+    return out
+
+
+def _s1_funnel_lines(f: dict, lang: str = "ko") -> list[str]:
+    ko = lang == "ko"
+    left = f["input"] - f["no_data"] - f["skipped_eval"]
+    out = [f"입력 {f['input']:,} -> 대상일 데이터 없음 {f['no_data']:,} / 평가 중 스킵 {f['skipped_eval']:,} -> 평가 {left:,}" if ko
+           else f"input {f['input']:,} -> no data for the date {f['no_data']:,} / skipped {f['skipped_eval']:,} -> evaluated {left:,}"]
+    for name, n in f["stages"].items():
+        left -= n
+        out.append(f"{name}: 탈락 {n:,} -> 남음 {left:,}" if ko else f"{name}: out {n:,} -> left {left:,}")
+    if f.get("other_fail"):
+        left -= f["other_fail"]
+        out.append(f"기타 탈락 {f['other_fail']:,} -> 남음 {left:,}" if ko else f"other {f['other_fail']:,} -> left {left:,}")
+    out.append(f"적격 {f['eligible']:,} -> 선정 {f['selected']} + 예비 {f['reserve']} (기록만), 적격 미선정 {f['eligible_not_selected']:,}" if ko
+               else f"eligible {f['eligible']:,} -> picks {f['selected']} + reserve {f['reserve']} (record only), eligible not picked {f['eligible_not_selected']:,}")
+    return out
+
+
+def _render_counts(summary: dict, lang: str, s1: bool = False) -> list[str]:
     """g002 _scanner_report.md의 Filter Counts / Soft Flags를 뜻풀이와 함께 렌더링."""
     ko = lang == "ko"
     out: list[str] = []
@@ -561,16 +732,22 @@ def _render_counts(summary: dict, lang: str) -> list[str]:
                     "> Number of stocks excluded by each hard filter. A stock can fail several filters, so the total exceeds the universe size.",
                     "", "| reason | meaning | count |", "| --- | --- | ---: |"]
         for reason, count in fail_counts.items():
-            out.append(f"| {_flag_desc(reason, lang)} | {count:,} | `{reason}` |" if ko
-                       else f"| {reason} | {_flag_desc(reason, lang)} | {count:,} |")
+            desc = _flag_desc(reason, lang)
+            if s1 and reason == "pattern_unknown":  # s1 에서는 패턴 판정이 아니라 일봉 지표 누락
+                desc = ("일봉 지표 누락(거래량 배수 / 20일선 이격 / 20일 평균 거래대금 / 가격) - s1 판정 불가" if ko
+                        else "daily indicators missing (volume multiple / MA20 gap / 20-day turnover / price) - s1 cannot evaluate")
+            out.append(f"| {desc} | {count:,} | `{reason}` |" if ko
+                       else f"| {reason} | {desc} | {count:,} |")
     if soft_counts:
         if ko:
             out += ["", "## 주의 플래그별 종목 수 (Soft Flags)", "",
-                    "> 탈락시키지는 않고 점수만 깎는 경고(개당 -0.7점, 반전 예외 통과는 -1.5점). 전체 스캔 종목 기준 집계.",
+                    ("> 표시용 경고 - s1 은 선정 / 점수에 쓰지 않는다. 전체 스캔 종목 기준 집계." if s1 else
+                     "> 탈락시키지는 않고 점수만 깎는 경고(개당 -0.7점, 반전 예외 통과는 -1.5점). 전체 스캔 종목 기준 집계."),
                     "", "| 주의 플래그 | 종목 수 | 코드 |", "| --- | ---: | --- |"]
         else:
             out += ["", "## Soft Flags (warnings)", "",
-                    "> Warnings that only reduce the score (-0.7 each, -1.5 for a reversal exception). Counted over all scanned stocks.",
+                    ("> Display-only warnings - s1 does not use them for selection or score. Counted over all scanned stocks." if s1 else
+                     "> Warnings that only reduce the score (-0.7 each, -1.5 for a reversal exception). Counted over all scanned stocks."),
                     "", "| flag | meaning | count |", "| --- | --- | ---: |"]
         for flag, count in soft_counts.items():
             out.append(f"| {_flag_desc(flag, lang)} | {count:,} | `{flag}` |" if ko
@@ -598,6 +775,16 @@ def render_selection_reason_report(
         except Exception:
             df = None
         feats.append(_daily_features(df, has_volume_thrust_reversal, box_window, bearish_window))
+
+    if _is_s1(selected_rows, summary):
+        rules = {**S1_DEFAULT_RULES, **((summary.get("s1_funnel") or {}).get("rules") or {})}
+        n_el = summary.get("eligible_pool_count", "-")
+        out = _render_s1_head(selected_rows, target_label, summary, rules, lang)
+        out += ["", "", "## 종목별 선정 이유" if ko else "## Reasons by stock", ""]
+        for rank, (row, feat) in enumerate(zip(selected_rows, feats), start=1):
+            out.append(_render_stock_s1(rank, row, feat, rules, n_el, lang))
+        out += _render_counts(summary, lang, s1=True)
+        return "\n".join(out) + "\n"
 
     vol_missing = sum(
         1 for row in selected_rows

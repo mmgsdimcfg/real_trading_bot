@@ -24,6 +24,13 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-06] type=fix owner=claude
+    summary: 외부 검토 지적 반영(리포트만, 선정 불변) - s1 선정이면 _scanner_report.md 설정 절에 "s1 은 가격 범위 / S0 구조
+      제외만 쓰고 아래 v0 설정은 선정에 영향 없음(선정 20 + 예비 10)" 을 적고, s1_funnel 에 rules(거래대금 / 이격 / RSI 기준)를
+      넣어 g008 국문 / 영문 리포트가 s1 기준으로 적게 함. RS 는 2026-09-27 부터 채점에서 빠졌는데 "전종목 중립 6.5/13 처리" 로
+      안내하던 문구 3곳(리포트 / 경고 / 요약 출력)을 "정보 컬럼, 점수 미사용" 으로 고침.
+    impact: scanner report
+    compatibility: backward-compatible
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 요청 선별 재검토 1단계 (선정 결과는 그대로) - s1 단계별 통과 수(S0 구조 / S1 유동성 / S2 추세 / S3 과열,
       첫 탈락 단계 1회만 셈)를 summary["s1_funnel"] / 리포트 "Selection Stages (s1)" 에 기록, 같은 순위 21~30위를
@@ -1808,6 +1815,8 @@ def s1_stage_funnel(candidates: list[dict], total: int, n_selected: int, n_reser
         "eligible_not_selected": eligible - n_selected - n_reserve,
         "max_picks": S1_MAX_PICKS,
         "max_reserve": S1_RESERVE_PICKS,
+        # [2026-12-06] g008 리포트가 실제 s1 기준을 적도록 (v0 패턴 / 채점 설명 대신)
+        "rules": {"min_amount": S1_MIN_AMOUNT, "max_vs_ma20": S1_MAX_VS_MA20, "max_rsi": S1_MAX_RSI},
     }
 
 
@@ -3212,6 +3221,9 @@ def render_report(data_root, target_date, config, scan_result, comparison_rows):
         "## Active Scanner Config",
         "",
         f"- config: {config.name}",
+        *([f"- selection profile: s1 - only the price range and structural exclusions (S0) of this config are used; "
+           f"the v0 settings below (ATR / liquidity / up days / 52w / repeat penalty / max picks / RS / hot sector) do not "
+           f"affect s1 picks (max picks {S1_MAX_PICKS} + reserve {S1_RESERVE_PICKS})"] if summary.get("s1_funnel") else []),
         f"- price range: {config.price_min:,} ~ {config.price_max:,}",
         f"- ATR/price min (daily): {config.atr_ratio_min:.4f}",
         f"- intraday 3-min ATR median min: {INTRADAY_ATR3_MIN_PCT:.2f}% (r003 entry gate 0.60%)",
@@ -3231,7 +3243,9 @@ def render_report(data_root, target_date, config, scan_result, comparison_rows):
         f"- eligible pool: {summary['eligible_pool_count']}",
         f"- selected picks: {summary['selected_count']}",
         f"- skipped: {summary['skipped']}",
-        f"- RS(relative strength) data: {'OK' if scan_result.get('rs_data_available') else 'FAILED - all candidates scored with neutral RS (6.5/13)'}",
+        # [2026-12-06] RS 는 2026-09-27 부터 채점에서 빠진 정보성 컬럼 - "중립 6.5/13 처리" 안내는 사실과 달라 고침
+        f"- RS(relative strength) data: {'OK' if scan_result.get('rs_data_available') else 'FAILED - relative_strength column empty'}"
+        " (informational only, not scored)",
         "- hot sectors (score +{:.0%}): {}".format(
             HOT_SECTOR_BONUS_RATIO,
             ", ".join(f"{item['sector']} {item['avg_return']:+.2%} ({item['members']})" for item in scan_result.get("hot_sectors") or []) or "none",
@@ -3882,7 +3896,7 @@ def scan(
     if verbose and not rs_data_available:
         print(
             "[WARN] RS(상대강도) 데이터 로드 실패(pykrx 미설치/네트워크 오류 등) - "
-            "이번 스캔은 전종목 RS가 중립 절반점(6.5/13)으로 고정 처리됩니다. "
+            "relative_strength 정보 컬럼이 비어 있습니다(2026-09-27 부터 점수에는 쓰지 않음). "
             "market_index_series가 비어 있음."
         )
     w52_map = load_w52_high_low(data_root, target_date_str)
@@ -4152,7 +4166,7 @@ def scan(
         print(f"평가된 종목: {len(candidates)}")
         print(f"적격 수: {summary['eligible_pool_count']}")
         print(f"최종 선정: {summary['selected_count']}")
-        print(f"RS(상대강도) 데이터: {'정상' if rs_data_available else '실패(전종목 중립 6.5/13 처리됨)'}")
+        print(f"RS(상대강도) 데이터: {'정상' if rs_data_available else '실패(정보 컬럼 비어 있음, 점수 미사용)'}")
         if liquidity_filter_info.get("enabled"):
             avg_amt = liquidity_filter_info.get("global_amount_avg")
             mkt_counts = liquidity_filter_info.get("market_counts") or {}
