@@ -23,6 +23,16 @@ Update log:
       G003_EXP_MA_SPLIT_ONLY=below_turn: 분할 매도를 MA5 반등형(BELOW_TURN) 매수에만.
       Codex 검토 반영: G003_EXP_OPEN_MIN_PCT(시가 대비 하한) 추가, 약한 종목 하한은 정규장만 · 추격차단과 같은 판정 가격 · 판정 기록,
       환경변수 숫자 검증, MA20 단계는 첫 매도보다 새 봉에서만, 매도 실패 시 기존 청산 평가로 진행.
+      G003_EXP_INDEX_HALT_PCT=3 (12-06): 지수 ETF(069500, 229200) 확정 1분봉 종가가 모두 당일 시가 대비 -3% 이하인 상태가
+      G003_EXP_INDEX_HALT_BARS(기본 3)분 연속이면 그 봉 확정 시각부터 장 마감까지 새 매수 전부 중단 (보유 종목 청산은 그대로).
+      매수 조건 고도화 실험 (12-06): G003_EXP_VOL1_MAX_RATIO (직전 확정 1분 거래량 / 그 이전 봉 평균 <= 값이면 매수 금지),
+      G003_EXP_WEAK_VWAP_PCT + G003_EXP_WEAK_PREV_PCT (VWAP 대비 <= -a% 이고 전일 종가 대비 <= -b% 이면 매수 금지),
+      G003_EXP_NO_BUY_AFTER=HHMM (그 시각 이후 정규장 새 매수 금지).
+      Codex 2차: 판정은 전략과 같은 공개 시각(_avail_cut), 전일 종가 종목별 검증, HHMM 검증, 지수 중단 연속은 실제 분 기준.
+      G003_EXP_GAP_DOWN_PCT (당일 시가가 전일 종가 대비 <= -x% 인 종목 매수 금지), G003_EXP_BOUNCE_MAX_PCT (판정가가 최근 15개
+      확정 1분봉 저가 대비 >= x% 반등했으면 매수 금지), G003_EXP_BT_MIN_OPEN_PCT (BELOW_TURN 매수는 시가 대비 >= x% 일 때만).
+      검증 기간(11-02~11-16)에서도 유지된 하락 중 매수 차단: G003_EXP_FROM_HIGH_PCT (당일 고가 대비 <= -x%),
+      G003_EXP_RANGE_POS_MAX (당일 고저 범위 위치 <= x), G003_EXP_MA60_SLOPE_LO/HI (1분 MA60 10분 기울기 % 가 이 구간이면).
     impact: simulation only (환경변수가 없으면 이전과 같음, 실전 r003 에는 없음)
     compatibility: backward-compatible
 - [2026-11-28] type=fix owner=claude
@@ -1123,6 +1133,10 @@ def _build_day_ref_frame(raw_df: pd.DataFrame) -> pd.DataFrame | None:
         vol = pd.to_numeric(m["volume"], errors="coerce").fillna(0.0).to_numpy()
         close = pd.to_numeric(m["close"], errors="coerce").to_numpy()
         out["day_open"] = float(m["open"].iloc[0])
+        out["vol"] = vol  # [2026-12-06] 실험: 직전 1분 거래량 비율
+        out["low"] = pd.to_numeric(m["low"], errors="coerce").to_numpy()
+        out["high"] = pd.to_numeric(m["high"], errors="coerce").to_numpy()
+        out["ma60"] = pd.Series(close).rolling(60).mean().to_numpy()
         out["last_close"] = close  # [2026-10-05] 그 분봉의 실제 종가(종료시각 라벨) - ANTI_CHASE_PRICE_MODE="minute"
         cum_v = vol.cumsum()
         cum_pv = (close * vol).cumsum()
@@ -1158,6 +1172,89 @@ EXP_OPEN_MIN_PCT: float | None = _exp_env_pct("G003_EXP_OPEN_MIN_PCT")
 _EXP_EPS = 1e-9
 EXP_MA_SPLIT_EXIT: bool = os.environ.get("G003_EXP_MA_SPLIT_EXIT", "").strip() == "1"
 EXP_MA_SPLIT_FIRST_RATIO = 0.6
+#   G003_EXP_INDEX_HALT_PCT=3 : 지수 ETF 두 개(없으면 있는 것만)의 확정 1분봉 종가가 모두 당일 시가 대비 -3% 이하인 상태가
+#                               G003_EXP_INDEX_HALT_BARS 분 연속이면, 그 봉 확정 시각부터 그날 새 매수를 모두 막는다 (2026-12-06)
+EXP_INDEX_HALT_PCT: float | None = _exp_env_pct("G003_EXP_INDEX_HALT_PCT")
+if EXP_INDEX_HALT_PCT is not None:
+    EXP_INDEX_HALT_PCT = abs(EXP_INDEX_HALT_PCT) or None
+EXP_INDEX_HALT_BARS: int = max(1, int(_exp_env_pct("G003_EXP_INDEX_HALT_BARS") or 3))
+EXP_INDEX_HALT_ETFS = ("069500", "229200")
+# [2026-12-06] 매수 조건 고도화 실험 (백테스트 전용)
+EXP_VOL1_MAX_RATIO: float | None = _exp_env_pct("G003_EXP_VOL1_MAX_RATIO")
+EXP_WEAK_VWAP_PCT: float | None = _exp_env_pct("G003_EXP_WEAK_VWAP_PCT")
+EXP_WEAK_PREV_PCT: float | None = _exp_env_pct("G003_EXP_WEAK_PREV_PCT")
+_nba = os.environ.get("G003_EXP_NO_BUY_AFTER", "").strip()
+EXP_NO_BUY_AFTER = None
+if len(_nba) == 4 and _nba.isdigit() and int(_nba[:2]) < 24 and int(_nba[2:]) < 60:  # [Codex r2] 잘못된 값은 끔
+    EXP_NO_BUY_AFTER = pd.Timestamp(f"2000-01-01 {_nba[:2]}:{_nba[2:4]}").time()
+elif _nba:
+    print(f"[WARN] G003_EXP_NO_BUY_AFTER={_nba!r} is not HHMM - ignored")
+EXP_GAP_DOWN_PCT: float | None = _exp_env_pct("G003_EXP_GAP_DOWN_PCT")
+EXP_BOUNCE_MAX_PCT: float | None = _exp_env_pct("G003_EXP_BOUNCE_MAX_PCT")
+EXP_BT_MIN_OPEN_PCT: float | None = _exp_env_pct("G003_EXP_BT_MIN_OPEN_PCT")
+EXP_FROM_HIGH_PCT: float | None = _exp_env_pct("G003_EXP_FROM_HIGH_PCT")
+EXP_RANGE_POS_MAX: float | None = _exp_env_pct("G003_EXP_RANGE_POS_MAX")
+EXP_MA60_SLOPE_LO: float | None = _exp_env_pct("G003_EXP_MA60_SLOPE_LO")
+EXP_MA60_SLOPE_HI: float | None = _exp_env_pct("G003_EXP_MA60_SLOPE_HI")
+EXP_CHASE_PCT: float | None = _exp_env_pct("G003_EXP_CHASE_PCT")  # [2026-12-06] 직전 확정봉의 앞 봉 종가 대비 현재가 상승률 >= x% 면 추격 매수 금지
+EXP_ENTRY_BLOCK_ON = any(v is not None for v in (EXP_VOL1_MAX_RATIO, EXP_NO_BUY_AFTER, EXP_GAP_DOWN_PCT, EXP_BOUNCE_MAX_PCT,
+                                                  EXP_BT_MIN_OPEN_PCT, EXP_FROM_HIGH_PCT, EXP_RANGE_POS_MAX, EXP_CHASE_PCT))     or (EXP_WEAK_VWAP_PCT is not None and EXP_WEAK_PREV_PCT is not None)     or (EXP_MA60_SLOPE_LO is not None and EXP_MA60_SLOPE_HI is not None)
+
+
+def _exp_day_hilo(ref: pd.DataFrame | None, ts: pd.Timestamp) -> tuple[float | None, float | None]:
+    """ts 까지 확정된 정규장 1분봉의 당일 (고가, 저가)."""
+    if ref is None or ref.empty:
+        return None, None
+    r = ref[ref.index <= ts]
+    out = []
+    for col, agg in (("high", "max"), ("low", "min")):  # [Codex r4] 고가/저가 각각 독립 검증, 유한한 양수만
+        if col not in r.columns:
+            out.append(None); continue
+        x = pd.to_numeric(r[col], errors="coerce")
+        x = x[x.abs().lt(float("inf")) & (x > 0)]
+        out.append(float(getattr(x, agg)()) if len(x) else None)
+    return out[0], out[1]
+
+
+def _exp_ma60_slope(ref: pd.DataFrame | None, ts: pd.Timestamp, lag: int = 10) -> float | None:
+    """확정 1분봉 MA60 의 lag 봉 전 대비 변화율(%). 봉이 모자라면 None."""
+    if ref is None or ref.empty or "ma60" not in ref.columns:
+        return None
+    m = pd.to_numeric(ref["ma60"][ref.index <= ts], errors="coerce").dropna()
+    if len(m) <= lag:
+        return None
+    a, b = float(m.iloc[-1]), float(m.iloc[-1 - lag])
+    return (a / b - 1.0) * 100.0 if b > 0 else None
+
+
+def _exp_chase_ret(ref: pd.DataFrame | None, ts: pd.Timestamp, price: float, n: int = 1) -> float | None:
+    """현재가 / (ts 까지 확정된 1분봉 중 끝에서 n+1 번째 봉 종가) - 1 (%). 봉이 모자라면 None."""
+    if ref is None or ref.empty or "last_close" not in ref.columns or not price or price <= 0:
+        return None
+    c = pd.to_numeric(ref["last_close"][ref.index <= ts], errors="coerce").dropna()
+    c = c[c > 0]
+    if len(c) <= n:
+        return None
+    return (price / float(c.iloc[-n - 1]) - 1.0) * 100.0
+
+
+def _exp_low15(ref: pd.DataFrame | None, ts: pd.Timestamp, bars: int = 15) -> float | None:
+    if ref is None or ref.empty or "low" not in ref.columns:
+        return None
+    lo = ref["low"][ref.index <= ts].astype(float).tail(bars)
+    lo = lo[lo > 0]
+    return float(lo.min()) if len(lo) else None
+
+
+def _exp_vol1_ratio(ref: pd.DataFrame | None, ts: pd.Timestamp, exclude_last: int = 5, min_bars: int = 10) -> float | None:
+    """ts 까지 확정된 1분봉 중 마지막 봉 거래량 / (마지막 exclude_last 개를 뺀 이전 봉 평균). 봉이 모자라면 None."""
+    if ref is None or ref.empty or "vol" not in ref.columns:
+        return None
+    v = ref["vol"][ref.index <= ts].astype(float)
+    if len(v) < min_bars:
+        return None
+    base = float(v.iloc[:-exclude_last].mean())
+    return float(v.iloc[-1]) / base if base > 0 else None
 #   G003_EXP_MA_SPLIT_BASIS=close : MA5 / MA20 이탈을 현재가 대신 마지막 확정 1분봉 종가로 판정 (기본 price = 현재가)
 #   G003_EXP_MA_SPLIT_ONLY=below_turn : 분할 매도를 1분봉 MA5 반등형 매수(매수 사유에 BELOW_TURN)에만 적용 (그 밖은 기존 매도 규칙)
 EXP_MA_SPLIT_ONLY: str = os.environ.get("G003_EXP_MA_SPLIT_ONLY", "").strip().lower()
@@ -2695,7 +2792,19 @@ def simulate_date(
             import json as _json_sim
             with open(_prev_close_path, encoding="utf-8") as _f:
                 _raw_pc = _json_sim.load(_f)
-            _prev_close_map = {str(k).zfill(6): float(v) for k, v in _raw_pc.items()}
+            _pc_bad = 0
+            for _k, _v in _raw_pc.items():  # [Codex r2] 종목별 파싱 (한 종목 오류로 전체를 비우지 않음)
+                try:
+                    _v = _v.get("prev_close", _v.get("close")) if isinstance(_v, dict) else _v
+                    _fv = float(_v)
+                    if _fv > 0 and _fv == _fv and _fv != float("inf"):
+                        _prev_close_map[str(_k).zfill(6)] = _fv
+                    else:
+                        _pc_bad += 1
+                except Exception:
+                    _pc_bad += 1
+            if _pc_bad:
+                log(f"WARNING: _prev_close.json - {_pc_bad} codes skipped (not a positive number)")
             log(f"Loaded _prev_close.json ({len(_prev_close_map)} codes) from {data_dir}")
         except Exception as _exc:
             log(f"WARNING: failed to load _prev_close.json: {_exc}")
@@ -2718,6 +2827,33 @@ def simulate_date(
             if _f1 is not None and not _f1.empty:
                 regime_frames_1min[_mkt] = _f1
                 log(f"MARKET REGIME | {_mkt} {_etf} | 1min bars={len(_f1)}")
+
+    # [2026-12-06] 실험: 지수 급락 시 그날 새 매수 중단 - 중단 시각(확정 봉의 종료시각) 계산
+    exp_index_halt_ts = None
+    if EXP_INDEX_HALT_PCT is not None:
+        _hr = []
+        for _etf in EXP_INDEX_HALT_ETFS:
+            _p = _find_code_txt_path_finest(data_dir, _etf, require_10s=require_10s_file)
+            _raw = read_ohlc_csv(_p) if _p is not None else None
+            _raw = _raw[_raw.index.date == target_date] if _raw is not None and not _raw.empty else None
+            _ref = _build_day_ref_frame(_raw) if _raw is not None and not _raw.empty else None
+            if _ref is None or _ref.empty:
+                log(f"EXP INDEX HALT | {_etf} | no intraday file - not used")
+                continue
+            _r = (_ref["last_close"].astype(float) / float(_ref["day_open"].iloc[0]) - 1.0) * 100.0
+            _hr.append((_r <= -EXP_INDEX_HALT_PCT + _EXP_EPS).rename(_etf))
+        if len(_hr) < len(EXP_INDEX_HALT_ETFS):  # [Codex r3] 두 ETF 모두 있을 때만 판정
+            log(f"EXP INDEX HALT | only {len(_hr)} of {len(EXP_INDEX_HALT_ETFS)} ETF frames - not used today")
+            _hr = []
+        if _hr:
+            _hit = pd.concat(_hr, axis=1, join="inner").all(axis=1).astype(int)
+            # [Codex r2] 연속은 실제 분 간격으로: 1분 넘게 비면 끊김
+            _gap = pd.Series(_hit.index, index=_hit.index).diff() != pd.Timedelta(1, "min")
+            _run = _hit.groupby(((_hit != _hit.shift()) | _gap).cumsum()).cumsum()
+            _fire = _run[_run >= EXP_INDEX_HALT_BARS].index
+            exp_index_halt_ts = _fire[0] if len(_fire) else None
+        log(f"EXP INDEX HALT | -{EXP_INDEX_HALT_PCT:.2f}% x {EXP_INDEX_HALT_BARS} bars | etfs={len(_hr)} | "
+            f"halt_from={exp_index_halt_ts.strftime('%H:%M') if exp_index_halt_ts is not None else 'none'}")
 
     def _portfolio_gate_sim(code: str, latest_prices: dict) -> str | None:
         """[2026-11-04 Codex] r005 _025 일일 손실 한도(실현+당일 평가손익, 비용 근사 차감) / _026 동시 보유 상한 parity.
@@ -3475,6 +3611,10 @@ def simulate_date(
                     if should_buy:
                         reason = f"HYBRID_1MIN_TRIGGER_{trigger_reason}+{reason}"
 
+            if should_buy and exp_index_halt_ts is not None and ts >= exp_index_halt_ts:  # [2026-12-06] 실험: 지수 급락 중단
+                buy_confirm_state.pop(code, None)
+                log_detail(f"  [BUY SKIP] {code} | EXP_INDEX_HALT_FROM_{exp_index_halt_ts:%H:%M}")
+                should_buy = False
             if should_buy:  # [2026-11-04 Codex] r005 _025/_026 parity
                 _pg = _portfolio_gate_sim(code, latest_price_map)
                 if _pg is not None:
@@ -3552,6 +3692,68 @@ def simulate_date(
                 if _x_why:
                     buy_confirm_state.pop(code, None)
                     log_detail(f"  [REJECT] {code} | {_x_why} | open={_x_open or float('nan'):,.0f} vwap={_x_vwap or float('nan'):,.1f} price={_x_gp:,.0f}")
+                    should_buy = False
+            if should_buy and classify_buy_session(ts) == "regular" and EXP_ENTRY_BLOCK_ON:
+                # [2026-12-06] 실험: 매수 금지 조건 (거래량 급감 / VWAP+전일종가 동반 약세 / 늦은 시각 / 갭다운 / 반등 추격 / BELOW_TURN 시가 회복)
+                # [Codex r2] 전략 프레임과 같은 공개 시각(_avail_cut)으로 조회
+                _y_ref = day_ref_frames.get(code)
+                _y_open, _y_vwap, _y_last = _day_refs_at(_y_ref, _avail_cut)
+                _y_gp = _y_last if (ANTI_CHASE_PRICE_MODE == "minute" and _y_last) else price
+                _y_why = None
+                if EXP_NO_BUY_AFTER is not None and ts.time() >= EXP_NO_BUY_AFTER:
+                    _y_why = f"EXP_NO_BUY_AFTER_{EXP_NO_BUY_AFTER:%H%M}"
+                if _y_why is None and EXP_VOL1_MAX_RATIO is not None:
+                    _y_vr = _exp_vol1_ratio(_y_ref, _avail_cut)
+                    if _y_vr is not None and _y_vr <= EXP_VOL1_MAX_RATIO + _EXP_EPS:
+                        _y_why = f"EXP_VOL1_RATIO_{_y_vr:.2f}_LE_{EXP_VOL1_MAX_RATIO:.2f}"
+                if _y_why is None and EXP_WEAK_VWAP_PCT is not None and EXP_WEAK_PREV_PCT is not None:
+                    _y_pc = _prev_close_map.get(code)
+                    _y_vg = (_y_gp / _y_vwap - 1.0) * 100.0 if _y_vwap else None
+                    _y_pg = (_y_gp / _y_pc - 1.0) * 100.0 if _y_pc else None
+                    if (_y_vg is not None and _y_pg is not None and _y_vg <= -abs(EXP_WEAK_VWAP_PCT) + _EXP_EPS
+                            and _y_pg <= -abs(EXP_WEAK_PREV_PCT) + _EXP_EPS):
+                        _y_why = f"EXP_WEAK_VWAP_{_y_vg:.2f}%_PREV_{_y_pg:.2f}%"
+                if _y_why is None and EXP_GAP_DOWN_PCT is not None and _y_open:
+                    _y_pc2 = _prev_close_map.get(code)
+                    _y_gap = (_y_open / _y_pc2 - 1.0) * 100.0 if _y_pc2 else None
+                    if _y_gap is not None and _y_gap <= -abs(EXP_GAP_DOWN_PCT) + _EXP_EPS:
+                        _y_why = f"EXP_GAP_DOWN_{_y_gap:.2f}%"
+                if _y_why is None and EXP_BOUNCE_MAX_PCT is not None:
+                    _y_lo = _exp_low15(_y_ref, _avail_cut)
+                    _y_bn = (_y_gp / _y_lo - 1.0) * 100.0 if _y_lo else None
+                    if _y_bn is not None and _y_bn >= EXP_BOUNCE_MAX_PCT - _EXP_EPS:
+                        _y_why = f"EXP_BOUNCE_{_y_bn:.2f}%_GE_{EXP_BOUNCE_MAX_PCT:.2f}%"
+                if _y_why is None and (EXP_FROM_HIGH_PCT is not None or EXP_RANGE_POS_MAX is not None):
+                    # [Codex r4] 판정가(_y_gp)와 같은 공개 시각: _day_refs_at 과 같이 ts 까지의 종료 라벨 봉
+                    _y_hi, _y_lo2 = _exp_day_hilo(_y_ref, ts)
+                    if _y_hi:  # 판정가가 확정봉 고가보다 높으면 그 값이 고가
+                        _y_hi = max(_y_hi, _y_gp)
+                    if _y_lo2:
+                        _y_lo2 = min(_y_lo2, _y_gp)
+                    _y_fh = (_y_gp / _y_hi - 1.0) * 100.0 if _y_hi else None
+                    if EXP_FROM_HIGH_PCT is not None and _y_fh is not None and _y_fh <= -abs(EXP_FROM_HIGH_PCT) + _EXP_EPS:
+                        _y_why = f"EXP_FROM_HIGH_{_y_fh:.2f}%"
+                    elif EXP_RANGE_POS_MAX is not None and _y_hi and _y_lo2 and _y_hi > _y_lo2:
+                        _y_rp = (_y_gp - _y_lo2) / (_y_hi - _y_lo2)
+                        if _y_rp <= EXP_RANGE_POS_MAX + _EXP_EPS:
+                            _y_why = f"EXP_RANGE_POS_{_y_rp:.2f}"
+                if _y_why is None and EXP_CHASE_PCT is not None:
+                    _y_cr = _exp_chase_ret(_y_ref, _avail_cut, price)  # 실제 현재가 기준 (분봉 종가 모드와 무관)
+                    if _y_cr is not None and _y_cr >= EXP_CHASE_PCT - _EXP_EPS:
+                        _y_why = f"EXP_CHASE_{_y_cr:.2f}%_GE_{EXP_CHASE_PCT:.2f}%"
+                if _y_why is None and EXP_MA60_SLOPE_LO is not None and EXP_MA60_SLOPE_HI is not None:
+                    _y_sl = _exp_ma60_slope(_y_ref, _avail_cut)
+                    if _y_sl is not None and EXP_MA60_SLOPE_LO < _y_sl < EXP_MA60_SLOPE_HI:
+                        _y_why = f"EXP_MA60_SLOPE_{_y_sl:.3f}%"
+                if _y_why is None and EXP_BT_MIN_OPEN_PCT is not None and "BELOW_TURN" in str(reason) and _y_open:
+                    _y_ro = (_y_gp / _y_open - 1.0) * 100.0
+                    if _y_ro < EXP_BT_MIN_OPEN_PCT - _EXP_EPS:
+                        _y_why = f"EXP_BT_OPEN_{_y_ro:.2f}%_LT_{EXP_BT_MIN_OPEN_PCT:.2f}%"
+                if _y_why:
+                    buy_confirm_state.pop(code, None)
+                    gate_records.append({"ts": ts.isoformat(), "code": code, "kind": "EXP_ENTRY_BLOCK", "result": "block",
+                                         "reason": _y_why, "price": _y_gp, "buy_reason": reason})
+                    log_detail(f"  [REJECT] {code} | {_y_why} | price={_y_gp:,.0f}")
                     should_buy = False
             if should_buy:
                 _confirm_state = buy_confirm_state.setdefault(code, {"count": 0, "first_ts": ts})
