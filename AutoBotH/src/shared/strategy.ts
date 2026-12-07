@@ -5,6 +5,8 @@
  *   "각 매매방식의 모드에 따른 매매 결과를 쉽게 확인"). Display only: read from what r003 already logs
  *   (buy block "VWAP_LIVE ..." / "EDGE_LIVE ...", sell reasons VWAP_* / EDGE_*), no server change
  * - [2026-12-01] type=fix - sideExitKo names a method's hand sale '직접 매도' (매매 결과: 매도 조건 "-", 조건별 손익 "알 수 없음")
+ * - [2026-12-07] type=feat - (user "실매수와 가상 병행") VWAP real orders on no longer turn the VWAP paper mode off (r029 runs
+ *   the paper book beside them): vwap.paper = VWAP trade on; strategyModeKo says '실제+가상 매매' when both run
  */
 
 import type { ControlState } from './control';
@@ -126,11 +128,12 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'pa
     },
     vwap: {
       live: vwapLiveOn,
-      paper: vwapMode === null ? null : vwapMode === 'paper' && vwapLiveOn !== true,
+      // [2026-12-07] (user "실매수와 가상 병행") the VWAP paper book runs beside the real VWAP orders (r029 make_runner)
+      paper: vwapMode === null ? null : vwapMode === 'paper',
       pending: pend(c.vwapMode, c.vwapLive),
       fromRunning: run(c.vwapMode, c.vwapLive),
     },
   };
 }
 
-export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null && m.paper === null ? '확인 안 됨' : m.live ? '실제 매매' : m.paper ? '가상 매매' : 'OFF');
+export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null && m.paper === null ? '확인 안 됨' : m.live && m.paper ? '실제+가상 매매' : m.live ? '실제 매매' : m.paper ? '가상 매매' : 'OFF');

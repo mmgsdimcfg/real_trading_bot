@@ -14,9 +14,9 @@ describe('unitInfos', () => {
     expect(u.rule_normal).toMatchObject({ switchOn: false, state: 'stop', entryRunning: false });
     expect(u.edge_paper).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
     expect(u.edge_live).toMatchObject({ switchOn: false, state: 'stop', locked: '' });
-    expect(u.vwap_paper).toMatchObject({ switchOn: false, state: 'closing', entryRunning: false }); // real orders run: the paper card is off
+    expect(u.vwap_paper).toMatchObject({ switchOn: false, state: 'run', entryRunning: true }); // [2026-12-07] paper runs beside the real VWAP orders
     expect(u.vwap_live).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
-    expect(runningUnits(Object.values(u))).toBe(2);
+    expect(runningUnits(Object.values(u))).toBe(3);
   });
 
   it('a stored switch is not a running state: bot off / no status / an unreported value never read "실행 중"', () => {

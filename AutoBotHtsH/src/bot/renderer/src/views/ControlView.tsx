@@ -1397,7 +1397,7 @@ export function ControlView() {
                         className={`opt-card danger${vwapLiveOn ? ' on' : ''}${busy || !connected || modeBusy || !vwapLive ? ' dis' : ''}`}
                         title={
                           vwapLive
-                            ? '실제 계좌로 VWAP 매매 주문 (서버 VWAP_TRADE_LIVE_ORDERS). 작은 한도 안에서 규칙 매매와 병행, 켜려면 자동 매도가 전체여야 합니다. r003 재시작 후 적용'
+                            ? '실제 계좌로 VWAP 매매 주문 (서버 VWAP_TRADE_LIVE_ORDERS). 작은 한도 안에서 규칙 매매와 병행, 켜려면 자동 매도가 전체여야 합니다. 가상 매매도 같은 신호로 함께 돕니다. r003 재시작 후 적용'
                             : '서버 코드 갱신 후 사용할 수 있습니다'
                         }
                       >

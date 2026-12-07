@@ -273,13 +273,16 @@ class FactoryTest(unittest.TestCase):
             self.assertFalse(run.close_only)
             self.assertTrue(any("paper mode enabled" in m for m in logs))
 
-    def test_live_orders_on_means_no_new_paper_buys(self):
+    def test_live_orders_on_the_paper_book_runs_beside_them(self):
+        # [2026-12-07] (user) was: live orders on -> no paper runner
         with tempfile.TemporaryDirectory() as tmp:
             out, ticks = Path(tmp) / "live", Path(tmp) / "ticks"
             out.mkdir()
             ticks.mkdir()
             cfg = SimpleNamespace(VWAP_TRADE_MODE="paper", VWAP_TRADE_LIVE_ORDERS=True, TICK_DATA_DIR=ticks)
-            self.assertIsNone(r029.make_runner(cfg, out, "20261127", lambda m: None))
+            run = r029.make_runner(cfg, out, "20261127", lambda m: None)
+            self.assertIsInstance(run, r029.VwapPaperRunner)
+            self.assertFalse(run.close_only)
 
     def test_the_live_path_passes_the_days_vwap(self):
         late = bars(RISING, start="2026-11-27 12:31")                       # r003's cache no longer starts at the open

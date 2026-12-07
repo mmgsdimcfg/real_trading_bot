@@ -28,6 +28,11 @@ Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_revi
 
 Update log:
 - [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정("실매수와 가상 병행") - make_runner: VWAP_TRADE_LIVE_ORDERS 켜짐이어도 가상 매매가 새로 산다 (정규장 / NXT
+      장전 / 장후, 같은 신호를 가상 장부에도 기록해 실제와 비교). 종전(2026-11-27)은 실매수 켜짐이면 가상 신규 매수 없음.
+    impact: live paper (r003 재시작 후)
+    compatibility: breaking (실매수 켜짐에도 vwap_paper_<날짜>.jsonl 에 ENTRY 가 생김)
+- [2026-12-07] type=feat owner=claude
     summary: 사용자 결정(제어 매매 시간 / 당일 청산대로, 실제 / 가상 동일) - make_runner(nxt) / VwapPaperRunner(nxt, nxt_windows,
       pre_first_bar_by): VWAP 매매 시간 = 프리/애프터면 NXT 장전 08:00~08:40 / 장후 15:35~19:30 에도 가상 매매 (실제 VWAP 창과 같음,
       nxt_windows_from_config). 장전 = 그 세션 봉의 VWAP / 시가 (첫 봉이 08:10 뒤면 no_history), 장후 = 정규장 봉 + 장후 봉, VWAP 는
@@ -521,9 +526,10 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         r022.settle_earlier_days(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
                                  day_close, prefix=FILE_PREFIX)
         close_only = False
+        # [2026-12-07] (user 2026-12-07 "실매수와 가상 병행") live orders on no longer stop the paper buys: the paper book runs beside
+        # the real VWAP orders (regular / NXT pre / after), so the two can be compared. Was: live on -> no new paper buys (2026-11-27)
         if mode == "paper" and bool(getattr(cfg, "VWAP_TRADE_LIVE_ORDERS", False)):
-            mode = "live"                       # [2026-11-27] live orders on: no new paper buys (the same signal is not counted twice)
-            log(f"{TAG} VWAP live orders on - no new paper buys")
+            log(f"{TAG} VWAP live orders on - paper trading runs beside them (same signal, no orders)")
         if mode != "paper":
             if not r022.open_codes_in(out_dir / f"{FILE_PREFIX}_{date_str}.jsonl"):
                 return None
