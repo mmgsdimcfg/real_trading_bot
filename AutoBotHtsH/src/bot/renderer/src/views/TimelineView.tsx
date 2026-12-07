@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-07] type=fix - (user 2026-12-07, later the same day) every fill of every method (real / paper, buy / sell) gets the dot
+ *   above the plot + leader line + lane label (labels never overlap; lines under the label boxes, dots in two rows when close);
+ *   buys hollow, sells filled red / blue by result; both evaluation charts get a 30 px top band for the dots.
  * - [2026-12-07] type=fix - (user 2026-12-07) paper sells: a dot at the top of each evaluation chart where the paper sell
  *   happened, a leader line to its label, the label shows the exit (익절 / 손절 / 시간) and is red for a profit, blue for a loss (the
  *   sell line too); 확대 centres on the part of the shown span that has data (from the whole 08:00 - 20:00 day it zoomed into the
@@ -740,7 +743,7 @@ export function TimelineView() {
   // [2026-11-30] fix (user 2026-11-30): the fill labels were recharts line labels and ran over each other when fills were minutes
   // apart - the lines stay, their labels are laid out in lanes by markerLabels (Customized) so none overlaps another
   const markers = trades.map((t, i) => (
-    <ReferenceLine key={i} x={t.ts} stroke={t.paper ? (paperSellColor(t) ?? 'var(--text-3)') : t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)'} strokeDasharray={t.paper ? '1 4' : '4 3'} />
+    <ReferenceLine key={i} x={t.ts} stroke={tradeColor(t)} strokeDasharray={t.paper ? '1 4' : '4 3'} />
   ));
   const markerLabelsEl = useMemo(() => markerLabels(trades), [trades]);
 
@@ -995,7 +998,7 @@ export function TimelineView() {
           <div className="chart-buy" style={{ height: buyH }}>
             <ResponsiveContainer>
               <ScatterChart
-                margin={{ top: 16, right: 24, bottom: 8, left: 8 }}
+                margin={{ top: 30, right: 24, bottom: 8, left: 8 }}
                 onMouseMove={(e) => setHovBuy(nearestPt(e, buyPts, buyScales.current))}
                 onMouseLeave={() => setHovBuy(null)}
                 onClick={(e) => setPinBuy(nearestPt(e, buyPts, buyScales.current))}
@@ -1200,7 +1203,7 @@ export function TimelineView() {
             ) : (
               <ResponsiveContainer>
                 <ScatterChart
-                  margin={{ top: 8, right: 24, bottom: 8, left: 8 }}
+                  margin={{ top: 30, right: 24, bottom: 8, left: 8 }}
                   onMouseMove={(e) => setHovSell(nearestPt(e, sellShownPts, sellScales.current))}
                   onMouseLeave={() => setHovSell(null)}
                   onClick={(e) => setPinSell(nearestPt(e, sellShownPts, sellScales.current))}
@@ -1291,43 +1294,61 @@ function markerLabels(trades: Trade[]) {
     if (!shown.length) return null;
     const placed = layoutLanes(shown.map((m) => ({ x: m.x, w: textWidth(m.text) })), left, right);
     const LANE_H = 15;
-    // [2026-12-07] paper sells get a dot on the top edge (where the sell happened) and the labels start a little lower, so the
-    // leader line from the dot to its label is visible
-    const sellDots = shown.filter((m) => m.t.paper && m.t.side === 'SELL');
-    const top0 = o.top + (sellDots.length ? 30 : 12);
+    // [2026-12-07] (user 2026-12-07) every fill (buy / sell, real / paper, every method): a dot in the band above the plot where it
+    // happened, a leader line to its label, the labels in lanes below it. Lines first, then the label boxes over them, then the dots,
+    // so nothing is drawn over a label; dots closer than DOT_GAP to the one before go to the upper row
+    const DOT_GAP = 11;
+    const rowY = [o.top - 9, o.top - 20];
+    const dotRow: number[] = [];
+    const lastX = [-Infinity, -Infinity];
+    shown.map((m, i) => ({ x: m.x, i })).sort((u, v) => u.x - v.x).forEach(({ x, i }) => {
+      const r = x - lastX[0] >= DOT_GAP ? 0 : x - lastX[1] >= DOT_GAP ? 1 : 0;
+      dotRow[i] = r;
+      lastX[r] = x;
+    });
+    const top0 = o.top + 16;
+    const rows = shown.map((m, i) => {
+      const pl = placed[i];
+      const y = top0 + pl.lane * LANE_H;
+      return { m, pl, y, color: tradeColor(m.t), lx: pl.anchor === 'end' ? pl.x1 : pl.x0, dy: rowY[dotRow[i]] };
+    });
+    const inPlot = (y: number) => y <= o.top + o.height;
     return (
       <g className="tl-fill-labels" pointerEvents="none">
-        {shown.map((m, i) => {
-          const pl = placed[i];
-          const y = top0 + pl.lane * LANE_H;
-          if (y > o.top + o.height) return null;
-          const sellC = paperSellColor(m.t);
-          const color = sellC ?? (m.t.paper ? 'var(--text-3)' : m.t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)');
-          const lx = pl.anchor === 'end' ? pl.x1 : pl.x0;
-          return (
-            <g key={i}>
-              {sellC && <line x1={m.x} y1={o.top} x2={lx} y2={y - 11} stroke={sellC} strokeWidth={1} opacity={0.8} />}
-              <rect x={pl.x0 - 2} y={y - 11} width={pl.x1 - pl.x0 + 4} height={14} rx={3} fill="var(--surface)" opacity={0.85} stroke={sellC ?? undefined} strokeWidth={sellC ? 1 : 0} />
-              <text x={pl.x} y={y} textAnchor={pl.anchor} fill={color} fontSize={11}>
-                {m.text}
+        {rows.map((r, i) =>
+          inPlot(r.y) ? <line key={`l${i}`} x1={r.m.x} y1={r.dy} x2={r.lx} y2={r.y - 11} stroke={r.color} strokeWidth={1} opacity={0.7} /> : null,
+        )}
+        {rows.map((r, i) =>
+          inPlot(r.y) ? (
+            <g key={`t${i}`}>
+              <rect x={r.pl.x0 - 2} y={r.y - 11} width={r.pl.x1 - r.pl.x0 + 4} height={14} rx={3} fill="var(--surface)" opacity={0.92} stroke={r.color} strokeWidth={0.8} />
+              <text x={r.pl.x} y={r.y} textAnchor={r.pl.anchor} fill={r.color} fontSize={11}>
+                {r.m.text}
               </text>
             </g>
-          );
-        })}
-        {sellDots.map((m, i) => (
-          <circle key={`d${i}`} cx={m.x} cy={o.top} r={5} fill={paperSellColor(m.t) ?? undefined} stroke="var(--surface)" strokeWidth={1.5} />
-        ))}
+          ) : null,
+        )}
+        {rows.map((r, i) =>
+          r.m.t.side === 'BUY' ? (
+            <circle key={`d${i}`} cx={r.m.x} cy={r.dy} r={4} fill="var(--surface)" stroke={r.color} strokeWidth={2} />
+          ) : (
+            <circle key={`d${i}`} cx={r.m.x} cy={r.dy} r={4.5} fill={r.color} stroke="var(--surface)" strokeWidth={1.2} />
+          ),
+        )}
       </g>
     );
   };
 }
 
-/** [2026-12-07] (user 2026-12-07) a paper sell's colour: red for a profit (익절), blue for a loss (손절); time exits by their result.
- *  null for anything else (buys, real fills keep their colours) */
-function paperSellColor(t: Trade): string | null {
-  if (!t.paper || t.side !== 'SELL') return null;
-  if (Number.isFinite(t.pnlPct)) return (t.pnlPct as number) >= 0 ? 'var(--gain)' : 'var(--loss)';
-  return t.reason.includes('익절') ? 'var(--gain)' : t.reason.includes('손절') ? 'var(--loss)' : 'var(--text-3)';
+/** [2026-12-07] (user 2026-12-07) a fill's colour: a sell is red for a profit (익절), blue for a loss (손절) - time exits by their
+ *  result; a real sell without a result stays blue. A buy: red when real, grey when paper (hollow dot, so it is not read as a result) */
+function tradeColor(t: Trade): string {
+  if (t.side === 'SELL') {
+    if (Number.isFinite(t.pnlPct)) return (t.pnlPct as number) >= 0 ? 'var(--gain)' : 'var(--loss)';
+    if (t.paper) return t.reason.includes('익절') ? 'var(--gain)' : t.reason.includes('손절') ? 'var(--loss)' : 'var(--text-3)';
+    return 'var(--loss)';
+  }
+  return t.paper ? 'var(--text-2)' : 'var(--gain)';
 }
 
 /** fill marker text: "매수 22,133" / "매도 22,450 (+1.43%) AUX_REVERSAL_SCORE" */
