@@ -477,6 +477,45 @@ export function PaperView() {
             </tr>
           </thead>
           <tbody>
+            {open.length > 0 &&
+              (() => {
+                // [2026-12-07] (user 2026-12-07) the sum of the open paper positions on top: bought amount, evaluated P/L and its rate
+                // over the bought amount (the same per-row figures below; rows without a quantity or a price are left out)
+                let cost = 0;
+                let krw = 0;
+                let n = 0;
+                let up = 0;
+                let down = 0;
+                for (const t of open) {
+                  const q = paperQty(t.entry, orderKrw);
+                  const ev = paperEval(t.entry, quotes[t.code]?.price ?? statusPrice.get(t.code), orderKrw, net);
+                  if (!q || !ev) continue;
+                  cost += q * t.entry;
+                  krw += ev.krw;
+                  n += 1;
+                  if (ev.krw > 0) up += 1;
+                  else if (ev.krw < 0) down += 1;
+                }
+                const pct = cost > 0 ? (krw / cost) * 100 : undefined;
+                return (
+                  <tr className="row-total" title={`가상 보유 합계 - 수량과 현재가가 있는 ${n}건 (${net ? '수수료·세금 뺌' : '비용 차감 전'}), 수익률 = 평가 손익 합 / 총매수액 합`}>
+                    <td>합계</td>
+                    <td>
+                      {n}건 · 이익 {up} / 손실 {down}
+                    </td>
+                    <td />
+                    <td />
+                    <td className="num">{cost ? fmtInt(cost) : '-'}</td>
+                    <td />
+                    <td />
+                    <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
+                    <td className={`num ${pnlClass(pct)}`}>{n ? fmtKrw(krw) : '-'}</td>
+                    <td />
+                    <td />
+                    <td />
+                  </tr>
+                );
+              })()}
             {open.map((t) => {
               const price = quotes[t.code]?.price ?? statusPrice.get(t.code);
               const ev = paperEval(t.entry, price, orderKrw, net);

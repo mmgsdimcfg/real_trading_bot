@@ -1167,6 +1167,8 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 /* [2026-12-07] a table wider than the view is clipped at the edge of its .table-wrap (padding does not help there): keep the
    clip edge 12px away from the vertical scrollbar of .paper-view */
 .paper-view .table-wrap { margin-right: 12px; }
+/* [2026-12-07] the sum row on top of 가상 보유 */
+.paper-view tr.row-total td { font-weight: 600; background: var(--hover, rgba(127, 127, 127, 0.08)); border-bottom: 2px solid var(--border); }
 /* [2026-11-12] timeline: a pinned evaluation dot in the dock */
 .tip-dock.pinned { border-color: var(--accent); }
 .pin-chip { margin-right: 6px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: 11px; cursor: pointer; }
