@@ -33,6 +33,11 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-08] type=feat owner=claude
+    summary: 사용자 결정 - max_tick_pct (r001 EDGE_MAX_TICK_PCT, 기본 0 = 꺼짐): 트리거가 난 봉의 호가 단위 / 종가 % 가 기준 이상이면
+      가상 매수하지 않는다 (단계 tick_cost). 후보 기록 모드(실전 켜짐)는 block "tick_cost" 로 남긴다.
+    impact: live paper (켜면 저가주 진입이 줄어듦)
+    compatibility: backward-compatible
 - [2026-12-07] type=fix owner=claude
     summary: Codex 재검토 - _on_symbol_nxt(nxt_after): 받은 1분봉 프레임의 당일 정규장 봉을 정규장 저장분(self.bars)에 채워 넣는다
       (이미 있는 봉은 그대로). 장후에 r003 을 다시 시작하면 정규장 봉이 비어 장후 봉만으로 판정(봉 수 부족 / 당일 VWAP 아님)하던 것 -
@@ -540,7 +545,9 @@ class EdgeOnlyRunner:
                  min_prob: float = 0.0, max_positions: int = 3, max_entries: int = 10, model=None,
                  collector_max_positions: int = 0, collector_max_entries: int = 0,
                  exclude_funds: bool = True, no_reentry_after_sl: bool = True, log_only: bool = False, nxt: bool = False,
-                 close_only: bool = False, explore_top_pct: float = 0.0):
+                 close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0):
+        # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off; r001 EDGE_MAX_TICK_PCT)
+        self.max_tick_pct = max(0.0, float(max_tick_pct or 0.0))
         # [2026-12-07] paper exploration when the model has no cut: buy the top N % of the model's probabilities (0 = off)
         self.explore_top_pct = max(0.0, min(100.0, float(explore_top_pct or 0.0)))
         self.exploring = False
@@ -1147,6 +1154,11 @@ class EdgeOnlyRunner:
         if not ok:
             self._stage(code, "no_trigger")
             return
+        if r011.tick_cost_over(float(last["close"]), self.max_tick_pct) is not None:   # [2026-12-08] (user) EDGE_MAX_TICK_PCT
+            if not self.log_only:
+                self._stage(code, "tick_cost")
+                return
+            block = block or "tick_cost"
         frames = self._frames(store, session)
         if frames is None:
             if self.log_only:

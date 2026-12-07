@@ -112,6 +112,25 @@ class BuySignalTest(unittest.TestCase):
             c, _ = self.ctx()
             self.assertTrue(self.run_signal(c, promoted=False)[0])
 
+    def test_tick_cost_filter(self):
+        # [2026-12-08] (user) r001 EDGE_MAX_TICK_PCT: off at 0; on, a trigger bar whose tick is >= that % of the close is rejected
+        import r001_define_config as cfg
+        tick = r011.tick_cost_over(10000.0, 0.01)                                   # 10 won at 10,000 = 0.1 %
+        self.assertAlmostEqual(tick, 0.1)
+        self.assertIsNone(r011.tick_cost_over(10000.0, 0.0))
+        self.assertIsNone(r011.tick_cost_over(10000.0, 0.11))
+        self.assertIsNone(r011.tick_cost_over(0.0, 0.1))
+        self.assertEqual(cfg.EDGE_MAX_TICK_PCT, 0.0)                               # default off
+        with mock.patch.object(cfg, "EDGE_MAX_TICK_PCT", 0.05):
+            c, logs = self.ctx()
+            ok, gate = self.run_signal(c)
+            self.assertFalse(ok)
+            self.assertIn("EDGE_SIGNAL_TICK_COST_", logs[-1])
+            gate.evaluate.assert_not_called()                                      # judged before the model
+        with mock.patch.object(cfg, "EDGE_MAX_TICK_PCT", 0.5):
+            c, _ = self.ctx()
+            self.assertTrue(self.run_signal(c)[0])
+
     def test_low_probability_is_rejected(self):
         c, logs = self.ctx()
         ok, _ = self.run_signal(c, prob=0.40)

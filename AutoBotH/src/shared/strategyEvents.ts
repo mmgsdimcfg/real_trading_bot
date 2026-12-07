@@ -229,6 +229,7 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
   edge: [
     ...COMMON_TOP,
     { key: 'prob', label: 'Edge AI 확률', stages: ['below_threshold'] },
+    { key: 'tickcost', label: '호가 단위 비용', stages: ['tick_cost'] },   // [2026-12-08] r001 EDGE_MAX_TICK_PCT
     { key: 'trigger', label: '1분봉 트리거', stages: ['no_trigger'] },
     { key: 'mid', label: '1분 BB 중심선 위', stages: ['below_mid'] },
     ...COMMON_BOTTOM,

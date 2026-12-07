@@ -132,6 +132,11 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
   order-book query (_025) are API calls: they run only when reached, in this order.
 
 Update log (append only):
+- [2026-12-08] type=feat owner=claude
+    summary: 사용자 결정 - _e09: r001 EDGE_MAX_TICK_PCT > 0 이면 트리거 봉 종가의 호가 단위 / 가격 % 가 그 이상일 때 반려
+      (EDGE_SIGNAL_TICK_COST). 기본 0 = 꺼짐.
+    impact: live (켰을 때만)
+    compatibility: backward-compatible
 - [2026-11-08] type=refactor owner=claude
     summary: 사용자 요청(AutoBotH 매수 평가 y축 번호가 아래->위로 순차 증가하지 않음) - 번호를 평가 순서대로 _001~_025로
       다시 매김(함수명/BuyCondition.no/_COND_* 변수 함께). 평가 순서와 로직은 무변경. 이전 -> 새 번호:
@@ -1552,6 +1557,10 @@ def _e09_edge_ai_signal(ctx: BuyContext) -> bool:
         ok, trig_reason = r011.hybrid_trigger_with_context(m1.iloc[-200:], r011.completed_3min(m1), close_1m, info)
         if not ok:
             return reject(f"NO_TRIGGER | {trig_reason}")
+        import r001_define_config as _cfg   # [2026-12-08] (user) EDGE_MAX_TICK_PCT: one tick too large a share of the price
+        _tick = r011.tick_cost_over(close_1m, float(getattr(_cfg, "EDGE_MAX_TICK_PCT", 0.0) or 0.0))
+        if _tick is not None:
+            return reject(f"TICK_COST_{_tick:.3f}%_GE_{float(_cfg.EDGE_MAX_TICK_PCT):.3f}% | {trig_reason}")
         if not ctx.price > mid_1m:
             return reject(f"LIVE_BELOW_1MIN_MID | live={ctx.price:,.0f} mid={mid_1m:,.1f}")
         if ctx.prev_close is None:
@@ -2095,7 +2104,8 @@ EDGE_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
     + [BuyCondition(9, "_e09_edge_ai_signal", "TRIGGER", "[edge] Edge AI 신호",
                     "정규장 + 최신 확정 1분봉의 1분 하이브리드 트리거 + Edge AI 모델 확률 >= EDGE_ONLY_MIN_PROB "
                     "(0이면 모델 임계값). 모델 없음/이력 부족/오류는 매수 안 함",
-                    ("TRADING_STRATEGY_MODE", "EDGE_ONLY_MIN_PROB", "ENTRY_1MIN_FRAME_REQUIRE_LATEST"), _e09_edge_ai_signal)]
+                    ("TRADING_STRATEGY_MODE", "EDGE_ONLY_MIN_PROB", "ENTRY_1MIN_FRAME_REQUIRE_LATEST", "EDGE_MAX_TICK_PCT"),
+                    _e09_edge_ai_signal)]
     + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
 )
 

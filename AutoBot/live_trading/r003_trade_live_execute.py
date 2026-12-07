@@ -20,6 +20,10 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-08] type=feat owner=claude
+    summary: 사용자 결정 - EdgeOnlyRunner 에 r001 EDGE_MAX_TICK_PCT 를 max_tick_pct 로 넘긴다 (호가 단위 비용 필터, 기본 0 = 꺼짐).
+    impact: 없음 (기본 꺼짐)
+    compatibility: backward-compatible
 - [2026-12-07] type=fix owner=claude
     summary: Codex / Gemini 검토(VWAP 실매수 / 가상 병행) - (1) 정규장 VWAP 빠른 경로(fast lane)가 실주문 판정 뒤 같은 가격으로 VWAP
       가상 러너도 부른다(종전엔 실주문이 나간 종목이 Edge/VWAP 실전 종목이 되어 메인 루프가 가상 판정 전에 건너뛰어, 실매수된 신호가
@@ -3297,7 +3301,9 @@ def _make_edge_only_runner(date_str: str):
                                 nxt=bool(nxt_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
                                 close_only=close_only,  # [2026-12-06] exits = the model's label (no user-set values)
                                 # [2026-12-07] the model has no cut: paper trading explores the top N % (live orders never do)
-                                explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0))
+                                explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0),
+                                # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off)
+                                max_tick_pct=float(getattr(_cfg_mod, "EDGE_MAX_TICK_PCT", 0.0) or 0.0))
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         runner.day_close = day_close_on()       # [2026-12-07] (user) 당일 청산 off: no paper session close either
         runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes

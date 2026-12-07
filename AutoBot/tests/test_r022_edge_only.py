@@ -90,6 +90,19 @@ class EntryTest(Base):
         self.assertEqual((rec[0]["prob"], rec[0]["threshold"], rec[0]["trigger"]), (0.6, 0.45, "TEST_TRIGGER"))
         self.assertIn("PAPER BUY", self.logs[-1])
 
+    def test_tick_cost_filter(self):
+        # [2026-12-08] (user) EDGE_MAX_TICK_PCT: one tick (10 won) of a ~10,290 close is ~0.097 %
+        model = FakeModel(0.6)
+        r = self.runner(model=model, max_tick_pct=0.09)
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        self.assertEqual(self.records(), [])
+        self.assertEqual(r.sym_state["010060"]["stage"], "tick_cost")
+        self.assertEqual(model.calls, 0)                                          # judged before the model
+        for cut in (0.1, 0.0):                                                    # under the cut / off
+            r2 = self.runner(max_tick_pct=cut)
+            r2.on_symbol(f"01006{int(cut * 10) + 1}", "x", self.at("09:31"), frame(31), 10300.0)
+        self.assertEqual([x["event"] for x in self.records()], ["ENTRY", "ENTRY"])
+
     def test_no_buy_below_the_cut_and_the_model_threshold_is_used_when_the_cut_is_zero(self):
         r = self.runner(prob=0.40)
         r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
@@ -586,6 +599,13 @@ class LogOnlyTest(Base):
         r3 = self.runner(prob=0.6, log_only=True)
         r3.on_symbol("010060", "OCI홀딩스", self.at("09:30", 40), frame(30), 10300.0)
         self.assertEqual(len([x for x in self.cands() if x["code"] == "010060"]), 1)
+
+    def test_tick_cost_filter_is_a_block(self):
+        # [2026-12-08] (user) EDGE_MAX_TICK_PCT: in candidate mode the bar is recorded with block "tick_cost", never would_buy
+        r = self.runner(prob=0.6, log_only=True, max_tick_pct=0.05)
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        c = self.cands()[0]
+        self.assertEqual((c["reason"], c["block"], c["would_buy"]), ("tick_cost", "tick_cost", False))
 
     def test_open_positions_still_exit(self):
         r = self.runner(prob=0.6)

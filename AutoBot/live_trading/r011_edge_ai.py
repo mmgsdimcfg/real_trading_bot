@@ -35,6 +35,10 @@ Modes (r001 EDGE_AI_MODE)
 Any error / missing model / missing lightgbm -> fail-open (entry allowed, reason logged).
 
 Update log:
+- [2026-12-08] type=feat owner=claude
+    summary: tick_cost_over(price, max_tick_pct) - 호가 단위 / 가격 % 가 기준 이상이면 그 값 (r001 EDGE_MAX_TICK_PCT, r022 가상 · r005 _e09 실전 공용).
+    impact: 헬퍼 추가 (기본 꺼짐 0 이면 아무 것도 막지 않음)
+    compatibility: backward-compatible
 - [2026-12-08] type=fix owner=claude
     summary: find_prev_data_dir가 주식 파일 / g063 아카이브가 없는 날짜 폴더(r003이 주말·휴일에 today_buys.txt만 만든 폴더)를 건너뛴다.
       12-07(월)·11-30(월)에 빈 일요일·토요일 폴더를 전일로 읽어 일봉 피처 7개 + 전일종가 피처 2개가 실시간·g013 데이터셋 모두 NaN이었다
@@ -630,6 +634,16 @@ NO_TRADE_THRESHOLD = 1.0
 # <EDGE_AI_DIR>/trade/current_meta.json = the Edge AI trade model (g014 --role trade). The Edge AI trades read the trade model
 # when it exists and the filter model otherwise (a runtime that has not trained one yet behaves as before).
 TRADE_MODEL_SUBDIR = "trade"
+
+
+def tick_cost_over(price: float, max_tick_pct: float) -> float | None:
+    """[2026-12-08] (user 2026-12-08, r001 EDGE_MAX_TICK_PCT) the tick size in % of the price (= feature tick_pct) when it is at or
+    over max_tick_pct > 0, else None (off / under / no price). One tick is paid on the buy and on the sell; 79-day check (no look-ahead,
+    second half out of sample): entries with tick_pct >= 0.161 % did 0.18~0.25 %p worse in every block."""
+    if not max_tick_pct or max_tick_pct <= 0 or not price or price <= 0:
+        return None
+    pct = krx_tick_size(price) / price * 100.0
+    return pct if pct >= max_tick_pct else None
 
 
 def valid_prob(value: Any) -> bool:

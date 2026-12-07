@@ -1,6 +1,11 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-08] type=feat owner=claude
+#     summary: 사용자 결정 - EDGE_MAX_TICK_PCT = 0.0 (0 = 끔) 신설. 켜면 트리거 봉 종가의 호가 단위 / 가격 % 가 그 이상인 종목은
+#       Edge AI 가 매수하지 않는다 (가상 r022 단계 tick_cost, 실전 r005 _e09 EDGE_SIGNAL_TICK_COST). 검증 근거는 값 옆 주석.
+#     impact: 없음 (기본 꺼짐). 켜면 live / paper (r003 재시작 후)
+#     compatibility: backward-compatible
 # - [2026-12-07] type=feat owner=claude
 #     summary: 사용자 결정("제어 매매 시간대로 세 방식 모두, 실제 / 가상 동일. 청산도 제어 설정대로" - 정규장 마감 유지 + NXT 추가,
 #       Edge AI NXT 는 가상만, 방식별 청산 기준 + 공통 당일 청산) - VWAP_NXT_AFTER_ENTRY_START(15:35) / _END(19:30) 신설: VWAP 매매 시간이
@@ -2415,6 +2420,11 @@ EDGE_ONLY_MIN_PROB = 0.0            # 매수 확률 기준 (0 = 모델 메타의
 # 신호)의 상위 N% 지점. 가상 매수 기록에 explore 표시. 실주문은 이 값을 읽지 않는다(모델 기준 그대로 = 차단). 0 = 끔(종전).
 # 90일 검증(2026-12-06 모델): 상위 20% 평균 -0.50% / 거래, 전체 -0.56% - 이익 기대가 아니라 성능 확인용이다.
 EDGE_PAPER_EXPLORE_TOP_PCT = 20.0
+# [2026-12-08] 사용자 결정: 호가 단위 비용 필터. 트리거 봉 종가에서 1틱이 가격의 이 % 이상이면 Edge AI 가 매수하지 않는다 (가상 r022 +
+# 실전 r005 _e09). 매수 · 매도마다 1틱씩 손해라 저가주일수록 비용이 크다. 79일 검증(직전 20일 컷, 보유 중 중복 제외, 뒤 절반 검증):
+# 0.161 % 이상 진입은 남는 진입보다 0.18~0.25 %p 나빴다(4구간 모두) - 다만 남는 진입도 평균 손실이라 수익 필터는 아니다. 0 = 끔(기본).
+# 켜려면 r016 set EDGE_MAX_TICK_PCT=0.16 후 r003 재시작.
+EDGE_MAX_TICK_PCT = 0.0
 EDGE_ONLY_MAX_POSITIONS = 3         # 동시 가상 보유 종목 수
 EDGE_ONLY_MAX_ENTRIES_PER_DAY = 100  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
 # [2026-11-19] 틱 수집기 종목도 가상 매매(사용자 요청). 감시목록 밖의 수집 종목(g011 선별 채움 scan / extra)은 r003 이 KIS 분봉을

@@ -858,12 +858,18 @@ details.adv .actions { margin: 8px 0; }
 .pc-level { stroke-dasharray: 2 4; stroke-width: 1.2; }
 .pc-level-tp { stroke: var(--gain); }
 .pc-level-sl { stroke: var(--loss); }
+/* [2026-12-08] (user) 현재가 line + right-aligned labels colored by the change */
+.pc-cur { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 1 3; }
+.pc-cur.gain { stroke: var(--gain); }
+.pc-cur.loss { stroke: var(--loss); }
+.pc-label.gain { fill: var(--gain); }
+.pc-label.loss { fill: var(--loss); }
 .pc-buy { stroke: var(--fill-buy); stroke-dasharray: 4 3; stroke-width: 1; }
 .pc-sell { stroke: var(--fill-sell); stroke-dasharray: 4 3; stroke-width: 1; }
 .pc-buy-dot { fill: var(--fill-buy); stroke: var(--surface); stroke-width: 1.5; }
 .pc-sell-dot { fill: var(--fill-sell); stroke: var(--surface); stroke-width: 1.5; }
 .pc-cross { stroke: var(--text-3); stroke-dasharray: 3 3; stroke-width: 1; }
-.draw-tools { position: absolute; top: 4px; right: 70px; z-index: 4; display: inline-flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: var(--surface-2); }
+.draw-tools { position: absolute; top: 4px; right: 220px; z-index: 4; display: inline-flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: var(--surface-2); }
 .draw-tools button { border: none; border-radius: 0; padding: 2px 9px; font-size: 13px; background: transparent; line-height: 1.4; }
 .draw-tools button + button { border-left: 1px solid var(--border); }
 .draw-tools button.on { background: var(--primary-bg); color: var(--primary-fg); }

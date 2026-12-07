@@ -167,6 +167,7 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   no_history: '이력 부족 (늦게 시작)',
   no_model: '모델 없음',
   below_threshold: '확률 미달',
+  tick_cost: '호가 단위 비용 큼 (1틱 / 가격 >= EDGE_MAX_TICK_PCT)',   // [2026-12-08]
   bought: '가상 매수',
   sold: '가상 매도',
   fund: 'ETF·ETN 제외',
@@ -573,6 +574,8 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
       keys: [
         ['EDGE_ONLY_MIN_PROB', '매수 확률 기준 (0 = 모델과 함께 배포된 기준)'],
         ['EDGE_PAPER_EXPLORE_TOP_PCT', '모델 기준이 없을 때 가상 매매 탐색: 확률 상위 N% (0 = 끔, 실주문은 항상 차단)'],
+        // [2026-12-08] (user) tick-cost filter, default off - r001 EDGE_MAX_TICK_PCT
+        ['EDGE_MAX_TICK_PCT', '호가 단위 비용 필터: 1틱이 가격의 N% 이상인 종목은 매수 안 함 (가상 · 실제, 0 = 끔, 권장 0.16)'],
         ['EDGE_ONLY_MAX_POSITIONS', '감시 종목 동시 가상 보유 수'],
         ['EDGE_ONLY_MAX_ENTRIES_PER_DAY', '감시 종목 하루 가상 매수 횟수'],
         ['EDGE_ONLY_EXCLUDE_FUNDS', 'ETF · ETN 제외'],

@@ -1,4 +1,8 @@
 /*
+ * - [2026-12-08] type=feat (user 2026-12-08) The labels of the tp / sl level lines and 보유 평단 are right-aligned (one lane layout,
+ *    columns grow leftwards); a 현재가 line (last bar's close) with "현재가 89,700 (+0.79%)" - change vs 전일 종가 on tick / minute
+ *    charts, vs the previous bar on D / W / M - colored gain / loss. The drawing tools sit further left (.draw-tools right 220px)
+ *    so they do not cover the right-aligned labels at the top
  * - [2026-12-01] type=feat (user 2026-12-01: 청산 사유 on the chart tab) props.tradeTip: hover text of a trade marker (the dot of an
  *    intraday chart with a 9 px invisible target, the line of a daily one) - side, price × qty, method, exit reason, P&L
  * - [2026-11-23] type=feat (Tick / minute charts draw the previous trading day's close as a dotted reference line with its
@@ -331,6 +335,11 @@ export function PriceChart(props: Props) {
   // [2026-11-30] the official previous close first (props.prevCloseOf: daily file / quote, = KRX close) - the last bar of the day
   // before is the 20:00 NXT print for an NXT symbol
   const refPrice = intraday ? (refCloseAt(bars, bars.length - 1, true, warm, props.prevCloseOf) ?? (warm.length ? warm[warm.length - 1].c : undefined) ?? props.refClose) : undefined;
+  // [2026-12-08] (user) 현재가 line: the last bar's close and its change vs 전일 종가 (intraday) / the previous bar (D / W / M)
+  const curPrice = bars.length ? bars[bars.length - 1].c : undefined;
+  const curRef = intraday ? refPrice : bars.length > 1 ? bars[bars.length - 2].c : undefined;
+  const curPct = curPrice !== undefined && curRef ? ((curPrice - curRef) / curRef) * 100 : undefined;
+  const curCls = curPct === undefined || curPct === 0 ? '' : curPct > 0 ? 'gain' : 'loss';
   const mode = props.mode ?? (intraday ? 'time' : 'index');
   const axis = props.axis ?? 'left';
   const oscH = props.oscHeight ?? OSC_PANE_H;
@@ -1039,31 +1048,39 @@ export function PriceChart(props: Props) {
             .map((lv) => (
               <line key={`${lv.kind}${lv.price}`} x1={L} x2={L + W} y1={model.sy(lv.price)} y2={model.sy(lv.price)} className={`pc-level pc-level-${lv.kind}`} />
             ))}
-          {/* [2026-11-30] fix (user 2026-11-30: labels drawn over each other): the left-hand labels of the horizontal lines (tp / sl
-              levels, the fills of a daily chart) - one whose height clashes with another moves to the next column (layoutLanes) */}
+          {/* [2026-11-30] fix (user 2026-11-30: labels drawn over each other): labels of the horizontal lines - one whose height clashes
+              with another moves to the next column (layoutLanes). [2026-12-08] (user) the tp / sl levels, 보유 평단 and 현재가 are
+              right-aligned (columns grow leftwards from the right edge); the fills of a daily chart stay on the left */}
           {(() => {
-            const items = [
-              ...(props.levels || []).filter((lv) => lv.price > model.lo && lv.price < model.hi).map((lv) => ({ y: model.sy(lv.price), text: `${lv.label} ${fmtInt(lv.price)}` })),
-              ...(intraday ? [] : model.marks.map((t) => ({ y: model.sy(t.price), text: `${t.side === 'BUY' ? '매수' : '매도'} ${fmtInt(t.price)} (${fmtKstTime(t.ts).slice(0, 5)})` }))),
+            const left = intraday ? [] : model.marks.map((t) => ({ y: model.sy(t.price), text: `${t.side === 'BUY' ? '매수' : '매도'} ${fmtInt(t.price)} (${fmtKstTime(t.ts).slice(0, 5)})`, cls: '' }));
+            const right = [
+              ...(props.levels || []).filter((lv) => lv.price > model.lo && lv.price < model.hi).map((lv) => ({ y: model.sy(lv.price), text: `${lv.label} ${fmtInt(lv.price)}`, cls: '' })),
+              ...(buyPrice && buyPrice > model.lo && buyPrice < model.hi ? [{ y: model.sy(buyPrice), text: `보유 평단 ${fmtInt(buyPrice)}`, cls: '' }] : []),
+              ...(curPrice !== undefined && curPrice > model.lo && curPrice < model.hi
+                ? [{ y: model.sy(curPrice), text: `현재가 ${fmtInt(curPrice)}${curPct !== undefined ? ` (${curPct > 0 ? '+' : ''}${curPct.toFixed(2)}%)` : ''}`, cls: curCls }]
+                : []),
             ];
-            if (!items.length) return null;
-            const lanes = layoutLanes(items.map((it) => ({ x: it.y - 13, w: 12 })), -Infinity, Infinity, 1, 0);
-            const colW: number[] = [];
-            items.forEach((it, i) => (colW[lanes[i].lane] = Math.max(colW[lanes[i].lane] || 0, textWidth(it.text))));
-            const colX = (c: number) => L + 4 + colW.slice(0, c).reduce((a, w) => a + w + 12, 0);
-            return items.map((it, i) => (
-              <text key={`lbl${i}`} x={colX(lanes[i].lane)} y={it.y - 3} className="pc-label">
-                {it.text}
-              </text>
-            ));
+            const draw = (items: { y: number; text: string; cls: string }[], side: 'l' | 'r') => {
+              if (!items.length) return [];
+              const lanes = layoutLanes(items.map((it) => ({ x: it.y - 13, w: 12 })), -Infinity, Infinity, 1, 0);
+              const colW: number[] = [];
+              items.forEach((it, i) => (colW[lanes[i].lane] = Math.max(colW[lanes[i].lane] || 0, textWidth(it.text))));
+              const off = (c: number) => colW.slice(0, c).reduce((a, w) => a + w + 12, 0);
+              return items.map((it, i) => (
+                <text key={`lbl${side}${i}`} x={side === 'l' ? L + 4 + off(lanes[i].lane) : L + W - 4 - off(lanes[i].lane)} y={it.y - 3}
+                  className={`pc-label ${it.cls}`} textAnchor={side === 'l' ? 'start' : 'end'}>
+                  {it.text}
+                </text>
+              ));
+            };
+            return [...draw(left, 'l'), ...draw(right, 'r')];
           })()}
           {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (
-            <g>
-              <line x1={L} x2={L + W} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />
-              <text x={L + W - 4} y={model.sy(buyPrice) - 4} className="pc-label" textAnchor="end">
-                보유 평단 {fmtInt(buyPrice)}
-              </text>
-            </g>
+            <line x1={L} x2={L + W} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />
+          )}
+          {/* [2026-12-08] (user) the current price as a line: the last bar's close, its change vs 전일 종가 (intraday) / the bar before */}
+          {curPrice !== undefined && curPrice > model.lo && curPrice < model.hi && (
+            <line x1={L} x2={L + W} y1={model.sy(curPrice)} y2={model.sy(curPrice)} className={`pc-cur ${curCls}`} />
           )}
           {model.marks.map((t, i) => {
             if (intraday) {
