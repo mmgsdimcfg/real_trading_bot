@@ -1,7 +1,8 @@
 /* Update log
  * - [2026-12-08] type=feat - current price window: .q-rate (change from the previous close), movable / resizable trade list
  *   columns (.q-trades), header and info grid centred vertically (align-items center everywhere); order book / price rates bolder
- *   and one size (600, --fs - 2px) so their red / blue reads as clearly as the price
+ *   and one size (--fs - 2px, weight inherited from the price: trade list 700, order book / info grid 600) so their red / blue
+ *   reads as clearly as the price
  * - [2026-11-06] type=feat - HtsH styles: role tokens (dark default, light via prefers-color-scheme), Korean market colours (up = red,
  *   down = blue), TermH-style title bar, toolbar, MDI workspace + window frames + tray, chart window (PriceChart classes from AutoBotH),
  *   current price / order book, list tables, login screen, popovers
@@ -526,7 +527,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 table.ob { width: 100%; border-collapse: collapse; font-size: var(--fs); font-variant-numeric: tabular-nums; }
 table.ob td { padding: 1px 4px; height: 20px; border-bottom: 1px solid var(--grid); }
 .ob-p { text-align: center; font-weight: 600; white-space: nowrap; background: var(--surface-2); }
-.ob-p small { font-weight: 600; font-size: calc(var(--fs) - 2px); }
+.ob-p small { font-weight: inherit; font-size: calc(var(--fs) - 2px); }
 .ob-d { width: 46px; text-align: center; font-size: calc(var(--fs) - 2px); }
 .ob-q { position: relative; width: 30%; }
 .ob-q i { position: absolute; top: 2px; bottom: 2px; opacity: 0.2; }
@@ -540,7 +541,7 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .q-tabs { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-top: 1px solid var(--grid); border-bottom: 1px solid var(--grid); }
 .q-tab-body, .tab-scroll { flex: 1; min-height: 0; overflow: auto; }
 /* [2026-12-08] change from the previous close next to a price; trade list columns: drag to move, right edge to resize */
-.q-rate { font-weight: 600; font-size: calc(var(--fs) - 2px); }
+.q-rate { font-weight: inherit; font-size: calc(var(--fs) - 2px); }
 .q-trades th { position: sticky; cursor: grab; user-select: none; }
 .q-trades th.fit { width: 1%; }
 .q-trades th.col-drop { box-shadow: inset 2px 0 0 var(--accent); }
