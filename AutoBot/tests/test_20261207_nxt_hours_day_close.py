@@ -127,6 +127,17 @@ class R029NxtPaperTest(unittest.TestCase):
         self.assertAlmostEqual(sig.call_args.kwargs["vwap"], r029.session_vwap(reg))   # the day's regular VWAP, not the NXT bars'
         self.assertEqual(len(sig.call_args.args[0]), 380 + 21)                 # trend / history: regular + after-market bars
 
+    def test_after_market_restart_takes_the_regular_bars_from_the_frame(self):
+        # [2026-12-07 Codex round 2] r003 started in the after-market: the runner saw no regular-session poll, its regular store
+        # was empty and the after-market bars alone were judged. The frame's regular bars now fill it (as the live check reads)
+        r = self._runner()
+        with mock.patch.object(r029, "vwap_signal", wraps=r029.vwap_signal) as sig:
+            r.on_symbol("005930", "삼성전자", datetime(2026, 12, 7, 15, 51, 5), pd.concat([REGULAR, AFTER]), 103.4, nxt_tradeable=True)
+        reg = REGULAR[REGULAR.index <= pd.Timestamp(f"{DAY} 15:20")]
+        self.assertAlmostEqual(sig.call_args.kwargs["vwap"], r029.session_vwap(reg))
+        self.assertEqual(len(sig.call_args.args[0]), 380 + 21)
+        self.assertEqual([x["event"] for x in self._records()], ["ENTRY"])
+
     def test_after_market_late_regular_bars_use_the_quote_day_ref_as_the_live_check(self):
         # [2026-12-07] (Codex review) the regular bars start at 09:05 (the open missing): the live check uses the KRX quote's day
         # open / VWAP; the paper runner now does the same (day_ref) instead of stopping at no_history

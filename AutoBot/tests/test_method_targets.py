@@ -208,6 +208,16 @@ class ActiveSlotTest(unittest.TestCase):
         a4, p4 = {"000001", "000002"}, collections.deque(["000003", "000008"])
         r003._split_watchlist_by_candidate(ordered, a4, p4, {}, lambda c: True, self.NOW, 2, first=lambda c: c == "000008")
         self.assertEqual((a4, list(p4)), ({"000008", "000001"}, ["000002", "000003"]))
+        # [2026-12-07 Codex round 3] last=: a VWAP-paper-only holding (real VWAP orders on) waits behind the real-buy candidates but
+        # still takes a slot that is left
+        a5, p5 = {"000001", "000009"}, collections.deque(["000002", "000003"])
+        r003._split_watchlist_by_candidate(ordered, a5, p5, {}, lambda c: c in {"000001", "000002", "000009"}, self.NOW, 2,
+                                           last=lambda c: c == "000001")
+        self.assertEqual((a5, list(p5)), ({"000009", "000002"}, ["000001", "000003"]))
+        a6, p6 = {"000001", "000009"}, collections.deque(["000002"])
+        r003._split_watchlist_by_candidate(ordered, a6, p6, {}, lambda c: c in {"000001", "000009"}, self.NOW, 2,
+                                           last=lambda c: c == "000001")
+        self.assertEqual(a6, {"000009", "000001"})                    # a free slot: it keeps live-quote exits
         # every symbol a candidate: the same split as before
         a2, p2, f2 = {"000001", "000009"}, collections.deque(["000002"]), {}
         self.assertEqual(r003._split_watchlist_by_candidate(ordered, a2, p2, f2, lambda c: True, self.NOW, 2), 0)

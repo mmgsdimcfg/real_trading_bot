@@ -27,6 +27,10 @@ Update log:
       "만료 (평가되지 않음)" / 틱 파일 없는 가상 보유의 청산 누락 해소. 가상 판정은 _vwap_paper_feed 한 곳. (3) 시작 시 감시 슬롯
       분배: VWAP 실주문이 켜져 있으면 VWAP 가상 보유는 앞자리 우선을 받지 않는다(실매수 대상이 대기열로 밀리던 것). (4) VWAP 가상
       러너에 day_ref = fetch_day_ref_prices (r029 장후 판정이 실전과 같은 당일 시가 / VWAP 사용).
+      Codex 재검토: 빠른 경로의 가상 판정은 실주문 판정을 모두 끝낸 뒤 모아서 (25초 상한을 가상에 쓰지 않음), 종목별 가상 시각은
+      뒤로 가지 않음 (SYMBOL_OWN_CLOCK False 때 지정가가 걸리기 전 시각에 체결되던 경로), VWAP 실주문 켜짐이면 시작 시 VWAP 가상
+      보유만 있는 종목은 실매수 후보 뒤에서 남는 슬롯을 받음 (_split_watchlist_by_candidate last=, 후보에서 빼지는 않음). Gemini 재검토: 실전 종목 경로는 가상이 판정할 시간일 때만 시세 조회
+      (_vwap_paper_due - NXT 가상 꺼짐이면 NXT 세션에 조회 안 함).
     impact: live paper (r003 재시작 후). 실주문 판단 / 주문 변화 없음
     compatibility: backward-compatible
 - [2026-12-07] type=feat owner=claude
@@ -7425,7 +7429,7 @@ def _note_rule_buy_closed(symbol_label: str, code: str, now: datetime, every_s: 
 
 
 def _split_watchlist_by_candidate(ordered: list, active_set: set, backup_pool, first_active_at: dict, is_candidate,
-                                  now: datetime, size: int, first=None) -> int:
+                                  now: datetime, size: int, first=None, last=None) -> int:
     """[2026-11-27] the start-up active / backup split again, once the methods are set up (user 2026-11-27: the first loop turn
     should not spend active slots on symbols nobody may buy). Only the symbols that are in the active set or the backup pool
     now are placed (a symbol taken out before - e.g. one restored as bought - stays out), in their watchlist order: candidates
@@ -7438,6 +7442,9 @@ def _split_watchlist_by_candidate(ordered: list, active_set: set, backup_pool, f
     if first is not None:
         head = [c for c in cands if first(c)]
         cands = head + [c for c in cands if c not in set(head)]
+    if last is not None:                 # [2026-12-07 Codex round 3] candidates that take a slot only after all the others
+        tail = [c for c in cands if last(c)]
+        cands = [c for c in cands if c not in set(tail)] + tail
     rest = [c for c in members if c not in set(cands)]
     keep = set(cands[:size])
     for c in list(first_active_at):
@@ -7472,6 +7479,7 @@ def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, 
     norm = str(code).zfill(6)
     # [Codex review] an open paper position keeps its slot: in the active loop its exits are judged on live quotes (outside it
     # only on the tick files, poll_orphans)
+    # (with the real VWAP orders on, the start-up split puts a VWAP-paper-only holding behind the real-buy candidates: last=)
     if _paper_holds(norm, edge_only, vwap_paper):
         return True
     main = "edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule"
@@ -8820,13 +8828,28 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
 
+    _vw_paper_at: dict[str, datetime] = {}
+
+    def _vwap_paper_due(now: datetime, nxt: bool) -> bool:
+        """[2026-12-07 Gemini round 2] the VWAP paper runner judges at this time (regular session, or an NXT session it trades) -
+        checked before a quote is fetched only for it"""
+        return vwap_paper is not None and (is_regular_session(now)
+                                           or (getattr(vwap_paper, "nxt", False) and nxt and is_nxt_session(now)))
+
     def _vwap_paper_feed(code: str, name: str, now: datetime, nxt: bool, price) -> None:
         """[2026-12-07] (Codex / Gemini review) one VWAP paper step (r029, no orders) on a live price: the main symbol loop, the
         VWAP fast lane after its real-order check, and the Edge / VWAP live-symbol path - with the real VWAP orders on, a symbol the
         live book holds or buys skips the rule paths, and the paper book used to lose its signal / resting limit / exits there"""
         if vwap_paper is None or price is None or not float(price) > 0:
             return
-        if not (is_regular_session(now) or (getattr(vwap_paper, "nxt", False) and nxt and is_nxt_session(now))):
+        # [2026-12-07 Codex round 2] one symbol's paper clock never goes back (SYMBOL_OWN_CLOCK False: the main loop passes the turn
+        # start, earlier than the fast lane's wall clock - a resting limit could fill before it was placed)
+        _k = str(code).zfill(6)
+        _prev = _vw_paper_at.get(_k)
+        if _prev is not None and now < _prev:
+            now = _prev
+        _vw_paper_at[_k] = now
+        if not _vwap_paper_due(now, nxt):
             return
         if is_nxt_session(now) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J":
             return                                # an NXT-session quote that fell back to KRX is the 15:30 close
@@ -8844,7 +8867,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper), now, ACTIVE_WATCHLIST_SIZE,
                 # [2026-12-07] (Codex review) with the real VWAP orders on, a VWAP paper holding does not go ahead of the real-buy
                 # candidates (its exits still run on the tick files, poll_orphans, or in the active loop when it has a slot)
-                first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper))
+                first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper),
+                # [2026-12-07 Codex round 3] a VWAP-paper-only holding (no method may buy it) still gets a free slot - its exits on live
+                # quotes - but only behind every real-buy candidate (was: left out of the candidates, exits on tick files only)
+                last=lambda _c: (bool((vwap_live or {}).get("enabled")) and _paper_holds(_c, None, vwap_paper)
+                                 and not _method_buy_candidate(_c, edge_live, vwap_live, edge_only, None)))
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 | active={len(active_set)} backup={len(backup_pool)} "
                 f"(어느 방식의 대상도 아님 {_n_rest} - 대기열 뒤) | backup_codes={','.join(backup_pool)}")
         except Exception as exc:
@@ -9207,6 +9234,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         and vwap_fast_lane_due(datetime.now(), _VWAP_FAST_STATE, CANDLE_CONFIRM_DELAY_SECONDS)):
                     _fl_start = datetime.now()
                     _fl_n = 0
+                    _fl_paper: list = []   # [2026-12-07 Codex round 2] paper steps run after the real-order checks (no delay for them)
                     for _fc in vwap_fast_lane_codes(iter_codes, _METHOD_TARGETS.get(r023.VWAP)):
                         if (datetime.now() - _fl_start).total_seconds() > VWAP_FAST_LANE_MAX_SECONDS:
                             break
@@ -9234,11 +9262,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                 tick_nofile_logged, risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min,
                                 strategy=r023.VWAP)
                             _fl_n += 1
-                            # [2026-12-07] (Codex / Gemini review) the paper book judges the same bar at the same price (after the
-                            # real order: no delay for it). The main loop skips a symbol the live book now buys
-                            _vwap_paper_feed(_fc, _fname, _fdt, _fnxt, float(_fprice))
+                            # [2026-12-07] (Codex / Gemini review) the paper book judges the same bar at the same price - after
+                            # every real-order check of this fast lane (its time cap is not spent on paper). The main loop skips a
+                            # symbol the live book now buys
+                            _fl_paper.append((_fc, _fname, _fdt, _fnxt, float(_fprice)))
                         except Exception as exc:
                             log(f"  [VWAP FAST   ] {_sym_label(_fc)} error: {exc}")
+                    for _fp in _fl_paper:
+                        _vwap_paper_feed(*_fp)
                     log(f"  [VWAP FAST   ] {_fl_start:%H:%M:%S} VWAP 대상 {_fl_n}종목 판정 "
                         f"({(datetime.now() - _fl_start).total_seconds():.1f}s)")
                 if api.buy_flow_waits:           # [2026-12-06] rule buys waiting for trade flow: checked every symbol step
@@ -9287,7 +9318,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         log(f"  [EDGE LIVE   ] {symbol_label} error: {exc}")
                     # [2026-12-07] (Codex / Gemini review) the VWAP paper book goes on beside the live book on this symbol: its
                     # signal / resting limit / exits (was: skipped here - limits expired "평가되지 않음", exits only from tick files)
-                    if vwap_paper is not None:
+                    if _vwap_paper_due(current_dt, nxt_tradeable):   # [Gemini round 2] no quote outside the paper's sessions
                         try:
                             _vwap_paper_feed(code, name, current_dt, nxt_tradeable,
                                              fetch_live_price(code, current_dt, nxt_tradeable))

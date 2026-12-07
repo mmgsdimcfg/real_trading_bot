@@ -33,6 +33,12 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-07] type=fix owner=claude
+    summary: Codex 재검토 - _on_symbol_nxt(nxt_after): 받은 1분봉 프레임의 당일 정규장 봉을 정규장 저장분(self.bars)에 채워 넣는다
+      (이미 있는 봉은 그대로). 장후에 r003 을 다시 시작하면 정규장 봉이 비어 장후 봉만으로 판정(봉 수 부족 / 당일 VWAP 아님)하던 것 -
+      실전 VWAP 장후 판정(r005 vwap_after_bars: 정규장 + 장후 봉)과 같은 봉을 쓴다. Edge AI / VWAP 가상 공통.
+    impact: live paper (r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-07] type=feat owner=claude
     summary: 사용자 결정("가상 매매도 제어 당일 청산 설정대로", 실제와 동일) - runner.day_close (r003 이 DAY_CLOSE_ENABLED 로 설정): False 면
       session_close 가 아무것도 닫지 않고 _check_exit 이 15:20 / 19:59:50 뒤에도 tp / sl / time 을 판정. 다음 날 시작 때
@@ -1041,6 +1047,18 @@ class EdgeOnlyRunner:
         self.last_bar[code] = key
         self._trace_pending = (code, now, pd.Timestamp(key).strftime("%H:%M"))   # [2026-11-27] the next _stage of this bar is traced
         regular = self.bars.get(code) if sess == "nxt_after" else None
+        if sess == "nxt_after":
+            # [2026-12-07 Codex round 2] the day's regular bars of the frame fill the regular store (bars it already has stay): after
+            # an r003 restart in the after-market it was empty, so the after-market bars alone were judged - the live check reads
+            # the regular + after-market bars of the same frame (r005 vwap_after_bars)
+            try:
+                reg_now = r011.session_raw_1min(frame_1m, now.date())
+                if reg_now is not None and not reg_now.empty:
+                    merged = reg_now if regular is None or regular.empty else pd.concat([reg_now, regular])
+                    regular = merged[~merged.index.duplicated(keep="last")].sort_index()
+                    self.bars[code] = regular
+            except Exception as exc:
+                self._safe_log(f"{TAG} {code} regular bars from the frame failed: {type(exc).__name__}: {exc}")
         store = own if regular is None or regular.empty else pd.concat([regular, own])
         st.update(bar=pd.Timestamp(key).strftime("%H:%M"), bars=int(len(own)))
         if was_open:

@@ -57,7 +57,13 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
     // ON from OFF: the rule trade with its stored variant, Edge AI / VWAP in paper first (real orders by their own pick)
     const turnOn = () => setUnit(m === 'rule' ? (ruleVariantOf(control.ruleVariant?.effective) === 'extended' ? ub : ua) : ua, true);
     const turnOff = () => setUnit(m === 'rule' ? active : ua, false);
-    const state = on ? active : ua.state === 'pending' ? ua : ub.state === 'pending' ? ub : null;
+    // [2026-12-07 Gemini round 2] VWAP 실전+가상 running, the stored pick now 가상: the paper unit still runs, the real one ends at
+    // the restart - its "실행 중 · 재시작 후 꺼짐" is the state to show (was hidden behind the paper unit's "실행 중")
+    const state = on
+      ? m !== 'rule' && pick === 0 && ub.state === 'pending'
+        ? ub
+        : active
+      : ua.state === 'pending' ? ua : ub.state === 'pending' ? ub : null;
     return (
       <div key={m} className={`unit-card m-${m} method-card ${on ? 'on' : ''} ${pick === 1 && m !== 'rule' ? 'live' : ''}`}>
         <div className="uc-head">
