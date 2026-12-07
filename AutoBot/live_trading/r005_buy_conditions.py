@@ -1607,13 +1607,14 @@ def vwap_nxt_after_session(session: str, nxt_tradeable: bool) -> bool:
     return bool(getattr(_cfg, "VWAP_NXT_TRADING", False)) and session == "afternoon_nxt" and bool(nxt_tradeable)
 
 
-VWAP_AFTER_ONLY_MIN_BARS = 60   # after-market bars enough on their own (the regular bars left the 200-bar cache)
+VWAP_AFTER_ONLY_MIN_BARS = 21   # = r029.MIN_BARS: after-market bars enough on their own (the regular bars left the 200-bar cache,
+                                # or r003 restarted in the after-market - its NX 1-minute chart has no regular bars; 2026-12-07 17:09)
 
 
 def vwap_after_bars(frame_1min, day) -> "pd.DataFrame | None":
     """[2026-12-07] the bars the VWAP signal reads in the NXT after-market: the day's regular 1-minute bars followed by the
     after-market NXT bars (end labels, one row per label). None when there are no regular bars (the trend / history would not
-    be the day's) - unless the after-market alone already has VWAP_AFTER_ONLY_MIN_BARS bars: r003 keeps the newest 200 1-minute
+    be the day's) - unless the after-market alone already has VWAP_AFTER_ONLY_MIN_BARS (21) bars: r003 keeps the newest 200 1-minute
     bars, so from about 18:50 a symbol that prints every minute has no regular bar left in its cache (Codex 2026-12-07)."""
     import r011_edge_ai as r011
     import r022_edge_only as r022

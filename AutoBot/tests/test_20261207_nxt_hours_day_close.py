@@ -55,7 +55,8 @@ class R005AfterMarketTest(unittest.TestCase):
         self.assertEqual(len(got), 380 + 21)                                    # regular = 09:01 .. 15:20 (r011 session bars)
         self.assertEqual(str(got.index[0].time()), "09:01:00")
         self.assertEqual(str(got.index[-1].time()), "15:51:00")
-        self.assertIsNone(r005.vwap_after_bars(AFTER, pd.Timestamp(DAY).date()))     # no regular bars: not the day's history
+        self.assertIsNone(r005.vwap_after_bars(AFTER.iloc[:20], pd.Timestamp(DAY).date()))   # no regular bars, < 21 after bars
+        self.assertEqual(len(r005.vwap_after_bars(AFTER, pd.Timestamp(DAY).date())), 21)     # 21 after bars are enough (restart case)
         long_after = bars(np.linspace(103.0, 104.0, 200), "15:31")                 # 15:31 .. 18:50, the regular bars left the cache
         self.assertEqual(len(r005.vwap_after_bars(long_after, pd.Timestamp(DAY).date())), 200)
 
