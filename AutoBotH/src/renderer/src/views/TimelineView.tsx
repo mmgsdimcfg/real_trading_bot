@@ -137,7 +137,7 @@ import { useStore } from '../store';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
-import { condTitle, fmtInt, fmtKrw, sortedConds, tradeTip } from '../lib';
+import { condTitle, fmtInt, fmtKrw, pnlClass, sortedConds, tradeTip } from '../lib';
 import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
 import { paperTradesFor } from '../../../shared/paper';
 import { levelGapKo, sellHolder } from '../../../shared/sellHolder';
@@ -1253,6 +1253,35 @@ export function TimelineView() {
                 </tr>
               </thead>
               <tbody>
+                {(() => {
+                  // [2026-12-07] (user 2026-12-07) the sum of the fills below on top: buys / sells (paper apart), winners / losers and
+                  // the mean rate of the sells, and the KRW sum of the sells that have one (paper sells carry a rate only)
+                  const buys = trades.filter((t) => t.side === 'BUY');
+                  const sells = trades.filter((t) => t.side === 'SELL');
+                  const rated = sells.filter((t) => Number.isFinite(t.pnlPct as number));
+                  const withKrw = sells.filter((t) => Number.isFinite(t.pnlKrw as number));
+                  const krw = withKrw.reduce((a, t) => a + (t.pnlKrw as number), 0);
+                  const mean = rated.length ? rated.reduce((a, t) => a + (t.pnlPct as number), 0) / rated.length : undefined;
+                  const win = rated.filter((t) => (t.pnlPct as number) > 0).length;
+                  const lose = rated.filter((t) => (t.pnlPct as number) < 0).length;
+                  const paperOf = (xs: Trade[]) => xs.filter((t) => t.paper).length;
+                  return (
+                    <tr className="row-total" title={`이 종목 체결 합계${net ? ' (순손익)' : ''} - 평균 = 매도 거래당 평균 수익률, 금액 = 금액이 있는 매도(실제 체결)만`}>
+                      <td>합계</td>
+                      <td>
+                        매수 {buys.length}
+                        {paperOf(buys) ? ` (가상 ${paperOf(buys)})` : ''} · 매도 {sells.length}
+                        {paperOf(sells) ? ` (가상 ${paperOf(sells)})` : ''}
+                      </td>
+                      <td />
+                      <td />
+                      <td>{rated.length ? `이익 ${win} / 손실 ${lose} · 평균 ${mean! >= 0 ? '+' : ''}${mean!.toFixed(2)}%` : '-'}</td>
+                      <td className={`num ${pnlClass(withKrw.length ? krw : mean)}`}>
+                        {withKrw.length ? fmtKrw(krw) : rated.length ? `합 ${rated.reduce((a, t) => a + (t.pnlPct as number), 0).toFixed(2)}%p` : '-'}
+                      </td>
+                    </tr>
+                  );
+                })()}
                 {trades.map((t, i) => (
                   <tr key={i} title={t.raw}>
                     <td className="mono">{fmtKstTime(t.ts)}</td>

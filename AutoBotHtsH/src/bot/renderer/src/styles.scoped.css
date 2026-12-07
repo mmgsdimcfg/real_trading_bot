@@ -1160,7 +1160,7 @@
    clip edge 12px away from the vertical scrollbar of .paper-view */
 .bot-root .paper-view .table-wrap { margin-right: 12px; }
 /* [2026-12-07] the sum row on top of 가상 보유 */
-.bot-root .paper-view tr.row-total td { font-weight: 600; background: var(--hover, rgba(127, 127, 127, 0.08)); border-bottom: 2px solid var(--border); }
+.bot-root .paper-view tr.row-total td, .bot-root .grid tr.row-total td { font-weight: 600; background: var(--hover, rgba(127, 127, 127, 0.08)); border-bottom: 2px solid var(--border); }
 /* [2026-11-12] timeline: a pinned evaluation dot in the dock */
 .bot-root .tip-dock.pinned { border-color: var(--accent); }
 .bot-root .pin-chip { margin-right: 6px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: var(--fs); cursor: pointer; }
