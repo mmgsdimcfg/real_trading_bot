@@ -20,6 +20,9 @@
  *   useCondApply - confirm, saved at once, applied after an r003 restart), like the rule settings list: 필수 for a condition that
  *   cannot be switched off, 기록만, 재시작 대기, and the ENABLE_* option switches as a read-only "옵션 n/m" tag (edited in the side
  *   panel). Live day only - a past day ran with settings that are not known here
+ * - [2026-12-07] type=feat - (user) 오늘 요약 line above the diagram: buy - watched / evaluated symbols, symbols past every
+ *   condition, blocked polls (wait, pre-open), the most blocked condition, rule buy fills; sell - held, triggers / holds, the most
+ *   triggered condition, rule sell fills and their realized P&L
  */
 
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -28,7 +31,7 @@ import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node
 import dagre from '@dagrejs/dagre';
 import { useStore } from '../store';
 import { SymbolPicker } from '../components/SymbolPicker';
-import { condIndex, editItemsFor, fmtInt, fmtKrw, isEnableItem, PSEUDO_LABEL, sortedConds, STAGE_LABEL } from '../lib';
+import { condIndex, editItemsFor, fmtInt, fmtKrw, isEnableItem, pnlClass, PSEUDO_LABEL, sortedConds, STAGE_LABEL } from '../lib';
 import { netTrades, realizedByCode } from '../../../shared/fees';
 import { EditorActions, focusValueRow, useValueEditing, ValuesEditor } from '../components/ValuesEditor';
 import { COND_APPLY_KO, condApplyInfo, savedValue, type CondApply } from '../../../shared/control';
@@ -36,6 +39,7 @@ import { useCondApply } from '../components/useCondApply';
 import { INFO_ONLY_BUY, SILENT_BUY, STEP_TO_COND, TRIGGER_COND, TRIGGER_SUBS, TRIGGER_SUB_LABEL, condKeyOf, keyRemapOf, remapKey } from '../../../shared/mapping';
 import type { Condition, EvalEvent, Side, Snapshot, SymbolSummary } from '../../../shared/types';
 import { fmtKstTime } from '../../../shared/time';
+import { strategyOfTrade } from '../../../shared/strategy';
 import { blockedKeyNotes, explainBlock, type BlockItem } from '../../../shared/blockCheck';
 
 type NState = 'pass' | 'fail' | 'hold' | 'idle' | 'none';
@@ -571,6 +575,46 @@ export function PipelineView() {
     return '?';
   };
   const sstat = focusKey && side === 'sell' ? snap?.sellStats[focusKey] : undefined;
+  // [2026-12-07] (user) today's summary line above the diagram - the whole day, all symbols (the node bars' totals)
+  const summary = useMemo(() => {
+    if (!snap) return null;
+    const titleOf = (k: string) => conds.find((c) => condKeyOf(c.no) === k)?.title || PSEUDO_LABEL[k] || k;
+    const top = (e: [string, number][]) => e.filter(([k, v]) => !k.includes('/') && v > 0).sort((a, b) => b[1] - a[1])[0];
+    const syms = snap.symbols;
+    const ruleTrades = netTrades(snap.trades || [], net).filter((t) => strategyOfTrade(t) === 'rule');
+    if (side === 'buy') {
+      const st = Object.entries(snap.buyStats || {}).filter(([k]) => !k.includes('/'));
+      const block = st.reduce((a, [, v]) => a + (v.block || 0), 0);
+      const pre = st.reduce((a, [, v]) => a + (v.preOpenBlock || 0), 0);
+      const hold = st.reduce((a, [, v]) => a + (v.hold || 0), 0);
+      const t = top(st.map(([k, v]) => [k, v.block || 0]));
+      const total = conditions?.buy.length || 0;
+      return {
+        parts: [
+          `감시 ${fmtInt(syms.length)}종목 · 평가 ${fmtInt(syms.filter((x) => x.lastEval).length)}종목`,
+          `조건 전부 통과 ${fmtInt(syms.filter((x) => total > 0 && x.furthestOrderToday >= total).length)}종목`,
+          `막힘 합 ${fmtInt(block)}회${hold ? ` · 대기 ${fmtInt(hold)}회` : ''}${pre ? ` · 개장 전 막힘 ${fmtInt(pre)}회` : ''}`,
+          t ? `최다 막힘 ${titleOf(t[0])} ${fmtInt(t[1])}회` : '',
+          `규칙 매수 체결 ${fmtInt(ruleTrades.filter((x) => x.side === 'BUY').length)}건`,
+        ],
+        pnl: null as number | null,
+      };
+    }
+    const st = Object.entries(snap.sellStats || {}).filter(([k]) => !k.includes('/'));
+    const trig = st.reduce((a, [, v]) => a + (v.trigger || 0), 0);
+    const hold = st.reduce((a, [, v]) => a + (v.hold || 0), 0);
+    const t = top(st.map(([k, v]) => [k, v.trigger || 0]));
+    const sells = ruleTrades.filter((x) => x.side === 'SELL');
+    return {
+      parts: [
+        `보유 ${fmtInt(syms.filter((x) => x.position).length)}종목`,
+        `발동 합 ${fmtInt(trig)}회 · 보류 ${fmtInt(hold)}회`,
+        t ? `최다 발동 ${titleOf(t[0])} ${fmtInt(t[1])}회` : '',
+        `규칙 매도 체결 ${fmtInt(sells.length)}건`,
+      ],
+      pnl: sells.reduce((a, x) => a + (x.pnlKrw || 0), 0),
+    };
+  }, [snap, side, conds, conditions, net]);
 
   return (
     <div className="pipeline">
@@ -617,6 +661,20 @@ export function PipelineView() {
           )}
         </span>
       </div>
+      {summary && (
+        <div className="pipe-summary small" title="오늘 전체 종목 합계 (노드 막대와 같은 수치) - 매도 쪽 실현 손익은 규칙 매매만">
+          <b>오늘 요약</b>
+          {summary.parts.filter(Boolean).map((t) => (
+            <span key={t}>{t}</span>
+          ))}
+          {summary.pnl !== null && summary.pnl !== 0 && (
+            <span>
+              규칙 실현 손익 <b className={pnlClass(summary.pnl)}>{fmtKrw(summary.pnl)}</b>
+              {net ? ' (제세금 포함)' : ''}
+            </span>
+          )}
+        </div>
+      )}
       <div className="pipeline-body" ref={bodyRef}>
         <div className="flow">
           {!snap && <div className="empty-overlay">데이터 없음 - 설정/연결 탭에서 서버에 연결하거나 로컬 폴더를 여세요.</div>}
