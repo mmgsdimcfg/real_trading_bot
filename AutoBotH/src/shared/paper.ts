@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-07] type=feat - (user 2026-12-07: 가상 매매도 당일 청산 설정대로) server r022 CARRY / CARRIED records: a paper position
+ *   carried into a later day's file (PaperTrade.carriedFrom) is listed once, in the day it closes
  * - [2026-12-06] type=feat - (user 2026-12-06) Edge AI 익절 / 손절 / 보유 시간은 앱에서 정하지 않는다 - 서버 g062 가 고르고 모델 라벨로 학습한 값을 표시만: PAPER_EXIT_KEYS /
  *   parsePaperExit / paperExitChanges / 설정 '청산' 묶음(EDGE_ONLY_TP_PCT 등) 삭제, edgeExitLearnedText 추가
  * - [2026-11-30] type=feat - paperTradesFor() / paperEval(): the 가상 매매 tab's "제세금 포함" (closed trades before costs when off,
@@ -54,6 +56,8 @@ export interface PaperTrade {
   threshold?: number;
   /** [2026-12-07] bought under the top-N % exploration cut (the model had no cut) */
   explore?: boolean;
+  /** [2026-12-07] carried in from that earlier day (YYYYMMDD) - 당일 청산 off (server r022 CARRY); entryTs / entry are the first buy's */
+  carriedFrom?: string;
   trigger?: string;
   tpPx?: number;
   slPx?: number;
@@ -89,7 +93,10 @@ const tsToEpoch = (s: unknown): number => {
 };
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
-/** jsonl text -> trades in entry order (a broken line is skipped; an EXIT closes the open trade of its code) */
+/** jsonl text -> trades in entry order (a broken line is skipped; an EXIT closes the open trade of its code)
+ *  [2026-12-07] 당일 청산 off (server r022 carry_open_days): CARRY opens a trade carried in from an earlier day (first buy's time /
+ *  price, carriedFrom); CARRIED (in the earlier day's file) takes the trade out of that day - it is listed once, in the day it
+ *  closes (or the latest day it was carried to) */
 export function parsePaperLines(text: string): PaperTrade[] {
   const out: PaperTrade[] = [];
   const open = new Map<string, PaperTrade>();
@@ -104,7 +111,15 @@ export function parsePaperLines(text: string): PaperTrade[] {
     const code = String(r.code || '');
     const ts = tsToEpoch(r.ts);
     if (!code || !Number.isFinite(ts)) continue;
-    if (r.event === 'ENTRY') {
+    if (r.event === 'CARRIED') {
+      const t = open.get(code);
+      if (t) {
+        out.splice(out.indexOf(t), 1);
+        open.delete(code);
+      }
+      continue;
+    }
+    if (r.event === 'ENTRY' || r.event === 'CARRY') {
       const entry = num(r.entry);
       if (!entry) continue;
       const t: PaperTrade = {
@@ -117,6 +132,7 @@ export function parsePaperLines(text: string): PaperTrade[] {
         prob: num(r.prob),
         threshold: num(r.threshold),
         explore: r.explore === true || undefined,
+        carriedFrom: r.event === 'CARRY' && typeof r.carried_from === 'string' ? r.carried_from : undefined,
         trigger: typeof r.trigger === 'string' ? r.trigger : undefined,
         tpPx: num(r.tp_px),
         slPx: num(r.sl_px),
@@ -142,7 +158,8 @@ export function parsePaperLines(text: string): PaperTrade[] {
 /** [2026-11-19] outcome of a symbol's last evaluation (server r022 STAGES) */
 export const PAPER_STAGE_KO: Record<string, string> = {
   wait_bars: '봉 대기 (5개 미만)',
-  outside_window: '매수 시간 밖 (Edge 09:05~14:50 · VWAP 09:05~14:30)',
+  // [2026-12-07] 매매 시간 = 프리 / 애프터면 NXT 창에서도 매수 (Edge 가상 08:05~08:35 · 15:35~19:30, VWAP 08:00~08:40 · 15:35~19:30)
+  outside_window: '매수 시간 밖 (정규장 Edge 09:05~14:50 · VWAP 09:05~14:30, 프리/애프터면 NXT 창도)',
   limit: '상한 도달',
   held: '가상 보유 중',
   below_mid: '1분 BB 중심선 아래',

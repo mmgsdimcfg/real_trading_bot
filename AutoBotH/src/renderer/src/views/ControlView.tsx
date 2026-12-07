@@ -662,7 +662,7 @@ export function ControlView() {
     const text = on
       ? `규칙 · Edge AI · VWAP 매매 보유분을 매매 시간 끝에 정리합니다: ${closeTextFor(true)}.`
       : '당일 청산을 하지 않습니다. 보유분은 다음 날로 넘어가고, 다음 날에도 봇이 각 방식의 청산 기준(손절 · 익절 · 보유 시간 등)으로 관리합니다.\n'
-        + '보유 시간 기준은 날을 넘겨 계산되므로 다음 날 장 시작 뒤 바로 시간 청산될 수 있습니다. 가상 매매 기록은 지금처럼 장 마감에 정리됩니다.';
+        + '보유 시간 기준은 날을 넘겨 계산되므로 다음 날 장 시작 뒤 바로 시간 청산될 수 있습니다. 가상 매매 보유도 같이 다음 날로 넘어갑니다 (다음 날 기록에 이어서 표시).';
     if (!window.confirm(`당일 청산: ${on ? '켬' : '끔'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setModeBusy(true);
     try {
@@ -1764,7 +1764,8 @@ const METHOD_HOURS_KO: Record<NxtMethod, string> = { rule: '규칙 매매', edge
 const METHOD_HOURS_ON: Record<NxtMethod, string> = {
   rule: '규칙 매매가 정규장과 NXT 시간(08:00~08:50, 15:30~20:00) 모두에서 신규 매수 · 매도합니다.',
   edge: 'Edge AI 매매가 NXT 시간에도 가상 매매 판정과 보유분 청산 관리를 합니다. 실제 신규 매수는 정규장에서만 합니다 (모델 미지원).',
-  vwap: 'VWAP 매매가 NXT 장전(08:00~08:40) 매수와 NXT 시간 보유분 청산까지 합니다.',
+  // [2026-12-07] (user 2026-12-07) the after-market buys too, real and paper alike
+  vwap: 'VWAP 매매가 NXT 장전(08:00~08:40) · 장후(15:35~19:30) 신규 매수와 NXT 시간 보유분 청산까지 합니다 (실제 · 가상 공통, 정규장 신규 매수 마감 14:30 은 그대로).',
 };
 /** [2026-12-04] the rule trade's two boxes */
 const RULE_VARIANT_SHORT: Record<RuleVariant, string> = { normal: '지금까지의 조건값 (세부 설정 저장값 포함)', extended: '상승 초입 매수용 조건값 묶음 (백테스트 초기값)' };

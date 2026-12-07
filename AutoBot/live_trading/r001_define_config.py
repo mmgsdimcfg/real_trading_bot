@@ -2,6 +2,13 @@
 
 # Update log
 # - [2026-12-07] type=feat owner=claude
+#     summary: 사용자 결정("제어 매매 시간대로 세 방식 모두, 실제 / 가상 동일. 청산도 제어 설정대로" - 정규장 마감 유지 + NXT 추가,
+#       Edge AI NXT 는 가상만, 방식별 청산 기준 + 공통 당일 청산) - VWAP_NXT_AFTER_ENTRY_START(15:35) / _END(19:30) 신설: VWAP 매매 시간이
+#       프리/애프터면 NXT 장후 신규 매수 (실제 r003 / 가상 r029). VWAP 가상 매매도 NXT 장전 / 장후 (실제와 같은 창). 당일 청산
+#       (DAY_CLOSE_ENABLED) 꺼짐이면 가상 매매(Edge AI / VWAP)도 15:20 / 19:59:50 청산 없이 다음 날 기록으로 넘김 (r022 CARRY).
+#     impact: live (r003 재시작 후). 장후 VWAP 매수의 검증 근거는 아직 없음 - 세션(nxt_after)으로 나눠 본다
+#     compatibility: breaking (VWAP 매매 시간 = 프리/애프터면 장후 신규 매수 생김, 당일 청산 꺼짐이면 가상 보유가 다음 날로)
+# - [2026-12-07] type=feat owner=claude
 #     summary: 사용자 결정 "Edge AI 매매 모델이 매수 안 함(기준 1.0)이어도 가상매매는 확률 상위 20%로 돌려 성능 확인" -
 #       EDGE_PAPER_EXPLORE_TOP_PCT = 20 신설. 가상 매매(r022)만, 모델에 매수 기준이 없을 때만 모델 확률 분포(g014 meta prob_quantiles)의
 #       상위 N% 를 가상 매수 기준으로 쓴다(기록에 explore). 실주문(_e09 / EDGE_LIVE_ORDERS)은 모델 기준 그대로(차단).
@@ -1770,6 +1777,12 @@ VWAP_LIVE_NXT_PRE = False   # [2026-12-04] 더 쓰지 않음 - VWAP_NXT_TRADING 
 VWAP_LIVE_NXT_PRE_ENTRY_START = dt_time(8, 0)
 VWAP_LIVE_NXT_PRE_ENTRY_END = dt_time(8, 40)   # 이 시각부터 장전 신규 매수 없음 (보유분 청산은 08:50 까지 계속)
 VWAP_NXT_PRE_FIRST_BAR_BY = dt_time(8, 10)     # 장전 첫 1분봉이 이 시각까지 없으면 그날 장전 VWAP / 시가가 아니므로 판정 안 함
+# [2026-12-07] 사용자 결정("제어 매매 시간대로 세 방식 모두 동작, 정규장 마감은 유지하고 NXT 만 추가") - VWAP 매매 시간이 프리/애프터면
+#   NXT 장후에도 신규 매수 (실제 / 가상 공통). 판정 = 정규장과 같은 신호, VWAP / 시가 = 그날 정규장 값 (KRX 가중평균가 / 시가, 가상은
+#   정규장 1분봉), 1분봉 = 정규장 봉 + 장후 NXT 봉. 매수 = NXT 매도1호가 지정가 (장전과 같음, 지정가 대기 매수 없음). 창은 Edge AI 가상
+#   매매의 장후 창(r022 NXT_SESSIONS)과 같다. 장후 매수 검증 근거는 아직 없음 - 결과는 세션(nxt_after)으로 나눠 본다.
+VWAP_NXT_AFTER_ENTRY_START = dt_time(15, 35)
+VWAP_NXT_AFTER_ENTRY_END = dt_time(19, 30)     # 이 시각부터 장후 신규 매수 없음 (보유분 청산은 19:59:50 까지)
 EDGE_TP_PCT = 0.020             # edge 모드 익절 (라벨 tp 2.0%)
 EDGE_SL_PCT = 0.017             # edge 모드 손절 (라벨 sl 1.7%)
 EDGE_MAX_HOLD_MINUTES = 60      # edge 모드 보유 시간 상한 (라벨 horizon 60분)

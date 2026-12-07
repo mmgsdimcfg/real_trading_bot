@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-07] type=feat - v1.1.44_001: 제어 매매 시간 / 당일 청산을 세 방식 실제 · 가상 모두에 (서버 r003 / r022 / r029): 가상 매매 장부가 당일 청산 꺼짐 때 다음 날로 넘어간 보유(CARRY / CARRIED)를 읽어 청산되는 날 한 번만 표시, 제어 탭 VWAP 매매 시간 · 당일 청산 안내 문구 갱신 (장후 15:35~19:30 매수, 가상 보유도 다음 날로) / 타임라인 Edge AI · VWAP 탭 - 봇이 오늘 신규 매수 마감(ENTRY_WINDOW_CLOSED)을 기록했으면 \"<방식> 신규 매수 마감 HH:MM 이후 - 보유 종목 청산만\" 을 계속 표시 (예전에는 마지막 기록 11분 뒤 사라짐)",
     "[2026-12-07] type=feat - v1.1.43_002: 규칙 매매 정규장 신규 매수 마감(설정 RULE_REGULAR_NO_BUY_AFTER)이 지난 뒤 타임라인 규칙 매매 탭에 \"규칙 매수 마감 HH:MM 이후 - 신규 매수 조건을 평가하지 않음\" 표시 (봇 [TARGET] 기록, 준비 줄 사유도 한글로)",
     "[2026-12-07] type=feat - v1.1.43_001: 관심종목 ALARM 탭 = 오늘 반등 알림이 울린 종목 (자동, 최근 알림 순, 날짜가 바뀌면 비움; 시작할 때 · 새 알림 때 · 1분마다 갱신, ALARM 탭이 없으면 알림이 생길 때 만듦)",
     "[2026-12-07] type=feat - v1.1.42_016: 규칙 파이프라인 - 흐름도 위에 오늘 요약 한 줄 (매수: 감시 / 평가 종목, 조건 전부 통과 종목, 막힘 합 · 대기 · 개장 전, 최다 막힘 조건, 규칙 매수 체결 / 매도: 보유 종목, 발동 · 보류 합, 최다 발동 조건, 규칙 매도 체결과 실현 손익)",
@@ -276,7 +277,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.43",
+  "version": "1.1.44",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -330,7 +331,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

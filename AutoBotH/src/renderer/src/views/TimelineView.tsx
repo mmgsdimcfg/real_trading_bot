@@ -122,12 +122,14 @@
  *   does not poll it, so no method judges it until [ACT PROMOTE]
  * - [2026-12-07] type=feat - Rule tab (user 2026-12-07): after the rule trade's regular-session new-buy close (r001
  *   RULE_REGULAR_NO_BUY_AFTER, r003 [TARGET] line -> RULE_BUY_CLOSED) a badge says the buy conditions are no longer evaluated
+ * - [2026-12-07] type=feat - Edge AI / VWAP tab (user 2026-12-07): "신규 매수 마감 HH:MM 이후 - 보유 종목 청산만" once the bot said
+ *   ENTRY_WINDOW_CLOSED today (the fresh-only 신규 매수 중단 line vanished 11 min after the last repeat, so after ~15:20 nothing said why)
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
 import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
-import { blockReasonKo, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
+import { blockReasonKo, entryClosedAt, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
 import { methodMembership, parseDayTargets, type MethodTargets } from '../../../shared/methodUnits';
 import { defaultTimelineMethod, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
@@ -863,6 +865,8 @@ export function TimelineView() {
     const e = events.find((x) => typeof x.reason === 'string' && x.reason.startsWith('RULE_BUY_CLOSED '));
     return e ? (e.reason as string).slice('RULE_BUY_CLOSED '.length) : null;
   }, [events]);
+  /** [2026-12-07] (user 2026-12-07) a side tab: the method's new-buy close time once the bot said it today (kept after the 11-minute note) */
+  const sideClosedAt = sideKind ? entryClosedAt(snap?.strategyNotes, sideKind) : null;
   const blockNote = (() => {
     if (!sideKind) return null;
     const notes = (snap?.strategyNotes || []).filter((n) => n.strategy === sideKind && n.mode === 'live');
@@ -933,6 +937,11 @@ export function TimelineView() {
       {!sideKind && ruleClosedAt && (
         <span className="badge-warn" title="봇 로그 [TARGET] '정규장 신규 매수 마감 이후 - 신규 매수 평가 안 함'. 설정 RULE_REGULAR_NO_BUY_AFTER (규칙 매매 정규장 신규 매수 마감 시각, 빈 값 = 끔). 이후로는 매수 조건을 평가하지 않아 준비 줄만 표시됩니다. VWAP / Edge AI 매매, 매도 / 청산, NXT 세션은 영향 없음">
           규칙 매수 마감 {ruleClosedAt} 이후 - 신규 매수 조건을 평가하지 않음 (준비 줄만 표시)
+        </span>
+      )}
+      {sideKind && sideClosedAt && !(blockNote && /ENTRY_WINDOW_CLOSED_/.test(blockNote.text)) && (
+        <span className="badge-warn" title="봇 로그 '신규 매수 중단 | ENTRY_WINDOW_CLOSED_HH:MM' (정규장 동안 10분마다 기록). 이 시각 이후로는 이 매매 방식이 신규 매수를 판정하지 않아 매수 판정 점이 없습니다. 보유 종목의 청산은 계속합니다">
+          {TRADE_STRATEGY_KO[sideKind]} 신규 매수 마감 {sideClosedAt} 이후 - 보유 종목 청산만
         </span>
       )}
       {sideKind && sideTl && (

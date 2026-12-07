@@ -739,3 +739,24 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 - r022 상태 파일: `explore_top_pct`, `model_threshold` 추가 (`threshold` 는 러너가 실제로 쓰는 컷). ENTRY 레코드: 탐색 매수면
   `explore: true`, `explore_top_pct`.
 - 앱: 가상 매매 탭 상태 줄 "탐색: 상위 N%", 매수 목록 확률 옆 `*`, 제어 탭 모델 툴팁에 `oos_top`, Edge AI 설정에 키 편집.
+
+## 제어 매매 시간 / 당일 청산을 세 방식 실제 · 가상 모두에 (2026-12-07, 사용자 "실제 / 가상 모두 동일, 청산도 제어 설정대로")
+
+- 결정: 정규장 신규 매수 마감(VWAP 14:30 / Edge AI 14:50)은 유지, 매매 시간 = 프리/애프터면 NXT 시간만 추가. Edge AI 의 NXT 는
+  가상만(실제 신규 매수는 정규장만, 모델이 정규장 봉으로 학습). 청산 = 방식별 청산 기준 + 공통 당일 청산.
+- VWAP 실제 매수: `VWAP_NXT_TRADING` 켜짐 + NXT 종목이면 NXT 장전 08:00~08:40(종전) 과 장후 `VWAP_NXT_AFTER_ENTRY_START`(15:35) ~
+  `VWAP_NXT_AFTER_ENTRY_END`(19:30, 이 시각부터 매수 없음). 장후 신호 = 정규장 봉 + 장후 NXT 봉, VWAP / 시가 = 정규장 KRX 값. NXT 매도1호가
+  지정가(지정가 대기 매수 없음). 장후 마감 뒤 r003 로그 `[VWAP LIVE   ] 신규 매수 중단 | ENTRY_WINDOW_CLOSED_19:30`. 타임라인 trace `session`
+  = `nxt_after`.
+- VWAP 가상 매매(r029): 같은 설정이면 NXT 장전 / 장후에도 같은 창에서 매수(바로 +1틱). `vwap_paper_status_<날짜>.json` 의
+  `nxt_sessions.*.entry_window` 가 VWAP 창(08:00~08:40 / 15:35~19:30).
+- 당일 청산 꺼짐(`DAY_CLOSE_ENABLED` False): Edge AI / VWAP 가상 매매도 15:20 / 19:59:50 청산을 하지 않고, 다음 날 r003 시작 때 지난
+  7일 파일의 열린 가상 보유를 오늘 파일로 넘긴다:
+  - 오늘 `edge_only_<날짜>.jsonl` / `vwap_paper_<날짜>.jsonl` 에 `CARRY` 기록 = 처음 매수 기록 그대로(ts, entry, tp_px, sl_px, horizon,
+    session, nxt ...) + `carried_from`(YYYYMMDD) + `carried_at`. 오늘 매수 횟수에 세지 않는다. 뒤의 `EXIT` 은 이 기록을 닫는다
+    (`held_min` 은 처음 매수부터).
+  - 지난 날 파일에 `CARRIED` {ts, code, name, to} = 그 날짜에서 닫힘(그 날 목록에서 빠짐, 미청산 정리 대상 아님).
+  - 상태 파일에 `"day_close": true|false`.
+  - 당일 청산 켜짐이면 종전대로 `close_missed` 로 그 날짜에 정리.
+- 앱(2.3.73_001 / 1.1.44_001): `CARRY` 는 넘어온 보유(처음 매수 시각·가격, `carriedFrom`), `CARRIED` 는 그 날 목록에서 뺀다 - 한 거래는
+  청산된 날(또는 마지막으로 넘어간 날)에 한 번만 보인다.

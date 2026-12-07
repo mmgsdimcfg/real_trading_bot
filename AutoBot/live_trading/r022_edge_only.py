@@ -34,6 +34,15 @@ post-close job from that host's data folder).
 
 Update log:
 - [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정("가상 매매도 제어 당일 청산 설정대로", 실제와 동일) - runner.day_close (r003 이 DAY_CLOSE_ENABLED 로 설정): False 면
+      session_close 가 아무것도 닫지 않고 _check_exit 이 15:20 / 19:59:50 뒤에도 tp / sl / time 을 판정. 다음 날 시작 때
+      carry_open_days: 지난 날 열린 가상 보유를 오늘 파일에 CARRY 로 옮기고(처음 매수 기록 그대로 + carried_from / carried_at) 지난 날
+      파일엔 CARRIED. 보유 시간은 처음 매수부터 (날 넘김). CARRY 는 오늘 매수 횟수에 세지 않음. settle_earlier_days = 켜짐이면
+      close_missed_days(종전) / 꺼짐이면 carry. OPEN_EVENTS / CLOSE_EVENTS (open_codes_in / _open_entries / _restore). 상태 파일에 day_close.
+      _on_symbol_nxt 의 진입 창은 러너의 nxt_windows 가 있으면 그것 (r029 VWAP = 실제 VWAP 창).
+    impact: live paper (r003 재시작 후)
+    compatibility: 기록 형식 추가 (CARRY / CARRIED - 앱 2.3.72_018 / 1.1.43_003 부터 읽음). 당일 청산 켜짐이면 종전과 같음
+- [2026-12-07] type=feat owner=claude
     summary: 사용자 결정 - 모델에 매수 기준이 없으면(threshold >= 1.0) 가상 매매는 explore_top_pct(r001 EDGE_PAPER_EXPLORE_TOP_PCT=20)
       의 탐색 기준(meta prob_quantiles 의 상위 N% 지점)으로 산다. ENTRY 기록 explore=true, 상태 파일 explore_top_pct / model_threshold.
       EDGE_ONLY_MIN_PROB > 0 이면 종전처럼 그 값. 분포가 없는 옛 모델은 종전처럼 차단.
@@ -170,6 +179,10 @@ NXT_SESSIONS = {
                   "force_exit": dt_time(19, 50)},
 }
 NXT_PRE_FIRST_BAR_BY = dt_time(8, 10)   # nxt_pre: no prediction unless the session's bars start by this label
+# [2026-12-07] records that open / close a paper position in a day's file: CARRY = carried in from an earlier day (당일 청산 off),
+# CARRIED = moved on to a later day's file (carry_open_days)
+OPEN_EVENTS = ("ENTRY", "CARRY")
+CLOSE_EVENTS = ("EXIT", "CARRIED")
 SESSIONS = ("regular",) + tuple(NXT_SESSIONS)
 
 
@@ -253,9 +266,9 @@ def open_codes_in(path: Path) -> set[str]:
         except ValueError:
             continue
         code = str(rec.get("code") or "")
-        if rec.get("event") == "ENTRY":
+        if rec.get("event") in OPEN_EVENTS:          # [2026-12-07] CARRY = a position carried in from an earlier day
             open_.add(code)
-        elif rec.get("event") == "EXIT":
+        elif rec.get("event") in CLOSE_EVENTS:       # [2026-12-07] CARRIED = moved on to a later day's file
             open_.discard(code)
     return open_
 
@@ -399,11 +412,83 @@ def _open_entries(path: Path) -> dict[str, dict]:
         except ValueError:
             continue
         code = str(rec.get("code") or "")
-        if rec.get("event") == "ENTRY":
+        if rec.get("event") in OPEN_EVENTS:
             open_[code] = rec
-        elif rec.get("event") == "EXIT":
+        elif rec.get("event") in CLOSE_EVENTS:
             open_.pop(code, None)
     return open_
+
+
+def carry_open_days(out_dir: Path, today: str, log: Callable[[str], None], lookback_days: int = 7,
+                    now: datetime | None = None, prefix: str = "edge_only") -> int:
+    """[2026-12-07] (user 2026-12-07: paper trading follows 당일 청산 as the real holdings do) 당일 청산 off (r001
+    DAY_CLOSE_ENABLED False): paper positions still open in an earlier day's file are moved into today's file instead of being
+    closed (close_missed_days). Today's file gets a CARRY record (the opening record's fields as they were - entry, ts, tp / sl /
+    horizon, session, nxt - plus carried_from / carried_at); then the earlier day's file gets a CARRIED record for the code, which
+    closes it there. Exits go on with the same values (the time limit counts from the first buy, across days - as the real
+    holdings). A code already open in today's file is left where it is. Idempotent: a CARRY already in today's file for the same
+    opening record is not written twice. Days within lookback_days (calendar). Returns how many were carried. Never raises."""
+    n = 0
+    try:
+        now = now or datetime.now()
+        out_dir = Path(out_dir)
+        t0 = datetime.strptime(today, "%Y%m%d")
+        today_path = out_dir / f"{prefix}_{today}.jsonl"
+        here = _open_entries(today_path) if today_path.is_file() else {}
+        # [2026-12-07 Codex] every CARRY already in today's file, closed ones too: a CARRIED write that failed after the CARRY
+        # (the old day still shows it open) must not carry the position again once today's runner has closed it
+        carried_before: set[tuple[str, str]] = set()
+        if today_path.is_file():
+            for line in today_path.read_text(encoding="utf-8").splitlines():
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("event") == "CARRY":
+                    carried_before.add((str(r.get("code")), str(r.get("ts"))))
+        for path in sorted(out_dir.glob(f"{prefix}_*.jsonl")):
+            day = path.stem[len(prefix) + 1:]
+            if not (len(day) == 8 and day.isdigit()) or day >= today:
+                continue
+            if (t0 - datetime.strptime(day, "%Y%m%d")).days > lookback_days:
+                continue
+            for code, rec in _open_entries(path).items():
+                try:
+                    held_here = here.get(code)
+                    same = ((str(code), str(rec.get("ts"))) in carried_before
+                            or (held_here is not None and held_here.get("event") == "CARRY"
+                                and str(held_here.get("ts")) == str(rec.get("ts"))
+                                and float(held_here.get("entry") or 0) == float(rec.get("entry") or 0)))
+                    if held_here is not None and not same:
+                        log(f"{TAG} {code}_{rec.get('name')} | {day} 가상 보유 - 오늘 같은 종목 보유 중이라 넘기지 않음")
+                        continue
+                    if not same:
+                        carry = {k: v for k, v in rec.items() if k not in ("event", "carried_from", "carried_at")}
+                        carry.update(event="CARRY", carried_from=day, carried_at=now.isoformat(timespec="seconds"))
+                        _append_line(today_path, json.dumps(carry, ensure_ascii=False, default=str))
+                        here[code] = carry
+                    _append_line(path, json.dumps({"event": "CARRIED", "ts": now.isoformat(timespec="seconds"), "code": code,
+                                                   "name": rec.get("name"), "to": today}, ensure_ascii=False))
+                    n += 1
+                    log(f"{TAG} {code}_{rec.get('name')} | {day} 가상 보유를 오늘로 넘김 (당일 청산 꺼짐) - 매수 {float(rec['entry']):,.0f} "
+                        f"{str(rec.get('ts'))[:16]}")
+                except Exception as exc:
+                    log(f"{TAG} {code} carry ({day}) failed: {type(exc).__name__}: {exc}")
+    except Exception as exc:
+        try:
+            log(f"{TAG} carry error: {type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+    return n
+
+
+def settle_earlier_days(out_dir: Path, ticks_root: Path, today: str, log: Callable[[str], None], day_close: bool,
+                        prefix: str = "edge_only") -> int:
+    """[2026-12-07] earlier days' open paper positions at start-up: 당일 청산 on -> closed in their day (close_missed_days, as
+    before); off -> carried into today's file (carry_open_days)"""
+    if day_close:
+        return close_missed_days(out_dir, ticks_root, today, log, prefix=prefix)
+    return carry_open_days(out_dir, today, log, prefix=prefix)
 
 
 def tick_down(price: float) -> float:
@@ -441,6 +526,9 @@ class EdgeOnlyRunner:
     entry_end = ENTRY_END
     # off unless the owner switches it on (r003 / r029.make_runner do): a runner built by a test or a study writes no trace
     trace_enabled = False
+    # [2026-12-07] (user 2026-12-07) r001 DAY_CLOSE_ENABLED, set by r003: False = no 15:20 / 19:59:50 session close - the positions
+    # stay open with their exits (tp / sl / time) and move into the next day's file (carry_open_days), as the real holdings
+    day_close = True
 
     def __init__(self, model_dir: Path, data_root: Path, out_dir: Path, date_str: str, log: Callable[[str], None], config,
                  min_prob: float = 0.0, max_positions: int = 3, max_entries: int = 10, model=None,
@@ -531,9 +619,10 @@ class EdgeOnlyRunner:
                 except ValueError:
                     continue      # [2026-11-25] a torn line is skipped, the rest of the day is kept (same as open_codes_in)
                 code = str(rec.get("code") or "")
-                if rec.get("event") == "ENTRY":
+                if rec.get("event") in OPEN_EVENTS:
                     group = rec.get("group") if rec.get("group") in GROUPS else "watch"
-                    self.entries[group] += 1
+                    if rec.get("event") == "ENTRY":      # [2026-12-07] a carried position (CARRY) is not one of today's buys
+                        self.entries[group] += 1
                     self.positions[code] = {"name": rec.get("name"), "entry": float(rec["entry"]), "ts": pd.Timestamp(rec["ts"]),
                                             "tp": float(rec["tp_px"]), "sl": float(rec["sl_px"]), "horizon": float(rec["horizon"]),
                                             "prob": rec.get("prob"), "group": group,
@@ -546,6 +635,8 @@ class EdgeOnlyRunner:
                     self.closed.append(float(rec.get("net_pct") or 0.0))
                     if rec.get("reason") == "sl":
                         self.sl_today.add(code)
+                elif rec.get("event") == "CARRIED":      # [2026-12-07] moved on to a later day (only in an older day's file)
+                    self.positions.pop(code, None)
         except Exception as exc:
             self.log(f"{TAG} restore failed ({type(exc).__name__}: {exc}) - starting the day empty")
             self.positions, self.entries, self.closed = {}, {g: 0 for g in GROUPS}, []
@@ -760,6 +851,8 @@ class EdgeOnlyRunner:
         final=True closes every open position. A failed EXIT write keeps the position (retried next turn). Returns how many were
         closed. Never raises."""
         n = 0
+        if not self.day_close:          # [2026-12-07] 당일 청산 off: no session close (the positions go on to the next day)
+            return 0
         try:
             t = now.time()
             pool = [c for c in (codes if codes is not None else list(self.positions)) if c in self.positions]
@@ -959,7 +1052,8 @@ class EdgeOnlyRunner:
         if len(own) < r011.MIN_SESSION_BARS:
             self._stage(code, "wait_bars")
             return
-        w = NXT_SESSIONS[sess]
+        # [2026-12-07] a runner may have its own NXT entry windows (r029 VWAP: its live windows, nxt_windows)
+        w = {**NXT_SESSIONS[sess], **((getattr(self, "nxt_windows", None) or {}).get(sess) or {})}
         t = pd.Timestamp(key).time()
         if t < w["entry_start"] or t > w["entry_end"] or now.time() > w["entry_end"]:
             self._stage(code, "outside_window")
@@ -1102,8 +1196,9 @@ class EdgeOnlyRunner:
 
     def _check_exit(self, code: str, now: datetime, price: float) -> None:
         pos = self.positions[code]
-        if now.time() >= close_time_of(pos, self.nxt):
+        if self.day_close and now.time() >= close_time_of(pos, self.nxt):
             # [2026-11-25] the session close has come: session_close() fills it (auction print / NXT close), no tp / sl now
+            # [2026-12-07] 당일 청산 off: no session close - tp / sl / time go on while the symbol is priced
             self.session_close(now, codes=[code])
             return
         held_min = (pd.Timestamp(now) - pos["ts"]).total_seconds() / 60.0
@@ -1318,8 +1413,13 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         "close_nxt": NXT_CLOSE.strftime("%H:%M:%S") if getattr(runner, "nxt", False) else None,
         # [2026-11-23] NXT sessions the runner also trades on paper (empty when off)
         "nxt": bool(getattr(runner, "nxt", False)),
+        # [2026-12-07] 당일 청산 (r001 DAY_CLOSE_ENABLED): false = no session close, open positions go on to the next day
+        "day_close": bool(getattr(runner, "day_close", True)),
         "nxt_sessions": ({k: {"entry_window": [w["entry_start"].strftime("%H:%M"), w["entry_end"].strftime("%H:%M")],
-                              "force_exit": NXT_CLOSE.strftime("%H:%M:%S")} for k, w in NXT_SESSIONS.items()}
+                              "force_exit": NXT_CLOSE.strftime("%H:%M:%S")}
+                          # [2026-12-07] the runner's own windows when it has them (r029 VWAP)
+                          for k, w in ((k, {**w0, **((getattr(runner, "nxt_windows", None) or {}).get(k) or {})})
+                                       for k, w0 in NXT_SESSIONS.items())}
                          if getattr(runner, "nxt", False) else {}),
         "groups": {g: {"open": runner._open_count(g), "max_positions": runner.limits[g][0], "entries": runner.entries[g],
                        "max_entries": runner.limits[g][1], "enabled": runner.limits[g][1] > 0} for g in GROUPS},

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { DayEngine } from '../src/shared/engine';
-import { blockReasonKo, parseStrategyRest, stageRowOf, STAGE_ROWS } from '../src/shared/strategyEvents';
+import { blockReasonKo, entryClosedAt, parseStrategyRest, stageRowOf, STAGE_ROWS } from '../src/shared/strategyEvents';
 import { defaultTimelineMethod, evalRowKo, exitReasonKo, exitRowOf, paperTradesAsTrades, parseStrategyEvalRows, sideSellNote, sideTimeline } from '../src/shared/sideTimeline';
 import type { StrategyEvent } from '../src/shared/strategyEvents';
 
@@ -345,3 +345,13 @@ describe("the bot's record of a method's shares sold by hand", () => {
   });
 });
 
+
+describe('[2026-12-07] entryClosedAt', () => {
+  it('finds the method close time in its blocked notes, whatever their age', () => {
+    const n = (strategy: 'vwap' | 'edge', kind: 'blocked' | 'info', text: string) => ({ ts: 1, lastTs: 2, strategy, mode: 'live' as const, kind, text });
+    const notes = [n('edge', 'blocked', 'MAX_ENTRIES_PER_DAY_1/1'), n('vwap', 'info', 'x'), n('vwap', 'blocked', 'ENTRY_WINDOW_CLOSED_14:30')];
+    expect(entryClosedAt(notes, 'vwap')).toBe('14:30');
+    expect(entryClosedAt(notes, 'edge')).toBeNull();
+    expect(entryClosedAt(undefined, 'vwap')).toBeNull();
+  });
+});

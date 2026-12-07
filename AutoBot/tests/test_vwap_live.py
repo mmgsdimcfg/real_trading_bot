@@ -245,13 +245,37 @@ class NxtPreSignalTest(unittest.TestCase):
             self.assertFalse(r005._v09_vwap_signal(ctx))
             self.assertIn("INSUFFICIENT_BARS", logs[-1])
 
+    def test_the_after_market_signal_uses_the_day_vwap_and_the_nxt_bars(self):
+        """[2026-12-07] (user 2026-12-07) the after-market: regular bars + NXT bars, the day's VWAP / open from the KRX quote"""
+        import pandas as pd
+        import r005_buy_conditions as r005
+        reg = self._bars("2026-11-30 14:56", 25)                                 # 14:56 .. 15:20 (the regular session's last bars)
+        aft = self._bars("2026-11-30 15:31", 10)
+        aft["close"] = [10225.0 + i for i in range(10)]
+        frame = pd.concat([reg, aft])
+        with _vwap_nxt(True), mock.patch.object(r001, "VWAP_TRADE_TICK_TRIGGER", False), \
+                mock.patch.object(r001, "VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0):
+            ctx, logs = self._ctx(session="afternoon_nxt", frame=frame, now=datetime(2026, 11, 30, 15, 40, 5))
+            ctx.price = 10234.0
+            ctx.services.fetch_day_ref_prices = mock.Mock(return_value=(10095.0, 10150.0))
+            self.assertTrue(r005._v09_vwap_signal(ctx), logs)
+            ctx.services.fetch_day_ref_prices.assert_called_once()
+            self.assertEqual((ctx.day_vwap, ctx.side_eval["session"]), (10150.0, "nxt_after"))
+
     def test_the_pre_market_needs_the_setting_and_an_nxt_symbol(self):
         import r005_buy_conditions as r005
-        for flag, nxt, session in ((False, True, "morning_nxt"), (True, False, "morning_nxt"), (True, True, "afternoon_nxt")):
+        # [2026-12-07] (user 2026-12-07) the after-market is judged too with the setting on (r005 vwap_nxt_after_session) - off / a
+        # KRX-only symbol stays regular-session only
+        for flag, nxt, session in ((False, True, "morning_nxt"), (True, False, "morning_nxt"), (False, True, "afternoon_nxt"),
+                                   (True, False, "afternoon_nxt")):
             with _vwap_nxt(flag):
                 ctx, logs = self._ctx(session=session, nxt=nxt)
                 self.assertFalse(r005._v09_vwap_signal(ctx))
                 self.assertIn("REGULAR_SESSION_ONLY", logs[-1])
+        with _vwap_nxt(True):
+            ctx, logs = self._ctx(session="afternoon_nxt", nxt=True)          # pre-market bars only: no regular history
+            self.assertFalse(r005._v09_vwap_signal(ctx))
+            self.assertIn("INSUFFICIENT_BARS", logs[-1])
 
 
 @unittest.skipIf(r003 is None, "r003 import failed (broker SDK not available)")

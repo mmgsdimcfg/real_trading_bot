@@ -19,6 +19,12 @@ Overview
 - [2026-11-08] Renumbered `_001`..`_025` in evaluation order (numbers had drifted: added gates kept 25~31 and removed
   ones left gaps). Notes and update-log entries above this line use the numbers of their date - see the 2026-11-08 entry
   for the old -> new table.
+- [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정(제어 매매 시간대로 세 방식 모두) - vwap_nxt_after_session / vwap_after_bars 신설. _v09_vwap_signal 이 NXT 장후
+      (VWAP_NXT_TRADING + afternoon_nxt + NXT 종목)에도 판정: 1분봉 = 정규장 봉 + 장후 NXT 봉, VWAP / 시가 = 정규장 KRX 값
+      (fetch_day_ref_prices, 정규장과 같음), trace session=nxt_after. 진입 창(15:35~19:30)은 r003 이 본다.
+    impact: live (VWAP 매매 시간 = 프리/애프터일 때, r003 재시작 후)
+    compatibility: breaking (장후 VWAP 판정이 REGULAR_SESSION_ONLY 대신 신호 판정)
 - [2026-12-05] type=feat owner=claude
     summary: 사용자 결정(규칙 매매 조건 분석 A안) - `_021` 은 호가단위 비용 게이트가 꺼져 있으면 1틱/현재가 x 100 >
       TICK_COST_SHADOW_MAX_PCT(0.105) 인 후보를 게이트 로그 kind=TICK_COST_SHADOW 로만 기록 (주문 영향 없음).
@@ -1594,6 +1600,35 @@ def vwap_nxt_pre_session(session: str, nxt_tradeable: bool) -> bool:
     return bool(getattr(_cfg, "VWAP_NXT_TRADING", False)) and session == "morning_nxt" and bool(nxt_tradeable)
 
 
+def vwap_nxt_after_session(session: str, nxt_tradeable: bool) -> bool:
+    """[2026-12-07] (user 2026-12-07) the VWAP live buy judges this turn in the NXT after-market: r001 VWAP_NXT_TRADING on, the
+    afternoon NXT session (r003 classify_buy_session "afternoon_nxt") and an NXT symbol. The entry window is checked by r003."""
+    import r001_define_config as _cfg
+    return bool(getattr(_cfg, "VWAP_NXT_TRADING", False)) and session == "afternoon_nxt" and bool(nxt_tradeable)
+
+
+VWAP_AFTER_ONLY_MIN_BARS = 60   # after-market bars enough on their own (the regular bars left the 200-bar cache)
+
+
+def vwap_after_bars(frame_1min, day) -> "pd.DataFrame | None":
+    """[2026-12-07] the bars the VWAP signal reads in the NXT after-market: the day's regular 1-minute bars followed by the
+    after-market NXT bars (end labels, one row per label). None when there are no regular bars (the trend / history would not
+    be the day's) - unless the after-market alone already has VWAP_AFTER_ONLY_MIN_BARS bars: r003 keeps the newest 200 1-minute
+    bars, so from about 18:50 a symbol that prints every minute has no regular bar left in its cache (Codex 2026-12-07)."""
+    import r011_edge_ai as r011
+    import r022_edge_only as r022
+    reg = r011.session_raw_1min(frame_1min, day)
+    aft = r022.nxt_raw_1min(frame_1min, day, "nxt_after")
+    if reg is None or reg.empty:
+        if aft is not None and len(aft) >= VWAP_AFTER_ONLY_MIN_BARS:
+            return aft
+        return None
+    if aft is None or aft.empty:
+        return reg
+    both = pd.concat([reg, aft[aft.index > reg.index[-1]]])
+    return both[~both.index.duplicated(keep="last")].sort_index()
+
+
 def _v09_vwap_signal(ctx: BuyContext) -> bool:
     """[2026-11-27] VWAP trade live buy signal (user request): the same four steps as the paper runner (r029.vwap_signal) on the
     latest confirmed 1-minute bar of the regular session - above the day's VWAP, 1-minute MA5 or Bollinger middle rising, a
@@ -1610,7 +1645,10 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
     # (the 08:00 bar); r003 only lets a VWAP buy reach here in that session when NXT trading is on for an NXT symbol
     session = ctx.services.classify_buy_session(ctx.current_dt)
     nxt_pre = vwap_nxt_pre_session(session, ctx.nxt_tradeable)
-    if session != "regular" and not nxt_pre:
+    # [2026-12-07] NXT after-market (user 2026-12-07): the regular bars + the after-market NXT bars; VWAP / open = the day's
+    # regular values (KRX quote, as in the regular session)
+    nxt_after = vwap_nxt_after_session(session, ctx.nxt_tradeable)
+    if session != "regular" and not nxt_pre and not nxt_after:
         return reject("REGULAR_SESSION_ONLY")
     frame_1min = ctx.services.get_frame_1min(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
     if frame_1min is None or len(frame_1min) < 2:
@@ -1625,6 +1663,8 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
             first_by = getattr(_cfg, "VWAP_NXT_PRE_FIRST_BAR_BY", None)
             if raw is not None and first_by is not None and pd.Timestamp(raw.index[0]).time() > first_by:
                 return reject("NXT_PRE_LATE_START")   # bars from the session start are missing: not the session's VWAP / open
+        elif nxt_after:
+            raw = vwap_after_bars(frame_1min, ctx.current_dt.date())
         else:
             raw = r011.session_raw_1min(frame_1min, ctx.current_dt.date())
         if raw is None or len(raw) < r029.MIN_BARS:
@@ -1652,6 +1692,8 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
         ctx.side_eval = r029.trace_fields(stage, info)
         if nxt_pre:
             ctx.side_eval["session"] = "nxt_pre"  # [2026-11-30]
+        elif nxt_after:
+            ctx.side_eval["session"] = "nxt_after"   # [2026-12-07]
     except Exception:
         ctx.side_eval = None
     if not ok:

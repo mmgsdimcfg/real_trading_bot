@@ -61,6 +61,17 @@ export interface StrategyNote {
   text: string;
 }
 
+/** [2026-12-07] (user 2026-12-07) the new-buy close time of a side method today from its "신규 매수 중단 | ENTRY_WINDOW_CLOSED_HH:MM"
+ *  notes (r003 repeats it every 10 min only while the regular session lasts), whatever its age; null = not said today */
+export function entryClosedAt(notes: readonly StrategyNote[] | undefined, strategy: SideStrategy): string | null {
+  for (const n of notes || []) {
+    if (n.strategy !== strategy || n.kind !== 'blocked') continue;
+    const m = /ENTRY_WINDOW_CLOSED_(\d{2}:\d{2})/.exec(n.text);
+    if (m) return m[1];
+  }
+  return null;
+}
+
 export const STRATEGY_TAGS: Record<string, { strategy: SideStrategy; mode: StrategyRunMode }> = {
   'VWAP LIVE': { strategy: 'vwap', mode: 'live' },
   'EDGE LIVE': { strategy: 'edge', mode: 'live' },

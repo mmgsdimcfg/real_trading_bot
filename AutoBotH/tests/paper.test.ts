@@ -318,3 +318,19 @@ describe('[2026-11-30] 가상 매매 제세금 포함', () => {
     expect(paperEval(10000, 0, 100_000, false)).toBeNull();
   });
 });
+
+describe('[2026-12-07] carried paper positions (당일 청산 off, server r022 CARRY / CARRIED)', () => {
+  const entry = { code: '005930', name: '삼성전자', ts: '2026-12-07T10:00:00', entry: 100, tp_px: 105, sl_px: 97.7, horizon: 300 };
+  it('the earlier day drops the carried trade; the later day lists it once with the first buy', () => {
+    const day1 = [JSON.stringify({ event: 'ENTRY', ...entry }), JSON.stringify({ event: 'CARRIED', ts: '2026-12-08T07:58:00', code: '005930', to: '20261208' })].join('\n');
+    expect(parsePaperLines(day1)).toEqual([]);
+    const day2 = [
+      JSON.stringify({ event: 'CARRY', ...entry, carried_from: '20261207', carried_at: '2026-12-08T07:58:00' }),
+      JSON.stringify({ event: 'EXIT', ts: '2026-12-08T09:05:00', code: '005930', reason: 'tp', exit: 105, net_pct: 4.7, held_min: 1385 }),
+    ].join('\n');
+    const t = parsePaperLines(day2);
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ code: '005930', entry: 100, carriedFrom: '20261207', reason: 'tp', netPct: 4.7 });
+    expect(new Date(t[0].entryTs).toISOString()).toBe('2026-12-07T01:00:00.000Z');
+  });
+});

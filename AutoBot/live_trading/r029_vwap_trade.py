@@ -27,6 +27,14 @@ app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-07] type=feat owner=claude
+    summary: 사용자 결정(제어 매매 시간 / 당일 청산대로, 실제 / 가상 동일) - make_runner(nxt) / VwapPaperRunner(nxt, nxt_windows,
+      pre_first_bar_by): VWAP 매매 시간 = 프리/애프터면 NXT 장전 08:00~08:40 / 장후 15:35~19:30 에도 가상 매매 (실제 VWAP 창과 같음,
+      nxt_windows_from_config). 장전 = 그 세션 봉의 VWAP / 시가 (첫 봉이 08:10 뒤면 no_history), 장후 = 정규장 봉 + 장후 봉, VWAP 는
+      정규장 봉만. NXT 매수는 지정가 대기 없이 바로 (+1틱, 실제 NXT 매수 = 매도1호가). NXT 틱 파일 nxt_feed. 당일 청산 꺼짐이면
+      지난 날 보유를 오늘로 넘김 (r022 settle_earlier_days, runner.day_close).
+    impact: live paper (r003 재시작 후)
+    compatibility: breaking (프리/애프터 설정 시 NXT 가상 매수 생김)
 - [2026-12-06] type=fix owner=claude
     summary: r022 EdgeOnlyRunner 가 tp_pct / sl_pct / horizon_min 인자(Edge AI 수동 청산값)를 없앴다 - VWAP 가상 매매의 청산값
       (VWAP_TRADE_TP_PCT / SL_PCT / HORIZON_MIN, VWAP 전략 자체 설정)은 이 러너의 _label() 이 직접 돌려준다(동작 동일).
@@ -70,6 +78,7 @@ PREV_DIR_LOOKBACK = 7                                    # dated folders looked 
 PREV_RETRY_S = 120.0                                     # a previous close that could not be read is looked for again after this
 GAP_EPS = 1e-9                                           # (open / prev - 1) * 100 of an exact 0.5 % gap is 0.49999999999998934
 MIN_BARS = 21                                            # SMA20 now and one bar ago
+REGULAR_LAST_BAR = pd.Timestamp("15:30").time()          # [2026-12-07] the last regular bar label (the after-market VWAP excludes NXT bars)
 LIMIT_OFFSET_MAX_PCT = 3.0                               # [2026-12-03] limit entry offset cap (r016 range 0..3; never a limit <= 0)
 
 
@@ -209,8 +218,13 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                  tick_eval: Callable[[str, datetime], object] | None, max_positions: int = 3, max_entries: int = 20,
                  tp_pct: float = 3.0, sl_pct: float = 1.27, horizon_min: float = 300, exclude_funds: bool = True,
                  no_reentry_after_sl: bool = True, close_only: bool = False, daily_root: Path | None = None,
-                 entry_end=None):
+                 entry_end=None, nxt: bool = False, nxt_windows: dict | None = None, pre_first_bar_by=None):
         self.params = params
+        # [2026-12-07] (user 2026-12-07) NXT sessions too when the VWAP 매매 시간 = 프리 / 애프터 (nxt): the same entry windows as
+        # the live VWAP buys (nxt_windows: session -> {entry_start, entry_end}); the pre-market VWAP / open need bars from
+        # pre_first_bar_by on (r001 VWAP_NXT_PRE_FIRST_BAR_BY, as the live check)
+        self.nxt_windows = dict(nxt_windows or {})
+        self.pre_first_bar_by = pre_first_bar_by
         if entry_end is not None:                 # [2026-12-03] (user) the VWAP paper entry window ends here (r001 VWAP_TRADE_ENTRY_END)
             self.entry_end = entry_end
         # [2026-12-03] resting paper limits: code -> {limit, since, until, price, reason, group, session, name} (set before the
@@ -224,7 +238,7 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         self.tick_eval = tick_eval
         super().__init__(Path(out_dir), Path(out_dir), out_dir, date_str, lambda m: log(str(m).replace(r022.TAG, TAG)), None,
                          max_positions=max_positions, max_entries=max_entries, model=_RuleModel(),
-                         exclude_funds=exclude_funds, no_reentry_after_sl=no_reentry_after_sl, log_only=False, nxt=False,
+                         exclude_funds=exclude_funds, no_reentry_after_sl=no_reentry_after_sl, log_only=False, nxt=bool(nxt),
                          close_only=close_only)
         # [2026-12-06] the VWAP strategy's own exits (r001 VWAP_TRADE_*); a value <= 0 or not a number = r022's default label
         self.vwap_exits = {"tp": _pos(tp_pct), "sl": _pos(sl_pct), "horizon": _pos(horizon_min)}
@@ -277,18 +291,40 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                 tick = self.tick_eval(code, now)
             except Exception as exc:            # the tick feed never breaks the runner
                 self.log(f"{TAG} {code} tick feed error ({type(exc).__name__}: {exc})")
+        # [2026-12-07] (user 2026-12-07) NXT sessions, as the live VWAP buy (r005 _v09): the pre-market = its own bars (VWAP and
+        # open of the session, bars from pre_first_bar_by on); the after-market = the regular bars + the NXT bars with the day's
+        # regular VWAP / open
+        vwap_ref = None
+        open_by = OPEN_BAR_END
+        if session == "nxt_pre":
+            first_by = self.pre_first_bar_by
+            if store is None or not len(store) or (first_by is not None and pd.Timestamp(store.index[0]).time() > first_by):
+                self._trace_info = None
+                self._stage(code, "no_history")
+                return
+            vwap_ref = session_vwap(store)
+            open_by = first_by if first_by is not None else pd.Timestamp(store.index[0]).time()
+        elif session == "nxt_after":
+            reg = store[pd.DatetimeIndex(store.index) <= pd.Timestamp(datetime.combine(now.date(), REGULAR_LAST_BAR))] \
+                if store is not None and len(store) else None
+            if reg is None or not len(reg) or pd.Timestamp(reg.index[0]).time() > FULL_SESSION_FIRST_BAR:
+                self._trace_info = None
+                self._stage(code, "no_history")
+                return
+            vwap_ref = session_vwap(reg)
         open_gap = None
         if self.params.min_open_gap_pct > 0:
             try:                                # the day's open (the store starts at the open) against the previous close
                 prev = float(self._prev_close_of(code))
                 day_open = float(store["open"].iloc[0]) if store is not None and len(store) else float("nan")
                 # only the 09:00 bar holds the day's open: a store that starts later gives no gap (no buy)
-                if (pd.Timestamp(store.index[0]).time() <= OPEN_BAR_END and math.isfinite(prev) and prev > 0
+                # [2026-12-07] the pre-market: its first bar (by pre_first_bar_by) holds the session's open
+                if (pd.Timestamp(store.index[0]).time() <= open_by and math.isfinite(prev) and prev > 0
                         and math.isfinite(day_open) and day_open > 0):
                     open_gap = (day_open / prev - 1.0) * 100.0
             except Exception:
                 open_gap = None
-        ok, stage, info = vwap_signal(store, float(price), now, tick, self.params, open_gap_pct=open_gap)
+        ok, stage, info = vwap_signal(store, float(price), now, tick, self.params, vwap=vwap_ref, open_gap_pct=open_gap)
         try:                                    # [2026-11-27] timeline trace (record only; never stops the evaluation)
             self._trace_info = {k: v for k, v in trace_fields(stage, info).items() if k != "stage"}
         except Exception:
@@ -298,7 +334,8 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
             return
         reason = (f"VWAP_gap={info.get('vwap_gap_pct'):+.2f}%_{'MA5' if info.get('ma5_up') else 'BBMID'}_UP_{info.get('tick')}"
                   f"@{pd.Timestamp(info.get('tick_cross')).strftime('%H:%M:%S') if info.get('tick_cross') else '-'}")
-        if self.params.limit_offset_pct > 0 and self.params.limit_wait_min > 0:
+        # [2026-12-07] the NXT sessions buy at once (+1 tick), as the live NXT buy (best ask, no resting limit)
+        if session == "regular" and self.params.limit_offset_pct > 0 and self.params.limit_wait_min > 0:
             self._place_limit(code, name, now, float(price), group, session, reason)
             return
         self._open_position(code, name, now, price, group, session, prob=None, threshold=None, reason=reason, model_id=MODEL_ID)
@@ -462,14 +499,27 @@ def tick_feed_from_config(cfg, log: Callable[[str], None] | None = None):
         warmup_extra_bars=int(getattr(cfg, "TICK_CROSS_WARMUP_EXTRA_BARS", 0) or 0))
 
 
-def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0):
+def nxt_windows_from_config(cfg) -> dict:
+    """[2026-12-07] the VWAP NXT entry windows (the live ones): pre-market VWAP_LIVE_NXT_PRE_ENTRY_START / _END, after-market
+    VWAP_NXT_AFTER_ENTRY_START / _END. r022 judges a bar inside [entry_start, entry_end] and not after entry_end on the clock."""
+    from datetime import time as _t
+    g = lambda k, d: getattr(cfg, k, None) or d   # noqa: E731
+    return {"nxt_pre": {"entry_start": g("VWAP_LIVE_NXT_PRE_ENTRY_START", _t(8, 0)), "entry_end": g("VWAP_LIVE_NXT_PRE_ENTRY_END", _t(8, 40))},
+            "nxt_after": {"entry_start": g("VWAP_NXT_AFTER_ENTRY_START", _t(15, 35)), "entry_end": g("VWAP_NXT_AFTER_ENTRY_END", _t(19, 30))}}
+
+
+def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False):
     """The runner r003 uses, or None. VWAP_TRADE_MODE "paper" -> trading; "off" with today's paper positions still open -> a
-    close-only runner (they still get their exits); otherwise None. Earlier days' open positions are closed first. Never raises."""
+    close-only runner (they still get their exits); otherwise None. Earlier days' open positions are closed first. Never raises.
+    [2026-12-07] nxt: the VWAP 매매 시간 = 프리 / 애프터 (r003 nxt_trading_for("vwap")) - paper buys / exits in the NXT sessions too,
+    in the live VWAP windows (VWAP_LIVE_NXT_PRE_ENTRY_* / VWAP_NXT_AFTER_ENTRY_*)."""
     try:
         out_dir = Path(out_dir)
         mode = str(getattr(cfg, "VWAP_TRADE_MODE", "off")).strip().lower()
-        r022.close_missed_days(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
-                               prefix=FILE_PREFIX)
+        # [2026-12-07] 당일 청산 off (DAY_CLOSE_ENABLED False): earlier days' open positions are carried into today's file
+        day_close = bool(getattr(cfg, "DAY_CLOSE_ENABLED", True))
+        r022.settle_earlier_days(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
+                                 day_close, prefix=FILE_PREFIX)
         close_only = False
         if mode == "paper" and bool(getattr(cfg, "VWAP_TRADE_LIVE_ORDERS", False)):
             mode = "live"                       # [2026-11-27] live orders on: no new paper buys (the same signal is not counted twice)
@@ -491,11 +541,16 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             horizon_min=float(getattr(cfg, "VWAP_TRADE_HORIZON_MIN", 300)),
             exclude_funds=bool(getattr(cfg, "VWAP_TRADE_EXCLUDE_FUNDS", True)),
             no_reentry_after_sl=bool(getattr(cfg, "VWAP_TRADE_NO_REENTRY_AFTER_SL", True)), close_only=close_only,
-            daily_root=getattr(cfg, "RUNTIME_DATA_DIR", None), entry_end=getattr(cfg, "VWAP_TRADE_ENTRY_END", None))
+            daily_root=getattr(cfg, "RUNTIME_DATA_DIR", None), entry_end=getattr(cfg, "VWAP_TRADE_ENTRY_END", None),
+            nxt=bool(nxt), nxt_windows=nxt_windows_from_config(cfg),
+            pre_first_bar_by=getattr(cfg, "VWAP_NXT_PRE_FIRST_BAR_BY", None))
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar
+        runner.day_close = day_close            # [2026-12-07] 당일 청산 off: no session close (positions go on to the next day)
         # the day's KRX tick files price the paper positions r003 did not evaluate this turn (r022 poll_orphans)
         runner.tick_feed = r022.CollectorTickFeed(Path(cfg.TICK_DATA_DIR) / date_str, date_str, confirm_delay_s)
-        runner.nxt_feed = None            # regular session only
+        # [2026-12-07] NXT tick files (g011: ticks/<date>/nxt) price the NXT holdings r003 did not evaluate (as r003 does for Edge AI)
+        runner.nxt_feed = (r022.CollectorTickFeed(Path(cfg.TICK_DATA_DIR) / date_str / "nxt", date_str, confirm_delay_s,
+                                                  sessions=("pre", "regular", "post")) if runner.nxt else None)
         runner.collector_feed = None      # watched symbols only
         if not close_only:
             lab = runner._label()
@@ -503,7 +558,10 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 f"open_gap>={runner.params.min_open_gap_pct:g}% tick_trigger={'on' if runner.params.tick_trigger else 'off'} | "
                 + (f"entry=limit -{runner.params.limit_offset_pct:g}% {runner.params.limit_wait_min:g}min | "
                    if runner.params.limit_offset_pct > 0 and runner.params.limit_wait_min > 0 else "entry=now +1tick | ")
-                + f"exits +{lab['tp']:g}% / -{lab['sl']:g}% / {lab['horizon']:g}min | out={runner.out_path}")
+                + f"exits +{lab['tp']:g}% / -{lab['sl']:g}% / {lab['horizon']:g}min | "
+                + ("NXT " + " / ".join(f"{k} {w['entry_start']:%H:%M}~{w['entry_end']:%H:%M}" for k, w in runner.nxt_windows.items())
+                   if runner.nxt else "NXT off (regular only)")
+                + f" | out={runner.out_path}")
         return runner
     except Exception as exc:
         log(f"{TAG} init failed, VWAP paper mode disabled: {type(exc).__name__}: {exc}")
