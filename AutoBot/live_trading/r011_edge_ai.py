@@ -35,6 +35,12 @@ Modes (r001 EDGE_AI_MODE)
 Any error / missing model / missing lightgbm -> fail-open (entry allowed, reason logged).
 
 Update log:
+- [2026-12-08] type=fix owner=claude
+    summary: find_prev_data_dir가 주식 파일 / g063 아카이브가 없는 날짜 폴더(r003이 주말·휴일에 today_buys.txt만 만든 폴더)를 건너뛴다.
+      12-07(월)·11-30(월)에 빈 일요일·토요일 폴더를 전일로 읽어 일봉 피처 7개 + 전일종가 피처 2개가 실시간·g013 데이터셋 모두 NaN이었다
+      (12-07 가상 진입 확률이 평균 +0.078 높게 나옴).
+    impact: live (Edge AI 실시간 / 가상 피처, r022 전일종가 / 종목명), g013 데이터셋 생성
+    compatibility: backward-compatible
 - [2026-11-20] type=feat owner=claude
     summary: 사용자 결정(가상 매매 개선 2번) - is_fund_product(name) / fund_codes_in(data_dir): ETF·ETN(운용사 브랜드 첫 단어,
       ETN/레버리지/인버스/선물 키워드)을 이름으로 판별. r022 가상 매수 제외, g014 학습 제외에 쓴다.
@@ -54,6 +60,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import threading
 import time as _time
 import warnings
@@ -414,14 +422,33 @@ def fund_codes_in(data_dir: Path | None) -> set[str]:
     return out
 
 
+_STOCK_FILE = re.compile(r"^[0-9A-Z]{6}_.+\.(txt|csv)$")   # = g063 STOCK_FILE
+
+
+def _is_data_day(day_dir: Path) -> bool:
+    """[2026-12-08] a folder that holds stock files or a g063 archive (= g063 data_days). r003 creates a dated folder for
+    today_buys.txt on any day it runs, so a weekend / holiday folder holds only that file and is not a data day"""
+    if (day_dir / f"_archive_{day_dir.name}.json").exists():
+        return True
+    try:
+        with os.scandir(day_dir) as it:
+            return any(e.is_file() and _STOCK_FILE.match(e.name) for e in it)
+    except OSError:
+        return False
+
+
 def find_prev_data_dir(data_root: Path, trade_date: str) -> Path | None:
-    """Latest data/YYYYMMDD folder strictly before trade_date (that day's daily.csv ends at D-1)."""
+    """Latest data/YYYYMMDD data-day folder strictly before trade_date (that day's daily.csv ends at D-1).
+    [2026-12-08] folders without stock files (weekend / holiday: only today_buys.txt) are skipped - before, a Monday read the
+    empty Sunday folder and every daily feature / previous close was NaN, live and in the g013 dataset."""
     try:
         names = sorted(p.name for p in Path(data_root).iterdir() if p.is_dir() and p.name.isdigit() and len(p.name) == 8)
     except OSError:
         return None
-    prev = [n for n in names if n < trade_date]
-    return Path(data_root) / prev[-1] if prev else None
+    for name in reversed([n for n in names if n < trade_date]):
+        if _is_data_day(Path(data_root) / name):
+            return Path(data_root) / name
+    return None
 
 
 def daily_features_from_frame(daily: pd.DataFrame | None, trade_date: str) -> dict[str, float]:

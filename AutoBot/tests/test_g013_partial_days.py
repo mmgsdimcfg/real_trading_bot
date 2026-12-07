@@ -42,9 +42,11 @@ class TestPartialDays(unittest.TestCase):
     def test_coverage_gap(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(g013, "DATA_ROOT", Path(tmp)):
             root = Path(tmp)
-            _day(root, "20261201", {"scope": "codes", "failed": 0, "codes": ["000001", "000002"]})
-            _day(root, "20261202", {"scope": "codes", "failed": 0, "codes": ["000001", "000002", "000003"]})
-            _day(root, "20261203", {"scope": "full", "failed": 0})
+            _day(root, "20261201", {"scope": "codes", "failed": 0, "codes": ["000001", "000002"]},
+                 ("000001_a_10s.txt",))   # [2026-12-08] a data day holds stock files (r011.find_prev_data_dir)
+            _day(root, "20261202", {"scope": "codes", "failed": 0, "codes": ["000001", "000002", "000003"]},
+                 ("000001_a_10s.txt",))
+            _day(root, "20261203", {"scope": "full", "failed": 0}, ("000001_a_10s.txt",))
             self.assertIsNone(g013.coverage_gap("20261202", ["000001", "000002"]))
             gap = g013.coverage_gap("20261202", ["000001", "000003"])           # the previous partial folder lacks 000003
             self.assertIn("previous folder 20261201", gap)
