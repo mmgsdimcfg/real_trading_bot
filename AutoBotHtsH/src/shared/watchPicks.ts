@@ -11,6 +11,8 @@
 //   selectionEntries(); PicksEntry.name names a tab that is not a date
 // - [2026-11-30] type=feat (user 2026-11-30: a symbol added to / removed from the Select / EdgeAI / VWAP tab is saved as the trading
 //   method's always-include / always-exclude on the bot) selectionEdits() / SELECTION_METHOD - the store's setWatch sends them
+// - [2026-12-07] type=feat (user 2026-12-07: 오늘 알림 울린 종목 ALARM 탭에 자동으로) syncAlarmTab(): the tab named ALARM (made when
+//   missing and there are alerts) holds today's rebound alert symbols, the latest alert first; a new day empties it
 
 export interface PickGroup {
   id: string;
@@ -160,4 +162,23 @@ export function mergePicks(
     }
   }
   return { groups: out, imported: imp, changed, added };
+}
+
+/** [2026-12-07] key of the ALARM tab (PickGroup.src) - today's rebound alert symbols */
+export const ALARM_SRC = 'alarm:today';
+export const ALARM_TAB = 'ALARM';
+
+/** [2026-12-07] (user 2026-12-07) the ALARM tab = `codes` (today's alerted symbols, in order): the tab that holds ALARM_SRC, else a
+ *  user tab named ALARM (taken over), else a new one at the end - only when there is something to show */
+export function syncAlarmTab<G extends PickGroup>(groups: G[], codes: string[], newId: () => string, max: number): { groups: G[]; changed: boolean } {
+  const want = codes.slice(0, max);
+  let at = groups.findIndex((g) => g.src === ALARM_SRC);
+  if (at < 0) at = groups.findIndex((g) => !g.src && g.name.trim().toUpperCase() === ALARM_TAB);
+  if (at < 0) {
+    if (!want.length) return { groups, changed: false };
+    return { groups: [...groups, { id: newId(), name: ALARM_TAB, codes: want, src: ALARM_SRC } as G], changed: true };
+  }
+  const g = groups[at];
+  if (g.src === ALARM_SRC && g.codes.length === want.length && g.codes.every((c, i) => c === want[i])) return { groups, changed: false };
+  return { groups: groups.map((x, i) => (i === at ? { ...x, codes: want, src: ALARM_SRC } : x)), changed: true };
 }

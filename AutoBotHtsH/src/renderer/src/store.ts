@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-07] type=feat (user 2026-12-07) syncAlarm: today's rebound alert symbols fill the ALARM tab (shared/watchPicks syncAlarmTab)
 // - [2026-11-30] type=feat (user 2026-11-30: syncR004 also makes the scan's "Select" / "EdgeAI" / "VWAP" tabs after the date tab -
 //   shared/watchPicks selectionEntries; the date tab shows the g002 picks when the server sends the selection)
 // - [2026-11-24] type=feat (Window type 'watchsum' 관심종목(요약) (user 2026-11-24): 종목명 / 현재가 / 등락률 only, windows/WatchSumWindow.tsx)
@@ -36,7 +37,8 @@ import { create } from 'zustand';
 import type { AuthState } from '../../preload/index';
 import type { OrderBook, Quote, TradeTick } from '../../shared/kis';
 import { addRealtimeTrades, mergeTrades } from '../../shared/live';
-import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, undoSelectionEdits } from '../../shared/watchPicks';
+import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, syncAlarmTab, undoSelectionEdits } from '../../shared/watchPicks';
+import { todayAlerts } from './components/AlarmMark';
 
 const METHOD_KO: Record<'rule' | 'edge' | 'vwap', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 /** [2026-11-30] the edits of the selection tabs -> the bot's per-method always-include / always-exclude lists (confirmed first) */
@@ -237,6 +239,8 @@ interface State {
   syncPicks: () => Promise<string[]>;
   /** [2026-11-23] bot r004 -> watchlist tab of its trading day (first); names of the tabs made */
   syncR004: () => Promise<string[]>;
+  /** [2026-12-07] today's rebound alert symbols -> the ALARM tab */
+  syncAlarm: () => Promise<void>;
   /** add / remove a code in a group */
   toggleWatch: (groupId: string, code: string) => void;
   theme: Theme;
@@ -598,6 +602,17 @@ export const useStore = create<State>()((set, get) => {
       set({ watch: r.groups, watchImported: r.imported });
       saveWatch(r.groups, r.imported);
       return r.added;
+    },
+    syncAlarm: async () => {
+      if (!watchFileReady) return;
+      const items = await window.hts.reboundHistory().catch(() => null);
+      if (!items) return;
+      // the latest alert first (todayAlerts lists each code's alerts newest first)
+      const codes = [...todayAlerts(items, Date.now()).entries()].sort((a, b) => b[1][0].at - a[1][0].at).map(([c]) => c);
+      const r = syncAlarmTab(get().watch, codes, newGroupId, WATCH_MAX);
+      if (!r.changed) return;
+      set({ watch: r.groups });
+      saveWatch(r.groups, get().watchImported);
     },
     toggleWatch: (groupId, code) => {
       const groups = get().watch.map((g) => {

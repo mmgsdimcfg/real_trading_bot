@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-07] type=feat (ALARM tab kept as today's rebound alert symbols - store syncAlarm at start, on an alert, every minute)
 // - [2026-11-06] type=feat (App shell: title bar, toolbar, MDI workspace; the login screen covers the workspace until a KIS login or demo
 //   mode; ☰ > 설정 reopens it (account switch / logout / forget saved key). A first login opens a starter layout (chart + current price +
 //   watchlist, linked) when no saved layout exists)
@@ -58,7 +59,11 @@ export function App() {
     // [2026-11-23] bot r004 -> tab of its trading day (each call runs r016 on the bot host, so once a minute)
     const first = setTimeout(() => void useStore.getState().syncR004(), 8000);
     const t2 = setInterval(() => void useStore.getState().syncR004(), 60000);
-    return () => (clearInterval(t), clearTimeout(first), clearInterval(t2));
+    // [2026-12-07] (user 2026-12-07) today's alert symbols -> the ALARM tab: at start, on each new alert and once a minute (day turn)
+    const a0 = setTimeout(() => void useStore.getState().syncAlarm(), 3000);
+    const a1 = setInterval(() => void useStore.getState().syncAlarm(), 60000);
+    const offAlarm = window.hts.onReboundUnread(() => void useStore.getState().syncAlarm());
+    return () => (clearInterval(t), clearTimeout(first), clearInterval(t2), clearTimeout(a0), clearInterval(a1), void offAlarm());
   }, []);
 
   // [2026-11-21] rebound alert popup > 열기
