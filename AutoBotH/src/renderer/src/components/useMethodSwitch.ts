@@ -100,7 +100,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
       ? `${VWAP_LIVE_ON_WARNING}\n\n한도: ${limText}\n` +
         '주문: 정규장 14:30 까지, 매도1호가 지정가 1회 (재주문 없음). 청산: 위 청산 기준 / 15:20.\n' +
         'VWAP 매매가 산 수량은 VWAP 매매 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다. 실전을 끄면(가상 / OFF) 그 보유분은 직접 관리합니다.\n' +
-        '켜져 있는 동안 VWAP 가상 매매는 새로 사지 않습니다.'
+        '켜져 있는 동안 VWAP 가상 매매도 같은 신호로 함께 기록합니다 (가상 장부 · 주문 없음).'
       : 'VWAP 매매 실제 매매를 끄고 가상 매매로 돌아갑니다 - 실제 주문 없이 가상 매수 / 매도만 하고 기록합니다.\n이미 실전으로 산 VWAP 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).';
     const restart = 'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요.';
     if (!window.confirm(`VWAP 매매 실제 매매: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;

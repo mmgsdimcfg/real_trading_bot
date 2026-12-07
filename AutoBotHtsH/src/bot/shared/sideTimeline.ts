@@ -35,6 +35,34 @@ export interface StrategyEvalRowX extends StrategyEvalRow {
   extra?: Record<string, unknown>;
 }
 
+/** [2026-12-07] (Gemini review) the method board summary of a day's trace: per symbol the last row and the number of judged bars.
+ *  With the real VWAP orders on, the live path (r003) and the paper book (r029) both write a row for the same bar - a symbol with
+ *  live rows is summed up from its live rows only (no double count, the state is the real one), else from its paper rows.
+ *  upTo: replay cursor (rows after it are left out); total = every row kept by the cursor */
+export function evalLatestByCode<R extends { ts: number; code: string; mode: StrategyRunMode }>(
+  rows: R[],
+  upTo: number | null,
+): { last: Record<string, R>; count: Record<string, number>; total: number } {
+  const per: Record<string, { live: { last?: R; n: number }; paper: { last?: R; n: number } }> = {};
+  let total = 0;
+  for (const r of rows) {
+    if (upTo !== null && r.ts > upTo) continue;
+    total++;
+    const p = (per[r.code] ||= { live: { n: 0 }, paper: { n: 0 } });
+    const b = r.mode === 'live' ? p.live : p.paper;
+    b.n++;
+    if (!b.last || r.ts >= b.last.ts) b.last = r;
+  }
+  const last: Record<string, R> = {};
+  const count: Record<string, number> = {};
+  for (const [code, p] of Object.entries(per)) {
+    const b = p.live.n > 0 ? p.live : p.paper;
+    if (b.last) last[code] = b.last;
+    count[code] = b.n;
+  }
+  return { last, count, total };
+}
+
 /** the trace file's rows with every key the bot wrote (the known ones typed, the rest in `extra`) */
 export function parseStrategyEvalRows(text: string): StrategyEvalRowX[] {
   const out: StrategyEvalRowX[] = [];
@@ -233,7 +261,12 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
     buyRows: [...rows].reverse().map((r) => ({ key: `S:${r.key}`, label: r.label })),
     sellRows: SELL_ROWS,
     events: out,
-    lastEval: mine.length ? mine[mine.length - 1] : undefined,
+    // [2026-12-07] (Gemini review) real + paper rows of the same bars: the last real one when there is one (as the method board)
+    lastEval: (() => {
+      const live = mine.filter((r) => r.mode === 'live');
+      const src = live.length ? live : mine;
+      return src.length ? src[src.length - 1] : undefined;
+    })(),
     holding,
     traced: mine.length > 0,
   };

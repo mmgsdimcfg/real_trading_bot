@@ -248,7 +248,9 @@ export function PaperView() {
   const liveEdge = useStore((s) => s.control.edgeLive?.running === 'true' && s.control.paper?.running === 'paper');
   // a dry-run bot sends no order: not "실제 매매 중" [Codex review]
   const dryRun = useStore((s) => !!s.control.status?.dry_run);
-  const liveNow = running === 'paper' && !dryRun && ((book === 'vwap' && vwapLiveRunning) || (book === 'edge' && liveEdge));
+  // [2026-12-07] the VWAP paper book runs beside the real VWAP orders (r029 make_runner): only Edge AI stops its paper buys
+  const liveNow = running === 'paper' && !dryRun && book === 'edge' && liveEdge;
+  const besideLive = running === 'paper' && !dryRun && book === 'vwap' && vwapLiveRunning;
   const modeText = !mode
     ? '서버가 가상 매매 설정을 모릅니다 (서버 코드 갱신 필요)'
     : running === 'paper'
@@ -268,7 +270,7 @@ export function PaperView() {
           ))}
         </div>
         {/* [2026-11-28] real orders of this method run: its paper runner only closes - not "가상 매매 진행 중" (user: one of the two) */}
-        <span className={`badge-mode ${running === 'paper' && !liveNow ? 'on' : ''}`}>{liveNow ? '실행 중인 봇: 실제 매매 중 (가상 매수 없음, 남은 가상 보유만 청산)' : modeText}</span>
+        <span className={`badge-mode ${running === 'paper' && !liveNow ? 'on' : ''}`}>{liveNow ? '실행 중인 봇: 실제 매매 중 (가상 매수 없음, 남은 가상 보유만 청산)' : besideLive ? '실행 중인 봇: 실제 + 가상 매매 진행 중 (가상은 같은 신호 · 주문 없음)' : modeText}</span>
         {/* [2026-11-26] not from a stale status file: after a restart with other settings the old file said "꺼짐" until the new r003 wrote its own */}
         {pst?.logOnly && !stale && (
           <span className="badge-warn" title="서버 r001 EDGE_ONLY_LOG_ONLY - 트리거가 뜬 봉은 edge_only_candidates_<날짜>.jsonl 에 후보로만 기록, 이미 있는 가상 보유는 그대로 청산">

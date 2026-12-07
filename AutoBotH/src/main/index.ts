@@ -52,6 +52,7 @@ import { DayEngine } from '../shared/engine';
 import { dayResults, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, shell } from 'electron';
 import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf } from '../shared/paper';
+import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
@@ -679,15 +680,9 @@ ipcMain.handle('strategy:evalLatest', async (_e, date: string, strategy: string,
     const rows = await pricesFor(mode).strategyEvals(String(date), String(strategy));
     if (g !== hostGen) return { ok: false, last: {}, count: {}, total: 0, error: '실행 위치가 바뀌었습니다.' };
     const cut = typeof upTo === 'number' && Number.isFinite(upTo) ? upTo : null;
-    const last: Record<string, (typeof rows)[number]> = {};
-    const count: Record<string, number> = {};
-    let total = 0;
-    for (const r of rows) {
-      if (cut !== null && r.ts > cut) continue;
-      total++;
-      count[r.code] = (count[r.code] || 0) + 1;
-      if (!last[r.code] || r.ts >= last[r.code].ts) last[r.code] = r;
-    }
+    // [2026-12-07] (Gemini review) real + paper rows of the same bar (VWAP real orders with the paper book beside them) are not
+    // counted twice: a symbol with real rows is summed up from them (shared/sideTimeline evalLatestByCode)
+    const { last, count, total } = evalLatestByCode(rows, cut);
     return { ok: true, last, count, total };
   } catch (e) {
     return { ok: false, last: {}, count: {}, total: 0, error: e instanceof Error ? e.message : String(e) };

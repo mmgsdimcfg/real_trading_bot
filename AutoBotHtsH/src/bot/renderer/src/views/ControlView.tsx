@@ -1390,7 +1390,7 @@ export function ControlView() {
                 {vwapOn && (
                   <div className="tm-sec">
                     <div className="tm-lab">
-                      실행 대상 <i>실제 매매 중에는 가상 매수 없음</i>
+                      실행 대상 <i>실제 매매를 켜도 가상 매매는 같은 신호로 함께 기록</i>
                     </div>
                     <div className="opt-grid">
                       <label
@@ -1409,11 +1409,11 @@ export function ControlView() {
                           <span>{vwapLiveOn ? '켜짐 · 실제 계좌로 주문 중' : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}</span>
                         </span>
                       </label>
-                      <label className={`opt-card${!vwapLiveOn ? ' on' : ''} dis`} title="실제 주문 없이 가상 매수 / 청산을 기록 (가상 매매 탭의 VWAP 매매 장부)">
-                        <input type="checkbox" checked={!vwapLiveOn} disabled readOnly />
+                      <label className="opt-card on dis" title="실제 주문 없이 가상 매수 / 청산을 기록 (가상 매매 탭의 VWAP 매매 장부). 실제 매매가 켜져 있어도 같은 신호로 함께 돕니다">
+                        <input type="checkbox" checked disabled readOnly />
                         <span className="opt-txt">
                           <b>가상 매매</b>
-                          <span>{vwapLiveOn ? '실제 매매 중에는 가상 매수를 하지 않습니다' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
+                          <span>{vwapLiveOn ? '실제 매매와 같은 신호로 함께 기록 (주문 없음)' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
                         </span>
                       </label>
                     </div>

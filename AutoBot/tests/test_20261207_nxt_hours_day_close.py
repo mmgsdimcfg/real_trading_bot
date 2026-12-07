@@ -5,6 +5,7 @@
 - 당일 청산 off: paper positions are not closed at the session close and are carried into the next day's file (r022)"""
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import sys
@@ -125,6 +126,29 @@ class R029NxtPaperTest(unittest.TestCase):
         reg = REGULAR[REGULAR.index <= pd.Timestamp(f"{DAY} 15:20")]
         self.assertAlmostEqual(sig.call_args.kwargs["vwap"], r029.session_vwap(reg))   # the day's regular VWAP, not the NXT bars'
         self.assertEqual(len(sig.call_args.args[0]), 380 + 21)                 # trend / history: regular + after-market bars
+
+    def test_after_market_late_regular_bars_use_the_quote_day_ref_as_the_live_check(self):
+        # [2026-12-07] (Codex review) the regular bars start at 09:05 (the open missing): the live check uses the KRX quote's day
+        # open / VWAP; the paper runner now does the same (day_ref) instead of stopping at no_history
+        late = REGULAR[REGULAR.index >= pd.Timestamp(f"{DAY} 09:05")]
+        now = datetime(2026, 12, 7, 15, 51, 5)
+        r = self._runner()
+        r.on_symbol("005930", "삼성전자", now, pd.concat([late, AFTER]), 103.4, nxt_tradeable=True)
+        self.assertEqual(self._records(), [])                                   # no day_ref: no_history as before
+        self.assertEqual(r.sym_state["005930"]["stage"], "no_history")
+        r3 = self._runner()
+        r3.day_ref = lambda code, n: (None, 0.0)                                # no usable VWAP from the quote (before r2: same day file)
+        r3.on_symbol("005930", "삼성전자", now, pd.concat([late, AFTER]), 103.4, nxt_tradeable=True)
+        self.assertEqual(r3.sym_state["005930"]["stage"], "no_history")
+        r2 = self._runner()
+        r2.day_ref = lambda code, n: (100.0, 101.5)
+        r2.params = dataclasses.replace(PARAMS, min_open_gap_pct=1.0)
+        r2._prev_close_of = lambda code: 98.0                                   # open 100 vs prev 98: gap +2.04% >= 1%
+        with mock.patch.object(r029, "vwap_signal", wraps=r029.vwap_signal) as sig:
+            r2.on_symbol("005930", "삼성전자", now, pd.concat([late, AFTER]), 103.4, nxt_tradeable=True)
+        self.assertTrue(sig.called)
+        self.assertEqual(sig.call_args.kwargs["vwap"], 101.5)
+        self.assertAlmostEqual(sig.call_args.kwargs["open_gap_pct"], (100.0 / 98.0 - 1) * 100)
 
     def test_after_market_off_when_the_vwap_hours_are_regular_only(self):
         r = self._runner(nxt=False)

@@ -20,6 +20,15 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-07] type=fix owner=claude
+    summary: Codex / Gemini 검토(VWAP 실매수 / 가상 병행) - (1) 정규장 VWAP 빠른 경로(fast lane)가 실주문 판정 뒤 같은 가격으로 VWAP
+      가상 러너도 부른다(종전엔 실주문이 나간 종목이 Edge/VWAP 실전 종목이 되어 메인 루프가 가상 판정 전에 건너뛰어, 실매수된 신호가
+      가상 장부에 없었음). (2) 실전 Edge/VWAP 종목(보유 / 매수 중) 경로에서도 현재가로 VWAP 가상 러너를 부른다 - 가상 지정가 대기
+      "만료 (평가되지 않음)" / 틱 파일 없는 가상 보유의 청산 누락 해소. 가상 판정은 _vwap_paper_feed 한 곳. (3) 시작 시 감시 슬롯
+      분배: VWAP 실주문이 켜져 있으면 VWAP 가상 보유는 앞자리 우선을 받지 않는다(실매수 대상이 대기열로 밀리던 것). (4) VWAP 가상
+      러너에 day_ref = fetch_day_ref_prices (r029 장후 판정이 실전과 같은 당일 시가 / VWAP 사용).
+    impact: live paper (r003 재시작 후). 실주문 판단 / 주문 변화 없음
+    compatibility: backward-compatible
 - [2026-12-07] type=feat owner=claude
     summary: 사용자 결정(제어 매매 시간 / 당일 청산대로 세 방식 모두, 실제 / 가상 동일) - (1) VWAP 실제 매수: 매매 시간 = 프리/애프터면
       NXT 장후 15:35~19:30 (r001 VWAP_NXT_AFTER_ENTRY_*) 에도 (_vwap_nxt_after_now / _vwap_nxt_after_entry_open / _vwap_nxt_entry_now,
@@ -3227,6 +3236,8 @@ def _make_vwap_paper_runner(date_str: str):
                           nxt=bool(nxt_trading_for(r023.VWAP)))
         if _vr is not None:
             _vr.targets = _METHOD_TARGETS["vwap"]  # [2026-11-27] VWAP_TARGET_CODES: new paper entries only on listed codes
+            # [2026-12-07] (Codex review) the after-market paper check uses the day's open / VWAP of the KRX quote, as the live one
+            _vr.day_ref = lambda _c, _n: fetch_day_ref_prices(str(_c).zfill(6), _n, False)
         return _vr
     except Exception as exc:
         log(f"  [VWAP PAPER  ] init failed: {exc}")
@@ -8808,6 +8819,22 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     vwap_paper = _make_vwap_paper_runner(date_str)   # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper"
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
+
+    def _vwap_paper_feed(code: str, name: str, now: datetime, nxt: bool, price) -> None:
+        """[2026-12-07] (Codex / Gemini review) one VWAP paper step (r029, no orders) on a live price: the main symbol loop, the
+        VWAP fast lane after its real-order check, and the Edge / VWAP live-symbol path - with the real VWAP orders on, a symbol the
+        live book holds or buys skips the rule paths, and the paper book used to lose its signal / resting limit / exits there"""
+        if vwap_paper is None or price is None or not float(price) > 0:
+            return
+        if not (is_regular_session(now) or (getattr(vwap_paper, "nxt", False) and nxt and is_nxt_session(now))):
+            return
+        if is_nxt_session(now) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J":
+            return                                # an NXT-session quote that fell back to KRX is the 15:30 close
+        try:
+            _f1 = _get_or_refresh_1min_frame(code, now, nxt, frame_cache_1min, frame_last_refresh_at_1min)
+            vwap_paper.on_symbol(code, name, now, _f1, float(price), nxt_tradeable=bool(nxt))
+        except Exception as exc:
+            log(f"  [VWAP PAPER  ] {_sym_label(code)} error: {exc}")
     # [2026-11-27] per-method target lists: the active / backup split made above did not know them. Split again before the first
     # loop turn so the active slots start with symbols a method may buy (no list = nothing is done)
     if any(_METHOD_TARGETS.values()):
@@ -8815,7 +8842,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             _n_rest = _split_watchlist_by_candidate(
                 watch_codes_ordered, active_set, backup_pool, first_active_at,
                 lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper), now, ACTIVE_WATCHLIST_SIZE,
-                first=lambda _c: _paper_holds(_c, edge_only, vwap_paper))
+                # [2026-12-07] (Codex review) with the real VWAP orders on, a VWAP paper holding does not go ahead of the real-buy
+                # candidates (its exits still run on the tick files, poll_orphans, or in the active loop when it has a slot)
+                first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper))
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 | active={len(active_set)} backup={len(backup_pool)} "
                 f"(어느 방식의 대상도 아님 {_n_rest} - 대기열 뒤) | backup_codes={','.join(backup_pool)}")
         except Exception as exc:
@@ -9205,6 +9234,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                 tick_nofile_logged, risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min,
                                 strategy=r023.VWAP)
                             _fl_n += 1
+                            # [2026-12-07] (Codex / Gemini review) the paper book judges the same bar at the same price (after the
+                            # real order: no delay for it). The main loop skips a symbol the live book now buys
+                            _vwap_paper_feed(_fc, _fname, _fdt, _fnxt, float(_fprice))
                         except Exception as exc:
                             log(f"  [VWAP FAST   ] {_sym_label(_fc)} error: {exc}")
                     log(f"  [VWAP FAST   ] {_fl_start:%H:%M:%S} VWAP 대상 {_fl_n}종목 판정 "
@@ -9253,6 +9285,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         _edge_live_manage(api, code, name, current_dt, nxt_tradeable)
                     except Exception as exc:
                         log(f"  [EDGE LIVE   ] {symbol_label} error: {exc}")
+                    # [2026-12-07] (Codex / Gemini review) the VWAP paper book goes on beside the live book on this symbol: its
+                    # signal / resting limit / exits (was: skipped here - limits expired "평가되지 않음", exits only from tick files)
+                    if vwap_paper is not None:
+                        try:
+                            _vwap_paper_feed(code, name, current_dt, nxt_tradeable,
+                                             fetch_live_price(code, current_dt, nxt_tradeable))
+                        except Exception as exc:
+                            log(f"  [VWAP PAPER  ] {symbol_label} error: {exc}")
                     continue
 
                 pos = api.get_open_positions().get(code)
@@ -9422,15 +9462,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     and (is_regular_session(current_dt)
                          or (getattr(vwap_paper, "nxt", False) and nxt_tradeable and is_nxt_session(current_dt)))
                     and price_source in ("live", "cached_live") and price is not None and price > 0
-                    and not (is_nxt_session(current_dt) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J")
                 ):
-                    try:
-                        _vw_frame_1m = _get_or_refresh_1min_frame(
-                            code, current_dt, nxt_tradeable, frame_cache_1min, frame_last_refresh_at_1min,
-                        )
-                        vwap_paper.on_symbol(code, name, current_dt, _vw_frame_1m, float(price), nxt_tradeable=bool(nxt_tradeable))
-                    except Exception as exc:
-                        log(f"  [VWAP PAPER  ] {symbol_label} error: {exc}")
+                    _vwap_paper_feed(code, name, current_dt, nxt_tradeable, price)   # [2026-12-07] one place (session / J checks there)
 
                 # [2026-11-15] Adaptive exit SHADOW (r026, no orders) - held bot positions, real-time price only
                 if (

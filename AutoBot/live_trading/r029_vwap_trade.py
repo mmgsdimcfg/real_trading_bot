@@ -27,6 +27,12 @@ app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-07] type=fix owner=claude
+    summary: Codex 검토(실매수 / 가상 병행) - NXT 장후 가상 판정이 실전과 같은 당일 기준을 쓴다: 정규장 봉이 09:02 뒤부터 있으면
+      (앞 봉 누락) 종전엔 no_history 로 끝났으나, 실전(r005 _v09)처럼 KRX 시세의 당일 시가 / VWAP(runner.day_ref, r003
+      fetch_day_ref_prices)으로 판정한다. day_ref 가 없거나 값을 못 받으면 종전대로 no_history.
+    impact: live paper (r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-07] type=feat owner=claude
     summary: 사용자 결정("실매수와 가상 병행") - make_runner: VWAP_TRADE_LIVE_ORDERS 켜짐이어도 가상 매매가 새로 산다 (정규장 / NXT
       장전 / 장후, 같은 신호를 가상 장부에도 기록해 실제와 비교). 종전(2026-11-27)은 실매수 켜짐이면 가상 신규 매수 없음.
@@ -230,6 +236,9 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         # pre_first_bar_by on (r001 VWAP_NXT_PRE_FIRST_BAR_BY, as the live check)
         self.nxt_windows = dict(nxt_windows or {})
         self.pre_first_bar_by = pre_first_bar_by
+        # [2026-12-07] (Codex review) code, now -> (day open, day VWAP) from the KRX quote (r003 fetch_day_ref_prices): the NXT
+        # after-market falls back to it when the regular bars do not start at the open, as the live check does. None = not used
+        self.day_ref: Callable[[str, datetime], tuple] | None = None
         if entry_end is not None:                 # [2026-12-03] (user) the VWAP paper entry window ends here (r001 VWAP_TRADE_ENTRY_END)
             self.entry_end = entry_end
         # [2026-12-03] resting paper limits: code -> {limit, since, until, price, reason, group, session, name} (set before the
@@ -288,6 +297,24 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         self._prev_close[code] = val
         return val
 
+    def _day_ref_of(self, code: str, now: datetime) -> tuple[float | None, float | None]:
+        """[2026-12-07] (day open, day VWAP) from self.day_ref; a missing / bad value is None (never raises)"""
+        if self.day_ref is None:
+            return None, None
+        try:
+            got = self.day_ref(code, now)
+            vals = []
+            for v in (tuple(got) + (None, None))[:2]:
+                try:
+                    f = float(v)
+                except (TypeError, ValueError):
+                    f = float("nan")
+                vals.append(f if math.isfinite(f) and f > 0 else None)
+            return vals[0], vals[1]
+        except Exception as exc:
+            self.log(f"{TAG} {code} day ref error ({type(exc).__name__}: {exc})")
+            return None, None
+
     def _check_entry(self, code: str, name: str, now: datetime, price: float, store: pd.DataFrame, group: str = "watch",
                      block: str | None = None, session: str = "regular") -> None:
         tick = None
@@ -301,6 +328,7 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         # regular VWAP / open
         vwap_ref = None
         open_by = OPEN_BAR_END
+        day_open_ref = None
         if session == "nxt_pre":
             first_by = self.pre_first_bar_by
             if store is None or not len(store) or (first_by is not None and pd.Timestamp(store.index[0]).time() > first_by):
@@ -313,10 +341,17 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
             reg = store[pd.DatetimeIndex(store.index) <= pd.Timestamp(datetime.combine(now.date(), REGULAR_LAST_BAR))] \
                 if store is not None and len(store) else None
             if reg is None or not len(reg) or pd.Timestamp(reg.index[0]).time() > FULL_SESSION_FIRST_BAR:
-                self._trace_info = None
-                self._stage(code, "no_history")
-                return
-            vwap_ref = session_vwap(reg)
+                # [2026-12-07] (Codex review) the regular bars miss the open: the day's open / VWAP from the KRX quote, as the
+                # live after-market check (r005 _v09 fetch_day_ref_prices) - so both books judge the same signal
+                ref_open, ref_vwap = self._day_ref_of(code, now)
+                if ref_vwap is None:
+                    self._trace_info = None
+                    self._stage(code, "no_history")
+                    return
+                vwap_ref = ref_vwap
+                day_open_ref = ref_open
+            else:
+                vwap_ref = session_vwap(reg)
         open_gap = None
         if self.params.min_open_gap_pct > 0:
             try:                                # the day's open (the store starts at the open) against the previous close
@@ -324,7 +359,10 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                 day_open = float(store["open"].iloc[0]) if store is not None and len(store) else float("nan")
                 # only the 09:00 bar holds the day's open: a store that starts later gives no gap (no buy)
                 # [2026-12-07] the pre-market: its first bar (by pre_first_bar_by) holds the session's open
-                if (pd.Timestamp(store.index[0]).time() <= open_by and math.isfinite(prev) and prev > 0
+                if day_open_ref is not None:      # [2026-12-07] after-market, open bars missing: the quote's day open
+                    if math.isfinite(prev) and prev > 0:
+                        open_gap = (float(day_open_ref) / prev - 1.0) * 100.0
+                elif (pd.Timestamp(store.index[0]).time() <= open_by and math.isfinite(prev) and prev > 0
                         and math.isfinite(day_open) and day_open > 0):
                     open_gap = (day_open / prev - 1.0) * 100.0
             except Exception:

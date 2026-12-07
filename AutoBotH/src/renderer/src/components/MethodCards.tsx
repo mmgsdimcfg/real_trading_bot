@@ -15,7 +15,8 @@ import type { TradeStrategy } from '../../../shared/strategy';
 
 const METHOD_KO: Record<TradeStrategy, string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 const PAIR: Record<TradeStrategy, [UnitKey, UnitKey]> = { rule: ['rule_normal', 'rule_ext'], edge: ['edge_paper', 'edge_live'], vwap: ['vwap_paper', 'vwap_live'] };
-const PAIR_KO: Record<TradeStrategy, [string, string]> = { rule: ['Normal', 'Extended'], edge: ['가상', '실전'], vwap: ['가상', '실전'] };
+// [2026-12-07] VWAP 실전 = real orders + the paper book on the same signals (r029 make_runner)
+const PAIR_KO: Record<TradeStrategy, [string, string]> = { rule: ['Normal', 'Extended'], edge: ['가상', '실전'], vwap: ['가상', '실전+가상'] };
 const PAIR_LABEL: Record<TradeStrategy, string> = { rule: '조건값', edge: '매매', vwap: '매매' };
 
 /** the method's on state and which of its two units is on (null = not known) */
@@ -96,7 +97,9 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
               : m === 'rule'
                 ? '켜짐: 규칙대로 실제 매수 / 매도'
                 : pick === 1
-                  ? '실전: 실제 계좌로 매수 / 매도'
+                  ? m === 'vwap'
+                    ? '실전: 실제 계좌로 매수 / 매도 · 같은 신호를 가상 장부에도 기록'
+                    : '실전: 실제 계좌로 매수 / 매도'
                   : '가상: 실제 주문 없이 가상 매수 / 매도와 기록만 · 실전으로 산 보유분은 직접 관리'}
           </p>
           <p className={`uc-state ust-${state ? state.state : on ? active.state : 'stop'}`} title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
