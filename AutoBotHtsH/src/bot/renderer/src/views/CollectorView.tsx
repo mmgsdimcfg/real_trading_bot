@@ -8,6 +8,8 @@
  * - [2026-11-18] type=perf - The date's last answer (dataCache) is shown at once when the tab or date is opened again, then refreshed
  * - [2026-12-01] type=fix - (user 2026-12-01) the reasons of the collector in Korean (shared/control collectorReasonKo): 멈춤 사유
  *   ("수집 시간 밖 (09:00 15분 전 ~ 15:30, ...)" / 주말 / 휴장일 - was the server's English), start / restart / stop answers
+ * - [2026-12-07] type=feat - (user) sum rows on top of the 수집 종목 table (shown rows: KRX / NXT prints, earliest first / latest
+ *   last print, stale count, size) and the 일별 수집 이력 table (days, mean KRX / NXT symbols per day, total size)
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -292,6 +294,29 @@ export function CollectorView() {
               </tr>
             </thead>
             <tbody>
+              {shown.length > 0 && (() => {
+                const sum = (k: 'krx' | 'nxt', f: 'rows_est' | 'size') => shown.reduce((a, s) => a + (s[k]?.[f] || 0), 0);
+                const span = (k: 'krx' | 'nxt') => {
+                  const f = shown.map((s) => s[k]?.first).filter((x): x is string => !!x).sort();
+                  const l = shown.map((s) => s[k]?.last).filter((x): x is string => !!x).sort();
+                  return f.length ? `${hhmm(f[0])} / ${hhmm(l[l.length - 1])}` : '-';
+                };
+                const withKrx = shown.filter((s) => s.krx).length;
+                const withNxt = shown.filter((s) => s.nxt).length;
+                const stale = shown.filter((s) => s.stale).length;
+                return (
+                  <tr className="row-total nohover">
+                    <td>합계 {shown.length}종목</td>
+                    <td className="muted small">KRX 파일 {withKrx} · NXT {withNxt}</td>
+                    <td className="num">{n(sum('krx', 'rows_est'))}</td>
+                    <td className="mono" title="가장 이른 첫 체결 / 가장 늦은 마지막 체결">{span('krx')}</td>
+                    <td className={stale ? 'warn-text' : 'muted'}>{stale ? `끊김 ${stale}` : '끊김 없음'}</td>
+                    <td className="num">{fmtBytes(sum('krx', 'size') + sum('nxt', 'size'))}</td>
+                    <td className="num">{n(sum('nxt', 'rows_est'))}</td>
+                    <td className="mono">{span('nxt')}</td>
+                  </tr>
+                );
+              })()}
               {shown.map((s) => (
                 <SymbolRow key={s.code} s={s} isToday={isToday} />
               ))}
@@ -363,6 +388,14 @@ export function CollectorView() {
               </tr>
             </thead>
             <tbody>
+              {d.days.length > 0 && (
+                <tr className="row-total nohover">
+                  <td>합계 {d.days.length}일</td>
+                  <td className="num" title="하루 평균 KRX 종목 수">평균 {(d.days.reduce((a, x) => a + x.krx, 0) / d.days.length).toFixed(1)}</td>
+                  <td className="num" title="하루 평균 NXT 종목 수">평균 {(d.days.reduce((a, x) => a + x.nxt, 0) / d.days.length).toFixed(1)}</td>
+                  <td className="num">{fmtBytes(d.days.reduce((a, x) => a + x.size, 0))}</td>
+                </tr>
+              )}
               {d.days.map((x) => (
                 <tr key={x.date} className={x.date === date ? 'sel' : ''} onClick={() => setDate(x.date)} title="누르면 그날 수집 종목을 봅니다">
                   <td className="mono">{ymd(x.date)}</td>
