@@ -408,6 +408,57 @@ export function PaperView() {
             </tr>
           </thead>
           <tbody>
+            {stRows.length > 0 &&
+              (() => {
+                // [2026-12-07] (user 2026-12-07) the sum of the rows below on top: what each row shows (a held symbol at the current
+                // price, a closed one by its last trade of the day - every closed trade is in the 청산 내역 sum)
+                let cost = 0;
+                let krw = 0;
+                let held = 0;
+                let closedN = 0;
+                let win = 0;
+                let lose = 0;
+                for (const x of stRows) {
+                  const tr = tradeOf.get(x.code);
+                  const buy = x.position?.entry ?? tr?.open?.entry ?? tr?.last?.entry;
+                  const isHeld = !!(x.position || tr?.open);
+                  if (!isHeld && !tr?.last) continue;
+                  const v = isHeld ? paperEval(buy, quotes[x.code]?.price ?? x.price, orderKrw, net)?.krw : paperKrw(buy, orderKrw, { netPct: tr!.last!.netPct ?? 0 });
+                  if (isHeld) held += 1;
+                  else closedN += 1;
+                  const q = paperQty(buy, orderKrw);
+                  if (!q || !buy || v === undefined) continue;
+                  cost += q * buy;
+                  krw += v;
+                  if (v > 0) win += 1;
+                  else if (v < 0) lose += 1;
+                }
+                const pct = cost > 0 ? (krw / cost) * 100 : undefined;
+                return (
+                  <tr
+                    className="row-total"
+                    title={`아래 줄들의 합계 (${net ? '수수료·세금 뺌' : '비용 차감 전'}) - 보유 = 현재가 평가, 청산 = 종목별 오늘 마지막 거래. 오늘 청산 전체는 청산 내역 합계를 보세요`}
+                  >
+                    <td>
+                      합계 {stRows.length}종목 · 보유 {held} · 청산 {closedN}
+                    </td>
+                    <td />
+                    <td />
+                    <td />
+                    <td />
+                    <td className="num">{cost ? fmtInt(cost) : '-'}</td>
+                    <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
+                    <td className={`num ${pnlClass(pct)}`}>{cost ? fmtKrw(krw) : '-'}</td>
+                    <td />
+                    <td />
+                    <td>
+                      이익 {win} / 손실 {lose}
+                    </td>
+                    <td />
+                    <td />
+                  </tr>
+                );
+              })()}
             {stRows.map((x) => {
               const tr = tradeOf.get(x.code);
               const price = quotes[x.code]?.price ?? x.price;
