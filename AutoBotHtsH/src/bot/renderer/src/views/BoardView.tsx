@@ -17,6 +17,8 @@
  * - [2026-12-01] type=feat - (user 2026-12-01: 청산 사유) 실현 손익 is every method's sells of the symbol: a sell of Edge AI / VWAP
  *   marks the cell with the method, and the tooltip lists each sell with its exit reason ("14:53:21 VWAP 손절 -5,258원 (VWAP_SL_1.27PCT)",
  *   a rule sell by its sell condition) - the same names as 매매 결과
+ * - [2026-12-07] type=feat - (user) sum row on top of the board (shown rows): symbols, up / down, held, last result counts,
+ *   symbols that passed every buy condition today, positions, realized P&L sum (sells in the tooltip)
  */
 
 import { useMemo, useState } from 'react';
@@ -175,6 +177,38 @@ export function BoardView() {
             </tr>
           </thead>
           <tbody>
+            {rows.length > 0 && (() => {
+              // sum row (user 2026-12-07) over the shown rows (filters apply)
+              const up = rows.filter((s) => (quotes[s.code]?.pct ?? 0) > 0).length;
+              const down = rows.filter((s) => (quotes[s.code]?.pct ?? 0) < 0).length;
+              const held = rows.filter((s) => s.position || s.held).length;
+              const watching = rows.filter((s) => !s.position && !s.held && s.watch === 'active').length;
+              const res: Record<string, number> = {};
+              for (const s of rows) if (s.lastEval) res[s.lastEval.result] = (res[s.lastEval.result] || 0) + 1;
+              const allPass = rows.filter((s) => total > 0 && s.furthestOrderToday >= total).length;
+              const pos = rows.filter((s) => s.position).length;
+              const real = rows.reduce((a, s) => a + (realOf(s) || 0), 0);
+              const sells = rows.reduce((a, s) => a + (sellsBy.get(s.code)?.length || 0), 0);
+              return (
+                <tr className="row-total nohover">
+                  <td>합계</td>
+                  <td>{rows.length}종목</td>
+                  <td className="num" title="전일 대비 상승 / 하락 종목 수">
+                    <span className={pnlClass(1)}>▲{up}</span> <span className={pnlClass(-1)}>▼{down}</span>
+                  </td>
+                  <td title={`감시 ${watching} · 보유 ${held}`}>보유 {held}</td>
+                  <td />
+                  <td title="마지막 평가 결과별 종목 수">
+                    {(['pass', 'fail', 'hold'] as const).filter((k) => res[k]).map((k) => `${RESULT_LABEL[k].split(' ')[0]}${res[k]}`).join(' ')}
+                  </td>
+                  <td />
+                  <td />
+                  <td title="오늘 매수 조건을 전부 통과한 적이 있는 종목 수">전부 도달 {allPass}</td>
+                  <td className="num">{pos ? `${pos}종목` : ''}</td>
+                  <td className={`num ${pnlClass(real)}`} title={`매도 ${sells}건의 실현 손익 합`}>{real ? fmtKrw(real) : ''}</td>
+                </tr>
+              );
+            })()}
             {rows.map((s) => {
               const tb = topBlock(s);
               const depth = s.furthestOrderToday >= total ? '전부' : `${s.furthestOrderToday + 1}/${total}`;
