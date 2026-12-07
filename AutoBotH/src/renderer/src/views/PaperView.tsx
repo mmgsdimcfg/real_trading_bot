@@ -573,6 +573,65 @@ export function PaperView() {
             </tr>
           </thead>
           <tbody>
+            {closed.length > 0 &&
+              (() => {
+                // [2026-12-07] (user 2026-12-07) the sum of the day's closed paper trades on top: count with winners / losers, exits by
+                // reason, bought amount, the rate over the bought amount and the KRW sum (the per-row figures below; rows without a
+                // quantity count in the reasons / mean rate but not in the KRW figures)
+                let cost = 0;
+                let krw = 0;
+                let win = 0;
+                let lose = 0;
+                let held = 0;
+                let heldN = 0;
+                let pctSum = 0;
+                let pctN = 0;
+                const why = new Map<string, number>();
+                for (const t of closed) {
+                  const r = PAPER_EXIT_KO[t.reason || ''] || t.reason || '-';
+                  why.set(r, (why.get(r) || 0) + 1);
+                  if (t.netPct !== undefined) {
+                    pctSum += t.netPct;
+                    pctN += 1;
+                    if (t.netPct > 0) win += 1;
+                    else if (t.netPct < 0) lose += 1;
+                  }
+                  if (t.heldMin !== undefined) {
+                    held += t.heldMin;
+                    heldN += 1;
+                  }
+                  const q = paperQty(t.entry, orderKrw);
+                  if (q && t.entry) {
+                    cost += q * t.entry;
+                    krw += paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }) ?? 0;
+                  }
+                }
+                const pct = cost > 0 ? (krw / cost) * 100 : undefined;
+                const mean = pctN ? pctSum / pctN : undefined;
+                return (
+                  <tr
+                    className="row-total"
+                    title={`청산 합계 (${net ? '수수료·세금 뺌' : '비용 차감 전'}) - 수익률 = 순손익 합 / 총매수액 합, 거래당 평균 ${fmtPct(mean)}`}
+                  >
+                    <td>합계</td>
+                    <td />
+                    <td>
+                      {closed.length}건 · 이익 {win} / 손실 {lose}
+                    </td>
+                    <td />
+                    <td />
+                    <td className="num">{cost ? fmtInt(cost) : '-'}</td>
+                    <td />
+                    <td>{[...why].map(([k, v]) => `${k} ${v}`).join(' · ')}</td>
+                    <td className="num">{heldN ? Math.round(held / heldN) : '-'}</td>
+                    <td className="num muted" title="거래당 평균 수익률">
+                      평균 {fmtPct(mean)}
+                    </td>
+                    <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
+                    <td className={`num ${pnlClass(pct)}`}>{cost ? fmtKrw(krw) : '-'}</td>
+                  </tr>
+                );
+              })()}
             {closed.map((t) => (
               <tr key={`${t.code}-${t.entryTs}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
                 <td className="mono">{fmtKstTime(t.entryTs)}</td>
