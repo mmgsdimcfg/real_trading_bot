@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-07] type=feat - (user) sum row on top of the last run's step table: steps, count per state, steps with rc != 0,
+ *   summed step time (the run's wall time in the 명령 cell and the tooltip)
  * - [2026-12-07] type=feat - (user 2026-12-07: 원본은 최근 120거래일 유지, 그 이전은 압축) jobs 원본 데이터 압축 (r021 archive / g063) and
  *   압축 해제 (r021 unarchive --since --date): the archive card shows the keep window and how many old days it would pack, the restore
  *   card a range (default = the archived days) and how many archived days it holds; Edge AI note: 검증 = 최근 120일
@@ -731,6 +733,39 @@ export function JobsView() {
                   </tr>
                 </thead>
                 <tbody>
+                  {(() => {
+                    // sum row (user 2026-12-07): steps per state, non-zero rc, the steps' summed time and the run's wall time
+                    const cnt: Record<string, number> = {};
+                    for (const s of last.steps) cnt[s.state] = (cnt[s.state] || 0) + 1;
+                    const rcBad = last.steps.filter((s) => s.rc !== null && s.rc !== undefined && s.rc !== 0).length;
+                    const ms = (s: { started_at?: string | null; finished_at?: string | null }) => {
+                      if (!s.started_at) return 0;
+                      const t = (s.finished_at ? Date.parse(s.finished_at) : Date.now()) - Date.parse(s.started_at);
+                      return Number.isFinite(t) && t > 0 ? t : 0;
+                    };
+                    const total = last.steps.reduce((a, s) => a + ms(s), 0);
+                    const starts = last.steps.map((s) => s.started_at).filter((x): x is string => !!x).sort();
+                    const ends = last.steps.map((s) => s.finished_at).filter((x): x is string => !!x).sort();
+                    const t0 = new Date(0).toISOString();
+                    return (
+                      <tr className="row-total nohover">
+                        <td>합계 {last.steps.length}단계</td>
+                        <td>
+                          {Object.entries(cnt).map(([st, k], i) => (
+                            <span key={st}>
+                              {i > 0 && ' · '}
+                              <span className={stateClass(st)}>{stateText(st)}</span> {k}
+                            </span>
+                          ))}
+                        </td>
+                        <td className={`mono${rcBad ? ' err-text' : ''}`} title="rc 가 0 이 아닌 단계 수">{rcBad ? `오류 ${rcBad}` : ''}</td>
+                        <td className="mono" title={starts.length ? `단계 소요 합 · 실행 구간 ${isoShow(starts[0])} ~ ${ends.length ? isoShow(ends[ends.length - 1]) : '실행 중'} (${dur(starts[0], ends.length && last.state !== 'running' ? ends[ends.length - 1] : null)})` : '단계 소요 합'}>
+                          {total ? dur(t0, new Date(total).toISOString()) : ''}
+                        </td>
+                        <td className="muted small">{starts.length ? `실행 구간 ${dur(starts[0], ends.length && last.state !== 'running' ? ends[ends.length - 1] : null)}` : ''}</td>
+                      </tr>
+                    );
+                  })()}
                   {last.steps.map((s, i) => (
                     <tr key={`${s.name}-${i}`} className="nohover">
                       <td>
