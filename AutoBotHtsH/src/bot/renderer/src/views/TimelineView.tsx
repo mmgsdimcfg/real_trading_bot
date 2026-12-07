@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-07] type=fix - (user 2026-12-07) paper sells: a dot at the top of each evaluation chart where the paper sell
+ *   happened, a leader line to its label, the label shows the exit (익절 / 손절 / 시간) and is red for a profit, blue for a loss (the
+ *   sell line too); 확대 centres on the part of the shown span that has data (from the whole 08:00 - 20:00 day it zoomed into the
+ *   empty afternoon and the charts went blank: "이 구간에 해당하는 봉이 없습니다")
  * - [2026-12-05] type=feat - (user 2026-12-05) 축소 / 확대 buttons next to 보기 범위 (x2 around the middle of the shown span, down to
  *   5 min) and, while zoomed, a horizontal scroll bar under them that moves the span over the day - the evaluation charts and the
  *   price chart follow it (the same zoom as Ctrl+wheel on the price chart, any bar kind now)
@@ -615,7 +619,10 @@ export function TimelineView() {
       setSpan(0);
       return;
     }
-    const mid = (domain[0] + domain[1]) / 2;
+    // [2026-12-07] zooming in: around the middle of the data inside the shown span (bars / evaluations / fills), not the middle of
+    // the empty rest of the day
+    const inDom = xs.filter((x) => x >= domain[0] && x <= domain[1]);
+    const mid = f < 1 && inDom.length ? (Math.min(...inDom) + Math.max(...inDom)) / 2 : (domain[0] + domain[1]) / 2;
     const a = Math.max(full[0], Math.min(mid - len / 2, full[1] - len));
     setZoom([a, a + len]);
   };
@@ -733,7 +740,7 @@ export function TimelineView() {
   // [2026-11-30] fix (user 2026-11-30): the fill labels were recharts line labels and ran over each other when fills were minutes
   // apart - the lines stay, their labels are laid out in lanes by markerLabels (Customized) so none overlaps another
   const markers = trades.map((t, i) => (
-    <ReferenceLine key={i} x={t.ts} stroke={t.paper ? 'var(--text-3)' : t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)'} strokeDasharray={t.paper ? '1 4' : '4 3'} />
+    <ReferenceLine key={i} x={t.ts} stroke={t.paper ? (paperSellColor(t) ?? 'var(--text-3)') : t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)'} strokeDasharray={t.paper ? '1 4' : '4 3'} />
   ));
   const markerLabelsEl = useMemo(() => markerLabels(trades), [trades]);
 
@@ -1284,31 +1291,54 @@ function markerLabels(trades: Trade[]) {
     if (!shown.length) return null;
     const placed = layoutLanes(shown.map((m) => ({ x: m.x, w: textWidth(m.text) })), left, right);
     const LANE_H = 15;
+    // [2026-12-07] paper sells get a dot on the top edge (where the sell happened) and the labels start a little lower, so the
+    // leader line from the dot to its label is visible
+    const sellDots = shown.filter((m) => m.t.paper && m.t.side === 'SELL');
+    const top0 = o.top + (sellDots.length ? 30 : 12);
     return (
       <g className="tl-fill-labels" pointerEvents="none">
         {shown.map((m, i) => {
           const pl = placed[i];
-          const y = o.top + 12 + pl.lane * LANE_H;
+          const y = top0 + pl.lane * LANE_H;
           if (y > o.top + o.height) return null;
+          const sellC = paperSellColor(m.t);
+          const color = sellC ?? (m.t.paper ? 'var(--text-3)' : m.t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)');
+          const lx = pl.anchor === 'end' ? pl.x1 : pl.x0;
           return (
             <g key={i}>
-              <rect x={pl.x0 - 2} y={y - 11} width={pl.x1 - pl.x0 + 4} height={14} rx={3} fill="var(--surface)" opacity={0.85} />
-              <text x={pl.x} y={y} textAnchor={pl.anchor} fill={m.t.paper ? 'var(--text-3)' : m.t.side === 'BUY' ? 'var(--gain)' : 'var(--loss)'} fontSize={11}>
+              {sellC && <line x1={m.x} y1={o.top} x2={lx} y2={y - 11} stroke={sellC} strokeWidth={1} opacity={0.8} />}
+              <rect x={pl.x0 - 2} y={y - 11} width={pl.x1 - pl.x0 + 4} height={14} rx={3} fill="var(--surface)" opacity={0.85} stroke={sellC ?? undefined} strokeWidth={sellC ? 1 : 0} />
+              <text x={pl.x} y={y} textAnchor={pl.anchor} fill={color} fontSize={11}>
                 {m.text}
               </text>
             </g>
           );
         })}
+        {sellDots.map((m, i) => (
+          <circle key={`d${i}`} cx={m.x} cy={o.top} r={5} fill={paperSellColor(m.t) ?? undefined} stroke="var(--surface)" strokeWidth={1.5} />
+        ))}
       </g>
     );
   };
+}
+
+/** [2026-12-07] (user 2026-12-07) a paper sell's colour: red for a profit (익절), blue for a loss (손절); time exits by their result.
+ *  null for anything else (buys, real fills keep their colours) */
+function paperSellColor(t: Trade): string | null {
+  if (!t.paper || t.side !== 'SELL') return null;
+  if (Number.isFinite(t.pnlPct)) return (t.pnlPct as number) >= 0 ? 'var(--gain)' : 'var(--loss)';
+  return t.reason.includes('익절') ? 'var(--gain)' : t.reason.includes('손절') ? 'var(--loss)' : 'var(--text-3)';
 }
 
 /** fill marker text: "매수 22,133" / "매도 22,450 (+1.43%) AUX_REVERSAL_SCORE" */
 function tradeLabel(t: Trade): string {
   const price = Number.isFinite(t.price) ? ` ${t.approx ? '≈' : ''}${fmtInt(t.price)}` : '';
   // [2026-11-27] a paper trade and an order-price (not confirmed average) buy say so on the marker
-  if (t.paper) return `가상 ${t.side === 'BUY' ? '매수' : '매도'}${price}${t.side === 'SELL' && Number.isFinite(t.pnlPct) ? ` (${(t.pnlPct as number) >= 0 ? '+' : ''}${(t.pnlPct as number).toFixed(2)}%)` : ''}`;
+  if (t.paper) {
+    if (t.side === 'BUY') return `가상 매수${price}`;
+    const why = t.reason.replace(/^가상\s*/, '');   // [2026-12-07] the exit: 익절 / 손절 / 시간 청산 ...
+    return `가상 매도${price}${Number.isFinite(t.pnlPct) ? ` (${(t.pnlPct as number) >= 0 ? '+' : ''}${(t.pnlPct as number).toFixed(2)}%)` : ''}${why ? ` ${why}` : ''}`;
+  }
   if (t.side === 'BUY') return `매수${price}${t.approx ? ' (주문가)' : ''}`;
   const pct = Number.isFinite(t.pnlPct) ? ` (${(t.pnlPct as number) >= 0 ? '+' : ''}${(t.pnlPct as number).toFixed(2)}%)` : '';
   if (t.hand) return `직접 매도${price}${pct}`; // [2026-11-27] the method's shares sold by hand (the bot's record)
