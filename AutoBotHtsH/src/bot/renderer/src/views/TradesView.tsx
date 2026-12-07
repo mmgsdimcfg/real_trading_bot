@@ -368,6 +368,32 @@ export function TradesView() {
             </tr>
           </thead>
           <tbody>
+            {(['live', 'paper'] as const).map((mode) => {
+              // [2026-12-07] (user 2026-12-07) totals on top: the real rows added up, the paper rows apart (never mixed)
+              const isDay = period === 'day';
+              const ds = modeRows
+                .filter((x) => x.mode === mode)
+                .map(({ s }) =>
+                  isDay ? (mode === 'live' ? byStrategy[s] : paperSum[s as PaperBook]) : !rangeSum ? null : mode === 'live' ? realOf(rangeSum.real[s]) : paperOf(rangeSum.paper[s as PaperBook], net),
+                )
+                .filter(Boolean) as { buys: number; sells: number; wins: number; pnlKrw: number; unknown?: number }[];
+              if (!ds.length) return null;
+              const t = ds.reduce<{ buys: number; sells: number; wins: number; pnlKrw: number; unknown: number }>((a, d) => ({ buys: a.buys + d.buys, sells: a.sells + d.sells, wins: a.wins + d.wins, pnlKrw: a.pnlKrw + (d.sells ? d.pnlKrw : 0), unknown: a.unknown + (Number(d.unknown) || 0) }), { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 });
+              return (
+                <tr key={`total:${mode}`} className="row-total nohover" title={`${mode === 'live' ? '실제' : '가상'} 매매 방식들의 합계 (실제와 가상은 따로 셉니다)`}>
+                  <td>합계</td>
+                  <td>
+                    <span className={`tag mode-${mode}`}>{mode === 'live' ? '실제' : '가상'}</span>
+                  </td>
+                  <td />
+                  <td className="num">{t.buys}건</td>
+                  <td className="num">{t.sells}건</td>
+                  <td className="num">{t.sells - t.unknown > 0 ? `${Math.round((t.wins / (t.sells - t.unknown)) * 100)}%` : '-'}</td>
+                  <td className={`num ${pnlClass(t.sells ? t.pnlKrw : undefined)}`}>{t.sells ? fmtKrw(t.pnlKrw) : '-'}</td>
+                  <td />
+                </tr>
+              );
+            })}
             {modeRows.map(({ s, mode }) => {
               const m = modes[s];
               const on = mode === 'live' ? m.live : m.paper;
@@ -664,6 +690,42 @@ export function TradesView() {
             </tr>
           </thead>
           <tbody>
+            {trades.length > 0 &&
+              (() => {
+                // [2026-12-07] (user 2026-12-07) the sum of the fills below on top: buys with their amount, sells with winners / losers,
+                // the P/L sum and the mean rate per sell (sells without a known P/L are left out of those)
+                const buys = trades.filter((t) => t.side === 'BUY');
+                const buyAmt = buys.reduce((a, t) => a + (Number.isFinite(t.price) && Number.isFinite(t.qty) ? t.price * t.qty : 0), 0);
+                const known = sells.filter((t) => Number.isFinite(t.pnlKrw as number));
+                const pnl = known.reduce((a, t) => a + (t.pnlKrw as number), 0);
+                const rated = sells.filter((t) => Number.isFinite(t.pnlPct as number));
+                const mean = rated.length ? rated.reduce((a, t) => a + (t.pnlPct as number), 0) / rated.length : undefined;
+                const win = known.filter((t) => (t.pnlKrw as number) > 0).length;
+                const lose = known.filter((t) => (t.pnlKrw as number) < 0).length;
+                return (
+                  <tr className="row-total nohover" title={`아래 체결의 합계${net ? ' (제세금 포함)' : ''} - 손익 = 매도 실현 손익 합, 수익률 = 매도 거래당 평균`}>
+                    <td>합계</td>
+                    <td>
+                      매수 {buys.length} · 매도 {sells.length}
+                    </td>
+                    <td />
+                    <td>
+                      이익 {win} / 손실 {lose}
+                    </td>
+                    <td className="num" title="매수 총액 (가격 x 수량)">
+                      <small className="muted">매수 </small>
+                      {buyAmt ? fmtInt(buyAmt) : '-'}
+                    </td>
+                    <td />
+                    <td />
+                    <td />
+                    <td className={`num ${pnlClass(known.length ? pnl : undefined)}`}>{known.length ? fmtKrw(pnl) : '-'}</td>
+                    <td className={`num ${pnlClass(mean)}`} title="매도 거래당 평균 수익률">
+                      {mean !== undefined ? `평균 ${fmtPct(mean)}` : '-'}
+                    </td>
+                  </tr>
+                );
+              })()}
             {[...trades.filter((t) => t.side === 'BUY'), ...sells].sort((a, b) => a.ts - b.ts).map((t, i) => (
               <tr
                 key={i}
