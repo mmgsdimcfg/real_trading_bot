@@ -1147,6 +1147,8 @@
 .bot-root .paper-view tr.row-held td { background: var(--hover, rgba(127, 127, 127, 0.08)); }
 .bot-root .paper-view td.prob-ok { color: var(--st-pass); font-weight: 600; }
 .bot-root .paper-view .toolbar.small { gap: 14px; font-size: var(--fs); }
+/* [2026-12-07] room between the last column (time) and the vertical scrollbar */
+.bot-root .paper-view .grid th:last-child, .bot-root .paper-view .grid td:last-child { padding-right: 24px; }
 /* [2026-11-12] timeline: a pinned evaluation dot in the dock */
 .bot-root .tip-dock.pinned { border-color: var(--accent); }
 .bot-root .pin-chip { margin-right: 6px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--accent); background: transparent; color: var(--accent); font-size: var(--fs); cursor: pointer; }
