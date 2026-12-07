@@ -12,6 +12,7 @@ import { LineBuffer } from '../src/shared/lineBuffer';
 import { parseMainLine } from '../src/shared/logLine';
 import { classify, keyRemap, remapKey } from '../src/shared/mapping';
 import { DayEngine } from '../src/shared/engine';
+import { reasonKo } from '../src/shared/reasonKo';
 import { classifyLogFile } from '../src/shared/files';
 import type { ConditionsDoc } from '../src/shared/types';
 import { fmtKstDateTime } from '../src/shared/time';
@@ -518,6 +519,16 @@ describe('[2026-11-30] [TARGET] not-a-target line', () => {
     const p = parseMainLine('2026-11-30 08:03:31,820 [INFO]   [TARGET      ] 086520_에코프로   | rule 대상 종목 아님 - 신규 매수 평가 안 함');
     expect(p).toBeTruthy();
     expect(JSON.stringify(p)).toContain('TARGET');
+  });
+});
+
+describe('[2026-12-07] [TARGET] rule regular buy close line', () => {
+  it('-> PREP fail RULE_BUY_CLOSED HH:MM, explained in Korean', () => {
+    expect(classify('TARGET', 'rule 정규장 신규 매수 마감 09:35 이후 - 신규 매수 평가 안 함 (RULE_REGULAR_NO_BUY_AFTER)')).toMatchObject({
+      kind: 'event',
+      ev: { side: 'buy', condKey: 'PREP', result: 'fail', reason: 'RULE_BUY_CLOSED 09:35' },
+    });
+    expect(reasonKo('RULE_BUY_CLOSED 09:35')).toContain('09:35 이후');
   });
 });
 

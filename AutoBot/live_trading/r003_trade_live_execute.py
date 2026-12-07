@@ -21,6 +21,12 @@ Update log format (append only):
 
 Update log:
 - [2026-12-07] type=feat owner=claude
+    summary: 사용자 요청("타임라인에 규칙 매수 마감이 있으면 표시") - _note_rule_buy_closed: 정규장 규칙 매매 신규 매수 마감
+      (r001 RULE_REGULAR_NO_BUY_AFTER) 이 지난 뒤 규칙 대상 종목마다 30분에 한 줄 "[TARGET] rule 정규장 신규 매수 마감 HH:MM 이후 -
+      신규 매수 평가 안 함" 을 남긴다 (_001 이 로그 없이 막아 타임라인에 준비 점만 보이던 것). 판단 / 주문 영향 없음.
+    impact: live log only (재시작 후)
+    compatibility: backward-compatible
+- [2026-12-07] type=feat owner=claude
     summary: 사용자 결정 - EdgeOnlyRunner 에 r001 EDGE_PAPER_EXPLORE_TOP_PCT 를 넘긴다(모델에 매수 기준이 없을 때 가상 매매만 확률 상위
       N% 로 탐색). 실주문 경로(_e09 / _edge_live_try_buy)는 그대로 모델 기준.
     impact: live paper (재시작 후)
@@ -1292,6 +1298,7 @@ from r002_strategy_core_shared import (
     StrategyConfig,
     is_regular_new_entry_blocked_time,
     is_rule_regular_buy_closed,
+    rule_regular_no_buy_after_time,
     is_midday_no_entry_time,
     gapdip_shadow_step,
     calculate_indicators,
@@ -7366,6 +7373,23 @@ def _note_not_target(method: str, symbol_label: str, code: str, now: datetime, e
         pass
 
 
+def _note_rule_buy_closed(symbol_label: str, code: str, now: datetime, every_s: float = 1800.0) -> None:
+    """[2026-12-07] (user 2026-12-07: "타임라인에 규칙 매수 마감이 있으면 표시") the rule trade's regular-session new-buy close
+    (r001 RULE_REGULAR_NO_BUY_AFTER) stops the buy evaluation silently at _001 - one log line per symbol every `every_s`
+    seconds once it has passed, so the timeline can say why only 준비 dots follow. No effect on any decision."""
+    try:
+        if not is_regular_session(now) or not is_rule_regular_buy_closed(now.time()):
+            return
+        key = ("rule_close", str(code).zfill(6))
+        last = _target_note_at.get(key)
+        if last is None or last.date() != now.date() or (now - last).total_seconds() >= every_s:
+            _target_note_at[key] = now
+            cut = rule_regular_no_buy_after_time()
+            log(f"  [TARGET      ] {symbol_label} | rule 정규장 신규 매수 마감 {cut:%H:%M} 이후 - 신규 매수 평가 안 함 (RULE_REGULAR_NO_BUY_AFTER)")
+    except Exception:
+        pass
+
+
 def _split_watchlist_by_candidate(ordered: list, active_set: set, backup_pool, first_active_at: dict, is_candidate,
                                   now: datetime, size: int, first=None) -> int:
     """[2026-11-27] the start-up active / backup split again, once the methods are set up (user 2026-11-27: the first loop turn
@@ -9466,6 +9490,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     # when TRADING_STRATEGY_MODE=edge. Outside the list = "the rule trade did not order it this turn" below
                     _main_method = "edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule"
                     if method_is_target(_main_method, code, _METHOD_TARGETS[_main_method]):
+                        if _main_method == "rule":
+                            _note_rule_buy_closed(symbol_label, code, current_dt)
                         _buy_decision = check_buy_conditions(buy_ctx)
                         # [2026-12-02] stopped at _022 with count 1 in THIS look: one re-check later in the turn (TurnScan)
                         _cst = buy_confirm_state.get(code) or {}

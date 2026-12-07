@@ -120,6 +120,8 @@
  *   badge - its buy conditions are never evaluated, so only the 준비 ([CHECK]) dots follow
  * - [2026-11-30] type=feat - A backup symbol of the watchlist (engine: r003 [WL SPLIT] backup_codes) gets a badge on every tab - r003
  *   does not poll it, so no method judges it until [ACT PROMOTE]
+ * - [2026-12-07] type=feat - Rule tab (user 2026-12-07): after the rule trade's regular-session new-buy close (r001
+ *   RULE_REGULAR_NO_BUY_AFTER, r003 [TARGET] line -> RULE_BUY_CLOSED) a badge says the buy conditions are no longer evaluated
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -856,6 +858,11 @@ export function TimelineView() {
     );
   })();
   // [2026-11-27] status line of a side tab: what the bot last said (never worked out here)
+  /** [2026-12-07] the rule trade's regular-session new-buy close time from the bot's [TARGET] line (RULE_BUY_CLOSED HH:MM), null = none */
+  const ruleClosedAt = useMemo(() => {
+    const e = events.find((x) => typeof x.reason === 'string' && x.reason.startsWith('RULE_BUY_CLOSED '));
+    return e ? (e.reason as string).slice('RULE_BUY_CLOSED '.length) : null;
+  }, [events]);
   const blockNote = (() => {
     if (!sideKind) return null;
     const notes = (snap?.strategyNotes || []).filter((n) => n.strategy === sideKind && n.mode === 'live');
@@ -920,6 +927,12 @@ export function TimelineView() {
       {!sideKind && events.some((e) => e.reason === 'NOT_RULE_TARGET') && (
         <span className="badge-warn" title="봇 로그 [TARGET] 'rule 대상 종목 아님 - 신규 매수 평가 안 함'. 매매 방식별 대상 종목은 대상 구성에서 정합니다. 이 종목은 다른 방식(Edge AI / VWAP) 탭에서 판정을 볼 수 있습니다">
           규칙 매매 대상 종목 아님 - 신규 매수 조건을 평가하지 않음 (준비 줄만 표시)
+        </span>
+      )}
+      {/* [2026-12-07] (user 2026-12-07) the rule trade's regular-session new-buy close passed (r003 [TARGET] line, RULE_BUY_CLOSED) */}
+      {!sideKind && ruleClosedAt && (
+        <span className="badge-warn" title="봇 로그 [TARGET] '정규장 신규 매수 마감 이후 - 신규 매수 평가 안 함'. 설정 RULE_REGULAR_NO_BUY_AFTER (규칙 매매 정규장 신규 매수 마감 시각, 빈 값 = 끔). 이후로는 매수 조건을 평가하지 않아 준비 줄만 표시됩니다. VWAP / Edge AI 매매, 매도 / 청산, NXT 세션은 영향 없음">
+          규칙 매수 마감 {ruleClosedAt} 이후 - 신규 매수 조건을 평가하지 않음 (준비 줄만 표시)
         </span>
       )}
       {sideKind && sideTl && (

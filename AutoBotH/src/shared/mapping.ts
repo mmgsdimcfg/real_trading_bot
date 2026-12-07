@@ -301,6 +301,12 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
       // evaluates its buy conditions for the symbol, so only [CHECK] lines follow - shown on the PREP row. Other methods' lines
       // belong to their own tabs (strategy events)
       if (/^rule 대상 종목 아님/.test(rest.trim())) return ev({ side: 'buy', condKey: 'PREP', result: 'fail', reason: 'NOT_RULE_TARGET' });
+      // [2026-12-07] (user 2026-12-07) the rule trade's regular-session new-buy close passed (r003 _note_rule_buy_closed,
+      // r001 RULE_REGULAR_NO_BUY_AFTER): _001 stops the evaluation without a log line, so only [CHECK] dots follow
+      {
+        const rc = /^rule 정규장 신규 매수 마감 (\d{1,2}:\d{2})/.exec(rest.trim());
+        if (rc) return ev({ side: 'buy', condKey: 'PREP', result: 'fail', reason: `RULE_BUY_CLOSED ${rc[1]}` });
+      }
       // [2026-12-01] (user 2026-12-01: 520 lines in 알 수 없는 태그) the same note of the other methods ("vwap / edge 대상 종목 아님"):
       // not the rule trade's - the method board reads the targets from the server's *_TARGET_CODES
       if (/^(vwap|edge)\S* 대상 종목 아님/i.test(rest.trim())) return { kind: 'ignore' };

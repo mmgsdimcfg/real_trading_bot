@@ -62,6 +62,7 @@ const RULES: Rule[] = [
   [/^ORDERBOOK_ASK_THIN$/, () => '매도 호가 잔량 부족'],
   [/^can_trade_code_now=False$/, () => '지금은 이 종목 매매 불가 (시간대·종목 상태)'],
   [/^NOT_RULE_TARGET$/, () => '규칙 매매 대상 종목이 아님 - 신규 매수 조건을 평가하지 않음 (대상 구성에서 지정)'],
+  [/^RULE_BUY_CLOSED (\S+)$/, (m) => `규칙 매매 정규장 신규 매수 마감 (${m[1]} 이후) - 신규 매수 조건을 평가하지 않음 (설정 RULE_REGULAR_NO_BUY_AFTER)`],
   [/^WAIT_NEXT_POLL_CONFIRM$/, () => '다음 폴링에서 재확인 대기'],
   [/^count=(\d+)\/(\d+)$/, (m) => `확인 ${m[1]}/${m[2]}`],
   [/^INTRABAR_RSI_([\d.]+)_OUT_OF_(\d+)-(\d+)$/, (m) => `봉 내 RSI ${m[1]} (${m[2]}~${m[3]} 범위 밖)`],
