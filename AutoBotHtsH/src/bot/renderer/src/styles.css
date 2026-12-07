@@ -44,6 +44,9 @@
   --st-idle: #6e6e6e;
   --gain: #e86a68;
   --loss: #6f9be0;
+  /* [2026-12-07] fill marks (buy / sell dots + lines): neither the red / blue of gain / loss nor a status colour */
+  --fill-buy: #2ec4d6;
+  --fill-sell: #e060c0;
   --ma-1: #f3f4f6;
   --ma-2: #c4c7ce;
   --ma-3: #9097a3;
@@ -88,6 +91,8 @@
     --st-idle: #a1a1aa;
     --gain: #d23f3e;
     --loss: #2f6fd1;
+    --fill-buy: #0e94a6;
+    --fill-sell: #b8338f;
   }
 }
 :root[data-theme='light'] {
@@ -117,6 +122,8 @@
   --st-idle: #a1a1aa;
   --gain: #d23f3e;
   --loss: #2f6fd1;
+  --fill-buy: #0e94a6;
+  --fill-sell: #b8338f;
 }
 
 * { box-sizing: border-box; }
@@ -848,10 +855,10 @@ details.adv .actions { margin: 8px 0; }
 .pc-level { stroke-dasharray: 2 4; stroke-width: 1.2; }
 .pc-level-tp { stroke: var(--gain); }
 .pc-level-sl { stroke: var(--loss); }
-.pc-buy { stroke: var(--gain); stroke-dasharray: 4 3; stroke-width: 1; }
-.pc-sell { stroke: var(--loss); stroke-dasharray: 4 3; stroke-width: 1; }
-.pc-buy-dot { fill: var(--gain); stroke: var(--surface); stroke-width: 1.5; }
-.pc-sell-dot { fill: var(--loss); stroke: var(--surface); stroke-width: 1.5; }
+.pc-buy { stroke: var(--fill-buy); stroke-dasharray: 4 3; stroke-width: 1; }
+.pc-sell { stroke: var(--fill-sell); stroke-dasharray: 4 3; stroke-width: 1; }
+.pc-buy-dot { fill: var(--fill-buy); stroke: var(--surface); stroke-width: 1.5; }
+.pc-sell-dot { fill: var(--fill-sell); stroke: var(--surface); stroke-width: 1.5; }
 .pc-cross { stroke: var(--text-3); stroke-dasharray: 3 3; stroke-width: 1; }
 .draw-tools { position: absolute; top: 4px; right: 70px; z-index: 4; display: inline-flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: var(--surface-2); }
 .draw-tools button { border: none; border-radius: 0; padding: 2px 9px; font-size: 13px; background: transparent; line-height: 1.4; }

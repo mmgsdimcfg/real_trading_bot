@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-07] type=fix - (user 2026-12-07: buy dot green here, red on the price chart) fill marks in their own colours on every
+ *   chart - buy cyan, sell magenta (--fill-buy / --fill-sell; red / blue stay gain / loss, kept for a sell label's text); dots and
+ *   the first two label lanes in a 62 px band above the plot, so they no longer cover the evaluation dots.
  * - [2026-12-07] type=fix - (user 2026-12-07, later the same day) every fill of every method (real / paper, buy / sell) gets the dot
  *   above the plot + leader line + lane label (labels never overlap; lines under the label boxes, dots in two rows when close);
  *   buys hollow, sells filled red / blue by result; both evaluation charts get a 30 px top band for the dots.
@@ -743,7 +746,7 @@ export function TimelineView() {
   // [2026-11-30] fix (user 2026-11-30): the fill labels were recharts line labels and ran over each other when fills were minutes
   // apart - the lines stay, their labels are laid out in lanes by markerLabels (Customized) so none overlaps another
   const markers = trades.map((t, i) => (
-    <ReferenceLine key={i} x={t.ts} stroke={tradeColor(t)} strokeDasharray={t.paper ? '1 4' : '4 3'} />
+    <ReferenceLine key={i} x={t.ts} stroke={fillColor(t)} strokeDasharray={t.paper ? '1 4' : '4 3'} />
   ));
   const markerLabelsEl = useMemo(() => markerLabels(trades), [trades]);
 
@@ -998,7 +1001,7 @@ export function TimelineView() {
           <div className="chart-buy" style={{ height: buyH }}>
             <ResponsiveContainer>
               <ScatterChart
-                margin={{ top: 30, right: 24, bottom: 8, left: 8 }}
+                margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
                 onMouseMove={(e) => setHovBuy(nearestPt(e, buyPts, buyScales.current))}
                 onMouseLeave={() => setHovBuy(null)}
                 onClick={(e) => setPinBuy(nearestPt(e, buyPts, buyScales.current))}
@@ -1203,7 +1206,7 @@ export function TimelineView() {
             ) : (
               <ResponsiveContainer>
                 <ScatterChart
-                  margin={{ top: 30, right: 24, bottom: 8, left: 8 }}
+                  margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
                   onMouseMove={(e) => setHovSell(nearestPt(e, sellShownPts, sellScales.current))}
                   onMouseLeave={() => setHovSell(null)}
                   onClick={(e) => setPinSell(nearestPt(e, sellShownPts, sellScales.current))}
@@ -1294,11 +1297,13 @@ function markerLabels(trades: Trade[]) {
     if (!shown.length) return null;
     const placed = layoutLanes(shown.map((m) => ({ x: m.x, w: textWidth(m.text) })), left, right);
     const LANE_H = 15;
-    // [2026-12-07] (user 2026-12-07) every fill (buy / sell, real / paper, every method): a dot in the band above the plot where it
-    // happened, a leader line to its label, the labels in lanes below it. Lines first, then the label boxes over them, then the dots,
-    // so nothing is drawn over a label; dots closer than DOT_GAP to the one before go to the upper row
+    // [2026-12-07] (user 2026-12-07) every fill (buy / sell, real / paper, every method): a dot where it happened and a leader line
+    // to its label, all in the band ABOVE the plot (FILL_BAND, the chart's top margin) so nothing covers the evaluation dots - dots
+    // on two rows when close, labels on two lanes there (a third lane and more go into the plot). Lines first, then the label
+    // boxes over them, then the dots. Dot / line: buy cyan, sell magenta (--fill-buy / --fill-sell, as on the price chart); the
+    // label text of a sell is red / blue by its result
     const DOT_GAP = 11;
-    const rowY = [o.top - 9, o.top - 20];
+    const rowY = [o.top - FILL_BAND + 8, o.top - FILL_BAND + 17];
     const dotRow: number[] = [];
     const lastX = [-Infinity, -Infinity];
     shown.map((m, i) => ({ x: m.x, i })).sort((u, v) => u.x - v.x).forEach(({ x, i }) => {
@@ -1306,49 +1311,58 @@ function markerLabels(trades: Trade[]) {
       dotRow[i] = r;
       lastX[r] = x;
     });
-    const top0 = o.top + 16;
+    const laneY = (lane: number) => (lane < 2 ? o.top - FILL_BAND + 36 + lane * LANE_H : o.top + 12 + (lane - 2) * LANE_H);
     const rows = shown.map((m, i) => {
       const pl = placed[i];
-      const y = top0 + pl.lane * LANE_H;
-      return { m, pl, y, color: tradeColor(m.t), lx: pl.anchor === 'end' ? pl.x1 : pl.x0, dy: rowY[dotRow[i]] };
+      return { m, pl, y: laneY(pl.lane), mark: fillColor(m.t), text: tradeTextColor(m.t), lx: pl.anchor === 'end' ? pl.x1 : pl.x0, dy: rowY[dotRow[i]] };
     });
     const inPlot = (y: number) => y <= o.top + o.height;
     return (
       <g className="tl-fill-labels" pointerEvents="none">
         {rows.map((r, i) =>
-          inPlot(r.y) ? <line key={`l${i}`} x1={r.m.x} y1={r.dy} x2={r.lx} y2={r.y - 11} stroke={r.color} strokeWidth={1} opacity={0.7} /> : null,
+          inPlot(r.y) ? (
+            <g key={`l${i}`}>
+              <line x1={r.m.x} y1={r.dy} x2={r.m.x} y2={o.top} stroke={r.mark} strokeWidth={1} strokeDasharray="1 3" />
+              <line x1={r.m.x} y1={r.dy} x2={r.lx} y2={r.y - 4} stroke={r.mark} strokeWidth={1} opacity={0.8} />
+            </g>
+          ) : null,
         )}
         {rows.map((r, i) =>
           inPlot(r.y) ? (
             <g key={`t${i}`}>
-              <rect x={r.pl.x0 - 2} y={r.y - 11} width={r.pl.x1 - r.pl.x0 + 4} height={14} rx={3} fill="var(--surface)" opacity={0.92} stroke={r.color} strokeWidth={0.8} />
-              <text x={r.pl.x} y={r.y} textAnchor={r.pl.anchor} fill={r.color} fontSize={11}>
+              <rect x={r.pl.x0 - 2} y={r.y - 11} width={r.pl.x1 - r.pl.x0 + 4} height={14} rx={3} fill="var(--surface)" opacity={0.95} stroke={r.mark} strokeWidth={0.8} />
+              <text x={r.pl.x} y={r.y} textAnchor={r.pl.anchor} fill={r.text} fontSize={11}>
                 {r.m.text}
               </text>
             </g>
           ) : null,
         )}
-        {rows.map((r, i) =>
-          r.m.t.side === 'BUY' ? (
-            <circle key={`d${i}`} cx={r.m.x} cy={r.dy} r={4} fill="var(--surface)" stroke={r.color} strokeWidth={2} />
-          ) : (
-            <circle key={`d${i}`} cx={r.m.x} cy={r.dy} r={4.5} fill={r.color} stroke="var(--surface)" strokeWidth={1.2} />
-          ),
-        )}
+        {rows.map((r, i) => (
+          <circle key={`d${i}`} cx={r.m.x} cy={r.dy} r={4} fill={r.mark} stroke="var(--surface)" strokeWidth={1.2} opacity={r.m.t.paper ? 0.85 : 1} />
+        ))}
       </g>
     );
   };
 }
 
-/** [2026-12-07] (user 2026-12-07) a fill's colour: a sell is red for a profit (익절), blue for a loss (손절) - time exits by their
- *  result; a real sell without a result stays blue. A buy: red when real, grey when paper (hollow dot, so it is not read as a result) */
-function tradeColor(t: Trade): string {
+/** [2026-12-07] the band above the evaluation plots that holds the fill dots and the first two label lanes (their top margin) */
+const FILL_BAND = 62;
+
+/** [2026-12-07] (user 2026-12-07: the buy dot was green on the evaluation chart and red on the price chart) a fill mark's colour,
+ *  the same on every chart: buy cyan, sell magenta - not red / blue, which mean gain / loss */
+function fillColor(t: Trade): string {
+  return t.side === 'BUY' ? 'var(--fill-buy)' : 'var(--fill-sell)';
+}
+
+/** a fill label's text colour: a sell is red for a profit (익절), blue for a loss (손절) - time exits by their result; a buy (and a
+ *  sell without a result) takes its mark colour */
+function tradeTextColor(t: Trade): string {
   if (t.side === 'SELL') {
     if (Number.isFinite(t.pnlPct)) return (t.pnlPct as number) >= 0 ? 'var(--gain)' : 'var(--loss)';
-    if (t.paper) return t.reason.includes('익절') ? 'var(--gain)' : t.reason.includes('손절') ? 'var(--loss)' : 'var(--text-3)';
-    return 'var(--loss)';
+    if (t.paper && t.reason.includes('익절')) return 'var(--gain)';
+    if (t.paper && t.reason.includes('손절')) return 'var(--loss)';
   }
-  return t.paper ? 'var(--text-2)' : 'var(--gain)';
+  return fillColor(t);
 }
 
 /** fill marker text: "매수 22,133" / "매도 22,450 (+1.43%) AUX_REVERSAL_SCORE" */
