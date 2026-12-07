@@ -340,6 +340,51 @@ export function PositionsView() {
             </tr>
           </thead>
           <tbody>
+            {rows.length > 0 &&
+              (() => {
+                // [2026-12-07] (user 2026-12-07) the sum of the rows below on top: bought amount (buy price x the quantity shown),
+                // value at the current price, evaluated P/L sum and its rate over the bought amount (rows without a price are left out)
+                let cost = 0;
+                let value = 0;
+                let krwSum = 0;
+                let n = 0;
+                let up = 0;
+                let down = 0;
+                for (const x of rows) {
+                  if (x.price === undefined || x.krw === undefined || !x.r.buyPrice || !x.shown) continue;
+                  cost += x.r.buyPrice * x.shown;
+                  value += x.price * x.shown;
+                  krwSum += x.krw;
+                  n += 1;
+                  if (x.krw > 0) up += 1;
+                  else if (x.krw < 0) down += 1;
+                }
+                const pct = cost > 0 ? (krwSum / cost) * 100 : undefined;
+                return (
+                  <tr className="row-total nohover" title={`보유 합계 - 현재가가 있는 ${n}종목${net ? ' (제세금 포함)' : ''}, 수익률 = 평가 손익 합 / 매수 총액`}>
+                    <td>
+                      합계 {rows.length}종목
+                    </td>
+                    <td>
+                      이익 {up} / 손실 {down}
+                    </td>
+                    <td />
+                    <td />
+                    <td className="num" title="매수 총액 (매수가 x 수량)">
+                      <small className="muted">총 </small>
+                      {cost ? fmtInt(cost) : '-'}
+                    </td>
+                    <td />
+                    <td className="num" title="평가 총액 (현재가 x 수량)">
+                      <small className="muted">총 </small>
+                      {value ? fmtInt(value) : '-'}
+                    </td>
+                    <td className={`num ${pnlClass(krwSum)}`}>{n ? fmtKrw(krwSum) : '-'}</td>
+                    <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
+                    <td />
+                  </tr>
+                );
+              })()}
             {rows.map(({ r, shown, price, live, krw, pct }) => {
               const today = r.buyTs !== undefined && new Date(r.buyTs).toDateString() === new Date(now).toDateString();
               const ls = r.sym?.lastSell;
