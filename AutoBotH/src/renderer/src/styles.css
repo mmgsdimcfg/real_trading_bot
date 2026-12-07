@@ -1,4 +1,6 @@
 /* Update log
+ * - [2026-12-08] type=style - (user 2026-12-08) rows are centred vertically everywhere: align-items baseline -> center,
+ *   table cells vertical-align top -> middle
  * - [2026-11-04] type=feat - v2 styles: role tokens (dark default, light via prefers-color-scheme), status colors for pass/fail/hold
  *   always paired with an icon, Korean P&L convention (gain red, loss blue)
  * - [2026-11-07] type=feat - Theme switch: <html data-theme="light|dark"> overrides the system setting (no attribute = follow the
@@ -239,7 +241,7 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
 }
 .replay-time { min-width: 110px; color: var(--text); font-weight: 600; }
 .replay-jump { width: 72px; padding: 1px 6px; font-size: 12px; }
-.vwap-step { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; padding: 2px 0; }
+.vwap-step { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 2px 0; }
 .vwap-step > .mono { color: var(--text-3); width: 12px; }
 .vwap-step > b { min-width: 62px; }
 .vwap-step > span:last-child { color: var(--text-2); }
@@ -357,7 +359,7 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
 .kv { display: grid; grid-template-columns: 76px 1fr; gap: 5px 10px; color: var(--text-2); }
 .raw { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px 8px; white-space: pre-wrap; word-break: break-all; font: 11px/1.45 Consolas, monospace; margin: 4px 0; max-height: 220px; overflow: auto; }
 .values { width: 100%; border-collapse: collapse; font-size: 12px; }
-.values td { border-bottom: 1px solid var(--border); padding: 5px 6px; vertical-align: top; word-break: break-all; }
+.values td { border-bottom: 1px solid var(--border); padding: 5px 6px; vertical-align: middle; word-break: break-all; }
 .values td:first-child { color: var(--text-3); width: 45%; }
 .empty-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); z-index: 5; pointer-events: none; }
 
@@ -387,7 +389,7 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
 .cnode:hover { border-color: var(--text-3); }
 .cnode.focus { box-shadow: 0 0 0 2px var(--accent); }
 .cnode.dashed { border-style: dashed; }
-.cnode-head { display: flex; align-items: baseline; gap: 6px; }
+.cnode-head { display: flex; align-items: center; gap: 6px; }
 .cnode-key { font: 600 11px Consolas, monospace; color: var(--text-3); }
 .cnode-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cnode-icon { font-weight: 700; }
@@ -507,7 +509,7 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
 .kpi-by li em span.gain { color: var(--gain); }
 .kpi-by li em span.loss { color: var(--loss); }
 /* [2026-11-30] 매매 결과 누적 실현 손익: method legend (click = hide / show the line) */
-.cum-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.cum-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
 .cum-legend { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
 .cum-legend button { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 1px 8px; background: transparent; border: 1px solid var(--border); border-radius: 4px; color: var(--text-2); cursor: pointer; }
 .cum-legend button i { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
@@ -715,7 +717,7 @@ button.chip.link:hover { border-color: var(--text-3); }
 .xf-lab { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 .xf-lab i { flex: none; }
 .xf-lab i { width: 5px; height: 5px; border-radius: 50%; background: var(--text-3); }
-.xf-row { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.xf-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .xf-row em { font-style: normal; font-weight: 700; font-size: 1.2em; color: var(--text-3); }
 .xf-row u { text-decoration: none; margin-left: auto; font-size: 12px; color: var(--text-3); }
 .xf input { font-variant-numeric: tabular-nums; flex: 1; width: 100%; min-width: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 1.36em; font-weight: 700; line-height: 1.3; outline: none; }
@@ -828,7 +830,7 @@ details.adv .actions { margin: 8px 0; }
 .modal h3 { font-size: 15px; margin: 8px 0; }
 .wl-editor { width: min(760px, 92vw); }
 .wl-table { flex: 1; min-height: 120px; overflow: auto; }
-.wl-table td { vertical-align: top; }
+.wl-table td { vertical-align: middle; }
 .wl-table input { width: 100%; box-sizing: border-box; }
 .wl-table .code-in { width: 90px; }
 .wl-table .handle { cursor: grab; color: var(--text-3); user-select: none; width: 14px; }
@@ -1021,7 +1023,7 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .host-row .hn span { font-weight: 400; color: var(--text-3); margin-left: 6px; }
 .card-adv { margin: 0; padding: 10px 22px 14px; border-top: 1px solid var(--border); }
 .hist { width: 100%; border-collapse: collapse; font-size: 14px; }
-.hist td { padding: 11px 22px; border-top: 1px solid var(--border); white-space: nowrap; vertical-align: top; }
+.hist td { padding: 11px 22px; border-top: 1px solid var(--border); white-space: nowrap; vertical-align: middle; }
 .hist tr:first-child td { border-top: 0; }
 .hist td.t { font-family: Consolas, 'D2Coding', monospace; color: var(--text-2); width: 100px; }
 .hist td.a { width: 140px; }
@@ -1067,7 +1069,7 @@ button.mini.info.on { background: var(--primary-bg); border-color: var(--primary
 /* [2026-11-11] the dock is a strip under its evaluation chart (between it and the price chart) */
 /* [2026-11-17] summary on one line, the raw log line below (was: summary in 3 lines left, raw right) */
 .tip-dock { margin: 6px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; min-height: 44px; }
-.tip-dock .tip-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.tip-dock .tip-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .tip-dock .raw { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 11px; color: var(--text-2); max-height: 84px; overflow: auto; }
 /* [2026-11-11] 데이터 작업 - 기준일 데이터 상태 줄, 선별 결과(picks) 칩 + 적용 체크 */
 .data-line { margin: -6px 0 10px; }
@@ -1110,7 +1112,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .jobs-auto-msg { color: var(--text-3); font-size: 11.5px; margin: -2px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jobs-auto .linklike { align-self: flex-start; margin-top: 6px; color: var(--text-3); }
 .control.jobs-split section.jobs-main { margin: 0; padding: 18px 22px 26px; border-bottom: none; overflow: auto; min-width: 0; }
-.jobs-main-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.jobs-main-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .control.jobs-split .jobs-main-head h3 { margin: 0; }
 .jobs-main .job-form { gap: 8px; margin: 0 0 10px; }
 .jobs-main .job-form input { padding: 6px 12px; }
@@ -1152,7 +1154,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .price-tag.down { color: var(--loss); }
 .toolbar .price-tag { margin: 0 6px; font-size: 13px; }
 /* [2026-11-16] timeline quote line: price block + day's open / high / low / volume / value */
-.quote-line { display: inline-flex; align-items: baseline; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.quote-line { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
 .quote-line .price-tag b { font-size: 15px; }
 .quote-detail { display: inline-flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .quote-detail b { font-weight: 500; color: var(--text-2); }
@@ -1343,7 +1345,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .method-side p { margin: 4px 0 0; font-size: 12.5px; }
 .method-side .chips { margin-top: 8px; }
 .cond-list { list-style: none; margin: 0; padding: 0; font-size: 12.5px; max-height: 260px; overflow: auto; }
-.cond-list li { padding: 2px 0; display: flex; gap: 6px; align-items: baseline; }
+.cond-list li { padding: 2px 0; display: flex; gap: 6px; align-items: center; }
 .cond-list li .mono { color: var(--text-3); font-size: 11px; }
 .cond-list li i { font-style: normal; font-size: 10.5px; margin-left: auto; border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; flex: none; }
 .cond-list li.off { color: var(--text-3); text-decoration: line-through; }
@@ -1354,7 +1356,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .method-grid td.mcell.held { color: var(--gain); font-weight: 600; }
 .method-grid td.mcell.pheld { color: var(--st-hold); }
 .method-grid tr.not-target td { opacity: 0.6; }
-.method-log { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 4px 16px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12px; }
+.method-log { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 4px 16px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 12px; }
 .method-log .log-item { cursor: pointer; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .method-log .log-item i { font-style: normal; color: var(--text-3); margin-right: 5px; }
 .method-log .log-item em { font-style: normal; font-weight: 600; color: var(--m); margin-right: 5px; }
@@ -1365,7 +1367,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 
 /* [2026-11-27] 대상 구성 card (TargetCompose) */
 .tcompose { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 8px 12px; margin: 0 0 10px; font-size: 12.5px; }
-.tcompose .tc-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.tcompose .tc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tcompose .tc-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
 .tcompose .tc-size { display: inline-flex; align-items: center; gap: 5px; }
 .tcompose .tc-size input { width: 78px; padding: 3px 6px; }

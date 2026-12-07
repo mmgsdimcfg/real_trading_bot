@@ -1,4 +1,6 @@
 /* Update log
+ * - [2026-12-08] type=feat - current price window: .q-rate (change from the previous close), movable / resizable trade list
+ *   columns (.q-trades), header and info grid centred vertically (align-items center everywhere)
  * - [2026-11-06] type=feat - HtsH styles: role tokens (dark default, light via prefers-color-scheme), Korean market colours (up = red,
  *   down = blue), TermH-style title bar, toolbar, MDI workspace + window frames + tray, chart window (PriceChart classes from AutoBotH),
  *   current price / order book, list tables, login screen, popovers
@@ -242,7 +244,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-hist-detail { border-right: 1px solid var(--border); }
 .rb-hist-chart { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .rb-hist-chart.empty { align-items: center; justify-content: center; }
-.rb-hist-chart-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 12px 6px; }
+.rb-hist-chart-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 12px 6px; }
 .rb-hist-chart-body { flex: 1; min-height: 0; position: relative; }
 .rb-kform { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin-bottom: 8px; }
 .rb-kform label { display: flex; flex-direction: column; gap: 3px; color: var(--text-2); }
@@ -273,7 +275,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .sym-search.compact { width: 170px; }
 .sym-search input { width: 100%; }
 .sym-list { position: absolute; top: 100%; left: 0; z-index: 10001; margin: 2px 0 0; padding: 3px; list-style: none; width: max(100%, 320px); max-height: 360px; overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px var(--shadow); }
-.sym-list li { display: grid; grid-template-columns: 58px 1fr auto; gap: 8px; align-items: baseline; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+.sym-list li { display: grid; grid-template-columns: 58px 1fr auto; gap: 8px; align-items: center; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
 .sym-list li.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 .sym-list small { color: var(--text-3); }
 /* [2026-11-26] history rows (empty box): a head line and a remove button per row */
@@ -508,7 +510,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 
 /* current price window */
 .quote-win { display: flex; flex-direction: column; height: 100%; }
-.q-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--grid); flex-wrap: wrap; }
+.q-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--grid); flex-wrap: wrap; }
 .q-name { font-size: var(--fs); }
 .q-price { font-size: var(--fs); font-weight: 700; font-variant-numeric: tabular-nums; }
 .q-chg { font-size: var(--fs); font-weight: 600; margin-left: 8px; }
@@ -517,7 +519,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 /* [2026-11-12] NXT-tradable symbol mark */
 .nxt-tag { display: inline-block; padding: 0 4px; border-radius: 3px; font-size: calc(var(--fs) - 3px); font-weight: 700; line-height: 14px; letter-spacing: 0.2px; vertical-align: 1px; border: 1px solid var(--accent); color: var(--accent); }
 .q-main { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(250px, 1.2fr); gap: 8px; padding: 6px 8px; min-height: 0; overflow: auto; flex-shrink: 0; max-height: 62%; }
-.q-grid, .kv-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; align-content: start; font-size: var(--fs); }
+.q-grid, .kv-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; align-content: start; align-items: center; font-size: var(--fs); }
 .q-grid span, .kv-grid span { color: var(--text-3); white-space: nowrap; }
 .q-grid b, .kv-grid b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 table.ob { width: 100%; border-collapse: collapse; font-size: var(--fs); font-variant-numeric: tabular-nums; }
@@ -536,6 +538,13 @@ tr.cur .ob-p { outline: 1.5px solid var(--text-2); outline-offset: -2px; }
 tr.ob-total td { font-weight: 600; border-bottom: none; }
 .q-tabs { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-top: 1px solid var(--grid); border-bottom: 1px solid var(--grid); }
 .q-tab-body, .tab-scroll { flex: 1; min-height: 0; overflow: auto; }
+/* [2026-12-08] change from the previous close next to a price; trade list columns: drag to move, right edge to resize */
+.q-rate { font-weight: 400; font-size: calc(var(--fs) - 3px); }
+.q-trades th { position: sticky; cursor: grab; user-select: none; }
+.q-trades th.fit { width: 1%; }
+.q-trades th.col-drop { box-shadow: inset 2px 0 0 var(--accent); }
+.q-trades .col-resize { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
+.q-trades .col-resize:hover { background: color-mix(in srgb, var(--accent) 40%, transparent); }
 
 /* tables */
 .grid { width: 100%; border-collapse: collapse; font-size: var(--fs); font-variant-numeric: tabular-nums; }
