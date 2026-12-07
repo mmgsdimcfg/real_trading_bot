@@ -29,6 +29,9 @@
 // - [2026-11-23] type=feat (Guest mode (user 2026-11-23, guest.ts): auth:guest logs this PC in through another AutoBotHtsH (RemoteMarket,
 //   no realtime feed - the windows poll); guest:host* lets a KIS-logged-in PC relay its market calls to guests (GuestHost, off by
 //   default, port + password). Both the renderer and the guests go through callMarket() - the fixed list of inquiry methods)
+// - [2026-12-08] type=feat (Single instance (user 2026-12-08): a second start exits at once (app.exit before any window or service)
+//   and the running app's main window is restored / focused instead. The lock is per app folder, so a screen test with its own
+//   AUTOBOTHTSH_USERDATA still starts)
 import './importOnce';
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron';
 import { createRequire } from 'node:module';
@@ -67,6 +70,17 @@ app.on('browser-window-created', (_e, w) => {
 });
 
 let win: BrowserWindow | null = null;
+
+// [2026-12-08] one AutoBotHtsH at a time: a second start hands over to the running one (second-instance) and exits
+const singleLock = app.requestSingleInstanceLock();
+if (!singleLock) app.exit(0);
+app.on('second-instance', () => {
+  const w = win && !win.isDestroyed() ? win : BrowserWindow.getAllWindows()[0];
+  if (!w) return;
+  if (w.isMinimized()) w.restore();
+  w.show();
+  w.focus();
+});
 let backend: MarketBackend | null = null;
 let client: KisClient | null = null;
 let feed: Feed | null = null;
@@ -738,6 +752,7 @@ ipcMain.on('win-close', (e) => senderWin(e)?.close());
 ipcMain.handle('win-is-maximized', (e) => !!senderWin(e)?.isMaximized());
 
 void app.whenReady().then(() => {
+  if (!singleLock) return;   // [2026-12-08] a second instance never opens a window
   // [2026-11-30] Windows notifications from the renderer (index window alerts) need the installer's AppUserModelID
   if (process.platform === 'win32') app.setAppUserModelId('kr.xgraph.autobothtsh');
   createWindow();

@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - Each release-notes line is shown as a list: its text is split at top-level ", " / ". " / "; " / " - "
+ *   (not inside ( ) [ ] or "...") and every part gets its own "- " line under the NEW / FIX / UPD tag (user 2026-12-08: one long
+ *   paragraph was hard to read). Collapsed, each line is cut with "..."; "show all" wraps them
  * - [2026-12-02] type=feat owner=copilot - Colors: black / white / gray only (gray card #2E2E2E, white title / primary button / icon / progress
  *   bar, gray secondary button, NEW / FIX / UPD tags as white / gray / outline) - the new version name is the one colored thing (red
  *   #FF3B30 on black, in every stage). The stage is told by the icon and the title, no longer by blue / green / red
@@ -150,8 +153,9 @@
 .uh-notes-list { display:flex; flex-direction:column; gap:6px; max-height:74px; overflow:hidden; }
 .uh-notes.uh-wide .uh-notes-list { max-height:240px; overflow-y:auto; }
 .uh-note { display:flex; gap:8px; align-items:baseline; font-size:12.5px; line-height:1.35; color:#e6e6e6; }
-.uh-note span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.uh-notes.uh-wide .uh-note span:last-child { white-space:normal; }
+.uh-note-body { display:flex; flex-direction:column; gap:2px; min-width:0; flex:1; }
+.uh-item { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.uh-notes.uh-wide .uh-item { white-space:normal; }
 .uh-tag { flex:none; font-family:Consolas,monospace; font-size:9.5px; font-weight:700; padding:1px 6px; border-radius:6px; border:1px solid transparent; }
 .uh-tag.NEW { background:#ffffff; color:#000000; }
 .uh-tag.FIX { background:#8c8c8c; color:#000000; }
@@ -268,8 +272,32 @@
   function parseNotes(text) {
     return String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((l) => {
       const m = /^(NEW|FIX|UPD)\s*[:\-]\s*(.*)$/i.exec(l);
-      return m ? { tag: m[1].toUpperCase(), text: m[2] } : { tag: 'UPD', text: l.replace(/^[-*•]\s*/, '') };
+      const n = m ? { tag: m[1].toUpperCase(), text: m[2] } : { tag: 'UPD', text: l.replace(/^[-*•]\s*/, '') };
+      n.items = splitItems(n.text);
+      return n;
     });
+  }
+
+  /* [2026-12-08] one note text -> its parts: split at ", " / ". " / "; " / " - " outside ( ) [ ] and "..." */
+  function splitItems(text) {
+    const s = String(text || '');
+    const out = [];
+    const push = (x) => { const v = x.trim().replace(/[.,;]$/, '').trim(); if (v) out.push(v); };
+    let cur = '';
+    let depth = 0;
+    let quoted = false;
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === '"') quoted = !quoted;
+      else if (!quoted && (c === '(' || c === '[')) depth++;
+      else if (!quoted && (c === ')' || c === ']') && depth > 0) depth--;
+      const top = !quoted && depth === 0;
+      if (top && (c === ',' || c === '.' || c === ';') && s[i + 1] === ' ') { push(cur); cur = ''; i++; continue; }
+      if (top && c === ' ' && s[i + 1] === '-' && s[i + 2] === ' ') { push(cur); cur = ''; i += 2; continue; }
+      cur += c;
+    }
+    push(cur);
+    return out.length ? out : [s.trim()];
   }
 
   function render() {
@@ -297,10 +325,16 @@
       const tag = document.createElement('span');
       tag.className = `uh-tag ${n.tag}`;
       tag.textContent = n.tag;
-      const txt = document.createElement('span');
-      txt.textContent = n.text;
-      txt.title = n.text;
-      row.append(tag, txt);
+      const body = document.createElement('div');
+      body.className = 'uh-note-body';
+      for (const item of n.items) {
+        const line = document.createElement('div');
+        line.className = 'uh-item';
+        line.textContent = n.items.length > 1 ? `- ${item}` : item;
+        line.title = item;
+        body.appendChild(line);
+      }
+      row.append(tag, body);
       e.list.appendChild(row);
     }
     e.meta.textContent = !info.portable && info.size ? t('sizeLine', { size: mb(info.size) }) : '';
