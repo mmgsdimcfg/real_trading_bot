@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-08] type=feat (user 2026-12-08) 일별 tab columns move / resize like the trade list (shared MovableHead, opts.dcols /
+//   opts.dw, 일자 fits its text by default)
 // - [2026-12-08] type=feat (user 2026-12-08) 시가 / 고가 / 저가 / 가중평균가 / 상한가 / 하한가 and every trade price show their change
 //   from the previous close; trade list columns can be moved (drag the header) and resized (drag its right edge, double click = default),
 //   kept per window (opts.tcols / opts.tw); 시각 is as wide as its text by default; the header row is centred vertically
@@ -291,7 +293,7 @@ export function QuoteWindow({ win }: { win: Win }) {
       </div>
       <div className="q-tab-body">
         {tab === 'trades' && <TradesTable win={win} trades={trades} prev={prev} />}
-        {tab === 'daily' && <DailyTab code={code} />}
+        {tab === 'daily' && <DailyTab win={win} code={code} />}
         {tab === 'investor' && <InvestorPanel win={win} inTab />}
       </div>
     </div>
@@ -302,7 +304,7 @@ export function QuoteWindow({ win }: { win: Win }) {
 // (double click there = default). Order and widths are kept per window (opts.tcols / opts.tw). By default 시각 is only as wide as
 // its text (th.fit) and the other columns share the rest
 type TCol = 'time' | 'price' | 'chg' | 'vol' | 'str';
-const TCOLS: Record<TCol, { label: string; num?: boolean }> = {
+const TCOLS: Record<TCol, ColDef> = {
   time: { label: '시각' },
   price: { label: '체결가', num: true },
   chg: { label: '대비', num: true },
@@ -325,15 +327,19 @@ export function moveCol<K>(order: K[], from: K, to: K): K[] {
   return out;
 }
 
-function TradesTable({ win, trades, prev }: { win: Win; trades: TradeTick[]; prev?: number }) {
-  const order = colOrder<TCol>(win.opts.tcols, TCOL_ORDER);
-  const saved = (win.opts.tw || {}) as Partial<Record<TCol, number>>;
-  const [drag, setDrag] = useState<{ key: TCol; w: number } | null>(null);
-  const [over, setOver] = useState<TCol | null>(null);
-  const width = (k: TCol) => (drag?.key === k ? drag.w : saved[k]);
-  const setOpts = useStore.getState().setOpts;
+type ColDef = { label: string; num?: boolean };
 
-  const startResize = (e: React.MouseEvent, k: TCol) => {
+/** a table header whose columns move (drag a header) and resize (drag its right edge, double click = default). Order and widths
+ *  are kept in the window's opts under oKey / wKey; the fit column is only as wide as its text until a width is set */
+function MovableHead<K extends string>({ win, cols, order, oKey, wKey, fit }: { win: Win; cols: Record<K, ColDef>; order: K[]; oKey: string; wKey: string; fit?: K }) {
+  const saved = (win.opts[wKey] || {}) as Partial<Record<K, number>>;
+  const [drag, setDrag] = useState<{ key: K; w: number } | null>(null);
+  const [over, setOver] = useState<K | null>(null);
+  const width = (k: K) => (drag?.key === k ? drag.w : saved[k]);
+  const setOpts = useStore.getState().setOpts;
+  const mime = `text/x-qcol-${oKey}`;
+
+  const startResize = (e: React.MouseEvent, k: K) => {
     e.preventDefault();
     e.stopPropagation();
     const th = (e.currentTarget as HTMLElement).parentElement as HTMLElement;
@@ -348,17 +354,59 @@ function TradesTable({ win, trades, prev }: { win: Win; trades: TradeTick[]; pre
       window.removeEventListener('mousemove', move);
       window.removeEventListener('mouseup', up);
       setDrag(null);
-      if (w !== w0) setOpts(win.id, { tw: { ...saved, [k]: w } });
+      if (w !== w0) setOpts(win.id, { [wKey]: { ...saved, [k]: w } });
     };
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   };
-  const resetWidth = (k: TCol) => {
+  const resetWidth = (k: K) => {
     const next = { ...saved };
     delete next[k];
-    setOpts(win.id, { tw: next });
+    setOpts(win.id, { [wKey]: next });
   };
 
+  return (
+    <thead>
+      <tr>
+        {order.map((k) => {
+          const w = width(k);
+          return (
+            <th
+              key={k}
+              className={`${cols[k].num ? 'num' : ''}${k === fit && w === undefined ? ' fit' : ''}${over === k ? ' col-drop' : ''}`}
+              style={w !== undefined ? { width: w, minWidth: w } : undefined}
+              draggable
+              title="끌어서 칼럼 이동 · 오른쪽 경계를 끌어 넓이 조절 (두 번 누르면 기본 넓이)"
+              onDragStart={(e) => {
+                e.dataTransfer.setData(mime, k);
+                e.dataTransfer.effectAllowed = 'move';
+              }}
+              onDragOver={(e) => {
+                if (!e.dataTransfer.types.includes(mime)) return;
+                e.preventDefault();
+                setOver(k);
+              }}
+              onDragLeave={() => setOver((v) => (v === k ? null : v))}
+              onDrop={(e) => {
+                e.preventDefault();
+                setOver(null);
+                const from = e.dataTransfer.getData(mime) as K;
+                if (cols[from]) setOpts(win.id, { [oKey]: moveCol(order, from, k) });
+              }}
+              onDragEnd={() => setOver(null)}
+            >
+              {cols[k].label}
+              <span className="col-resize" onMouseDown={(e) => startResize(e, k)} onDoubleClick={() => resetWidth(k)} />
+            </th>
+          );
+        })}
+      </tr>
+    </thead>
+  );
+}
+
+function TradesTable({ win, trades, prev }: { win: Win; trades: TradeTick[]; prev?: number }) {
+  const order = colOrder<TCol>(win.opts.tcols, TCOL_ORDER);
   const cell = (k: TCol, t: TradeTick) => {
     switch (k) {
       case 'time':
@@ -380,45 +428,9 @@ function TradesTable({ win, trades, prev }: { win: Win; trades: TradeTick[]; pre
         return <td key={k} className="num">{t.strength !== undefined ? fmtNum(t.strength) : ''}</td>;
     }
   };
-
   return (
-    <table className="grid q-trades">
-      <thead>
-        <tr>
-          {order.map((k) => {
-            const w = width(k);
-            return (
-              <th
-                key={k}
-                className={`${TCOLS[k].num ? 'num' : ''}${k === 'time' && w === undefined ? ' fit' : ''}${over === k ? ' col-drop' : ''}`}
-                style={w !== undefined ? { width: w, minWidth: w } : undefined}
-                draggable
-                title="끌어서 칼럼 이동 · 오른쪽 경계를 끌어 넓이 조절 (두 번 누르면 기본 넓이)"
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('text/x-qcol', k);
-                  e.dataTransfer.effectAllowed = 'move';
-                }}
-                onDragOver={(e) => {
-                  if (!e.dataTransfer.types.includes('text/x-qcol')) return;
-                  e.preventDefault();
-                  setOver(k);
-                }}
-                onDragLeave={() => setOver((v) => (v === k ? null : v))}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setOver(null);
-                  const from = e.dataTransfer.getData('text/x-qcol') as TCol;
-                  if (TCOLS[from]) setOpts(win.id, { tcols: moveCol(order, from, k) });
-                }}
-                onDragEnd={() => setOver(null)}
-              >
-                {TCOLS[k].label}
-                <span className="col-resize" onMouseDown={(e) => startResize(e, k)} onDoubleClick={() => resetWidth(k)} />
-              </th>
-            );
-          })}
-        </tr>
-      </thead>
+    <table className="grid q-cols">
+      <MovableHead win={win} cols={TCOLS} order={order} oKey="tcols" wKey="tw" fit="time" />
       <tbody>
         {trades.map((t, i) => (
           <tr key={i}>{order.map((k) => cell(k, t))}</tr>
@@ -428,33 +440,48 @@ function TradesTable({ win, trades, prev }: { win: Win; trades: TradeTick[]; pre
   );
 }
 
-function DailyTab({ code }: { code: string }) {
+// [2026-12-08] (user 2026-12-08) 일별 columns move / resize like the trade list (opts.dcols / opts.dw); 일자 fits its text by default
+type DCol = 'date' | 'close' | 'chg' | 'pct' | 'vol' | 'fnet' | 'frate';
+const DCOLS: Record<DCol, ColDef> = {
+  date: { label: '일자' },
+  close: { label: '종가', num: true },
+  chg: { label: '대비', num: true },
+  pct: { label: '등락률', num: true },
+  vol: { label: '거래량', num: true },
+  fnet: { label: '외국인 순매수', num: true },
+  frate: { label: '외인 소진율', num: true },
+};
+const DCOL_ORDER: DCol[] = ['date', 'close', 'chg', 'pct', 'vol', 'fnet', 'frate'];
+
+function DailyTab({ win, code }: { win: Win; code: string }) {
   const d = useCall<DailyRow[]>('daily', [code], 60000);
   if (d.error) return <div className="empty small">{d.error}</div>;
+  const order = colOrder<DCol>(win.opts.dcols, DCOL_ORDER);
+  const cell = (k: DCol, r: DailyRow) => {
+    const ud = upDown(Math.sign(r.change));
+    switch (k) {
+      case 'date':
+        return <td key={k} className="mono">{ymd(r.date)}</td>;
+      case 'close':
+        return <td key={k} className={`num ${ud}`}>{fmtInt(r.close)}</td>;
+      case 'chg':
+        return <td key={k} className={`num ${ud}`}>{fmtInt(r.change)}</td>;
+      case 'pct':
+        return <td key={k} className={`num ${ud}`}>{fmtPct(r.changePct)}</td>;
+      case 'vol':
+        return <td key={k} className="num">{fmtInt(r.volume)}</td>;
+      case 'fnet':
+        return <td key={k} className={`num ${upDown(Math.sign(r.foreignNet || 0))}`}>{fmtInt(r.foreignNet)}</td>;
+      case 'frate':
+        return <td key={k} className="num">{fmtNum(r.foreignRate)}%</td>;
+    }
+  };
   return (
-    <table className="grid">
-      <thead>
-        <tr>
-          <th>일자</th>
-          <th className="num">종가</th>
-          <th className="num">대비</th>
-          <th className="num">등락률</th>
-          <th className="num">거래량</th>
-          <th className="num">외국인 순매수</th>
-          <th className="num">외인 소진율</th>
-        </tr>
-      </thead>
+    <table className="grid q-cols">
+      <MovableHead win={win} cols={DCOLS} order={order} oKey="dcols" wKey="dw" fit="date" />
       <tbody>
         {(d.data || []).map((r) => (
-          <tr key={r.date}>
-            <td className="mono">{ymd(r.date)}</td>
-            <td className={`num ${upDown(Math.sign(r.change))}`}>{fmtInt(r.close)}</td>
-            <td className={`num ${upDown(Math.sign(r.change))}`}>{fmtInt(r.change)}</td>
-            <td className={`num ${upDown(Math.sign(r.change))}`}>{fmtPct(r.changePct)}</td>
-            <td className="num">{fmtInt(r.volume)}</td>
-            <td className={`num ${upDown(Math.sign(r.foreignNet || 0))}`}>{fmtInt(r.foreignNet)}</td>
-            <td className="num">{fmtNum(r.foreignRate)}%</td>
-          </tr>
+          <tr key={r.date}>{order.map((k) => cell(k, r))}</tr>
         ))}
       </tbody>
     </table>
