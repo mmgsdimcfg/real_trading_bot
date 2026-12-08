@@ -477,6 +477,40 @@ class SessionCloseTest(Base):
         last = self.records()[-1]
         self.assertEqual((last["reason"], last["exit"], last["estimated"]), ("close_regular", 10290.0, True))
 
+    def test_restart_after_the_close_uses_the_krx_quote_not_the_buy_price(self):
+        # [2026-12-08] review 20261208: 15:32 restart, no tick file -> 7 positions were closed at the morning's buy price - 1 tick
+        r = self.runner()
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        r2 = self.runner()                                                        # restarted: no price seen yet
+        r2.quote_source = lambda code: 10600.0
+        self.assertEqual(r2.session_close(self.at("15:33")), 1)
+        last = self.records()[-1]
+        self.assertEqual((last["reason"], last["exit"], last["fill"], last.get("estimated")), ("close_regular", 10600.0, "quote", None))
+
+    def test_restart_without_a_quote_waits_and_final_still_closes(self):
+        r = self.runner()
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        r2 = self.runner()
+        r2.quote_source = mock.Mock(side_effect=[None, RuntimeError("net"), None])
+        self.assertEqual(r2.session_close(self.at("15:33")), 0)                   # only the restored buy price: retried
+        self.assertIn("010060", r2.positions)
+        self.assertEqual(r2.session_close(self.at("15:33", 30)), 0)               # failed 30 s ago: not asked again yet
+        self.assertEqual(r2.quote_source.call_count, 1)
+        self.assertEqual(r2.session_close(self.at("19:00"), final=True), 1)       # asked (fails - never raises), then the last
+        self.assertEqual(r2.quote_source.call_count, 2)                           # chance: buy price - 1 tick
+        last = self.records()[-1]
+        self.assertEqual((last["exit"], last["fill"], last["estimated"]), (10290.0, "last", True))
+
+    def test_quote_is_not_used_when_the_tick_file_has_a_print(self):
+        r = self.runner()
+        r.tick_feed = self.feed()
+        r.tick_feed.last_print.return_value = (10500.0, self.at("15:19", 58))
+        r.quote_source = mock.Mock(return_value=10600.0)
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        self.assertEqual(r.session_close(self.at("15:32")), 1)
+        self.assertEqual(self.records()[-1]["exit"], 10490.0)
+        r.quote_source.assert_not_called()
+
     def test_regular_close_prefers_the_last_regular_print_of_the_tick_file(self):
         r = self.runner()
         r.tick_feed = self.feed()

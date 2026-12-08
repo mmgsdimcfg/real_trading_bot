@@ -21,6 +21,12 @@ g011 tick files of the watchlist, writes decisions to entry_engine_YYYYMMDD.json
 Parameters: r028_entry_engine.yaml (+ r001 ENTRY_ENGINE_CONFIG overrides).
 
 Update log
+- [2026-12-08] type=fix owner=claude
+    summary: (사용자 승인, 매매 검토 20261208) 재시작 뒤 그날 틱 파일을 처음부터 다시 읽으며 생긴 후보(신호 t1 < 서비스 시작)가 첫 평가에서
+      만료될 때 NO_EVAL 대신 REPLAY_BEFORE_START 로 남긴다 (12/08 만료 284건 중 189건이 재시작 직후 묶음). EntryEngine.live_from
+      (종목별, 비어 있으면 예전과 같음)을 EntryShadowRunner.step 이 종목 틱을 처음 읽은 때 채운다 (재시작, 감시 목록 새 종목 모두).
+    impact: live shadow 기록만 (주문 없음)
+    compatibility: backward-compatible (만료 사유 값 하나 추가)
 - [2026-11-15] type=feat owner=claude
     summary: 신규 - 매수 엔진 3단계(봉 생성, 신호, 필터, Edge AI 게이트, 결정, 주문 계획, 지연 기록) + r003 shadow 서비스.
       기본 구성은 g034 2단계 결과(3분 레짐 + 60/120틱 SEQ, VWAP 0~1.5 %, 09:05~14:00).
@@ -692,6 +698,11 @@ class EntryEngine:
         self.intrabar = bool(params["signal"]["intrabar"])
         self.confirm_prints = int(params["signal"]["intrabar_confirm_prints"])
         self.codes: dict[str, _CodeState] = {}
+        # [2026-12-08] (review 20261208) per code, when the shadow runner began reading it live: a candidate whose signal (t1) is
+        # older came from the catch-up read of the day's tick file (after a restart, or a symbol that joined the watch list) and
+        # was never judged live - it expires as REPLAY_BEFORE_START, not NO_EVAL (189 of 12/08's 284 expiries were restart
+        # bursts). Empty = off (sim / tests)
+        self.live_from: dict[str, datetime] = {}
 
     def state(self, code: str) -> _CodeState:
         st = self.codes.get(code)
@@ -779,7 +790,9 @@ class EntryEngine:
             if c is None:
                 continue
             if now > c.expires:
-                out.append(EntryDecision(st.code, "EXPIRED", now, st.builder.price_at(now.timestamp()), c.last_reason or "NO_EVAL",
+                _lf = self.live_from.get(st.code)
+                _why = c.last_reason or ("REPLAY_BEFORE_START" if _lf is not None and c.t1 < _lf else "NO_EVAL")
+                out.append(EntryDecision(st.code, "EXPIRED", now, st.builder.price_at(now.timestamp()), _why,
                                          c.series, c.t0, c.p0, c.t1, c.p1))
                 st.cand = None
                 continue
@@ -1037,6 +1050,7 @@ class EntryShadowRunner:
         for code in set(self.engine.codes) | set(self.tails):
             if code not in new:
                 self.engine.codes.pop(code, None)
+                self.engine.live_from.pop(code, None)   # [2026-12-08] coming back = read from the start again (catch-up)
                 self.tails.pop(code, None)
                 self._last_cand.pop(code, None)
                 self.latency.engine_end(code, "UNWATCHED")
@@ -1060,7 +1074,12 @@ class EntryShadowRunner:
             try:
                 if code not in self.tails:
                     self._open(code)
-                self.engine.on_prints(code, self.tails[code].poll())
+                _prints = self.tails[code].poll()
+                if _prints and code not in self.engine.live_from:
+                    # [2026-12-08] the first poll that reads anything is the catch-up of the day (Codex: not the open - a file
+                    # missing / locked at first would leave its catch-up untagged)
+                    self.engine.live_from[code] = now
+                self.engine.on_prints(code, _prints)
                 st = self.engine.codes.get(code)
                 c = st.cand if st else None
                 if c is not None and self._last_cand.get(code) != (c.series, c.t1):

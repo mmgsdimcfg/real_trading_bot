@@ -49,6 +49,24 @@ class TurnScanTest(unittest.TestCase):
             got.append(n)
         self.assertEqual(got, [("A", False), ("B", False), ("C", False)])
 
+    def test_recheck_due_is_read_only(self):
+        # [2026-12-08] the VWAP fast lane asks it between its symbols
+        c = Clock()
+        s = self.scan(["A", "B"], c)
+        self.assertEqual(s.next(), ("A", False))
+        self.assertFalse(s.recheck_due())
+        self.assertTrue(s.request("A", c()))
+        c.adv(10)
+        self.assertFalse(s.recheck_due())            # 10 s: not yet
+        c.adv(6)
+        self.assertTrue(s.recheck_due())
+        self.assertTrue(s.recheck_due())             # nothing taken
+        self.assertEqual(s.next(), ("A", True))
+        self.assertFalse(s.recheck_due())
+        s.request("B", c())
+        c.adv(60)
+        self.assertFalse(s.recheck_due())            # past the deadline: not due (next() drops it)
+
     def test_recheck_comes_before_the_next_code_once_due(self):
         c = Clock()
         s = self.scan(["A", "B", "C", "D"], c)
@@ -130,6 +148,22 @@ class VwapFastLaneTest(unittest.TestCase):
         self.assertFalse(due(9, 30, 20))    # once a minute
         self.assertFalse(due(9, 31, 1))
         self.assertTrue(due(9, 31, 40))     # a late turn still runs it for that minute
+
+    def test_a_rest_interrupted_by_a_recheck_goes_on_in_the_same_minute_only(self):
+        # [2026-12-08] review 20261208: the fast lane yields to a due rule re-check and judges the rest right after it
+        st = {}
+        at = lambda m, s: datetime(2026, 12, 8, 10, m, s)
+        codes = lambda: ["A", "B", "C", "D"]
+        got, start, used = r003.vwap_fast_lane_take(at(21, 3), st, 2, True, codes)
+        self.assertEqual((got, start, used), (["A", "B", "C", "D"], at(21, 3), 0.0))
+        r003.vwap_fast_lane_defer(st, got[2:], start, 8.0)               # re-check due before C, 8 s used
+        self.assertEqual(r003.vwap_fast_lane_take(at(21, 13), st, 2, True, codes), (["C", "D"], at(21, 3), 8.0))
+        self.assertEqual(r003.vwap_fast_lane_take(at(21, 20), st, 2, True, codes), (None, None, 0.0))   # done for the minute
+        r003.vwap_fast_lane_defer(st, ["D"], at(21, 3))
+        self.assertEqual(r003.vwap_fast_lane_take(at(22, 4), st, 2, True, codes), (codes(), at(22, 4), 0.0))  # old rest dropped
+        r003.vwap_fast_lane_defer(st, ["D"], at(22, 4))
+        self.assertEqual(r003.vwap_fast_lane_take(at(22, 10), st, 2, False, codes), (None, None, 0.0))  # off: nothing
+        self.assertNotIn("rest", st)
 
     def test_only_the_vwap_targets_of_the_turn(self):
         self.assertEqual(r003.vwap_fast_lane_codes(["000001", "000002", "000003"], {"000003", "000001", "999999"}),

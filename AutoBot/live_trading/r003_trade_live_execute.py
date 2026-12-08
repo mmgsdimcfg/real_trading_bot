@@ -20,6 +20,14 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-08] type=fix owner=claude
+    summary: (사용자 승인, 매매 검토 20261208) ① VWAP 빠른 판정이 종목 사이마다 TurnScan.recheck_due() 를 보고, 규칙 _022 재확인
+      때가 되면 남은 종목을 이번 분에 미뤄 두고(vwap_fast_lane_defer) 재확인을 먼저 하게 한 뒤 이어서 판정한다(vwap_fast_lane_take,
+      25초 상한은 처음 시작부터). 12/08 24.3초 빠른 판정 때문에 15초 재확인이 33~37초로 밀렸다. 판정 조건·한도·주문 경로 무변경.
+      ② r022 / r029 가상 러너에 quote_source(_krx_quote_for_paper: KIS 현재가, KRX)를 넘긴다 - 틱 파일 없는 종목의 15:20 청산가.
+      ③ 정규장 마감 뒤 잔량 / 이전 r003 미체결 매수 취소 로그가 실제 전략(VWAP / Edge)의 태그·이름을 쓴다 ([EDGE LIVE] 로 찍히던 VWAP).
+    impact: live (빠른 판정 순서만), paper (청산가), 로그
+    compatibility: backward-compatible
 - [2026-12-08] type=feat owner=claude
     summary: 사용자 결정 - EdgeOnlyRunner 에 r001 EDGE_TIME_EXIT 를 time_exit 로 넘긴다 (Edge AI 시간 경과 청산, 기본 끔).
     impact: paper (r003 재시작 후)
@@ -2678,6 +2686,13 @@ class TurnScan:
             return True
         return False
 
+    def recheck_due(self) -> bool:
+        """[2026-12-08] (review 20261208) a re-check is due now (read only: nothing is taken, expired or dropped). The VWAP fast
+        lane asks it between its symbols and lets the main loop take the re-check first (12/08: a 24.3 s fast lane turned the
+        15 s re-check into 33 - 37 s)"""
+        now = self.clock()
+        return any(p[0] <= now <= p[1] for p in self.pending)
+
     def next(self):
         while True:
             now = self.clock()
@@ -2722,6 +2737,27 @@ def vwap_fast_lane_due(now: datetime, state: dict, confirm_delay_s: float) -> bo
         return False
     state["minute"] = minute
     return True
+
+
+def vwap_fast_lane_take(now: datetime, state: dict, confirm_delay_s: float, enabled: bool, codes_fn):
+    """[2026-12-08] (review 20261208) what the VWAP fast lane judges now: (codes, start, used_s) or (None, None, 0.0).
+    The rest a rule re-check interrupted (vwap_fast_lane_defer) in the same minute comes first, with its first start (the log's
+    label) and the seconds the lane already used this minute (the time cap is the lane's own time, without the re-check's); else
+    the new minute's codes once it is due (vwap_fast_lane_due). A rest of an earlier minute is dropped."""
+    rest = state.pop("rest", None)
+    minute = now.replace(second=0, microsecond=0)
+    if not enabled:
+        return None, None, 0.0
+    if rest and rest[0] == minute and rest[1]:
+        return list(rest[1]), rest[2], float(rest[3])
+    if vwap_fast_lane_due(now, state, confirm_delay_s):
+        return list(codes_fn()), now, 0.0
+    return None, None, 0.0
+
+
+def vwap_fast_lane_defer(state: dict, codes, start: datetime, used_s: float = 0.0) -> None:
+    """[2026-12-08] keep the fast lane's codes not judged yet for this minute (vwap_fast_lane_take), with the seconds it used"""
+    state["rest"] = (start.replace(second=0, microsecond=0), list(codes), start, float(used_s))
 
 
 def vwap_fast_lane_codes(codes, targets) -> list[str]:
@@ -3322,6 +3358,20 @@ def _edge_score_for_vwap(code: str, frame_1m, now: datetime) -> dict | None:
         return None
 
 
+def _krx_quote_for_paper(code: str) -> float | None:
+    """[2026-12-08] (review 20261208) r022 / r029 paper runners: the KRX quote of a symbol (from 15:30 on = the day's close) for the
+    regular session close of a symbol that has no tick file. KIS inquire-price, J market only; None on any failure"""
+    # [2026-12-08 Codex] the KRX market only (J): an integrated (UN) after-market price is not the KRX close
+    try:
+        df = dsf.inquire_price(env_dv=KIS_ENV_DV, fid_cond_mrkt_div_code="J", fid_input_iscd=str(code).zfill(6))
+        if df is None or df.empty:
+            return None
+        v = float(df.iloc[-1].get("stck_prpr"))
+        return v if v > 0 else None
+    except Exception:
+        return None
+
+
 def _make_vwap_paper_runner(date_str: str):
     """[2026-11-27] VWAP trade paper runner (r029) - None unless r001 VWAP_TRADE_MODE == "paper" (or today's VWAP paper positions are
     still open: close-only). No orders; a failure only disables it."""
@@ -3336,6 +3386,7 @@ def _make_vwap_paper_runner(date_str: str):
             # [2026-12-07] (Codex review) the after-market paper check uses the day's open / VWAP of the KRX quote, as the live one
             _vr.day_ref = lambda _c, _n: fetch_day_ref_prices(str(_c).zfill(6), _n, False)
             _vr.edge_scorer = _edge_score_for_vwap   # [2026-12-08] Edge AI probability of a signal bar, trace only
+            _vr.quote_source = _krx_quote_for_paper   # [2026-12-08] (review 20261208) regular close without a tick file
         return _vr
     except Exception as exc:
         log(f"  [VWAP PAPER  ] init failed: {exc}")
@@ -3407,6 +3458,8 @@ def _make_edge_only_runner(date_str: str):
         runner.collector_feed = runner.tick_feed if collector else None
         # [2026-12-08] (user) the feature history of a symbol without a tick file, after a restart: KIS 1m bars in the background
         runner.history_source = _MINUTE_HISTORY.get
+        # [2026-12-08] (review 20261208) the regular close of a symbol without a tick file: the KRX quote (= the close from 15:30 on)
+        runner.quote_source = _krx_quote_for_paper
         runner.collector_poll_s = float(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_POLL_SECONDS", 5) or 0)
         log(f"  [EDGE ONLY   ] paper mode enabled (no orders) | min_prob={EDGE_ONLY_MIN_PROB} "
             f"max_positions={EDGE_ONLY_MAX_POSITIONS} max_entries={EDGE_ONLY_MAX_ENTRIES_PER_DAY} | "
@@ -5415,9 +5468,11 @@ class TradingAPI:
                     continue
                 if str(no).strip().lstrip("0") in _tracked.get(code, set()):
                     continue                      # this run tracks the order itself (_edge_cancel_buy)
+                # [2026-12-08] (review 20261208) the order's own strategy in the log (a VWAP order was written as "Edge")
+                _sp = _side_spec(d.get("strategy"))
                 org = str(d.get("order_org_no") or "").strip()
                 if not org:
-                    log(f"  [EDGE LIVE   ] {_sym_label(code)} | 이전 r003 의 Edge 매수 주문 {no} - 취소 식별자 없음, 직접 확인 필요")
+                    log(f"{_sp.tag} {_sym_label(code)} | 이전 r003 의 {_sp.ko} 매수 주문 {no} - 취소 식별자 없음, 직접 확인 필요")
                     continue
                 try:
                     res = dsf.order_rvsecncl(
@@ -5425,9 +5480,9 @@ class TradingAPI:
                         orgn_odno=str(no), ord_dvsn="00", rvse_cncl_dvsn_cd="02", ord_qty=str(int(d.get("qty", 0) or 0)),
                         ord_unpr="0", qty_all_ord_yn="Y", excg_id_dvsn_cd=str(d.get("exchange") or "KRX"))
                 except Exception as exc:
-                    log(f"  [EDGE LIVE   ] {_sym_label(code)} | 이전 r003 의 Edge 매수 주문 {no} 취소 오류: {exc}")
+                    log(f"{_sp.tag} {_sym_label(code)} | 이전 r003 의 {_sp.ko} 매수 주문 {no} 취소 오류: {exc}")
                     continue
-                log(f"  [EDGE LIVE   ] {_sym_label(code)} | 이전 r003 의 Edge 매수 주문 {no} 잔량 취소 "
+                log(f"{_sp.tag} {_sym_label(code)} | 이전 r003 의 {_sp.ko} 매수 주문 {no} 잔량 취소 "
                     + ("요청" if _order_succeeded(res) else f"거부(이미 종결 가능): {_extract_order_error_detail(res)}"))
 
     def settle_edge_pending_by_ledger(self, now: datetime) -> None:
@@ -8935,6 +8990,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
 
     _vw_paper_at: dict[str, datetime] = {}
+    _vw_paper_wall: dict[str, datetime] = {}   # [2026-12-08 Codex] wall clock of each symbol's last paper step (stale deferred steps)
 
     def _vwap_paper_due(now: datetime, nxt: bool) -> bool:
         """[2026-12-07 Gemini round 2] the VWAP paper runner judges at this time (regular session, or an NXT session it trades) -
@@ -8955,6 +9011,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
         if _prev is not None and now < _prev:
             now = _prev
         _vw_paper_at[_k] = now
+        _vw_paper_wall[_k] = datetime.now()
         if not _vwap_paper_due(now, nxt):
             return
         if is_nxt_session(now) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J":
@@ -9246,7 +9303,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             _edge_live_manage(api, _ec, watch_map.get(_ec) or _SYMBOL_NAME_MAP.get(_ec) or _ec, current_dt,
                                               nxt_map[_ec] if _ec in nxt_map else is_nxt_tradeable(_ec))
                         elif api.edge_quantity(_ec) > 0:
-                            _edge_note(api, _ec, "left", f"  [EDGE LIVE   ] {_sym_label(_ec)} | 정규장 마감 뒤 Edge 잔량 "
+                            # [2026-12-08] (review 20261208) the holding strategy's tag / name (a VWAP holding was written as Edge)
+                            _sp = _side_spec(r023.side_of(getattr(api, "_fills", None), _ec) or r023.EDGE)
+                            _edge_note(api, _ec, "left", f"{_sp.tag} {_sym_label(_ec)} | 정규장 마감 뒤 {_sp.ko} 잔량 "
                                                          f"{api.edge_quantity(_ec)}주 - 다음 정규장에서 청산 (확인 필요)", 1800.0)
                     except Exception as exc:
                         log(f"  [EDGE LIVE   ] {_sym_label(_ec)} close error: {exc}")
@@ -9337,15 +9396,29 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 # right after each 1-minute bar closes, the VWAP target symbols get their VWAP judgement first instead of waiting for
                 # their place in a 2 - 3 minute turn. Same conditions / limits / order path (_edge_live_try_buy); a bar is judged once
                 # (bar_seen), so the main loop's later look at the symbol in the same minute does not judge it again.
-                if (VWAP_FAST_LANE and vwap_live.get("enabled") and is_regular_session(datetime.now())
-                        and vwap_fast_lane_due(datetime.now(), _VWAP_FAST_STATE, CANDLE_CONFIRM_DELAY_SECONDS)):
-                    _fl_start = datetime.now()
+                # [2026-12-08] (review 20261208) a rule re-check that comes due during the fast lane goes first: the fast lane stops
+                # between two symbols, keeps the rest for this minute (vwap_fast_lane_take) and goes on in the next step
+                _fl_codes, _fl_start, _fl_used = vwap_fast_lane_take(
+                    datetime.now(), _VWAP_FAST_STATE, CANDLE_CONFIRM_DELAY_SECONDS,
+                    VWAP_FAST_LANE and vwap_live.get("enabled") and is_regular_session(datetime.now()),
+                    lambda: vwap_fast_lane_codes(iter_codes, _METHOD_TARGETS.get(r023.VWAP)))
+                _fl_yield = False
+                if _fl_codes is not None:
                     _fl_n = 0
                     _fl_paper: list = []   # [2026-12-07 Codex round 2] paper steps run after the real-order checks (no delay for them)
-                    for _fc in vwap_fast_lane_codes(iter_codes, _METHOD_TARGETS.get(r023.VWAP)):
-                        if (datetime.now() - _fl_start).total_seconds() > VWAP_FAST_LANE_MAX_SECONDS:
+                    _fl_chunk = datetime.now()
+                    for _fi, _fc in enumerate(_fl_codes):
+                        # [2026-12-08 Codex] the cap is the lane's own time in this minute: a resumed rest has what the first run
+                        # left (the re-check's time is not counted)
+                        if _fl_used + (datetime.now() - _fl_chunk).total_seconds() > VWAP_FAST_LANE_MAX_SECONDS:
                             break
                         if _nxt_force_exit_pending(datetime.now(), liquidation_state, api):
+                            break
+                        if _scan.recheck_due():
+                            vwap_fast_lane_defer(_VWAP_FAST_STATE, _fl_codes[_fi:], _fl_start,
+                                                 _fl_used + (datetime.now() - _fl_chunk).total_seconds())
+                            log(f"  [VWAP FAST   ] 규칙 재확인 먼저 - 남은 {len(_fl_codes) - _fi}종목은 이어서 판정")
+                            _fl_yield = True
                             break
                         _fpos = api.get_open_positions().get(_fc)
                         if ((_fpos is not None and int(_fpos.get("quantity", 0) or 0) > 0) or api.has_pending_order(_fc)
@@ -9375,11 +9448,20 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             _fl_paper.append((_fc, _fname, _fdt, _fnxt, float(_fprice)))
                         except Exception as exc:
                             log(f"  [VWAP FAST   ] {_sym_label(_fc)} error: {exc}")
-                    for _fp in _fl_paper:
-                        _vwap_paper_feed(*_fp)
+                    # [2026-12-08 Codex] yielding: the paper steps of what was judged wait until the re-check is done
+                    _VWAP_FAST_STATE.setdefault("paper", []).extend(_fl_paper)
                     log(f"  [VWAP FAST   ] {_fl_start:%H:%M:%S} VWAP 대상 {_fl_n}종목 판정 "
-                        f"({(datetime.now() - _fl_start).total_seconds():.1f}s)")
-                if api.buy_flow_waits:           # [2026-12-06] rule buys waiting for trade flow: checked every symbol step
+                        f"({(datetime.now() - _fl_chunk).total_seconds():.1f}s)")
+                if not _fl_yield:
+                    for _fp in _VWAP_FAST_STATE.pop("paper", None) or []:
+                        # [2026-12-08 Codex] a step deferred over a re-check is dropped when the symbol got a newer one meanwhile
+                        # (its old price after a newer fill could book a wrong exit)
+                        _fw = _vw_paper_wall.get(str(_fp[0]).zfill(6))
+                        if _fw is not None and _fw > _fp[2]:
+                            continue
+                        _vwap_paper_feed(*_fp)
+                # [2026-12-08 Codex] right after a yield the due re-check is taken first (the flow waits come in the next step)
+                if api.buy_flow_waits and not _fl_yield:   # [2026-12-06] rule buys waiting for trade flow: every symbol step
                     _poll_flow_waits()
                 _next = _scan.next()
                 for _dc, _dr in _scan.dropped:

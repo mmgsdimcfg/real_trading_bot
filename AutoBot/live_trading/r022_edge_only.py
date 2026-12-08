@@ -33,6 +33,14 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-08] type=fix owner=claude
+    summary: (사용자 승인, 매매 검토 20261208) 정규장 마감 청산(close_regular)의 가격 - 틱 파일이 없는 종목은 단일가 / 마지막 정규장
+      체결이 없어 _known_price 로 갔고, 15:32 재시작 뒤에는 복원된 매수 기록가(아침 가격) - 1틱으로 청산됐다 (12/08 7건, 합계 약 15%p
+      낮게 기록). 이제 그 앞에 quote_source(r003: KIS 현재가, KRX)를 쓴다 (fill "quote", 15:30 전이면 estimated). 복원된 매수가밖에 없고
+      시세도 못 받으면 final 이 아닌 한 다음 턴에 다시 시도한다 (실패한 종목은 60초 안에 다시 묻지 않음 - KIS 호출 한도, Codex).
+      quote_source 가 없으면 예전과 같다.
+    impact: paper (Edge AI / VWAP 가상 청산가만, 주문 경로 무변경)
+    compatibility: backward-compatible
 - [2026-12-08] type=feat owner=claude
     summary: (사용자 요청) 틱 파일이 없는 종목도 이력 채움 - _with_history 가 틱 파일 다음으로 history_source(r003: KIS 1분봉을
       백그라운드로 받아 둔 것, 받기 전에는 None)를 쓴다
@@ -561,6 +569,9 @@ class EdgeOnlyRunner:
     # [2026-12-07] (user 2026-12-07) r001 DAY_CLOSE_ENABLED, set by r003: False = no 15:20 / 19:59:50 session close - the positions
     # stay open with their exits (tp / sl / time) and move into the next day's file (carry_open_days), as the real holdings
     day_close = True
+    # [2026-12-08] (review 20261208) code -> the symbol's KRX quote (r003 sets it: KIS inquire-price, J market). The regular close of a
+    # symbol without a tick file uses it before the last price seen / the restored buy price. None = not used (as before)
+    quote_source: Callable[[str], float | None] | None = None
 
     def __init__(self, model_dir: Path, data_root: Path, out_dir: Path, date_str: str, log: Callable[[str], None], config,
                  min_prob: float = 0.0, max_positions: int = 3, max_entries: int = 10, model=None,
@@ -899,6 +910,31 @@ class EdgeOnlyRunner:
         except Exception:
             return None
 
+    QUOTE_RETRY_S = 60.0   # [2026-12-08 Codex] a failed quote of a symbol is not asked again within this (KIS rate limit)
+
+    def _quote_price(self, code: str, now: datetime) -> float | None:
+        """[2026-12-08] the KRX quote from quote_source (r003: KIS inquire-price), None without it / on any failure / while a
+        failed quote of the symbol is less than QUOTE_RETRY_S old"""
+        src = getattr(self, "quote_source", None)
+        if not callable(src):
+            return None
+        wait = self.__dict__.setdefault("_quote_next", {})
+        nxt = wait.get(code)
+        if nxt is not None and now < nxt:
+            return None
+        px = None
+        try:
+            px = src(code)
+            px = float(px) if px is not None and float(px) > 0 else None
+        except Exception as exc:
+            self._safe_log(f"{TAG} {code} quote error: {type(exc).__name__}: {exc}")
+            px = None
+        if px is None:
+            wait[code] = now + timedelta(seconds=self.QUOTE_RETRY_S)
+        else:
+            wait.pop(code, None)
+        return px
+
     def _known_price(self, code: str, pos: dict) -> float | None:
         """the last price seen for the symbol, else the buy record's price (after a restart)"""
         px = (self.sym_state.get(code) or {}).get("price") or pos.get("last_px")
@@ -913,7 +949,8 @@ class EdgeOnlyRunner:
         ends). `codes` limits it to those symbols (an exit check of one symbol).
         - regular close (15:20): filled at the closing auction print (read from 15:30 on). Until AUCTION_WAIT_UNTIL the position
           waits for it (final: waits up to wait_s, not past AUCTION_WAIT_UNTIL, polling every 5 s); after that it is closed at the
-          day's last regular print, else the last price seen / the buy record's price - 1 tick, marked estimated
+          day's last regular print, else [2026-12-08] the KRX quote of quote_source (fill "quote"; only the restored buy price and
+          no quote yet: retried next turn unless final), else the last price seen / the buy record's price - 1 tick, estimated
         - NXT close (19:59:50): the NXT price seen in the last PRICE_FRESH_S - 1 tick, else the last known price (estimated)
         final=True closes every open position. A failed EXIT write keeps the position (retried next turn). Returns how many were
         closed. Never raises."""
@@ -974,7 +1011,21 @@ class EdgeOnlyRunner:
                 return self._close(code, now, "close_regular", float(px), fill="auction")
             if not final and t < AUCTION_WAIT_UNTIL:
                 return False                      # the auction print comes at 15:30
-            last = self._last_regular_print(code) or self._known_price(code, pos)
+            last = self._last_regular_print(code)
+            if last is None:
+                # [2026-12-08] (review 20261208) a symbol without a tick file: the KIS quote (from 15:30 on = the day's close) before
+                # the last price seen / the buy record's price - after a 15:32 restart that was the morning's buy price (7 paper
+                # positions closed 15%p too low on 12/08)
+                q = self._quote_price(code, now)
+                if q is not None:
+                    return self._close(code, now, "close_regular", q, fill="quote",
+                                       estimated=True if t < AUCTION_PRINT_FROM else None)
+                seen = (self.sym_state.get(code) or {}).get("price")
+                if not seen and not final and callable(getattr(self, "quote_source", None)):
+                    # only the restored buy price is known and the quote failed: try again next turn (final still closes)
+                    self._safe_log(f"{TAG} {code} close_regular: no quote yet - retry next turn")
+                    return False
+                last = self._known_price(code, pos)
             if last is None:
                 self._safe_log(f"{TAG} {code} close_regular: no price - position kept")
                 return False

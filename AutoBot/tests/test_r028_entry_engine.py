@@ -416,6 +416,23 @@ class ScenarioTest(unittest.TestCase):
             decisions += eng.evaluate(DAY + timedelta(seconds=s0 + i), CODE)
         return c, s0, decisions
 
+    def test_candidate_from_the_catch_up_read_expires_as_replay(self):
+        """[2026-12-08] review 20261208: after a restart the day's ticks are read again; a candidate born before the service
+        started and never judged live expires as REPLAY_BEFORE_START, not NO_EVAL (live_from None keeps NO_EVAL)."""
+        for live_from, want in ((None, "NO_EVAL"), ("after", "REPLAY_BEFORE_START")):
+            prints, *_ = uptrend_then_dip()
+            eng = EntryEngine(self.base())
+            k = 0
+            while eng.codes.get(CODE) is None or eng.codes[CODE].cand is None:
+                eng.on_print(CODE, prints[k])
+                k += 1
+            c = eng.codes[CODE].cand
+            late = c.expires + timedelta(seconds=1)
+            if live_from:
+                eng.live_from[CODE] = late
+            out = eng.evaluate(late, CODE)
+            self.assertEqual([(d.action, d.reason) for d in out], [("EXPIRED", want)])
+
     def test_3_late_signal_after_rise_is_given_up(self):
         """+0.8 % jump right after the signal: the chase limit (0.3 % over T0 / T1) refuses until the signal expires."""
         _c, _s0, decisions = self.run_with_tail(lambda i, p1: p1 * 1.008, 120)

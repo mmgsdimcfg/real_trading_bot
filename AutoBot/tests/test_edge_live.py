@@ -729,6 +729,20 @@ class EdgeLiveTest(unittest.TestCase):
         # an order price is not a fill price
         self.assertEqual(r023._row_price({"ord_unpr": "10000", "tot_ccld_qty": "1"}), 0.0)
 
+    def test_a_recovered_vwap_buy_is_logged_as_vwap(self):
+        # [2026-12-08] review 20261208: a VWAP order left open by an earlier run was written as "[EDGE LIVE] ... Edge 매수 주문"
+        api = _api(r023.new_fill_state())
+        api.order_holds = {"041460": {"side": "buy", "order_detail": {"0013239500": {
+            "date": DAY, "side": "buy", "qty": 2, "strategy": r023.VWAP, "order_org_no": "91", "exchange": "KRX"}}}}
+        lines = []
+        with mock.patch.object(r003.dsf, "order_rvsecncl", create=True, return_value={"rt_cd": "0"}), \
+                mock.patch.object(r003, "log", side_effect=lines.append):
+            api._cancel_recovered_edge_buys(DAY)
+        cancel_lines = [x for x in lines if "0013239500" in x]
+        self.assertEqual(len(cancel_lines), 1)
+        self.assertIn("[VWAP LIVE   ]", cancel_lines[0])
+        self.assertIn("VWAP 매수 주문", cancel_lines[0])
+
     def test_the_cancel_of_a_recovered_edge_buy_is_tried_again_and_its_identifiers_are_saved_at_once(self):
         api = _api(r023.new_fill_state())
         api.order_holds = {"005930": {"side": "buy", "order_detail": {"201": {"date": DAY, "side": "buy", "qty": 9, "strategy": r023.EDGE,
