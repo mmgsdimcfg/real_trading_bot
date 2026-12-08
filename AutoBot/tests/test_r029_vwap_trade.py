@@ -301,3 +301,29 @@ class FactoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EdgeScorerTraceTest(unittest.TestCase):
+    """[2026-12-08] (user) edge_scorer: the Edge AI probability of a VWAP signal bar goes into its trace row only"""
+
+    def test_signal_bar_trace_carries_the_edge_probability_and_the_buy_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = r029.VwapPaperRunner(Path(d), "20261127", lambda m: None, P, lambda code, now: tick())
+            r.trace_enabled = True
+            r.edge_scorer = lambda code, store, now: {"edge_prob": 0.33, "edge_thr": 0.3}
+            rows = []
+            with mock.patch("r030_strategy_trace.trace", lambda *a, **k: rows.append((a[6], k))):
+                r.on_symbol("005930", "삼성전자", NOW, bars(RISING), 103.1)
+            self.assertTrue(any(k.get("edge_prob") == 0.33 and k.get("edge_thr") == 0.3 for _s, k in rows), rows)
+            recs = [json.loads(x) for x in (Path(d) / "vwap_paper_20261127.jsonl").read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([(x["event"], x["prob"]) for x in recs], [("ENTRY", None)])
+
+    def test_a_failing_scorer_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = r029.VwapPaperRunner(Path(d), "20261127", lambda m: None, P, lambda code, now: tick())
+
+            def boom(*a):
+                raise RuntimeError("x")
+            r.edge_scorer = boom
+            r.on_symbol("005930", "삼성전자", NOW, bars(RISING), 103.1)
+            self.assertTrue((Path(d) / "vwap_paper_20261127.jsonl").exists())

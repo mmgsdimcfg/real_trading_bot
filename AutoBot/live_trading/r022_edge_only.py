@@ -33,6 +33,17 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-08] type=fix owner=claude
+    summary: (사용자 결정) r003 재시작 직후 1분봉 프레임이 최근 29봉뿐이라 저장소가 특징 이력 창(90봉)에 못 미쳐 Edge AI 판정이
+      약 90분 동안 no_history 였다. 이력 창에 못 미치면 수집기 KRX 틱 파일(tick_feed.bars, poll 의 done 표시는 그대로)에서
+      저장소 첫 봉 이전 봉을 채운다 (_with_history). 이미 충분하거나 틱 파일이 없으면 종전 그대로. score_now 도 같이 사용
+    impact: live (가상 매매 Edge AI 판정이 재시작 직후에도 이력을 가짐 - 틱 수집기 구독 종목만). 실제 주문 경로 무변경
+    compatibility: backward-compatible
+- [2026-12-08] type=feat owner=claude
+    summary: score_now(code, frame_1m, now) - 다른 신호(VWAP)가 산 봉의 Edge AI 확률을 _check_entry 와 같은 방법으로 계산만
+      한다 (사용자 요청: VWAP 매매 매수 확률 구간별). 단계 / 트레이스 / 후보 / 포지션 / 봉 저장소 무변경, 예외는 None
+    impact: 기록만 (매수 / 매도 판정 무변경, KIS 호출 없음)
+    compatibility: backward-compatible (새 메서드)
 - [2026-12-08] type=feat owner=claude
     summary: 사용자 결정 - time_exit (r001 EDGE_TIME_EXIT, r003 가 넘김): False 면 가상 보유분에 시간 경과(라벨 horizon) 청산을 하지
       않는다 (익절 / 손절 / 장 마감만). status 에 time_exit. VWAP 가상(r029)은 기본 True 그대로.
@@ -696,6 +707,28 @@ class EdgeOnlyRunner:
         self.exploring = cut is not None   # [2026-12-07] no model cut: the exploration cut of paper trading
         return cut if cut is not None else float(t)
 
+    def _with_history(self, code: str, store: pd.DataFrame, now: datetime) -> pd.DataFrame:
+        """[2026-12-08] (user 2026-12-08) r003's 1m frame can hold only the latest bars (29 after a restart): the store then did not
+        reach back to the feature history window (r011.history_window_start) and every prediction was "no_history" until enough
+        bars had come in one by one (about 90 minutes after an r003 restart). The KRX tick file of the collector (tick_feed.bars,
+        the day's regular-session prints) fills the bars BEFORE the store's first bar; the store's own bars are kept as they are.
+        A store that already reaches the window start, no tick feed, or no file: unchanged. Never raises."""
+        try:
+            if store is None or store.empty or store.index[0] <= r011.history_window_start(store.index[-1]):
+                return store
+            fn = getattr(getattr(self, "tick_feed", None), "bars", None)
+            tb = fn(code, now) if callable(fn) else None
+            if tb is None or tb.empty:
+                return store
+            older = tb[(tb.index < store.index[0]) & (tb.index.normalize() == pd.Timestamp(store.index[0]).normalize())]
+            if older.empty:
+                return store
+            merged = pd.concat([older[["open", "high", "low", "close", "volume"]], store])
+            return merged[~merged.index.duplicated(keep="last")].sort_index()
+        except Exception as exc:
+            self._safe_log(f"{TAG} {code} history from the tick file failed: {type(exc).__name__}: {exc}")
+            return store
+
     def _append(self, code: str, raw: pd.DataFrame) -> pd.DataFrame:
         old = self.bars.get(code)
         merged = raw if old is None or old.empty else pd.concat([old, raw[raw.index > old.index[-1]]])
@@ -1002,6 +1035,9 @@ class EdgeOnlyRunner:
         if raw is None or raw.empty:
             return
         store = self._append(code, raw)
+        filled = self._with_history(code, store, now)      # [2026-12-08] short frame: the day's earlier bars from the tick file
+        if filled is not store:
+            self.bars[code] = store = filled
         key = store.index[-1]
         if self.last_bar.get(code) == key:
             return  # no new completed bar
@@ -1147,6 +1183,59 @@ class EdgeOnlyRunner:
         except Exception as exc:
             self.log(f"{TAG} candidate log write failed ({type(exc).__name__}: {exc})")
         self._stage(code, "candidate", p)
+
+    def score_now(self, code: str, frame_1m, now: datetime) -> dict | None:
+        """[2026-12-08] (user 2026-12-08: VWAP 매매 매수 확률 구간별) the model's probability for the symbol's last completed
+        regular-session 1-minute bar, asked the way _check_entry asks it - for a buy another signal made (r029 VWAP paper, r003
+        VWAP live). A record only: no stage, no trace row, no candidate row, no position, the runner's bar store is not touched.
+        The hybrid trigger is evaluated only to fill the trigger features (edge_trig = whether it fired). None when it cannot be
+        asked (NXT session, short history window, no model) or on any error - self.score_why says which. Never raises."""
+        self.score_why = ""
+        try:
+            if nxt_session_of(now.time()) is not None:
+                self.score_why = "nxt_session"
+                return None                       # the model reads regular-session bars only
+            store = r011.session_raw_1min(frame_1m, now.date())
+            # r003's frame may hold only the latest bars (no 09:01 history window): the day's bars this runner kept for the symbol
+            # (its own store, read - never changed here) with the frame's newer bars on top
+            kept = self.bars.get(code)
+            if kept is not None and not kept.empty:
+                newer = store[store.index > kept.index[-1]] if store is not None and not store.empty else None
+                store = kept if newer is None or newer.empty else pd.concat([kept, newer])
+            store = self._with_history(code, store, now)   # read only: the runner's store is not replaced here
+            if store is None or store.empty or len(store) < r011.MIN_SESSION_BARS:
+                self.score_why = f"bars={0 if store is None else len(store)}"
+                return None
+            frames = self._frames(store, "regular")
+            threshold = self._threshold()
+            if frames is None or threshold is None:
+                self.score_why = ("no_history" if frames is None else "no_model") + (
+                    f" (bars {len(store)} {pd.Timestamp(store.index[0]):%H:%M}~{pd.Timestamp(store.index[-1]):%H:%M}, "
+                    f"frame {len(frame_1m)} from {pd.Timestamp(frame_1m.index[0]):%m-%d %H:%M})")
+                return None
+            m1_all = r011.fast_indicators(store)
+            last = m1_all.iloc[-1]
+            info: dict = {}
+            trig, _reason = r011.hybrid_trigger_with_context(m1_all.iloc[-TRIGGER_CACHE_BARS:], r011.completed_3min(m1_all),
+                                                             float(last["close"]), info)
+            if code not in self._daily:
+                self._daily[code] = r011.load_daily_features(self.data_root, code, self.date_str)
+            full_session = pd.Timestamp(store.index[0]).time() <= dt_time(9, 2)
+            day_open = float(store["open"].iloc[0]) if full_session else float("nan")
+            vol = store["volume"].astype(float)
+            vwap = float((store["close"].astype(float) * vol).sum() / vol.sum()) if full_session and vol.sum() > 0 else float("nan")
+            feats = r011.compute_features(frames[0], frames[1], pd.Timestamp(store.index[-1]), float(last["close"]),
+                                          self._prev_close_of(code), day_open, vwap, self._daily[code], self.config,
+                                          trigger_info=info)
+            prob, meta = self.model.predict_with_meta(feats)
+            if prob is None or not r011.valid_prob(prob):
+                self.score_why = "no_prob"
+                return None
+            return {"edge_prob": round(float(prob), 6), "edge_thr": round(float(threshold), 6), "edge_trig": bool(trig),
+                    "edge_bar": pd.Timestamp(store.index[-1]).strftime("%H:%M"), "edge_model": (meta or {}).get("model_id")}
+        except Exception as exc:
+            self.score_why = f"{type(exc).__name__}: {exc}"[:160]
+            return None
 
     def _check_entry(self, code: str, name: str, now: datetime, price: float, store: pd.DataFrame, group: str = "watch",
                      block: str | None = None, session: str = "regular") -> None:
@@ -1409,6 +1498,22 @@ class CollectorTickFeed:
         frame = pd.DataFrame([st["buckets"][k] for k in done], columns=["open", "high", "low", "close", "volume"],
                              index=pd.DatetimeIndex([ends[k] for k in done]))
         return frame, st["price"]
+
+    def bars(self, code: str, now: datetime) -> pd.DataFrame | None:
+        """[2026-12-08] every confirmed 1m bar of the day so far (end-labeled), WITHOUT moving poll()'s "done" mark - the history
+        backfill of EdgeOnlyRunner._with_history reads it beside poll_orphans. None when the file has no bar yet."""
+        st = self.state.setdefault(code, self._new())
+        self._read(code, st)
+        if not st["buckets"]:
+            return None
+        cutoff = pd.Timestamp(now - timedelta(seconds=self.confirm_delay_s)).floor("1min")
+        base = datetime.strptime(self.date_str, "%Y%m%d")
+        ends = {k: pd.Timestamp(base + timedelta(hours=int(k[:2]), minutes=int(k[2:]) + 1)) for k in st["buckets"]}
+        done = [k for k in sorted(st["buckets"]) if ends[k] <= cutoff]
+        if not done:
+            return None
+        return pd.DataFrame([st["buckets"][k] for k in done], columns=["open", "high", "low", "close", "volume"],
+                            index=pd.DatetimeIndex([ends[k] for k in done]))
 
 
 def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:

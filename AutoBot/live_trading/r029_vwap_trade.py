@@ -27,6 +27,11 @@ app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-08] type=feat owner=claude
+    summary: edge_scorer (r003 이 넣음): VWAP 신호가 통과한 봉에서 Edge AI 확률을 계산해 트레이스 행에 edge_prob / edge_thr /
+      edge_trig / edge_bar / edge_model 로 같이 기록 (사용자 요청: VWAP 매매 매수 확률 구간별). 판정에는 쓰지 않음
+    impact: 기록만 (가상 매수 판정 무변경). edge_scorer None = 종전 그대로
+    compatibility: backward-compatible (트레이스 행에 키 추가)
 - [2026-12-07] type=fix owner=claude
     summary: Codex 검토(실매수 / 가상 병행) - NXT 장후 가상 판정이 실전과 같은 당일 기준을 쓴다: 정규장 봉이 09:02 뒤부터 있으면
       (앞 봉 누락) 종전엔 no_history 로 끝났으나, 실전(r005 _v09)처럼 KRX 시세의 당일 시가 / VWAP(runner.day_ref, r003
@@ -224,6 +229,8 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
     """r022's paper book (store, limits, exits, session close, status file, restore) with the VWAP signal as the entry"""
     FILE_PREFIX = FILE_PREFIX
     TRACE_STRATEGY = "vwap"
+    # [2026-12-08] (code, store, now) -> {edge_prob, ...} | None - the Edge AI probability of a signal bar, a record only (r003)
+    edge_scorer: Callable[[str, pd.DataFrame, datetime], dict | None] | None = None
 
     def __init__(self, out_dir: Path, date_str: str, log: Callable[[str], None], params: VwapParams,
                  tick_eval: Callable[[str, datetime], object] | None, max_positions: int = 3, max_entries: int = 20,
@@ -375,6 +382,14 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         if not ok:
             self._stage(code, stage)
             return
+        # [2026-12-08] (user 2026-12-08) the Edge AI probability of this bar, recorded with the trace row (never used to decide)
+        if getattr(self, "edge_scorer", None) is not None:
+            try:
+                _es = self.edge_scorer(code, store, now)
+                if isinstance(_es, dict) and _es:
+                    self._trace_info = {**(self._trace_info or {}), **_es}
+            except Exception:
+                pass
         reason = (f"VWAP_gap={info.get('vwap_gap_pct'):+.2f}%_{'MA5' if info.get('ma5_up') else 'BBMID'}_UP_{info.get('tick')}"
                   f"@{pd.Timestamp(info.get('tick_cross')).strftime('%H:%M:%S') if info.get('tick_cross') else '-'}")
         # [2026-12-07] the NXT sessions buy at once (+1 tick), as the live NXT buy (best ask, no resting limit)

@@ -636,3 +636,85 @@ class FundNameTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScoreNowTest(Base):
+    """[2026-12-08] (user) score_now: the Edge AI probability of a bar another signal bought - a record only"""
+
+    def test_scores_the_last_bar_without_touching_the_book(self):
+        r = self.runner(prob=0.37)
+        out = r.score_now("005930", frame(40), self.at("09:41"))
+        self.assertEqual((out["edge_prob"], out["edge_thr"], out["edge_trig"], out["edge_model"]), (0.37, 0.45, True, "test"))
+        self.assertEqual(out["edge_bar"], "09:40")
+        self.assertEqual((r.positions, r.sym_state, r.bars, self.records()), ({}, {}, {}, []))
+
+    def test_none_in_nxt_with_few_bars_or_on_errors(self):
+        r = self.runner(prob=0.37)
+        self.assertIsNone(r.score_now("005930", frame(3), self.at("09:04")))
+        self.assertIsNone(r.score_now("005930", frame(40), datetime(2026, 11, 12, 8, 30, 5)))
+
+        class Boom(FakeModel):
+            def predict_with_meta(self, feats):
+                raise RuntimeError("x")
+        self.assertIsNone(self.runner(model=Boom(0.5)).score_now("005930", frame(40), self.at("09:41")))
+
+
+class ScoreNowKeptBarsTest(Base):
+    """[2026-12-08] r003's frame with only the latest bars: score_now uses the bars the runner kept (and leaves them as they were)"""
+
+    def test_short_frame_uses_the_kept_day(self):
+        r = self.runner(prob=0.37)
+        full = frame(40)
+        r.bars["005930"] = full.iloc[:38].copy()
+        short = full.iloc[30:]                     # 09:31.. only: no 09:01 history window alone
+        out = r.score_now("005930", short, self.at("09:41"))
+        self.assertIsNotNone(out, getattr(r, "score_why", ""))
+        self.assertEqual(out["edge_bar"], "09:40")
+        self.assertEqual(len(r.bars["005930"]), 38)
+
+
+class HistoryBackfillTest(Base):
+    """[2026-12-08] (user) a short r003 frame (after a restart): the day's earlier bars come from the tick file feed"""
+
+    class Feed:
+        def __init__(self, bars):
+            self.b = bars
+            self.calls = 0
+
+        def bars(self, code, now):
+            self.calls += 1
+            return self.b
+
+    def test_short_frame_is_filled_and_predicts(self):
+        full = frame(120)                          # 09:01 .. 11:00
+        r = self.runner(prob=0.6)
+        r.tick_feed = self.Feed(full.iloc[:100])
+        r.on_symbol("005930", "삼성전자", self.at("11:01"), full.iloc[-29:], float(full["close"].iloc[-1]))
+        self.assertEqual(r.sym_state["005930"]["stage"], "bought")
+        self.assertEqual(r.bars["005930"].index[0], full.index[0])
+        self.assertEqual(len(r.bars["005930"]), 120)
+
+    def test_without_feed_or_with_enough_bars_nothing_changes(self):
+        full = frame(120)
+        r = self.runner(prob=0.6)
+        r.on_symbol("005930", "삼성전자", self.at("11:01"), full.iloc[-29:], float(full["close"].iloc[-1]))
+        self.assertEqual(r.sym_state["005930"]["stage"], "no_history")
+        r2 = self.runner(prob=0.6)
+        r2.tick_feed = self.Feed(full)
+        r2.on_symbol("005930", "삼성전자", self.at("11:01"), full, float(full["close"].iloc[-1]))
+        self.assertEqual(r2.tick_feed.calls, 0)
+
+    def test_feed_bars_keep_poll_done_mark(self):
+        import r022_edge_only as m
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "005930.csv"
+            head = ("recv_ts,code,bsop_date,trade_time,price,cntg_vol,acml_vol,ccld_dvsn,seln_cntg_csnu,shnu_cntg_csnu,askp1,bidp1,"
+                    "hour_cls_code,venue,session")
+            rows = [f"2026-11-12T00:00:00.000,005930,{DAY},{t},{px},1,{i + 1},1,0,0,0,0,0,KRX,regular"
+                    for i, (t, px) in enumerate([("090010", 100), ("090110", 101), ("090210", 102)])]
+            p.write_text(head + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+            f = m.CollectorTickFeed(Path(d), DAY, 2.0)
+            b = f.bars("005930", datetime(2026, 11, 12, 9, 3, 5))
+            self.assertEqual(len(b), 3)
+            fr, _ = f.poll("005930", datetime(2026, 11, 12, 9, 3, 5))
+            self.assertEqual(len(fr), 3)               # poll still returns the bars: bars() did not set "done"

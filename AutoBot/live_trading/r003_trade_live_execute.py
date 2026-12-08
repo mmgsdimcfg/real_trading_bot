@@ -3237,6 +3237,30 @@ def _make_v2_shadow_runner(date_str: str):
         return None
 
 
+# [2026-12-08] (user 2026-12-08: VWAP 매매 매수 확률 구간별) the Edge AI paper runner (r022) of the day, used only to compute the
+# Edge AI probability of a VWAP signal bar for the trace (strategy_eval_vwap edge_prob ...) - never for a buy decision
+_EDGE_SCORER_RUNNER = None
+_EDGE_SCORE_LOGGED: set = set()
+
+
+def _edge_score_for_vwap(code: str, frame_1m, now: datetime) -> dict | None:
+    """[2026-12-08] the Edge AI probability of the VWAP signal bar (r022 score_now), or None (no Edge AI paper runner, NXT, too
+    few bars, any error). A record only: never raises, never changes a decision."""
+    try:
+        runner = _EDGE_SCORER_RUNNER
+        fn = getattr(runner, "score_now", None)
+        out = fn(str(code).zfill(6), frame_1m, now) if callable(fn) else None
+        if out is None:                           # why not: once per symbol / reason / day (a log line only)
+            why = "Edge AI 가상 매매 러너 없음" if runner is None else str(getattr(runner, "score_why", "") or "?")
+            key = (now.strftime("%Y%m%d"), str(code).zfill(6), why)
+            if key not in _EDGE_SCORE_LOGGED:
+                _EDGE_SCORE_LOGGED.add(key)
+                log(f"  [VWAP LIVE   ] {str(code).zfill(6)}_ | Edge AI 확률 기록 안 됨 | {why}")
+        return out
+    except Exception:
+        return None
+
+
 def _make_vwap_paper_runner(date_str: str):
     """[2026-11-27] VWAP trade paper runner (r029) - None unless r001 VWAP_TRADE_MODE == "paper" (or today's VWAP paper positions are
     still open: close-only). No orders; a failure only disables it."""
@@ -3250,6 +3274,7 @@ def _make_vwap_paper_runner(date_str: str):
             _vr.targets = _METHOD_TARGETS["vwap"]  # [2026-11-27] VWAP_TARGET_CODES: new paper entries only on listed codes
             # [2026-12-07] (Codex review) the after-market paper check uses the day's open / VWAP of the KRX quote, as the live one
             _vr.day_ref = lambda _c, _n: fetch_day_ref_prices(str(_c).zfill(6), _n, False)
+            _vr.edge_scorer = _edge_score_for_vwap   # [2026-12-08] Edge AI probability of a signal bar, trace only
         return _vr
     except Exception as exc:
         log(f"  [VWAP PAPER  ] init failed: {exc}")
@@ -7972,6 +7997,10 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
         except Exception:
             pass
         return False
+    if strategy == r023.VWAP:                     # [2026-12-08] (user) the Edge AI probability of this bar, trace row only
+        _es = _edge_score_for_vwap(norm, frame_1m, current_dt)
+        if _es:
+            ctx.side_eval = {**(ctx.side_eval if isinstance(getattr(ctx, "side_eval", None), dict) else {}), **_es}
     log(f"{_sp.tag} {symbol_label} | 매수 신호 | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
     if api.place_buy_order(code, price, ctx.qty, current_dt, nxt_tradeable, ctx.session,
                            buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy):
@@ -8836,6 +8865,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
         buy_services.tick_trigger = tick_feed.evaluate
     v2_shadow = _make_v2_shadow_runner(date_str)
     edge_only = _make_edge_only_runner(date_str)
+    global _EDGE_SCORER_RUNNER
+    _EDGE_SCORER_RUNNER = edge_only           # [2026-12-08] VWAP signal bars: Edge AI probability for the trace
     vwap_paper = _make_vwap_paper_runner(date_str)   # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper"
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
@@ -9033,6 +9064,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             reentry_state = api.live_state.setdefault("reentry", {})  # 새 날짜 live_state 기준으로 재바인딩
             v2_shadow = _make_v2_shadow_runner(date_str)  # [2026-10-23] V2 shadow state is per day
             edge_only = _make_edge_only_runner(date_str)  # [2026-11-12] Edge-AI-only paper state is per day
+            _EDGE_SCORER_RUNNER = edge_only
             vwap_paper = _make_vwap_paper_runner(date_str)   # [2026-11-27] VWAP paper state is per day
             if exit_shadow is not None:  # [2026-11-15] previous day's open virtual copies end as INCOMPLETE
                 try:
