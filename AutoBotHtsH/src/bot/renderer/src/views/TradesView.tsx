@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) above the fills: the VWAP real sells by the Edge AI
+ *   probability r003 computed on their buy signal bar (strategy_eval_vwap edge_prob) - PaperView ProbBandTable / useVwapEdgeProbs
  * - [2026-11-04] type=feat - Trade results from YYYYMMDD_buy_sell.log: headline numbers, cumulative realized P&L over the day,
  *   P&L by sell condition, and the trade table (Korean convention: gain red, loss blue)
  * - [2026-11-30] type=feat - (user 2026-11-30) the 가상 rows / cells follow "제세금 포함" per method like the real ones: on = net
@@ -39,7 +41,8 @@ import { textWidth } from '../../../shared/labelLanes';
 import { sideExitKo, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import type { PaperBook, PaperTrade } from '../../../shared/paper';
 import { peek, put } from '../dataCache';
-import { usePaperBudget } from './PaperView';
+import { ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
+import { edgeProbAt, probBuckets } from '../../../shared/paper';
 import { paperAsOf } from '../../../shared/paper';
 import { activeRuleUnit, liveNotes, unitInfos } from '../../../shared/methodUnits';
 import { isYmd, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
@@ -132,6 +135,21 @@ export function TradesView() {
           return { ...t, pnlKrw: can ? netKrw(t.buyPrice!, t.price, t.qty, net) : t.pnlKrw, pnlPct: can ? netPct(t.buyPrice!, t.price, t.qty, net) : t.pnlPct };
         }),
     [trades, net],
+  );
+  // [2026-12-08] (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) the VWAP real sells by the Edge AI probability r003 computed
+  // on their buy signal bar (strategy_eval_vwap edge_prob, mode live; the row at or before the buy fill within 5 min)
+  const vwapSells = useMemo(() => sells.filter((t) => strategyOfTrade(t) === 'vwap' && !t.paper && !t.hand && t.buyTs !== undefined), [sells]);
+  const vwapEdge = useVwapEdgeProbs(day, useMemo(() => [...new Set(vwapSells.map((t) => t.code))], [vwapSells]), tick, 'live');
+  const vwapBands = useMemo(
+    () =>
+      vwapEdge.day === day
+        ? probBuckets(
+            vwapSells.map((t) => ({ t, prob: edgeProbAt(vwapEdge.rows[t.code] || [], t.buyTs!, 5 * 60_000) })),
+            0.02,
+            (x) => (Number.isFinite(x.t.pnlPct as number) ? (x.t.pnlPct as number) : undefined),
+          )
+        : [],
+    [vwapSells, vwapEdge, day],
   );
   const total = sells.reduce((a, t) => a + (t.pnlKrw || 0), 0);
   const wins = sells.filter((t) => (t.pnlKrw || 0) > 0).length;
@@ -671,6 +689,19 @@ export function TradesView() {
           </div>
         </div>
       </div>
+      {vwapBands.length > 0 && (
+        <>
+          <h4>VWAP 실제 매매 - Edge AI 확률 구간별 ({vwapBands.reduce((a, b) => a + b.n, 0)} / {vwapSells.length}건)</h4>
+          <ProbBandTable
+            bands={vwapBands}
+            cut={vwapEdge.thr}
+            krwOf={(x) => (Number.isFinite(x.t.pnlKrw as number) ? (x.t.pnlKrw as number) : undefined)}
+            labels={{ wins: '이익 / 손실', winRate: '승률', mean: `평균 ${net ? '순수익률' : '수익률'}`, krw: net ? '순손익' : '손익' }}
+            krwTip="매도 체결의 실현 손익 합계"
+            edgeNote
+          />
+        </>
+      )}
       <div className="table-wrap">
         <ColReset cols={tradeCols} />
         <table {...colTable(tradeCols, 'grid')}>

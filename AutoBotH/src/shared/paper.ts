@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user) edgeProbAt: the Edge AI probability of a symbol just before a time, from the day's Edge trace (VWAP
+ *   book trades have no probability of their own)
  * - [2026-12-08] type=feat - (user) probBuckets generic over any row with a prob (AutoBotHtsH 반등감시 history: alert -> now)
  * - [2026-12-08] type=feat - (user) probBuckets: closed trades by buy probability (0.02 wide bands) - count, wins, win rate, mean rate
  * - [2026-12-08] type=feat - (user) EDGE_TIME_EXIT in the Edge AI settings (time exit on / off, default off), status time_exit -> timeExit
@@ -1000,6 +1002,20 @@ export interface ProbBucket<T = PaperTrade> {
   trades: T[];
 }
 /** pctOf: the rate a trade counts with (default its closed netPct; the 가상 보유 table passes the evaluation at the current price) */
+/** [2026-12-08] (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) the Edge AI probability the paper runner gave the symbol last at or
+ *  before `at` (rows: that symbol's Edge trace rows with a probability, oldest first), when it is at most maxGapMs older; else undefined */
+export function edgeProbAt(rows: { ts: number; prob: number }[], at: number, maxGapMs = 10 * 60_000): number | undefined {
+  let lo = 0;
+  let hi = rows.length - 1;
+  let hit = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].ts <= at) (hit = mid), (lo = mid + 1);
+    else hi = mid - 1;
+  }
+  return hit >= 0 && at - rows[hit].ts <= maxGapMs ? rows[hit].prob : undefined;
+}
+
 export function probBuckets<T extends { prob?: number } = PaperTrade>(
   trades: T[],
   width = 0.02,

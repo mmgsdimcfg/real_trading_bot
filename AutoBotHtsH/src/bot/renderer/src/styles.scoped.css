@@ -836,6 +836,9 @@
 .bot-root .price-head h4 { margin: 0; }
 .bot-root .price-head .seg button { padding: 2px 10px; font-size: var(--fs); }
 .bot-root .price-head select { padding: 2px 6px; font-size: var(--fs); }
+/* [2026-12-08] (user) the source note: right end of the toggle row, two lines, cut with ... when longer (full text in the title) */
+.bot-root .price-head .price-note { margin-left: auto; flex: 1 1 260px; min-width: 0; max-width: 46%; display: flex; flex-direction: column; align-items: flex-end; text-align: right; line-height: 1.35; }
+.bot-root .price-head .price-note > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-root .chart-price { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; position: relative; }
 .bot-root .price-chart { position: relative; width: 100%; }
 .bot-root .price-chart svg { display: block; }

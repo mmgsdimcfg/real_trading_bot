@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08) VWAP 매매 book: its trades have no probability, so the bands (and the 확률 columns)
+ *   use the Edge AI probability r003 computed on the VWAP signal bar (strategy_eval_vwap edge_prob, r022 score_now; the row at or
+ *   before the buy within 15 min - edgeProbAt); cut = edge_thr. useVwapEdgeProbs / ProbBandTable are used by 매매 결과 too
  * - [2026-12-08] type=feat - (user 2026-12-08) 가상 보유 too: the held positions by buy probability band at the current price
  *   (ProbBandTable shared with 청산 내역)
  * - [2026-12-08] type=feat - (user 2026-12-08) 청산 내역: win rate by buy probability band (0.02 wide) above the table - count,
@@ -62,6 +65,7 @@ import {
   paperSummary,
   paperTradesFor,
   probBuckets,
+  edgeProbAt,
   type ProbBucket,
   sortStatusRows,
   type PaperGroup,
@@ -217,7 +221,17 @@ export function PaperView() {
   const net = useStore((s) => s.feesIncluded);
   const setNet = useStore((s) => s.setFeesIncluded);
   const allTrades = useMemo(() => paperTradesFor(res && res.day === day ? res.trades : [], net), [res, day, net]);
-  const trades = useMemo(() => (grp === 'all' ? allTrades : allTrades.filter((t) => t.group === grp)), [allTrades, grp]);
+  // [2026-12-08] (user 2026-12-08) VWAP book: the Edge AI probability r003 computed on the VWAP signal bar (VWAP trace edge_prob)
+  const vwapCodes = useMemo(() => (book === 'vwap' ? [...new Set(allTrades.map((t) => t.code))] : []), [book, allTrades]);
+  const edgeTrace = useVwapEdgeProbs(day, vwapCodes, tick, 'paper');
+  const edgeOn = book === 'vwap' && edgeTrace.day === day;
+  const probCut = book === 'vwap' ? (edgeOn ? edgeTrace.thr : undefined) : pst?.threshold;
+  const trades = useMemo(() => {
+    const base = grp === 'all' ? allTrades : allTrades.filter((t) => t.group === grp);
+    if (!edgeOn) return base;
+    // the limit entry fills up to VWAP_ENTRY_LIMIT_WAIT_MIN after the signal bar: 15 minutes back
+    return base.map((t) => (t.prob !== undefined ? t : { ...t, prob: edgeProbAt(edgeTrace.rows[t.code] || [], t.entryTs, 15 * 60_000) }));
+  }, [allTrades, grp, edgeOn, edgeTrace]);
   const groupCount = (g: PaperGroup) => allTrades.filter((t) => t.group === g).length;
   const stRows = useMemo(() => sortStatusRows((pst?.symbols || []).filter((x) => grp === 'all' || x.group === grp)), [pst, grp]);
   /** [2026-11-20] per code: the open virtual buy, else the last closed one of the day */
@@ -526,7 +540,8 @@ export function PaperView() {
         return (
           <ProbBandTable
             bands={probBuckets(open, 0.02, (t) => evOf(t)?.pct)}
-            cut={pst?.threshold}
+            cut={probCut}
+            edgeNote={book === 'vwap'}
             krwOf={(t) => (paperQty(t.entry, orderKrw) ? evOf(t)?.krw : undefined)}
             labels={{ wins: '이익 중 / 손실 중', winRate: '이익 비율', mean: '평균 평가 수익률', krw: '평가 손익' }}
             krwTip={krwTip}
@@ -648,7 +663,8 @@ export function PaperView() {
       </h4>
       <ProbBandTable
         bands={probBuckets(closed)}
-        cut={pst?.threshold}
+        cut={probCut}
+        edgeNote={book === 'vwap'}
         krwOf={(t) => (paperQty(t.entry, orderKrw) ? paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }) : undefined)}
         labels={{ wins: '이익 / 손실', winRate: '승률', mean: `평균 ${net ? '순수익률' : '수익률'}`, krw: net ? '순손익' : '손익' }}
         krwTip={krwTip}
@@ -794,12 +810,14 @@ function exitDiffers(pst: PaperStatus): boolean {
 
 /** [2026-12-08] (user 2026-12-08) trades grouped by buy probability band (shared/paper.ts probBuckets): count, winners / losers, the
  *  winners' share, mean rate and the KRW sum (trades without a quantity left out of the KRW sum); the band holding the cut is marked */
-function ProbBandTable(props: {
-  bands: ProbBucket[];
+export function ProbBandTable<T = PaperTrade>(props: {
+  bands: ProbBucket<T>[];
   cut: number | undefined;
-  krwOf: (t: PaperTrade) => number | undefined;
+  krwOf: (t: T) => number | undefined;
   labels: { wins: string; winRate: string; mean: string; krw: string };
   krwTip: string;
+  /** VWAP book: the probabilities are the Edge AI ones just before the buy */
+  edgeNote?: boolean;
 }) {
   const { bands, cut, krwOf, labels } = props;
   if (!bands.length) return null;
@@ -808,7 +826,15 @@ function ProbBandTable(props: {
       <table className="grid compact prob-bands">
         <thead>
           <tr>
-            <th title="매수할 때 Edge AI 모델이 낸 확률 구간 (아래 끝 포함)">매수 확률 구간</th>
+            <th
+              title={
+                props.edgeNote
+                  ? 'VWAP 매수에는 자체 확률이 없어, VWAP 매수 신호가 난 1분봉에서 Edge AI 모델이 계산한 확률을 씁니다 (기록만 - 매수 판단에는 쓰지 않음, 2026-12-08 r003 재시작 이후 매수부터, 아래 끝 포함)'
+                  : '매수할 때 Edge AI 모델이 낸 확률 구간 (아래 끝 포함)'
+              }
+            >
+              {props.edgeNote ? 'Edge AI 확률 구간 (VWAP 신호 봉)' : '매수 확률 구간'}
+            </th>
             <th className="num">건수</th>
             <th className="num">{labels.wins}</th>
             <th className="num" title="수익률 > 0 인 거래의 비율">{labels.winRate}</th>
@@ -844,4 +870,39 @@ function ProbBandTable(props: {
       </table>
     </div>
   );
+}
+
+/** [2026-12-08] (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) per symbol, oldest first, the Edge AI probabilities r003 wrote on
+ *  the VWAP signal bars of `mode` (strategy_eval_vwap edge_prob, r022 score_now) + the Edge cut of the last one; refreshed with tick */
+export function useVwapEdgeProbs(day: string, codes: string[], tick: unknown, mode: 'paper' | 'live') {
+  const [st, setSt] = useState<{ day: string; rows: Record<string, { ts: number; prob: number }[]>; thr?: number }>({ day: '', rows: {} });
+  const key = [...codes].sort().join(',');
+  useEffect(() => {
+    if (!key || !day) return;
+    let alive = true;
+    void (async () => {
+      const rows: Record<string, { ts: number; prob: number }[]> = {};
+      let thr: number | undefined;
+      let thrTs = -Infinity;
+      for (const c of key.split(',')) {
+        const r = await window.api.getStrategyEvals(day, 'vwap', c);
+        if (!r.ok) continue;
+        const xs: { ts: number; prob: number }[] = [];
+        for (const x of r.rows) {
+          if (x.mode !== mode) continue;
+          const p = x.extra?.edge_prob;
+          if (typeof p !== 'number' || !Number.isFinite(p)) continue;
+          xs.push({ ts: x.ts, prob: p });
+          const t = x.extra?.edge_thr;
+          if (typeof t === 'number' && Number.isFinite(t) && x.ts > thrTs) (thr = t), (thrTs = x.ts);
+        }
+        rows[c] = xs.sort((a, b) => a.ts - b.ts);
+      }
+      if (alive) setSt({ day, rows, thr });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [key, day, tick, mode]);
+  return st;
 }

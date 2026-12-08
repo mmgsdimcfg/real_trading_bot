@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=test - edgeProbAt (VWAP book: Edge AI probability before the buy)
  * - [2026-12-08] type=test - probBuckets pctOf (가상 보유 bands by evaluation)
  * - [2026-12-08] type=test - probBuckets (win rate by buy probability band)
  * - [2026-11-12] type=test - paper trading file parsing (ENTRY / EXIT pairing, open trades, broken lines), day summary, the
@@ -360,5 +361,18 @@ describe('probBuckets pctOf', () => {
     const ev: Record<string, number | undefined> = { a: 2, b: -1, c: undefined };
     const b = probBuckets(rows, 0.02, (t) => ev[(t as { code: string }).code]);
     expect(b.map((x) => [x.lo, x.n, x.wins, x.meanPct])).toEqual([[0.3, 2, 1, 0.5]]);
+  });
+});
+
+// [2026-12-08] (user) VWAP book: Edge AI probability just before the buy
+import { edgeProbAt } from '../src/shared/paper';
+describe('edgeProbAt', () => {
+  const rows = [{ ts: 1000, prob: 0.3 }, { ts: 61_000, prob: 0.32 }, { ts: 121_000, prob: 0.35 }];
+  it('takes the last row at or before the time, within the gap', () => {
+    expect(edgeProbAt(rows, 61_000)).toBe(0.32);
+    expect(edgeProbAt(rows, 100_000)).toBe(0.32);
+    expect(edgeProbAt(rows, 500)).toBeUndefined();
+    expect(edgeProbAt(rows, 121_000 + 11 * 60_000)).toBeUndefined();
+    expect(edgeProbAt([], 5)).toBeUndefined();
   });
 });

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08) price chart head: the source note sits on the right of the toggle row in two lines
+ *   (source / bars, then the note) instead of a row of its own - the chart starts higher
  * - [2026-12-07] type=fix - (user 2026-12-07: buy dot green here, red on the price chart) fill marks in their own colours on every
  *   chart - buy cyan, sell magenta (--fill-buy / --fill-sell; red / blue stay gain / loss, kept for a sell label's text); dots and
  *   the first two label lanes in a 62 px band above the plot, so they no longer cover the evaluation dots.
@@ -1135,12 +1137,21 @@ export function TimelineView() {
               </select>
             )}
             <IndicatorToggles value={chart.ind} onChange={(ind) => setChart({ ind })} kind={chart.kind} />
-            <span className="muted small" title="주가 차트: Ctrl+휠 = 시간축 확대/축소, Shift+휠·끌기 = 좌우 이동, Ctrl+끌기 = 구간 확대, 더블클릭 = 전체 (그냥 휠 = 화면 스크롤)">
-              {priceLoading
-                ? '불러오는 중…'
-                : price?.ok
-                  ? `${SOURCE_LABEL[price.source || ''] || ''} · ${price.bars.length.toLocaleString()}봉${price.warm?.length ? ` (+ 지표 예열 ${ymdShort(price.warmDate || '')} ${price.warm.length}봉)` : ''}${chart.kind === 'tick' || chart.kind === 'min' ? (intradayDomain ? ' · 매수 평가와 같은 시간축' : '') : ` · ${ymdShort(day)}까지`}${price.note ? ` · ${price.note}` : ''}`
-                  : ''}
+            {/* [2026-12-08] (user 2026-12-08) the source note on the right of this row in two lines (line 1: source / bars, line 2: the
+                note) - it no longer takes a row of its own under the toggles, so the chart moves up */}
+            <span className="muted small price-note" title="주가 차트: Ctrl+휠 = 시간축 확대/축소, Shift+휠·끌기 = 좌우 이동, Ctrl+끌기 = 구간 확대, 더블클릭 = 전체 (그냥 휠 = 화면 스크롤)">
+              {priceLoading ? (
+                '불러오는 중…'
+              ) : price?.ok ? (
+                <>
+                  <span>
+                    {`${SOURCE_LABEL[price.source || ''] || ''} · ${price.bars.length.toLocaleString()}봉${price.warm?.length ? ` (+ 지표 예열 ${ymdShort(price.warmDate || '')} ${price.warm.length}봉)` : ''}${chart.kind === 'tick' || chart.kind === 'min' ? (intradayDomain ? ' · 매수 평가와 같은 시간축' : '') : ` · ${ymdShort(day)}까지`}`}
+                  </span>
+                  {price.note && <span title={price.note}>{price.note}</span>}
+                </>
+              ) : (
+                ''
+              )}
             </span>
           </div>
           <div className="chart-price" style={{ height: priceBoxH }}>
