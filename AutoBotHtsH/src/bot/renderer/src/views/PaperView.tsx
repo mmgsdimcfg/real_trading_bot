@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08) 청산 내역: 매수 확률 (the model's probability at the buy) right after 종목, its mean in
+ *   the sum row (width key paperDoneCols3)
  * - [2026-12-08] type=feat - (user 2026-12-08: 청산 내역에 손익 금액이 안 보인다) 수익률 / 손익 columns right after 매도가 (were the
  *   last two, off screen in a narrow window or a large font; width key paperDoneCols2), the day's KRW sum beside the 청산 내역 title
  * - [2026-12-08] type=feat - (user) status line shows "시간 청산 꺼짐" instead of the horizon when r001 EDGE_TIME_EXIT is off
@@ -151,7 +153,7 @@ const STATUS_STALE_MS = 60000;
 export function PaperView() {
   const paperSymCols = useColWidths('autoboth.cols.paperSymCols', 13);
   const paperOpenCols = useColWidths('autoboth.cols.paperOpenCols', 12);
-  const paperDoneCols = useColWidths('autoboth.cols.paperDoneCols2', 12);
+  const paperDoneCols = useColWidths('autoboth.cols.paperDoneCols3', 12);
   const snap = useStore((s) => s.snapshot);
   const status = useStore((s) => s.status);
   // [2026-11-27] which paper book: the Edge AI trade or the VWAP trade (their own files on the server)
@@ -634,15 +636,15 @@ export function PaperView() {
               <th>매수 시각<ColGrip cols={paperDoneCols} i={0} /></th>
               <th>매도 시각<ColGrip cols={paperDoneCols} i={1} /></th>
               <th>종목<ColGrip cols={paperDoneCols} i={2} /></th>
-              <th className="num">매수가<ColGrip cols={paperDoneCols} i={3} /></th>
-              <th className="num" title={krwTip}>수량<ColGrip cols={paperDoneCols} i={4} /></th>
-              <th className="num" title={krwTip}>총매수액<ColGrip cols={paperDoneCols} i={5} /></th>
-              <th className="num">매도가<ColGrip cols={paperDoneCols} i={6} /></th>
-              <th className="num">{net ? '순수익률' : '수익률'}<ColGrip cols={paperDoneCols} i={7} /></th>
-              <th className="num" title={krwTip}>{net ? '순손익' : '손익'}<ColGrip cols={paperDoneCols} i={8} /></th>
-              <th>청산 사유<ColGrip cols={paperDoneCols} i={9} /></th>
-              <th className="num">보유(분)<ColGrip cols={paperDoneCols} i={10} /></th>
-              <th className="num">확률<ColGrip cols={paperDoneCols} i={11} /></th>
+              <th className="num" title={'매수할 때 Edge AI 모델이 낸 확률 (* = 탐색 매수: 모델 기준이 없어 확률 상위 N% 로 가상 매수)'}>매수 확률<ColGrip cols={paperDoneCols} i={3} /></th>
+              <th className="num">매수가<ColGrip cols={paperDoneCols} i={4} /></th>
+              <th className="num" title={krwTip}>수량<ColGrip cols={paperDoneCols} i={5} /></th>
+              <th className="num" title={krwTip}>총매수액<ColGrip cols={paperDoneCols} i={6} /></th>
+              <th className="num">매도가<ColGrip cols={paperDoneCols} i={7} /></th>
+              <th className="num">{net ? '순수익률' : '수익률'}<ColGrip cols={paperDoneCols} i={8} /></th>
+              <th className="num" title={krwTip}>{net ? '순손익' : '손익'}<ColGrip cols={paperDoneCols} i={9} /></th>
+              <th>청산 사유<ColGrip cols={paperDoneCols} i={10} /></th>
+              <th className="num">보유(분)<ColGrip cols={paperDoneCols} i={11} /></th>
             </ColTr>
           </thead>
           <tbody>
@@ -660,8 +662,11 @@ export function PaperView() {
                 let pctSum = 0;
                 let pctN = 0;
                 let pnlN = 0;
+                let probSum = 0;
+                let probN = 0;
                 const why = new Map<string, number>();
                 for (const t of closed) {
+                  if (t.prob !== undefined) (probSum += t.prob), (probN += 1);
                   const r = PAPER_EXIT_KO[t.reason || ''] || t.reason || '-';
                   why.set(r, (why.get(r) || 0) + 1);
                   if (t.netPct !== undefined) {
@@ -693,6 +698,9 @@ export function PaperView() {
                     <td>
                       {closed.length}건 · 이익 {win} / 손실 {lose}
                     </td>
+                    <td className="num muted" title="매수 확률 평균">
+                      {probN ? `평균 ${(probSum / probN).toFixed(3)}` : '-'}
+                    </td>
                     <td />
                     <td />
                     <td className="num">{cost ? fmtInt(cost) : '-'}</td>
@@ -703,9 +711,6 @@ export function PaperView() {
                     </td>
                     <td>{[...why].map(([k, v]) => `${k} ${v}`).join(' · ')}</td>
                     <td className="num">{heldN ? Math.round(held / heldN) : '-'}</td>
-                    <td className="num muted" title="거래당 평균 수익률">
-                      평균 {fmtPct(mean)}
-                    </td>
                   </ColTr>
                 );
               })()}
@@ -717,6 +722,10 @@ export function PaperView() {
                   {t.code} {t.name} <NxtTag code={t.code} />
                   {t.group === 'collector' && <span className="code-tag">수집기</span>}
                     {t.session !== 'regular' && <span className="code-tag">{PAPER_SESSION_KO[t.session]}</span>}
+                </td>
+                <td className="num" title={t.explore ? '탐색 매수: 모델 기준이 없어 확률 상위 N% 기준으로 가상 매수' : '매수할 때 Edge AI 모델이 낸 확률'}>
+                  {t.prob !== undefined ? t.prob.toFixed(3) : '-'}
+                  {t.explore ? ' *' : ''}
                 </td>
                 <td className="num">{fmtInt(t.entry)}</td>
                 {BuySize({ entry: t.entry, budget: orderKrw })}
@@ -733,7 +742,6 @@ export function PaperView() {
                   )}
                 </td>
                 <td className="num">{t.heldMin !== undefined ? Math.round(t.heldMin) : '-'}</td>
-                <td className="num" title={t.explore ? '탐색 매수: 모델 기준이 없어 확률 상위 N% 기준으로 가상 매수' : undefined}>{t.prob !== undefined ? t.prob.toFixed(3) : '-'}{t.explore ? ' *' : ''}</td>
               </ColTr>
             ))}
             {!closed.length && (
