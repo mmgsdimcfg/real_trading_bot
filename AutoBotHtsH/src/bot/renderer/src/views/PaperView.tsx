@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08: 청산 내역에 손익 금액이 안 보인다) 수익률 / 손익 columns right after 매도가 (were the
+ *   last two, off screen in a narrow window or a large font; width key paperDoneCols2), the day's KRW sum beside the 청산 내역 title
  * - [2026-12-08] type=feat - (user) status line shows "시간 청산 꺼짐" instead of the horizon when r001 EDGE_TIME_EXIT is off
  * - [2026-11-23] type=feat - NXT sessions: a tag (NXT 장전 / NXT 장후) on trades opened there, their buy windows on the status line
  * - [2026-11-12] type=feat - 가상 매매 tab: the Edge-AI-only paper trades of the viewed day (server r022, no orders) - whether the
@@ -149,7 +151,7 @@ const STATUS_STALE_MS = 60000;
 export function PaperView() {
   const paperSymCols = useColWidths('autoboth.cols.paperSymCols', 13);
   const paperOpenCols = useColWidths('autoboth.cols.paperOpenCols', 12);
-  const paperDoneCols = useColWidths('autoboth.cols.paperDoneCols', 12);
+  const paperDoneCols = useColWidths('autoboth.cols.paperDoneCols2', 12);
   const snap = useStore((s) => s.snapshot);
   const status = useStore((s) => s.status);
   // [2026-11-27] which paper book: the Edge AI trade or the VWAP trade (their own files on the server)
@@ -605,7 +607,24 @@ export function PaperView() {
         </table>
       </div>
 
-      <h4>청산 내역 ({closed.length})</h4>
+      <h4>
+        청산 내역 ({closed.length})
+        {(() => {
+          // [2026-12-08] (user) the day's closed KRW sum beside the title too, visible without scrolling the table
+          let k = 0;
+          let n = 0;
+          for (const t of closed) {
+            const v = paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 });
+            if (v !== undefined && paperQty(t.entry, orderKrw)) (k += v), (n += 1);
+          }
+          return n ? (
+            <span className={`h4-sum ${pnlClass(k)}`} title={`청산 ${n}건의 ${net ? '순손익 (수수료·세금 뺌)' : '손익 (비용 차감 전)'} 합계`}>
+              {' '}
+              · {net ? '순손익' : '손익'} {fmtKrw(k)}
+            </span>
+          ) : null;
+        })()}
+      </h4>
       <div className="table-wrap">
         <ColReset cols={paperDoneCols} />
         <table {...colTable(paperDoneCols, 'grid')}>
@@ -619,11 +638,11 @@ export function PaperView() {
               <th className="num" title={krwTip}>수량<ColGrip cols={paperDoneCols} i={4} /></th>
               <th className="num" title={krwTip}>총매수액<ColGrip cols={paperDoneCols} i={5} /></th>
               <th className="num">매도가<ColGrip cols={paperDoneCols} i={6} /></th>
-              <th>청산 사유<ColGrip cols={paperDoneCols} i={7} /></th>
-              <th className="num">보유(분)<ColGrip cols={paperDoneCols} i={8} /></th>
-              <th className="num">확률<ColGrip cols={paperDoneCols} i={9} /></th>
-              <th className="num">{net ? '순수익률' : '수익률'}<ColGrip cols={paperDoneCols} i={10} /></th>
-              <th className="num" title={krwTip}>순손익<ColGrip cols={paperDoneCols} i={11} /></th>
+              <th className="num">{net ? '순수익률' : '수익률'}<ColGrip cols={paperDoneCols} i={7} /></th>
+              <th className="num" title={krwTip}>{net ? '순손익' : '손익'}<ColGrip cols={paperDoneCols} i={8} /></th>
+              <th>청산 사유<ColGrip cols={paperDoneCols} i={9} /></th>
+              <th className="num">보유(분)<ColGrip cols={paperDoneCols} i={10} /></th>
+              <th className="num">확률<ColGrip cols={paperDoneCols} i={11} /></th>
             </ColTr>
           </thead>
           <tbody>
@@ -640,6 +659,7 @@ export function PaperView() {
                 let heldN = 0;
                 let pctSum = 0;
                 let pctN = 0;
+                let pnlN = 0;
                 const why = new Map<string, number>();
                 for (const t of closed) {
                   const r = PAPER_EXIT_KO[t.reason || ''] || t.reason || '-';
@@ -656,6 +676,7 @@ export function PaperView() {
                   }
                   const q = paperQty(t.entry, orderKrw);
                   if (q && t.entry) {
+                    pnlN += 1;
                     cost += q * t.entry;
                     krw += paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }) ?? 0;
                   }
@@ -676,13 +697,15 @@ export function PaperView() {
                     <td />
                     <td className="num">{cost ? fmtInt(cost) : '-'}</td>
                     <td />
+                    <td className={`num ${pnlClass(pct)}`} title={`거래당 평균 ${fmtPct(mean)}`}>{fmtPct(pct)}</td>
+                    <td className={`num ${pnlClass(krw)}`} title={`손익 합계 - 수량이 0 인 거래(1주 값이 1회 금액보다 큼) ${closed.length - pnlN}건 제외`}>
+                      {cost ? fmtKrw(krw) : '-'}
+                    </td>
                     <td>{[...why].map(([k, v]) => `${k} ${v}`).join(' · ')}</td>
                     <td className="num">{heldN ? Math.round(held / heldN) : '-'}</td>
                     <td className="num muted" title="거래당 평균 수익률">
                       평균 {fmtPct(mean)}
                     </td>
-                    <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
-                    <td className={`num ${pnlClass(pct)}`}>{cost ? fmtKrw(krw) : '-'}</td>
                   </ColTr>
                 );
               })()}
@@ -698,6 +721,8 @@ export function PaperView() {
                 <td className="num">{fmtInt(t.entry)}</td>
                 {BuySize({ entry: t.entry, budget: orderKrw })}
                 <td className="num">{fmtInt(t.exit)}</td>
+                <td className={`num ${pnlClass(t.netPct)}`}>{fmtPct(t.netPct)}</td>
+                <td className={`num ${pnlClass(t.netPct)}`}>{fmtKrw(paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }))}</td>
                 <td>
                   {PAPER_EXIT_KO[t.reason || ''] || t.reason}
                   {t.estimated && (
@@ -709,8 +734,6 @@ export function PaperView() {
                 </td>
                 <td className="num">{t.heldMin !== undefined ? Math.round(t.heldMin) : '-'}</td>
                 <td className="num" title={t.explore ? '탐색 매수: 모델 기준이 없어 확률 상위 N% 기준으로 가상 매수' : undefined}>{t.prob !== undefined ? t.prob.toFixed(3) : '-'}{t.explore ? ' *' : ''}</td>
-                <td className={`num ${pnlClass(t.netPct)}`}>{fmtPct(t.netPct)}</td>
-                <td className={`num ${pnlClass(t.netPct)}`}>{fmtKrw(paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }))}</td>
               </ColTr>
             ))}
             {!closed.length && (
