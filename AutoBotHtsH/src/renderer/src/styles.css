@@ -216,9 +216,6 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-ok { color: var(--st-pass); }
 /* [2026-12-08] (user 2026-12-08) rebound history: alerts by the Edge AI probability at the alert */
 .rb-hist-wrap { display: flex; flex-direction: column; min-height: 0; flex: 1; }
-.rb-prob { padding: 6px 14px 8px; border-bottom: 1px solid var(--border); flex: none; max-height: 220px; overflow: auto; }
-.rb-prob h4 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
-.rb-prob table.rb-prob-table { width: auto; min-width: 440px; }
 .rb-hist-prob { color: var(--text-2); font-size: 11px; }
 .rb-hist { display: grid; grid-template-columns: 400px 1fr; min-height: 420px; height: calc(100vh - 260px); max-height: 640px; }
 .rb-hist-list { border-right: 1px solid var(--border); overflow: auto; outline: none; }
@@ -251,6 +248,12 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-win > .rb-body { flex: 1; min-height: 0; }
 .rb-win .rb-tabs { align-items: center; gap: 0; padding: 6px 14px 6px; border-bottom: 1px solid var(--border); }
 .rb-win .rb-sub { margin-left: 14px; }
+.rb-tab-extra { margin-left: 14px; min-width: 0; flex: 1; overflow: hidden; }
+.rb-prob-chips { display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; }
+.rb-prob-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 2px 9px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text-2); font-size: 12px; cursor: default; }
+.rb-prob-chip b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
+.rb-prob-chip b.gain { color: var(--gain); }
+.rb-prob-chip b.loss { color: var(--loss); }
 .rb-win .rb-hist { flex: 1; min-height: 0; height: auto; max-height: none; grid-template-columns: minmax(260px, 300px) minmax(300px, 380px) minmax(320px, 1fr); }
 .rb-hist-detail { border-right: 1px solid var(--border); }
 .rb-hist-chart { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

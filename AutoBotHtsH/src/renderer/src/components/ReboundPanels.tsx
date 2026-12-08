@@ -14,6 +14,7 @@
 // - [2026-11-24] type=feat (HistoryTab detail: "추세 구조" - the lower highs check of the alert (고점 낮아짐 / 아님 / 판정 불가))
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { SYMBOL_WINS, useStore } from '../store';
 import { PriceChart } from './PriceChart';
 import { normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
@@ -156,7 +157,7 @@ function HistChart({ item }: { item: ReboundHistoryItem }) {
 }
 
 /** focus: "<history id>@<nonce>" - the popup's 열기 picks that alert (once per nonce) */
-export function HistoryTab({ focus = '' }: { focus?: string }) {
+export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; bandsEl?: HTMLElement | null }) {
   const [items, setItems] = useState<ReboundHistoryItem[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const load = () => void window.hts.reboundHistory().then(setItems);
@@ -226,44 +227,30 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
 
   return (
     <div className="rb-hist-wrap">
-    <div className="rb-prob">
-      <h4>
-        매수 확률 구간별 <span className="muted small">알림 때 Edge AI 확률 · 알림가 대비 현재가 · 확률 있는 알림 {withProb}건 / 전체 {items.length}건</span>
-      </h4>
-      {!bands.length ? (
-        <p className="muted small">{withProb ? '현재가를 읽는 중입니다...' : '아직 확률이 기록된 알림이 없습니다. 알림 때 Edge AI 가상 매매가 그 종목을 판정하고 있었으면 확률이 같이 저장됩니다 (2026-12-08 이후 알림).'}</p>
-      ) : (
-        <table className="grid compact rb-prob-table">
-          <thead>
-            <tr>
-              <th title="알림 때 Edge AI 가상 매매가 그 종목에 낸 확률 구간 (아래 끝 포함)">매수 확률 구간</th>
-              <th className="num">건수</th>
-              <th className="num">상승 / 하락</th>
-              <th className="num" title="알림가보다 현재가가 높은 알림의 비율">상승 비율</th>
-              <th className="num" title="알림가 대비 현재가 등락률 평균">평균 등락률</th>
-            </tr>
-          </thead>
-          <tbody>
-            {bands.map((b) => (
-              <tr key={b.lo}>
-                <td className="mono">
-                  {b.lo.toFixed(2)} ~ {b.hi.toFixed(2)}
-                </td>
-                <td className="num">{b.n}</td>
-                <td className="num">
-                  {b.wins} / {b.n - b.wins}
-                </td>
-                <td className={`num ${b.winRate >= 50 ? 'gain' : ''}`}>{b.winRate.toFixed(0)}%</td>
-                <td className={`num ${b.meanPct > 0 ? 'gain' : b.meanPct < 0 ? 'loss' : ''}`}>
+    {/* [2026-12-08] (user 2026-12-08) the probability bands sit in the tab row as chips (band · 상승 비율 · 평균 등락률), so the list,
+        detail and chart get the full height below it */}
+    {bandsEl &&
+      createPortal(
+        <span className="rb-prob-chips" title={`알림 때 Edge AI 확률 구간별 - 알림가 대비 현재가 상승 비율 · 평균 등락률(%) · 확률 있는 알림 ${withProb}건 / 전체 ${items.length}건`}>
+          {!bands.length ? (
+            <span className="muted small">{withProb ? '현재가를 읽는 중...' : '확률이 기록된 알림 없음 (2026-12-08 이후 알림)'}</span>
+          ) : (
+            bands.map((b) => (
+              <span key={b.lo} className="rb-prob-chip" title={`매수 확률 ${b.lo.toFixed(2)} ~ ${b.hi.toFixed(2)} · ${b.n}건 · 상승 ${b.wins} / 하락 ${b.n - b.wins} · 상승 비율 ${b.winRate.toFixed(0)}% · 평균 등락률 ${b.meanPct >= 0 ? '+' : ''}${b.meanPct.toFixed(2)}%`}>
+                <span className="mono">
+                  {b.lo.toFixed(2).replace(/^0/, '')}~{b.hi.toFixed(2).replace(/^0/, '')}
+                </span>
+                <b className={b.winRate >= 50 ? 'gain' : ''}>{b.winRate.toFixed(0)}%</b>
+                <b className={b.meanPct > 0 ? 'gain' : b.meanPct < 0 ? 'loss' : ''}>
                   {b.meanPct >= 0 ? '+' : ''}
-                  {b.meanPct.toFixed(2)}%
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  {b.meanPct.toFixed(2)}
+                </b>
+              </span>
+            ))
+          )}
+        </span>,
+        bandsEl,
       )}
-    </div>
     <div className="rb-hist">
       <div className="rb-hist-list" ref={listRef} tabIndex={0} onKeyDown={onKey}>
         <div className="rb-hist-bar">
@@ -282,8 +269,7 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
           <div key={it.id} data-id={it.id} className={`rb-hist-row ${it.id === sel ? 'on' : ''} ${it.read ? '' : 'unread'}`} onClick={() => pick(it)}>
             <i title={it.read ? '확인함' : '미확인'} />
             <span className="rb-hist-when">{when(it.at)}</span>
-            <b>{it.name}</b>
-            <span className="muted">{it.code}</span>
+            <b title={it.code}>{it.name}</b>
             {it.prob !== undefined && (
               <span className="rb-hist-prob mono" title={`알림 때 Edge AI 확률${sinceAlert(it) === undefined ? '' : ` · 알림가 대비 ${sinceAlert(it)! >= 0 ? '+' : ''}${sinceAlert(it)!.toFixed(2)}%`}`}>
                 {it.prob.toFixed(3)}

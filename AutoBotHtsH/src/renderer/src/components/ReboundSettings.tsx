@@ -333,6 +333,7 @@ export function ReboundWindow({ win }: { win: Win }) {
 }
 
 export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose: () => void; tab: Tab; setTab: (t: Tab) => void; focus?: string }) {
+  const [bandsEl, setBandsEl] = useState<HTMLElement | null>(null); // the tab row slot of the history tab's probability chips
   const watch = useStore((s) => s.watch);
   const setWatch = useStore((s) => s.setWatch);
   const [cfg, setCfg] = useState<ReboundConfig | null>(null);
@@ -396,9 +397,9 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
               </button>
             ))}
           </span>
-          <span className="muted small rb-sub">감지·알림 전용 - 주문은 내지 않습니다</span>
+          {tab === 'history' ? <span className="rb-tab-extra" ref={setBandsEl} /> : <span className="muted small rb-sub">감지·알림 전용 - 주문은 내지 않습니다</span>}
         </nav>
-        {tab === 'history' && <HistoryTab focus={focus} />}
+        {tab === 'history' && <HistoryTab focus={focus} bandsEl={bandsEl} />}
         {tab === 'kakao' && <KakaoTab enabled={cfg.alert.kakao} onEnabled={(on) => set('alert.kakao', on)} />}
         <div className="rb-body" style={tab === 'settings' ? undefined : { display: 'none' }}>
           <section className="rb-top">
