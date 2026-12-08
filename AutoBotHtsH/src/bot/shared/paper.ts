@@ -998,10 +998,12 @@ export interface ProbBucket {
   meanPct: number;
   trades: PaperTrade[];
 }
-export function probBuckets(trades: PaperTrade[], width = 0.02): ProbBucket[] {
+/** pctOf: the rate a trade counts with (default its closed netPct; the 가상 보유 table passes the evaluation at the current price) */
+export function probBuckets(trades: PaperTrade[], width = 0.02, pctOf: (t: PaperTrade) => number | undefined = (t) => t.netPct): ProbBucket[] {
   const by = new Map<number, PaperTrade[]>();
   for (const t of trades) {
-    if (t.prob === undefined || !Number.isFinite(t.prob) || t.netPct === undefined) continue;
+    const p = pctOf(t);
+    if (t.prob === undefined || !Number.isFinite(t.prob) || p === undefined || !Number.isFinite(p)) continue;
     const k = Math.floor(t.prob / width + 1e-9);
     if (!by.has(k)) by.set(k, []);
     by.get(k)!.push(t);
@@ -1009,8 +1011,8 @@ export function probBuckets(trades: PaperTrade[], width = 0.02): ProbBucket[] {
   return [...by.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([k, ts]) => {
-      const wins = ts.filter((t) => (t.netPct ?? 0) > 0).length;
+      const wins = ts.filter((t) => (pctOf(t) ?? 0) > 0).length;
       const lo = Math.round(k * width * 1000) / 1000;
-      return { lo, hi: Math.round((lo + width) * 1000) / 1000, n: ts.length, wins, winRate: (wins / ts.length) * 100, meanPct: ts.reduce((a, t) => a + (t.netPct ?? 0), 0) / ts.length, trades: ts };
+      return { lo, hi: Math.round((lo + width) * 1000) / 1000, n: ts.length, wins, winRate: (wins / ts.length) * 100, meanPct: ts.reduce((a, t) => a + (pctOf(t) ?? 0), 0) / ts.length, trades: ts };
     });
 }

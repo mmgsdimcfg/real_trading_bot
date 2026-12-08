@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=test - probBuckets pctOf (가상 보유 bands by evaluation)
  * - [2026-12-08] type=test - probBuckets (win rate by buy probability band)
  * - [2026-11-12] type=test - paper trading file parsing (ENTRY / EXIT pairing, open trades, broken lines), day summary, the
  *   trade mode choice (server values -> one of three choices and back), the edge mode's log reasons mapped to its
@@ -349,5 +350,15 @@ describe('probBuckets', () => {
     ]);
     expect(b[0].winRate).toBe(50);
     expect(b[0].meanPct).toBe(0);
+  });
+});
+
+// [2026-12-08] (user) 가상 보유: bands by the evaluation at the current price (pctOf)
+describe('probBuckets pctOf', () => {
+  it('counts with the given rate and skips trades it has none for', () => {
+    const rows = [{ code: 'a', prob: 0.31 }, { code: 'b', prob: 0.315 }, { code: 'c', prob: 0.33 }] as never[];
+    const ev: Record<string, number | undefined> = { a: 2, b: -1, c: undefined };
+    const b = probBuckets(rows, 0.02, (t) => ev[(t as { code: string }).code]);
+    expect(b.map((x) => [x.lo, x.n, x.wins, x.meanPct])).toEqual([[0.3, 2, 1, 0.5]]);
   });
 });
