@@ -562,11 +562,14 @@ export function TradesView() {
         </div>
         <div className="kpi">
           <span>승률</span>
-          <b>{knownSells ? `${Math.round((wins / knownSells) * 100)}%` : '-'}</b>
-          <small>
-            {wins}승 {knownSells - wins}패
-            {sells.length > knownSells ? ` · 미확인 ${sells.length - knownSells}` : ''}
-          </small>
+          {/* [2026-12-08] (user 2026-12-08) rate and 승/패 on one line, so the method list lines up with the other cards */}
+          <b className="kpi-line">
+            {knownSells ? `${Math.round((wins / knownSells) * 100)}%` : '-'}
+            <small>
+              {wins}승 {knownSells - wins}패
+              {sells.length > knownSells ? ` · 미확인 ${sells.length - knownSells}` : ''}
+            </small>
+          </b>
           <KpiBy rows={kpis} v={(k) => (k.known ? `${Math.round((k.wins / k.known) * 100)}% (${k.wins}승 ${k.known - k.wins}패)` : '-')} />
         </div>
         <div className="kpi">

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "2.3.75_004 - 매매 결과 승률 카드: 승률과 승/패를 한 줄로 표시해 좌우 카드와 포맷 맞춤",
     "[2026-12-08] type=feat - v2.3.75_003: 가상 매매 VWAP 대상 표 - 지정가 대기 / 보유 종목의 확률 칸에 VWAP 신호 봉 Edge AI 확률 (E 표시), 단계 '상한 도달' -> '보유·매수 상한 도달 (새 매수 안 함)'",
     "[2026-12-08] type=fix - v2.3.75_002: 매매 결과 VWAP Edge AI 확률 구간 - 매수 체결 전 15분 안의 신호 봉 확률과 짝지음 (5분 -> 15분, 지정가 대기 매수는 최대 10분 뒤 체결)",
     "[2026-12-08] type=feat - v2.3.75_001: 타임라인 주가 차트 설명(봉 출처 / 봉 수 / 안내)을 토글 줄 오른쪽 두 줄로 옮겨 차트가 한 줄 위로 올라감",
@@ -333,7 +334,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "004",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
