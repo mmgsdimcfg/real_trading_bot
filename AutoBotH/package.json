@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "2.3.76_001 - 타임라인 탭 레이아웃 개편: 방법·규칙 메모·리플레이를 상단 한 줄로, 종목·시세·마지막 판정(단계 배지 + 항목:값)·지표 등 글은 좌측 고정 패널(폭 조절), 우측 차트 4개는 한 스크롤 영역 + 이동 칩, 원문 로그 클릭 시 전체 보기",
     "2.3.75_004 - 매매 결과 승률 카드: 승률과 승/패를 한 줄로 표시해 좌우 카드와 포맷 맞춤",
     "[2026-12-08] type=feat - v2.3.75_003: 가상 매매 VWAP 대상 표 - 지정가 대기 / 보유 종목의 확률 칸에 VWAP 신호 봉 Edge AI 확률 (E 표시), 단계 '상한 도달' -> '보유·매수 상한 도달 (새 매수 안 함)'",
     "[2026-12-08] type=fix - v2.3.75_002: 매매 결과 VWAP Edge AI 확률 구간 - 매수 체결 전 15분 안의 신호 봉 확률과 짝지음 (5분 -> 15분, 지정가 대기 매수는 최대 10분 뒤 체결)",
@@ -286,7 +287,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.75",
+  "version": "2.3.76",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -334,7 +335,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "004",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

@@ -45,7 +45,7 @@ const VIEW: Record<BotTab, () => ReactNode> = {
   paper: PaperView,
   settings: SettingsView,
 };
-const NO_REPLAY: BotTab[] = ['control', 'settings', 'jobs', 'collector', 'positions', 'paper'];
+const NO_REPLAY: BotTab[] = ['control', 'settings', 'jobs', 'collector', 'positions', 'paper', 'timeline']; // timeline: in its own top row (2026-12-08)
 
 export const botTabOf = (w: Win): BotTab | null => {
   if (!isBotWin(w.type)) return null;

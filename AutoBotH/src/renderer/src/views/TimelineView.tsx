@@ -133,7 +133,7 @@ import { timelinePriceFetch } from '../prefetch';
 import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, entryClosedAt, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
 import { methodMembership, parseDayTargets, type MethodTargets } from '../../../shared/methodUnits';
-import { defaultTimelineMethod, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
+import { defaultTimelineMethod, evalRowFields, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
 import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
@@ -182,6 +182,7 @@ const Y_AXIS_MAX = 340;
 const labelPx = (s: string) => [...s].reduce((w, ch) => w + (/[ᄀ-ᇿ　-鿿가-힯＀-￯]/.test(ch) ? 10 : 6), 0);
 export const yAxisWidth = (labels: string[]) => clamp(Math.ceil(Math.max(0, ...labels.map(labelPx)) + 14), Y_AXIS_MIN, Y_AXIS_MAX);
 import { IndicatorToggles } from '../components/IndicatorToggles';
+import { ReplayBar } from '../components/ReplayBar';
 import { barsUpTo } from '../../../shared/replay';
 import { peek, put } from '../dataCache';
 
@@ -341,33 +342,54 @@ function YPick(props: {
 }
 
 /** [2026-11-11] hover details are shown in a dock beside the chart (TipDock) - a floating tooltip covered the dots around the cursor */
-function TipDock({ pt, side, pinned, onUnpin }: { pt: Pt | null; side: '매수' | '매도'; pinned?: boolean; onUnpin?: () => void }) {
+function TipDock({ pt, side, pinned }: { pt: Pt | null; side: '매수' | '매도'; pinned?: boolean }) {
   const conditions = useStore((s) => s.conditions);
+  // [2026-12-08] (user 2026-12-08) the raw log line is cut to the room left in the panel; a click opens the whole line
+  const [full, setFull] = useState<string | null>(null);
   if (!pt) {
     return (
       <div className="tip-dock">
-        <div className="muted small">{side} 평가 차트의 점 위에 마우스를 올리면 여기에 내용이 나옵니다. 점을 누르면 고정됩니다.</div>
+        <div className="muted small">매수 판정 / 매도 평가 차트의 점 위에 마우스를 올리면 여기에 로그 원문이 나옵니다. 점을 누르면 고정됩니다. 세로 점선: 매수 / 매도 체결</div>
       </div>
     );
   }
   const ev = pt.ev;
   return (
     <div className={`tip-dock ${pinned ? 'pinned' : ''}`}>
-      {/* [2026-11-17] one summary line (time, condition, Korean reason, reason code), the raw log line below it */}
-      <div className="tip-line">
-        {pinned && (
-          <button className="pin-chip" onClick={onUnpin} title="고정 해제 (차트의 빈 곳을 눌러도 해제)">
-            고정 ✕
-          </button>
-        )}
-        <span>
-          <b>{fmtKstTime(ev.ts)}</b> [{ev.tag}] {ev.rowLabel ?? condTitle(conditions, ev.side, ev.condKey)}
-          {ev.sub ? ` / ${ev.sub}` : ''}
-        </span>
-        <span className="reason-ko">{ev.ko ?? (reasonKo(ev.reason) || ev.reason)}</span>
-        <span className="muted small mono">{ev.reason}</span>
-      </div>
-      <pre className="raw">{ev.raw}</pre>
+      <dl className="tl-kv">
+        <div>
+          <dt>시각 · {side}</dt>
+          <dd className="mono">{fmtKstTime(ev.ts)}</dd>
+        </div>
+        <div title={`[${ev.tag}]`}>
+          <dt>단계</dt>
+          <dd>
+            {ev.rowLabel ?? condTitle(conditions, ev.side, ev.condKey)}
+            {ev.sub ? ` / ${ev.sub}` : ''}
+          </dd>
+        </div>
+      </dl>
+      <span className="reason-ko">{ev.ko ?? (reasonKo(ev.reason) || ev.reason)}</span>
+      {ev.reason && <span className="muted small mono tl-reason">{ev.reason}</span>}
+      <pre className="raw" onClick={() => setFull(ev.raw)} title="누르면 원문 전체를 봅니다">
+        {ev.raw}
+      </pre>
+      {full !== null && (
+        <div className="tl-raw-pop" onClick={() => setFull(null)}>
+          <div onClick={(e) => e.stopPropagation()}>
+            <div className="tl-raw-pop-h">
+              <b>로그 원문 · {fmtKstTime(ev.ts)}</b>
+              <button className="small" onClick={() => void navigator.clipboard.writeText(full)}>
+                복사
+              </button>
+              <button className="small" onClick={() => setFull(null)}>
+                닫기
+              </button>
+            </div>
+            <pre>{full}</pre>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -379,7 +401,15 @@ const NO_TRADES: Trade[] = [];
 /** a "new buys stopped" note counts as current while it was repeated within this time (the bot repeats it every 10 minutes) */
 const BLOCK_NOTE_FRESH_MS = 11 * 60 * 1000;
 
-export function TimelineView() {
+/** [2026-12-08] left panel width (dragged on the splitter, kept in localStorage) */
+const SIDE_W_KEY = 'autoboth.tl.sideW';
+const SIDE_W_DEFAULT = 290;
+const SIDE_W_MIN = 240;
+const SIDE_W_MAX = 520;
+type JumpKey = 'buy' | 'price' | 'osc' | 'sell';
+
+/** showReplay: the replay / date controls sit in the timeline's top row (the app does not draw its ReplayBar above this view) */
+export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {}) {
   const tlCols = useColWidths('autoboth.cols.tlCols', 6);
   const snap = useStore((s) => s.snapshot);
   const conditions = useStore((s) => s.conditions);
@@ -405,6 +435,62 @@ export function TimelineView() {
   const sellScales = useRef<Scales | null>(null);
   const grabBuyScales = useMemo(() => scaleGrabber(buyScales), []);
   const grabSellScales = useMemo(() => scaleGrabber(sellScales), []);
+  // ---- [2026-12-08] (user 2026-12-08) left panel width (splitter) and the jump chips of the chart scroll area ----
+  const [sideW, setSideWRaw] = useState(() => clamp(Number(localStorage.getItem(SIDE_W_KEY)) || SIDE_W_DEFAULT, SIDE_W_MIN, SIDE_W_MAX));
+  const setSideW = (w: number) => {
+    const v = clamp(Math.round(w), SIDE_W_MIN, SIDE_W_MAX);
+    setSideWRaw(v);
+    localStorage.setItem(SIDE_W_KEY, String(v));
+  };
+  const startSideDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const w0 = sideW;
+    const move = (ev: PointerEvent) => setSideW(w0 + ev.clientX - x0);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      document.body.style.cursor = '';
+    };
+    document.body.style.cursor = 'col-resize';
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const secBuy = useRef<HTMLElement>(null);
+  const secPrice = useRef<HTMLElement>(null);
+  const secSell = useRef<HTMLElement>(null);
+  const [jumpOn, setJumpOn] = useState<JumpKey>('buy');
+  /** scroll offsets of the four charts inside the scroll area (보조지표 = under the price pane of the price chart) */
+  const jumpTops = (): [JumpKey, number][] => {
+    const box = scrollArea.current;
+    if (!box) return [];
+    const top = (el: HTMLElement | null) => (el ? el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop : 0);
+    const priceTop = top(secPrice.current);
+    const head = secPrice.current?.querySelector('.price-head') as HTMLElement | null;
+    const oscTop = priceTop + (head ? head.offsetHeight + 14 : 30) + (layout.priceH ?? TL_PRICE_H);
+    return [
+      ['buy', top(secBuy.current)],
+      ['price', priceTop],
+      ['osc', oscTop],
+      ['sell', top(secSell.current)],
+    ];
+  };
+  const jumpTo = (k: JumpKey) => {
+    const t = jumpTops().find(([x]) => x === k);
+    if (t && scrollArea.current) scrollArea.current.scrollTo({ top: Math.max(0, t[1] - 4), behavior: 'smooth' });
+    setJumpOn(k);
+  };
+  const onChartsScroll = () => {
+    const box = scrollArea.current;
+    if (!box) return;
+    const y = box.scrollTop + 40;
+    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+    let cur: JumpKey = 'buy';
+    for (const [k, t] of jumpTops()) if (y >= t) cur = k;
+    if (atEnd) cur = 'sell';
+    setJumpOn((o) => (o === cur ? o : cur));
+  };
 
   const buyConds = useMemo(() => sortedConds(conditions, 'buy'), [conditions]);
   const sellConds = useMemo(() => sortedConds(conditions, 'sell'), [conditions]);
@@ -758,6 +844,8 @@ export function TimelineView() {
 
   // [2026-11-28, Codex review] the head line counts what is shown: the tab's method, real and paper apart (the symbol's total
   // realized figure mixed every method into each tab)
+  /** [2026-12-08] one crosshair for the four charts: the bar hovered on the price chart, else the dot hovered on an evaluation chart */
+  const crossT = priceHovT ?? hovBuy?.x ?? hovSell?.x ?? null;
   const realN = trades.filter((t) => !t.paper).length;
   const paperN = trades.length - realN;
   const realSells = trades.filter((t) => !t.paper && t.side === 'SELL' && Number.isFinite(t.pnlKrw as number));
@@ -878,469 +966,590 @@ export function TimelineView() {
   })();
   // [2026-11-30] a method tab: the symbol list / auto view walk only that method's targets (자동 = every symbol)
   const methodOnly = useMemo(() => (methodPick === 'auto' ? undefined : (code: string) => inMethod(methodPick, code)), [methodPick, inMethod]);
-  const methodTabs = (
-    <div className="toolbar tl-method">
+  const methodSeg = (
+    <div className="tl-mpick">
       {/* [2026-12-04] (user 2026-12-04, design A안) one colour per method: a dot + name + 실제 / 가상 badge; the picked tab (or, under 자동,
-          the method it chose) is tinted with that colour; the line under it says what 자동 chose and the bot's last judgement */}
-      <div className="tl-mpick">
-        <div className="tl-mseg" title="타임라인에 보일 매매 방식. 자동 = 이 종목을 보유 / 주문한 방식, 없으면 실제 주문 중인 방식, 그다음 가상 매매 중인 방식">
-          <button type="button" className={`tl-mauto ${methodPick === 'auto' ? 'on' : ''}`} onClick={() => setMethodPick('auto')}>
-            <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-              <path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-            </svg>
-            자동
-          </button>
-          {TRADE_STRATEGIES.map((m) => {
-            const mode = modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off';
-            const pick = methodPick === m || (methodPick === 'auto' && method === m);
-            const out = methodPick === 'auto' && !members.includes(m);
-            return (
-              <button
-                key={m}
-                type="button"
-                className={`tl-m m-${m} ${pick ? 'pick' : ''} ${out ? 'out' : ''}`}
-                title={methodPick === 'auto' ? (members.includes(m) ? `이 종목은 ${TRADE_STRATEGY_KO[m]} 대상 종목입니다` : `${TRADE_STRATEGY_KO[m]} 대상 종목이 아닙니다`) : undefined}
-                onClick={() => setMethodPick(m)}
-              >
-                <i className="tl-dot" />
-                {TRADE_STRATEGY_KO[m]}
-                {status.live && <i className={`tl-mode ${mode}`}>{strategyModeKo(modes[m]).replace(' 매매', '')}</i>}
-              </button>
-            );
-          })}
-        </div>
-        {(methodPick === 'auto' || (sideKind && sideTl?.lastEval)) && (
-          <span className={`tl-mcap m-${method}`}>
-            <i className="tl-dot" />
-            {methodPick === 'auto' && <>자동 선택: {TRADE_STRATEGY_KO[method]}</>}
-            {methodPick === 'auto' && sideKind && sideTl?.lastEval && ' · '}
-            {sideKind && sideTl?.lastEval && (
-              <span title="봇이 마지막으로 판정한 1분봉에서 본 값 (봇 기록 그대로)">
-                마지막 판정 [{sideTl.lastEval.mode === 'paper' ? '가상' : '실제'}] {typeof sideTl.lastEval.extra?.bar === 'string' ? `${sideTl.lastEval.extra.bar} 봉 · ` : ''}
-                {fmtKstTime(sideTl.lastEval.ts)} - {evalRowKo(sideTl.lastEval)}
-              </span>
-            )}
-          </span>
-        )}
+          the method it chose) is tinted with that colour. [2026-12-08] what 자동 chose / the last judgement moved to the left panel */}
+      <div className="tl-mseg" title="타임라인에 보일 매매 방식. 자동 = 이 종목을 보유 / 주문한 방식, 없으면 실제 주문 중인 방식, 그다음 가상 매매 중인 방식">
+        <button type="button" className={`tl-mauto ${methodPick === 'auto' ? 'on' : ''}`} onClick={() => setMethodPick('auto')} title={methodPick === 'auto' ? `자동 선택: ${TRADE_STRATEGY_KO[method]}` : undefined}>
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+            <path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+          </svg>
+          자동
+        </button>
+        {TRADE_STRATEGIES.map((m) => {
+          const mode = modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off';
+          const pick = methodPick === m || (methodPick === 'auto' && method === m);
+          const out = methodPick === 'auto' && !members.includes(m);
+          return (
+            <button
+              key={m}
+              type="button"
+              className={`tl-m m-${m} ${pick ? 'pick' : ''} ${out ? 'out' : ''}`}
+              title={methodPick === 'auto' ? (members.includes(m) ? `이 종목은 ${TRADE_STRATEGY_KO[m]} 대상 종목입니다` : `${TRADE_STRATEGY_KO[m]} 대상 종목이 아닙니다`) : undefined}
+              onClick={() => setMethodPick(m)}
+            >
+              <i className="tl-dot" />
+              {TRADE_STRATEGY_KO[m]}
+              {status.live && <i className={`tl-mode ${mode}`}>{strategyModeKo(modes[m]).replace(' 매매', '')}</i>}
+            </button>
+          );
+        })}
       </div>
+    </div>
+  );
+  // [2026-12-08] (user 2026-12-08) the trading-rule notes: one short line each in the top row (the whole text in the tooltip)
+  const topBadges = (
+    <>
       {/* [2026-11-30] a backup symbol of the watchlist (r003 [WL SPLIT] backup_codes): not polled, so no method judges it */}
       {sym?.watch === 'backup' && (
-        <span className="badge-warn" title="r003 은 감시목록 중 동시 감시 수(ACTIVE_WATCHLIST_SIZE)만큼만 순회하고 나머지는 대기열에 둡니다. 대기열 종목은 시세 · 매수 판정을 하지 않으며, 활성 종목이 탈락 / 졸업하면 순서대로 올라옵니다 ([ACT PROMOTE])">
-          감시 대기열 종목 - 봇이 순회하지 않아 어느 매매 방식도 판정하지 않음
+        <span className="badge-warn" title="r003 은 감시목록 중 동시 감시 수(ACTIVE_WATCHLIST_SIZE)만큼만 순회하고 나머지는 대기열에 둡니다. 대기열 종목은 시세 · 매수 판정을 하지 않으며, 활성 종목이 탈락 / 졸업하면 순서대로 올라옵니다 ([ACT PROMOTE]). 봇이 순회하지 않아 어느 매매 방식도 판정하지 않습니다">
+          감시 대기열 종목 - 판정 안 함
         </span>
       )}
       {/* [2026-11-30] the rule trade does not evaluate this symbol's buy conditions (r003 [TARGET] line): only [CHECK] dots follow */}
       {!sideKind && events.some((e) => e.reason === 'NOT_RULE_TARGET') && (
-        <span className="badge-warn" title="봇 로그 [TARGET] 'rule 대상 종목 아님 - 신규 매수 평가 안 함'. 매매 방식별 대상 종목은 대상 구성에서 정합니다. 이 종목은 다른 방식(Edge AI / VWAP) 탭에서 판정을 볼 수 있습니다">
-          규칙 매매 대상 종목 아님 - 신규 매수 조건을 평가하지 않음 (준비 줄만 표시)
+        <span className="badge-warn" title="봇 로그 [TARGET] 'rule 대상 종목 아님 - 신규 매수 평가 안 함'. 신규 매수 조건을 평가하지 않아 준비 줄만 표시됩니다. 매매 방식별 대상 종목은 대상 구성에서 정합니다. 이 종목은 다른 방식(Edge AI / VWAP) 탭에서 판정을 볼 수 있습니다">
+          규칙 매매 대상 아님 - 매수 조건 평가 안 함
         </span>
       )}
       {/* [2026-12-07] (user 2026-12-07) the rule trade's regular-session new-buy close passed (r003 [TARGET] line, RULE_BUY_CLOSED) */}
       {!sideKind && ruleClosedAt && (
         <span className="badge-warn" title="봇 로그 [TARGET] '정규장 신규 매수 마감 이후 - 신규 매수 평가 안 함'. 설정 RULE_REGULAR_NO_BUY_AFTER (규칙 매매 정규장 신규 매수 마감 시각, 빈 값 = 끔). 이후로는 매수 조건을 평가하지 않아 준비 줄만 표시됩니다. VWAP / Edge AI 매매, 매도 / 청산, NXT 세션은 영향 없음">
-          규칙 매수 마감 {ruleClosedAt} 이후 - 신규 매수 조건을 평가하지 않음 (준비 줄만 표시)
+          규칙 매수 마감 {ruleClosedAt} 이후 - 준비 줄만
         </span>
       )}
       {sideKind && sideClosedAt && !(blockNote && /ENTRY_WINDOW_CLOSED_/.test(blockNote.text)) && (
-        <span className="badge-warn" title="봇 로그 '신규 매수 중단 | ENTRY_WINDOW_CLOSED_HH:MM' (정규장 동안 10분마다 기록). 이 시각 이후로는 이 매매 방식이 신규 매수를 판정하지 않아 매수 판정 점이 없습니다. 보유 종목의 청산은 계속합니다">
-          {TRADE_STRATEGY_KO[sideKind]} 신규 매수 마감 {sideClosedAt} 이후 - 보유 종목 청산만
+        <span className="tl-rule-note" title="봇 로그 '신규 매수 중단 | ENTRY_WINDOW_CLOSED_HH:MM' (정규장 동안 10분마다 기록). 이 시각 이후로는 이 매매 방식이 신규 매수를 판정하지 않아 매수 판정 점이 없습니다. 보유 종목의 청산은 계속합니다">
+          신규 매수 마감 {sideClosedAt} 이후 · 청산만
         </span>
       )}
-      {sideKind && sideTl && (
-        <>
-          {blockNote && (
-            <span
-              className="badge-warn"
-              title={`봇 로그 그대로: "신규 매수 중단 | ${blockNote.text}" - 처음 ${fmtKstTime(blockNote.ts)}, 마지막 ${fmtKstTime(blockNote.lastTs)} 기록. 봇은 중단된 동안 10분마다 이 줄을 다시 쓰고, 풀려도 따로 알리지 않습니다 (마지막 기록 뒤 11분이 지나면 이 표시는 사라집니다)`}
-            >
-              봇 기록 {fmtKstTime(blockNote.ts).slice(0, 5)}~{fmtKstTime(blockNote.lastTs).slice(0, 5)} 신규 매수 중단: {blockReasonKo(blockNote.text)}
-            </span>
-          )}
-          {sideTl.holding && (
-            <span className="chip" title={sideTl.holding.raw}>
-              {sideTl.holding.mode === 'paper' ? '가상 ' : ''}보유 {sideTl.holding.qty ?? '-'}주 · 원가 {fmtInt(sideTl.holding.avg)} · 손익{' '}
-              <b className={(sideTl.holding.pnlPct || 0) > 0 ? 'gain' : (sideTl.holding.pnlPct || 0) < 0 ? 'loss' : ''}>
-                {sideTl.holding.pnlPct === undefined ? '-' : `${sideTl.holding.pnlPct > 0 ? '+' : ''}${sideTl.holding.pnlPct.toFixed(2)}%`}
-              </b>
-              {sideTl.holding.tpPct !== undefined && sideTl.holding.slPct !== undefined ? ` · 익절 ${sideTl.holding.tpPct}% / 손절 ${sideTl.holding.slPct}%` : ''} ({fmtKstTime(sideTl.holding.ts)} 봇 점검 기록)
-            </span>
-          )}
-          {selected && evalRows && !sideTl.traced && sym?.watch !== 'backup' && (
-            // [2026-11-30] the reason the bot gave no rows: none at all for the method today (e.g. real VWAP / Edge AI buys are
-            // judged in the regular session only - before 09:00 nothing is written) or none for this symbol
-            <span className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 합니다. VWAP 장전 매수(r001 VWAP_LIVE_NXT_PRE)는 12-03 부터 기본 꺼짐이고, 켠 경우에만 NXT 종목을 08:00~08:40 에도 판정합니다 (1분봉 21개가 쌓이는 08:21 무렵부터). 제어 매매 시간의 NXT 매매(ENABLE_NXT_TRADING)가 켜져 있고 VWAP 매매 시간이 프리 / 애프터이면 NXT 종목은 장후 15:35~19:30 에도 판정합니다. 실제 매매가 켜진 방식은 Edge AI 가 가상 매매 판정을 하지 않고, VWAP 는 실제와 가상을 함께 판정합니다 (실제 기록이 있으면 실제 기준으로 요약). 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
-              {evalRes && evalRes.key === sideKey && evalRes.total === 0
-                ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? ' - 실제 매수 판정은 정규장(09:00~)부터' : ''}`
-                : `ⓘ 이 종목은 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 없습니다 (이 방식의 대상 종목이 아니거나 아직 판정 전)`}
-            </span>
-          )}
-        </>
+      {sideKind && sideTl && blockNote && (
+        <span
+          className="badge-warn"
+          title={`봇 로그 그대로: "신규 매수 중단 | ${blockNote.text}" - 처음 ${fmtKstTime(blockNote.ts)}, 마지막 ${fmtKstTime(blockNote.lastTs)} 기록. 봇은 중단된 동안 10분마다 이 줄을 다시 쓰고, 풀려도 따로 알리지 않습니다 (마지막 기록 뒤 11분이 지나면 이 표시는 사라집니다)`}
+        >
+          {fmtKstTime(blockNote.ts).slice(0, 5)}~{fmtKstTime(blockNote.lastTs).slice(0, 5)} 신규 매수 중단: {blockReasonKo(blockNote.text)}
+        </span>
       )}
+    </>
+  );
+  // [2026-12-08] (user 2026-12-08) 마지막 판정 of the left panel: the stage as a coloured badge, then one "항목 : 값" row each
+  const lastJudge = (() => {
+    if (!sideKind || !sideTl) return null;
+    const le = sideTl.lastEval;
+    if (!le) {
+      if (!(selected && evalRows && !sideTl.traced && sym?.watch !== 'backup')) return null;
+      // [2026-11-30] the reason the bot gave no rows: none at all for the method today or none for this symbol
+      return (
+        <p className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 합니다. VWAP 장전 매수(r001 VWAP_LIVE_NXT_PRE)는 12-03 부터 기본 꺼짐이고, 켠 경우에만 NXT 종목을 08:00~08:40 에도 판정합니다 (1분봉 21개가 쌓이는 08:21 무렵부터). 제어 매매 시간의 NXT 매매(ENABLE_NXT_TRADING)가 켜져 있고 VWAP 매매 시간이 프리 / 애프터이면 NXT 종목은 장후 15:35~19:30 에도 판정합니다. 실제 매매가 켜진 방식은 Edge AI 가 가상 매매 판정을 하지 않고, VWAP 는 실제와 가상을 함께 판정합니다 (실제 기록이 있으면 실제 기준으로 요약). 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
+          {evalRes && evalRes.key === sideKey && evalRes.total === 0
+            ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? ' - 실제 매수 판정은 정규장(09:00~)부터' : ''}`
+            : `ⓘ 이 종목은 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 없습니다 (이 방식의 대상 종목이 아니거나 아직 판정 전)`}
+        </p>
+      );
+    }
+    const f = evalRowFields(le);
+    return (
+      <>
+        <div className="tl-sec-h" title="봇이 마지막으로 판정한 1분봉에서 본 값 (봇 기록 그대로)">
+          <span>마지막 판정 · {le.mode === 'paper' ? '가상' : '실제'}</span>
+          <span className="mono">
+            {typeof le.extra?.bar === 'string' ? `${le.extra.bar} 봉 · ` : ''}
+            {fmtKstTime(le.ts)}
+          </span>
+        </div>
+        <div className={`tl-stage ${f.ok ? 'ok' : 'stop'}`} title={evalRowKo(le)}>
+          {f.ok ? '✓' : '✕'} {f.stage}
+        </div>
+        <dl className="tl-kv">
+          {f.rows.map(([k, v]) => (
+            <div key={k} title={v}>
+              <dt>{k}</dt>
+              <dd className={k === '사유' ? 'mono warn' : k === '조건' ? 'mono' : ''}>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </>
+    );
+  })();
+
+  // ---- [2026-12-08] (user 2026-12-08) layout: one top row (methods, rule notes, replay), every text in a fixed left panel, the four
+  // charts on the right in one scroll area sharing the time axis; jump chips scroll to a chart and follow the scroll position
+  const buys = trades.filter((t) => t.side === 'BUY');
+  const sells = trades.filter((t) => t.side === 'SELL');
+  const tradeLine = (t: Trade) => (
+    <div key={`${t.ts}-${t.side}-${t.price}`} title={t.raw}>
+      <dt>
+        <i className="tl-fill-dot" style={{ background: fillColor(t) }} />
+        {t.paper ? '가상 ' : t.hand ? '직접 ' : ''}
+        {t.side === 'BUY' ? '매수' : '매도'}
+      </dt>
+      <dd className="mono">
+        {fmtKstTime(t.ts).slice(0, 5)} · {Number.isFinite(t.price) ? `${t.approx ? '≈' : ''}${fmtInt(t.price)}` : '-'}
+      </dd>
     </div>
   );
-
+  const dockPt = pinBuy || pinSell || hovBuy || hovSell;
+  const dockSide: '매수' | '매도' = dockPt && (dockPt === pinSell || (!pinBuy && !pinSell && !hovBuy)) ? '매도' : '매수';
+  const hasOsc = priceBoxH > (layout.priceH ?? TL_PRICE_H) + 4;
+  const jumps: [JumpKey, string, boolean][] = [
+    ['buy', '매수 판정', true],
+    ['price', '주가', true],
+    ['osc', '보조지표', hasOsc],
+    ['sell', '매도 평가', true],
+  ];
   return (
-    <div className="timeline">
-      {methodTabs}
-      <div className="toolbar">
-        <SymbolPicker allowAll={false} only={methodOnly} />
-        <AutoView only={methodOnly} />
-        {sym?.nxt && <NxtMark />}
-        {selected && <PriceTag code={selected} detail />}
-        {sym && (
-          <span className="symline">
-            이벤트 {events.length.toLocaleString()}건 (최근 2,000건) · 실제 거래 {realN}건{paperN ? ` · 가상 ${paperN}건` : ''}
-            {realSold ? ` · 실현 ${fmtKrw(realPnl)} (${TRADE_STRATEGY_KO[method]} 실제 매도${net ? ', 제세금 포함' : ''})` : ''}
-          </span>
+    <div className="timeline tl2">
+      <div className="tl-top">
+        {methodSeg}
+        {topBadges}
+        {showReplay && (
+          <div className="tl-top-replay">
+            <ReplayBar />
+          </div>
         )}
-        <span className="muted">점 위에 마우스를 올리면 로그 원문을 보여 주고, 누르면 고정합니다. 세로 점선: 매수/매도 체결</span>
       </div>
-      {!selected && <div className="empty">종목을 선택하세요.</div>}
-      {selected && (
-        <div className="charts">
-          <div className="chart-head">
-            <h4>{sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수 판정 - 1분봉마다 멈춘 단계 (위로 갈수록 주문에 가까움)` : '매수 평가 - 도달 깊이 (조건 평가 순서)'}</h4>
-            {buyHead}
-            <YPick
-              side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수` : '매수'}
-              rows={buyRows}
-              shown={shownRows.length}
-              hidden={hiddenKeys}
-              setHidden={pick.setBuyHidden}
-              evalOnly={pick.buyEvalOnly}
-              setEvalOnly={pick.setBuyEvalOnly}
-              evaluated={buyKeysWithEvents}
-              loading={buyRowsLoading}
-            />
-            {/* [2026-11-12] legend moved out of the plot (was a recharts Legend above the grid) to the right end of the head row */}
-            <span className="tl-legend">
-              {SERIES.map((s) => (
-                <span key={s.key}>
-                  <i style={{ background: s.color }} />
-                  {s.label}
-                </span>
-              ))}
-            </span>
-          </div>
-          <div className="chart-buy" style={{ height: buyH }}>
-            <ResponsiveContainer>
-              <ScatterChart
-                margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
-                onMouseMove={(e) => setHovBuy(nearestPt(e, buyPts, buyScales.current))}
-                onMouseLeave={() => setHovBuy(null)}
-                onClick={(e) => setPinBuy(nearestPt(e, buyPts, buyScales.current))}
-              >
-                <CartesianGrid stroke="var(--grid)" />
-                <XAxis type="number" dataKey="x" domain={domain} allowDataOverflow ticks={xTicks} tickFormatter={(v) => fmtKstTime(v).slice(0, 5)} stroke="var(--text-3)" fontSize={11} scale="time" />
-                <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownRows.length - 1)]} ticks={[...Array(shownRows.length).keys()]} tickFormatter={buyLabel} width={axisW} stroke="var(--text-3)" fontSize={10} interval={0} />
-                <Tooltip content={() => null} isAnimationActive={false} />
-                {markers}
-                <Customized component={markerLabelsEl} />
-                {pinBuy && <ReferenceLine x={pinBuy.x} stroke="var(--accent)" strokeWidth={1.5} />}
-                {priceHovT !== null && <ReferenceLine x={priceHovT} stroke="var(--text-2)" strokeDasharray="3 3" ifOverflow="hidden" />}
-                {buySeries.map((s) => (
-                  <Scatter key={s.key} name={s.label} data={s.data} fill={s.color} shape={s.shape} isAnimationActive={false} />
-                ))}
-                {/* [2026-11-17] focus rings: pinned dot (accent) and the dot under the cursor */}
-                {pinBuy && <ReferenceDot x={pinBuy.x} y={pinBuy.y} r={9} fill="none" stroke="var(--accent)" strokeWidth={2.5} ifOverflow="hidden" />}
-                {hovBuy && hovBuy !== pinBuy && <ReferenceDot x={hovBuy.x} y={hovBuy.y} r={9} fill="none" stroke="var(--text)" strokeWidth={2} ifOverflow="hidden" />}
-                <Customized component={grabBuyScales} />
-              </ScatterChart>
-            </ResponsiveContainer>
-          </div>
-          {/* [2026-11-17] a pinned dot stays in the dock while the mouse moves over other dots (click another dot to re-pin) */}
-          <TipDock pt={pinBuy || hovBuy} side="매수" pinned={!!pinBuy} onUnpin={() => setPinBuy(null)} />
-          <HeightGrip
-            height={buyH}
-            min={GRIP_MIN}
-            max={GRIP_MAX}
-            onChange={(h) => setLayout({ buyRowH: rowHOf(h, BUY_BASE_H, buyN), buyH: undefined })}
-            onReset={() => setLayout({ buyRowH: undefined, buyH: undefined })}
-          />
-          {fullLen > 30 * 60000 && (
-            <div className="time-window">
-              <span className="muted small">보기 범위</span>
-              <select value={span} onChange={(e) => setSpan(Number(e.target.value))} title="두 차트(매수 평가·주가)의 시간 범위">
-                {[
-                  [0, '전체'],
-                  [2 * 3600000, '2시간'],
-                  [3600000, '1시간'],
-                  [1800000, '30분'],
-                ].map(([v, label]) => (
-                  <option key={v} value={v}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              {zoomOk && (
-                <>
-                  <span className="badge-warn" title="주가 차트에서 Ctrl+휠 또는 Ctrl+끌기로 확대한 구간 (그냥 끌면 좌우 이동, Shift+휠 좌우 이동)">
-                    확대 {fmtKstTime(domain[0]).slice(0, 5)} ~ {fmtKstTime(domain[1]).slice(0, 5)}
-                  </span>
-                  <button className="small" onClick={() => setZoom(null)} title="확대를 풀고 위에서 고른 범위로 돌아갑니다 (주가 차트 더블클릭도 같음)">
-                    전체 보기
+      <div className="tl-body" style={{ ['--tl-side' as string]: `${sideW}px` }}>
+        <aside className="tl-side">
+          <section className="tl-sec">
+            <div className="tl-sym">
+              <SymbolPicker allowAll={false} only={methodOnly} />
+              {sym?.nxt && <NxtMark />}
+            </div>
+            {selected && <PriceTag code={selected} detail />}
+            <AutoView only={methodOnly} />
+          </section>
+          {selected && lastJudge && <section className="tl-sec">{lastJudge}</section>}
+          {selected && (
+            <section className="tl-sec">
+              <div className="tl-sec-h">
+                <span>오늘 거래 · {TRADE_STRATEGY_KO[method]}</span>
+                <span title="최근 2,000건">이벤트 {events.length.toLocaleString()}건</span>
+              </div>
+              <dl className="tl-kv">
+                {trades.slice(-6).map(tradeLine)}
+                {trades.length > 6 && (
+                  <div className="muted small">
+                    <dt />
+                    <dd>앞의 {trades.length - 6}건은 아래 체결 표에</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>실제 거래</dt>
+                  <dd>
+                    {realN}건{paperN ? ` · 가상 ${paperN}건` : ''}
+                    {buys.length || sells.length ? ` (매수 ${buys.length} / 매도 ${sells.length})` : ''}
+                  </dd>
+                </div>
+                {realSold && (
+                  <div title={`${TRADE_STRATEGY_KO[method]} 실제 매도${net ? ', 제세금 포함' : ''}`}>
+                    <dt>실현 손익</dt>
+                    <dd className={pnlClass(realPnl)}>
+                      {fmtKrw(realPnl)}
+                      {realSells.length === 1 && Number.isFinite(realSells[0].pnlPct as number) ? ` (${(realSells[0].pnlPct as number) > 0 ? '+' : ''}${(realSells[0].pnlPct as number).toFixed(2)}%)` : ''}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              {buyHead}
+              {otherHolder && (
+                <span className="badge-warn" title="오늘 이 종목을 산 봇 매매 방식 (마지막 매수 기준). 매도 판단은 그 방식이 합니다">
+                  보유분은 {TRADE_STRATEGY_KO[otherHolder]} 매수분{' '}
+                  <button type="button" className="small" onClick={() => setMethodPick(otherHolder)}>
+                    {TRADE_STRATEGY_KO[otherHolder]} 탭에서 보기
                   </button>
-                </>
+                </span>
               )}
-              {!zoomOk && win > 0 && (
-                <>
-                  <input type="range" min={0} max={100} step={0.5} value={startPct} onChange={(e) => setStartPct(Number(e.target.value))} title="좌우로 끌어 시간대 이동" />
-                  <span className="mono small">
-                    {fmtKstTime(domain[0]).slice(0, 5)} ~ {fmtKstTime(domain[1]).slice(0, 5)}
-                  </span>
-                </>
+            </section>
+          )}
+          {selected && (
+            <section className="tl-sec tl-grow">
+              <div className="tl-sec-h">
+                <span>선택한 점</span>
+                {(pinBuy || pinSell) && (
+                  <button
+                    className="pin-chip"
+                    onClick={() => {
+                      setPinBuy(null);
+                      setPinSell(null);
+                    }}
+                    title="고정 해제 (차트의 빈 곳을 눌러도 해제)"
+                  >
+                    고정 ✕
+                  </button>
+                )}
+              </div>
+              <TipDock pt={dockPt} side={dockSide} pinned={!!(pinBuy || pinSell) && dockPt === (pinBuy || pinSell)} />
+            </section>
+          )}
+          {selected && (
+            <section className="tl-sec">
+              <div className="tl-sec-h">
+                <span>차트 설정</span>
+                <span className="mono">
+                  {fmtKstTime(full[0]).slice(0, 5)} ~ {fmtKstTime(full[1]).slice(0, 5)}
+                </span>
+              </div>
+              {fullLen > 30 * 60000 && (
+                <div className="time-window">
+                  <span className="muted small">보기 범위</span>
+                  <select value={span} onChange={(e) => setSpan(Number(e.target.value))} title="차트 넷(매수 판정·주가·보조지표·매도 평가)의 시간 범위">
+                    {[
+                      [0, '전체'],
+                      [2 * 3600000, '2시간'],
+                      [3600000, '1시간'],
+                      [1800000, '30분'],
+                    ].map(([v, label]) => (
+                      <option key={v} value={v}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  {zoomOk && (
+                    <button className="small" onClick={() => setZoom(null)} title="확대를 풀고 고른 범위로 돌아갑니다 (주가 차트 더블클릭도 같음)">
+                      전체 보기
+                    </button>
+                  )}
+                  {!zoomOk && win > 0 && <input type="range" min={0} max={100} step={0.5} value={startPct} onChange={(e) => setStartPct(Number(e.target.value))} title="좌우로 끌어 시간대 이동" />}
+                </div>
               )}
-              <span className="muted small">
-                {fmtKstTime(full[0]).slice(0, 5)} ~ {fmtKstTime(full[1]).slice(0, 5)}
-              </span>
-              {/* [2026-12-05] 축소 / 확대 (user 2026-12-05) - both charts follow, the bar below scrolls the span */}
-              <span className="seg tl-zoom">
-                <button onClick={() => zoomBy(2)} disabled={!zoomed} title="축소 - 보이는 시간을 2배로 (끝까지 줄이면 전체)">
-                  − 축소
-                </button>
-                <button onClick={() => zoomBy(0.5)} disabled={domLen <= 5 * 60000 + 1000} title="확대 - 보이는 시간을 절반으로 (가운데 기준) · 확대하면 아래 막대로 좌우 이동">
-                  + 확대
-                </button>
-              </span>
-            </div>
+              <div className="tl-kind">
+                <div className="seg">
+                  {KIND_LABEL.map(([k, label]) => (
+                    <button key={k} className={chart.kind === k ? 'on' : ''} onClick={() => setChart({ kind: k })}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {chart.kind === 'tick' && (
+                  <select value={chart.tickN} onChange={(e) => setChart({ tickN: Number(e.target.value) })} title="봉 하나에 들어가는 체결 수">
+                    {TICK_SIZES.map((v) => (
+                      <option key={v} value={v}>
+                        {v}틱
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {chart.kind === 'min' && (
+                  <select value={chart.minN} onChange={(e) => setChart({ minN: Number(e.target.value) })} title="봉 하나의 분">
+                    {MIN_SIZES.map((v) => (
+                      <option key={v} value={v}>
+                        {v}분
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <IndicatorToggles value={chart.ind} onChange={(ind) => setChart({ ind })} kind={chart.kind} />
+            </section>
           )}
-          {zoomed && (
-            <div className="tl-hscroll" ref={scrollBox} onScroll={(e) => onScrollBar(e.currentTarget)} title="좌우로 끌어 시간대 이동">
-              <div style={{ width: `${(fullLen / domLen) * 100}%` }} />
-            </div>
-          )}
-          <div className="price-head">
-            <h4>주가</h4>
-            <div className="seg">
-              {KIND_LABEL.map(([k, label]) => (
-                <button key={k} className={chart.kind === k ? 'on' : ''} onClick={() => setChart({ kind: k })}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            {chart.kind === 'tick' && (
-              <select value={chart.tickN} onChange={(e) => setChart({ tickN: Number(e.target.value) })} title="봉 하나에 들어가는 체결 수">
-                {TICK_SIZES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}틱
-                  </option>
-                ))}
-              </select>
-            )}
-            {chart.kind === 'min' && (
-              <select value={chart.minN} onChange={(e) => setChart({ minN: Number(e.target.value) })} title="봉 하나의 분">
-                {MIN_SIZES.map((v) => (
-                  <option key={v} value={v}>
-                    {v}분
-                  </option>
-                ))}
-              </select>
-            )}
-            <IndicatorToggles value={chart.ind} onChange={(ind) => setChart({ ind })} kind={chart.kind} />
-            {/* [2026-12-08] (user 2026-12-08) the source note on the right of this row in two lines (line 1: source / bars, line 2: the
-                note) - it no longer takes a row of its own under the toggles, so the chart moves up */}
-            <span className="muted small price-note" title="주가 차트: Ctrl+휠 = 시간축 확대/축소, Shift+휠·끌기 = 좌우 이동, Ctrl+끌기 = 구간 확대, 더블클릭 = 전체 (그냥 휠 = 화면 스크롤)">
+          {selected && (priceLoading || price?.ok) && (
+            <section className="tl-sec tl-note" title="주가 차트: Ctrl+휠 = 시간축 확대/축소, Shift+휠·끌기 = 좌우 이동, Ctrl+끌기 = 구간 확대, 더블클릭 = 전체 (그냥 휠 = 화면 스크롤)">
               {priceLoading ? (
-                '불러오는 중…'
+                <span>주가 불러오는 중…</span>
               ) : price?.ok ? (
                 <>
                   <span>
-                    {`${SOURCE_LABEL[price.source || ''] || ''} · ${price.bars.length.toLocaleString()}봉${price.warm?.length ? ` (+ 지표 예열 ${ymdShort(price.warmDate || '')} ${price.warm.length}봉)` : ''}${chart.kind === 'tick' || chart.kind === 'min' ? (intradayDomain ? ' · 매수 평가와 같은 시간축' : '') : ` · ${ymdShort(day)}까지`}`}
+                    ⓘ {`${SOURCE_LABEL[price.source || ''] || ''} · ${price.bars.length.toLocaleString()}봉${price.warm?.length ? ` (+ 지표 예열 ${ymdShort(price.warmDate || '')} ${price.warm.length}봉)` : ''}${chart.kind === 'tick' || chart.kind === 'min' ? '' : ` · ${ymdShort(day)}까지`}`}
                   </span>
                   {price.note && <span title={price.note}>{price.note}</span>}
                 </>
-              ) : (
-                ''
-              )}
-            </span>
-          </div>
-          <div className="chart-price" style={{ height: priceBoxH }}>
-            {price && !price.ok && <div className="empty small">{price.error}</div>}
-            {price?.ok && shownBars.length === 0 && <div className="empty small">{price.bars.length ? '재현 시각까지의 봉이 없습니다.' : '봉이 없습니다.'}</div>}
-            {price?.ok && shownBars.length > 0 && (
-              <PriceChart
-                bars={shownBars}
-                drawKey={selected}
-                height={priceBoxH}
-                left={8 + axisW}
-                oscHeight={TL_OSC_H}
-                oscHeights={layout.osc}
-                onResizePane={(k, h) => (k === 'price' ? setLayout({ priceH: h }) : setLayout({ osc: { [k]: h } }))}
-                warm={price.warm}
-                warmBot={price.warmBot}
-                indicators={chart.ind}
-                kind={chart.kind}
-                n={chartN}
-                domain={intradayDomain}
-                xTicks={xTicks}
-                onZoom={intradayKind ? setZoom : undefined}
-                zoomLimit={full}
-                trades={trades}
-                tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
-                buyPrice={sideTl ? (sideTl.holding?.avg ?? paperOpen?.entry) : holder.real === 'rule' || !holder.real ? sym?.position?.buyPrice : undefined}
-                levels={sellLevels}
-                date={day}
-                hoverTime={hovBuy ? hovBuy.ev.ts : hovSell ? hovSell.ev.ts : null}
-                onHover={(i) => {
-                  // only tick / minute bars share the evaluation charts' time axis
-                  const b = i === null || !intradayKind ? undefined : shownBars[i];
-                  const t = b ? b.t : null;
-                  setPriceHovT((cur) => (cur === t ? cur : t));
-                }}
-              />
-            )}
-          </div>
-          <div className="chart-head">
-            <h4>{sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도 평가 - 보유 점검 · 청산 (봇 기록)` : '규칙 매매 매도 평가 (보유 중 발동/보류)'}</h4>
-            {sellHead}
-            {/* [2026-11-30] the holding belongs to another method: its sell checks are on that tab */}
-            {otherHolder && (
-              <span className="badge-warn" title="오늘 이 종목을 산 봇 매매 방식 (마지막 매수 기준). 매도 판단은 그 방식이 합니다">
-                보유분은 {TRADE_STRATEGY_KO[otherHolder]} 매수분{' '}
-                <button type="button" className="small" onClick={() => setMethodPick(otherHolder)}>
-                  {TRADE_STRATEGY_KO[otherHolder]} 탭에서 보기
-                </button>
-              </span>
-            )}
-            {sideKind && holder.paper.includes(sideKind) && !paperOpen && !sideTl?.holding && <span className="muted small">가상 보유 중 (봇 기록)</span>}
-            <YPick
-              side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도` : '매도'}
-              rows={sellRows}
-              shown={shownSellRows.length}
-              hidden={sellHiddenKeys}
-              setHidden={pick.setSellHidden}
-              evalOnly={pick.sellEvalOnly}
-              setEvalOnly={pick.setSellEvalOnly}
-              evaluated={sellKeysWithEvents}
-              loading={sellRowsLoading}
-            />
-            {/* [2026-11-30] legend of the sell dots (the method's own words) */}
-            <span className="tl-legend">
-              <span>
-                <i className="sq" style={{ background: 'var(--st-fail)' }} />
-                {sideKind ? '청산 결정' : '발동'}
-              </span>
-              <span>
-                <i className="sq" style={{ background: 'var(--st-hold)' }} />
-                {sideKind ? '보유 점검' : '보류'}
-              </span>
-              <span>
-                <i className="sq" style={{ background: 'var(--st-idle)' }} />
-                {sideKind ? '체결 · 직접 매도 기록' : '정보'}
-              </span>
-            </span>
-          </div>
-          <div className="chart-sell" style={{ height: sellH }}>
-            {sellPts.length === 0 && trades.length === 0 ? (
-              <div className="empty small">
-                {sideKind ? `이 종목의 ${TRADE_STRATEGY_KO[sideKind]} 보유 / 청산 기록이 없습니다.` : '오늘 이 종목의 규칙 매매 매도 평가 로그가 없습니다.'}
-                {otherHolder ? ` 보유분은 ${TRADE_STRATEGY_KO[otherHolder]} 매수분이라 ${TRADE_STRATEGY_KO[otherHolder]} 탭에 매도 평가가 있습니다.` : ''}
+              ) : null}
+            </section>
+          )}
+        </aside>
+        <div className="tl-split" onPointerDown={startSideDrag} onDoubleClick={() => setSideW(SIDE_W_DEFAULT)} title="끌어서 왼쪽 패널 폭 조절 · 더블클릭 = 기본 폭" />
+        <div className="tl-main">
+          {!selected && <div className="empty">종목을 선택하세요.</div>}
+          {selected && (
+            <>
+              <div className="tl-jump">
+                <span className="seg">
+                  {jumps.map(([k, label, ok], i) => (
+                    <button key={k} className={jumpOn === k ? 'on' : ''} disabled={!ok} onClick={() => jumpTo(k)} title={ok ? `${label} 차트로 이동` : '보조지표가 꺼져 있습니다 (왼쪽 차트 설정)'}>
+                      {'①②③④'[i]} {label}
+                    </button>
+                  ))}
+                </span>
+                {zoomOk && (
+                  <span className="badge-warn" title="주가 차트에서 Ctrl+휠 또는 Ctrl+끌기로 확대한 구간 (그냥 끌면 좌우 이동, Shift+휠 좌우 이동)">
+                    확대 {fmtKstTime(domain[0]).slice(0, 5)} ~ {fmtKstTime(domain[1]).slice(0, 5)}
+                  </span>
+                )}
+                {!zoomOk && win > 0 && (
+                  <span className="mono small muted">
+                    {fmtKstTime(domain[0]).slice(0, 5)} ~ {fmtKstTime(domain[1]).slice(0, 5)}
+                  </span>
+                )}
+                {/* [2026-12-05] 축소 / 확대 (user 2026-12-05) - every chart follows, the bar below scrolls the span */}
+                <span className="seg tl-zoom">
+                  <button onClick={() => zoomBy(2)} disabled={!zoomed} title="축소 - 보이는 시간을 2배로 (끝까지 줄이면 전체)">
+                    − 축소
+                  </button>
+                  <button onClick={() => zoomBy(0.5)} disabled={domLen <= 5 * 60000 + 1000} title="확대 - 보이는 시간을 절반으로 (가운데 기준) · 확대하면 아래 막대로 좌우 이동">
+                    + 확대
+                  </button>
+                </span>
               </div>
-            ) : (
-              <ResponsiveContainer>
-                <ScatterChart
-                  margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
-                  onMouseMove={(e) => setHovSell(nearestPt(e, sellShownPts, sellScales.current))}
-                  onMouseLeave={() => setHovSell(null)}
-                  onClick={(e) => setPinSell(nearestPt(e, sellShownPts, sellScales.current))}
-                >
-                  <CartesianGrid stroke="var(--grid)" />
-                  <XAxis type="number" dataKey="x" domain={domain} allowDataOverflow ticks={xTicks} tickFormatter={(v) => fmtKstTime(v).slice(0, 5)} stroke="var(--text-3)" fontSize={11} scale="time" />
-                  <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownSellRows.length - 1)]} ticks={[...Array(shownSellRows.length).keys()]} tickFormatter={sellLabel} width={axisW} stroke="var(--text-3)" fontSize={10} interval={0} />
-                  <Tooltip content={() => null} isAnimationActive={false} />
-                  {markers}
-                  <Customized component={markerLabelsEl} />
-                  {pinSell && <ReferenceLine x={pinSell.x} stroke="var(--accent)" strokeWidth={1.5} />}
-                  {priceHovT !== null && <ReferenceLine x={priceHovT} stroke="var(--text-2)" strokeDasharray="3 3" ifOverflow="hidden" />}
-                  <Scatter name="발동" data={sellSeries.pass} fill="var(--st-fail)" shape="cross" isAnimationActive={false} />
-                  <Scatter name="보류" data={sellSeries.hold} fill="var(--st-hold)" shape="diamond" isAnimationActive={false} />
-                  <Scatter name="정보" data={sellSeries.info} fill="var(--st-idle)" shape="square" isAnimationActive={false} />
-                  {pinSell && <ReferenceDot x={pinSell.x} y={pinSell.y} r={9} fill="none" stroke="var(--accent)" strokeWidth={2.5} ifOverflow="hidden" />}
-                  {hovSell && hovSell !== pinSell && <ReferenceDot x={hovSell.x} y={hovSell.y} r={9} fill="none" stroke="var(--text)" strokeWidth={2} ifOverflow="hidden" />}
-                  <Customized component={grabSellScales} />
-                </ScatterChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-          <TipDock pt={pinSell || hovSell} side="매도" pinned={!!pinSell} onUnpin={() => setPinSell(null)} />
-          <HeightGrip
-            height={sellH}
-            min={GRIP_MIN}
-            max={GRIP_MAX}
-            onChange={(h) => setLayout({ sellRowH: rowHOf(h, SELL_BASE_H, sellN), sellH: undefined })}
-            onReset={() => setLayout({ sellRowH: undefined, sellH: undefined })}
-          />
-          {trades.length > 0 && (
-            <div className="cols-scroll">
-            <ColReset cols={tlCols} />
-            <table {...colTable(tlCols, 'grid compact')}>
-              <ColGroup cols={tlCols} />
-              <thead>
-                <ColTr cols={tlCols} head>
-                  <th>시각<ColGrip cols={tlCols} i={0} /></th>
-                  <th>구분<ColGrip cols={tlCols} i={1} /></th>
-                  <th className="num">가격<ColGrip cols={tlCols} i={2} /></th>
-                  <th className="num">수량<ColGrip cols={tlCols} i={3} /></th>
-                  <th>사유 / 조건<ColGrip cols={tlCols} i={4} /></th>
-                  <th className="num">손익{net ? ' (순)' : ''}<ColGrip cols={tlCols} i={5} /></th>
-                </ColTr>
-              </thead>
-              <tbody>
-                {(() => {
-                  // [2026-12-07] (user 2026-12-07) the sum of the fills below on top: buys / sells (paper apart), winners / losers and
-                  // the mean rate of the sells, and the KRW sum of the sells that have one (paper sells carry a rate only)
-                  const buys = trades.filter((t) => t.side === 'BUY');
-                  const sells = trades.filter((t) => t.side === 'SELL');
-                  const rated = sells.filter((t) => Number.isFinite(t.pnlPct as number));
-                  const withKrw = sells.filter((t) => Number.isFinite(t.pnlKrw as number));
-                  const krw = withKrw.reduce((a, t) => a + (t.pnlKrw as number), 0);
-                  const mean = rated.length ? rated.reduce((a, t) => a + (t.pnlPct as number), 0) / rated.length : undefined;
-                  const win = rated.filter((t) => (t.pnlPct as number) > 0).length;
-                  const lose = rated.filter((t) => (t.pnlPct as number) < 0).length;
-                  const paperOf = (xs: Trade[]) => xs.filter((t) => t.paper).length;
-                  return (
-                    <ColTr cols={tlCols} className="row-total" title={`이 종목 체결 합계${net ? ' (순손익)' : ''} - 평균 = 매도 거래당 평균 수익률, 금액 = 금액이 있는 매도(실제 체결)만`}>
-                      <td>합계</td>
-                      <td>
-                        매수 {buys.length}
-                        {paperOf(buys) ? ` (가상 ${paperOf(buys)})` : ''} · 매도 {sells.length}
-                        {paperOf(sells) ? ` (가상 ${paperOf(sells)})` : ''}
-                      </td>
-                      <td />
-                      <td />
-                      <td>{rated.length ? `이익 ${win} / 손실 ${lose} · 평균 ${mean! >= 0 ? '+' : ''}${mean!.toFixed(2)}%` : '-'}</td>
-                      <td className={`num ${pnlClass(withKrw.length ? krw : mean)}`}>
-                        {withKrw.length ? fmtKrw(krw) : rated.length ? `합 ${rated.reduce((a, t) => a + (t.pnlPct as number), 0).toFixed(2)}%p` : '-'}
-                      </td>
-                    </ColTr>
-                  );
-                })()}
-                {trades.map((t, i) => (
-                  <ColTr cols={tlCols} key={i} title={t.raw}>
-                    <td className="mono">{fmtKstTime(t.ts)}</td>
-                    <td>
-                      {t.paper ? '가상 ' : t.hand ? '직접 ' : ''}
-                      {t.side === 'BUY' ? '매수' : '매도'}
-                    </td>
-                    <td className="num">{fmtInt(t.price)}</td>
-                    <td className="num">{Number.isFinite(t.qty) ? fmtInt(t.qty) : '-'}</td>
-                    <td>
-                      {/* [2026-11-30] a side method's sell: its own exit reason (the rule sell conditions are not its words) */}
-                      {t.side === 'SELL' && !sideKind ? condTitle(conditions, 'sell', t.condKey) + ' · ' : ''}
-                      {t.side === 'SELL' && sideKind && !t.paper ? exitReasonKo(t.reason) : t.reason}
-                      {t.side === 'SELL' && t.buyTs && t.ts > t.buyTs ? <span className="muted"> · 보유 {Math.round((t.ts - t.buyTs) / 60000)}분</span> : null}
-                    </td>
-                    <td className="num">
-                      {t.side === 'SELL' ? (Number.isFinite(t.pnlKrw as number) ? `${fmtKrw(t.pnlKrw)} (${t.pnlPct?.toFixed(2)}%)` : Number.isFinite(t.pnlPct as number) ? `${(t.pnlPct as number).toFixed(2)}%` : '-') : ''}
-                    </td>
-                  </ColTr>
-                ))}
-              </tbody>
-            </table>
-            </div>
+              {zoomed && (
+                <div className="tl-hscroll" ref={scrollBox} onScroll={(e) => onScrollBar(e.currentTarget)} title="좌우로 끌어 시간대 이동">
+                  <div style={{ width: `${(fullLen / domLen) * 100}%` }} />
+                </div>
+              )}
+              <div className="charts tl-scroll" ref={scrollArea} onScroll={onChartsScroll}>
+                <section ref={secBuy} className="tl-chart-sec">
+                  <div className="chart-head">
+                    <h4>① {sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수 판정 · 1분봉마다 멈춘 단계` : '매수 평가 · 도달 깊이 (조건 평가 순서)'}</h4>
+                    <YPick
+                      side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수` : '매수'}
+                      rows={buyRows}
+                      shown={shownRows.length}
+                      hidden={hiddenKeys}
+                      setHidden={pick.setBuyHidden}
+                      evalOnly={pick.buyEvalOnly}
+                      setEvalOnly={pick.setBuyEvalOnly}
+                      evaluated={buyKeysWithEvents}
+                      loading={buyRowsLoading}
+                    />
+                    {/* [2026-11-12] legend at the right end of the head row */}
+                    <span className="tl-legend">
+                      {SERIES.map((s) => (
+                        <span key={s.key}>
+                          <i style={{ background: s.color }} />
+                          {s.label}
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                  <div className="chart-buy" style={{ height: buyH }}>
+                    <ResponsiveContainer>
+                      <ScatterChart
+                        margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
+                        onMouseMove={(e) => setHovBuy(nearestPt(e, buyPts, buyScales.current))}
+                        onMouseLeave={() => setHovBuy(null)}
+                        onClick={(e) => {
+                          setPinBuy(nearestPt(e, buyPts, buyScales.current));
+                          setPinSell(null);
+                        }}
+                      >
+                        <CartesianGrid stroke="var(--grid)" />
+                        <XAxis type="number" dataKey="x" domain={domain} allowDataOverflow ticks={xTicks} tickFormatter={(v) => fmtKstTime(v).slice(0, 5)} stroke="var(--text-3)" fontSize={11} scale="time" />
+                        <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownRows.length - 1)]} ticks={[...Array(shownRows.length).keys()]} tickFormatter={buyLabel} width={axisW} stroke="var(--text-3)" fontSize={10} interval={0} />
+                        <Tooltip content={() => null} isAnimationActive={false} />
+                        {markers}
+                        <Customized component={markerLabelsEl} />
+                        {pinBuy && <ReferenceLine x={pinBuy.x} stroke="var(--accent)" strokeWidth={1.5} />}
+                        {crossT !== null && <ReferenceLine x={crossT} stroke="var(--text-2)" strokeDasharray="3 3" ifOverflow="hidden" />}
+                        {buySeries.map((s) => (
+                          <Scatter key={s.key} name={s.label} data={s.data} fill={s.color} shape={s.shape} isAnimationActive={false} />
+                        ))}
+                        {/* [2026-11-17] focus rings: pinned dot (accent) and the dot under the cursor */}
+                        {pinBuy && <ReferenceDot x={pinBuy.x} y={pinBuy.y} r={9} fill="none" stroke="var(--accent)" strokeWidth={2.5} ifOverflow="hidden" />}
+                        {hovBuy && hovBuy !== pinBuy && <ReferenceDot x={hovBuy.x} y={hovBuy.y} r={9} fill="none" stroke="var(--text)" strokeWidth={2} ifOverflow="hidden" />}
+                        <Customized component={grabBuyScales} />
+                      </ScatterChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <HeightGrip
+                    height={buyH}
+                    min={GRIP_MIN}
+                    max={GRIP_MAX}
+                    onChange={(h) => setLayout({ buyRowH: rowHOf(h, BUY_BASE_H, buyN), buyH: undefined })}
+                    onReset={() => setLayout({ buyRowH: undefined, buyH: undefined })}
+                  />
+                </section>
+                <section ref={secPrice} className="tl-chart-sec">
+                  <div className="price-head">
+                    <h4>② 주가 · {KIND_LABEL.find(([k]) => k === chart.kind)?.[1] || ''}{chart.kind === 'tick' ? ` ${chart.tickN}틱` : chart.kind === 'min' ? ` ${chart.minN}분` : ''}</h4>
+                    {intradayKind && intradayDomain && <span className="muted small">매수 판정과 같은 시간축</span>}
+                  </div>
+                  <div className="chart-price" style={{ height: priceBoxH }}>
+                    {price && !price.ok && <div className="empty small">{price.error}</div>}
+                    {price?.ok && shownBars.length === 0 && <div className="empty small">{price.bars.length ? '재현 시각까지의 봉이 없습니다.' : '봉이 없습니다.'}</div>}
+                    {price?.ok && shownBars.length > 0 && (
+                      <PriceChart
+                        bars={shownBars}
+                        drawKey={selected}
+                        height={priceBoxH}
+                        left={8 + axisW}
+                        oscHeight={TL_OSC_H}
+                        oscHeights={layout.osc}
+                        onResizePane={(k, h) => (k === 'price' ? setLayout({ priceH: h }) : setLayout({ osc: { [k]: h } }))}
+                        warm={price.warm}
+                        warmBot={price.warmBot}
+                        indicators={chart.ind}
+                        kind={chart.kind}
+                        n={chartN}
+                        domain={intradayDomain}
+                        xTicks={xTicks}
+                        onZoom={intradayKind ? setZoom : undefined}
+                        zoomLimit={full}
+                        trades={trades}
+                        tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
+                        buyPrice={sideTl ? (sideTl.holding?.avg ?? paperOpen?.entry) : holder.real === 'rule' || !holder.real ? sym?.position?.buyPrice : undefined}
+                        levels={sellLevels}
+                        date={day}
+                        hoverTime={hovBuy ? hovBuy.ev.ts : hovSell ? hovSell.ev.ts : null}
+                        onHover={(i) => {
+                          // only tick / minute bars share the evaluation charts' time axis
+                          const b = i === null || !intradayKind ? undefined : shownBars[i];
+                          const t = b ? b.t : null;
+                          setPriceHovT((cur) => (cur === t ? cur : t));
+                        }}
+                      />
+                    )}
+                  </div>
+                </section>
+                <section ref={secSell} className="tl-chart-sec">
+                  <div className="chart-head">
+                    <h4>④ {sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도 평가 · 보유 점검 · 청산 (봇 기록)` : '규칙 매매 매도 평가 (보유 중 발동/보류)'}</h4>
+                    {sellHead}
+                    {sideKind && holder.paper.includes(sideKind) && !paperOpen && !sideTl?.holding && <span className="muted small">가상 보유 중 (봇 기록)</span>}
+                    <YPick
+                      side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도` : '매도'}
+                      rows={sellRows}
+                      shown={shownSellRows.length}
+                      hidden={sellHiddenKeys}
+                      setHidden={pick.setSellHidden}
+                      evalOnly={pick.sellEvalOnly}
+                      setEvalOnly={pick.setSellEvalOnly}
+                      evaluated={sellKeysWithEvents}
+                      loading={sellRowsLoading}
+                    />
+                    {/* [2026-11-30] legend of the sell dots (the method's own words) */}
+                    <span className="tl-legend">
+                      <span>
+                        <i className="sq" style={{ background: 'var(--st-fail)' }} />
+                        {sideKind ? '청산 결정' : '발동'}
+                      </span>
+                      <span>
+                        <i className="sq" style={{ background: 'var(--st-hold)' }} />
+                        {sideKind ? '보유 점검' : '보류'}
+                      </span>
+                      <span>
+                        <i className="sq" style={{ background: 'var(--st-idle)' }} />
+                        {sideKind ? '체결 · 직접 매도 기록' : '정보'}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="chart-sell" style={{ height: sellH }}>
+                    {sellPts.length === 0 && trades.length === 0 ? (
+                      <div className="empty small">
+                        {sideKind ? `이 종목의 ${TRADE_STRATEGY_KO[sideKind]} 보유 / 청산 기록이 없습니다.` : '오늘 이 종목의 규칙 매매 매도 평가 로그가 없습니다.'}
+                        {otherHolder ? ` 보유분은 ${TRADE_STRATEGY_KO[otherHolder]} 매수분이라 ${TRADE_STRATEGY_KO[otherHolder]} 탭에 매도 평가가 있습니다.` : ''}
+                      </div>
+                    ) : (
+                      <ResponsiveContainer>
+                        <ScatterChart
+                          margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
+                          onMouseMove={(e) => setHovSell(nearestPt(e, sellShownPts, sellScales.current))}
+                          onMouseLeave={() => setHovSell(null)}
+                          onClick={(e) => {
+                            setPinSell(nearestPt(e, sellShownPts, sellScales.current));
+                            setPinBuy(null);
+                          }}
+                        >
+                          <CartesianGrid stroke="var(--grid)" />
+                          <XAxis type="number" dataKey="x" domain={domain} allowDataOverflow ticks={xTicks} tickFormatter={(v) => fmtKstTime(v).slice(0, 5)} stroke="var(--text-3)" fontSize={11} scale="time" />
+                          <YAxis type="number" dataKey="y" domain={[0, Math.max(1, shownSellRows.length - 1)]} ticks={[...Array(shownSellRows.length).keys()]} tickFormatter={sellLabel} width={axisW} stroke="var(--text-3)" fontSize={10} interval={0} />
+                          <Tooltip content={() => null} isAnimationActive={false} />
+                          {markers}
+                          <Customized component={markerLabelsEl} />
+                          {pinSell && <ReferenceLine x={pinSell.x} stroke="var(--accent)" strokeWidth={1.5} />}
+                          {crossT !== null && <ReferenceLine x={crossT} stroke="var(--text-2)" strokeDasharray="3 3" ifOverflow="hidden" />}
+                          <Scatter name="발동" data={sellSeries.pass} fill="var(--st-fail)" shape="cross" isAnimationActive={false} />
+                          <Scatter name="보류" data={sellSeries.hold} fill="var(--st-hold)" shape="diamond" isAnimationActive={false} />
+                          <Scatter name="정보" data={sellSeries.info} fill="var(--st-idle)" shape="square" isAnimationActive={false} />
+                          {pinSell && <ReferenceDot x={pinSell.x} y={pinSell.y} r={9} fill="none" stroke="var(--accent)" strokeWidth={2.5} ifOverflow="hidden" />}
+                          {hovSell && hovSell !== pinSell && <ReferenceDot x={hovSell.x} y={hovSell.y} r={9} fill="none" stroke="var(--text)" strokeWidth={2} ifOverflow="hidden" />}
+                          <Customized component={grabSellScales} />
+                        </ScatterChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+                  <HeightGrip
+                    height={sellH}
+                    min={GRIP_MIN}
+                    max={GRIP_MAX}
+                    onChange={(h) => setLayout({ sellRowH: rowHOf(h, SELL_BASE_H, sellN), sellH: undefined })}
+                    onReset={() => setLayout({ sellRowH: undefined, sellH: undefined })}
+                  />
+                {trades.length > 0 && (
+                  <div className="cols-scroll">
+                  <ColReset cols={tlCols} />
+                  <table {...colTable(tlCols, 'grid compact')}>
+                    <ColGroup cols={tlCols} />
+                    <thead>
+                      <ColTr cols={tlCols} head>
+                        <th>시각<ColGrip cols={tlCols} i={0} /></th>
+                        <th>구분<ColGrip cols={tlCols} i={1} /></th>
+                        <th className="num">가격<ColGrip cols={tlCols} i={2} /></th>
+                        <th className="num">수량<ColGrip cols={tlCols} i={3} /></th>
+                        <th>사유 / 조건<ColGrip cols={tlCols} i={4} /></th>
+                        <th className="num">손익{net ? ' (순)' : ''}<ColGrip cols={tlCols} i={5} /></th>
+                      </ColTr>
+                    </thead>
+                    <tbody>
+                      {(() => {
+                        // [2026-12-07] (user 2026-12-07) the sum of the fills below on top: buys / sells (paper apart), winners / losers and
+                        // the mean rate of the sells, and the KRW sum of the sells that have one (paper sells carry a rate only)
+                        const buys = trades.filter((t) => t.side === 'BUY');
+                        const sells = trades.filter((t) => t.side === 'SELL');
+                        const rated = sells.filter((t) => Number.isFinite(t.pnlPct as number));
+                        const withKrw = sells.filter((t) => Number.isFinite(t.pnlKrw as number));
+                        const krw = withKrw.reduce((a, t) => a + (t.pnlKrw as number), 0);
+                        const mean = rated.length ? rated.reduce((a, t) => a + (t.pnlPct as number), 0) / rated.length : undefined;
+                        const win = rated.filter((t) => (t.pnlPct as number) > 0).length;
+                        const lose = rated.filter((t) => (t.pnlPct as number) < 0).length;
+                        const paperOf = (xs: Trade[]) => xs.filter((t) => t.paper).length;
+                        return (
+                          <ColTr cols={tlCols} className="row-total" title={`이 종목 체결 합계${net ? ' (순손익)' : ''} - 평균 = 매도 거래당 평균 수익률, 금액 = 금액이 있는 매도(실제 체결)만`}>
+                            <td>합계</td>
+                            <td>
+                              매수 {buys.length}
+                              {paperOf(buys) ? ` (가상 ${paperOf(buys)})` : ''} · 매도 {sells.length}
+                              {paperOf(sells) ? ` (가상 ${paperOf(sells)})` : ''}
+                            </td>
+                            <td />
+                            <td />
+                            <td>{rated.length ? `이익 ${win} / 손실 ${lose} · 평균 ${mean! >= 0 ? '+' : ''}${mean!.toFixed(2)}%` : '-'}</td>
+                            <td className={`num ${pnlClass(withKrw.length ? krw : mean)}`}>
+                              {withKrw.length ? fmtKrw(krw) : rated.length ? `합 ${rated.reduce((a, t) => a + (t.pnlPct as number), 0).toFixed(2)}%p` : '-'}
+                            </td>
+                          </ColTr>
+                        );
+                      })()}
+                      {trades.map((t, i) => (
+                        <ColTr cols={tlCols} key={i} title={t.raw}>
+                          <td className="mono">{fmtKstTime(t.ts)}</td>
+                          <td>
+                            {t.paper ? '가상 ' : t.hand ? '직접 ' : ''}
+                            {t.side === 'BUY' ? '매수' : '매도'}
+                          </td>
+                          <td className="num">{fmtInt(t.price)}</td>
+                          <td className="num">{Number.isFinite(t.qty) ? fmtInt(t.qty) : '-'}</td>
+                          <td>
+                            {/* [2026-11-30] a side method's sell: its own exit reason (the rule sell conditions are not its words) */}
+                            {t.side === 'SELL' && !sideKind ? condTitle(conditions, 'sell', t.condKey) + ' · ' : ''}
+                            {t.side === 'SELL' && sideKind && !t.paper ? exitReasonKo(t.reason) : t.reason}
+                            {t.side === 'SELL' && t.buyTs && t.ts > t.buyTs ? <span className="muted"> · 보유 {Math.round((t.ts - t.buyTs) / 60000)}분</span> : null}
+                          </td>
+                          <td className="num">
+                            {t.side === 'SELL' ? (Number.isFinite(t.pnlKrw as number) ? `${fmtKrw(t.pnlKrw)} (${t.pnlPct?.toFixed(2)}%)` : Number.isFinite(t.pnlPct as number) ? `${(t.pnlPct as number).toFixed(2)}%` : '-') : ''}
+                          </td>
+                        </ColTr>
+                      ))}
+                    </tbody>
+                  </table>
+                  </div>
+                )}
+                </section>
+              </div>
+            </>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -113,6 +113,25 @@ export function evalRowKo(r: StrategyEvalRowX): string {
   return parts.join(' · ');
 }
 
+/** [2026-12-08] (user 2026-12-08: timeline left panel) the same values as evalRowKo, one "항목 : 값" row each; ok = the bar reached a
+ *  signal / order (a green badge), otherwise the stage it stopped at (a red badge) */
+export function evalRowFields(r: StrategyEvalRowX): { stage: string; ok: boolean; rows: [string, string][] } {
+  const x = r.extra || {};
+  const st = r.stage.toLowerCase();
+  const rows: [string, string][] = [];
+  if (typeof x.vwap === 'number') rows.push(['VWAP', `${n0(x.vwap)}${typeof x.gap === 'number' ? ` (${sp(x.gap)})` : ''}`]);
+  else if (typeof x.gap === 'number') rows.push(['VWAP 대비', sp(x.gap)]);
+  if (typeof x.tick === 'string' && x.tick) rows.push(['틱', x.tick]);
+  if (typeof x.tick_cross === 'string' && x.tick_cross) rows.push(['크로스', x.tick_cross.slice(11, 19)]);
+  if (typeof x.bar_age === 'number') rows.push(['봉 지연', `${Math.round(x.bar_age)}초`]);
+  if (typeof x.prob === 'number') rows.push(['확률', `${x.prob.toFixed(3)}${typeof x.thr === 'number' ? ` / 기준 ${x.thr.toFixed(3)}` : ''}`]);
+  if (typeof r.price === 'number') rows.push(['현재가', n0(r.price)]);
+  if (typeof x.cond === 'string' && x.cond) rows.push(['조건', x.cond]);
+  if (r.detail) rows.push(['내용', r.detail]);
+  if (typeof x.reason === 'string' && x.reason) rows.push(['사유', x.reason]);
+  return { stage: STAGE_KO[st] || r.stage, ok: st === 'ordered' || st === 'signal', rows };
+}
+
 export interface SideTimeline {
   /** rows bottom-up, like the rule chart's */
   buyRows: { key: string; label: string }[];
