@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-08] type=feat (user 2026-12-08) columns move / resize (MovableHead, opts.icols / opts.iw, 일자 fits its text by
+//   default); the 누적 row follows the same order
 // - [2026-11-23] type=feat (Investor net buying table shared by the stock info window and the 투자자 tab of the current price window
 //   (user 2026-11-23): about one year of daily rows (investorDaily, cached) with the newest day from the 30-day list, newest first,
 //   and a sum row for the last 1 / 3 / 6 / 12 months chosen with the 누적 select (kept per window: opts.cum, 0 = none). `inTab`: the
@@ -10,6 +12,7 @@ import { useCall } from '../hooks';
 import type { InvestorDay, InvestorRow } from '../../../shared/market';
 import { CUM_MONTHS, cumLabel, investorSum, mergeInvestor } from '../../../shared/investor';
 import { fmtInt, fmtPct, upDown } from '../lib';
+import { colOrder, MovableHead, type ColDef } from './MovableHead';
 
 /** [2026-11-29] change of the day against the previous close in % (user): from the close and its change; null when unknown */
 export function dayPct(r: { close?: number; change?: number }): number | null {
@@ -20,6 +23,20 @@ export function dayPct(r: { close?: number; change?: number }): number | null {
 
 const ymd = (s?: string) => (s && s.length === 8 ? `${s.slice(2, 4)}.${s.slice(4, 6)}.${s.slice(6, 8)}` : s || '');
 const sign = (v: number | undefined) => upDown(Math.sign(v || 0));
+
+type ICol = 'date' | 'close' | 'pct' | 'person' | 'foreign' | 'inst' | 'famt' | 'iamt';
+const ICOLS: Record<ICol, ColDef> = {
+  date: { label: '일자' },
+  close: { label: '종가', num: true },
+  pct: { label: '등락률', num: true, title: '전일 종가 대비 등락률 (누적 줄: 그 기간의 등락률)' },
+  person: { label: '개인', num: true },
+  foreign: { label: '외국인', num: true },
+  inst: { label: '기관', num: true },
+  famt: { label: '외국인 금액', num: true, title: '백만원' },
+  iamt: { label: '기관 금액', num: true, title: '백만원' },
+};
+const ICOL_ORDER: ICol[] = ['date', 'close', 'pct', 'person', 'foreign', 'inst', 'famt', 'iamt'];
+const SUM_KEY = { person: 'person', foreign: 'foreign', inst: 'institution', famt: 'foreignAmt', iamt: 'institutionAmt' } as const;
 
 export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolean }) {
   const setOpts = useStore((s) => s.setOpts);
@@ -39,6 +56,7 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
     return base > 0 ? ((newest.close! - base) / base) * 100 : null;
   }, [rows, sum]);
   const err = !rows.length ? year.error || recent.error : '';
+  const order = colOrder<ICol>(win.opts.icols, ICOL_ORDER);
   return (
     <div className={`info-inv ${inTab ? 'in-tab' : ''}`}>
       <div className="inv-head">
@@ -60,44 +78,48 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
       </div>
       {err && <div className="empty small">{err}</div>}
       <div className="tab-scroll">
-        <table className="grid inv-table">
-          <thead>
-            <tr>
-              <th>일자</th>
-              <th className="num">종가</th>
-              <th className="num" title="전일 종가 대비 등락률 (누적 줄: 그 기간의 등락률)">등락률</th>
-              <th className="num">개인</th>
-              <th className="num">외국인</th>
-              <th className="num">기관</th>
-              <th className="num" title="백만원">외국인 금액</th>
-              <th className="num" title="백만원">기관 금액</th>
-            </tr>
+        <table className="grid inv-table q-cols">
+          <MovableHead win={win} cols={ICOLS} order={order} oKey="icols" wKey="iw" fit="date">
             {sum && (
               <tr className="inv-sum" title={`${ymd(sum.from)} ~ ${ymd(sum.to)} (${sum.days}거래일) 합계`}>
-                <th>
-                  누적 {cumLabel(cum)} <small>{sum.days}일</small>
-                </th>
-                <th className="num muted">{ymd(sum.from)}~</th>
-                <th className={`num ${sign(sumPct ?? undefined)}`}>{fmtPct(sumPct)}</th>
-                <th className={`num ${sign(sum.person)}`}>{fmtInt(sum.person)}</th>
-                <th className={`num ${sign(sum.foreign)}`}>{fmtInt(sum.foreign)}</th>
-                <th className={`num ${sign(sum.institution)}`}>{fmtInt(sum.institution)}</th>
-                <th className={`num ${sign(sum.foreignAmt)}`}>{fmtInt(sum.foreignAmt)}</th>
-                <th className={`num ${sign(sum.institutionAmt)}`}>{fmtInt(sum.institutionAmt)}</th>
+                {order.map((k) => {
+                  switch (k) {
+                    case 'date':
+                      return (
+                        <th key={k}>
+                          누적 {cumLabel(cum)} <small>{sum.days}일</small>
+                        </th>
+                      );
+                    case 'close':
+                      return <th key={k} className="num muted">{ymd(sum.from)}~</th>;
+                    case 'pct':
+                      return <th key={k} className={`num ${sign(sumPct ?? undefined)}`}>{fmtPct(sumPct)}</th>;
+                    default: {
+                      const v = sum[SUM_KEY[k]];
+                      return <th key={k} className={`num ${sign(v)}`}>{fmtInt(v)}</th>;
+                    }
+                  }
+                })}
               </tr>
             )}
-          </thead>
+          </MovableHead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.date}>
-                <td className="mono">{ymd(r.date)}</td>
-                <td className={`num ${sign(r.change)}`}>{fmtInt(r.close)}</td>
-                <td className={`num ${sign(r.change)}`}>{fmtPct(dayPct(r))}</td>
-                <td className={`num ${sign(r.person)}`}>{fmtInt(r.person)}</td>
-                <td className={`num ${sign(r.foreign)}`}>{fmtInt(r.foreign)}</td>
-                <td className={`num ${sign(r.institution)}`}>{fmtInt(r.institution)}</td>
-                <td className={`num ${sign(r.foreignAmt)}`}>{fmtInt(r.foreignAmt)}</td>
-                <td className={`num ${sign(r.institutionAmt)}`}>{fmtInt(r.institutionAmt)}</td>
+                {order.map((k) => {
+                  switch (k) {
+                    case 'date':
+                      return <td key={k} className="mono">{ymd(r.date)}</td>;
+                    case 'close':
+                      return <td key={k} className={`num ${sign(r.change)}`}>{fmtInt(r.close)}</td>;
+                    case 'pct':
+                      return <td key={k} className={`num ${sign(r.change)}`}>{fmtPct(dayPct(r))}</td>;
+                    default: {
+                      const v = r[SUM_KEY[k]];
+                      return <td key={k} className={`num ${sign(v)}`}>{fmtInt(v)}</td>;
+                    }
+                  }
+                })}
               </tr>
             ))}
           </tbody>

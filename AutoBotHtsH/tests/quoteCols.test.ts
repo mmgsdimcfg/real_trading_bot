@@ -2,7 +2,7 @@
 // - [2026-12-08] type=test (current price window trade list: column order kept / moved by drag)
 
 import { describe, expect, it } from 'vitest';
-import { colOrder, moveCol } from '../src/renderer/src/windows/QuoteWindow';
+import { colOrder, moveCol } from '../src/renderer/src/components/MovableHead';
 
 const ALL = ['time', 'price', 'chg', 'vol', 'str'] as const;
 

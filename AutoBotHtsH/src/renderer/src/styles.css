@@ -542,7 +542,7 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .q-tab-body, .tab-scroll { flex: 1; min-height: 0; overflow: auto; }
 /* [2026-12-08] change from the previous close next to a price; trade list columns: drag to move, right edge to resize */
 .q-rate { font-weight: inherit; font-size: calc(var(--fs) - 2px); }
-.q-cols th { position: sticky; cursor: grab; user-select: none; }
+.q-cols thead tr:first-child th { cursor: grab; user-select: none; }
 .q-cols th.fit { width: 1%; }
 .q-cols th.col-drop { box-shadow: inset 2px 0 0 var(--accent); }
 .q-cols .col-resize { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }

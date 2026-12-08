@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-08] type=feat - v1.1.45_007: 투자자 탭 (종목 정보 창의 투자자 표도) 칼럼을 머리글 끌기로 이동 · 오른쪽 경계 끌기로 넓이 조절 (두 번 누르면 기본, 창마다 저장), 누적 줄도 같은 순서, 일자 칼럼은 기본으로 내용 넓이",
     "[2026-12-08] type=feat - v1.1.45_006: 현재가 창 일별 탭 칼럼도 머리글 끌기로 이동 · 오른쪽 경계 끌기로 넓이 조절 (두 번 누르면 기본, 창마다 저장), 일자 칼럼은 기본으로 내용 넓이",
     "[2026-12-08] type=style - v1.1.45_005: 체결 표 체결가 등락률도 가격과 같은 진하기 (등락률 굵기가 옆 가격을 따름)",
     "[2026-12-08] type=style - v1.1.45_004: 호가창 가격 옆 등락률과 현재가 창 등락률을 진하게 (굵기 · 크기를 맞춰 빨강 / 파랑이 가격처럼 잘 보임)",
@@ -340,7 +341,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "006",
+    "buildNumber": "007",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
