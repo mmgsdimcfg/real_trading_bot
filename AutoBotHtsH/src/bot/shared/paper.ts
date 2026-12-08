@@ -165,7 +165,8 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   wait_bars: '봉 대기 (5개 미만)',
   // [2026-12-07] 매매 시간 = 프리 / 애프터면 NXT 창에서도 매수 (Edge 가상 08:05~08:35 · 15:35~19:30, VWAP 08:00~08:40 · 15:35~19:30)
   outside_window: '매수 시간 밖 (정규장 Edge 09:05~14:50 · VWAP 09:05~14:30, 프리/애프터면 NXT 창도)',
-  limit: '상한 도달',
+  // [2026-12-08] (user: 상한 도달 의미?) the group's simultaneous holdings (VWAP: resting limits count too) or entries a day are full
+  limit: '보유·매수 상한 도달 (새 매수 안 함)',
   held: '가상 보유 중',
   below_mid: '1분 BB 중심선 아래',
   no_trigger: '트리거 없음',

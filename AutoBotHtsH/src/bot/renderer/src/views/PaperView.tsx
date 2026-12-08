@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08) VWAP book 대상 표: the 확률 cell of a limit-wait / held symbol shows the Edge AI
+ *   probability of its last VWAP signal bar ("E"); stage 'limit' reads 보유·매수 상한 도달 (새 매수 안 함)
  * - [2026-12-08] type=feat - (user 2026-12-08) VWAP 매매 book: its trades have no probability, so the bands (and the 확률 columns)
  *   use the Edge AI probability r003 computed on the VWAP signal bar (strategy_eval_vwap edge_prob, r022 score_now; the row at or
  *   before the buy within 15 min - edgeProbAt); cut = edge_thr. useVwapEdgeProbs / ProbBandTable are used by 매매 결과 too
@@ -222,7 +224,14 @@ export function PaperView() {
   const setNet = useStore((s) => s.setFeesIncluded);
   const allTrades = useMemo(() => paperTradesFor(res && res.day === day ? res.trades : [], net), [res, day, net]);
   // [2026-12-08] (user 2026-12-08) VWAP book: the Edge AI probability r003 computed on the VWAP signal bar (VWAP trace edge_prob)
-  const vwapCodes = useMemo(() => (book === 'vwap' ? [...new Set(allTrades.map((t) => t.code))] : []), [book, allTrades]);
+  // + the symbols waiting on a VWAP paper limit buy / held now (their 확률 cell shows the Edge AI probability of the signal bar)
+  const vwapCodes = useMemo(
+    () =>
+      book === 'vwap'
+        ? [...new Set([...allTrades.map((t) => t.code), ...(pst?.symbols || []).filter((x) => x.position || x.stage === 'limit_wait').map((x) => x.code)])]
+        : [],
+    [book, allTrades, pst],
+  );
   const edgeTrace = useVwapEdgeProbs(day, vwapCodes, tick, 'paper');
   const edgeOn = book === 'vwap' && edgeTrace.day === day;
   const probCut = book === 'vwap' ? (edgeOn ? edgeTrace.thr : undefined) : pst?.threshold;
@@ -511,9 +520,23 @@ export function PaperView() {
                 <td className="num mono">{x.bar || '-'}</td>
                 <td className="num">{x.bars || '-'}</td>
                 <td>{x.position ? '가상 보유 중' : PAPER_STAGE_KO[x.stage || ''] || x.stage || '-'}</td>
-                <td className={`num ${x.prob !== undefined && pst?.threshold !== undefined && x.prob >= pst.threshold ? 'prob-ok' : ''}`}>
-                  {x.prob !== undefined ? x.prob.toFixed(3) : '-'}
-                </td>
+                {(() => {
+                  // [2026-12-08] (user 2026-12-08) VWAP book: no probability of its own - the Edge AI one of the symbol's last
+                  // VWAP signal bar (limit wait / held), marked "E"
+                  const rows = book === 'vwap' && x.prob === undefined && (x.position || x.stage === 'limit_wait') && edgeOn ? edgeTrace.rows[x.code] : undefined;
+                  const ep = rows?.length ? rows[rows.length - 1].prob : undefined;
+                  const p = x.prob ?? ep;
+                  const cut = x.prob !== undefined ? pst?.threshold : probCut;
+                  return (
+                    <td
+                      className={`num ${p !== undefined && cut !== undefined && p >= cut ? 'prob-ok' : ''}`}
+                      title={ep !== undefined ? 'VWAP 신호 봉에서 r003 이 계산한 Edge AI 확률 (기록만 - 매수 판단에는 쓰지 않음)' : undefined}
+                    >
+                      {p !== undefined ? p.toFixed(3) : '-'}
+                      {ep !== undefined ? <span className="muted small"> E</span> : null}
+                    </td>
+                  );
+                })()}
                 <td className="num mono">{x.at ? fmtKstTime(x.at) : '-'}</td>
               </ColTr>
               );
