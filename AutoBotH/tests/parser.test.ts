@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=test - [BUY FAIL] / [ORDER BLOCK] / [STOP CANCEL] on the ORDER rows (were 알 수 없는 태그)
  * - [2026-12-08] type=test - [BUY RECHECK] (_022 second look) results and reasons
  * - [2026-11-04] type=test - Parser unit tests (guide 7: (a) line grammar, (b) every row of the 3.1/3.2 tables,
  *   (c) buy_sell block parsing, (d) incremental reads in two pieces, (e) incomplete last line held back)
@@ -122,6 +123,23 @@ describe('(b) log -> condition mapping', () => {
     expect(r('_022 1/2 - 이 턴에서 15초 뒤 다시 판정')).toEqual(['hold', 'RECHECK_IN_15s']);
     expect(r('_022 두 번째 확인 판정 | 첫 확인 10:20:54 -> 10:21:27')).toEqual(['info', 'RECHECK 10:20:54 -> 10:21:27']);
     expect(r('재확인 안 함 | BAR_CHANGED')).toEqual(['info', 'RECHECK_SKIP BAR_CHANGED']);
+  });
+  it('[BUY FAIL] / [ORDER BLOCK] / [STOP CANCEL] go to the ORDER rows', () => {
+    const r = (tag: string, rest: string) => {
+      const o = classify(tag, rest);
+      return o.kind === 'event' ? [o.ev.side, o.ev.condKey, o.ev.result, o.ev.reason] : o.kind;
+    };
+    expect(r('BUY FAIL', 'qty=7 | role=edge | R003HOLD r003 order blocked (stopping / held)'))
+      .toEqual(['buy', 'ORDER', 'fail', 'R003HOLD r003 order blocked (stopping / held)']);
+    expect(r('ORDER BLOCK', 'buy qty=7 | r003 종료 중')).toEqual(['buy', 'ORDER', 'fail', 'ORDER_BLOCK r003 종료 중']);
+    expect(r('ORDER BLOCK', 'sell qty=3 | 이전 r003 의 미확인 주문 보류 중'))
+      .toEqual(['sell', 'ORDER', 'fail', 'ORDER_BLOCK 이전 r003 의 미확인 주문 보류 중']);
+    expect(r('ORDER BLOCK', 'r003 종료 요청 - 주문하지 않음')).toEqual(['buy', 'ORDER', 'fail', 'ORDER_BLOCK r003 종료 요청 - 주문하지 않음']);
+    expect(r('STOP CANCEL', 'side=buy order_no=0012750900 - 종료 전 취소 요청')).toEqual(['buy', 'ORDER', 'info', 'STOP_CANCEL']);
+    expect(r('STOP CANCEL', 'side=sell order_no=1 - 종료 전 취소 요청')).toEqual(['sell', 'ORDER', 'info', 'STOP_CANCEL']);
+    expect(r('STOP CANCEL', 'order_no=0012746900 cancel rejected (이미 체결/종료 가능): UNKNOWN_ORDER_ERROR'))
+      .toEqual(['buy', 'ORDER', 'info', 'STOP_CANCEL_REJECTED']);
+    expect(r('STOP CANCEL', 'order_no=1 cancel error: timeout')).toEqual(['buy', 'ORDER', 'fail', 'STOP_CANCEL_ERROR']);
   });
   it('parses STEPS diagnostics', () => {
     const out = classify('REJECT', buyCases.find((c) => c[2] === '_012')![1]);

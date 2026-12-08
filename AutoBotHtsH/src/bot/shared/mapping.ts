@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-08] type=fix - (user 2026-12-08: 알 수 없는 태그) r003 order lines on the ORDER rows: [BUY FAIL] (buy order refused,
+ *   "qty=N | role=R | <error>") = buy fail with the error; [ORDER BLOCK] (no order sent: r003 stopping / earlier order held / order
+ *   record not saved) = fail on the side of "buy|sell qty=N" (buy when absent); [STOP CANCEL] (r003 stop cancels its open orders) =
+ *   info for "종료 전 취소 요청" / "cancel rejected (이미 체결/종료 가능)", fail for "cancel error", side from side=buy|sell (buy when absent)
  * - [2026-12-08] type=fix - (user 2026-12-08: 알 수 없는 태그) [BUY RECHECK] (r003 _022 second look in the same turn) on the _022 row:
  *   "_022 1/2 - 이 턴에서 N초 뒤 다시 판정" hold, "_022 두 번째 확인 판정" / "재확인 안 함 | <why>" info
  * - [2026-12-02] type=fix - (user 2026-12-02: 알 수 없는 태그) r003 sell reprice lines mapped to the sell ORDER row: [SEL RP CNCL] /
@@ -399,6 +403,27 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
     const err = segs.find((s) => s && !/^qty=/.test(s) && !/^reason=/.test(s)) || firstSeg(rest);
     const why = /(?:^|\s)reason=(\S+)/.exec(rest)?.[1];
     return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'fail', reason: why ? `${err} (${why})` : err });
+  }
+  if (tag === 'BUY FAIL') {
+    // [2026-12-08] "[BUY FAIL] qty=7 | role=edge | R003HOLD r003 order blocked (...)": the buy order was refused
+    const segs = splitSegments(rest);
+    const err = segs.find((s) => s && !/^qty=/.test(s) && !/^role=/.test(s)) || firstSeg(rest);
+    return ev({ side: 'buy', condKey: 'ORDER', sub: tag, result: 'fail', reason: err });
+  }
+  if (tag === 'ORDER BLOCK') {
+    // [2026-12-08] "[ORDER BLOCK] buy qty=7 | r003 종료 중" / "r003 종료 요청 - 주문하지 않음": r003 sent no order
+    const segs = splitSegments(rest);
+    const side = /^sell\s/i.test(segs[0] || '') ? 'sell' : 'buy';
+    const why = segs.find((s) => s && !/^(buy|sell)\s+qty=/i.test(s)) || firstSeg(rest);
+    return ev({ side, condKey: 'ORDER', sub: tag, result: 'fail', reason: `ORDER_BLOCK ${why}`.trim() });
+  }
+  if (tag === 'STOP CANCEL') {
+    // [2026-12-08] r003 stopping cancels its open orders: "side=buy order_no=N - 종료 전 취소 요청" / "order_no=N cancel rejected
+    // (이미 체결/종료 가능): <error>" (info - the order may have filled) / "order_no=N cancel error: <exc>" (fail)
+    const side = /side=sell/i.test(rest) ? 'sell' : 'buy';
+    const failed = /cancel error/i.test(rest);
+    const why = failed ? 'STOP_CANCEL_ERROR' : /cancel rejected/i.test(rest) ? 'STOP_CANCEL_REJECTED' : 'STOP_CANCEL';
+    return ev({ side, condKey: 'ORDER', sub: tag, result: failed ? 'fail' : 'info', reason: why });
   }
   if (tag === 'SELL REJECT') {
     // [2026-12-02] r006 _001 stale live price guard: "[SELL REJECT] <code> | STALE_LIVE_PRICE | ..." - the sell waits for a fresh price

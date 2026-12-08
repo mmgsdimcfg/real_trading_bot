@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "2.3.76_002 - 경고 메시지: r003 의 BUY FAIL / ORDER BLOCK / STOP CANCEL 태그를 주문 행으로 분류해 \"알 수 없는 태그\" 목록에서 제외",
     "2.3.76_001 - 타임라인 탭 레이아웃 개편: 방법·규칙 메모·리플레이를 상단 한 줄로, 종목·시세·마지막 판정(단계 배지 + 항목:값)·지표 등 글은 좌측 고정 패널(폭 조절), 우측 차트 4개는 한 스크롤 영역 + 이동 칩, 원문 로그 클릭 시 전체 보기",
     "2.3.75_004 - 매매 결과 승률 카드: 승률과 승/패를 한 줄로 표시해 좌우 카드와 포맷 맞춤",
     "[2026-12-08] type=feat - v2.3.75_003: 가상 매매 VWAP 대상 표 - 지정가 대기 / 보유 종목의 확률 칸에 VWAP 신호 봉 Edge AI 확률 (E 표시), 단계 '상한 도달' -> '보유·매수 상한 도달 (새 매수 안 함)'",
@@ -335,7 +336,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
