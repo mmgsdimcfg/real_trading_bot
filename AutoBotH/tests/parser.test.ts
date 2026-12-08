@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=test - [BUY RECHECK] (_022 second look) results and reasons
  * - [2026-11-04] type=test - Parser unit tests (guide 7: (a) line grammar, (b) every row of the 3.1/3.2 tables,
  *   (c) buy_sell block parsing, (d) incremental reads in two pieces, (e) incomplete last line held back)
  * - [2026-11-05] type=test - Symbol list: emoji tag [HOLD SKIP], _buy_sell file-name suffix, WATCH name priority, [WARMUP]-only ETFs
@@ -94,6 +95,10 @@ describe('(b) log -> condition mapping', () => {
     ['REJECT', 'SPREAD_TOO_WIDE 0.8%', '_021'],
     ['SPREAD', 'quote query failed timeout pass', '_021'],
     ['BUY HOLD', 'reason=WAIT_NEXT_POLL_CONFIRM | count=1/2', '_022'],
+    ['BUY RECHECK', '_022 1/2 - 이 턴에서 15초 뒤 다시 판정', '_022'],
+    ['BUY RECHECK', '_022 두 번째 확인 판정 | 첫 확인 10:20:54 -> 10:21:27', '_022'],
+    ['BUY RECHECK', '재확인 안 함 | BAR_CHANGED', '_022'],
+    ['BUY RECHECK', '재확인 안 함 | 보유 / 주문 진행 중', '_022'],
     ['REJECT', 'INSUFFICIENT_BUYING_POWER_OR_BUDGET', '_023'],
     ['REJECT', 'STALE_LIVE_PRICE', '_024'],
     ['REJECT', 'ORDERBOOK_ASK_THIN', '_025'],
@@ -112,6 +117,12 @@ describe('(b) log -> condition mapping', () => {
       if (sub) expect(out.ev.sub).toBe(sub);
     });
   }
+  it('[BUY RECHECK] results and reasons', () => {
+    const r = (rest: string) => { const o = classify('BUY RECHECK', rest); return o.kind === 'event' ? [o.ev.result, o.ev.reason] : o.kind; };
+    expect(r('_022 1/2 - 이 턴에서 15초 뒤 다시 판정')).toEqual(['hold', 'RECHECK_IN_15s']);
+    expect(r('_022 두 번째 확인 판정 | 첫 확인 10:20:54 -> 10:21:27')).toEqual(['info', 'RECHECK 10:20:54 -> 10:21:27']);
+    expect(r('재확인 안 함 | BAR_CHANGED')).toEqual(['info', 'RECHECK_SKIP BAR_CHANGED']);
+  });
   it('parses STEPS diagnostics', () => {
     const out = classify('REJECT', buyCases.find((c) => c[2] === '_012')![1]);
     expect(out.kind === 'event' && out.ev.steps).toEqual({ '1min_trigger': 'P', min_entry_atr_volatility: 'F', min_liquidity_safety: '-' });

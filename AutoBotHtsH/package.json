@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-08] type=fix - v1.1.47_006: 알 수 없는 태그에 뜨던 [BUY RECHECK] 줄(_022 같은 턴 두 번째 확인)을 _022 행으로 매핑 - 다시 판정 예약 = 보류, 두 번째 확인 / 재확인 안 함 = 정보",
     "[2026-12-08] type=feat - v1.1.47_005: 가상 매매 가상 보유 위에 매수 확률 구간별 표 (건수, 이익 중 / 손실 중, 이익 비율, 평균 평가 수익률, 평가 손익 - 현재가 기준, 청산 내역 표와 같은 구성)",
     "[2026-12-08] type=feat - v1.1.47_004: 가상 매매 청산 내역 위에 매수 확률 구간별 승률 표 (0.02 구간마다 건수 · 이익 / 손실 · 승률 · 평균 수익률 · 손익, 현재 매수 기준이 든 구간 표시)",
     "[2026-12-08] type=feat - v1.1.47_003: 가상 매매 청산 내역에 매수 확률 칼럼을 종목 바로 옆으로 (매수할 때 Edge AI 모델이 낸 확률, * = 탐색 매수), 합계 줄에 매수 확률 평균",
@@ -347,7 +348,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "005",
+    "buildNumber": "006",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

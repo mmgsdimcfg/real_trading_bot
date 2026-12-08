@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=fix - (user 2026-12-08: 알 수 없는 태그) [BUY RECHECK] (r003 _022 second look in the same turn) on the _022 row:
+ *   "_022 1/2 - 이 턴에서 N초 뒤 다시 판정" hold, "_022 두 번째 확인 판정" / "재확인 안 함 | <why>" info
  * - [2026-12-02] type=fix - (user 2026-12-02: 알 수 없는 태그) r003 sell reprice lines mapped to the sell ORDER row: [SEL RP CNCL] /
  *   [SEL RP RSUB] / [SEL RP SKIP] / [TRADE] SELL REPRICE CANCEL|RESUBMIT = info; [SEL RP ABORT] / [SEL CXL ERR|REJ] / [SEL RSUB REJ|ERR]
  *   / [SELL ERROR] / [SELL NOFILL] = fail; [SELL REJECT] STALE_LIVE_PRICE = sell _001 hold
@@ -288,6 +290,20 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
     }
     case 'BUY HOLD': {
       if (rest.includes('WAIT_NEXT_POLL_CONFIRM')) return ev({ side: 'buy', condKey: '_022', result: 'hold', reason: firstSeg(rest).replace(/^reason=/, '') + (/(count=\S+)/.exec(rest) ? ' ' + /(count=\S+)/.exec(rest)![1] : '') });
+      return { kind: 'unknown', side: 'buy', reason: firstSeg(rest) };
+    }
+    case 'BUY RECHECK': {
+      // [2026-12-08] (user 2026-12-08: 알 수 없는 태그) r003 TurnScan: _022 first confirm -> a second look later in the same turn.
+      // "_022 1/2 - 이 턴에서 N초 뒤 다시 판정" = hold, "_022 두 번째 확인 판정 | 첫 확인 a -> b" = info (the second look starts),
+      // "재확인 안 함 | <why>" (BAR_CHANGED / NO_NEW_QUOTE / WINDOW_PASSED / 보유 / 주문 진행 중) = info, all on the _022 row
+      const r = rest.trim();
+      const m1 = /^_022 1\/2 - 이 턴에서 (\d+)초 뒤/.exec(r);
+      if (m1) return ev({ side: 'buy', condKey: '_022', result: 'hold', reason: `RECHECK_IN_${m1[1]}s` });
+      if (/^_022 두 번째 확인 판정/.test(r)) {
+        const seg = splitSegments(r)[1];
+        return ev({ side: 'buy', condKey: '_022', result: 'info', reason: 'RECHECK' + (seg ? ` ${seg.replace(/^첫 확인\s*/, '')}` : '') });
+      }
+      if (/^재확인 안 함/.test(r)) return ev({ side: 'buy', condKey: '_022', result: 'info', reason: `RECHECK_SKIP ${splitSegments(r)[1] ?? ''}`.trim() });
       return { kind: 'unknown', side: 'buy', reason: firstSeg(rest) };
     }
     case 'EDGE AI':
