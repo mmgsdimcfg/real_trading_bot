@@ -21,6 +21,12 @@ This module never raises into the caller: TickTriggerFeed.evaluate() turns any e
 1-min trigger keeps working when the tick feed is broken.
 
 Update log:
+- [2026-12-09] type=fix owner=claude
+    summary: (사용자 승인, 규칙 조건 검토 20261209 결함 4) prints_per_minute - 개장 직후 5분 판정을 당일 경과 봉 기준으로 하고 밀도는
+      창(window_min)으로 잰다. 종전에는 min(창, 경과) < 5분 이면 nan 이라 창이 5분 미만(extended 규칙 / VWAP: 3분)이면 하한이 한 번도
+      적용되지 않았다. 동시에 그 두 하한 값은 r001 에서 0(미적용)으로 바꿔 지금까지의 실제 동작을 그대로 둔다(사용자 결정).
+    impact: common (live r003 + g003 / g057 / g058 재생). 30분 창(normal 규칙)은 종전과 같다
+    compatibility: backward-compatible (창 >= 5분이면 같은 값)
 - [2026-11-11] type=feat owner=claude
     summary: tick_ma_golden_cross 워밍업 가드 - 시계열 첫 (slow-1)+CROSS_WARMUP_EXTRA_BARS 봉 안의 크로스는 ABSTAIN_WARMUP_CROSS
       (r001 TICK_CROSS_WARMUP_EXTRA_BARS, r003/g003 가 피드 생성자 warmup_extra_bars 로 넘김). 086450 20261111 09:49 수집기 재시작 뒤 21번째 봉 크로스 매수.
@@ -164,7 +170,7 @@ _DENSITY_MIN_ELAPSED_MIN = 5.0
 def prints_per_minute(bars: list[TickBar], now: datetime, window_min: float) -> float:
     """[2026-11-04] Print density over the last `window_min` minutes of today's session (prints counted from completed
     bars, incl. missed prints). nan when less than _DENSITY_MIN_ELAPSED_MIN minutes of today's bars exist (session just
-    opened) so the floor never blocks the first minutes. Shared by the live feed and the g003 replay feed."""
+    opened) so the floor never blocks the first minutes - whatever the window (a 3-minute window works from minute 5 on). Shared by the live feed and the g003 replay feed."""
     today = now.date()
     todays = [b for b in bars if b.end_ts.date() == today and b.available_at <= now]
     if not todays:
@@ -173,9 +179,13 @@ def prints_per_minute(bars: list[TickBar], now: datetime, window_min: float) -> 
     # [2026-11-04 Codex] 창의 끝은 now가 아니라 마지막 완성 봉의 종료시각 - 진행 중인 봉 구간을 분모에서 빼야 봉 완성 시점에
     # 따라 밀도가 출렁이지 않는다(정확히 15체결/분 입력이면 항상 15).
     last_end = max(b.end_ts for b in todays)
-    elapsed = min(float(window_min), (last_end - first).total_seconds() / 60.0)
-    if elapsed < _DENSITY_MIN_ELAPSED_MIN:
+    # [2026-12-09] (rule condition review #4) "session just opened" is judged on today's elapsed bars, the density on the window:
+    # was `elapsed = min(window, session)` checked against 5 min, so a window under 5 min (extended rule / VWAP: 3) was always nan
+    # and the floor never applied
+    session_min = (last_end - first).total_seconds() / 60.0
+    if session_min < _DENSITY_MIN_ELAPSED_MIN:
         return float("nan")
+    elapsed = min(float(window_min), session_min)
     cutoff = last_end - timedelta(minutes=elapsed)
     # [2026-11-04 Codex] 창 경계에 걸친 봉은 겹치는 시간 비율만큼만 더한다 - 봉 완성 시점에 따라 14/16체결/분으로 흔들리던
     # 양자화 제거(정확히 15체결/분 입력이면 항상 15).

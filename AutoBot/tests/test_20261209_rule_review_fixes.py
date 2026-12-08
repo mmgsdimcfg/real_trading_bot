@@ -2,7 +2,8 @@
 """[2026-12-09] rule condition review fixes (user approved):
 #1 a holding without a 3-minute frame still gets the frame-free exits (r006 evaluate_sell_without_frame);
 #2 rule buys waiting for their trade flow (r032 buy_flow_waits) count toward MAX_OPEN_POSITIONS (r005 open_position_count);
-#3 a poll that fails a condition before _022 breaks the consecutive confirm run (r005 check_buy_conditions)."""
+#3 a poll that fails a condition before _022 breaks the consecutive confirm run (r005 check_buy_conditions);
+#4 a density window under 5 minutes works (r013 prints_per_minute); the two 3-minute floors are 0 = the behaviour so far."""
 import sys
 import unittest
 from datetime import datetime, timedelta
@@ -209,6 +210,47 @@ class ConfirmRunTest(unittest.TestCase):
             decision = r005.check_buy_conditions(ctx, (confirm, late))
         self.assertIs(decision.failed, late)
         self.assertEqual(state.buy_confirm_state["010060"]["count"], 2)
+
+
+
+class DensityWindowTest(unittest.TestCase):
+    @staticmethod
+    def _bars(start, count, step_s, n_ticks=60):
+        import r013_tick_trigger as r013
+        out = []
+        for i in range(count):
+            ts = start + timedelta(seconds=step_s * (i + 1))
+            out.append(r013.TickBar("159010", ts - timedelta(seconds=step_s), ts, 1, 1, 1, 1, n_ticks=n_ticks, closed_at=ts))
+        return out
+
+    def test_a_three_minute_window_measures_after_five_minutes(self):
+        import r013_tick_trigger as r013
+        open_ = datetime(2026, 12, 9, 9, 0, 0)
+        bars = self._bars(open_, 30, 60)                                 # 60 prints per minute bar -> 60/min
+        self.assertAlmostEqual(r013.prints_per_minute(bars, open_ + timedelta(minutes=20), 3), 60.0, places=6)   # was nan
+        d = r013.prints_per_minute(bars, open_ + timedelta(minutes=4), 3)
+        self.assertTrue(d != d)                                         # under 5 minutes of session: still not applied
+        slow = self._bars(open_, 30, 60, n_ticks=20)                   # 20/min
+        res = r013.density_abstain({60: SimpleNamespace(bars=slow)}, open_ + timedelta(minutes=20), 30.0, 3)
+        self.assertTrue(res is not None and res.reason.startswith("TICK_LOW_DENSITY_20/min_LT_30"))
+
+    def test_thirty_minute_window_unchanged(self):
+        import r013_tick_trigger as r013
+        open_ = datetime(2026, 12, 9, 9, 0, 0)
+        bars = self._bars(open_, 12, 300, n_ticks=60)                   # 12/min
+        self.assertAlmostEqual(r013.prints_per_minute(bars, open_ + timedelta(minutes=60), 30), 12.0, places=6)
+        d = r013.prints_per_minute(bars, open_ + timedelta(minutes=3), 30)
+        self.assertTrue(d != d)
+
+    def test_three_minute_floors_are_off(self):
+        import r001_define_config as r001
+        self.assertEqual(r001.RULE_EXTENDED_VALUES["TICK_MIN_PRINTS_PER_MIN"], 0.0)
+        self.assertEqual(r001.RULE_EXTENDED_VALUES["TICK_MIN_PRINTS_WINDOW_MINUTES"], 3)
+        self.assertEqual(r001.LIVE_OVERRIDES_BASE.get("VWAP_TRADE_MIN_PRINTS_PER_MIN", r001.VWAP_TRADE_MIN_PRINTS_PER_MIN), 0.0)
+        if not r001.RULE_VARIANT_APPLIED:                                 # normal: the 30-min floor stays
+            self.assertEqual(r001.LIVE_OVERRIDES_BASE.get("TICK_MIN_PRINTS_PER_MIN", r001.TICK_MIN_PRINTS_PER_MIN), 15.0)
+        else:                                                            # extended applied: the 3-min floor is off
+            self.assertEqual(r001.TICK_MIN_PRINTS_PER_MIN, 0.0)
 
 
 if __name__ == "__main__":

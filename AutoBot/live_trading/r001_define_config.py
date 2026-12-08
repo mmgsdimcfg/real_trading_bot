@@ -1,6 +1,11 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-09] type=fix owner=claude
+#     summary: (사용자 결정 "현재 동작을 명시", 규칙 조건 검토 결함 4) RULE_EXTENDED_VALUES TICK_MIN_PRINTS_PER_MIN 60 -> 0,
+#       VWAP_TRADE_MIN_PRINTS_PER_MIN 30 -> 0. 둘 다 3분 창이라 r013 결함으로 한 번도 적용되지 않았다 - r013 을 고치면서 실제 동작을 값으로 남긴다.
+#     impact: 없음 (동작 그대로). 화면의 값이 실제 동작과 같아진다
+#     compatibility: backward-compatible
 # - [2026-12-08] type=feat owner=claude
 #     summary: 사용자 결정 - EDGE_TIME_EXIT = False 신설 (Edge AI 시간 경과 청산 기본 끔). 가상 r022 / 실전 r006 _e12 가 읽는다.
 #     impact: live / paper (r003 재시작 후) - Edge AI 보유분은 익절 / 손절 / 장 마감 청산으로만 매도
@@ -1682,7 +1687,7 @@ def method_is_target(method: str, code, targets: frozenset | None = None) -> boo
 #   범위로 제안된 값은 느슨한 쪽 끝을 골랐다(백테스트 초기값 - 수익성이 검증된 값이 아님):
 #     1분 트리거 룩백 12 -> 4봉, 트리거 유효 300 -> 120초, 1분 크로스 유효 240 -> 120초, 틱 크로스 유효 -> 60초,
 #     틱 피드 최신성 120 -> 15초, 1분 above 최대 나이 900 -> 300초, 틱봉 60 만(120 제외), MA 5 / 15,
-#     체결 밀도 15 -> 60건/분(최근 3분), 추격 0.5% / BB 갭 0.8% 유지, BB 갭 동적 완화 끔(DECAY 0, CEILING = 0.8),
+#     체결 밀도 하한 끔(0, 최근 3분 창 - [2026-12-09] 아래 참고), 추격 0.5% / BB 갭 0.8% 유지, BB 갭 동적 완화 끔(DECAY 0, CEILING = 0.8),
 #     1분 "아래에서 전환" 예외 진입 끔(TRIPLE_1MIN_BELOW_TURN_PASS False).
 #   r003 재시작 후 적용. 롤백: "normal".
 RULE_TRADE_VARIANT = "normal"      # "normal" | "extended"
@@ -1696,7 +1701,10 @@ RULE_EXTENDED_VALUES = {
 	"TICK_TRIGGER_MA_FAST": 5,
 	"TICK_TRIGGER_MA_SLOW": 15,
 	"TICK_TRIGGER_BAR_SIZES": (60,),
-	"TICK_MIN_PRINTS_PER_MIN": 60.0,
+	# [2026-12-09] (규칙 조건 검토 결함 4, 사용자 결정 "현재 동작을 명시") 60 -> 0: r013 결함으로 3분 창 하한은 한 번도 적용된 적이
+	#   없었다(11-27 이후 TICK_LOW_DENSITY 0건). r013 을 고치면서 실제 동작(미적용)을 값으로 남긴다. 60 으로 되돌리면 통과 신호의 약 69% 가
+	#   막히고(11-27~12-08 재생), 막힐 신호의 60분 성과가 더 나쁘다는 근거는 없었다.
+	"TICK_MIN_PRINTS_PER_MIN": 0.0,
 	"TICK_MIN_PRINTS_WINDOW_MINUTES": 3,
 	"TRIPLE_CHASE_FROM_CROSS_MAX_PCT": 0.5,
 	"HYBRID_1MIN_TRIGGER_BB_GAP_MAX_PCT": 0.8,
@@ -1734,7 +1742,9 @@ VWAP_TRADE_TICK_MA_FAST = 5
 VWAP_TRADE_TICK_MA_SLOW = 15
 VWAP_TRADE_TICK_CROSS_MAX_AGE_SECONDS = 60.0  # 골든크로스 발생 후 이 시간 안에서만 매수 (사진: 30 ~ 60초)
 VWAP_TRADE_TICK_FEED_STALE_SECONDS = 15.0     # 마지막 체결이 이보다 오래됐으면 틱 신호 기권
-VWAP_TRADE_MIN_PRINTS_PER_MIN = 30.0          # 최근 체결 밀도 하한 (건/분, 0 이하 = 미적용)
+# [2026-12-09] (규칙 조건 검토 결함 4, 사용자 결정 "현재 동작을 명시") 30 -> 0: r013 결함으로 3분 창 하한은 한 번도 적용되지 않았다.
+#   30 으로 켜면 12월 정규장 VWAP 실주문 매수 약 22건 중 10건이 막힌다(틱 파일 재측정). 롤백: 30.0
+VWAP_TRADE_MIN_PRINTS_PER_MIN = 0.0           # 최근 체결 밀도 하한 (건/분, 0 이하 = 미적용)
 VWAP_TRADE_MIN_PRINTS_WINDOW_MINUTES = 3
 VWAP_TRADE_CHASE_MAX_PCT = 0.5                # 현재가가 틱 크로스 봉 종가보다 이 % 넘게 위면 추격으로 보고 매수 안 함
 VWAP_TRADE_MAX_VWAP_GAP_PCT = 2.0             # 현재가가 VWAP 보다 이 % 넘게 위면 매수 안 함

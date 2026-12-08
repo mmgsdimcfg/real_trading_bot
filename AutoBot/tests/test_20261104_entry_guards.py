@@ -118,7 +118,9 @@ class TestDensity(unittest.TestCase):
         self.assertEqual(live.min_prints_per_min, 15.0)
         rep = r013.TickReplayFeed(Path("/nonexistent"), (60, 120), 5, 20, 240.0, 120.0, min_prints_per_min=15.0)
         self.assertEqual(rep.density_window_min, 30.0)
-        self.assertGreater(r001.TICK_MIN_PRINTS_PER_MIN, 0)
+        # [2026-12-09] the normal variant's floor (the extended bundle sets 0 on purpose - test_20261209_rule_review_fixes)
+        if not r001.RULE_VARIANT_APPLIED:
+            self.assertGreater(r001.TICK_MIN_PRINTS_PER_MIN, 0)
 
 
 class TestR005TripleGuards(unittest.TestCase):
