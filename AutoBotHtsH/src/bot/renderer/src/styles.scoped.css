@@ -1370,3 +1370,6 @@
 .bot-root .grid th.col-move { user-select: none; }
 .bot-root .grid th.col-move:not(.sortable) { cursor: grab; }
 .bot-root .grid th.col-drop { box-shadow: inset 2px 0 0 var(--accent); }
+/* [2026-12-08] (user) paper closed trades: win rate by buy probability band */
+.bot-root .prob-bands-wrap { flex: none; padding-bottom: 8px; }
+.bot-root .prob-bands { width: auto; min-width: 520px; }

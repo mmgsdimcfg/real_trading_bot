@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=test - probBuckets (win rate by buy probability band)
  * - [2026-11-12] type=test - paper trading file parsing (ENTRY / EXIT pairing, open trades, broken lines), day summary, the
  *   trade mode choice (server values -> one of three choices and back), the edge mode's log reasons mapped to its
  *   conditions, and the [EDGE ONLY] paper lines not counted as unknown
@@ -332,5 +333,21 @@ describe('[2026-12-07] carried paper positions (당일 청산 off, server r022 C
     expect(t).toHaveLength(1);
     expect(t[0]).toMatchObject({ code: '005930', entry: 100, carriedFrom: '20261207', reason: 'tp', netPct: 4.7 });
     expect(new Date(t[0].entryTs).toISOString()).toBe('2026-12-07T01:00:00.000Z');
+  });
+});
+
+// [2026-12-08] (user) win rate by buy probability band
+import { probBuckets } from '../src/shared/paper';
+describe('probBuckets', () => {
+  const t = (prob: number | undefined, netPct: number) => ({ code: 'x', prob, netPct }) as never;
+  it('groups by 0.02 bands, lowest first, skips trades without a probability', () => {
+    const b = probBuckets([t(0.305, 1), t(0.319, -1), t(0.32, 2), t(0.341, -0.5), t(undefined, 3)]);
+    expect(b.map((x) => [x.lo, x.hi, x.n, x.wins])).toEqual([
+      [0.3, 0.32, 2, 1],
+      [0.32, 0.34, 1, 1],
+      [0.34, 0.36, 1, 0],
+    ]);
+    expect(b[0].winRate).toBe(50);
+    expect(b[0].meanPct).toBe(0);
   });
 });

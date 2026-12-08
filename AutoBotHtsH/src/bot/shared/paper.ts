@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user) probBuckets: closed trades by buy probability (0.02 wide bands) - count, wins, win rate, mean rate
  * - [2026-12-08] type=feat - (user) EDGE_TIME_EXIT in the Edge AI settings (time exit on / off, default off), status time_exit -> timeExit
  * - [2026-12-07] type=feat - (user 2026-12-07: 가상 매매도 당일 청산 설정대로) server r022 CARRY / CARRIED records: a paper position
  *   carried into a later day's file (PaperTrade.carriedFrom) is listed once, in the day it closes
@@ -983,4 +984,33 @@ export function closeTextOf(hoursAll: boolean, dayClose: boolean): string {
 export function closeChipOf(hoursAll: boolean, dayClose: boolean): string {
   if (!dayClose) return '안 함';
   return hoursAll ? '19:59:50 (NXT) / 15:20' : '15:20';
+}
+
+/** [2026-12-08] (user 2026-12-08: 청산 내역에 매수 시 확률 구간별 승률) closed trades grouped by their buy probability in `width` wide
+ *  bands (lower bound included): count, winners (netPct > 0), win rate %, mean netPct and the trades (for KRW sums). Trades without a
+ *  probability are left out. Lowest band first. */
+export interface ProbBucket {
+  lo: number;
+  hi: number;
+  n: number;
+  wins: number;
+  winRate: number;
+  meanPct: number;
+  trades: PaperTrade[];
+}
+export function probBuckets(trades: PaperTrade[], width = 0.02): ProbBucket[] {
+  const by = new Map<number, PaperTrade[]>();
+  for (const t of trades) {
+    if (t.prob === undefined || !Number.isFinite(t.prob) || t.netPct === undefined) continue;
+    const k = Math.floor(t.prob / width + 1e-9);
+    if (!by.has(k)) by.set(k, []);
+    by.get(k)!.push(t);
+  }
+  return [...by.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([k, ts]) => {
+      const wins = ts.filter((t) => (t.netPct ?? 0) > 0).length;
+      const lo = Math.round(k * width * 1000) / 1000;
+      return { lo, hi: Math.round((lo + width) * 1000) / 1000, n: ts.length, wins, winRate: (wins / ts.length) * 100, meanPct: ts.reduce((a, t) => a + (t.netPct ?? 0), 0) / ts.length, trades: ts };
+    });
 }

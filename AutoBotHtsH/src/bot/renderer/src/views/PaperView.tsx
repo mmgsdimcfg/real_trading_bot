@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08) 청산 내역: win rate by buy probability band (0.02 wide) above the table - count,
+ *   wins / losses, win rate, mean rate, KRW sum; the band holding the current cut is marked
  * - [2026-12-08] type=feat - (user 2026-12-08) 청산 내역: 매수 확률 (the model's probability at the buy) right after 종목, its mean in
  *   the sum row (width key paperDoneCols3)
  * - [2026-12-08] type=feat - (user 2026-12-08: 청산 내역에 손익 금액이 안 보인다) 수익률 / 손익 columns right after 매도가 (were the
@@ -57,6 +59,7 @@ import {
   paperEval,
   paperSummary,
   paperTradesFor,
+  probBuckets,
   sortStatusRows,
   type PaperGroup,
   type PaperStatus,
@@ -627,6 +630,53 @@ export function PaperView() {
           ) : null;
         })()}
       </h4>
+      {(() => {
+        // [2026-12-08] (user 2026-12-08) win rate by buy probability band (0.02 wide) of the day's closed trades
+        const bands = probBuckets(closed);
+        if (!bands.length) return null;
+        const cut = pst?.threshold;
+        return (
+          <div className="table-wrap short prob-bands-wrap">
+            <table className="grid compact prob-bands">
+              <thead>
+                <tr>
+                  <th title="매수할 때 Edge AI 모델이 낸 확률 구간 (아래 끝 포함)">매수 확률 구간</th>
+                  <th className="num">건수</th>
+                  <th className="num">이익 / 손실</th>
+                  <th className="num" title="순수익률 > 0 인 거래의 비율">승률</th>
+                  <th className="num">평균 {net ? '순수익률' : '수익률'}</th>
+                  <th className="num" title={krwTip}>{net ? '순손익' : '손익'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {bands.map((b) => {
+                  let krw = 0;
+                  let any = false;
+                  for (const t of b.trades) {
+                    const v = paperQty(t.entry, orderKrw) ? paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }) : undefined;
+                    if (v !== undefined) (krw += v), (any = true);
+                  }
+                  return (
+                    <tr key={b.lo} className="nohover" title={cut !== undefined && b.lo >= cut ? `현재 매수 기준 ${cut.toFixed(3)} 이상 구간` : undefined}>
+                      <td className="mono">
+                        {b.lo.toFixed(2)} ~ {b.hi.toFixed(2)}
+                        {cut !== undefined && cut > b.lo && cut < b.hi ? <span className="muted small"> (기준 {cut.toFixed(3)})</span> : null}
+                      </td>
+                      <td className="num">{b.n}</td>
+                      <td className="num">
+                        {b.wins} / {b.n - b.wins}
+                      </td>
+                      <td className={`num ${b.winRate >= 50 ? 'gain' : ''}`}>{b.winRate.toFixed(0)}%</td>
+                      <td className={`num ${pnlClass(b.meanPct)}`}>{fmtPct(b.meanPct)}</td>
+                      <td className={`num ${pnlClass(krw)}`}>{any ? fmtKrw(krw) : '-'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        );
+      })()}
       <div className="table-wrap">
         <ColReset cols={paperDoneCols} />
         <table {...colTable(paperDoneCols, 'grid')}>
