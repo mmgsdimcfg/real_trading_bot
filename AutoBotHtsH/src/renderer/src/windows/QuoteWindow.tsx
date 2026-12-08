@@ -34,7 +34,7 @@ import { SymbolSearch } from '../components/SymbolSearch';
 import type { OrderBook, Quote, TradeTick } from '../../../shared/kis';
 import type { DailyRow, TicksRes } from '../../../shared/market';
 import { InvestorPanel } from '../components/InvestorPanel';
-import { colOrder, MovableHead, type ColDef } from '../components/MovableHead';
+import { MovableHead, useCols, type ColDef } from '../components/MovableHead';
 import { arrow, fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 
 const NO_TRADES: TradeTick[] = [];
@@ -48,14 +48,28 @@ export function cls(v: number | undefined, base?: number) {
   return v > base ? 'up' : v < base ? 'down' : '';
 }
 
+// [2026-12-08] (user 2026-12-08) order book columns move / resize / hide like the other tables (opts.obcols / opts.obw)
+type OCol = 'aq' | 'ad' | 'p' | 'bd' | 'bq';
+const OCOLS: Record<OCol, ColDef> = {
+  aq: { label: '매도잔량', num: true, cls: 'ob-h' },
+  ad: { label: '증감', name: '매도 증감', cls: 'ob-h center', title: '매도 잔량 증감' },
+  p: { label: '호가', cls: 'ob-h center', title: '호가 (전일 종가 대비 등락률)' },
+  bd: { label: '증감', name: '매수 증감', cls: 'ob-h center', title: '매수 잔량 증감' },
+  bq: { label: '매수잔량', cls: 'ob-h' },
+};
+const OCOL_ORDER: OCol[] = ['aq', 'ad', 'p', 'bd', 'bq'];
+
 export function OrderBookView({
   ob,
+  win,
   price,
   prevClose,
   onPick,
   onTrade,
 }: {
   ob: OrderBook;
+  /** the window whose opts keep the column order / widths */
+  win: Win;
   price?: number;
   prevClose?: number;
   /** a price click reports the price */
@@ -65,62 +79,81 @@ export function OrderBookView({
 }) {
   const [sel, setSel] = useState<number | null>(null);
   const ref = useOutsideClose<HTMLTableElement>(sel !== null, () => setSel(null));
+  const order = useCols<OCol>(win, 'obcols', OCOL_ORDER).shown;
   const click = onPick ? (p: number) => onPick(p) : onTrade ? (p: number) => setSel((v) => (v === p ? null : p)) : null;
   const asks = ob.asks.slice(0, 10).reverse();
   const bids = ob.bids.slice(0, 10);
   const max = Math.max(1, ...ob.asks.map((a) => a[1]), ...ob.bids.map((b) => b[1]));
   const pct = (p: number) => (prevClose ? ((p - prevClose) / prevClose) * 100 : undefined);
+  const qty = (k: OCol, q: number, on: boolean) => (
+    <td key={k} className={`ob-q ${k === 'aq' ? 'ask' : 'bid'}`}>
+      {on && (
+        <>
+          <i style={{ width: `${(q / max) * 100}%` }} />
+          <span>{fmtInt(q)}</span>
+        </>
+      )}
+    </td>
+  );
+  const diff = (k: OCol, d: number, on: boolean) => (
+    <td key={k} className="ob-d">
+      {on && d ? (
+        <small className={d > 0 ? 'up' : 'down'}>
+          {d > 0 ? '+' : ''}
+          {fmtInt(d)}
+        </small>
+      ) : null}
+    </td>
+  );
   const row = (p: number, q: number, d: number, side: 'a' | 'b', key: string) => (
     <tr key={key} className={p === price ? 'cur' : ''}>
-      <td className="ob-q ask">
-        {side === 'a' && (
-          <>
-            <i style={{ width: `${(q / max) * 100}%` }} />
-            <span>{fmtInt(q)}</span>
-          </>
-        )}
-      </td>
-      <td className="ob-d">{side === 'a' && d ? <small className={d > 0 ? 'up' : 'down'}>{d > 0 ? '+' : ''}{fmtInt(d)}</small> : null}</td>
-      <td
-        className={`ob-p ${cls(p, prevClose)}${click ? ' pick' : ''}${sel === p ? ' sel' : ''}`}
-        title={onTrade ? '누르면 매수 / 매도 버튼이 나옵니다' : onPick ? '이 가격으로 주문 가격 입력' : undefined}
-        onClick={click ? () => click(p) : undefined}
-      >
-        {fmtInt(p)}
-        {pct(p) !== undefined && <small> {fmtPct(pct(p), 2)}</small>}
-        {onTrade && sel === p && (
-          <span className="ob-pop" onClick={(e) => e.stopPropagation()}>
-            <button className="buy" title={`${fmtInt(p)}원에 매수 주문창 열기`} onClick={() => (setSel(null), onTrade('buy', p))}>
-              매수
-            </button>
-            <button className="sell" title={`${fmtInt(p)}원에 매도 주문창 열기`} onClick={() => (setSel(null), onTrade('sell', p))}>
-              매도
-            </button>
-          </span>
-        )}
-      </td>
-      <td className="ob-d">{side === 'b' && d ? <small className={d > 0 ? 'up' : 'down'}>{d > 0 ? '+' : ''}{fmtInt(d)}</small> : null}</td>
-      <td className="ob-q bid">
-        {side === 'b' && (
-          <>
-            <i style={{ width: `${(q / max) * 100}%` }} />
-            <span>{fmtInt(q)}</span>
-          </>
-        )}
-      </td>
+      {order.map((k) => {
+        if (k === 'aq') return qty(k, q, side === 'a');
+        if (k === 'bq') return qty(k, q, side === 'b');
+        if (k === 'ad') return diff(k, d, side === 'a');
+        if (k === 'bd') return diff(k, d, side === 'b');
+        return (
+          <td
+            key={k}
+            className={`ob-p ${cls(p, prevClose)}${click ? ' pick' : ''}${sel === p ? ' sel' : ''}`}
+            title={onTrade ? '누르면 매수 / 매도 버튼이 나옵니다' : onPick ? '이 가격으로 주문 가격 입력' : undefined}
+            onClick={click ? () => click(p) : undefined}
+          >
+            {fmtInt(p)}
+            {pct(p) !== undefined && <small> {fmtPct(pct(p), 2)}</small>}
+            {onTrade && sel === p && (
+              <span className="ob-pop" onClick={(e) => e.stopPropagation()}>
+                <button className="buy" title={`${fmtInt(p)}원에 매수 주문창 열기`} onClick={() => (setSel(null), onTrade('buy', p))}>
+                  매수
+                </button>
+                <button className="sell" title={`${fmtInt(p)}원에 매도 주문창 열기`} onClick={() => (setSel(null), onTrade('sell', p))}>
+                  매도
+                </button>
+              </span>
+            )}
+          </td>
+        );
+      })}
     </tr>
   );
   return (
-    <table className="ob" ref={ref}>
+    <table className="ob q-cols" ref={ref}>
+      <MovableHead win={win} cols={OCOLS} all={OCOL_ORDER} oKey="obcols" wKey="obw" />
       <tbody>
         {asks.map(([p, q, d], i) => row(p, q, d, 'a', `a${i}`))}
         {bids.map(([p, q, d], i) => row(p, q, d, 'b', `b${i}`))}
         <tr className="ob-total">
-          <td className="ob-q ask">{fmtInt(ob.totalAsk)}</td>
-          <td />
-          <td className="center muted">{ob.expected ? `예상 ${fmtInt(ob.expected.price)}` : '잔량 합계'}</td>
-          <td />
-          <td className="ob-q bid">{fmtInt(ob.totalBid)}</td>
+          {order.map((k) =>
+            k === 'aq' ? (
+              <td key={k} className="ob-q ask">{fmtInt(ob.totalAsk)}</td>
+            ) : k === 'bq' ? (
+              <td key={k} className="ob-q bid">{fmtInt(ob.totalBid)}</td>
+            ) : k === 'p' ? (
+              <td key={k} className="center muted">{ob.expected ? `예상 ${fmtInt(ob.expected.price)}` : '잔량 합계'}</td>
+            ) : (
+              <td key={k} />
+            ),
+          )}
         </tr>
       </tbody>
     </table>
@@ -275,7 +308,7 @@ export function QuoteWindow({ win }: { win: Win }) {
           ) : null}
         </div>
         <div className="q-book">
-          {book ? <OrderBookView ob={book} price={live.price} prevClose={prev} onTrade={(side, p) => useStore.getState().openOrder(code, side, p)} /> : <div className="empty small">{ob.error || '호가 불러오는 중…'}</div>}
+          {book ? <OrderBookView ob={book} win={win} price={live.price} prevClose={prev} onTrade={(side, p) => useStore.getState().openOrder(code, side, p)} /> : <div className="empty small">{ob.error || '호가 불러오는 중…'}</div>}
         </div>
       </div>
       <div className="q-tabs">
@@ -315,7 +348,7 @@ const TCOLS: Record<TCol, ColDef> = {
 const TCOL_ORDER: TCol[] = ['time', 'price', 'chg', 'vol', 'str'];
 
 function TradesTable({ win, trades, prev }: { win: Win; trades: TradeTick[]; prev?: number }) {
-  const order = colOrder<TCol>(win.opts.tcols, TCOL_ORDER);
+  const order = useCols<TCol>(win, 'tcols', TCOL_ORDER).shown;
   const cell = (k: TCol, t: TradeTick) => {
     switch (k) {
       case 'time':
@@ -339,7 +372,7 @@ function TradesTable({ win, trades, prev }: { win: Win; trades: TradeTick[]; pre
   };
   return (
     <table className="grid q-cols">
-      <MovableHead win={win} cols={TCOLS} order={order} oKey="tcols" wKey="tw" fit="time" />
+      <MovableHead win={win} cols={TCOLS} all={TCOL_ORDER} oKey="tcols" wKey="tw" fit="time" />
       <tbody>
         {trades.map((t, i) => (
           <tr key={i}>{order.map((k) => cell(k, t))}</tr>
@@ -364,8 +397,8 @@ const DCOL_ORDER: DCol[] = ['date', 'close', 'chg', 'pct', 'vol', 'fnet', 'frate
 
 function DailyTab({ win, code }: { win: Win; code: string }) {
   const d = useCall<DailyRow[]>('daily', [code], 60000);
+  const order = useCols<DCol>(win, 'dcols', DCOL_ORDER).shown;
   if (d.error) return <div className="empty small">{d.error}</div>;
-  const order = colOrder<DCol>(win.opts.dcols, DCOL_ORDER);
   const cell = (k: DCol, r: DailyRow) => {
     const ud = upDown(Math.sign(r.change));
     switch (k) {
@@ -387,7 +420,7 @@ function DailyTab({ win, code }: { win: Win; code: string }) {
   };
   return (
     <table className="grid q-cols">
-      <MovableHead win={win} cols={DCOLS} order={order} oKey="dcols" wKey="dw" fit="date" />
+      <MovableHead win={win} cols={DCOLS} all={DCOL_ORDER} oKey="dcols" wKey="dw" fit="date" />
       <tbody>
         {(d.data || []).map((r) => (
           <tr key={r.date}>{order.map((k) => cell(k, r))}</tr>

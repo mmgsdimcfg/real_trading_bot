@@ -125,6 +125,7 @@ import { MIN_SIZES, type ChartKind } from '../../../shared/price';
 import { INV_MONTHS, INV_MONTHS_LABEL, MARKET_PANES, RECORD_PANES, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { ParamsDialog } from '../components/ParamsDialog';
+import { MovableHead, useCols, type ColDef } from '../components/MovableHead';
 
 export { WATCH_COL_LABEL, WATCH_COLS, type WatchCol } from '../watchSort';
 export const WATCH_COLS_DEFAULT: ('code' | WatchCol)[] = ['code', 'change', 'changePct', 'volume', 'amount', 'high', 'low'];
@@ -243,6 +244,27 @@ export function WatchWindow({ win }: { win: Win }) {
     setOpts(win.id, { sortKey: n?.key ?? null, sortDir: n?.dir ?? null });
   };
   const sortMark = (key: WatchSortKey) => (sort?.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
+  // [2026-12-08] (user 2026-12-08) columns move / resize / hide (opts.wcols / opts.ww / opts.wcolsHide); the 칼럼 picker still chooses
+  // which value columns exist
+  const wall = ['name', 'price', ...cols] as ('name' | 'price' | WatchCol)[];
+  const wcols = {
+    name: {
+      name: '종목',
+      label: (
+        <>
+          <span className="sortable" onClick={() => sortBy('name')} title="종목명으로 정렬 (가나다순 → 역순 → 등록순)">
+            종목{sortMark('name')}
+          </span>
+          <span className="sortable th-sub" onClick={() => sortBy('code')} title="종목코드로 정렬 (오름차순 → 내림차순 → 등록순)">
+            코드{sortMark('code')}
+          </span>
+        </>
+      ),
+    },
+    price: { label: <>현재가{sortMark('price')}</>, name: '현재가', num: true, onClick: () => sortBy('price') },
+    ...Object.fromEntries(cols.map((k) => [k, { label: <>{WATCH_COL_LABEL[k]}{sortMark(k)}</>, name: WATCH_COL_LABEL[k], num: true, onClick: () => sortBy(k) }])),
+  } as Record<'name' | 'price' | WatchCol, ColDef>;
+  const wshown = useCols(win, 'wcols', wall).shown;
 
   const [applying, setApplying] = useState(false);
   const applyTargets = async () => {
@@ -419,28 +441,8 @@ export function WatchWindow({ win }: { win: Win }) {
       </div>
       {r.error && <p className="err">{r.error}</p>}
       <div className="tab-scroll">
-        <table className="grid hover">
-          <thead>
-            <tr>
-              <th>
-                <span className="sortable" onClick={() => sortBy('name')} title="종목명으로 정렬 (가나다순 → 역순 → 등록순)">
-                  종목{sortMark('name')}
-                </span>
-                <span className="sortable th-sub" onClick={() => sortBy('code')} title="종목코드로 정렬 (오름차순 → 내림차순 → 등록순)">
-                  코드{sortMark('code')}
-                </span>
-              </th>
-              <th className="num sortable" onClick={() => sortBy('price')} title="누르면 정렬 (높은순 → 낮은순 → 등록순)">
-                현재가{sortMark('price')}
-              </th>
-              {cols.map((k) => (
-                <th key={k} className="num sortable" onClick={() => sortBy(k)} title="누르면 정렬 (높은순 → 낮은순 → 등록순)">
-                  {WATCH_COL_LABEL[k]}
-                  {sortMark(k)}
-                </th>
-              ))}
-            </tr>
-          </thead>
+        <table className="grid hover q-cols">
+          <MovableHead win={win} cols={wcols} all={wall} oKey="wcols" wKey="ww" />
           <tbody>
             {shown.map((c) => {
               const x = byCode.get(c);
@@ -458,21 +460,25 @@ export function WatchWindow({ win }: { win: Win }) {
                   onClick={() => (setSel(c), setCodeAll(c))}
                   onContextMenu={(e) => (e.preventDefault(), setSel(c), setMenu({ code: c, name: x?.name || '', x: e.clientX, y: e.clientY }))}
                 >
-                  <td>
-                    <b>{x?.name || c}</b> {showCode && <span className="mono muted small">{c}</span>} <NxtTag code={c} /> <AlarmMark alerts={alerts.get(c)} />
-                  </td>
-                  <td className={`num ${upDown(s)}`}>{fmtInt(x?.price)}</td>
-                  {cols.map((k) => (
-                    <td key={k} className={`num ${k === 'change' || k === 'changePct' ? upDown(s) : ''}`}>
-                      {k === 'changePct' ? fmtPct(x?.changePct) : k === 'amount' ? fmtKrwBig(x?.amount) : fmtInt(x?.[k])}
-                    </td>
-                  ))}
+                  {wshown.map((k) =>
+                    k === 'name' ? (
+                      <td key={k}>
+                        <b>{x?.name || c}</b> {showCode && <span className="mono muted small">{c}</span>} <NxtTag code={c} /> <AlarmMark alerts={alerts.get(c)} />
+                      </td>
+                    ) : k === 'price' ? (
+                      <td key={k} className={`num ${upDown(s)}`}>{fmtInt(x?.price)}</td>
+                    ) : (
+                      <td key={k} className={`num ${k === 'change' || k === 'changePct' ? upDown(s) : ''}`}>
+                        {k === 'changePct' ? fmtPct(x?.changePct) : k === 'amount' ? fmtKrwBig(x?.amount) : fmtInt(x?.[k])}
+                      </td>
+                    ),
+                  )}
                 </tr>
               );
             })}
             {!codes.length && (
               <tr>
-                <td colSpan={2 + cols.length} className="muted center">
+                <td colSpan={wshown.length} className="muted center">
                   위 검색칸에서 종목을 추가하세요.
                 </td>
               </tr>
@@ -519,12 +525,25 @@ const RANK_TABS: [RankType, string][] = [
   ['cap', '시가총액'],
 ];
 
+// [2026-12-08] (user 2026-12-08) rank columns move / resize / hide (opts.rcols / opts.rw / opts.rcolsHide)
+type RCol = 'rank' | 'name' | 'price' | 'pct' | 'vol' | 'extra';
+const RCOL_ORDER: RCol[] = ['rank', 'name', 'price', 'pct', 'vol', 'extra'];
+
 export function RankWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
   const type = (win.opts.type as RankType) || 'volume';
   const market = (win.opts.market as RankReq['market']) || '0000';
   const r = useCall<RankRow[]>('rank', [{ type, market }], 10000);
   const act = useRowActions(win);
+  const rcols: Record<RCol, ColDef> = {
+    rank: { label: '순위', num: true },
+    name: { label: '종목' },
+    price: { label: '현재가', num: true },
+    pct: { label: '등락률', num: true },
+    vol: { label: '거래량', num: true },
+    extra: { label: type === 'cap' ? '시가총액' : type === 'volume' || type === 'amount' ? '거래증가율' : '거래대금', name: '시가총액 / 거래증가율 / 거래대금', num: true },
+  };
+  const rshown = useCols<RCol>(win, 'rcols', RCOL_ORDER).shown;
   return (
     <div className="list-win">
       <div className="win-tb">
@@ -545,30 +564,37 @@ export function RankWindow({ win }: { win: Win }) {
       </div>
       {r.error && <p className="err">{r.error}</p>}
       <div className="tab-scroll">
-        <table className="grid hover">
-          <thead>
-            <tr>
-              <th className="num">순위</th>
-              <th>종목</th>
-              <th className="num">현재가</th>
-              <th className="num">등락률</th>
-              <th className="num">거래량</th>
-              <th className="num">{type === 'cap' ? '시가총액' : type === 'volume' || type === 'amount' ? '거래증가율' : '거래대금'}</th>
-            </tr>
-          </thead>
+        <table className="grid hover q-cols">
+          <MovableHead win={win} cols={rcols} all={RCOL_ORDER} oKey="rcols" wKey="rw" fit="rank" />
           <tbody>
             {(r.data || []).map((x) => {
               const s = Math.sign(x.change);
               return (
                 <tr key={x.code} onClick={() => act.pick(x.code)} onDoubleClick={() => act.openChart(x.code)}>
-                  <td className="num">{x.rank}</td>
-                  <td>
-                    <b>{x.name}</b> <span className="mono muted small">{x.code}</span> <NxtTag code={x.code} />
-                  </td>
-                  <td className={`num ${upDown(s)}`}>{fmtInt(x.price)}</td>
-                  <td className={`num ${upDown(s)}`}>{fmtPct(x.changePct)}</td>
-                  <td className="num">{fmtInt(x.volume)}</td>
-                  <td className="num">{type === 'cap' ? fmtKrwBig((x.extra || 0) * 1e8) : type === 'volume' || type === 'amount' ? (x.extra !== undefined ? `${fmtNum(x.extra)}%` : '-') : fmtKrwBig(x.amount)}</td>
+                  {rshown.map((k) => {
+                    switch (k) {
+                      case 'rank':
+                        return <td key={k} className="num">{x.rank}</td>;
+                      case 'name':
+                        return (
+                          <td key={k}>
+                            <b>{x.name}</b> <span className="mono muted small">{x.code}</span> <NxtTag code={x.code} />
+                          </td>
+                        );
+                      case 'price':
+                        return <td key={k} className={`num ${upDown(s)}`}>{fmtInt(x.price)}</td>;
+                      case 'pct':
+                        return <td key={k} className={`num ${upDown(s)}`}>{fmtPct(x.changePct)}</td>;
+                      case 'vol':
+                        return <td key={k} className="num">{fmtInt(x.volume)}</td>;
+                      default:
+                        return (
+                          <td key={k} className="num">
+                            {type === 'cap' ? fmtKrwBig((x.extra || 0) * 1e8) : type === 'volume' || type === 'amount' ? (x.extra !== undefined ? `${fmtNum(x.extra)}%` : '-') : fmtKrwBig(x.amount)}
+                          </td>
+                        );
+                    }
+                  })}
                 </tr>
               );
             })}
@@ -927,6 +953,18 @@ function SplitChart({ s, kind, n, style, height, onClose }: { s: string; kind: C
 }
 
 const kstToday = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
+// [2026-12-08] (user 2026-12-08) VI list columns move / resize / hide (opts.vicols / opts.viw / opts.vicolsHide)
+type ViCol = 'name' | 'at' | 'until' | 'kind' | 'gap' | 'count';
+const VI_ORDER: ViCol[] = ['name', 'at', 'until', 'kind', 'gap', 'count'];
+const VI_COLS: Record<ViCol, ColDef> = {
+  name: { label: '종목' },
+  at: { label: '발동' },
+  until: { label: '해제' },
+  kind: { label: '구분' },
+  gap: { label: '괴리율', num: true },
+  count: { label: '횟수', num: true },
+};
+
 export function idxIndOf(v: unknown, ichi: unknown): IndicatorKey[] {
   // [2026-11-30] every key some card offers (the futures card's 베이시스 too) - the card's own menu decides what is drawn
   if (Array.isArray(v)) return IDX_ALL_KEYS.filter((k) => v.includes(k));
@@ -1019,6 +1057,7 @@ export function IndexWindow({ win }: { win: Win }) {
   const paneNotes = { funds: noteOf(fundsPane, funds), amount: noteOf(amtPane, amts) };
   /** [2026-11-30] VI 발동 종목 of the market (domestic cards), every 30 s */
   const vi = useCall<ViList>('viList', [sel], 30000, domestic);
+  const viShown = useCols<ViCol>(win, 'vicols', VI_ORDER).shown;
   const viActive = vi.data ? vi.data.rows.filter((x) => x.active).length : 0;
   const brd = useCall<Breadth>('indexBreadth', [sel], 60000, domestic);
   const brdToday = brd.data && brd.data.date === kstToday() ? brd.data.minutes : [];
@@ -1206,26 +1245,27 @@ export function IndexWindow({ win }: { win: Win }) {
                 ) : !vi.data.rows.length ? (
                   <div className="muted small">오늘 VI 발동 종목 없음</div>
                 ) : (
-                  <table className="small">
-                    <thead>
-                      <tr>
-                        <th>종목</th>
-                        <th>발동</th>
-                        <th>해제</th>
-                        <th>구분</th>
-                        <th>괴리율</th>
-                        <th>횟수</th>
-                      </tr>
-                    </thead>
+                  <table className="small q-cols vi-table">
+                    <MovableHead win={win} cols={VI_COLS} all={VI_ORDER} oKey="vicols" wKey="viw" />
                     <tbody>
                       {vi.data.rows.map((x) => (
                         <tr key={`${x.code}-${x.at}`} className="vi-row" onClick={() => void useStore.getState().open('chart', { code: x.code })} title={`${x.name} (${x.code}) 발동가 ${fmtInt(x.price)} - 누르면 차트`}>
-                          <td>{x.name}</td>
-                          <td className="mono">{x.at.slice(0, 2)}:{x.at.slice(2, 4)}</td>
-                          <td className="mono">{x.active ? <b className="warn-text">발동 중</b> : `${x.until.slice(0, 2)}:${x.until.slice(2, 4)}`}</td>
-                          <td>{x.kind === '2' ? '동적' : x.kind === '3' ? '정적+동적' : '정적'}</td>
-                          <td className={upDown(Math.sign(x.gap))}>{fmtPct(x.gap)}</td>
-                          <td>{x.count}</td>
+                          {viShown.map((k) => {
+                            switch (k) {
+                              case 'name':
+                                return <td key={k}>{x.name}</td>;
+                              case 'at':
+                                return <td key={k} className="mono">{x.at.slice(0, 2)}:{x.at.slice(2, 4)}</td>;
+                              case 'until':
+                                return <td key={k} className="mono">{x.active ? <b className="warn-text">발동 중</b> : `${x.until.slice(0, 2)}:${x.until.slice(2, 4)}`}</td>;
+                              case 'kind':
+                                return <td key={k}>{x.kind === '2' ? '동적' : x.kind === '3' ? '정적+동적' : '정적'}</td>;
+                              case 'gap':
+                                return <td key={k} className={`num ${upDown(Math.sign(x.gap))}`}>{fmtPct(x.gap)}</td>;
+                              default:
+                                return <td key={k} className="num">{x.count}</td>;
+                            }
+                          })}
                         </tr>
                       ))}
                     </tbody>
@@ -1443,9 +1483,15 @@ export function IndexWindow({ win }: { win: Win }) {
   );
 }
 
+// [2026-12-08] (user 2026-12-08) news columns (with a header row now) move / resize / hide (opts.ncols / opts.nw / opts.ncolsHide)
+type NCol = 'time' | 'title' | 'source';
+const NEWS_ORDER: NCol[] = ['time', 'title', 'source'];
+const NEWS_COLS: Record<NCol, ColDef> = { time: { label: '시각' }, title: { label: '제목' }, source: { label: '출처' } };
+
 export function NewsWindow({ win }: { win: Win }) {
   const r = useCall<NewsRow[]>('news', [win.code], 60000);
   const sym = useSymbol(win.code);
+  const nShown = useCols<NCol>(win, 'ncols', NEWS_ORDER).shown;
   return (
     <div className="list-win">
       <div className="win-tb">
@@ -1454,20 +1500,27 @@ export function NewsWindow({ win }: { win: Win }) {
       </div>
       {r.error && <p className="err">{r.error}</p>}
       <div className="tab-scroll">
-        <table className="grid">
+        <table className="grid q-cols">
+          <MovableHead win={win} cols={NEWS_COLS} all={NEWS_ORDER} oKey="ncols" wKey="nw" fit="time" />
           <tbody>
             {(r.data || []).map((n, i) => (
               <tr key={i}>
-                <td className="mono muted small nowrap">
-                  {n.date.slice(4, 6)}.{n.date.slice(6, 8)} {n.time.slice(0, 2)}:{n.time.slice(2, 4)}
-                </td>
-                <td className="wrap">{n.title}</td>
-                <td className="muted small nowrap">{n.source}</td>
+                {nShown.map((k) =>
+                  k === 'time' ? (
+                    <td key={k} className="mono muted small nowrap">
+                      {n.date.slice(4, 6)}.{n.date.slice(6, 8)} {n.time.slice(0, 2)}:{n.time.slice(2, 4)}
+                    </td>
+                  ) : k === 'title' ? (
+                    <td key={k} className="wrap">{n.title}</td>
+                  ) : (
+                    <td key={k} className="muted small nowrap">{n.source}</td>
+                  ),
+                )}
               </tr>
             ))}
             {!r.loading && !r.data?.length && !r.error && (
               <tr>
-                <td className="muted center">뉴스가 없습니다.</td>
+                <td colSpan={nShown.length} className="muted center">뉴스가 없습니다.</td>
               </tr>
             )}
           </tbody>

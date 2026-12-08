@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-08] type=feat (user 2026-12-08) order book and the 체결 / 잔고 / 미체결 lists: columns move / resize / hide (MovableHead)
 // - [2026-12-01] type=feat (user 2026-12-01: 잔고 rows too) a holding's row goes to its symbol on the sell side (the [매도] button of
 //   the row also fills the current price, as before)
 // - [2026-12-01] type=feat (user 2026-12-01: a 미체결 row goes to its order): clicking an open order's row switches the window (and
@@ -25,6 +26,7 @@
 //   체결량 / 체결금액 / 주문가 / 주문량 with the day's buy and sell amounts; asked only while the tab is shown. The bot's orders of the
 //   same account are in it too)
 
+import { MovableHead, useCols, type ColDef } from '../components/MovableHead';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type Win } from '../store';
 import { useCall, useRealtime, useSymbol } from '../hooks';
@@ -44,6 +46,33 @@ const PCTS = [10, 25, 50, 100];
 
 /** window id -> the asked-price request (opts.at) already used; outside the component because a minimized window is unmounted */
 const askedDone = new Map<string, number>();
+
+// [2026-12-08] (user 2026-12-08) 체결 / 잔고 / 미체결 columns move / resize / hide (opts.fcols / hcols / ocols, widths fw / hw / ow)
+type FCol = 'time' | 'name' | 'side' | 'price' | 'qty' | 'amount' | 'oprice' | 'oqty';
+const FILL_ORDER: FCol[] = ['time', 'name', 'side', 'price', 'qty', 'amount', 'oprice', 'oqty'];
+const FILL_COLS: Record<FCol, ColDef> = {
+  time: { label: '주문시각', title: '주문 시각 (한 주문의 체결은 합쳐서 한 줄)' },
+  name: { label: '종목' },
+  side: { label: '구분' },
+  price: { label: '체결가', num: true },
+  qty: { label: '체결량', num: true },
+  amount: { label: '체결금액', num: true },
+  oprice: { label: '주문가', num: true },
+  oqty: { label: '주문량', num: true },
+};
+type HCol = 'name' | 'qty' | 'sellable' | 'avg' | 'price' | 'value' | 'pnl' | 'pct' | 'act';
+const HOLD_ORDER: HCol[] = ['name', 'qty', 'sellable', 'avg', 'price', 'value', 'pnl', 'pct', 'act'];
+type OpCol = 'time' | 'name' | 'side' | 'price' | 'qty' | 'remain' | 'act';
+const OPEN_ORDER: OpCol[] = ['time', 'name', 'side', 'price', 'qty', 'remain', 'act'];
+const OPEN_COLS: Record<OpCol, ColDef> = {
+  time: { label: '시각' },
+  name: { label: '종목' },
+  side: { label: '구분' },
+  price: { label: '주문가', num: true },
+  qty: { label: '주문', num: true },
+  remain: { label: '미체결', num: true },
+  act: { label: '정정 / 취소', name: '정정 / 취소 버튼' },
+};
 
 export function OrderWindow({ win }: { win: Win }) {
   const code = win.code;
@@ -220,6 +249,20 @@ export function OrderWindow({ win }: { win: Win }) {
   const holding = useMemo(() => bal?.holdings.find((h) => h.code === code) || null, [bal, code]);
   // [2026-11-26] "제세금 포함": KIS's 평가손익 minus the estimated costs of selling the holding now (shared with the bot's 보유 현황)
   const net = useBotStore((s) => s.feesIncluded);
+  const holdCols: Record<HCol, ColDef> = {
+    name: { label: '종목' },
+    qty: { label: '보유', num: true },
+    sellable: { label: '매도가능', num: true },
+    avg: { label: '평균단가', num: true },
+    price: { label: '현재가', num: true },
+    value: { label: '평가금액', num: true },
+    pnl: { label: `평가손익${net ? ' (순)' : ''}`, num: true },
+    pct: { label: '수익률', num: true },
+    act: { label: '주문', name: '매도 버튼' },
+  };
+  const fShown = useCols<FCol>(win, 'fcols', FILL_ORDER).shown;
+  const hShown = useCols<HCol>(win, 'hcols', HOLD_ORDER).shown;
+  const oShown = useCols<OpCol>(win, 'ocols', OPEN_ORDER).shown;
   const setNet = useBotStore((s) => s.setFeesIncluded);
   const pnlOf = useCallback((h: { pnl: number; avgPrice: number; price: number; qty: number }) => (net ? h.pnl - tradeCosts(h.avgPrice, h.price, h.qty) : h.pnl), [net]);
   const pctOf = useCallback(
@@ -340,7 +383,7 @@ export function OrderWindow({ win }: { win: Win }) {
       <div className="ord-main">
         <div className="ord-book">
           {book ? (
-            <OrderBookView ob={book} price={live?.price} prevClose={live?.prevClose} onPick={(p) => !otherEdit && ((priced.current = code), setPrice(String(p)), setType('limit'))} />
+            <OrderBookView ob={book} win={win} price={live?.price} prevClose={live?.prevClose} onPick={(p) => !otherEdit && ((priced.current = code), setPrice(String(p)), setType('limit'))} />
           ) : (
             <div className="empty small">{ob.error || '호가 불러오는 중…'}</div>
           )}
@@ -532,37 +575,40 @@ export function OrderWindow({ win }: { win: Win }) {
       </div>
       <div className="q-tab-body">
         {tab === 'fills' && (
-          <table className="grid">
-            <thead>
-              <tr>
-                <th title="주문 시각 (한 주문의 체결은 합쳐서 한 줄)">주문시각</th>
-                <th>종목</th>
-                <th>구분</th>
-                <th className="num">체결가</th>
-                <th className="num">체결량</th>
-                <th className="num">체결금액</th>
-                <th className="num">주문가</th>
-                <th className="num">주문량</th>
-              </tr>
-            </thead>
+          <table className="grid q-cols">
+            <MovableHead win={win} cols={FILL_COLS} all={FILL_ORDER} oKey="fcols" wKey="fw" fit="time" />
             <tbody>
               {(fills || []).map((f) => (
                 <tr key={f.no + f.side} className={f.code === code ? 'sel' : ''} onClick={() => goOrder(f)} title="누르면 이 체결의 종목 · 매수/매도로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)">
-                  <td className="mono">{hms(f.time)}</td>
-                  <td>
-                    {f.name || f.code} <span className="mono muted">{f.code}</span>
-                  </td>
-                  <td className={f.side === 'buy' ? 'up' : 'down'}>{f.side === 'buy' ? '매수' : '매도'}</td>
-                  <td className="num">{fmtInt(f.price)}</td>
-                  <td className="num">{fmtInt(f.qty)}</td>
-                  <td className="num">{fmtInt(f.amount)}</td>
-                  <td className="num">{f.ordPrice > 0 ? fmtInt(f.ordPrice) : '시장가'}</td>
-                  <td className="num">{fmtInt(f.ordQty)}</td>
+                  {fShown.map((k) => {
+                    switch (k) {
+                      case 'time':
+                        return <td key={k} className="mono">{hms(f.time)}</td>;
+                      case 'name':
+                        return (
+                          <td key={k}>
+                            {f.name || f.code} <span className="mono muted">{f.code}</span>
+                          </td>
+                        );
+                      case 'side':
+                        return <td key={k} className={f.side === 'buy' ? 'up' : 'down'}>{f.side === 'buy' ? '매수' : '매도'}</td>;
+                      case 'price':
+                        return <td key={k} className="num">{fmtInt(f.price)}</td>;
+                      case 'qty':
+                        return <td key={k} className="num">{fmtInt(f.qty)}</td>;
+                      case 'amount':
+                        return <td key={k} className="num">{fmtInt(f.amount)}</td>;
+                      case 'oprice':
+                        return <td key={k} className="num">{f.ordPrice > 0 ? fmtInt(f.ordPrice) : '시장가'}</td>;
+                      default:
+                        return <td key={k} className="num">{fmtInt(f.ordQty)}</td>;
+                    }
+                  })}
                 </tr>
               ))}
               {!(fills || []).length && (
                 <tr>
-                  <td colSpan={8} className="center muted">
+                  <td colSpan={fShown.length} className="center muted">
                     {ready ? (fills ? '오늘 체결된 주문이 없습니다' : '체결 내역 불러오는 중…') : st?.reason || ''}
                   </td>
                 </tr>
@@ -571,20 +617,8 @@ export function OrderWindow({ win }: { win: Win }) {
           </table>
         )}
         {tab === 'hold' && (
-          <table className="grid">
-            <thead>
-              <tr>
-                <th>종목</th>
-                <th className="num">보유</th>
-                <th className="num">매도가능</th>
-                <th className="num">평균단가</th>
-                <th className="num">현재가</th>
-                <th className="num">평가금액</th>
-                <th className="num">평가손익{net ? ' (순)' : ''}</th>
-                <th className="num">수익률</th>
-                <th />
-              </tr>
-            </thead>
+          <table className="grid q-cols">
+            <MovableHead win={win} cols={holdCols} all={HOLD_ORDER} oKey="hcols" wKey="hw" />
             <tbody>
               {(bal?.holdings || []).map((h) => (
                 <tr
@@ -593,31 +627,48 @@ export function OrderWindow({ win }: { win: Win }) {
                   onClick={() => goOrder({ code: h.code, side: 'sell' })}
                   title="누르면 이 종목의 매도 주문으로 바꿉니다 (차트 · 현재가 등 다른 창도 함께, 가격까지 채우려면 [매도])"
                 >
-                  <td>
-                    {h.name || h.code} <span className="mono muted">{h.code}</span>
-                  </td>
-                  <td className="num">{fmtInt(h.qty)}</td>
-                  <td className="num">{fmtInt(h.sellable)}</td>
-                  <td className="num">{fmtInt(h.avgPrice)}</td>
-                  <td className={`num ${upDown(Math.sign(h.price - h.avgPrice))}`}>{fmtInt(h.price)}</td>
-                  <td className="num">{fmtInt(h.price * h.qty)}</td>
-                  <td className={`num ${upDown(Math.sign(pnlOf(h)))}`}>{fmtInt(pnlOf(h))}</td>
-                  <td className={`num ${upDown(Math.sign(pnlOf(h)))}`}>{fmtPct(pctOf(h))}</td>
-                  <td className="ord-act">
-                    <button
-                      className="mini"
-                      disabled={!(h.sellable > 0)}
-                      title="이 종목의 매도 주문을 현재가로 준비합니다 (전송은 주문 버튼과 확인 창을 거칩니다)"
-                      onClick={(e) => (e.stopPropagation(), openOrder(h.code, 'sell', h.price))}
-                    >
-                      매도
-                    </button>
-                  </td>
+                  {hShown.map((k) => {
+                    switch (k) {
+                      case 'name':
+                        return (
+                          <td key={k}>
+                            {h.name || h.code} <span className="mono muted">{h.code}</span>
+                          </td>
+                        );
+                      case 'qty':
+                        return <td key={k} className="num">{fmtInt(h.qty)}</td>;
+                      case 'sellable':
+                        return <td key={k} className="num">{fmtInt(h.sellable)}</td>;
+                      case 'avg':
+                        return <td key={k} className="num">{fmtInt(h.avgPrice)}</td>;
+                      case 'price':
+                        return <td key={k} className={`num ${upDown(Math.sign(h.price - h.avgPrice))}`}>{fmtInt(h.price)}</td>;
+                      case 'value':
+                        return <td key={k} className="num">{fmtInt(h.price * h.qty)}</td>;
+                      case 'pnl':
+                        return <td key={k} className={`num ${upDown(Math.sign(pnlOf(h)))}`}>{fmtInt(pnlOf(h))}</td>;
+                      case 'pct':
+                        return <td key={k} className={`num ${upDown(Math.sign(pnlOf(h)))}`}>{fmtPct(pctOf(h))}</td>;
+                      default:
+                        return (
+                          <td key={k} className="ord-act">
+                            <button
+                              className="mini"
+                              disabled={!(h.sellable > 0)}
+                              title="이 종목의 매도 주문을 현재가로 준비합니다 (전송은 주문 버튼과 확인 창을 거칩니다)"
+                              onClick={(e) => (e.stopPropagation(), openOrder(h.code, 'sell', h.price))}
+                            >
+                              매도
+                            </button>
+                          </td>
+                        );
+                    }
+                  })}
                 </tr>
               ))}
               {!(bal?.holdings.length) && (
                 <tr>
-                  <td colSpan={9} className="center muted">
+                  <td colSpan={hShown.length} className="center muted">
                     {ready ? (bal ? '보유 종목이 없습니다' : '잔고 불러오는 중…') : st?.reason || ''}
                   </td>
                 </tr>
@@ -625,18 +676,8 @@ export function OrderWindow({ win }: { win: Win }) {
             </tbody>
           </table>
         )}
-        <table className="grid" hidden={tab !== 'open'}>
-          <thead>
-            <tr>
-              <th>시각</th>
-              <th>종목</th>
-              <th>구분</th>
-              <th className="num">주문가</th>
-              <th className="num">주문</th>
-              <th className="num">미체결</th>
-              <th />
-            </tr>
-          </thead>
+        <table className="grid q-cols" hidden={tab !== 'open'}>
+          <MovableHead win={win} cols={OPEN_COLS} all={OPEN_ORDER} oKey="ocols" wKey="ow" fit="time" />
           <tbody>
             {open.map((o) => (
               <tr
@@ -645,25 +686,38 @@ export function OrderWindow({ win }: { win: Win }) {
                 onClick={() => goOrder(o)}
                 title="누르면 이 주문의 종목 · 매수/매도로 바꿉니다 (차트 · 현재가 등 다른 창도 함께)"
               >
-                <td className="mono">{hms(o.time)}</td>
-                <td>{o.name || o.code}</td>
-                <td className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '매수' : '매도'}</td>
-                <td className="num">{o.type === 'market' ? '시장가' : fmtInt(o.price)}</td>
-                <td className="num">{fmtInt(o.qty)}</td>
-                <td className="num">{fmtInt(o.remain)}</td>
-                <td className="ord-act">
-                  <button className="mini" disabled={busy || o.type === 'market'} onClick={(e) => (e.stopPropagation(), startEdit(o))} title="남은 수량의 가격을 바꿉니다 (그 종목으로 바꾼 뒤)">
-                    정정
-                  </button>
-                  <button className="mini" disabled={busy} onClick={(e) => (e.stopPropagation(), void cancel(o))} title="남은 수량을 모두 취소합니다">
-                    취소
-                  </button>
-                </td>
+                {oShown.map((k) => {
+                  switch (k) {
+                    case 'time':
+                      return <td key={k} className="mono">{hms(o.time)}</td>;
+                    case 'name':
+                      return <td key={k}>{o.name || o.code}</td>;
+                    case 'side':
+                      return <td key={k} className={o.side === 'buy' ? 'up' : 'down'}>{o.side === 'buy' ? '매수' : '매도'}</td>;
+                    case 'price':
+                      return <td key={k} className="num">{o.type === 'market' ? '시장가' : fmtInt(o.price)}</td>;
+                    case 'qty':
+                      return <td key={k} className="num">{fmtInt(o.qty)}</td>;
+                    case 'remain':
+                      return <td key={k} className="num">{fmtInt(o.remain)}</td>;
+                    default:
+                      return (
+                        <td key={k} className="ord-act">
+                          <button className="mini" disabled={busy || o.type === 'market'} onClick={(e) => (e.stopPropagation(), startEdit(o))} title="남은 수량의 가격을 바꿉니다 (그 종목으로 바꾼 뒤)">
+                            정정
+                          </button>
+                          <button className="mini" disabled={busy} onClick={(e) => (e.stopPropagation(), void cancel(o))} title="남은 수량을 모두 취소합니다">
+                            취소
+                          </button>
+                        </td>
+                      );
+                  }
+                })}
               </tr>
             ))}
             {!open.length && (
               <tr>
-                <td colSpan={7} className="center muted">
+                <td colSpan={oShown.length} className="center muted">
                   {ready ? '미체결 주문이 없습니다' : st?.reason || ''}
                 </td>
               </tr>

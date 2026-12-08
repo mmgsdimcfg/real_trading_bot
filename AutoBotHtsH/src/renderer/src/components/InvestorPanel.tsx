@@ -12,7 +12,7 @@ import { useCall } from '../hooks';
 import type { InvestorDay, InvestorRow } from '../../../shared/market';
 import { CUM_MONTHS, cumLabel, investorSum, mergeInvestor } from '../../../shared/investor';
 import { fmtInt, fmtPct, upDown } from '../lib';
-import { colOrder, MovableHead, type ColDef } from './MovableHead';
+import { MovableHead, useCols, type ColDef } from './MovableHead';
 
 /** [2026-11-29] change of the day against the previous close in % (user): from the close and its change; null when unknown */
 export function dayPct(r: { close?: number; change?: number }): number | null {
@@ -56,7 +56,7 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
     return base > 0 ? ((newest.close! - base) / base) * 100 : null;
   }, [rows, sum]);
   const err = !rows.length ? year.error || recent.error : '';
-  const order = colOrder<ICol>(win.opts.icols, ICOL_ORDER);
+  const order = useCols<ICol>(win, 'icols', ICOL_ORDER).shown;
   return (
     <div className={`info-inv ${inTab ? 'in-tab' : ''}`}>
       <div className="inv-head">
@@ -79,7 +79,7 @@ export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolea
       {err && <div className="empty small">{err}</div>}
       <div className="tab-scroll">
         <table className="grid inv-table q-cols">
-          <MovableHead win={win} cols={ICOLS} order={order} oKey="icols" wKey="iw" fit="date">
+          <MovableHead win={win} cols={ICOLS} all={ICOL_ORDER} oKey="icols" wKey="iw" fit="date">
             {sum && (
               <tr className="inv-sum" title={`${ymd(sum.from)} ~ ${ymd(sum.to)} (${sum.days}거래일) 합계`}>
                 {order.map((k) => {

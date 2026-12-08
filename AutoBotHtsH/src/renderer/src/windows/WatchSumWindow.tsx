@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-08] type=feat (user 2026-12-08) columns move / resize / hide (MovableHead), header click still sorts
 // - [2026-11-24] type=feat (관심종목(요약) (user 2026-11-24): the watchlist groups as a narrow list of three columns only - 종목명, 현재가,
 //   등락률. Same groups and 3 s polling as the 관심종목 window (groups are edited there); the group is picked from a drop-down to keep the
 //   window narrow. A click shows the symbol in every open symbol window, a double click opens a chart, right-click = the watchlist menu
@@ -9,6 +10,7 @@
 // - [2026-11-24] type=feat (Default sort: 등락률 high to low (user 2026-11-24) - re-sorted with every price update; a click on the
 //   column titles changes it as before, the third click (registered order) is kept as sortKey null)
 
+import { MovableHead, useCols, type ColDef } from '../components/MovableHead';
 import { useMemo, useState } from 'react';
 import { useStore, WATCH_MAX, type Win } from '../store';
 import { useCall } from '../hooks';
@@ -32,6 +34,9 @@ export function sumSortOf(opts: Record<string, unknown>): WatchSort | null {
   return s && SUM_SORT_KEYS.includes(s.key) ? s : null;
 }
 
+type SCol = 'name' | 'price' | 'pct';
+const SUM_ORDER: SCol[] = ['name', 'price', 'pct'];
+
 export function WatchSumWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
   const groups = useStore((s) => s.watch);
@@ -53,6 +58,13 @@ export function WatchSumWindow({ win }: { win: Win }) {
   };
   const mark = (key: WatchSortKey) => (sort?.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : '');
   const pick = (c: string) => (setSel(c), setCodeAll(c));
+  // [2026-12-08] (user 2026-12-08) columns move / resize / hide (opts.scols / opts.sw / opts.scolsHide), a header click still sorts
+  const scols: Record<SCol, ColDef> = {
+    name: { label: <>종목명{mark('name')}</>, name: '종목명', title: '종목명으로 정렬 (가나다순 → 역순 → 등록순)', onClick: () => sortBy('name') },
+    price: { label: <>현재가{mark('price')}</>, name: '현재가', num: true, title: '높은순 → 낮은순 → 등록순', onClick: () => sortBy('price') },
+    pct: { label: <>등락률{mark('changePct')}</>, name: '등락률', num: true, title: '높은순 → 낮은순 → 등록순', onClick: () => sortBy('changePct') },
+  };
+  const sShown = useCols<SCol>(win, 'scols', SUM_ORDER).shown;
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
@@ -90,20 +102,8 @@ export function WatchSumWindow({ win }: { win: Win }) {
       </div>
       {r.error && <p className="err">{r.error}</p>}
       <div className="tab-scroll">
-        <table className="grid hover sum-grid">
-          <thead>
-            <tr>
-              <th className="sortable" onClick={() => sortBy('name')} title="종목명으로 정렬 (가나다순 → 역순 → 등록순)">
-                종목명{mark('name')}
-              </th>
-              <th className="num sortable" onClick={() => sortBy('price')} title="누르면 정렬 (높은순 → 낮은순 → 등록순)">
-                현재가{mark('price')}
-              </th>
-              <th className="num sortable" onClick={() => sortBy('changePct')} title="누르면 정렬 (높은순 → 낮은순 → 등록순)">
-                등락률{mark('changePct')}
-              </th>
-            </tr>
-          </thead>
+        <table className="grid hover sum-grid q-cols">
+          <MovableHead win={win} cols={scols} all={SUM_ORDER} oKey="scols" wKey="sw" />
           <tbody>
             {shown.map((c) => {
               const x = byCode.get(c);
@@ -117,17 +117,23 @@ export function WatchSumWindow({ win }: { win: Win }) {
                   onContextMenu={(e) => (e.preventDefault(), setSel(c), setMenu({ code: c, name: x?.name || '', x: e.clientX, y: e.clientY }))}
                   title={c}
                 >
-                  <td className="sum-name">
-                    <b>{x?.name || c}</b> <NxtTag code={c} /> <AlarmMark alerts={alerts.get(c)} />
-                  </td>
-                  <td className={`num ${upDown(s)}`}>{fmtInt(x?.price)}</td>
-                  <td className={`num ${upDown(s)}`}>{fmtPct(x?.changePct)}</td>
+                  {sShown.map((k) =>
+                    k === 'name' ? (
+                      <td key={k} className="sum-name">
+                        <b>{x?.name || c}</b> <NxtTag code={c} /> <AlarmMark alerts={alerts.get(c)} />
+                      </td>
+                    ) : k === 'price' ? (
+                      <td key={k} className={`num ${upDown(s)}`}>{fmtInt(x?.price)}</td>
+                    ) : (
+                      <td key={k} className={`num ${upDown(s)}`}>{fmtPct(x?.changePct)}</td>
+                    ),
+                  )}
                 </tr>
               );
             })}
             {!codes.length && (
               <tr>
-                <td colSpan={3} className="muted center">
+                <td colSpan={sShown.length} className="muted center">
                   이 그룹에 종목이 없습니다. 위 검색칸에서 추가하세요.
                 </td>
               </tr>
