@@ -33,6 +33,11 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-08] type=feat owner=claude
+    summary: (사용자 요청) 틱 파일이 없는 종목도 이력 채움 - _with_history 가 틱 파일 다음으로 history_source(r003: KIS 1분봉을
+      백그라운드로 받아 둔 것, 받기 전에는 None)를 쓴다
+    impact: live (가상 매매 Edge AI 판정 / VWAP 확률 기록). 실제 주문 경로 무변경
+    compatibility: backward-compatible (history_source 없으면 종전 그대로)
 - [2026-12-08] type=fix owner=claude
     summary: (사용자 결정) r003 재시작 직후 1분봉 프레임이 최근 29봉뿐이라 저장소가 특징 이력 창(90봉)에 못 미쳐 Edge AI 판정이
       약 90분 동안 no_history 였다. 이력 창에 못 미치면 수집기 KRX 틱 파일(tick_feed.bars, poll 의 done 표시는 그대로)에서
@@ -716,12 +721,21 @@ class EdgeOnlyRunner:
         try:
             if store is None or store.empty or store.index[0] <= r011.history_window_start(store.index[-1]):
                 return store
-            fn = getattr(getattr(self, "tick_feed", None), "bars", None)
-            tb = fn(code, now) if callable(fn) else None
-            if tb is None or tb.empty:
-                return store
-            older = tb[(tb.index < store.index[0]) & (tb.index.normalize() == pd.Timestamp(store.index[0]).normalize())]
-            if older.empty:
+            day = pd.Timestamp(store.index[0]).normalize()
+            older = None
+            # 1) the collector's tick file (local); 2) [2026-12-08] history_source (r003: KIS 1m bars fetched in the background -
+            #    None until they are there) for a symbol without a tick file
+            for src in (getattr(getattr(self, "tick_feed", None), "bars", None), getattr(self, "history_source", None)):
+                tb = src(code, now) if callable(src) else None
+                if tb is None or tb.empty:
+                    continue
+                cand = tb[(tb.index < store.index[0]) & (tb.index.normalize() == day)]
+                if not cand.empty and cand.index[0] <= r011.history_window_start(store.index[-1]):
+                    older = cand
+                    break
+                if older is None and not cand.empty:
+                    older = cand                   # some bars at least (the next source may reach further)
+            if older is None or older.empty:
                 return store
             merged = pd.concat([older[["open", "high", "low", "close", "volume"]], store])
             return merged[~merged.index.duplicated(keep="last")].sort_index()

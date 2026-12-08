@@ -3237,6 +3237,67 @@ def _make_v2_shadow_runner(date_str: str):
         return None
 
 
+class _MinuteHistoryFetcher:
+    """[2026-12-08] (user 2026-12-08: 틱 파일 없는 종목도 이력 채우기) the day's KRX regular-session 1m bars of a symbol from KIS
+    (r018.minutes - read only, paged 30 bars a call, the r018 shared rate limit of 2 calls a second), fetched in ONE background
+    thread so the trading loop never waits. For the Edge AI runner's feature history (r022 _with_history) when r003's frame is
+    short (after a restart) and the collector has no tick file for the symbol.
+    get(code, now) never blocks: the first ask queues the symbol and answers None; once fetched the bars (end-labeled, like r003's
+    frame) come back. One fetch per symbol a day; a failed / empty one is tried again after RETRY_S."""
+    RETRY_S = 120.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._res: dict = {}
+        self._pending: set = set()
+        self._failed_at: dict = {}
+        self._q: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+
+    def get(self, code: str, now: datetime):
+        key = (now.strftime("%Y%m%d"), str(code).zfill(6))
+        with self._lock:
+            if key in self._res:
+                return self._res[key]
+            if key in self._pending or time.time() - self._failed_at.get(key, 0.0) < self.RETRY_S:
+                return None
+            for k in [k for k in self._res if k[0] != key[0]]:   # an earlier day's bars are not kept
+                self._res.pop(k, None)
+            self._pending.add(key)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="edge-minute-history", daemon=True)
+                self._thread.start()
+        self._q.put(key)
+        return None
+
+    def _run(self) -> None:
+        while True:
+            key = self._q.get()
+            df = None
+            try:
+                import r018_kis_market as _r018
+                m = _r018.minutes(key[1], key[0], client=_r018.Client(deadline_sec=60.0))
+                rows = (m or {}).get("rows") or []
+                if rows:
+                    idx = pd.to_datetime([key[0] + str(r[0]).zfill(6) for r in rows], format="%Y%m%d%H%M%S") + pd.Timedelta(1, "min")
+                    df = pd.DataFrame([[float(x) for x in r[1:6]] for r in rows], columns=["open", "high", "low", "close", "volume"],
+                                      index=idx)
+                    df = df[~df.index.duplicated(keep="last")].sort_index()
+            except Exception as exc:
+                log(f"  [EDGE ONLY   ] {key[1]} 이력 분봉 조회 실패 (KIS, {RETRY_S_TEXT}) | {type(exc).__name__}: {exc}"[:240])
+                df = None
+            with self._lock:
+                self._pending.discard(key)
+                if df is not None and not df.empty:
+                    self._res[key] = df
+                else:
+                    self._failed_at[key] = time.time()
+
+
+RETRY_S_TEXT = "2분 뒤 다시"
+_MINUTE_HISTORY = _MinuteHistoryFetcher()
+
+
 # [2026-12-08] (user 2026-12-08: VWAP 매매 매수 확률 구간별) the Edge AI paper runner (r022) of the day, used only to compute the
 # Edge AI probability of a VWAP signal bar for the trace (strategy_eval_vwap edge_prob ...) - never for a buy decision
 _EDGE_SCORER_RUNNER = None
@@ -3344,6 +3405,8 @@ def _make_edge_only_runner(date_str: str):
         runner.nxt_feed = (CollectorTickFeed(_cfg_mod.TICK_DATA_DIR / date_str / "nxt", date_str, CANDLE_CONFIRM_DELAY_SECONDS,
                                              sessions=("pre", "regular", "post")) if runner.nxt else None)
         runner.collector_feed = runner.tick_feed if collector else None
+        # [2026-12-08] (user) the feature history of a symbol without a tick file, after a restart: KIS 1m bars in the background
+        runner.history_source = _MINUTE_HISTORY.get
         runner.collector_poll_s = float(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_POLL_SECONDS", 5) or 0)
         log(f"  [EDGE ONLY   ] paper mode enabled (no orders) | min_prob={EDGE_ONLY_MIN_PROB} "
             f"max_positions={EDGE_ONLY_MAX_POSITIONS} max_entries={EDGE_ONLY_MAX_ENTRIES_PER_DAY} | "

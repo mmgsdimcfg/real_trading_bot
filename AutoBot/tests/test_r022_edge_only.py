@@ -718,3 +718,22 @@ class HistoryBackfillTest(Base):
             self.assertEqual(len(b), 3)
             fr, _ = f.poll("005930", datetime(2026, 11, 12, 9, 3, 5))
             self.assertEqual(len(fr), 3)               # poll still returns the bars: bars() did not set "done"
+
+
+class HistorySourceTest(Base):
+    """[2026-12-08] (user) no tick file: history_source (r003 KIS bars in the background) fills the history"""
+
+    def test_history_source_fills_when_no_tick_file(self):
+        full = frame(120)
+        r = self.runner(prob=0.6)
+        r.tick_feed = HistoryBackfillTest.Feed(None)
+        r.history_source = lambda code, now: full
+        r.on_symbol("005930", "삼성전자", self.at("11:01"), full.iloc[-29:], float(full["close"].iloc[-1]))
+        self.assertEqual(r.sym_state["005930"]["stage"], "bought")
+
+    def test_not_there_yet_is_no_history_as_before(self):
+        full = frame(120)
+        r = self.runner(prob=0.6)
+        r.history_source = lambda code, now: None
+        r.on_symbol("005930", "삼성전자", self.at("11:01"), full.iloc[-29:], float(full["close"].iloc[-1]))
+        self.assertEqual(r.sym_state["005930"]["stage"], "no_history")
