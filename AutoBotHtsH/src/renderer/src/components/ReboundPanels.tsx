@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-08] type=feat (user 2026-12-08: 반등감시 표에도 매수 확률 구간별) HistoryTab: above the list, the alerts that kept an Edge AI
+//   probability (main edgeProbNow, alerts from 2026-12-08 on) grouped by 0.02 band (bot shared/paper probBuckets) - count, up / down
+//   now vs the alert price, up share, mean change; each row shows its probability. Current prices: 'quote' every 30 s (at most 40 codes)
 // - [2026-11-22] type=feat (Tabs of the rebound settings dialog (user 2026-11-22): HistoryTab - the alerts that were shown, newest
 //   first (unread ones marked); a click shows everything the popup showed and marks it read; mark all read, delete, show the popup
 //   again, open the symbol. KakaoTab - the user's Kakao Developers app (REST API key, client secret, redirect URI), Kakao login,
@@ -18,6 +21,8 @@ import type { Bar } from '../../../shared/price';
 import type { ChartRes } from '../../../shared/market';
 import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel } from '../../../shared/rebound';
 import type { KakaoState, ReboundHistoryItem } from '../../../preload/index';
+import type { Quote } from '../../../shared/kis';
+import { probBuckets } from '../../../bot/shared/paper';
 
 const KST = 9 * 3600000;
 const when = (t: number) => new Date(t + KST).toISOString().slice(5, 16).replace('T', ' ');
@@ -180,6 +185,32 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
     requestAnimationFrame(() => listRef.current?.querySelector(`[data-id="${it.id}"]`)?.scrollIntoView({ block: 'center' }));
   }, [focus, items]); // eslint-disable-line react-hooks/exhaustive-deps
   const unread = items.filter((x) => !x.read).length;
+  // [2026-12-08] (user 2026-12-08) current prices of the alerts that kept a probability: change since the alert, by probability band
+  const [now, setNow] = useState<Record<string, number>>({});
+  const probCodes = useMemo(() => [...new Set(items.filter((x) => x.prob !== undefined).map((x) => x.code))].slice(0, 40), [items]);
+  useEffect(() => {
+    if (!probCodes.length) return;
+    let alive = true;
+    const tick = async () => {
+      const out: Record<string, number> = {};
+      for (const c of probCodes) {
+        const r = await window.hts.call<Quote>('quote', c);
+        if (r.ok && r.data && r.data.price > 0) out[c] = r.data.price;
+      }
+      if (alive) setNow((o) => ({ ...o, ...out }));
+    };
+    void tick();
+    const t = setInterval(() => void tick(), 30000);
+    return () => ((alive = false), clearInterval(t));
+  }, [probCodes.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+  const alertPx = (it: ReboundHistoryItem) => it.price ?? it.res.snap.close;
+  const sinceAlert = (it: ReboundHistoryItem): number | undefined => {
+    const p = now[it.code];
+    const a = alertPx(it);
+    return p && a > 0 ? (p / a - 1) * 100 : undefined;
+  };
+  const bands = probBuckets(items, 0.02, sinceAlert);
+  const withProb = items.filter((x) => x.prob !== undefined).length;
   // [2026-11-28] up / down keys move through the list (user); the row is scrolled into view
   const listRef = useRef<HTMLDivElement>(null);
   const onKey = (e: React.KeyboardEvent) => {
@@ -194,6 +225,45 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
   };
 
   return (
+    <div className="rb-hist-wrap">
+    <div className="rb-prob">
+      <h4>
+        매수 확률 구간별 <span className="muted small">알림 때 Edge AI 확률 · 알림가 대비 현재가 · 확률 있는 알림 {withProb}건 / 전체 {items.length}건</span>
+      </h4>
+      {!bands.length ? (
+        <p className="muted small">{withProb ? '현재가를 읽는 중입니다...' : '아직 확률이 기록된 알림이 없습니다. 알림 때 Edge AI 가상 매매가 그 종목을 판정하고 있었으면 확률이 같이 저장됩니다 (2026-12-08 이후 알림).'}</p>
+      ) : (
+        <table className="grid compact rb-prob-table">
+          <thead>
+            <tr>
+              <th title="알림 때 Edge AI 가상 매매가 그 종목에 낸 확률 구간 (아래 끝 포함)">매수 확률 구간</th>
+              <th className="num">건수</th>
+              <th className="num">상승 / 하락</th>
+              <th className="num" title="알림가보다 현재가가 높은 알림의 비율">상승 비율</th>
+              <th className="num" title="알림가 대비 현재가 등락률 평균">평균 등락률</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bands.map((b) => (
+              <tr key={b.lo}>
+                <td className="mono">
+                  {b.lo.toFixed(2)} ~ {b.hi.toFixed(2)}
+                </td>
+                <td className="num">{b.n}</td>
+                <td className="num">
+                  {b.wins} / {b.n - b.wins}
+                </td>
+                <td className={`num ${b.winRate >= 50 ? 'gain' : ''}`}>{b.winRate.toFixed(0)}%</td>
+                <td className={`num ${b.meanPct > 0 ? 'gain' : b.meanPct < 0 ? 'loss' : ''}`}>
+                  {b.meanPct >= 0 ? '+' : ''}
+                  {b.meanPct.toFixed(2)}%
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
     <div className="rb-hist">
       <div className="rb-hist-list" ref={listRef} tabIndex={0} onKeyDown={onKey}>
         <div className="rb-hist-bar">
@@ -214,6 +284,11 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
             <span className="rb-hist-when">{when(it.at)}</span>
             <b>{it.name}</b>
             <span className="muted">{it.code}</span>
+            {it.prob !== undefined && (
+              <span className="rb-hist-prob mono" title={`알림 때 Edge AI 확률${sinceAlert(it) === undefined ? '' : ` · 알림가 대비 ${sinceAlert(it)! >= 0 ? '+' : ''}${sinceAlert(it)!.toFixed(2)}%`}`}>
+                {it.prob.toFixed(3)}
+              </span>
+            )}
             <span className="rb-hist-score" title={kindLabel(it.res)}>{it.res.setup ? SETUP_LABEL[it.res.setup] : `${it.res.score}점`}</span>
             {it.kakao && <span className={it.kakao === 'sent' ? 'rb-ok' : 'rb-warn'} title={it.kakao === 'sent' ? '카카오톡 전송됨' : `카카오톡 전송 실패: ${it.kakaoError || ''}`}>톡</span>}
           </div>
@@ -329,6 +404,7 @@ export function HistoryTab({ focus = '' }: { focus?: string }) {
         )}
       </div>
       {cur ? <HistChart item={cur} /> : <div className="rb-hist-chart empty muted">분봉 차트</div>}
+    </div>
     </div>
   );
 }

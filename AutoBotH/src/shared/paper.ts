@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user) probBuckets generic over any row with a prob (AutoBotHtsH 반등감시 history: alert -> now)
  * - [2026-12-08] type=feat - (user) probBuckets: closed trades by buy probability (0.02 wide bands) - count, wins, win rate, mean rate
  * - [2026-12-08] type=feat - (user) EDGE_TIME_EXIT in the Edge AI settings (time exit on / off, default off), status time_exit -> timeExit
  * - [2026-12-07] type=feat - (user 2026-12-07: 가상 매매도 당일 청산 설정대로) server r022 CARRY / CARRIED records: a paper position
@@ -989,18 +990,22 @@ export function closeChipOf(hoursAll: boolean, dayClose: boolean): string {
 /** [2026-12-08] (user 2026-12-08: 청산 내역에 매수 시 확률 구간별 승률) closed trades grouped by their buy probability in `width` wide
  *  bands (lower bound included): count, winners (netPct > 0), win rate %, mean netPct and the trades (for KRW sums). Trades without a
  *  probability are left out. Lowest band first. */
-export interface ProbBucket {
+export interface ProbBucket<T = PaperTrade> {
   lo: number;
   hi: number;
   n: number;
   wins: number;
   winRate: number;
   meanPct: number;
-  trades: PaperTrade[];
+  trades: T[];
 }
 /** pctOf: the rate a trade counts with (default its closed netPct; the 가상 보유 table passes the evaluation at the current price) */
-export function probBuckets(trades: PaperTrade[], width = 0.02, pctOf: (t: PaperTrade) => number | undefined = (t) => t.netPct): ProbBucket[] {
-  const by = new Map<number, PaperTrade[]>();
+export function probBuckets<T extends { prob?: number } = PaperTrade>(
+  trades: T[],
+  width = 0.02,
+  pctOf: (t: T) => number | undefined = (t) => (t as { netPct?: number }).netPct,
+): ProbBucket<T>[] {
+  const by = new Map<number, T[]>();
   for (const t of trades) {
     const p = pctOf(t);
     if (t.prob === undefined || !Number.isFinite(t.prob) || p === undefined || !Number.isFinite(p)) continue;

@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-08] type=feat (user 2026-12-08: 반등감시 매수 확률 구간별) prob / probAt: the Edge AI paper runner's probability of the
+//   symbol at the alert (setProb, filled in a moment after add); absent when the symbol had none
 // - [2026-11-22] type=feat (Rebound alert history (user 2026-11-22): every alert that was shown is kept in
 //   %APPDATA%\<app>\rebound\history.json (newest first, at most HISTORY_MAX) with everything the popup showed, whether the user has
 //   seen it (read) and what happened to its KakaoTalk message. An alert is "read" when its popup was closed by hand or opened, or
@@ -16,6 +18,9 @@ export interface HistoryItem extends AlertInfo {
   /** KakaoTalk message of this alert: '' not sent (off), 'sent', 'failed' (+ kakaoError) */
   kakao: '' | 'sent' | 'failed';
   kakaoError?: string;
+  /** [2026-12-08] Edge AI probability of the symbol at the alert (paper runner status) and when the runner computed it (epoch ms) */
+  prob?: number;
+  probAt?: number;
 }
 
 export class ReboundHistory {
@@ -85,6 +90,14 @@ export class ReboundHistory {
     if (!x) return;
     x.kakao = state;
     x.kakaoError = error;
+    this.save();
+  }
+
+  setProb(id: string, prob: number, at: number): void {
+    const x = this.get(id);
+    if (!x) return;
+    x.prob = prob;
+    x.probAt = at;
     this.save();
   }
 

@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-08] type=feat (user 2026-12-08: 반등감시 매수 확률 구간별) an alert also keeps the Edge AI probability of its symbol
+//   (edgeProbNow of the bot main, filled in after the history entry is added)
 // - [2026-12-04] type=feat (rebound: a reference detection (모멘텀 전환, user 2026-12-04) goes to the history only - a popup without
 //   sound when setups.momentum.popup, never KakaoTalk)
 // - [2026-11-06] type=feat (HtsH main process: frameless window (TermH-style title bar in the renderer), login with a KIS app key / app
@@ -51,7 +53,7 @@ import { GUEST_PASS_MIN, GUEST_PORT_DEFAULT, GuestHost, lanAddresses, normalizeH
 import { INDEX_INV_MARKET, type MarketBackend, type Res } from '../shared/market';
 import { isCode, toKrxRecord, WS_COMBINED, type KisEnv, type WsTr } from '../shared/kis';
 import { KIS_SPEC_COMMIT } from '../shared/kisSpec.generated';
-import { attachBotWindow, botQuit } from '../bot/main/botMain';
+import { attachBotWindow, botQuit, edgeProbNow } from '../bot/main/botMain';
 import { localCollectorPid } from './collectorGuard';
 import { RT_YIELD_MSG } from '../shared/collectorLock';
 import { ReboundWatcher, sampleAlert } from './reboundPoller';
@@ -578,6 +580,8 @@ const stockLink = (code: string) => `https://m.stock.naver.com/domestic/stock/${
 /** an alert: kept in the history, shown as a popup and (alert.kakao) sent to the user's KakaoTalk */
 function raiseAlert(a: AlertInfo, cfg: typeof rebound.config): void {
   const item = history.add(a);
+  // [2026-12-08] (user 2026-12-08: 반등감시 매수 확률 구간별) the Edge AI probability of the symbol at this moment, kept with the alert
+  void edgeProbNow(a.code).then((p) => p && history.setProb(item.id, p.prob, p.at), () => undefined);
   // [2026-12-04] (user 2026-12-04) a reference kind (모멘텀 전환): the history only - a popup when its own option says so, no KakaoTalk
   const ref = isReference(a.res);
   if (!ref || cfg.setups.momentum.popup) popups.show(a, ref ? { ...cfg, alert: { ...cfg.alert, sound: false } } : cfg, item.id);

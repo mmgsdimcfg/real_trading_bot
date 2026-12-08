@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user 2026-12-08: 반등감시 매수 확률 구간별) edgeProbNow(code): the Edge AI probability the paper runner
+ *   last gave a symbol (today's edge_only status file, read at most every 30 s); the rebound watcher keeps it with an alert
  * - [2026-11-04] type=feat - v2 main process: r003 condition pipeline viewer (read-only). Start: settings -> SSH -> server date
  *   (`date +%Y%m%d`) -> condition JSON -> today's runtime/log/YYYYMMDD full parse -> incremental poll every pollSec.
  *   Reconnect with exponential back-off (5s -> 60s) keeping the offsets; switches to the new folder at the server's midnight;
@@ -55,7 +57,7 @@
 import { DayEngine } from '../shared/engine';
 import { dayResults, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
-import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf } from '../shared/paper';
+import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf, type PaperStatus } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -611,6 +613,30 @@ ipcMain.handle('paper:status', async (_e, date: string, book?: string) => {
     return { ok: false, status: null, error: errMsg(e) };
   }
 });
+/** [2026-12-08] (user 2026-12-08: 반등감시 매수 확률 구간별) the Edge AI probability the paper runner last gave `code` - today's
+ *  (KST) edge_only status file, read at most every 30 s. undefined when not connected, not an Edge symbol, or the runner last looked at
+ *  the symbol more than maxAgeMs ago (r003 stopped) */
+let edgeProbCache: { at: number; ymd: string; gen: number; st: PaperStatus | null } | null = null;
+export async function edgeProbNow(code: string, maxAgeMs = 5 * 60_000): Promise<{ prob: number; at: number } | undefined> {
+  if (!files.connected) return undefined;
+  const now = Date.now();
+  const ymd = new Date(now + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
+  if (!edgeProbCache || edgeProbCache.ymd !== ymd || edgeProbCache.gen !== hostGen || now - edgeProbCache.at > 30_000) {
+    const g = hostGen;
+    try {
+      const text = await pricesFor(mode).paperStatus(ymd, PAPER_BOOK_PREFIX.edge);
+      if (g !== hostGen) return undefined;
+      edgeProbCache = { at: now, ymd, gen: g, st: text ? parsePaperStatus(text) : null };
+    } catch {
+      return undefined;
+    }
+  }
+  const s = edgeProbCache.st?.symbols.find((x) => x.code === code);
+  if (!s || s.prob === undefined || !Number.isFinite(s.prob)) return undefined;
+  const at = s.at !== undefined && Number.isFinite(s.at) ? s.at : edgeProbCache.st!.asof;
+  if (!Number.isFinite(at) || now - at > maxAgeMs) return undefined;
+  return { prob: s.prob, at };
+}
 // [2026-11-27] per-bar evaluation trace rows of one symbol for the timeline's method tabs (server r030 file; none on a day /
 // host whose bot did not write it)
 ipcMain.handle('strategy:evals', async (_e, date: string, strategy: string, code: string) => {

@@ -214,7 +214,13 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-tabs { display: flex; align-items: center; gap: 10px; padding: 8px 14px 0; }
 .rb-tabs button { padding: 4px 16px; }
 .rb-ok { color: var(--st-pass); }
-.rb-hist { display: grid; grid-template-columns: 340px 1fr; min-height: 420px; height: calc(100vh - 260px); max-height: 640px; }
+/* [2026-12-08] (user 2026-12-08) rebound history: alerts by the Edge AI probability at the alert */
+.rb-hist-wrap { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.rb-prob { padding: 6px 14px 8px; border-bottom: 1px solid var(--border); flex: none; max-height: 220px; overflow: auto; }
+.rb-prob h4 { margin: 0 0 4px; display: flex; align-items: center; gap: 8px; }
+.rb-prob table.rb-prob-table { width: auto; min-width: 440px; }
+.rb-hist-prob { color: var(--text-2); font-size: 11px; }
+.rb-hist { display: grid; grid-template-columns: 400px 1fr; min-height: 420px; height: calc(100vh - 260px); max-height: 640px; }
 .rb-hist-list { border-right: 1px solid var(--border); overflow: auto; outline: none; }
 .rb-hist-bar { display: flex; align-items: center; gap: 6px; padding: 8px 10px 6px 14px; position: sticky; top: 0; background: var(--surface); }
 .rb-hist-bar .muted { flex: 1; }
@@ -226,6 +232,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-hist-row.unread > i { background: var(--st-fail); }
 .rb-hist-row.unread b { color: var(--text); }
 .rb-hist-row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.rb-hist-row b { min-width: 4em; }
 .rb-hist-when { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .rb-hist-score { margin-left: auto; color: var(--text-2); }
 .rb-hist-detail { padding: 10px 16px; overflow: auto; user-select: text; -webkit-user-select: text; }
