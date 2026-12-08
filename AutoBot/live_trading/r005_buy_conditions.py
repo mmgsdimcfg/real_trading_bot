@@ -132,6 +132,12 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
   order-book query (_025) are API calls: they run only when reached, in this order.
 
 Update log (append only):
+- [2026-12-09] type=fix owner=claude
+    summary: (사용자 승인, 규칙 조건 검토 20261209 결함 2) _008 보유 수에 체결·잔량 대기 중인 규칙 매수(api.buy_flow_waits)를 넣는다
+      (open_position_count). 종전에는 대기 예약이 빠져 9종목 보유 때 대기 2건이 모두 통과할 수 있었다. r003 이 대기 끝 주문 직전에
+      같은 상한을 다시 본다(max_positions_full). has_buy_exposure 는 그대로(감시 종목 졸업 판정에 쓰여서).
+    impact: live (규칙 매수 + _008 을 쓰는 VWAP / Edge 실주문, r003 재시작 후)
+    compatibility: backward-compatible (대기가 없으면 종전과 같다)
 - [2026-12-08] type=feat owner=claude
     summary: 사용자 결정 - _e09: r001 EDGE_MAX_TICK_PCT > 0 이면 트리거 봉 종가의 호가 단위 / 가격 % 가 그 이상일 때 반려
       (EDGE_SIGNAL_TICK_COST). 기본 0 = 꺼짐.
@@ -628,12 +634,30 @@ def _007_daily_loss_limit(ctx: BuyContext) -> bool:
     return True
 
 
+def open_position_count(api, traded_today, exclude: str = "") -> int:
+    """Bot exposure only: codes bought today (traded_today is cleared on a full exit) that are still held / pending, plus the
+    rule buys waiting for their trade flow (api.buy_flow_waits, r032 - a reservation, not yet an order: [2026-12-09] rule
+    condition review #2, was not counted so two waits could both pass at MAX_OPEN_POSITIONS - 1). Long-term holdings in the same
+    account are not counted. `exclude` = the symbol being judged."""
+    excl = str(exclude).zfill(6) if exclude else ""
+    codes = {str(c).zfill(6) for c in traded_today if str(c).zfill(6) != excl and api.has_buy_exposure(c)}
+    waits = getattr(api, "buy_flow_waits", None)
+    if isinstance(waits, dict):
+        codes |= {str(c).zfill(6) for c in waits if str(c).zfill(6) != excl}
+    return len(codes)
+
+
+def max_positions_full(api, traded_today, exclude: str = "") -> tuple[bool, int, int]:
+    """(full, open count, limit) of the _008 bound - [2026-12-09] also asked by r003 right before a waited rule buy is sent"""
+    limit = int(MAX_OPEN_POSITIONS)
+    n = open_position_count(api, traded_today, exclude)
+    return bool(ENABLE_MAX_OPEN_POSITIONS_GATE) and n >= limit, n, limit
+
+
 def _008_max_open_positions(ctx: BuyContext) -> bool:
     if not ENABLE_MAX_OPEN_POSITIONS_GATE:
         return True
-    # Bot exposure only: codes bought today (traded_today is cleared on a full exit) that are still held/pending.
-    # Long-term holdings in the same account are not counted.
-    open_n = sum(1 for c in ctx.state.traded_today if c != ctx.norm_code and ctx.api.has_buy_exposure(c))
+    open_n = open_position_count(ctx.api, ctx.state.traded_today, ctx.norm_code)
     if open_n >= int(MAX_OPEN_POSITIONS):
         ctx.log(f"  [BUY SKIP    ] {ctx.symbol_label} | MAX_OPEN_POSITIONS open={open_n} max={MAX_OPEN_POSITIONS}")
         return False

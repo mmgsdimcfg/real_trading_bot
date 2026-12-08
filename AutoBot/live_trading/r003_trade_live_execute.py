@@ -20,6 +20,13 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-09] type=fix owner=claude
+    summary: (사용자 승인, 규칙 조건 검토 20261209 결함 1, 2) ① 3분봉이 없는 보유 종목(조회 실패 / 워밍업 미달)도 3분봉이 필요 없는
+      청산을 판정한다(_sell_without_frame -> r006 evaluate_sell_without_frame: 적응형 엔진 또는 순손익 손절). 종전에는 매도 판정 전체를
+      건너뛰어 재시작 직후 조회 실패 동안 손절이 없었다. ② 체결·잔량 대기가 끝나 규칙 매수를 낼 때 MAX_OPEN_POSITIONS 를 다시 본다
+      (r005 max_positions_full, 대기 예약도 보유 수에 포함).
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-08] type=fix owner=claude
     summary: (사용자 승인, 매매 검토 20261208) ① VWAP 빠른 판정이 종목 사이마다 TurnScan.recheck_due() 를 보고, 규칙 _022 재확인
       때가 되면 남은 종목을 이번 분에 미뤄 두고(vwap_fast_lane_defer) 재확인을 먼저 하게 한 뒤 이어서 판정한다(vwap_fast_lane_take,
@@ -1355,9 +1362,11 @@ from r002_strategy_core_shared import (
 
 from r005_buy_conditions import (
     BuyContext, BuyDecision, BuyServices, BuyState, RiskState, check_buy_conditions, evaluate_entry_time_shadow, EDGE_BUY_CONDITIONS, VWAP_BUY_CONDITIONS,
+    max_positions_full,
 )
 from r006_sell_conditions import (
     SellContext, SellServices, SellState, evaluate_sell_conditions, auto_sell_mode, edge_exit_values, vwap_exit_values,
+    evaluate_sell_without_frame,
 )
 
 BUY_SCORE_MAX = sum(rule.max_score for rule in BUY_SCORE_RULES)
@@ -9072,6 +9081,15 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
         """[2026-12-06] the rule buy order + its bookkeeping (was inline at the signal; also called when a flow wait ends)"""
         nonlocal traded_today
         code, norm = p["code"], p["norm_code"]
+        # [2026-12-09] (rule condition review #2, user approved) the _008 bound once more right before the order: a flow wait
+        # (r032) ends up to RULE_BUY_FLOW_WAIT_SECONDS after _008 passed, and other buys may have taken the slots meanwhile
+        _full, _open_n, _limit = max_positions_full(api, traded_today, norm)
+        if _full:
+            log(f"  [BUY SKIP    ] {p['symbol_label']} | MAX_OPEN_POSITIONS open={_open_n} max={_limit} (주문 직전 재확인)")
+            traded_today.discard(norm)
+            api.live_state["traded_today"] = traded_today
+            signal_buy_bar.pop(code, None)
+            return False
         ok = api.place_buy_order(code, price, p["qty"], order_dt, p["nxt_tradeable"], p["session"],
                                  buy_detail=p["buy_detail"], code_name=p["name"])
         if ok:
@@ -9098,6 +9116,43 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             api.live_state["traded_today"] = traded_today
             signal_buy_bar.pop(code, None)
         return ok
+
+    def _sell_without_frame(code: str, name: str, symbol_label: str, current_dt: datetime, nxt_tradeable: bool, pos: dict,
+                            date_str: str) -> None:
+        """[2026-12-09] (rule condition review #1, user approved) a holding without a 3-minute frame: only the exits that need
+        no 3-minute bar (r006 evaluate_sell_without_frame). An open order other than a partly filled buy waits, as in the main
+        path. The price is the live quote, else a fresh cached one; else the last known price marked stale (the adaptive engine
+        then runs on the tick file, the net stop holds off)."""
+        pending = api.get_pending_order(code)
+        if pending is not None and str(pending.get("side", "")).upper() != "BUY":
+            return
+        price = fetch_live_price(code, current_dt, nxt_tradeable)
+        price_source = "live"
+        # [Codex fix review] in an NXT session a quote that fell back to KRX (J) is the 15:30 close, not a price to stop on
+        if (price is not None and price > 0 and is_nxt_session(current_dt)
+                and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J"):
+            price_source = "no_frame(stale_live=krx_close)"
+        elif price is not None and price > 0:
+            live_price_cache[code] = float(price)
+            live_price_cache_at[code] = current_dt
+        else:
+            cached, cached_at = live_price_cache.get(code), live_price_cache_at.get(code)
+            age = (current_dt - cached_at).total_seconds() if isinstance(cached_at, datetime) else None
+            # [Codex re-review] no cached price in an NXT session: the cache does not keep the market, and a 15:29 KRX (J) price
+            # read 20 s before the NXT switch would pass the TTL
+            if (cached and cached > 0 and age is not None and age <= LIVE_PRICE_STALE_TTL_SECONDS
+                    and not is_nxt_session(current_dt)):
+                price, price_source = float(cached), "cached_live"
+            else:
+                price = float(cached) if cached and cached > 0 else float(pos.get("current_price") or pos["buy_price"])
+                price_source = f"no_frame(stale_live={age:.0f}s)" if age is not None else "no_frame(stale_live=unknown)"
+        log(f"  [SELL NOFRAME] {symbol_label} | 3분봉 없음 - 3분봉이 필요 없는 청산만 판정 | price={float(price):,.0f} "
+            f"source={price_source}")
+        evaluate_sell_without_frame(SellContext(
+            code=code, name=name, symbol_label=symbol_label, current_dt=current_dt, nxt_tradeable=nxt_tradeable, pos=pos,
+            price=float(price), price_source=price_source, frame=None, cur=None, bar_time=None, cross_info={},
+            date_str=date_str, api=api, state=sell_state, risk=risk, services=sell_services,
+        ))
 
     def _poll_flow_waits(only: str | None = None) -> None:
         """[2026-12-06] rule buy signals waiting for trade flow (r032): order at the first moment the 10 s flow / L1 book
@@ -9568,11 +9623,18 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         frame_last_refresh_at[code] = current_dt
                         frame = merged_frame
 
-                if frame is None:
-                    log(f"  [SKIP        ] {symbol_label} | frame=None (fetch failed)")
-                    continue
-                if len(frame) < INDICATOR_WARMUP_BARS:
-                    log(f"  [SKIP        ] {symbol_label} | bars={len(frame)} < INDICATOR_WARMUP_BARS={INDICATOR_WARMUP_BARS}")
+                if frame is None or len(frame) < INDICATOR_WARMUP_BARS:
+                    if frame is None:
+                        log(f"  [SKIP        ] {symbol_label} | frame=None (fetch failed)")
+                    else:
+                        log(f"  [SKIP        ] {symbol_label} | bars={len(frame)} < INDICATOR_WARMUP_BARS={INDICATOR_WARMUP_BARS}")
+                    # [2026-12-09] (rule condition review #1, user approved) a holding still gets the exits that need no 3-minute
+                    # bar (adaptive engine / net stop) - was: no sell evaluation at all until the frame came back
+                    if pos is not None and int(pos.get("quantity", 0) or 0) > 0:
+                        try:
+                            _sell_without_frame(code, name, symbol_label, current_dt, nxt_tradeable, pos, date_str)
+                        except Exception as exc:
+                            log(f"  [SELL NOFRAME] {symbol_label} error: {exc}")
                     continue
 
                 bar_time = frame.index[-1]

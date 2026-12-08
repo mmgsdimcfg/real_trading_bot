@@ -34,6 +34,12 @@ Order [numbers = evaluation order since 2026-11-08, old number in brackets]
     번호는 재사용하지 않는다(로그/문서 호환).
 
 Update log (append only):
+- [2026-12-09] type=fix owner=claude
+    summary: (사용자 승인, 규칙 조건 검토 20261209 결함 1) evaluate_sell_without_frame - 3분봉이 없을 때(조회 실패 / 워밍업 미달)
+      보유 종목은 지금 매도 목록 중 3분봉이 필요 없는 조건만 그 순서대로 돈다(FRAME_FREE_SELL_FUNCS: stale 가드, 하드 손절, 순손익
+      손절, 적응형 엔진, 공통 청산 기준, edge 익절·손절·시간). 종전에는 r003 이 3분봉 없으면 매도 판정 전체를 건너뛰었다.
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible (3분봉이 있을 때는 종전과 같다)
 - [2026-12-08] type=feat owner=claude
     summary: 사용자 결정 - _e12 Edge 시간 경과 청산은 r001 EDGE_TIME_EXIT 가 켜져 있을 때만 (기본 꺼짐: 익절 / 손절 / 장 마감).
     impact: live (Edge AI 실주문 보유분, r003 재시작 후 - 값은 호출 때 읽음)
@@ -1514,3 +1520,31 @@ ADAPTIVE_SELL_CONDITIONS: tuple[SellCondition, ...] = (
                   ("EXIT_ENGINE_MODE", "EXIT_ENGINE_CONFIG", "AUTO_SELL_MODE", "AUTO_SELL_STOP_NET_PCT"),
                   _x10_adaptive_exit),
 )
+
+
+# [2026-12-09] (rule condition review 20261209 #1, user approved) a held symbol whose 3-minute frame is missing (fetch failed /
+# warm-up bars short - typical right after a restart) still gets the exits that need no 3-minute bar. r003 used to skip the whole
+# sell evaluation for it, so a falling holding had no stop at all until the frame came back.
+# [Codex fix review] the frame-free list is the ACTIVE list filtered to these conditions, in its own order - so every sell mode
+# keeps its own stop / take-profit rules (normal / basic: hard stop + common bounds, edge: _e10~_e12, adaptive: engine + bounds,
+# stop_only: net stop, off: nothing). _002 / _x02 (position tracking) read the 3-minute bar and are left out.
+FRAME_FREE_SELL_FUNCS = frozenset({
+    "_001_stale_live_price_guard", "_004_hard_stop_loss", "_s04_net_stop_loss", "_x10_adaptive_exit",
+    "_c03_common_exit_bounds", "_e10_edge_take_profit", "_e11_edge_stop_loss", "_e12_edge_time_exit",
+})
+
+
+def sell_conditions_without_frame() -> tuple[SellCondition, ...]:
+    """the conditions of active_sell_conditions() that need no 3-minute frame, in the list's order"""
+    return tuple(c for c in active_sell_conditions() if c.func_name in FRAME_FREE_SELL_FUNCS)
+
+
+def evaluate_sell_without_frame(ctx: SellContext) -> SellDecision:
+    """sell evaluation for a holding without a 3-minute frame (ctx.frame / ctx.cur / ctx.bar_time may be None)"""
+    # [Codex re-review] _002 does not run here: the peak values the sell logs show come from the stored highest price (read only -
+    # the position is not updated without a fresh tracking step)
+    if ctx.entry_price > 0:
+        ctx.highest_price = max(float(ctx.pos.get("highest_price", 0.0) or 0.0), float(ctx.price))
+        ctx.peak_pnl_pct = ctx.highest_price / ctx.entry_price - 1.0
+        ctx.profit_giveback = ctx.peak_pnl_pct - ctx.pnl_pct
+    return evaluate_sell_conditions(ctx, sell_conditions_without_frame())
