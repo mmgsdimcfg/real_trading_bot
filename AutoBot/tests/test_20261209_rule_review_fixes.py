@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """[2026-12-09] rule condition review fixes (user approved):
 #1 a holding without a 3-minute frame still gets the frame-free exits (r006 evaluate_sell_without_frame);
-#2 rule buys waiting for their trade flow (r032 buy_flow_waits) count toward MAX_OPEN_POSITIONS (r005 open_position_count)."""
+#2 rule buys waiting for their trade flow (r032 buy_flow_waits) count toward MAX_OPEN_POSITIONS (r005 open_position_count);
+#3 a poll that fails a condition before _022 breaks the consecutive confirm run (r005 check_buy_conditions)."""
 import sys
 import unittest
 from datetime import datetime, timedelta
@@ -162,6 +163,52 @@ class OpenPositionCountTest(unittest.TestCase):
             self.assertEqual(r005.max_positions_full(api, traded, "100001")[0], False)
         with mock.patch.object(r005, "MAX_OPEN_POSITIONS", 10), mock.patch.object(r005, "ENABLE_MAX_OPEN_POSITIONS_GATE", False):
             self.assertFalse(r005.max_positions_full(_BuyApi(held, waits=["100001"]), traded, "100002")[0])
+
+
+
+class ConfirmRunTest(unittest.TestCase):
+    """pass -> spread reject -> pass in the same bar inside the 45 s window must stay 1/2 (was 2/2 -> buy)"""
+
+    def _run(self, gate_results):
+        import pandas as pd
+        gate = {"ok": True}
+        spread = r005.BuyCondition(21, "_021_entry_spread", "PRE_ORDER", "spread", "", (), lambda _ctx: gate["ok"])
+        confirm = r005._NORMAL_BY_NO[22]
+        logs: list[str] = []
+        state = SimpleNamespace(buy_confirm_state={})
+        bar = pd.Timestamp("2026-12-09 10:00:00")
+        frame = pd.DataFrame({"BB_MIDDLE": [10000.0]}, index=[bar])
+        out = []
+        for k, ok in enumerate(gate_results):
+            gate["ok"] = ok
+            ctx = SimpleNamespace(code="010060", state=state, current_dt=NOW + timedelta(seconds=10 * k), bar_time=bar,
+                                  price=10000.0, buy_frame=frame, symbol_label="010060", log=logs.append)
+            out.append(r005.check_buy_conditions(ctx, (spread, confirm)).approved)
+        return out, state
+
+    def test_a_failed_poll_in_between_restarts_the_count(self):
+        out, state = self._run([True, False, True])
+        self.assertEqual(out, [False, False, False])                     # third poll is 1/2 again, no buy
+        self.assertEqual(state.buy_confirm_state["010060"]["count"], 1)
+
+    def test_two_passing_polls_still_confirm(self):
+        out, _ = self._run([True, True])
+        self.assertEqual(out, [False, True])
+
+    def test_a_failure_after_the_confirm_step_keeps_the_state(self):
+        # [Codex fix-3 review] _022 in the list, _023 fails after it: the count reached at _022 is kept
+        import pandas as pd
+        late = r005.BuyCondition(23, "_023_affordable_buy_qty", "PRE_ORDER", "qty", "", (), lambda _ctx: False)
+        confirm = r005._NORMAL_BY_NO[22]
+        state = SimpleNamespace(buy_confirm_state={})
+        bar = pd.Timestamp("2026-12-09 10:00:00")
+        frame = pd.DataFrame({"BB_MIDDLE": [10000.0]}, index=[bar])
+        for k in range(2):
+            ctx = SimpleNamespace(code="010060", state=state, current_dt=NOW + timedelta(seconds=10 * k), bar_time=bar,
+                                  price=10000.0, buy_frame=frame, symbol_label="010060", log=lambda _m: None)
+            decision = r005.check_buy_conditions(ctx, (confirm, late))
+        self.assertIs(decision.failed, late)
+        self.assertEqual(state.buy_confirm_state["010060"]["count"], 2)
 
 
 if __name__ == "__main__":

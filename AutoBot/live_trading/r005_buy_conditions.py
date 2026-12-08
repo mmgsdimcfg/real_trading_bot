@@ -133,6 +133,12 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
 
 Update log (append only):
 - [2026-12-09] type=fix owner=claude
+    summary: (사용자 승인, 규칙 조건 검토 20261209 결함 3) check_buy_conditions - _022 보다 앞 조건에서 막힌 폴링은 연속 확인 상태를
+      공통으로 지운다. 종전에는 스스로 지우는 조건만 지워서, 통과 -> SPREAD_TOO_WIDE / SPREAD_NO_QUOTE 차단 -> 통과가 같은 봉 45초 안이면
+      2/2 로 매수했다. _022 뒤 조건(_023~_025) 실패와 _022 가 없는 목록(Edge / VWAP)은 종전과 같다.
+    impact: live (규칙 매수, r003 재시작 후). g003 재생은 이 함수를 쓰지 않는다
+    compatibility: backward-compatible (연속 확인이 더 엄격해짐)
+- [2026-12-09] type=fix owner=claude
     summary: (사용자 승인, 규칙 조건 검토 20261209 결함 2) _008 보유 수에 체결·잔량 대기 중인 규칙 매수(api.buy_flow_waits)를 넣는다
       (open_position_count). 종전에는 대기 예약이 빠져 9종목 보유 때 대기 2건이 모두 통과할 수 있었다. r003 이 대기 끝 주문 직전에
       같은 상한을 다시 본다(max_positions_full). has_buy_exposure 는 그대로(감시 종목 졸업 판정에 쓰여서).
@@ -2055,12 +2061,19 @@ def check_buy_conditions(ctx: BuyContext, conditions: tuple[BuyCondition, ...] |
     off = buy_condition_off() if (rule if apply_off is None else apply_off) else frozenset()
     if 22 in off:
         ctx.state.buy_confirm_state.pop(ctx.code, None)   # no stale count when the confirm step comes back on
-    for cond in (active_buy_conditions() if rule else conditions):
+    conds = active_buy_conditions() if rule else conditions
+    # [2026-12-09] (rule condition review #3, user approved) a poll that fails any condition before _022 breaks the consecutive
+    # run: the confirm state is cleared here for every such failure (was: only the conditions that cleared it themselves - a
+    # SPREAD_TOO_WIDE / SPREAD_NO_QUOTE poll in between left it, so pass -> spread reject -> pass counted as 2/2)
+    confirm_at = next((i for i, c in enumerate(conds) if c.func_name == "_022_consecutive_poll_confirm"), None)
+    for i, cond in enumerate(conds):
         if cond.no in off and _NORMAL_BY_NO.get(cond.no) is cond:
             if cond.no in PREP_BUY_CONDITIONS:
                 _prepare_only(cond, ctx)
             continue
         if not cond.check(ctx):
+            if confirm_at is not None and i < confirm_at:
+                ctx.state.buy_confirm_state.pop(ctx.code, None)
             return BuyDecision(approved=False, failed=cond)
     return BuyDecision(approved=True)
 
