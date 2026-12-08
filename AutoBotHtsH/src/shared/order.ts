@@ -82,6 +82,9 @@ export interface Holding {
   sellable: number;
   avgPrice: number;
   price: number;
+  /** [2026-12-08] 전일 대비 (KIS bfdy_cprs_icdc / fltt_rt) - the current price's colour; missing for the demo trader */
+  change?: number;
+  changePct?: number;
   pnl: number;
   pnlPct: number;
 }
@@ -423,6 +426,8 @@ export function toHoldings(output1: unknown): Holding[] {
       sellable: num(r.ord_psbl_qty),
       avgPrice: num(r.pchs_avg_pric),
       price: num(r.prpr),
+      change: r.bfdy_cprs_icdc === undefined || r.bfdy_cprs_icdc === '' ? undefined : num(r.bfdy_cprs_icdc),
+      changePct: r.fltt_rt === undefined || r.fltt_rt === '' ? undefined : num(r.fltt_rt),
       pnl: num(r.evlu_pfls_amt),
       pnlPct: num(r.evlu_pfls_rt),
     }))

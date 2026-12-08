@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "1.1.49_006 - 주문 창 잔고: 현재가 색을 평균단가 대비 대신 전일 대비로 표시",
     "1.1.49_005 - 반등 감시 히스토리: 매수 확률 구간을 탭 줄 칩으로 옮기고 목록·상세·차트를 전체 높이로, 알림 목록은 종목명만 표시",
     "1.1.49_004 - 매매 결과 승률 카드: 승률과 승/패를 한 줄로 표시해 좌우 카드와 포맷 맞춤",
     "[2026-12-08] type=feat - v1.1.49_003: 가상 매매 VWAP 대상 표 - 지정가 대기 / 보유 종목의 확률 칸에 VWAP 신호 봉 Edge AI 확률 (E 표시), 단계 '상한 도달' -> '보유·매수 상한 도달 (새 매수 안 함)'",
@@ -355,7 +356,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "005",
+    "buildNumber": "006",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

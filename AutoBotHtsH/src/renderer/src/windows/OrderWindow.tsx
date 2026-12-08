@@ -247,6 +247,24 @@ export function OrderWindow({ win }: { win: Win }) {
   const loadBuyableNow = useRef(loadBuyable);
   loadBuyableNow.current = loadBuyable;
   const holding = useMemo(() => bal?.holdings.find((h) => h.code === code) || null, [bal, code]);
+  // [2026-12-08] (user 2026-12-08) the holdings' 현재가 is coloured by 전일 대비: the previous close from each holding's quote (read
+  //   again with every balance refresh); KIS's balance 전일대비 (h.change) when no quote came back, then the old average price compare
+  const [prevClose, setPrevClose] = useState<Record<string, number>>({});
+  const dayChange = (h: { code: string; price: number; change?: number }): number | undefined => (prevClose[h.code] ? h.price - prevClose[h.code] : h.change);
+  const holdCodes = (bal?.holdings || []).map((h) => h.code).join(',');
+  useEffect(() => {
+    if (!holdCodes) return;
+    let alive = true;
+    void (async () => {
+      const out: Record<string, number> = {};
+      for (const c of holdCodes.split(',')) {
+        const r = await window.hts.call<Quote>('quote', c);
+        if (r.ok && r.data && r.data.price > 0) out[c] = r.data.price - r.data.change;
+      }
+      if (alive) setPrevClose((o) => ({ ...o, ...out }));
+    })();
+    return () => void (alive = false);
+  }, [holdCodes, bal]);
   // [2026-11-26] "제세금 포함": KIS's 평가손익 minus the estimated costs of selling the holding now (shared with the bot's 보유 현황)
   const net = useBotStore((s) => s.feesIncluded);
   const holdCols: Record<HCol, ColDef> = {
@@ -642,7 +660,12 @@ export function OrderWindow({ win }: { win: Win }) {
                       case 'avg':
                         return <td key={k} className="num">{fmtInt(h.avgPrice)}</td>;
                       case 'price':
-                        return <td key={k} className={`num ${upDown(Math.sign(h.price - h.avgPrice))}`}>{fmtInt(h.price)}</td>;
+                        // [2026-12-08] (user 2026-12-08) coloured by 전일 대비 like a quote (was: vs the average price)
+                        return (
+                          <td key={k} className={`num ${upDown(Math.sign(dayChange(h) ?? h.price - h.avgPrice))}`} title={dayChange(h) === undefined ? '평균단가 대비 (전일 종가를 읽지 못함)' : `전일 대비 ${dayChange(h)! > 0 ? '+' : ''}${fmtInt(dayChange(h)!)}${prevClose[h.code] ? ` (${fmtPct((h.price / prevClose[h.code] - 1) * 100)})` : ''}`}>
+                            {fmtInt(h.price)}
+                          </td>
+                        );
                       case 'value':
                         return <td key={k} className="num">{fmtInt(h.price * h.qty)}</td>;
                       case 'pnl':
