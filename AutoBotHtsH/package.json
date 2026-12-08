@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-08] type=fix - v1.1.49_002: 매매 결과 VWAP Edge AI 확률 구간 - 매수 체결 전 15분 안의 신호 봉 확률과 짝지음 (5분 -> 15분, 지정가 대기 매수는 최대 10분 뒤 체결)",
     "[2026-12-08] type=feat - v1.1.49_001: 타임라인 주가 차트 설명(봉 출처 / 봉 수 / 안내)을 토글 줄 오른쪽 두 줄로 옮겨 차트가 한 줄 위로 올라감",
     "[2026-12-08] type=feat - v1.1.49_001: VWAP 매매에도 Edge AI 확률 구간별 표 - r003 이 VWAP 매수 신호 봉에서 계산해 기록한 Edge AI 확률(strategy_eval_vwap edge_prob, 판단에는 안 씀)로 가상 매매 VWAP 탭(청산 내역 / 가상 보유, 확률 열 포함)과 매매 결과의 VWAP 실제 매도를 구간별로 표시",
     "[2026-12-08] type=feat - v1.1.48_001: 반등감시 히스토리 위에 매수 확률 구간별 표 - 알림 때 그 종목의 Edge AI 확률을 같이 저장하고, 구간마다 건수, 알림가 대비 현재가 상승 / 하락, 상승 비율, 평균 등락률 표시. 목록 줄에도 확률 표시",
@@ -351,7 +352,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-08] type=fix - VWAP bands: the sell is matched to a signal row up to 15 min before the buy fill (was 5 - a resting
+ *   limit buy fills up to 10 min after its signal)
  * - [2026-12-08] type=feat - (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) above the fills: the VWAP real sells by the Edge AI
  *   probability r003 computed on their buy signal bar (strategy_eval_vwap edge_prob) - PaperView ProbBandTable / useVwapEdgeProbs
  * - [2026-11-04] type=feat - Trade results from YYYYMMDD_buy_sell.log: headline numbers, cumulative realized P&L over the day,
@@ -137,14 +139,15 @@ export function TradesView() {
     [trades, net],
   );
   // [2026-12-08] (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) the VWAP real sells by the Edge AI probability r003 computed
-  // on their buy signal bar (strategy_eval_vwap edge_prob, mode live; the row at or before the buy fill within 5 min)
+  // on their buy signal bar (strategy_eval_vwap edge_prob, mode live; the row at or before the buy fill within 15 min - the
+  // resting limit buy waits up to VWAP_ENTRY_LIMIT_WAIT_MIN (10) before it fills)
   const vwapSells = useMemo(() => sells.filter((t) => strategyOfTrade(t) === 'vwap' && !t.paper && !t.hand && t.buyTs !== undefined), [sells]);
   const vwapEdge = useVwapEdgeProbs(day, useMemo(() => [...new Set(vwapSells.map((t) => t.code))], [vwapSells]), tick, 'live');
   const vwapBands = useMemo(
     () =>
       vwapEdge.day === day
         ? probBuckets(
-            vwapSells.map((t) => ({ t, prob: edgeProbAt(vwapEdge.rows[t.code] || [], t.buyTs!, 5 * 60_000) })),
+            vwapSells.map((t) => ({ t, prob: edgeProbAt(vwapEdge.rows[t.code] || [], t.buyTs!, 15 * 60_000) })),
             0.02,
             (x) => (Number.isFinite(x.t.pnlPct as number) ? (x.t.pnlPct as number) : undefined),
           )

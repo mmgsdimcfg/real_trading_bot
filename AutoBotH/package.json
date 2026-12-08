@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-08] type=fix - v2.3.75_002: 매매 결과 VWAP Edge AI 확률 구간 - 매수 체결 전 15분 안의 신호 봉 확률과 짝지음 (5분 -> 15분, 지정가 대기 매수는 최대 10분 뒤 체결)",
     "[2026-12-08] type=feat - v2.3.75_001: 타임라인 주가 차트 설명(봉 출처 / 봉 수 / 안내)을 토글 줄 오른쪽 두 줄로 옮겨 차트가 한 줄 위로 올라감",
     "[2026-12-08] type=feat - v2.3.75_001: VWAP 매매에도 Edge AI 확률 구간별 표 - r003 이 VWAP 매수 신호 봉에서 계산해 기록한 Edge AI 확률(strategy_eval_vwap edge_prob, 판단에는 안 씀)로 가상 매매 VWAP 탭(청산 내역 / 가상 보유, 확률 열 포함)과 매매 결과의 VWAP 실제 매도를 구간별로 표시",
     "[2026-12-08] type=refactor - v2.3.74_007: probBuckets 를 확률이 있는 어떤 행에도 쓸 수 있게 일반화 (AutoBotHtsH 반등감시 히스토리용)",
@@ -331,7 +332,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
