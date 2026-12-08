@@ -82,7 +82,7 @@ export function MovableHead<K extends string>({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const width = (k: K) => (drag?.key === k ? drag.w : saved[k]);
   const setOpts = useStore.getState().setOpts;
-  const mime = `text/x-qcol-${oKey}`;
+  const mime = `text/x-qcol-${oKey}`.toLowerCase();   // dataTransfer types are lower case
 
   const startResize = (e: React.MouseEvent, k: K) => {
     e.preventDefault();

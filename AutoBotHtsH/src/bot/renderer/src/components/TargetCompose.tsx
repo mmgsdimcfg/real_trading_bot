@@ -18,6 +18,7 @@ import { staysHere, syncCode } from '../showCode';
 import { fmtInt } from '../lib';
 import { TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { METHOD_TARGET_KEYS, targetSrcKo, targetsApplied, type TargetsDoc } from '../../../shared/methodUnits';
+import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from './useColWidths';
 
 const SIZE_KEY: Partial<Record<TradeStrategy, 'rule' | 'edge'>> = { rule: 'rule', edge: 'edge' };
 const HOW: Record<TradeStrategy, string> = {
@@ -33,6 +34,7 @@ const HOW_SPLIT: Record<TradeStrategy, string> = {
 };
 
 export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; hostKey: string; onApplied: () => void }) {
+  const composeCols = useColWidths('autoboth.cols.composeCols', 10);   // [2026-12-08] (user) move / resize columns
   const { method, enabled } = props;
   const [doc, setDoc] = useState<TargetsDoc | null>(null);
   const [err, setErr] = useState('');
@@ -320,27 +322,28 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
           {msg && <p className="muted small">{msg}</p>}
           {open && (
             <div className="table-wrap tc-table">
-              <table className="grid compact">
+              <table {...colTable(composeCols, 'grid compact')}>
+                <ColGroup cols={composeCols} />
                 <thead>
-                  <tr>
-                    <th className="num">#</th>
-                    <th>코드</th>
-                    <th>종목명</th>
-                    <th>출처</th>
-                    <th className="num" title={split ? '그 선별 목록 안의 순위' : '스캔 전체 순위 (점수순)'}>{split ? '선별 순위' : '스캔 순위'}</th>
-                    <th className="num">점수</th>
-                    <th title="스캔의 선별 적격 판정">적격</th>
-                    <th title="스캔이 적은 탈락 사유">탈락 사유</th>
-                    <th title={`틱 수집기 구독 예정 여부: 감시목록 앞 ${comp.tick_cap}종목 (실제 구독은 수집기 탭)`}>틱 (예정)</th>
-                    <th />
-                  </tr>
+                  <ColTr cols={composeCols} head>
+                    <th className="num">#<ColGrip cols={composeCols} i={0} /></th>
+                    <th>코드<ColGrip cols={composeCols} i={1} /></th>
+                    <th>종목명<ColGrip cols={composeCols} i={2} /></th>
+                    <th>출처<ColGrip cols={composeCols} i={3} /></th>
+                    <th className="num" title={split ? '그 선별 목록 안의 순위' : '스캔 전체 순위 (점수순)'}>{split ? '선별 순위' : '스캔 순위'}<ColGrip cols={composeCols} i={4} /></th>
+                    <th className="num">점수<ColGrip cols={composeCols} i={5} /></th>
+                    <th title="스캔의 선별 적격 판정">적격<ColGrip cols={composeCols} i={6} /></th>
+                    <th title="스캔이 적은 탈락 사유">탈락 사유<ColGrip cols={composeCols} i={7} /></th>
+                    <th title={`틱 수집기 구독 예정 여부: 감시목록 앞 ${comp.tick_cap}종목 (실제 구독은 수집기 탭)`}>틱 (예정)<ColGrip cols={composeCols} i={8} /></th>
+                    <th><ColGrip cols={composeCols} i={9} /></th>
+                  </ColTr>
                 </thead>
                 <tbody>
                   {list.map((c, i) => {
                     const r = comp.rows[c];
                     if (!r) return null;
                     return (
-                      <tr key={c} className={staysHere() ? (picked === c ? 'sel' : '') : 'nohover'} onClick={(e) => (e.target as HTMLElement).closest('button, input, select') || (setPicked(c), syncCode(c))} title={staysHere() ? '누르면 다른 창(차트 · 현재가 등)에 이 종목 표시' : undefined}>
+                      <ColTr cols={composeCols} key={c} className={staysHere() ? (picked === c ? 'sel' : '') : 'nohover'} onClick={(e) => (e.target as HTMLElement).closest('button, input, select') || (setPicked(c), syncCode(c))} title={staysHere() ? '누르면 다른 창(차트 · 현재가 등)에 이 종목 표시' : undefined}>
                         <td className="num">{i + 1}</td>
                         <td className="mono">{c}</td>
                         <td>{r.name}</td>
@@ -359,7 +362,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
                             제외
                           </button>
                         </td>
-                      </tr>
+                      </ColTr>
                     );
                   })}
                 </tbody>

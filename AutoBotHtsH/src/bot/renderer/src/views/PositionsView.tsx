@@ -25,7 +25,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
-import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
+import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { peek, put, storedAt } from '../dataCache';
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
@@ -326,7 +326,7 @@ export function PositionsView() {
         <table {...colTable(posCols, 'grid')}>
           <ColGroup cols={posCols} />
           <thead>
-            <tr>
+            <ColTr cols={posCols} head>
               <th>종목<ColGrip cols={posCols} i={0} /></th>
               <th>구분<ColGrip cols={posCols} i={1} /></th>
               <th>매수 시각<ColGrip cols={posCols} i={2} /></th>
@@ -337,7 +337,7 @@ export function PositionsView() {
               <th className="num">평가 손익{net ? ' (순)' : ''}<ColGrip cols={posCols} i={7} /></th>
               <th className="num">수익률<ColGrip cols={posCols} i={8} /></th>
               <th>마지막 매도 평가<ColGrip cols={posCols} i={9} /></th>
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {rows.length > 0 &&
@@ -361,7 +361,7 @@ export function PositionsView() {
                 }
                 const pct = cost > 0 ? (krwSum / cost) * 100 : undefined;
                 return (
-                  <tr className="row-total nohover" title={`보유 합계 - 현재가가 있는 ${n}종목${net ? ' (제세금 포함)' : ''}, 수익률 = 평가 손익 합 / 매수 총액`}>
+                  <ColTr cols={posCols} className="row-total nohover" title={`보유 합계 - 현재가가 있는 ${n}종목${net ? ' (제세금 포함)' : ''}, 수익률 = 평가 손익 합 / 매수 총액`}>
                     <td>
                       합계 {rows.length}종목
                     </td>
@@ -382,7 +382,7 @@ export function PositionsView() {
                     <td className={`num ${pnlClass(krwSum)}`}>{n ? fmtKrw(krwSum) : '-'}</td>
                     <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
                     <td />
-                  </tr>
+                  </ColTr>
                 );
               })()}
             {rows.map(({ r, shown, price, live, krw, pct }) => {
@@ -392,7 +392,7 @@ export function PositionsView() {
               const m = r.botQty > 0 ? methodOf.get(r.code) : undefined;
               const sideNote = m && m !== 'rule' ? sideSellNote(r.sym?.side?.[m]) : null;
               return (
-                <tr
+                <ColTr cols={posCols}
                   key={r.code}
                   onClick={() => {
                     select(r.code);
@@ -433,15 +433,15 @@ export function PositionsView() {
                       {ls ? `${fmtKstTime(ls.ts)} ${condTitle(conditions, 'sell', ls.condKey)}${ls.reason ? ` · ${ls.reason}` : ''}` : '-'}
                     </td>
                   )}
-                </tr>
+                </ColTr>
               );
             })}
             {!rows.length && (
-              <tr className="nohover">
+              <ColTr cols={posCols} className="nohover">
                 <td colSpan={10} className="muted center">
                   {filter === 'all' ? '보유 중인 종목이 없습니다.' : filter === 'bot' ? '봇이 매수한 보유 종목이 없습니다.' : '직접 매수한 보유 종목이 없습니다.'}
                 </td>
-              </tr>
+              </ColTr>
             )}
           </tbody>
         </table>

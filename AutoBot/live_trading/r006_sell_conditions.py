@@ -34,6 +34,10 @@ Order [numbers = evaluation order since 2026-11-08, old number in brackets]
     번호는 재사용하지 않는다(로그/문서 호환).
 
 Update log (append only):
+- [2026-12-08] type=feat owner=claude
+    summary: 사용자 결정 - _e12 Edge 시간 경과 청산은 r001 EDGE_TIME_EXIT 가 켜져 있을 때만 (기본 꺼짐: 익절 / 손절 / 장 마감).
+    impact: live (Edge AI 실주문 보유분, r003 재시작 후 - 값은 호출 때 읽음)
+    compatibility: backward-compatible (EDGE_TIME_EXIT=true 면 종전)
 - [2026-12-06] type=feat owner=claude
     summary: 사용자 결정 "수동으로 지정한 익절 / 손절 / 기준값은 모두 무시, 삭제 - Edge AI 학습으로 도출한 값을 사용" - edge 매도
       (_e10~_e12, Edge AI 실주문)의 익절 / 손절 / 보유 시간 = 쓰고 있는 Edge AI 모델의 라벨(edge_ai/trade/current_meta.json, 없으면
@@ -1299,7 +1303,15 @@ def _e11_edge_stop_loss(ctx: SellContext) -> bool:
     return True
 
 
+def edge_time_exit_on() -> bool:
+    """[2026-12-08] (user) r001 EDGE_TIME_EXIT, read when called - off by default: edge positions sell on tp / sl / the close only"""
+    import r001_define_config as _cfg
+    return bool(getattr(_cfg, "EDGE_TIME_EXIT", False))
+
+
 def _e12_edge_time_exit(ctx: SellContext) -> bool:
+    if not edge_time_exit_on():
+        return False
     _, _, hold = edge_exit_values()
     _, _token, held = _hold_info(ctx)
     if held < float(hold) * 60.0:
@@ -1382,8 +1394,8 @@ EDGE_SELL_CONDITIONS: tuple[SellCondition, ...] = (
     SellCondition(11, "_e11_edge_stop_loss", "EXIT", "[edge] 손절",
                   "손익 <= -EDGE_SL_PCT 이면 잔량 전량 매도 (모델 라벨 sl, 확인 지연 없음)", ("EDGE_SL_PCT",), _e11_edge_stop_loss),
     SellCondition(12, "_e12_edge_time_exit", "EXIT", "[edge] 보유 시간 상한",
-                  "매수 후 EDGE_MAX_HOLD_MINUTES 분이 지나면 잔량 전량 매도 (모델 라벨 horizon)",
-                  ("EDGE_MAX_HOLD_MINUTES",), _e12_edge_time_exit),
+                  "EDGE_TIME_EXIT 가 켜져 있으면 매수 후 EDGE_MAX_HOLD_MINUTES 분이 지나면 잔량 전량 매도 (모델 라벨 horizon, 기본 꺼짐)",
+                  ("EDGE_TIME_EXIT", "EDGE_MAX_HOLD_MINUTES"), _e12_edge_time_exit),
 )
 
 

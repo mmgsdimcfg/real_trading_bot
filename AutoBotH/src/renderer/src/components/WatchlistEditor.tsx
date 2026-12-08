@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { checkWatchRows, WATCH_MAX, type WatchEntry, type WatchlistDoc } from '../../../shared/control';
 import { useStore } from '../store';
+import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from './useColWidths';
 
 interface Row extends WatchEntry {
   id: number;
@@ -18,6 +19,7 @@ let nextId = 1;
 const withIds = (rows: WatchEntry[]): Row[] => rows.map((r) => ({ ...r, id: nextId++ }));
 
 export function WatchlistEditor({ onClose }: { onClose: () => void }) {
+  const wlEditCols = useColWidths('autoboth.cols.wlEditCols', 5);   // [2026-12-08] (user) move / resize columns
   const connected = useStore((s) => s.status.conn === 'connected');
   const bumpHistory = useStore((s) => s.bumpHistory);
   const [doc, setDoc] = useState<WatchlistDoc | null>(null);
@@ -96,21 +98,22 @@ export function WatchlistEditor({ onClose }: { onClose: () => void }) {
         </p>
         {toast && <p className="toast">{toast}</p>}
         <div className="wl-table">
-          <table className="grid compact">
+          <table {...colTable(wlEditCols, 'grid compact')}>
+            <ColGroup cols={wlEditCols} />
             <thead>
-              <tr>
-                <th />
-                <th className="num">#</th>
-                <th>코드</th>
-                <th>종목명</th>
-                <th />
-              </tr>
+              <ColTr cols={wlEditCols} head>
+                <th><ColGrip cols={wlEditCols} i={0} /></th>
+                <th className="num">#<ColGrip cols={wlEditCols} i={1} /></th>
+                <th>코드<ColGrip cols={wlEditCols} i={2} /></th>
+                <th>종목명<ColGrip cols={wlEditCols} i={3} /></th>
+                <th><ColGrip cols={wlEditCols} i={4} /></th>
+              </ColTr>
             </thead>
             <tbody>
               {rows.map((r, i) => {
                 const err = check.rows[i];
                 return (
-                  <tr
+                  <ColTr cols={wlEditCols}
                     key={r.id}
                     className={`nohover ${drag === i ? 'dragging' : ''} ${err ? 'verr-row' : ''}`}
                     onDragOver={(e) => {
@@ -153,15 +156,15 @@ export function WatchlistEditor({ onClose }: { onClose: () => void }) {
                         삭제
                       </button>
                     </td>
-                  </tr>
+                  </ColTr>
                 );
               })}
               {!rows.length && (
-                <tr className="nohover">
+                <ColTr cols={wlEditCols} className="nohover">
                   <td colSpan={5} className="muted center">
                     {doc ? '종목 없음' : connected ? '' : '서버에 연결되어 있지 않습니다.'}
                   </td>
-                </tr>
+                </ColTr>
               )}
             </tbody>
           </table>

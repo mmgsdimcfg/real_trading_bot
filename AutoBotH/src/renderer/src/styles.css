@@ -1374,3 +1374,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tcompose p { margin: 6px 0 0; }
 .tcompose .tc-table { max-height: 360px; overflow: auto; padding: 0; margin-top: 8px; }
 .tcompose .tc-table td.reason { max-width: 320px; }
+/* [2026-12-08] (user) bot tables: drag a header to move its column (ColTr head) */
+.grid th.col-move { user-select: none; }
+.grid th.col-move:not(.sortable) { cursor: grab; }
+.grid th.col-drop { box-shadow: inset 2px 0 0 var(--accent); }

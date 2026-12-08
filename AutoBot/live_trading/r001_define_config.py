@@ -2,6 +2,10 @@
 
 # Update log
 # - [2026-12-08] type=feat owner=claude
+#     summary: 사용자 결정 - EDGE_TIME_EXIT = False 신설 (Edge AI 시간 경과 청산 기본 끔). 가상 r022 / 실전 r006 _e12 가 읽는다.
+#     impact: live / paper (r003 재시작 후) - Edge AI 보유분은 익절 / 손절 / 장 마감 청산으로만 매도
+#     compatibility: backward-compatible (True 로 두면 종전)
+# - [2026-12-08] type=feat owner=claude
 #     summary: 사용자 결정 - EDGE_MAX_TICK_PCT = 0.0 (0 = 끔) 신설. 켜면 트리거 봉 종가의 호가 단위 / 가격 % 가 그 이상인 종목은
 #       Edge AI 가 매수하지 않는다 (가상 r022 단계 tick_cost, 실전 r005 _e09 EDGE_SIGNAL_TICK_COST). 검증 근거는 값 옆 주석.
 #     impact: 없음 (기본 꺼짐). 켜면 live / paper (r003 재시작 후)
@@ -2425,6 +2429,10 @@ EDGE_PAPER_EXPLORE_TOP_PCT = 20.0
 # 0.161 % 이상 진입은 남는 진입보다 0.18~0.25 %p 나빴다(4구간 모두) - 다만 남는 진입도 평균 손실이라 수익 필터는 아니다. 0 = 끔(기본).
 # 켜려면 r016 set EDGE_MAX_TICK_PCT=0.16 후 r003 재시작.
 EDGE_MAX_TICK_PCT = 0.0
+# [2026-12-08] 사용자 결정: Edge AI 시간 경과 청산 (모델 라벨 horizon 분이 지나면 잔량 매도) 켜기 / 끄기. 기본 False = 끔 - 익절 / 손절 /
+# 장 마감 청산(당일 청산이 켜져 있으면)으로만 판다. 가상 r022 + 실전 r006 _e12 모두. 모델은 라벨의 horizon 으로 학습됐으므로 끄면 학습
+# 조건과 실제 보유가 달라진다(사용자 확인). 켜려면 r016 set EDGE_TIME_EXIT=true 후 r003 재시작.
+EDGE_TIME_EXIT = False
 EDGE_ONLY_MAX_POSITIONS = 3         # 동시 가상 보유 종목 수
 EDGE_ONLY_MAX_ENTRIES_PER_DAY = 100  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
 # [2026-11-19] 틱 수집기 종목도 가상 매매(사용자 요청). 감시목록 밖의 수집 종목(g011 선별 채움 scan / extra)은 r003 이 KIS 분봉을

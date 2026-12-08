@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user) status line shows "시간 청산 꺼짐" instead of the horizon when r001 EDGE_TIME_EXIT is off
  * - [2026-11-23] type=feat - NXT sessions: a tag (NXT 장전 / NXT 장후) on trades opened there, their buy windows on the status line
  * - [2026-11-12] type=feat - 가상 매매 tab: the Edge-AI-only paper trades of the viewed day (server r022, no orders) - whether the
  *   running bot has the mode on, the day summary (closed / open, wins, sum and mean net %), the open virtual positions with the
@@ -39,7 +40,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
-import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
+import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { NxtTag } from '../components/NxtTag';
 import { fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { feeLabel } from '../../../shared/fees';
@@ -379,7 +380,7 @@ export function PaperView() {
             {paperExploring(pst)
               ? `확률 기준 ${pst.threshold!.toFixed(3)} (탐색: 상위 ${pst.exploreTopPct}% - 모델 기준 없음, 가상 매매만)`
               : `확률 기준 ${edgeCutText(pst.threshold)}`}
-            {pst.label?.tp !== undefined ? ` · 목표 +${pst.label.tp}% / 손절 -${pst.label.sl}% / ${pst.label.horizon}분` : ''}
+            {pst.label?.tp !== undefined ? ` · 목표 +${pst.label.tp}% / 손절 -${pst.label.sl}% / ${pst.timeExit === false ? '시간 청산 꺼짐' : `${pst.label.horizon}분`}` : ''}
             {exitDiffers(pst) ? ` (직접 설정 - 모델 +${pst.modelLabel!.tp}% / -${pst.modelLabel!.sl}% / ${pst.modelLabel!.horizon}분)` : ''}
             {pst.entryWindow ? ` · 매수 ${pst.entryWindow[0]}~${pst.entryWindow[1]}` : ''}
             {pst.nxt && pst.nxtSessions?.nxt_pre ? ` · NXT 장전 ${pst.nxtSessions.nxt_pre.entryWindow.join('~')}` : ''}
@@ -393,7 +394,7 @@ export function PaperView() {
         <table {...colTable(paperSymCols, 'grid')}>
           <ColGroup cols={paperSymCols} />
           <thead>
-            <tr>
+            <ColTr cols={paperSymCols} head>
               <th>종목<ColGrip cols={paperSymCols} i={0} /></th>
               <th>구분<ColGrip cols={paperSymCols} i={1} /></th>
               <th className="num">현재가<ColGrip cols={paperSymCols} i={2} /></th>
@@ -407,7 +408,7 @@ export function PaperView() {
               <th>마지막 판단<ColGrip cols={paperSymCols} i={10} /></th>
               <th className="num">확률<ColGrip cols={paperSymCols} i={11} /></th>
               <th className="num">확인 시각<ColGrip cols={paperSymCols} i={12} /></th>
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {stRows.length > 0 &&
@@ -437,7 +438,7 @@ export function PaperView() {
                 }
                 const pct = cost > 0 ? (krw / cost) * 100 : undefined;
                 return (
-                  <tr
+                  <ColTr cols={paperSymCols}
                     className="row-total"
                     title={`아래 줄들의 합계 (${net ? '수수료·세금 뺌' : '비용 차감 전'}) - 보유 = 현재가 평가, 청산 = 종목별 오늘 마지막 거래. 오늘 청산 전체는 청산 내역 합계를 보세요`}
                   >
@@ -458,7 +459,7 @@ export function PaperView() {
                     </td>
                     <td />
                     <td />
-                  </tr>
+                  </ColTr>
                 );
               })()}
             {stRows.map((x) => {
@@ -469,14 +470,14 @@ export function PaperView() {
               const ev = held ? paperEval(buy, price, orderKrw, net) : null;
               const pct = held ? ev?.pct : tr?.last?.netPct;
               return (
-              <tr key={x.code} onClick={() => go(x.code)} onDoubleClick={() => showCode(x.code)} title={DBL_TIP} className={x.position ? 'row-held' : undefined}>
+              <ColTr cols={paperSymCols} key={x.code} onClick={() => go(x.code)} onDoubleClick={() => showCode(x.code)} title={DBL_TIP} className={x.position ? 'row-held' : undefined}>
                 <td>
                   {x.code} {x.name} <NxtTag code={x.code} />
                 </td>
                 <td>{PAPER_GROUP_KO[x.group]}</td>
                 <td className="num">{fmtInt(x.price)}</td>
                 <td className="num">{buy ? fmtInt(buy) : '-'}</td>
-                <BuySize entry={buy} budget={orderKrw} />
+                {BuySize({ entry: buy, budget: orderKrw })}
                 <td className={`num ${pnlClass(pct)}`} title={held ? '가상 보유 - 현재가 기준 평가' : tr?.last ? '오늘 청산한 마지막 거래의 순수익률' : ''}>
                   {pct !== undefined ? `${fmtPct(pct)}${held ? '' : ' 청산'}` : '-'}
                 </td>
@@ -490,11 +491,11 @@ export function PaperView() {
                   {x.prob !== undefined ? x.prob.toFixed(3) : '-'}
                 </td>
                 <td className="num mono">{x.at ? fmtKstTime(x.at) : '-'}</td>
-              </tr>
+              </ColTr>
               );
             })}
             {!stRows.length && (
-              <tr>
+              <ColTr cols={paperSymCols}>
                 <td colSpan={13} className="muted center">
                   {stRes && !stRes.ok
                     ? stRes.error
@@ -502,7 +503,7 @@ export function PaperView() {
                       ? '이 구분의 가상 매매 대상이 없습니다.'
                       : '가상 매매 상태 파일이 없습니다 (가상 매매가 꺼져 있거나, 봇이 정규장에 돌지 않았거나, 서버 코드 갱신 전).'}
                 </td>
-              </tr>
+              </ColTr>
             )}
           </tbody>
         </table>
@@ -514,7 +515,7 @@ export function PaperView() {
         <table {...colTable(paperOpenCols, 'grid')}>
           <ColGroup cols={paperOpenCols} />
           <thead>
-            <tr>
+            <ColTr cols={paperOpenCols} head>
               <th>매수 시각<ColGrip cols={paperOpenCols} i={0} /></th>
               <th>종목<ColGrip cols={paperOpenCols} i={1} /></th>
               <th className="num">매수가<ColGrip cols={paperOpenCols} i={2} /></th>
@@ -527,7 +528,7 @@ export function PaperView() {
               <th className="num">목표가<ColGrip cols={paperOpenCols} i={9} /></th>
               <th className="num">손절가<ColGrip cols={paperOpenCols} i={10} /></th>
               <th>트리거<ColGrip cols={paperOpenCols} i={11} /></th>
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {open.length > 0 &&
@@ -551,7 +552,7 @@ export function PaperView() {
                 }
                 const pct = cost > 0 ? (krw / cost) * 100 : undefined;
                 return (
-                  <tr className="row-total" title={`가상 보유 합계 - 수량과 현재가가 있는 ${n}건 (${net ? '수수료·세금 뺌' : '비용 차감 전'}), 수익률 = 평가 손익 합 / 총매수액 합`}>
+                  <ColTr cols={paperOpenCols} className="row-total" title={`가상 보유 합계 - 수량과 현재가가 있는 ${n}건 (${net ? '수수료·세금 뺌' : '비용 차감 전'}), 수익률 = 평가 손익 합 / 총매수액 합`}>
                     <td>합계</td>
                     <td>
                       {n}건 · 이익 {up} / 손실 {down}
@@ -566,7 +567,7 @@ export function PaperView() {
                     <td />
                     <td />
                     <td />
-                  </tr>
+                  </ColTr>
                 );
               })()}
             {open.map((t) => {
@@ -574,7 +575,7 @@ export function PaperView() {
               const ev = paperEval(t.entry, price, orderKrw, net);
               const pct = ev?.pct;
               return (
-                <tr key={`${t.code}-${t.entryTs}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
+                <ColTr cols={paperOpenCols} key={`${t.code}-${t.entryTs}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
                   <td className="mono">{fmtKstTime(t.entryTs)}</td>
                   <td>
                     {t.code} {t.name} <NxtTag code={t.code} />
@@ -582,7 +583,7 @@ export function PaperView() {
                     {t.session !== 'regular' && <span className="code-tag">{PAPER_SESSION_KO[t.session]}</span>}
                   </td>
                   <td className="num">{fmtInt(t.entry)}</td>
-                  <BuySize entry={t.entry} budget={orderKrw} />
+                  {BuySize({ entry: t.entry, budget: orderKrw })}
                   <td className="num" title={t.explore ? '탐색 매수: 모델 기준이 없어 확률 상위 N% 기준으로 가상 매수' : undefined}>{t.prob !== undefined ? t.prob.toFixed(3) : '-'}{t.explore ? ' *' : ''}</td>
                   <td className="num">{fmtInt(price)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
@@ -590,15 +591,15 @@ export function PaperView() {
                   <td className="num">{fmtInt(t.tpPx)}</td>
                   <td className="num">{fmtInt(t.slPx)}</td>
                   <td className="reason">{t.trigger}</td>
-                </tr>
+                </ColTr>
               );
             })}
             {!open.length && (
-              <tr>
+              <ColTr cols={paperOpenCols}>
                 <td colSpan={12} className="muted center">
                   가상 보유가 없습니다.
                 </td>
-              </tr>
+              </ColTr>
             )}
           </tbody>
         </table>
@@ -610,7 +611,7 @@ export function PaperView() {
         <table {...colTable(paperDoneCols, 'grid')}>
           <ColGroup cols={paperDoneCols} />
           <thead>
-            <tr>
+            <ColTr cols={paperDoneCols} head>
               <th>매수 시각<ColGrip cols={paperDoneCols} i={0} /></th>
               <th>매도 시각<ColGrip cols={paperDoneCols} i={1} /></th>
               <th>종목<ColGrip cols={paperDoneCols} i={2} /></th>
@@ -623,7 +624,7 @@ export function PaperView() {
               <th className="num">확률<ColGrip cols={paperDoneCols} i={9} /></th>
               <th className="num">{net ? '순수익률' : '수익률'}<ColGrip cols={paperDoneCols} i={10} /></th>
               <th className="num" title={krwTip}>순손익<ColGrip cols={paperDoneCols} i={11} /></th>
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {closed.length > 0 &&
@@ -662,7 +663,7 @@ export function PaperView() {
                 const pct = cost > 0 ? (krw / cost) * 100 : undefined;
                 const mean = pctN ? pctSum / pctN : undefined;
                 return (
-                  <tr
+                  <ColTr cols={paperDoneCols}
                     className="row-total"
                     title={`청산 합계 (${net ? '수수료·세금 뺌' : '비용 차감 전'}) - 수익률 = 순손익 합 / 총매수액 합, 거래당 평균 ${fmtPct(mean)}`}
                   >
@@ -682,11 +683,11 @@ export function PaperView() {
                     </td>
                     <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
                     <td className={`num ${pnlClass(pct)}`}>{cost ? fmtKrw(krw) : '-'}</td>
-                  </tr>
+                  </ColTr>
                 );
               })()}
             {closed.map((t) => (
-              <tr key={`${t.code}-${t.entryTs}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
+              <ColTr cols={paperDoneCols} key={`${t.code}-${t.entryTs}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
                 <td className="mono">{fmtKstTime(t.entryTs)}</td>
                 <td className="mono">{fmtKstTime(t.exitTs)}</td>
                 <td>
@@ -695,7 +696,7 @@ export function PaperView() {
                     {t.session !== 'regular' && <span className="code-tag">{PAPER_SESSION_KO[t.session]}</span>}
                 </td>
                 <td className="num">{fmtInt(t.entry)}</td>
-                <BuySize entry={t.entry} budget={orderKrw} />
+                {BuySize({ entry: t.entry, budget: orderKrw })}
                 <td className="num">{fmtInt(t.exit)}</td>
                 <td>
                   {PAPER_EXIT_KO[t.reason || ''] || t.reason}
@@ -710,14 +711,14 @@ export function PaperView() {
                 <td className="num" title={t.explore ? '탐색 매수: 모델 기준이 없어 확률 상위 N% 기준으로 가상 매수' : undefined}>{t.prob !== undefined ? t.prob.toFixed(3) : '-'}{t.explore ? ' *' : ''}</td>
                 <td className={`num ${pnlClass(t.netPct)}`}>{fmtPct(t.netPct)}</td>
                 <td className={`num ${pnlClass(t.netPct)}`}>{fmtKrw(paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }))}</td>
-              </tr>
+              </ColTr>
             ))}
             {!closed.length && (
-              <tr>
+              <ColTr cols={paperDoneCols}>
                 <td colSpan={12} className="muted center">
                   {trades.length ? '아직 청산된 가상 거래가 없습니다.' : '이 날짜의 가상 매매 기록이 없습니다 (가상 매매가 꺼져 있었거나 매수 신호가 없었음).'}
                 </td>
-              </tr>
+              </ColTr>
             )}
           </tbody>
         </table>

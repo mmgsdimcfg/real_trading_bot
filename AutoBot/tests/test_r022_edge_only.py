@@ -180,6 +180,14 @@ class ExitTest(Base):
         self.assertEqual((rec["reason"], rec["exit"]), ("sl", 10090.0))
         self.assertLess(rec["net_pct"], -2.0)
 
+    def test_no_time_exit_when_off(self):
+        # [2026-12-08] (user) time_exit off (r001 EDGE_TIME_EXIT default): still open long after the horizon, tp still sells
+        r = self.runner()
+        r.time_exit = False
+        self.open(r)
+        r.on_symbol("010060", "x", self.at("11:31"), frame(151), 10320.0)
+        self.assertIn("010060", r.positions)
+
     def test_time_exit_after_the_horizon_and_end_of_day(self):
         r = self.runner()
         self.open(r)

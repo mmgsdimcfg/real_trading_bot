@@ -35,8 +35,10 @@ import { fmtInt } from '../lib';
 import { ymdDash } from '../../../shared/time';
 import { NXT_KEY, NXT_TRADE_KEY, nxtSessionOn, resolveSessionOpen, type DoctorReport, type SchemaDoc } from '../../../shared/control';
 import { EditorActions, useValueEditing, ValuesEditor, type EditItem } from '../components/ValuesEditor';
+import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from '../components/useColWidths';
 
 export function SettingsView() {
+  const unknownCols = useColWidths('autoboth.cols.unknownCols', 3);   // [2026-12-08] (user) move / resize columns
   const stored = useStore((s) => s.settings);
   const status = useStore((s) => s.status);
   const snap = useStore((s) => s.snapshot);
@@ -271,30 +273,31 @@ export function SettingsView() {
         <h3>알 수 없는 태그 / 사유 ({fmtInt(snap?.warnings || 0)}줄)</h3>
         <p className="muted small">매핑 표에 없는 줄은 버리지 않고 여기에 모읍니다 (숫자는 # 로 묶음). 새 조건이 추가되면 이 목록에 나타납니다.</p>
         <div className="table-wrap short">
-          <table className="grid compact">
+          <table {...colTable(unknownCols, 'grid compact')}>
+            <ColGroup cols={unknownCols} />
             <thead>
-              <tr>
-                <th>태그 | 사유 형태</th>
-                <th className="num">건수</th>
-                <th>예시 원문</th>
-              </tr>
+              <ColTr cols={unknownCols} head>
+                <th>태그 | 사유 형태<ColGrip cols={unknownCols} i={0} /></th>
+                <th className="num">건수<ColGrip cols={unknownCols} i={1} /></th>
+                <th>예시 원문<ColGrip cols={unknownCols} i={2} /></th>
+              </ColTr>
             </thead>
             <tbody>
               {(snap?.unknown || []).map((u) => (
-                <tr key={u.key}>
+                <ColTr cols={unknownCols} key={u.key}>
                   <td className="mono">{u.key}</td>
                   <td className="num">{fmtInt(u.count)}</td>
                   <td className="mono raw-cell" title={u.sample}>
                     {u.sample}
                   </td>
-                </tr>
+                </ColTr>
               ))}
               {!snap?.unknown.length && (
-                <tr>
+                <ColTr cols={unknownCols}>
                   <td colSpan={3} className="muted center">
                     없음
                   </td>
-                </tr>
+                </ColTr>
               )}
             </tbody>
           </table>
@@ -461,6 +464,7 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
 }
 
 function DoctorTable({ a, b, aErr, bErr, aLabel, bLabel }: { a?: DoctorReport | null; b?: DoctorReport | null; aErr?: string; bErr?: string; aLabel: string; bLabel: string }) {
+  const doctorCols = useColWidths('autoboth.cols.doctorCols', 3);   // [2026-12-08] (user) move / resize columns
   const rows: [string, (d: DoctorReport) => string][] = [
     ['호스트', (d) => `${d.host.hostname} (${d.host.platform})`],
     ['역할', (d) => d.host.role.role + (d.host.role.set ? '' : ' (파일 없음)')],
@@ -473,13 +477,14 @@ function DoctorTable({ a, b, aErr, bErr, aLabel, bLabel }: { a?: DoctorReport | 
   const major = (v: string) => v.split('.').slice(0, 2).join('.');
   return (
     <>
-      <table className="grid compact">
+      <table {...colTable(doctorCols, 'grid compact')}>
+        <ColGroup cols={doctorCols} />
         <thead>
-          <tr>
-            <th>항목</th>
-            <th>{aLabel}</th>
-            <th>{bLabel}</th>
-          </tr>
+          <ColTr cols={doctorCols} head>
+            <th>항목<ColGrip cols={doctorCols} i={0} /></th>
+            <th>{aLabel}<ColGrip cols={doctorCols} i={1} /></th>
+            <th>{bLabel}<ColGrip cols={doctorCols} i={2} /></th>
+          </ColTr>
         </thead>
         <tbody>
           {rows.map(([k, f]) => {
@@ -487,11 +492,11 @@ function DoctorTable({ a, b, aErr, bErr, aLabel, bLabel }: { a?: DoctorReport | 
             const vb = b ? f(b) : bErr || '-';
             const diff = !!a && !!b && k !== '호스트' && k !== '역할' && k !== 'KIS 설정' && major(va) !== major(vb);
             return (
-              <tr key={k} className={diff ? 'nohover warn-row' : 'nohover'}>
+              <ColTr cols={doctorCols} key={k} className={diff ? 'nohover warn-row' : 'nohover'}>
                 <td>{k}</td>
                 <td className="mono">{va}</td>
                 <td className="mono">{vb}</td>
-              </tr>
+              </ColTr>
             );
           })}
         </tbody>

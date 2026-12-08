@@ -34,6 +34,11 @@ post-close job from that host's data folder).
 
 Update log:
 - [2026-12-08] type=feat owner=claude
+    summary: 사용자 결정 - time_exit (r001 EDGE_TIME_EXIT, r003 가 넘김): False 면 가상 보유분에 시간 경과(라벨 horizon) 청산을 하지
+      않는다 (익절 / 손절 / 장 마감만). status 에 time_exit. VWAP 가상(r029)은 기본 True 그대로.
+    impact: paper (r003 재시작 후)
+    compatibility: backward-compatible
+- [2026-12-08] type=feat owner=claude
     summary: 사용자 결정 - max_tick_pct (r001 EDGE_MAX_TICK_PCT, 기본 0 = 꺼짐): 트리거가 난 봉의 호가 단위 / 종가 % 가 기준 이상이면
       가상 매수하지 않는다 (단계 tick_cost). 후보 기록 모드(실전 켜짐)는 block "tick_cost" 로 남긴다.
     impact: live paper (켜면 저가주 진입이 줄어듦)
@@ -545,7 +550,9 @@ class EdgeOnlyRunner:
                  min_prob: float = 0.0, max_positions: int = 3, max_entries: int = 10, model=None,
                  collector_max_positions: int = 0, collector_max_entries: int = 0,
                  exclude_funds: bool = True, no_reentry_after_sl: bool = True, log_only: bool = False, nxt: bool = False,
-                 close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0):
+                 close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0, time_exit: bool = True):
+        # [2026-12-08] (user) the time exit (label horizon) on / off - r001 EDGE_TIME_EXIT (default off there); VWAP paper keeps it
+        self.time_exit = bool(time_exit)
         # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off; r001 EDGE_MAX_TICK_PCT)
         self.max_tick_pct = max(0.0, float(max_tick_pct or 0.0))
         # [2026-12-07] paper exploration when the model has no cut: buy the top N % of the model's probabilities (0 = off)
@@ -1237,7 +1244,7 @@ class EdgeOnlyRunner:
             reason, exit_px = "tp", pos["tp"]                      # a resting sell at the target
         elif price <= pos["sl"]:
             reason, exit_px = "sl", tick_down(price)
-        elif held_min >= pos["horizon"]:
+        elif self.time_exit and held_min >= pos["horizon"]:
             reason, exit_px = "time", tick_down(price)
         if reason is None:
             return
@@ -1437,6 +1444,7 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         "explore_top_pct": runner.explore_top_pct if getattr(runner, "exploring", False) else None,
         "model_threshold": meta.get("threshold"),
         "model_label": runner._model_label(),
+        "time_exit": bool(getattr(runner, "time_exit", True)),   # [2026-12-08] r001 EDGE_TIME_EXIT
         "entry_window": [ENTRY_START.strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")], "force_exit": FORCE_EXIT.strftime("%H:%M"),
         # [2026-11-25] session closes: regular-only holdings / NXT holdings (null when the runner does not trade NXT)
         "close_regular": REGULAR_CLOSE.strftime("%H:%M"),

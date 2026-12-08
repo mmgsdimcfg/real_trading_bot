@@ -28,7 +28,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../store';
-import { ColGrip, ColGroup, ColReset, colTable, useColWidths, type ColWidths } from '../components/useColWidths';
+import { ColGrip, ColGroup, ColReset, colTable, useColWidths, type ColWidths, ColTr } from '../components/useColWidths';
 import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
 import { TargetCompose } from '../components/TargetCompose';
@@ -548,7 +548,7 @@ function Overview(props: {
         <table {...colTable(cols, 'grid compact method-grid method-all')}>
           <ColGroup cols={cols} />
           <thead>
-            <tr>
+            <ColTr cols={cols} head>
               {th(0, '코드')}
               {th(1, '종목명')}
               {th(2, '현재가 (전일 대비)', 'num')}
@@ -558,7 +558,7 @@ function Overview(props: {
               {th(6, 'VWAP 매매', 'm-vwap')}
               {th(7, `${dayKo} 매매 (실전)`, 'num', '실제 체결: 방식 매수 / 매도')}
               {th(8, '실현 · 가상', 'num', '실제 실현 손익 · 가상 매매 순수익률 합 (따로 표시)')}
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {shown.map((c) => {
@@ -572,7 +572,7 @@ function Overview(props: {
               const pNet = rs.reduce((a, r) => a + (r && r.paperSells ? r.paperNetPct : 0), 0);
               const pSold = rs.some((r) => r && r.paperSells > 0);
               return (
-                <tr key={c.code} className={`${c.code === props.selected ? 'sel' : ''}${rs.some((r) => r?.holdQty) ? ' row-held' : ''}`} onClick={() => props.go(c.code, 'auto')} onDoubleClick={() => showCode(c.code)}>
+                <ColTr cols={cols} key={c.code} className={`${c.code === props.selected ? 'sel' : ''}${rs.some((r) => r?.holdQty) ? ' row-held' : ''}`} onClick={() => props.go(c.code, 'auto')} onDoubleClick={() => showCode(c.code)}>
                   <td className="mono">{c.code}</td>
                   <td title={c.name}>
                     {c.name} {c.nxt && <NxtMark />}
@@ -606,15 +606,15 @@ function Overview(props: {
                     {sold ? <span className={pnlClass(pnl)}>{fmtKrw(pnl)}</span> : null}
                     {pSold ? <span className={`muted ${pnlClass(pNet)}`}>{`${sold ? ' · ' : ''}가상 ${sp(pNet)}`}</span> : null}
                   </td>
-                </tr>
+                </ColTr>
               );
             })}
             {!shown.length && (
-              <tr className="nohover">
+              <ColTr cols={cols} className="nohover">
                 <td colSpan={9} className="muted center">
                   표시할 종목이 없습니다.
                 </td>
-              </tr>
+              </ColTr>
             )}
           </tbody>
         </table>
@@ -981,7 +981,7 @@ function MethodDetail(props: {
           <table {...colTable(cols, 'grid compact method-grid')}>
             <ColGroup cols={cols} />
             <thead>
-              <tr>
+              <ColTr cols={cols} head>
                 {th(0, '코드')}
                 {th(1, '종목명')}
                 {th(2, '현재가 (전일 대비)', 'num')}
@@ -992,11 +992,11 @@ function MethodDetail(props: {
                 {th(7, '보유', 'num', '실제 보유: 수량 @ 원가 · 가상 보유는 "가상"')}
                 {th(8, `${dayKo} 매수 / 매도`, 'num')}
                 {th(9, '실현 손익', 'num', '실제 매매의 실현 손익 · 가상 매매는 순수익률 합')}
-              </tr>
+              </ColTr>
             </thead>
             <tbody>
               {shown.map((r) => (
-                <tr
+                <ColTr cols={cols}
                   key={r.code}
                   className={`${r.code === selected ? 'sel' : ''}${r.holdQty || r.paperEntry !== undefined ? ' row-held' : ''}${r.notTarget ? ' not-target' : ''}`}
                   onClick={() => (draft ? undefined : props.go(r.code, method))}
@@ -1056,14 +1056,14 @@ function MethodDetail(props: {
                     {r.sells ? fmtKrw(r.realizedKrw) : ''}
                     {r.paperSells ? <span className={`muted ${pnlClass(r.paperNetPct)}`}>{`${r.sells ? ' · ' : ''}가상 ${sp(r.paperNetPct)}`}</span> : null}
                   </td>
-                </tr>
+                </ColTr>
               ))}
               {!shown.length && (
-                <tr className="nohover">
+                <ColTr cols={cols} className="nohover">
                   <td colSpan={10} className="muted center">
                     {rows.length ? '이 조건에 맞는 종목이 없습니다.' : '표시할 종목이 없습니다 (이 날짜의 봇 로그에 감시 종목이 없습니다).'}
                   </td>
-                </tr>
+                </ColTr>
               )}
             </tbody>
           </table>
@@ -1080,18 +1080,18 @@ function MethodDetail(props: {
           <table {...colTable(fillCols, 'grid compact')}>
             <ColGroup cols={fillCols} />
             <thead>
-              <tr>
+              <ColTr cols={fillCols} head>
                 {['시각', '종목', '구분', '가격', '수량', '사유', '손익'].map((h, i) => (
                   <th key={h} className={i === 3 || i === 4 || i === 6 ? 'num' : ''}>
                     {h}
                     <ColGrip cols={fillCols} i={i} />
                   </th>
                 ))}
-              </tr>
+              </ColTr>
             </thead>
             <tbody>
               {fills.slice(0, 8).map((t, i) => (
-                <tr key={`${t.code}-${t.ts}-${i}`} onClick={() => props.go(t.code, method)}>
+                <ColTr cols={fillCols} key={`${t.code}-${t.ts}-${i}`} onClick={() => props.go(t.code, method)}>
                   <td className="mono">{fmtKstTime(t.ts)}</td>
                   <td>
                     <span className="mono">{t.code}</span> {t.name}
@@ -1106,14 +1106,14 @@ function MethodDetail(props: {
                     {sideExitKo(t.reason) || reasonKo(t.reason) || t.reason}
                   </td>
                   <td className={`num ${pnlClass(t.pnlKrw)}`}>{t.side === 'SELL' ? fmtKrw(t.pnlKrw) : ''}</td>
-                </tr>
+                </ColTr>
               ))}
               {!fills.length && (
-                <tr className="nohover">
+                <ColTr cols={fillCols} className="nohover">
                   <td colSpan={7} className="muted center">
                     {dayKo} 이 방식의 실제 체결이 없습니다.
                   </td>
-                </tr>
+                </ColTr>
               )}
             </tbody>
           </table>

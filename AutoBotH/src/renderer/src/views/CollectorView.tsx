@@ -18,6 +18,7 @@ import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
 import { DatePicker } from '../components/DatePicker';
 import { collectorReasonKo, fmtBytes, localYmd, parseTickCodes, type CollectorDetail, type CollectorPrune, type CollectorRole, type CollectorSymbol } from '../../../shared/control';
+import { ColGrip, ColGroup, ColTr, colTable, useColWidths, type ColWidths } from '../components/useColWidths';
 
 const ROLE_LABEL: Record<CollectorRole, string> = { watch: '감시', extra: '추가', scan: '스캔 채움', file_only: '파일만' };
 const ROLE_TITLE: Record<CollectorRole, string> = {
@@ -39,6 +40,8 @@ function ago(sec: number | null): string {
 const cfgText = (v: unknown) => (v === null || v === undefined ? '-' : typeof v === 'boolean' ? (v ? '켜짐' : '꺼짐') : Array.isArray(v) ? v.join(', ') : String(v));
 
 export function CollectorView() {
+  const collDayCols = useColWidths('autoboth.cols.collDayCols', 4);   // [2026-12-08] (user) move / resize columns
+  const collSymCols = useColWidths('autoboth.cols.collSymCols', 8);   // [2026-12-08] (user) move / resize columns
   const connected = useStore((s) => s.status.conn === 'connected');
   const local = useStore((s) => s.status.mode === 'local');
   const busyCtl = useStore((s) => s.control.busy);
@@ -280,18 +283,19 @@ export function CollectorView() {
               </button>
             ))}
           </div>
-          <table className="grid">
+          <table {...colTable(collSymCols, 'grid')}>
+            <ColGroup cols={collSymCols} />
             <thead>
-              <tr>
-                <th>종목</th>
-                <th>구분</th>
-                <th className="num">KRX 체결</th>
-                <th>첫 / 마지막 체결</th>
-                <th>마지막 기록</th>
-                <th className="num">크기</th>
-                <th className="num">NXT 체결</th>
-                <th>NXT 첫 / 마지막</th>
-              </tr>
+              <ColTr cols={collSymCols} head>
+                <th>종목<ColGrip cols={collSymCols} i={0} /></th>
+                <th>구분<ColGrip cols={collSymCols} i={1} /></th>
+                <th className="num">KRX 체결<ColGrip cols={collSymCols} i={2} /></th>
+                <th>첫 / 마지막 체결<ColGrip cols={collSymCols} i={3} /></th>
+                <th>마지막 기록<ColGrip cols={collSymCols} i={4} /></th>
+                <th className="num">크기<ColGrip cols={collSymCols} i={5} /></th>
+                <th className="num">NXT 체결<ColGrip cols={collSymCols} i={6} /></th>
+                <th>NXT 첫 / 마지막<ColGrip cols={collSymCols} i={7} /></th>
+              </ColTr>
             </thead>
             <tbody>
               {shown.length > 0 && (() => {
@@ -305,7 +309,7 @@ export function CollectorView() {
                 const withNxt = shown.filter((s) => s.nxt).length;
                 const stale = shown.filter((s) => s.stale).length;
                 return (
-                  <tr className="row-total nohover">
+                  <ColTr cols={collSymCols} className="row-total nohover">
                     <td>합계 {shown.length}종목</td>
                     <td className="muted small">KRX 파일 {withKrx} · NXT {withNxt}</td>
                     <td className="num">{n(sum('krx', 'rows_est'))}</td>
@@ -314,18 +318,18 @@ export function CollectorView() {
                     <td className="num">{fmtBytes(sum('krx', 'size') + sum('nxt', 'size'))}</td>
                     <td className="num">{n(sum('nxt', 'rows_est'))}</td>
                     <td className="mono">{span('nxt')}</td>
-                  </tr>
+                  </ColTr>
                 );
               })()}
               {shown.map((s) => (
-                <SymbolRow key={s.code} s={s} isToday={isToday} />
+                <SymbolRow key={s.code} s={s} isToday={isToday} cols={collSymCols} />
               ))}
               {!shown.length && (
-                <tr className="nohover">
+                <ColTr cols={collSymCols} className="nohover">
                   <td colSpan={8} className="muted">
                     해당 종목 없음
                   </td>
-                </tr>
+                </ColTr>
               )}
             </tbody>
           </table>
@@ -378,31 +382,32 @@ export function CollectorView() {
           <p className="subtitle">
             전체 {n(d.day_count)}일 · {fmtBytes(d.total_size)} · 디스크 여유 {fmtBytes(d.disk?.free)} / {fmtBytes(d.disk?.total)} · 하루 40종목이면 약 70~100MB
           </p>
-          <table className="grid coll-days">
+          <table {...colTable(collDayCols, 'grid coll-days')}>
+            <ColGroup cols={collDayCols} />
             <thead>
-              <tr>
-                <th>날짜</th>
-                <th className="num">KRX 종목</th>
-                <th className="num">NXT 종목</th>
-                <th className="num">크기</th>
-              </tr>
+              <ColTr cols={collDayCols} head>
+                <th>날짜<ColGrip cols={collDayCols} i={0} /></th>
+                <th className="num">KRX 종목<ColGrip cols={collDayCols} i={1} /></th>
+                <th className="num">NXT 종목<ColGrip cols={collDayCols} i={2} /></th>
+                <th className="num">크기<ColGrip cols={collDayCols} i={3} /></th>
+              </ColTr>
             </thead>
             <tbody>
               {d.days.length > 0 && (
-                <tr className="row-total nohover">
+                <ColTr cols={collDayCols} className="row-total nohover">
                   <td>합계 {d.days.length}일</td>
                   <td className="num" title="하루 평균 KRX 종목 수">평균 {(d.days.reduce((a, x) => a + x.krx, 0) / d.days.length).toFixed(1)}</td>
                   <td className="num" title="하루 평균 NXT 종목 수">평균 {(d.days.reduce((a, x) => a + x.nxt, 0) / d.days.length).toFixed(1)}</td>
                   <td className="num">{fmtBytes(d.days.reduce((a, x) => a + x.size, 0))}</td>
-                </tr>
+                </ColTr>
               )}
               {d.days.map((x) => (
-                <tr key={x.date} className={x.date === date ? 'sel' : ''} onClick={() => setDate(x.date)} title="누르면 그날 수집 종목을 봅니다">
+                <ColTr cols={collDayCols} key={x.date} className={x.date === date ? 'sel' : ''} onClick={() => setDate(x.date)} title="누르면 그날 수집 종목을 봅니다">
                   <td className="mono">{ymd(x.date)}</td>
                   <td className={`num${x.krx < 20 ? ' warn-text' : ''}`}>{x.krx}</td>
                   <td className="num">{x.nxt}</td>
                   <td className="num">{fmtBytes(x.size)}</td>
-                </tr>
+                </ColTr>
               ))}
             </tbody>
           </table>
@@ -463,9 +468,9 @@ export function CollectorView() {
   );
 }
 
-function SymbolRow({ s, isToday }: { s: CollectorSymbol; isToday: boolean }) {
+function SymbolRow({ s, isToday, cols }: { s: CollectorSymbol; isToday: boolean; cols: ColWidths }) {
   return (
-    <tr className={`${staysHere() ? '' : 'nohover'}${s.stale ? ' warn-row' : ''}`} onClick={() => syncCode(s.code)}>
+    <ColTr cols={cols} className={`${staysHere() ? '' : 'nohover'}${s.stale ? ' warn-row' : ''}`} onClick={() => syncCode(s.code)}>
       <td>
         <span className="mono">{s.code}</span> {s.name}
         {s.nxt_keep && <span className="code-tag" title="보유 종목 - 정규장에도 NXT 체결을 받습니다">NXT 유지</span>}
@@ -479,6 +484,6 @@ function SymbolRow({ s, isToday }: { s: CollectorSymbol; isToday: boolean }) {
       <td className="num">{fmtBytes(s.krx?.size)}</td>
       <td className="num">{s.nxt ? n(s.nxt.rows_est) : '-'}</td>
       <td className="mono">{s.nxt ? `${hhmm(s.nxt.first)} / ${hhmm(s.nxt.last)}` : '-'}</td>
-    </tr>
+    </ColTr>
   );
 }

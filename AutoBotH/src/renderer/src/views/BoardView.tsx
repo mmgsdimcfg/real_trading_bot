@@ -33,7 +33,7 @@ import type { SymbolSummary, Trade } from '../../../shared/types';
 import { sideExitKo, strategyOfTrade, TRADE_STRATEGY_SHORT } from '../../../shared/strategy';
 import { WatchlistEditor } from '../components/WatchlistEditor';
 import { reasonKo } from '../../../shared/reasonKo';
-import { ColGrip, useColWidths } from '../components/useColWidths';
+import { ColGrip, useColWidths, ColTr } from '../components/useColWidths';
 
 type SortKey = 'code' | 'name' | 'price' | 'last' | 'cond' | 'depth' | 'blocks' | 'pnl';
 
@@ -157,12 +157,12 @@ export function BoardView() {
       <div className="table-wrap">
         <table className="grid board-grid" ref={cols.tableRef} style={cols.total ? { width: cols.total } : undefined}>
           <colgroup>
-            {COL_PCT.map((pct, i) => (
-              <col key={i} style={{ width: cols.widths ? cols.widths[i] : `${pct}%` }} />
+            {cols.perm.map((i) => (
+              <col key={i} style={{ width: cols.widths ? cols.widths[i] : `${COL_PCT[i]}%` }} />
             ))}
           </colgroup>
           <thead>
-            <tr>
+            <ColTr cols={cols} head>
               {th(0, 'code', '코드')}
               {th(1, 'name', '종목명')}
               {th(2, 'price', '현재가 (전일 대비)', 'num')}
@@ -174,7 +174,7 @@ export function BoardView() {
               {th(8, 'depth', '오늘 도달 · 최다 막힘')}
               {th(9, null, '보유', 'num')}
               {th(10, 'pnl', net ? '실현 손익 (제세금 포함)' : '실현 손익', 'num')}
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {rows.length > 0 && (() => {
@@ -190,7 +190,7 @@ export function BoardView() {
               const real = rows.reduce((a, s) => a + (realOf(s) || 0), 0);
               const sells = rows.reduce((a, s) => a + (sellsBy.get(s.code)?.length || 0), 0);
               return (
-                <tr className="row-total nohover">
+                <ColTr cols={cols} className="row-total nohover">
                   <td>합계</td>
                   <td>{rows.length}종목</td>
                   <td className="num" title="전일 대비 상승 / 하락 종목 수">
@@ -206,7 +206,7 @@ export function BoardView() {
                   <td title="오늘 매수 조건을 전부 통과한 적이 있는 종목 수">전부 도달 {allPass}</td>
                   <td className="num">{pos ? `${pos}종목` : ''}</td>
                   <td className={`num ${pnlClass(real)}`} title={`매도 ${sells}건의 실현 손익 합`}>{real ? fmtKrw(real) : ''}</td>
-                </tr>
+                </ColTr>
               );
             })()}
             {rows.map((s) => {
@@ -214,7 +214,7 @@ export function BoardView() {
               const depth = s.furthestOrderToday >= total ? '전부' : `${s.furthestOrderToday + 1}/${total}`;
               const ev = s.lastEval;
               return (
-                <tr
+                <ColTr cols={cols}
                   key={s.code}
                   className={s.code === selected ? 'sel' : ''}
                   onClick={() => {
@@ -255,15 +255,15 @@ export function BoardView() {
                       </td>
                     );
                   })()}
-                </tr>
+                </ColTr>
               );
             })}
             {!rows.length && (
-              <tr>
+              <ColTr cols={cols}>
                 <td colSpan={11} className="muted center">
                   표시할 종목이 없습니다.
                 </td>
-              </tr>
+              </ColTr>
             )}
           </tbody>
         </table>

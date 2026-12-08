@@ -138,7 +138,7 @@ import { NxtMark } from '../components/NxtTag';
 import { CartesianGrid, Customized, ReferenceDot, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from 'recharts';
 import { reasonKo } from '../../../shared/reasonKo';
 import { useStore } from '../store';
-import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
+import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
 import { condTitle, fmtInt, fmtKrw, pnlClass, sortedConds, tradeTip } from '../lib';
@@ -1265,14 +1265,14 @@ export function TimelineView() {
             <table {...colTable(tlCols, 'grid compact')}>
               <ColGroup cols={tlCols} />
               <thead>
-                <tr>
+                <ColTr cols={tlCols} head>
                   <th>시각<ColGrip cols={tlCols} i={0} /></th>
                   <th>구분<ColGrip cols={tlCols} i={1} /></th>
                   <th className="num">가격<ColGrip cols={tlCols} i={2} /></th>
                   <th className="num">수량<ColGrip cols={tlCols} i={3} /></th>
                   <th>사유 / 조건<ColGrip cols={tlCols} i={4} /></th>
                   <th className="num">손익{net ? ' (순)' : ''}<ColGrip cols={tlCols} i={5} /></th>
-                </tr>
+                </ColTr>
               </thead>
               <tbody>
                 {(() => {
@@ -1288,7 +1288,7 @@ export function TimelineView() {
                   const lose = rated.filter((t) => (t.pnlPct as number) < 0).length;
                   const paperOf = (xs: Trade[]) => xs.filter((t) => t.paper).length;
                   return (
-                    <tr className="row-total" title={`이 종목 체결 합계${net ? ' (순손익)' : ''} - 평균 = 매도 거래당 평균 수익률, 금액 = 금액이 있는 매도(실제 체결)만`}>
+                    <ColTr cols={tlCols} className="row-total" title={`이 종목 체결 합계${net ? ' (순손익)' : ''} - 평균 = 매도 거래당 평균 수익률, 금액 = 금액이 있는 매도(실제 체결)만`}>
                       <td>합계</td>
                       <td>
                         매수 {buys.length}
@@ -1301,11 +1301,11 @@ export function TimelineView() {
                       <td className={`num ${pnlClass(withKrw.length ? krw : mean)}`}>
                         {withKrw.length ? fmtKrw(krw) : rated.length ? `합 ${rated.reduce((a, t) => a + (t.pnlPct as number), 0).toFixed(2)}%p` : '-'}
                       </td>
-                    </tr>
+                    </ColTr>
                   );
                 })()}
                 {trades.map((t, i) => (
-                  <tr key={i} title={t.raw}>
+                  <ColTr cols={tlCols} key={i} title={t.raw}>
                     <td className="mono">{fmtKstTime(t.ts)}</td>
                     <td>
                       {t.paper ? '가상 ' : t.hand ? '직접 ' : ''}
@@ -1322,7 +1322,7 @@ export function TimelineView() {
                     <td className="num">
                       {t.side === 'SELL' ? (Number.isFinite(t.pnlKrw as number) ? `${fmtKrw(t.pnlKrw)} (${t.pnlPct?.toFixed(2)}%)` : Number.isFinite(t.pnlPct as number) ? `${(t.pnlPct as number).toFixed(2)}%` : '-') : ''}
                     </td>
-                  </tr>
+                  </ColTr>
                 ))}
               </tbody>
             </table>

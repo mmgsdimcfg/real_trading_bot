@@ -85,6 +85,7 @@ import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
 import { DatePicker, type DayMark } from '../components/DatePicker';
 import { JOB_STATE_LABEL, localYmd, nxtSessionOn, postcloseAt, type JobDataInfo, type JobList, type JobLog, type JobMissingInfo, type JobRun } from '../../../shared/control';
+import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from '../components/useColWidths';
 
 const isoShow = (s: string | null | undefined) => (s ? s.replace('T', ' ').slice(5, 16) : '-');
 const num = (n: number) => n.toLocaleString('ko-KR');
@@ -180,6 +181,7 @@ function stateClass(st: string | undefined) {
 type StepKey = 'collect' | 'scan' | 'apply';
 
 export function JobsView() {
+  const jobStepCols = useColWidths('autoboth.cols.jobStepCols', 5);   // [2026-12-08] (user) move / resize columns
   const nxtOn = useStore((s) => nxtSessionOn(s.control.nxt));
   const connected = useStore((s) => s.status.conn === 'connected');
   const local = useStore((s) => s.status.mode === 'local');
@@ -722,15 +724,16 @@ export function JobsView() {
             {last.error && <p className={last.state === 'failed' ? 'err-text small' : 'muted small'}>{last.error}</p>}
             {last.note && <p className="warn-text small">{last.note}</p>}
             {last.steps.length > 0 && (
-              <table className="grid job-steps">
+              <table {...colTable(jobStepCols, 'grid job-steps')}>
+                <ColGroup cols={jobStepCols} />
                 <thead>
-                  <tr>
-                    <th>단계</th>
-                    <th>상태</th>
-                    <th>rc</th>
-                    <th>소요</th>
-                    <th>명령</th>
-                  </tr>
+                  <ColTr cols={jobStepCols} head>
+                    <th>단계<ColGrip cols={jobStepCols} i={0} /></th>
+                    <th>상태<ColGrip cols={jobStepCols} i={1} /></th>
+                    <th>rc<ColGrip cols={jobStepCols} i={2} /></th>
+                    <th>소요<ColGrip cols={jobStepCols} i={3} /></th>
+                    <th>명령<ColGrip cols={jobStepCols} i={4} /></th>
+                  </ColTr>
                 </thead>
                 <tbody>
                   {(() => {
@@ -748,7 +751,7 @@ export function JobsView() {
                     const ends = last.steps.map((s) => s.finished_at).filter((x): x is string => !!x).sort();
                     const t0 = new Date(0).toISOString();
                     return (
-                      <tr className="row-total nohover">
+                      <ColTr cols={jobStepCols} className="row-total nohover">
                         <td>합계 {last.steps.length}단계</td>
                         <td>
                           {Object.entries(cnt).map(([st, k], i) => (
@@ -763,11 +766,11 @@ export function JobsView() {
                           {total ? dur(t0, new Date(total).toISOString()) : ''}
                         </td>
                         <td className="muted small">{starts.length ? `실행 구간 ${dur(starts[0], ends.length && last.state !== 'running' ? ends[ends.length - 1] : null)}` : ''}</td>
-                      </tr>
+                      </ColTr>
                     );
                   })()}
                   {last.steps.map((s, i) => (
-                    <tr key={`${s.name}-${i}`} className="nohover">
+                    <ColTr cols={jobStepCols} key={`${s.name}-${i}`} className="nohover">
                       <td>
                         {STEP_LABEL[s.name] || s.name}
                         {s.date && <span className="muted mono"> · {md(s.date)}</span>}
@@ -782,7 +785,7 @@ export function JobsView() {
                       <td className="mono wrap" title={s.argv.join(' ')}>
                         {s.argv.length ? shortCmd(s.argv) : <span className="muted">{s.note || ''}</span>}
                       </td>
-                    </tr>
+                    </ColTr>
                   ))}
                 </tbody>
               </table>

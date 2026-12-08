@@ -226,7 +226,8 @@ class SellRulesTest(unittest.TestCase):
             self.assertTrue(r006._e10_edge_take_profit(c))
             self.assertEqual(api.orders, [(7, "EDGE_TP_1.5PCT")])
             c, api, _ = self.ctx(10000.0, held_min=91.0)
-            self.assertTrue(r006._e12_edge_time_exit(c))
+            with mock.patch.object(r006, "edge_time_exit_on", return_value=True):
+                self.assertTrue(r006._e12_edge_time_exit(c))
             self.assertEqual(api.orders, [(7, "EDGE_TIME_90MIN")])
             c, api, _ = self.ctx(9847.0)                                     # -1.53%: kept
             self.assertFalse(r006._e11_edge_stop_loss(c))
@@ -267,11 +268,21 @@ class SellRulesTest(unittest.TestCase):
         self.assertEqual(api.orders, [(7, "EDGE_SL_1.7PCT")])
 
     def test_time_exit_after_sixty_minutes(self):
-        c, api, _ = self.ctx(10050.0, held_min=59.5)
+        with mock.patch.object(r006, "edge_time_exit_on", return_value=True):
+            c, api, _ = self.ctx(10050.0, held_min=59.5)
+            self.assertFalse(r006._e12_edge_time_exit(c))
+            c, api, _ = self.ctx(10050.0, held_min=60.0)
+            self.assertTrue(r006._e12_edge_time_exit(c))
+            self.assertEqual(api.orders, [(7, "EDGE_TIME_60MIN")])
+
+    def test_time_exit_off_by_default(self):
+        # [2026-12-08] (user) r001 EDGE_TIME_EXIT = False: no time exit, tp / sl / the close only
+        import r001_define_config as cfg
+        self.assertFalse(cfg.EDGE_TIME_EXIT)
+        self.assertFalse(r006.edge_time_exit_on())
+        c, api, _ = self.ctx(10050.0, held_min=600.0)
         self.assertFalse(r006._e12_edge_time_exit(c))
-        c, api, _ = self.ctx(10050.0, held_min=60.0)
-        self.assertTrue(r006._e12_edge_time_exit(c))
-        self.assertEqual(api.orders, [(7, "EDGE_TIME_60MIN")])
+        self.assertEqual(api.orders, [])
 
     def test_a_failed_order_still_stops_the_tick_and_is_retried_next_tick(self):
         c, api, _ = self.ctx(10300.0, api=_Api(ok=False))

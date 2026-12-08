@@ -21,6 +21,10 @@ Update log format (append only):
 
 Update log:
 - [2026-12-08] type=feat owner=claude
+    summary: 사용자 결정 - EdgeOnlyRunner 에 r001 EDGE_TIME_EXIT 를 time_exit 로 넘긴다 (Edge AI 시간 경과 청산, 기본 끔).
+    impact: paper (r003 재시작 후)
+    compatibility: backward-compatible
+- [2026-12-08] type=feat owner=claude
     summary: 사용자 결정 - EdgeOnlyRunner 에 r001 EDGE_MAX_TICK_PCT 를 max_tick_pct 로 넘긴다 (호가 단위 비용 필터, 기본 0 = 꺼짐).
     impact: 없음 (기본 꺼짐)
     compatibility: backward-compatible
@@ -3303,7 +3307,9 @@ def _make_edge_only_runner(date_str: str):
                                 # [2026-12-07] the model has no cut: paper trading explores the top N % (live orders never do)
                                 explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0),
                                 # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off)
-                                max_tick_pct=float(getattr(_cfg_mod, "EDGE_MAX_TICK_PCT", 0.0) or 0.0))
+                                max_tick_pct=float(getattr(_cfg_mod, "EDGE_MAX_TICK_PCT", 0.0) or 0.0),
+                                # [2026-12-08] (user) time exit on / off, default off
+                                time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)))
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         runner.day_close = day_close_on()       # [2026-12-07] (user) 당일 청산 off: no paper session close either
         runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes

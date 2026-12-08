@@ -30,7 +30,7 @@ import { NxtTag } from '../components/NxtTag';
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, LabelList } from 'recharts';
 import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
-import { ColGrip, ColGroup, ColReset, colTable, useColWidths } from '../components/useColWidths';
+import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { feeLabel, pnlKrw as netKrw, pnlPct as netPct } from '../../../shared/fees';
@@ -356,7 +356,7 @@ export function TradesView() {
         <table {...colTable(sumCols, 'grid')}>
           <ColGroup cols={sumCols} />
           <thead>
-            <tr>
+            <ColTr cols={sumCols} head>
               <th>매매 방식<ColGrip cols={sumCols} i={0} /></th>
               <th>모드<ColGrip cols={sumCols} i={1} /></th>
               <th title="실행 중인 봇의 설정 (봇이 꺼져 있으면 저장된 설정). 오늘 도중에 바꿨다면 그 전 거래도 아래 숫자에 들어 있습니다">지금 상태<ColGrip cols={sumCols} i={2} /></th>
@@ -365,7 +365,7 @@ export function TradesView() {
               <th className="num">승률<ColGrip cols={sumCols} i={5} /></th>
               <th className="num" title="실제 = 로그의 실현 손익 · 가상 = 1회 매수 상한 금액으로 샀다고 본 손익 - 둘 다 제세금 포함 스위치 반영">손익<ColGrip cols={sumCols} i={6} /></th>
               <th>내역 위치<ColGrip cols={sumCols} i={7} /></th>
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {(['live', 'paper'] as const).map((mode) => {
@@ -380,7 +380,7 @@ export function TradesView() {
               if (!ds.length) return null;
               const t = ds.reduce<{ buys: number; sells: number; wins: number; pnlKrw: number; unknown: number }>((a, d) => ({ buys: a.buys + d.buys, sells: a.sells + d.sells, wins: a.wins + d.wins, pnlKrw: a.pnlKrw + (d.sells ? d.pnlKrw : 0), unknown: a.unknown + (Number(d.unknown) || 0) }), { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 });
               return (
-                <tr key={`total:${mode}`} className="row-total nohover" title={`${mode === 'live' ? '실제' : '가상'} 매매 방식들의 합계 (실제와 가상은 따로 셉니다)`}>
+                <ColTr cols={sumCols} key={`total:${mode}`} className="row-total nohover" title={`${mode === 'live' ? '실제' : '가상'} 매매 방식들의 합계 (실제와 가상은 따로 셉니다)`}>
                   <td>합계</td>
                   <td>
                     <span className={`tag mode-${mode}`}>{mode === 'live' ? '실제' : '가상'}</span>
@@ -391,7 +391,7 @@ export function TradesView() {
                   <td className="num">{t.sells - t.unknown > 0 ? `${Math.round((t.wins / (t.sells - t.unknown)) * 100)}%` : '-'}</td>
                   <td className={`num ${pnlClass(t.sells ? t.pnlKrw : undefined)}`}>{t.sells ? fmtKrw(t.pnlKrw) : '-'}</td>
                   <td />
-                </tr>
+                </ColTr>
               );
             })}
             {modeRows.map(({ s, mode }) => {
@@ -411,7 +411,7 @@ export function TradesView() {
               const openN = mode === 'paper' ? (isDay ? paperSum[s as PaperBook]?.open : rangeSum?.paper[s as PaperBook].open) || 0 : 0;
               const unk = d && 'unknown' in d ? Number((d as { unknown?: number }).unknown) || 0 : 0;
               return (
-                <tr
+                <ColTr cols={sumCols}
                   key={`${s}:${mode}`}
                   className={`${sel ? 'sel' : ''} ${on ? 'run' : ''}`}
                   title={!isDay ? '기간 합계 - 날짜별 내역은 아래 표의 날짜를 누르세요' : mode === 'live' ? '누르면 아래 내역을 이 매매 방식으로 거릅니다 (다시 누르면 전체)' : '누르면 가상 매매 탭의 이 장부를 엽니다'}
@@ -441,7 +441,7 @@ export function TradesView() {
                   </td>
                   <td className={`num ${pnlClass(d && d.sells ? d.pnlKrw : undefined)}`}>{d && d.sells ? fmtKrw(d.pnlKrw) : '-'}</td>
                   <td className="muted small">{!isDay ? '아래 날짜별 표' : mode === 'live' ? (sel ? '아래 표시 중 ▼' : '이 탭 (누르면 거름)') : '가상 매매 탭 →'}</td>
-                </tr>
+                </ColTr>
               );
             })}
           </tbody>
@@ -471,7 +471,7 @@ export function TradesView() {
           <table {...colTable(rangeCols, 'grid')}>
             <ColGroup cols={rangeCols} />
             <thead>
-              <tr>
+              <ColTr cols={rangeCols} head>
                 <th>날짜<ColGrip cols={rangeCols} i={0} /></th>
                 <th className="num">규칙 (실제)<ColGrip cols={rangeCols} i={1} /></th>
                 <th className="num">Edge AI (실제)<ColGrip cols={rangeCols} i={2} /></th>
@@ -479,14 +479,14 @@ export function TradesView() {
                 <th className="num">VWAP (실제)<ColGrip cols={rangeCols} i={4} /></th>
                 <th className="num">VWAP (가상)<ColGrip cols={rangeCols} i={5} /></th>
                 <th className="num" title="규칙 + Edge AI + VWAP 의 실제 매매 손익">실제 합계<ColGrip cols={rangeCols} i={6} /></th>
-              </tr>
+              </ColTr>
             </thead>
             <tbody>
               {(rangeDays || []).map((d) => {
                 const r = { rule: realOf(d.real.rule), edge: realOf(d.real.edge), vwap: realOf(d.real.vwap) };
                 const tot = sumReal(r);
                 return (
-                  <tr key={d.date} className={d.date === day ? 'sel' : ''} title="누르면 이 날짜를 열어 일간 내역을 봅니다" onClick={() => openDay(d.date)}>
+                  <ColTr cols={rangeCols} key={d.date} className={d.date === day ? 'sel' : ''} title="누르면 이 날짜를 열어 일간 내역을 봅니다" onClick={() => openDay(d.date)}>
                     <td className="mono">{ymdDash(d.date)}</td>
                     {cell(r.rule)}
                     {cell(r.edge)}
@@ -494,14 +494,14 @@ export function TradesView() {
                     {cell(r.vwap)}
                     {cell(paperOf(d.paper.vwap, net))}
                     {cell(tot)}
-                  </tr>
+                  </ColTr>
                 );
               })}
               {rangeDays && rangeSum && rangeDays.length > 0 && (() => {
                 const r = { rule: realOf(rangeSum.real.rule), edge: realOf(rangeSum.real.edge), vwap: realOf(rangeSum.real.vwap) };
                 const tot = sumReal(r);
                 return (
-                  <tr className="total">
+                  <ColTr cols={rangeCols} className="total">
                     <td>
                       <b>합계</b>
                     </td>
@@ -511,15 +511,15 @@ export function TradesView() {
                     {cell(r.vwap)}
                     {cell(paperOf(rangeSum.paper.vwap, net))}
                     {cell(tot)}
-                  </tr>
+                  </ColTr>
                 );
               })()}
               {(!rangeDays || !rangeDays.length) && (
-                <tr>
+                <ColTr cols={rangeCols}>
                   <td colSpan={7} className="muted center">
                     {rangeBusy ? '읽는 중…' : !range ? '기간을 정해 주세요.' : rangeDays ? '이 기간에 로그가 있는 날이 없습니다.' : '불러오지 못했습니다.'}
                   </td>
-                </tr>
+                </ColTr>
               )}
             </tbody>
           </table>
@@ -676,7 +676,7 @@ export function TradesView() {
         <table {...colTable(tradeCols, 'grid')}>
           <ColGroup cols={tradeCols} />
           <thead>
-            <tr>
+            <ColTr cols={tradeCols} head>
               <th>시각<ColGrip cols={tradeCols} i={0} /></th>
               <th>종목<ColGrip cols={tradeCols} i={1} /></th>
               <th>방식<ColGrip cols={tradeCols} i={2} /></th>
@@ -687,7 +687,7 @@ export function TradesView() {
               <th>사유<ColGrip cols={tradeCols} i={7} /></th>
               <th className="num">손익{net ? ' (순)' : ''}<ColGrip cols={tradeCols} i={8} /></th>
               <th className="num">수익률{net ? ' (순)' : ''}<ColGrip cols={tradeCols} i={9} /></th>
-            </tr>
+            </ColTr>
           </thead>
           <tbody>
             {trades.length > 0 &&
@@ -703,7 +703,7 @@ export function TradesView() {
                 const win = known.filter((t) => (t.pnlKrw as number) > 0).length;
                 const lose = known.filter((t) => (t.pnlKrw as number) < 0).length;
                 return (
-                  <tr className="row-total nohover" title={`아래 체결의 합계${net ? ' (제세금 포함)' : ''} - 손익 = 매도 실현 손익 합, 수익률 = 매도 거래당 평균`}>
+                  <ColTr cols={tradeCols} className="row-total nohover" title={`아래 체결의 합계${net ? ' (제세금 포함)' : ''} - 손익 = 매도 실현 손익 합, 수익률 = 매도 거래당 평균`}>
                     <td>합계</td>
                     <td>
                       매수 {buys.length} · 매도 {sells.length}
@@ -723,11 +723,11 @@ export function TradesView() {
                     <td className={`num ${pnlClass(mean)}`} title="매도 거래당 평균 수익률">
                       {mean !== undefined ? `평균 ${fmtPct(mean)}` : '-'}
                     </td>
-                  </tr>
+                  </ColTr>
                 );
               })()}
             {[...trades.filter((t) => t.side === 'BUY'), ...sells].sort((a, b) => a.ts - b.ts).map((t, i) => (
-              <tr
+              <ColTr cols={tradeCols}
                 key={i}
                 title={t.raw}
                 onClick={() => {
@@ -753,14 +753,14 @@ export function TradesView() {
                 <td className="reason">{t.reason}</td>
                 <td className={`num ${pnlClass(t.pnlKrw)}`}>{t.side === 'SELL' ? fmtKrw(t.pnlKrw) : ''}</td>
                 <td className={`num ${pnlClass(t.pnlPct)}`}>{t.side === 'SELL' ? fmtPct(t.pnlPct) : ''}</td>
-              </tr>
+              </ColTr>
             ))}
             {!trades.length && (
-              <tr>
+              <ColTr cols={tradeCols}>
                 <td colSpan={10} className="muted center">
                   {filter === 'all' ? '거래가 없습니다.' : `${TRADE_STRATEGY_KO[filter]}의 실제 거래가 없습니다.`}
                 </td>
-              </tr>
+              </ColTr>
             )}
           </tbody>
         </table>

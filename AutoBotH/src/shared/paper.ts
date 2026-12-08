@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-08] type=feat - (user) EDGE_TIME_EXIT in the Edge AI settings (time exit on / off, default off), status time_exit -> timeExit
  * - [2026-12-07] type=feat - (user 2026-12-07: 가상 매매도 당일 청산 설정대로) server r022 CARRY / CARRIED records: a paper position
  *   carried into a later day's file (PaperTrade.carriedFrom) is listed once, in the day it closes
  * - [2026-12-06] type=feat - (user 2026-12-06) Edge AI 익절 / 손절 / 보유 시간은 앱에서 정하지 않는다 - 서버 g062 가 고르고 모델 라벨로 학습한 값을 표시만: PAPER_EXIT_KEYS /
@@ -220,6 +221,8 @@ export interface PaperStatus {
   label?: { tp?: number; sl?: number; horizon?: number };
   /** [2026-11-25] the model's own label (absent on an older server = same as label) */
   modelLabel?: { tp?: number; sl?: number; horizon?: number };
+  /** [2026-12-08] r001 EDGE_TIME_EXIT as the runner uses it (false = no time exit; absent on an older server = on) */
+  timeExit?: boolean;
   /** [2026-12-07] r001 EDGE_PAPER_EXPLORE_TOP_PCT (0 = off); set together with exploring = the paper cut is the top N % of the model's
    *  probabilities because the model has no cut of its own (threshold >= 1). Live orders never use it. */
   exploreTopPct?: number;
@@ -296,6 +299,7 @@ export function parsePaperStatus(text: string): PaperStatus | null {
     threshold: num(j.threshold),
     label: (j.label as PaperStatus['label']) || undefined,
     modelLabel: (j.model_label as PaperStatus['modelLabel']) || undefined,
+    timeExit: typeof j.time_exit === 'boolean' ? j.time_exit : undefined,
     exploreTopPct: num(j.explore_top_pct),
     modelThreshold: num(j.model_threshold),
     entryWindow: win,
@@ -576,6 +580,8 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['EDGE_PAPER_EXPLORE_TOP_PCT', '모델 기준이 없을 때 가상 매매 탐색: 확률 상위 N% (0 = 끔, 실주문은 항상 차단)'],
         // [2026-12-08] (user) tick-cost filter, default off - r001 EDGE_MAX_TICK_PCT
         ['EDGE_MAX_TICK_PCT', '호가 단위 비용 필터: 1틱이 가격의 N% 이상인 종목은 매수 안 함 (가상 · 실제, 0 = 끔, 권장 0.16)'],
+        // [2026-12-08] (user) time exit on / off, default off - r001 EDGE_TIME_EXIT
+        ['EDGE_TIME_EXIT', '시간 경과 청산: 모델 라벨의 보유 시간(분)이 지나면 매도 (가상 · 실제, 기본 꺼짐 = 익절 / 손절 / 장 마감만)'],
         ['EDGE_ONLY_MAX_POSITIONS', '감시 종목 동시 가상 보유 수'],
         ['EDGE_ONLY_MAX_ENTRIES_PER_DAY', '감시 종목 하루 가상 매수 횟수'],
         ['EDGE_ONLY_EXCLUDE_FUNDS', 'ETF · ETN 제외'],
