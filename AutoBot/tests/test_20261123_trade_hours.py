@@ -63,7 +63,9 @@ class TradingHoursTest(unittest.TestCase):
         self.r003 = r003
 
     def _flags(self, session, trading):
-        return mock.patch.multiple(self.r003, ENABLE_NXT_SESSION=session, ENABLE_NXT_TRADING=trading)
+        # [2026-12-09] RULE_NXT_NEW_ENTRY True here: these tests are about the NXT session switches (rule NXT buys are off by
+        # default - test_20261204_method_trade_hours)
+        return mock.patch.multiple(self.r003, ENABLE_NXT_SESSION=session, ENABLE_NXT_TRADING=trading, RULE_NXT_NEW_ENTRY=True)
 
     def test_watch_only_nxt_sends_no_order_in_the_nxt_sessions(self):
         r003 = self.r003

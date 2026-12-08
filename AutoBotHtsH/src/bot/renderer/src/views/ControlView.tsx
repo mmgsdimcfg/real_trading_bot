@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-09] type=feat - 규칙 매매 카드 매매 시간에도 "실제 신규 매수는 정규장만" (server r001 RULE_NXT_NEW_ENTRY=False: NXT 세션은
+ *   보유분 매도 / 청산만, 규칙 조건 검토 결함 5)
  * - [2026-12-06] type=feat - (user 2026-12-06: 수동 지정 익절 / 손절은 모두 삭제, 학습으로 도출한 값을 쓴다) Edge AI 카드의 청산 방식 입력칸
  *   (PaperExitEdit, server EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN) -> EdgeExitLearned: 모델 라벨(서버 g062 선택 -> g014 학습)을 표시만
  * - [2026-12-05] type=feat - Bot line: "· 한도 밖 N종목" (r016 collector.over_cap - watch codes after the 40th, never subscribed by g011);
@@ -740,7 +742,7 @@ export function ControlView() {
     return (
       <div className={`tm-sec${hoursMode === 'bulk' ? ' tm-hours-bulk' : ''}`}>
         <div className="tm-lab">
-          매매 시간 <i>{on ? '08:00~19:59' : '09:00~15:20'} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}{m === 'edge' && on ? ' · 실제 신규 매수는 정규장만' : ''}{hoursMode === 'bulk' ? ' · 일괄 설정 중 (위 매매 시간에서 "개별" 을 고르면 바꿀 수 있습니다)' : ''}</i>
+          매매 시간 <i>{on ? '08:00~19:59' : '09:00~15:20'} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}{(m === 'edge' || m === 'rule') && on ? ' · 실제 신규 매수는 정규장만' : ''}{hoursMode === 'bulk' ? ' · 일괄 설정 중 (위 매매 시간에서 "개별" 을 고르면 바꿀 수 있습니다)' : ''}</i>
         </div>
         <div className="tm-hours-line">
           <div className="seg tm-hours-seg" title={`서버 ${NXT_METHOD_KEYS[m]} - 프리 / 애프터 포함은 위 일괄 설정의 공통 스위치(ENABLE_NXT_SESSION / ENABLE_NXT_TRADING)도 켜져 있어야 합니다`}>

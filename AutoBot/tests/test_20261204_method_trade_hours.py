@@ -71,8 +71,14 @@ class SwitchTest(unittest.TestCase):
     def test_rule_new_entries_in_the_nxt_sessions(self):
         with hours(rule=False, vwap=True):
             self.assertFalse(r003.is_new_entry_allowed(at(8, 20), True))
-        with hours(rule=True):
-            self.assertTrue(r003.is_new_entry_allowed(at(8, 20), True))
+        with hours(rule=True, vwap=True):
+            # [2026-12-09] RULE_NXT_NEW_ENTRY False (default): rule buys are regular-session only, RULE_NXT_TRADING or not
+            with mock.patch.object(r003, "RULE_NXT_NEW_ENTRY", False):
+                self.assertFalse(r003.is_new_entry_allowed(at(8, 20), True))
+                self.assertFalse(r003.is_new_entry_allowed(at(16, 0), True))
+                self.assertTrue(r003.is_new_entry_allowed(at(8, 20), True, r003.r023.VWAP))   # the side strategies keep theirs
+            with mock.patch.object(r003, "RULE_NXT_NEW_ENTRY", True):
+                self.assertTrue(r003.is_new_entry_allowed(at(8, 20), True))
 
     def test_side_entry_window_uses_its_own_hours(self):
         # [Codex review] r005 _001 asks is_new_entry_allowed: the side strategies are judged on their own 매매 시간

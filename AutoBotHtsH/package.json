@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "1.1.50_004 - 제어 > 규칙 매매 카드 매매 시간: NXT 를 켜도 \"실제 신규 매수는 정규장만\" 표시 (서버 RULE_NXT_NEW_ENTRY=False, NXT 세션은 보유분 매도 / 청산만)",
     "1.1.50_003 - 경고 메시지: r003 의 BUY FAIL / ORDER BLOCK / STOP CANCEL 태그를 주문 행으로 분류해 \"알 수 없는 태그\" 목록에서 제외",
     "1.1.50_002 - 타임라인 개편이 HtsH 화면에 빠져 있던 문제 수정: AutoBotH 타임라인 화면/스타일을 src/bot 사본에 반영",
     "1.1.50_001 - 타임라인 탭 레이아웃 개편: 방법·규칙 메모·리플레이를 상단 한 줄로, 종목·시세·마지막 판정(단계 배지 + 항목:값)·지표 등 글은 좌측 고정 패널(폭 조절), 우측 차트 4개는 한 스크롤 영역 + 이동 칩, 원문 로그 클릭 시 전체 보기",
@@ -359,7 +360,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "004",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

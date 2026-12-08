@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-09] type=feat owner=claude
+    summary: (사용자 결정, 규칙 조건 검토 결함 5) is_new_entry_allowed - 규칙 매매 신규 매수는 r001 RULE_NXT_NEW_ENTRY(False)면 정규장만.
+      RULE_NXT_TRADING 은 보유분 NXT 매도 / 청산만 정한다. Edge / VWAP 의 NXT 판단은 그대로.
+    impact: live (r003 재시작 후, 동작 그대로 - NXT 규칙 매수는 틱 소스가 없어 원래 없었다)
+    compatibility: backward-compatible (롤백: RULE_NXT_NEW_ENTRY=True)
 - [2026-12-09] type=fix owner=claude
     summary: (사용자 승인, 규칙 조건 검토 20261209 결함 1, 2) ① 3분봉이 없는 보유 종목(조회 실패 / 워밍업 미달)도 3분봉이 필요 없는
       청산을 판정한다(_sell_without_frame -> r006 evaluate_sell_without_frame: 적응형 엔진 또는 순손익 손절). 종전에는 매도 판정 전체를
@@ -1217,6 +1222,7 @@ from r001_define_config import (
     ENABLE_NXT_SESSION,
     ENABLE_NXT_TRADING,
     RULE_NXT_TRADING,
+    RULE_NXT_NEW_ENTRY,
     EDGE_NXT_TRADING,
     VWAP_NXT_TRADING,
     NXT_FORCE_EXIT_BID_TICKS,
@@ -2799,6 +2805,10 @@ def is_new_entry_allowed(now: datetime, nxt_tradeable: bool, method: str = "rule
         if str(method or "").lower() not in ("edge", "vwap") and is_rule_regular_buy_closed(now.time()):
             return False   # [2026-12-06] 규칙 매매 정규장 신규 매수 마감 (r001 RULE_REGULAR_NO_BUY_AFTER, 사용자 승인 "v1 적용")
         return now.time() < REGULAR_NEW_ENTRY_CUTOFF and not is_regular_new_entry_blocked_time(now.time())
+    # [2026-12-09] (rule condition review #5, user decision) rule buys are regular-session only unless RULE_NXT_NEW_ENTRY: the rule
+    # trigger reads KRX ticks only, so an NXT-session rule buy never happened anyway (RULE_NXT_TRADING keeps the NXT sells / close)
+    if str(method or "").lower() not in ("edge", "vwap") and not RULE_NXT_NEW_ENTRY:
+        return False
     if not nxt_trading_for(method) or not nxt_tradeable or not is_nxt_session(now):   # [2026-11-23] 자동매매 시간 = 정규장만이면 NXT 신규 매수 없음 ([2026-12-04] 규칙 매매의 매매 시간)
         return False
     current_time = now.time()
@@ -9073,6 +9083,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     regular_session_watchlist_reset_done = False
     tick_collector_codes = list(watch_map.keys())
     log(f"  [R003 MODE   ] ENTRY_TRIGGER_MODE={ENTRY_TRIGGER_MODE}")
+    if nxt_trading_for("rule") and not RULE_NXT_NEW_ENTRY:
+        log("  [R003 MODE   ] 규칙 매매 NXT 신규 매수 끔 (RULE_NXT_NEW_ENTRY=False) - NXT 세션은 보유분 매도 / 청산만")
     if int(RULE_BUY_FLOW_WAIT_SECONDS or 0) > 0:
         log(f"  [BUY WAIT    ] 규칙 매수 체결·잔량 대기 켜짐 | 최대 {int(RULE_BUY_FLOW_WAIT_SECONDS)}초, 10초 체결 불균형 >= "
             f"{float(RULE_BUY_FLOW_OFI10_MIN):g}, 1호가 잔량 >= {float(RULE_BUY_FLOW_L1IMB_MIN):g} (안 되면 대기 끝에 주문)")

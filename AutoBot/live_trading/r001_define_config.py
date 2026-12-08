@@ -1,6 +1,11 @@
 ﻿# -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-09] type=feat owner=claude
+#     summary: (사용자 결정 "정규장만 진입으로 명시", 규칙 조건 검토 결함 5) RULE_NXT_NEW_ENTRY = False 신설 - 규칙 매매 NXT 신규 매수 끔.
+#       RULE_NXT_TRADING 은 보유분의 NXT 매도 / 청산만 정한다. 틱 소스가 KRX 뿐이라 NXT 규칙 매수는 원래 한 번도 나지 않았다.
+#     impact: 없음 (동작 그대로) - NXT 세션의 규칙 매수 반려가 FEED_STALE 대신 진입 시간(_001)으로 남는다
+#     compatibility: backward-compatible (롤백: True)
 # - [2026-12-09] type=fix owner=claude
 #     summary: (사용자 결정 "현재 동작을 명시", 규칙 조건 검토 결함 4) RULE_EXTENDED_VALUES TICK_MIN_PRINTS_PER_MIN 60 -> 0,
 #       VWAP_TRADE_MIN_PRINTS_PER_MIN 30 -> 0. 둘 다 3분 창이라 r013 결함으로 한 번도 적용되지 않았다 - r013 을 고치면서 실제 동작을 값으로 남긴다.
@@ -1957,6 +1962,11 @@ ENABLE_NXT_TRADING = True
 #   VWAP: 장전 08:00~08:40 신규 매수(VWAP_LIVE_NXT_PRE_ENTRY_START/_END, NXT 매도1호가 지정가) / 보유분 NXT 청산 / 19:59:50 당일 청산.
 #   AutoBotH 제어 > 매매 방식 카드의 "매매 시간" (맨 위 "매매 시간" 은 세 값을 한 번에 바꿈). r003 재시작 후 적용.
 RULE_NXT_TRADING = True
+# [2026-12-09] (규칙 조건 검토 결함 5, 사용자 결정 "정규장만 진입으로 명시") 규칙 매매의 NXT 세션 신규 매수. False: 신규 매수는 정규장만
+#   (RULE_NXT_TRADING 이 켜져 있어도 - 그 값은 보유분의 NXT 매도 / 19:59:50 청산만 정한다). 규칙 트리거의 틱은 KRX 파일(r013)만 읽어
+#   NXT 세션에는 늘 TICK_ABSTAIN_FEED_STALE 로 막혔다(11~12월 규칙 매수 모두 09:00~15:30). 지금 동작을 이름으로 남긴 것. True 로
+#   켜도 NXT 틱 연결 없이는 여전히 매수되지 않는다.
+RULE_NXT_NEW_ENTRY = False
 EDGE_NXT_TRADING = False
 VWAP_NXT_TRADING = False
 MORNING_NXT_START = dt_time(8, 0)
