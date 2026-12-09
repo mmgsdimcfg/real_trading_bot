@@ -32,13 +32,13 @@ describe('rebound momentum (reference) - 122640 2026-12-04', () => {
     expect(alertSummary({ code: '122640', name: '예스티', res: r })).toContain('[모멘텀 전환 (참고)]');
   });
 
-  it('rejects closes under VWAP and does not repeat on later confirmation bars', () => {
+  it('does not alert on proximity alone or on later confirmation bars', () => {
     expect(detectRebound(upTo('09:15'), on).setup).toBeUndefined();
     expect(detectRebound(upTo('09:16'), on).setup).toBeUndefined();
     const beforeReclaim = detectRebound(upTo('09:13'), on);
     expect(beforeReclaim.snap.close).toBeLessThan(beforeReclaim.snap.vwap);
     expect(beforeReclaim.setups?.momentum.ok).toBe(false);
-    expect(beforeReclaim.setups?.momentum.note).toContain('VWAP 위 종가 아님');
+    expect(beforeReclaim.snap.vwapPct).toBeGreaterThan(-on.setups.momentum.maxBelowVwapPct);
   });
 
   it('detects a rising MA cross near VWAP with recent MACD confirmation', () => {
@@ -54,8 +54,17 @@ describe('rebound momentum (reference) - 122640 2026-12-04', () => {
     };
     const check = (vwap: number) => detectSetups(candles, on, ma5, ma20, [100, 100, vwap], series).momentum;
     expect(check(100)).toMatchObject({ ok: true, note: expect.stringContaining('MA5/MA20 상향 교차') });
-    expect(check(100.8)).toMatchObject({ ok: false, note: expect.stringContaining('VWAP 위 종가 아님') });
+    expect(check(100.8).ok).toBe(true);
+    expect(check(100.9).ok).toBe(true);
+    expect(check(101.1)).toMatchObject({ ok: false, note: expect.stringContaining('VWAP 하단 허용 범위 벗어남') });
     expect(check(99)).toMatchObject({ ok: false, note: expect.stringContaining('VWAP 이격 과대') });
+
+    const risingMa5 = [100.51, 100.52, 100.55];
+    const approach = detectSetups(candles, on, risingMa5, ma20, [101, 101, 100.9], series).momentum;
+    expect(approach).toMatchObject({ ok: true, note: expect.stringContaining('VWAP 하단 접근') });
+    expect(detectSetups(candles, on, risingMa5, ma20, [100.7, 100.7, 100.9], series).momentum.ok).toBe(false);
+    const aboveOnly = mergeConfig({ setups: { momentum: { maxBelowVwapPct: 0 } } });
+    expect(detectSetups(candles, aboveOnly, risingMa5, ma20, [101, 101, 100.9], series).momentum.ok).toBe(false);
   });
 
   it('the other kinds win over momentum, and an old history item without it lists only what it has', () => {

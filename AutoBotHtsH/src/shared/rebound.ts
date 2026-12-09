@@ -231,6 +231,8 @@ export interface ReboundConfig {
       zeroPct: number;
       /** Maximum close above VWAP in percent */
       maxVwapPct: number;
+      /** Maximum close below VWAP in percent */
+      maxBelowVwapPct: number;
       /** RSI on the judged bar at most this */
       rsiMax: number;
       /** show a popup too (default: history only) - never KakaoTalk */
@@ -301,7 +303,7 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
     vTurn: { on: false, bars: 4, volMult: 4, peakBars: 20, lowWindow: 60, fallWindow: 30, minFallPct: 1.5, minBouncePct: 0.6 },
     pullback: { on: true, legWindow: 40, legMinPct: 3, retraceMin: 0.2, retraceMax: 0.5, minBars: 5, vwapTolPct: 0.2, volDryMax: 0.8, trigVolMult: 1 },
     vwapHold: { on: true, aboveWindow: 30, aboveMin: 0.8, dipBars: 6, maxUnderPct: 0.6, volMult: 3, sessionAboveMin: 0.85, trigVolMult: 1.5 },
-    momentum: { on: true, bars: 4, zeroPct: 0.15, maxVwapPct: 1, rsiMax: 70, popup: false },
+    momentum: { on: true, bars: 4, zeroPct: 0.15, maxVwapPct: 1, maxBelowVwapPct: 0.2, rsiMax: 70, popup: false },
   },
   stage: { on: true, bars: 30, volMult: 2, require: false },
   sessions: { krx: ['09:00', '15:30'], nxtPre: ['08:00', '08:50'], nxtAfter: ['15:40', '20:00'] },
@@ -952,7 +954,7 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
     }
   }
 
-  // ---- 모멘텀 전환 (참고): fresh VWAP reclaim or MA5/MA20 cross above VWAP
+  // ---- 모멘텀 전환 (참고): fresh VWAP reclaim, approach from below, or MA5/MA20 cross near VWAP
   if (!z.momentum.on) out.momentum = no('꺼짐');
   else if (!mo || i <= s0) out.momentum = no('당일 봉 부족');
   else {
@@ -960,21 +962,28 @@ export function detectSetups(bars: Bar[], cfg: ReboundConfig, ma5: Series, ma20:
     const prev = bars[i - 1];
     const from = Math.max(s0 + 1, i - Math.max(1, Math.round(c.bars)) + 1);
     const km = lastCrossUp(mo.M.macd, mo.M.signal, from, i);
-    const vwapReclaim = V[i - 1] > 0 && prev.c <= V[i - 1];
+    const lowerFactor = 1 - Math.max(0, c.maxBelowVwapPct) / 100;
+    const minClose = V[i] * lowerFactor;
+    const hasPreviousVwap = isNum(V[i - 1]) && V[i - 1] > 0;
+    const vwapReclaim = hasPreviousVwap && prev.c <= V[i - 1] && b.c > V[i];
+    const vwapApproach = hasPreviousVwap && lowerFactor < 1
+      && prev.c < V[i - 1] * lowerFactor && b.c >= minClose && b.c <= V[i];
+    const vwapTurn = vwapReclaim || vwapApproach;
     const maCross = ma5[i - 1] <= ma20[i - 1] && ma5[i] > ma20[i];
     const zeroLim = km >= 0 ? (bars[km].c * c.zeroPct) / 100 : NaN;
     const macd = mo.M.macd[i];
     const rsi = mo.R.rsi[i];
     const head = `종가 ${won(b.c)} · VWAP ${f1(V[i])} · RSI ${f1(rsi)} · MACD ${f1(macd)}`;
-    if (!(isNum(V[i]) && V[i] > 0 && b.c > V[i])) out.momentum = no(`${head} - VWAP 위 종가 아님`);
+    if (!(isNum(V[i]) && V[i] > 0)) out.momentum = no(`${head} - VWAP 값 없음`);
+    else if (b.c < minClose) out.momentum = no(`${head} - VWAP 하단 허용 범위 벗어남 (기준 -${c.maxBelowVwapPct}%)`);
     else if (b.c > V[i] * (1 + c.maxVwapPct / 100)) out.momentum = no(`${head} - VWAP 이격 과대 (기준 +${c.maxVwapPct}%)`);
-    else if (!(vwapReclaim || maCross)) out.momentum = no(`${head} - VWAP 회복 또는 MA5/MA20 상향 교차 없음`);
+    else if (!(vwapTurn || maCross)) out.momentum = no(`${head} - VWAP 회복·접근 또는 MA5/MA20 상향 교차 없음`);
     else if (!(b.c > prev.c && rsi <= c.rsiMax && mo.D.diPlus[i] > mo.D.diMinus[i] && macd > mo.M.macd[i - 1])) out.momentum = no(`${head} - 종가 상승, RSI 상한, DI+ 우위 또는 MACD 상승 조건 미충족`);
-    else if (!vwapReclaim && !(Math.abs(mo.M.macd[km]) <= zeroLim)) out.momentum = no(`${head} - MACD 0선 근접 조건 미충족 (주가의 ${c.zeroPct}%)`);
-    else if (vwapReclaim && !(b.c > ma20[i] && ma5[i] > ma20[i] && ma5[i] > ma5[i - 1]
-      && (macd > mo.M.signal[i] || rsi > mo.R.signal[i]))) out.momentum = no(`${head} - VWAP 회복 봉의 가격 또는 모멘텀 확인 부족`);
-    else if (!vwapReclaim && !(b.c > ma5[i] && ma20[i] >= mo.ma60[i] && macd > mo.M.signal[i] && mo.ang[i] >= cfg.angle.min)) out.momentum = no(`${head} - MA 교차 봉의 가격, MA60, MACD 또는 각도 확인 부족`);
-    else out.momentum = { ok: true, note: `${head} · ${vwapReclaim ? 'VWAP 상향 회복' : `MA5/MA20 상향 교차 · MACD 돌파 ${hhmm(bars[km].t)}`} · DI+ 우위` };
+    else if (!vwapTurn && !(Math.abs(mo.M.macd[km]) <= zeroLim)) out.momentum = no(`${head} - MACD 0선 근접 조건 미충족 (주가의 ${c.zeroPct}%)`);
+    else if (vwapTurn && !(b.c > ma20[i] && ma5[i] > ma20[i] && ma5[i] > ma5[i - 1]
+      && (macd > mo.M.signal[i] || rsi > mo.R.signal[i]))) out.momentum = no(`${head} - VWAP 회복·접근 봉의 가격 또는 모멘텀 확인 부족`);
+    else if (!vwapTurn && !(b.c > ma5[i] && ma20[i] >= mo.ma60[i] && macd > mo.M.signal[i] && mo.ang[i] >= cfg.angle.min)) out.momentum = no(`${head} - MA 교차 봉의 가격, MA60, MACD 또는 각도 확인 부족`);
+    else out.momentum = { ok: true, note: `${head} · ${vwapTurn ? (vwapReclaim ? 'VWAP 상향 회복' : 'VWAP 하단 접근') : `MA5/MA20 상향 교차 · MACD 돌파 ${hhmm(bars[km].t)}`} · DI+ 우위` };
   }
   return out;
 }
