@@ -357,12 +357,11 @@ function TipDock({ pt, side, pinned }: { pt: Pt | null; side: '매수' | '매도
   return (
     <div className={`tip-dock ${pinned ? 'pinned' : ''}`}>
       <dl className="tl-kv">
-        <div>
-          <dt>시각 · {side}</dt>
-          <dd className="mono">{fmtKstTime(ev.ts)}</dd>
-        </div>
+        {/* [2026-12-09] (user 2026-12-09) time, side and stage on one row: the panel fits without scrolling */}
         <div title={`[${ev.tag}]`}>
-          <dt>단계</dt>
+          <dt className="mono">
+            {fmtKstTime(ev.ts)} · {side}
+          </dt>
           <dd>
             {ev.rowLabel ?? condTitle(conditions, ev.side, ev.condKey)}
             {ev.sub ? ` / ${ev.sub}` : ''}
@@ -907,8 +906,13 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
       return (
         <span className="tl-sell-pos" title="가상 매매 보유 - 최근 봉 종가 기준">
           가상 보유 · 진입 {fmtInt(paperOpen.entry)} ({fmtKstTime(paperOpen.entryTs).slice(0, 5)}) · 평가 <b className={cls(r)}>{pct(r)}</b>
-          {tpG !== undefined && <span>익절가 {fmtInt(paperOpen.tpPx)}까지 {Math.max(0, tpG).toFixed(2)}%</span>}
-          {slG !== undefined && <span>손절가 {fmtInt(paperOpen.slPx)}까지 {Math.max(0, slG).toFixed(2)}%</span>}
+          {(tpG !== undefined || slG !== undefined) && (
+            <span>
+              {tpG !== undefined ? `익절 ${fmtInt(paperOpen.tpPx)}까지 ${Math.max(0, tpG).toFixed(2)}%` : ''}
+              {tpG !== undefined && slG !== undefined ? ' · ' : ''}
+              {slG !== undefined ? `손절 ${fmtInt(paperOpen.slPx)}까지 ${Math.max(0, slG).toFixed(2)}%` : ''}
+            </span>
+          )}
         </span>
       );
     }
@@ -928,18 +932,18 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
       <span className="tl-sell-pos" title={`${TRADE_STRATEGY_KO[method]} - 오늘 이 종목의 매수 (실제 체결${sideKind ? ' / 가상 매매' : ''})와 보유. 최근가 = 주가 차트의 마지막 봉`}>
         <span>
           오늘 매수 {realB.length}건{paperB ? ` · 가상 ${paperB}건` : ''}
-        </span>
-        {last && (
-          <span>
-            마지막 {fmtKstTime(last.ts).slice(0, 5)} {last.paper ? '가상 ' : ''}
+          {last && (
+            <>
+            {' '}· 마지막 {fmtKstTime(last.ts).slice(0, 5)} {last.paper ? '가상 ' : ''}
             {Number.isFinite(last.price) ? `${last.approx ? '≈' : ''}${fmtInt(last.price)}` : ''}
             {gap !== undefined && (
               <>
                 {' '}· 최근가 대비 <b className={gap > 0 ? 'gain' : gap < 0 ? 'loss' : ''}>{`${gap > 0 ? '+' : ''}${gap.toFixed(2)}%`}</b>
               </>
             )}
-          </span>
-        )}
+            </>
+          )}
+        </span>
         {depth !== undefined && (
           <span title="오늘 통과한 매수 조건 중 가장 깊은 순번 (조건 평가 순서, 전부 통과 = 주문 조건 충족)">
             최고 도달 {depth < 0 ? '없음' : depth >= buyConds.length ? `전 조건 통과 (${buyConds.length})` : `${depth + 1}/${buyConds.length}`}
@@ -1187,25 +1191,29 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
             <section className="tl-sec">
               <div className="tl-sec-h">
                 <span>차트 설정</span>
-                <span className="mono">
-                  {fmtKstTime(full[0]).slice(0, 5)} ~ {fmtKstTime(full[1]).slice(0, 5)}
+                <span className="tl-sec-h-r">
+                  <span className="mono">
+                    {fmtKstTime(full[0]).slice(0, 5)} ~ {fmtKstTime(full[1]).slice(0, 5)}
+                  </span>
+                  {/* [2026-12-09] (user 2026-12-09) the view range picker in the header: one row less */}
+                  {fullLen > 30 * 60000 && (
+                    <select value={span} onChange={(e) => setSpan(Number(e.target.value))} title="보기 범위: 차트 넷(매수 판정·주가·보조지표·매도 평가)의 시간 범위">
+                      {[
+                        [0, '전체'],
+                        [2 * 3600000, '2시간'],
+                        [3600000, '1시간'],
+                        [1800000, '30분'],
+                      ].map(([v, label]) => (
+                        <option key={v} value={v}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </span>
               </div>
-              {fullLen > 30 * 60000 && (
+              {fullLen > 30 * 60000 && (zoomOk || win > 0) && (
                 <div className="time-window">
-                  <span className="muted small">보기 범위</span>
-                  <select value={span} onChange={(e) => setSpan(Number(e.target.value))} title="차트 넷(매수 판정·주가·보조지표·매도 평가)의 시간 범위">
-                    {[
-                      [0, '전체'],
-                      [2 * 3600000, '2시간'],
-                      [3600000, '1시간'],
-                      [1800000, '30분'],
-                    ].map(([v, label]) => (
-                      <option key={v} value={v}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
                   {zoomOk && (
                     <button className="small" onClick={() => setZoom(null)} title="확대를 풀고 고른 범위로 돌아갑니다 (주가 차트 더블클릭도 같음)">
                       전체 보기
