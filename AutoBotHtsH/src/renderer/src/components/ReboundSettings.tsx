@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-09] type=feat (user 2026-12-09: 팝업 유지 시간 = 계속 유지 / N 초, default 10 s - alert.autoCloseSec 0 = 계속 유지)
 // - [2026-12-04] type=feat (추가 유형: 모멘텀 전환 (참고) - on / off (default off), bars, MACD zero distance, RSI cap, popup option)
 // - [2026-11-21] type=feat (☰ > 반등 감시 설정 (user 2026-11-21): the rebound watcher is set here instead of editing config.json by hand -
 //   on / off, the watchlist tab to watch (pick one or make it), the symbols of that tab (add / remove, same list as the watchlist
@@ -21,7 +22,7 @@ import { HistoryTab, KakaoTab } from './ReboundPanels';
 
 type Tab = 'settings' | 'history' | 'kakao';
 
-type Kind = 'num' | 'bool' | 'method';
+type Kind = 'num' | 'bool' | 'method' | 'hold';
 interface Field {
   path: string;
   label: string;
@@ -227,7 +228,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
         fields: [
           { path: 'alert.cooldownMin', label: '같은 종목 다시 알림까지', unit: '분' },
           { path: 'alert.sound', label: '알림음', kind: 'bool' },
-          { path: 'alert.autoCloseSec', label: '팝업 유지 시간', unit: '초 (0 = 닫지 않음)', hint: '이 시간이 지나 저절로 닫힌 알람은 미확인으로 남아 제목 줄에 개수가 표시됩니다' },
+          { path: 'alert.autoCloseSec', label: '팝업 유지 시간', kind: 'hold', hint: '계속 유지 = 직접 닫을 때까지 둡니다. 초를 정하면 그 시간이 지나 저절로 닫히고, 그 알람은 미확인으로 남아 제목 줄에 개수가 표시됩니다 (기본 10초)' },
           { path: 'alert.maxPopups', label: '화면에 두는 팝업 수', unit: '개' },
         ],
       },
@@ -375,6 +376,25 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
   const input = (f: Field) => {
     const v = getAt(cfg, f.path);
     if (f.kind === 'bool') return <Switch on={!!v} onChange={(x) => set(f.path, x)} />;
+    if (f.kind === 'hold') {
+      // alert.autoCloseSec: 0 = 계속 유지, N > 0 = N 초 뒤 닫힘 (empty while typing = NaN -> the default on save)
+      const n = v as number;
+      const keep = Number.isFinite(n) && n <= 0;
+      return (
+        <span className="rb-hold">
+          <select value={keep ? 'keep' : 'sec'} onChange={(e) => set(f.path, e.target.value === 'keep' ? 0 : n > 0 ? n : REBOUND_DEFAULTS.alert.autoCloseSec)}>
+            <option value="keep">계속 유지</option>
+            <option value="sec">초 지정</option>
+          </select>
+          {!keep && (
+            <>
+              <input type="number" min={1} step={1} value={Number.isFinite(n) ? n : ''} onChange={(e) => set(f.path, e.target.value === '' ? NaN : Number(e.target.value))} />
+              <span className="muted">초</span>
+            </>
+          )}
+        </span>
+      );
+    }
     if (f.kind === 'method')
       return (
         <select value={String(v)} onChange={(e) => set(f.path, e.target.value)}>

@@ -1428,7 +1428,8 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tl-side { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow-y: auto; background: var(--surface); }
 .tl-sec { padding: 8px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; flex: none; min-width: 0; }
 /* [2026-12-09] (user 2026-12-09) the selected point never shrinks below one row + 2 lines of meaning + 3 log lines */
-.tl-sec.tl-grow { flex: 1 1 auto; min-height: 190px; overflow: hidden; }
+/* [2026-12-09] (user 2026-12-09) the selected point grows downward with its text (the panel scrolls) - nothing is cut */
+.tl-sec.tl-grow { flex: 1 0 auto; min-height: 190px; }
 .tl-sec-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; }
 .tl-sec-h-r { display: inline-flex; align-items: center; gap: 6px; }
 .tl-sec-h select { padding: 1px 4px; font-size: 12px; }
@@ -1459,11 +1460,11 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tl-kv dd.loss { color: var(--loss); }
 .tl-fill-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
 .tl-side .tl-sell-pos { gap: 2px 8px; }
-.tl-side .tip-dock { margin: 0; flex: 1; min-height: 0; border: 0; padding: 0; background: none; overflow: hidden; }
+.tl-side .tip-dock { margin: 0; flex: 1 0 auto; min-height: 0; border: 0; padding: 0; background: none; }
+.tl-side .tip-dock .tl-kv dd { white-space: normal; overflow: visible; }
 .tl-side .tip-dock.pinned .tl-kv dd { color: var(--accent); }
-.tl-side .tip-dock .tl-reason { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-side .tip-dock .reason-ko { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.tl-side .tip-dock .raw { flex: 1 1 auto; min-height: 4.8em; max-height: none; overflow: hidden; cursor: zoom-in; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.tl-side .tip-dock .tl-reason { white-space: normal; word-break: break-all; }
+.tl-side .tip-dock .raw { flex: none; max-height: none; overflow: visible; cursor: zoom-in; }
 .tl-side .time-window { margin: 0; flex-wrap: wrap; }
 .tl-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .tl-kind .seg button { padding: 2px 9px; font-size: 12px; }

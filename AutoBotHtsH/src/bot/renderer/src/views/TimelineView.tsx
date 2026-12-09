@@ -344,7 +344,7 @@ function YPick(props: {
 /** [2026-11-11] hover details are shown in a dock beside the chart (TipDock) - a floating tooltip covered the dots around the cursor */
 function TipDock({ pt, side, pinned }: { pt: Pt | null; side: '매수' | '매도'; pinned?: boolean }) {
   const conditions = useStore((s) => s.conditions);
-  // [2026-12-08] (user 2026-12-08) the raw log line is cut to the room left in the panel; a click opens the whole line
+  // [2026-12-08] (user 2026-12-08) a click on the raw log line opens it in a popup ([2026-12-09] the panel box grows with the whole text)
   const [full, setFull] = useState<string | null>(null);
   if (!pt) {
     return (

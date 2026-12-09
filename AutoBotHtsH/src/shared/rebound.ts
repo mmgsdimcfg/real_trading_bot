@@ -23,7 +23,7 @@
  *   shorter edges (5 / 5 minutes) - with 15 / 15 only 08:15 - 08:35 of its 50 minutes was judged. KRX and the after-market keep
  *   edge.openMin / closeMin
  * - [2026-11-22] type=feat - alert.kakao (send each alert's summary to the user's own KakaoTalk, off by default), alertSummary()
- *   (the text of that message, at most 200 characters), alert.autoCloseSec default 0 -> 60: a popup that closes by itself leaves
+ *   (the text of that message, at most 200 characters), alert.autoCloseSec default 0 -> 60 (-> 10 on 2026-12-09, user): a popup that closes by itself leaves
  *   the alert unread and the title bar counts it Default 8 %: of 36 sampled alerts the next deepest falls were -6.8 / -5.4 / -5.2 %. 0 = no limit
  * - [2026-11-24] type=feat - Lower highs (downtrend) check (user 2026-11-24, Codex review "수정 후 채택"): lowerHighs() - the last two
  *   swing highs before the plunge bar (H1, H2) and the high of the rebound since it (Hc). H1 > H2 > Hc, each step at least
@@ -302,7 +302,7 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   },
   stage: { on: true, bars: 30, volMult: 2, require: false },
   sessions: { krx: ['09:00', '15:30'], nxtPre: ['08:00', '08:50'], nxtAfter: ['15:40', '20:00'] },
-  alert: { cooldownMin: 30, sound: true, autoCloseSec: 60, kakao: false, maxPopups: 6 },
+  alert: { cooldownMin: 30, sound: true, autoCloseSec: 10, kakao: false, maxPopups: 6 },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
