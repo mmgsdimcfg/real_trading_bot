@@ -146,8 +146,15 @@ class G003ParityTest(unittest.TestCase):
             self.assertFalse(g003.nxt_trading_enabled())
             self.assertFalse(g003.is_new_entry_allowed(ts, True))
             self.assertTrue(g003.is_nxt_session(ts))
-        with mock.patch.multiple(g003, ENABLE_NXT_SESSION=True, ENABLE_NXT_TRADING=True):
+        with mock.patch.multiple(g003, ENABLE_NXT_SESSION=True, ENABLE_NXT_TRADING=True, RULE_NXT_NEW_ENTRY=True):
             self.assertTrue(g003.is_new_entry_allowed(ts, True))
+        # [2026-12-09] r003 parity (rule review defect 5): rule NXT new entries only with RULE_NXT_NEW_ENTRY
+        reg = pd.Timestamp(at(9, 20))
+        with mock.patch.multiple(g003, ENABLE_NXT_SESSION=True, ENABLE_NXT_TRADING=True, RULE_NXT_NEW_ENTRY=False):
+            self.assertFalse(g003.is_new_entry_allowed(ts, True))
+            regular_off = g003.is_new_entry_allowed(reg, True)
+        with mock.patch.multiple(g003, ENABLE_NXT_SESSION=True, ENABLE_NXT_TRADING=True, RULE_NXT_NEW_ENTRY=True):
+            self.assertEqual(g003.is_new_entry_allowed(reg, True), regular_off)   # the regular session is not touched
 
 
 DAY = "20261112"

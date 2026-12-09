@@ -16,6 +16,17 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-09] type=feat owner=claude
+    summary: g065 규칙 매매 존폐 판정 재생용 환경변수 (없으면 종전과 같음) - G003_EXIT_ENGINE=r024: 매수 신호마다 g065
+      live_trade_plan 이 실전 실행(진입 게이트 _021 스프레드 / _025 매도 잔량, 60초 체결 흐름 대기, 시장가 + 매수1호가 분할 매수,
+      r027 실전 청산 관리자를 r003 턴 주기로 판정, 시장가 매도 = 매수1호가)을 그날 틱 파일로 재생하고, g003 은 그 체결 수량 / 평균가로
+      포지션을 맞춘 뒤 계획된 매도 시각에 그대로 판다 (g003 자체 매도는 건너뜀). 매수가 안 된 신호(게이트 / 대기 중단 / 미체결)는
+      매수를 되돌리고 쿨다운 / 재진입 횟수 / 신호 봉도 되돌린다.
+      G003_TRADES_JSONL: 매수 건별 기록(r024 모드: 진입 / 청산 체결, 그 외: 매매 기록) jsonl. G003_OUT_DIR: 날짜 폴더 로그 / 결과 /
+      판정 기록 / 공용 결과 CSV 를 실제 runtime 대신 이 폴더에 쓴다.
+      r003 parity (규칙 조건 검토 결함 5, 2026-12-09): is_new_entry_allowed - r001 RULE_NXT_NEW_ENTRY(False)면 NXT 세션 신규 매수 안 함.
+    impact: sim
+    compatibility: backward-compatible (환경변수 없으면 같음) / NXT 신규 매수는 실전과 같게 꺼짐
 - [2026-12-06] type=feat owner=claude
     summary: r003 parity - is_new_entry_allowed 가 r001 RULE_REGULAR_NO_BUY_AFTER("0935", 사용자 승인 "v1 적용") 이후 정규장 신규 매수를 막는다 (기본 시뮬레이션 = 실전). 마감 없는 이전 기준과 비교하려면 live_overrides 에 RULE_REGULAR_NO_BUY_AFTER="".
     impact: sim
@@ -485,6 +496,7 @@ ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD,
     ENABLE_BOX_RANGE_HOLD_TECH_SELL,
     ENABLE_NXT_SESSION,
     ENABLE_NXT_TRADING,
+    RULE_NXT_NEW_ENTRY,
     ENABLE_SESSION_EXIT_HOLD_WITHIN_STOP,
     ENABLE_TP_EXTENSION_TRAILING,
     LIVE_PRICE_BB_BUFFER_PCT as SIM_LIVE_PRICE_BB_BUFFER_PCT,
@@ -755,6 +767,18 @@ SIMULATE_10S_GRID_DEFAULT = _env_bool("SIMULATE_10S_GRID", SIMULATE_10S_GRID_DEF
 # 구조를 실제 호가창 데이터 없이 raw 10초 저/종가로 근사).
 SIM_EXEC_MODEL = str(os.environ.get("SIM_EXEC_MODEL", "instant")).strip().lower()
 
+# [2026-12-09] g065 규칙 매매 존폐 판정 재생용 (환경변수로만 켬, 없으면 종전과 같음)
+# G003_EXIT_ENGINE=r024: 매수 신호마다 실전 실행(g065 live_trade_plan: 게이트 / 체결 흐름 대기 / 분할 매수 / r027 청산을 턴 주기로)을
+#   그날 틱 파일로 재생하고, 그 체결 수량 / 평균가로 포지션을 맞춘 뒤 계획된 시각에 그대로 판다 (g003 자체 매도는 건너뜀).
+#   g065 가 SIM_EXEC_MODEL=instant 로 부른다 (passive_limit_chase 는 체결 판단에 미래 봉을 본다 - Codex 검토).
+# G003_TRADES_JSONL=<path>: 매수 건별 기록 jsonl (r024 모드: 진입 / 청산 체결, 그 외: 매매 기록). 끝까지 돌았을 때만 쓴다.
+# G003_OUT_DIR=<dir>: 날짜 폴더 로그 / 결과 / 판정 기록 / 공용 결과 CSV 를 실제 runtime 대신 이 폴더에 쓴다 (일괄 실행용).
+G003_EXIT_ENGINE = str(os.environ.get("G003_EXIT_ENGINE", "") or "").strip().lower()
+if G003_EXIT_ENGINE not in ("", "r024"):
+    raise SystemExit(f"G003_EXIT_ENGINE must be empty or r024, got {G003_EXIT_ENGINE!r}")
+G003_TRADES_JSONL = str(os.environ.get("G003_TRADES_JSONL", "") or "").strip()
+G003_OUT_DIR = str(os.environ.get("G003_OUT_DIR", "") or "").strip()
+
 SHARED_STRATEGY_CONFIG = StrategyConfig(
     live_price_bb_buffer_pct=SIM_LIVE_PRICE_BB_BUFFER_PCT,
     live_price_cross_confirm_polls=LIVE_PRICE_CROSS_CONFIRM_POLLS,
@@ -785,7 +809,7 @@ SAMPLE_CODE_MAP = {
     "032500": "케이엠더블유",
 }
 
-log_dir = RUNTIME_LOG_DIR  # [2026-10-11] data_simulation/logs -> <git root>/runtime/log
+log_dir = Path(G003_OUT_DIR) if G003_OUT_DIR else RUNTIME_LOG_DIR  # [2026-10-11] data_simulation/logs -> <git root>/runtime/log
 log_dir.mkdir(parents=True, exist_ok=True)
 DAILY_RESULT_CSV = log_dir / "g003_daily_results.csv"
 COMPARE_RESULT_DIR = log_dir / "compare"
@@ -1319,6 +1343,8 @@ def is_new_entry_allowed(ts: pd.Timestamp, nxt_tradeable: bool) -> bool:
             return False
         return ts.time() < REGULAR_NEW_ENTRY_CUTOFF and not is_regular_new_entry_blocked_time(ts.time())
     if not nxt_trading_enabled():   # [2026-11-23] r003 parity
+        return False
+    if not RULE_NXT_NEW_ENTRY:   # [2026-12-09] r003 parity (규칙 조건 검토 결함 5): 규칙 매매 신규 매수는 정규장만
         return False
     current_time = ts.time()
     if is_nxt_session(ts) and nxt_tradeable:
@@ -2934,6 +2960,69 @@ def simulate_date(
     )
 
     sim = Simulator(initial_capital=initial_capital)
+    # [2026-12-09] G003_EXIT_ENGINE=r024 (g065): 매수 체결 직후 r024 청산 재생 계획을 만들고, 계획된 체결 시각이 되면 그대로 판다
+    exit_plans: dict[str, list[dict]] = {}
+    exit_plan_records: list[dict] = []
+    _r024_plan = None
+    if G003_EXIT_ENGINE == "r024":
+        from g065_rule_survival_replay import live_trade_plan as _r024_plan
+    ledger_misses: list[str] = []
+
+    def _on_buy_filled(code: str, ts: pd.Timestamp) -> bool:
+        """[2026-12-09] g065: True = the buy stands (always without G003_EXIT_ENGINE). False = live would not have bought
+        (gate / flow wait dropped / nothing filled): the simulated buy is undone - the caller then skips the signal-bar /
+        re-entry bookkeeping (Codex #8)."""
+        if _r024_plan is None:
+            return True
+        pos = sim.positions.get(code)
+        if pos is None:
+            return True
+        signal_price = float(pos.buy_price)
+        nxt = bool(_is_nxt_tradeable(code))
+        plan = _r024_plan(date_str, code, pos.name, ts.to_pydatetime(), int(pos.quantity), nxt)
+        exit_plan_records.append({
+            "key": f"{date_str}:{code}:{ts:%H%M%S}", "date": date_str, "code": code, "name": pos.name,
+            "buy_ts": ts.isoformat(), "qty": int(pos.quantity), "signal_price": signal_price,
+            "reason": str(getattr(pos, "buy_reason", "") or ""), "session": pos.buy_session, **plan,
+        })
+        last = sim.trade_log[-1] if sim.trade_log else None
+        is_this_buy = last is not None and last.code == code and last.action == "BUY"
+        if not plan.get("ok"):
+            sim.cash += pos.buy_price * pos.quantity
+            del sim.positions[code]
+            if is_this_buy:
+                sim.trade_log.pop()
+            sim.cooldown_until.pop(code, None)   # sim.buy required no cooldown at `ts`: none is the state before it
+            log(f"  [R024 PLAN] {code} | buy undone: {plan.get('why')}")
+            return False
+        entry, qty_f = float(plan["entry"]), int(plan["qty_filled"])
+        sim.cash += pos.buy_price * pos.quantity - entry * qty_f
+        pos.buy_price = entry
+        pos.highest_price = entry
+        pos.quantity = qty_f
+        pos.entry_quantity = qty_f
+        if is_this_buy:
+            last.price = entry
+            last.qty = qty_f
+        exit_plans[code] = list(plan["fills"])
+        log(f"  [R024 PLAN] {code} | {qty_f}sh entry={entry:,.0f} (signal {signal_price:,.0f}, order "
+            f"{str(plan.get('order_ts', ''))[11:19]} {plan.get('flow')}) | " + " + ".join(
+                f"{f['ts'][11:19]} {f['qty']}@{f['price']:,.0f} {f['reason'][:28]}" for f in plan["fills"]))
+        return True
+
+    def _run_exit_plans(now: pd.Timestamp) -> None:
+        for code in list(exit_plans):
+            fills = exit_plans[code]
+            while fills and pd.Timestamp(fills[0]["ts"]) <= now:
+                f = fills[0]
+                pos = sim.positions.get(code)
+                if pos is None or not sim.sell(code, float(f["price"]), pd.Timestamp(f["ts"]), f"R024_{f['reason']}",
+                                               pos.buy_session, qty=int(f["qty"])):
+                    ledger_misses.append(f"{code} {f['ts']} {f['qty']}")   # the plan stays the record (Codex #5)
+                fills.pop(0)
+            if not fills or code not in sim.positions:
+                exit_plans.pop(code, None)
+
     compare_basic = PaperStrategyTracker(name="BASIC_CROSS", mode="basic")
     compare_multi = PaperStrategyTracker(name="MULTI_FILTER", mode="multi")
     liq_state: dict[str, object] = {}
@@ -2976,6 +3065,8 @@ def simulate_date(
 
     for ts in all_times:
         CURRENT_SIM_TS = ts
+        if exit_plans:   # [2026-12-09] r024 모드: 15:20 일괄 청산보다 먼저 (계획의 마지막 체결이 15:20 이하)
+            _run_exit_plans(ts)
         run_scheduled_liquidations(sim, price_frames, selected_names, ts, liq_state, _is_nxt_tradeable)
         latest_price_map: dict[str, float] = {}
 
@@ -3074,6 +3165,8 @@ def simulate_date(
             )
 
             if pos is not None:
+                if _r024_plan is not None:   # [2026-12-09] r024 모드: 청산은 계획대로만 (_run_exit_plans)
+                    continue
                 profit_pct = price / pos.buy_price - 1.0
                 if ENABLE_SURGE_LADDER_TP:
                     update_recent_price_samples(recent_price_samples, code, ts, price, SURGE_LOOKBACK_SECONDS * 2.0)
@@ -3824,13 +3917,14 @@ def simulate_date(
                     )
                     if _exec_status == "FILLED":
                         if sim.buy(code, selected_names.get(code, code), _exec_fill_price, _exec_fill_time, session, reason):
-                            signal_buy_bar[code] = _exec_fill_time
-                            if _is_reentry:
-                                reentry_used[code] = reentry_used.get(code, 0) + 1
                             log(
                                 f"  [BUY EVAL] {code} | OK {reason} | price={_exec_fill_price:,.0f} "
                                 f"(EXEC_SIM delay={_exec_delay_s}s slippage={_exec_slip_str}%)"
                             )
+                            if _on_buy_filled(code, _exec_fill_time):
+                                signal_buy_bar[code] = _exec_fill_time
+                                if _is_reentry:
+                                    reentry_used[code] = reentry_used.get(code, 0) + 1
                         else:
                             log_detail(f"  [BUY_REJECT] {code_label} | ORDER_REJECTED")
                     else:
@@ -3838,10 +3932,11 @@ def simulate_date(
                         # 않아 이 신호가 아예 발생하지 않은 것처럼 처리한다(포지션/쿨다운 없음).
                         log_detail(f"  [BUY_REJECT] {code_label} | EXEC_SIM_CANCELLED")
                 elif sim.buy(code, selected_names.get(code, code), price, ts, session, reason):
-                    signal_buy_bar[code] = ts
-                    if _is_reentry:
-                        reentry_used[code] = reentry_used.get(code, 0) + 1
                     log(f"  [BUY EVAL] {code} | OK {reason} | price={price:,.0f}")
+                    if _on_buy_filled(code, ts):
+                        signal_buy_bar[code] = ts
+                        if _is_reentry:
+                            reentry_used[code] = reentry_used.get(code, 0) + 1
                 else:
                     log_detail(f"  [BUY_REJECT] {code_label} | ORDER_REJECTED")
             else:
@@ -4056,7 +4151,7 @@ def simulate_date(
     # --- 시뮬레이션 결과 로그 파일 저장 ---
     try:
         # 로그 파일명: YYYYMMDD_simulate_001_result.txt, 002, ...
-        out_dir = data_dir
+        out_dir = Path(G003_OUT_DIR) / date_str if G003_OUT_DIR else data_dir
         out_dir.mkdir(parents=True, exist_ok=True)
         idx = run_index if run_index is not None else _next_simulation_run_index(out_dir)
         out_path = out_dir / f"{date_str}_simulate_{idx:03d}_result.txt"
@@ -4069,6 +4164,23 @@ def simulate_date(
         print("[INFO] End saved result content")
     except Exception as exc:
         print(f"[WARN] Failed to save simulation log: {exc}")
+    if G003_TRADES_JSONL:   # [2026-12-09] g065: 끝까지 돈 날만 (임시 파일 -> 교체)
+        if _r024_plan is not None:
+            _recs = exit_plan_records
+        else:
+            _recs = [{"date": date_str, "code": r.code, "name": r.name, "action": r.action, "ts": r.bar_time.isoformat(),
+                      "price": float(r.price), "qty": int(r.qty), "reason": str(r.reason), "session": r.session,
+                      "pnl_pct": r.pnl_pct} for r in sim.trade_log]
+        if ledger_misses:
+            print(f"[WARN] g065 plan fills the ledger could not book: {len(ledger_misses)} {ledger_misses[:5]}", file=sys.stderr)
+        _out = Path(G003_TRADES_JSONL)
+        _out.parent.mkdir(parents=True, exist_ok=True)
+        _tmp = _out.with_name(_out.name + ".tmp")
+        with open(_tmp, "w", encoding="utf-8") as _fh:
+            for _r in _recs:
+                _fh.write(json.dumps(_r, ensure_ascii=False, default=str) + "\n")
+        os.replace(_tmp, _out)
+        print(f"[INFO] trades jsonl: {_out} ({len(_recs)} records)")
     return 0
 
 
@@ -4255,7 +4367,7 @@ def main() -> None:
     # --- 전체 실행 로그 파일 핸들러 및 tee 설정 ---
     # 로그 파일명: YYYYMMDD_simulate_full_log.txt (고정)
     # 기존 파일 존재 시 _001, _002 ... 형태로 백업 후 새 파일 생성
-    log_dir = Path(args.data_root) / args.date
+    log_dir = (Path(G003_OUT_DIR) if G003_OUT_DIR else Path(args.data_root)) / args.date   # [2026-12-09] G003_OUT_DIR
     log_dir.mkdir(parents=True, exist_ok=True)
     run_index = _next_simulation_run_index(log_dir)
     log_path = log_dir / f"{args.date}_simulate_full_log.txt"
