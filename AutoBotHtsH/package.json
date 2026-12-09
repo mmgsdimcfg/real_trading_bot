@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "1.1.50_006 - 1.1.50_005 와 같은 내용을 빌드 번호만 올려 다시 배포 (거래 탭 전략 x 실전/가상 비교 표, 가상 주문 내역)",
     "1.1.50_005 - 거래 탭: 요약표를 전략 x 실전/가상 비교 표로 바꾸고(합계 카드, 칸을 누르면 그 내역), 주문 내역에 가상 주문도 표시(실전 / 가상 / 전체 모드), 봇 재시작 뒤에도 당일 실행 메모 유지, VWAP 가상 상태가 VWAP 실전 키 미보고에 같이 \"확인 불가\"가 되던 문제 수정",
     "1.1.50_004 - 제어 > 규칙 매매 카드 매매 시간: NXT 를 켜도 \"실제 신규 매수는 정규장만\" 표시 (서버 RULE_NXT_NEW_ENTRY=False, NXT 세션은 보유분 매도 / 청산만)",
     "1.1.50_003 - 경고 메시지: r003 의 BUY FAIL / ORDER BLOCK / STOP CANCEL 태그를 주문 행으로 분류해 \"알 수 없는 태그\" 목록에서 제외",
@@ -361,7 +362,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "005",
+    "buildNumber": "006",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
