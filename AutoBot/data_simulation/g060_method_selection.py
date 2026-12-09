@@ -3,9 +3,9 @@
 choose 50 symbols for the VWAP trade and 50 for the Edge AI trade from the same day's g001 data, none of them in two lists.
 
     Select  = the g002 picks (decided first, unchanged)
-    VWAP    = symbols whose price stayed above the day's VWAP on the 1-minute bars: share of regular-session bars 09:05~15:20 that
-              closed above the running VWAP >= 70 %, the last close above the VWAP, the VWAP higher at the close than at 10:00,
-              turnover >= 3 bn KRW, price >= 1,000, not locked at the upper limit; ranked by that share, then turnover
+    VWAP    = completed regular-session reference bars and minimum coverage, at least 70% of measured closes above their running VWAP,
+              last continuous close above VWAP, VWAP rising from one hour after the open, turnover >= 3 bn KRW, price >= 1,000
+              and below the upper-limit cutoff against a valid previous close; ranked by above-VWAP share, then turnover
     Edge AI = the Edge AI trade model (runtime edge_ai/trade, else the filter model) run on the day's 1-minute bars at every bar
               where the live entry trigger fires (the same points and features as the training set, g013 build_symbol_day):
               ranked by the number of bars whose probability reached the model threshold, then the mean of the 3 best
@@ -42,9 +42,11 @@ import math
 import os
 import sys
 import time
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
-from datetime import time as dt_time
+from datetime import date as dt_date, datetime, time as dt_time, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -59,14 +61,13 @@ import io as _io  # noqa: E402
 # quiet: every scoring process imports this module, and r001 prints its applied overrides on import
 with _ctx.redirect_stdout(_io.StringIO()):
     import r001_define_config as cfg  # noqa: E402
+from r014_market_calendar import DEFAULT_CLOSE, DEFAULT_OPEN, session_hours  # noqa: E402
 
 N_PER_METHOD = 50
 MIN_TURNOVER = 3e9          # KRW of the day's regular session (sum close x volume of the 1-minute bars)
 MIN_PRICE = 1000.0
 VWAP_ABOVE_MIN = 0.70
-VWAP_EVAL_FROM = dt_time(9, 5)
-VWAP_EVAL_TO = dt_time(15, 20)
-VWAP_TREND_AT = dt_time(10, 0)
+VWAP_MIN_COVERAGE = 0.90
 UPPER_LIMIT_PCT = 29.5      # a close this far above the previous close = locked at the upper limit (no fills to buy)
 EDGE_POOL_MAX = 300
 EDGE_MIN_GAP = 5            # bars between two scored points of one symbol (g013 --min-gap)
@@ -147,16 +148,47 @@ def prev_close_of(daily_file: Path | None, date: str) -> float | None:
 # ---------------------------------------------------------------------------
 # VWAP
 # ---------------------------------------------------------------------------
-def session_bars(minute_file: Path, date: str) -> pd.DataFrame | None:
+class VwapWindow(NamedTuple):
+    open_time: dt_time
+    eval_from: dt_time
+    anchor: dt_time
+    end: dt_time
+    last_hour_from: dt_time
+    minutes: int
+    last_hour_minutes: int
+
+
+def vwap_window(hours: tuple[dt_time, dt_time] | None) -> VwapWindow | None:
+    if hours is None:
+        return None
+    start, close = (datetime.combine(dt_date(2000, 1, 1), t) for t in hours)
+    end = close - timedelta(minutes=10)
+    eval_from = start + timedelta(minutes=5)
+    anchor = start + timedelta(hours=1)
+    if end < anchor:
+        return None
+    last_hour_from = max(eval_from, end - timedelta(hours=1))
+    return VwapWindow(start.time(), eval_from.time(), anchor.time(), end.time(), last_hour_from.time(),
+                      (end - eval_from) // timedelta(minutes=1), (end - last_hour_from) // timedelta(minutes=1))
+
+
+STANDARD_VWAP_WINDOW = vwap_window((DEFAULT_OPEN, DEFAULT_CLOSE))
+
+
+def session_bars(minute_file: Path, date: str, window: VwapWindow | None = None) -> pd.DataFrame | None:
     """regular-session 1-minute bars (minute-END labels) of the g001 10s file - the bars the live strategies see"""
     from g013_edge_ai_dataset import load_minute_bars
     from r011_edge_ai import session_raw_1min
 
-    return session_raw_1min(load_minute_bars(minute_file), pd.Timestamp(date))
+    raw = load_minute_bars(minute_file)
+    day = pd.Timestamp(date)
+    if window is None:
+        return session_raw_1min(raw, day)
+    return session_raw_1min(raw, day, open_time=window.open_time, last_bar=window.end)
 
 
-def vwap_metrics(raw: pd.DataFrame | None, prev_close: float | None) -> dict | None:
-    """above (share of 09:05~15:20 bars closing above the running VWAP), last close / VWAP, VWAP at 10:00, turnover, rise."""
+def vwap_metrics(raw: pd.DataFrame | None, prev_close: float | None, window: VwapWindow = STANDARD_VWAP_WINDOW) -> dict | None:
+    """VWAP metrics of sorted, de-duplicated minute-END bars clipped to the evaluation session."""
     if raw is None or len(raw) < 30:
         return None
     c = raw["close"].to_numpy(float)
@@ -167,15 +199,19 @@ def vwap_metrics(raw: pd.DataFrame | None, prev_close: float | None) -> dict | N
     with np.errstate(invalid="ignore", divide="ignore"):
         vw = np.cumsum(c * v) / np.where(cum_v > 0, cum_v, np.nan)
     times = np.array(raw.index.time)
-    mask = (times > VWAP_EVAL_FROM) & (times <= VWAP_EVAL_TO) & np.isfinite(vw)
-    if mask.sum() < 30:
+    mask = (times > window.eval_from) & (times <= window.end) & np.isfinite(vw)
+    observed = int(mask.sum())
+    if observed < 30:
         return None
     above = float(np.mean(c[mask] > vw[mask]))
-    at10 = np.nonzero((times == VWAP_TREND_AT) & np.isfinite(vw))[0]
-    vwap_10 = float(vw[at10[0]]) if len(at10) else float("nan")
+    anchor = np.nonzero((times == window.anchor) & np.isfinite(vw))[0]
+    vwap_10 = float(vw[anchor[0]]) if len(anchor) else float("nan")
     close, vwap = float(c[-1]), float(vw[-1])
-    rise = (close / prev_close - 1.0) * 100.0 if prev_close else float("nan")
-    return {"has_eval_end": bool(times[-1] == VWAP_EVAL_TO), "above": above, "close": close, "vwap": vwap, "vwap_10": vwap_10, "turnover": float(np.nansum(c * v)),
+    rise = (close / prev_close - 1.0) * 100.0 if prev_close and math.isfinite(prev_close) and prev_close > 0 else float("nan")
+    return {"has_eval_end": bool(times[-1] == window.end), "above": above, "close": close, "vwap": vwap, "vwap_10": vwap_10,
+            "coverage": observed / window.minutes,
+            "late_coverage": int(np.count_nonzero(mask & (times > window.last_hour_from))) / window.last_hour_minutes,
+            "turnover": float(np.nansum(c * v)),
             "rise_pct": rise, "close_vs_vwap_pct": (close / vwap - 1.0) * 100.0 if vwap > 0 else float("nan")}
 
 
@@ -190,7 +226,11 @@ def vwap_ok(m: dict | None) -> tuple[bool, str]:
         return False, "price"
     if m["turnover"] < MIN_TURNOVER:
         return False, "turnover"
-    if math.isfinite(m["rise_pct"]) and m["rise_pct"] >= UPPER_LIMIT_PCT:
+    if min(m["coverage"], m["late_coverage"]) < VWAP_MIN_COVERAGE:
+        return False, "sparse_bars"
+    if not math.isfinite(m["rise_pct"]):
+        return False, "missing_prev_close"
+    if m["rise_pct"] >= UPPER_LIMIT_PCT:
         return False, "upper_limit"
     if m["above"] < VWAP_ABOVE_MIN:
         return False, "above_ratio"
@@ -338,6 +378,7 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     started = time.time()
     root = Path(data_root or DATA_ROOT)
     day = root / date
+    window = vwap_window(session_hours(date))
     picks_file = Path(picks_file or day / f"_{date}_picks.txt")
     # [2026-12-01] (Codex review) the picks these lists are made from: r016 uses the lists only with the same picks file; the
     # fingerprint and the list come from one read of the file
@@ -356,27 +397,45 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     # [2026-12-01] (review) 관리종목 / 거래정지 - the same structural exclusion as g002 (g001's KIS basic-info cache at the data
     # root; without the file nothing is excluded, like g002)
     basic = load_basic_info(root)
+    selected = set(select)
 
     def usable(code: str) -> bool:
         n = names.get(code, "")
         b = basic.get(code) or {}
-        return (code not in set(select) and code.isdigit() and not is_fund_product(n)
+        return (code not in selected and code.isdigit() and not is_fund_product(n)
                 and not (is_excluded_name and is_excluded_name(n))
                 and not (b.get("admn_item_yn") or b.get("tr_stop_yn")))
 
-    # VWAP metrics of every usable symbol (also the turnover that orders the Edge AI pool)
+    # Edge AI keeps its usual session and turnover pool. VWAP follows the day's calendar on special sessions.
     metrics: dict[str, dict] = {}
+    vwap_metrics_by_code: dict[str, dict] = {}
+    rejects: Counter[str] = Counter()
     for code, f in minute.items():
         if not usable(code):
             continue
+        prev_close = None
         try:
-            m = vwap_metrics(session_bars(f, date), prev_close_of(dailies.get(code), date))
+            prev_close = prev_close_of(dailies.get(code), date)
+            m = vwap_metrics(session_bars(f, date), prev_close)
         except Exception:
             m = None
         if m is not None:
             metrics[code] = m
-    vwap_ranked = rank_vwap(metrics)
-    log(f"[G060] VWAP: {len(metrics)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%})")
+        if window is None:
+            continue
+        if window != STANDARD_VWAP_WINDOW:
+            try:
+                m = vwap_metrics(session_bars(f, date, window), prev_close, window)
+            except Exception:
+                m = None
+        ok, reason = vwap_ok(m)
+        if not ok:
+            rejects[reason] += 1
+        if m is not None:
+            vwap_metrics_by_code[code] = m
+    vwap_ranked = rank_vwap(vwap_metrics_by_code)
+    log(f"[G060] VWAP: {len(vwap_metrics_by_code)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%}), "
+        f"rejected {dict(rejects)}")
 
     pool = sorted((c for c, m in metrics.items() if m["close"] >= MIN_PRICE and m["turnover"] >= MIN_TURNOVER
                    and not (math.isfinite(m["rise_pct"]) and m["rise_pct"] >= UPPER_LIMIT_PCT)),
@@ -400,31 +459,47 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
 
     vwap, edge = assign(select, vwap_ranked, edge_ranked)
     # status: why a list is empty (r016 says it instead of a method that silently buys nothing)
-    v_status = "ok" if vwap else "none_passed"
+    v_status = "ok" if vwap else "no_session" if window is None else "allocated_to_edge" if vwap_ranked else "none_passed"
     e_status = ("ok" if edge else "model_failed" if pool and errors >= len(pool) else "no_pool" if not pool else "none_scored")
     write_picks(day / f"_{date}_vwap_picks.txt", [(c, names.get(c, c)) for c in vwap], f"picks={key} status={v_status}")
     write_picks(day / f"_{date}_edgeai_picks.txt", [(c, names.get(c, c)) for c in edge],
                 f"picks={key} status={e_status} model={model.get('model_id') or '-'} threshold={model.get('threshold')}")
     (day / f"_{date}_method_selection.md").write_text(
-        render_report(date, select, vwap, edge, metrics, scores, names, len(pool), model), encoding="utf-8")
+        render_report(date, select, vwap, edge, vwap_metrics_by_code, scores, names, len(pool), model, window, rejects), encoding="utf-8")
     log(f"[G060] Select {len(select)} / VWAP {len(vwap)} / Edge AI {len(edge)} - {time.time() - started:.0f}s")
     return {"select": select, "vwap": vwap, "edge": edge, "vwap_pass": len(vwap_ranked), "edge_scored": len(edge_ranked),
             "model": model.get("model_id"), "threshold": model.get("threshold")}
 
 
-def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model) -> str:
+def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model, window=STANDARD_VWAP_WINDOW, rejects=None) -> str:
     f = lambda x, d=2: "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f"{x:,.{d}f}"
     lines = [f"# {date} 매매 방식별 선별 (g060)", "",
              f"- Select (규칙, g002 선별): {len(select)}종목",
-             f"- VWAP: {len(vwap)}종목 - 정규장 1분봉 09:05~15:20 중 VWAP 위 마감 비율 {VWAP_ABOVE_MIN:.0%} 이상, 마감가 > VWAP, "
-             f"10:00·15:20 완료 봉 필수, VWAP 10:00 대비 상승, 거래대금 {MIN_TURNOVER / 1e8:.0f}억 이상, {MIN_PRICE:,.0f}원 이상, 상한가 고정 제외",
+             f"- VWAP: {len(vwap)}종목",
              f"- Edge AI: {len(edge)}종목 - 모델 {model.get('model_id') or '-'} (기준 {f(model.get('threshold'), 3)}), "
              f"거래대금 상위 {pool_n}종목의 진입 트리거 지점 확률 (기준 통과 횟수 -> 상위 {EDGE_TOP_K}개 평균)",
              "- 겹치는 종목: Select 우선, VWAP / Edge AI 는 순위(순위 / 목록 길이)가 더 높은 쪽", "",
-             "## VWAP", "", "| # | 종목 | VWAP 위 비율 | 마감 / VWAP | 등락 | 거래대금(억) |", "|---|---|---|---|---|---|"]
+             "## VWAP", ""]
+    if window:
+        lines += [f"- {window.eval_from:%H:%M} 직후~{window.end:%H:%M} 및 마지막 1시간 완료 봉 수집률 각각 {VWAP_MIN_COVERAGE:.0%} 이상",
+                  f"- {window.anchor:%H:%M}·{window.end:%H:%M} 완료 봉 필수, VWAP 위 마감 비율 {VWAP_ABOVE_MIN:.0%} 이상, "
+                  f"마감가 > VWAP, VWAP {window.anchor:%H:%M} 대비 상승",
+                  f"- 거래대금 {MIN_TURNOVER / 1e8:.0f}억 이상, {MIN_PRICE:,.0f}원 이상, 유효 전일 종가 기준 상한가 근접 제외"]
+    else:
+        lines.append("- 평가 가능한 정규장 일정 없음")
+    if rejects:
+        labels = {"no_bars": "분봉 부족", "missing_eval_end": "종료 봉 누락", "missing_vwap_anchor": "기준 봉 누락",
+                  "sparse_bars": "수집률 부족", "missing_prev_close": "전일 종가 누락", "upper_limit": "상한가 근접",
+                  "price": "가격 미달", "turnover": "거래대금 미달", "above_ratio": "VWAP 위 비율 미달",
+                  "close_below_vwap": "종가 VWAP 이하", "vwap_not_rising": "VWAP 상승 미충족"}
+        counts = ", ".join(f"{labels.get(k, k)} {v}" for k, v in sorted(rejects.items()))
+        lines.append(f"- 제외 사유별 종목 수 (첫 탈락 조건) {counts}")
+    lines += ["", "| # | 종목 | VWAP 위 비율 | 전체 / 마지막 1시간 수집률 | 마감 / VWAP | 등락 | 거래대금(억) |",
+              "|---|---|---|---|---|---|---|"]
     for i, c in enumerate(vwap, 1):
         m = metrics.get(c, {})
-        lines.append(f"| {i} | {c} {names.get(c, '')} | {f(m.get('above', 0) * 100, 1)}% | {f(m.get('close_vs_vwap_pct'))}% | "
+        lines.append(f"| {i} | {c} {names.get(c, '')} | {f(m.get('above', 0) * 100, 1)}% | "
+                     f"{m.get('coverage', 0):.0%} / {m.get('late_coverage', 0):.0%} | {f(m.get('close_vs_vwap_pct'))}% | "
                      f"{f(m.get('rise_pct'))}% | {f(m.get('turnover', 0) / 1e8, 0)} |")
     lines += ["", "## Edge AI", "", "| # | 종목 | 기준 통과 | 상위 평균 | 최고 | 평가 지점 |", "|---|---|---|---|---|---|"]
     for i, c in enumerate(edge, 1):

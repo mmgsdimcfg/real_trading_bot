@@ -141,14 +141,15 @@ def _pct(a: float, b: float) -> float:
 # frames
 # ---------------------------------------------------------------------------
 
-def session_raw_1min(frame_1min: pd.DataFrame | None, trade_date) -> pd.DataFrame | None:
+def session_raw_1min(frame_1min: pd.DataFrame | None, trade_date, *,
+                     open_time=SESSION_OPEN, last_bar=SESSION_LAST_BAR) -> pd.DataFrame | None:
     """End-labeled OHLCV 1m bars of the KRX regular session on trade_date (no indicators)."""
     if frame_1min is None or len(frame_1min) == 0:
         return None
     idx = pd.DatetimeIndex(frame_1min.index)
     day = pd.Timestamp(trade_date).normalize()
     t = idx.time
-    mask = (idx.normalize() == day) & (t > SESSION_OPEN) & (t <= SESSION_LAST_BAR)
+    mask = (idx.normalize() == day) & (t > open_time) & (t <= last_bar)
     raw = frame_1min.loc[mask, ["open", "high", "low", "close", "volume"]]
     raw = raw[~raw.index.duplicated(keep="last")].sort_index()
     return None if raw.empty else raw

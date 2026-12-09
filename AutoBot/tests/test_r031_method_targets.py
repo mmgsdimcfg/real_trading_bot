@@ -355,6 +355,16 @@ class SplitTest(unittest.TestCase):
         cfg["include"]["vwap"] = ["000002"]
         self.assertEqual(r031.split_rule_head([f"{i:06d}" for i in range(1, 31)], cfg), [f"{i:06d}" for i in range(3, 28)])
 
+    def test_vwap_fill_counts_only_automatic_candidates_in_the_extra_slots(self):
+        cfg = r031.default_config()
+        vwap = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 118)]
+        self.assertEqual(r031.compose_split(picks(20), vwap[:6], [], cfg)["vwap_fill"], 0)
+        cfg["exclude"]["vwap"] = ["000101"]
+        cfg["include"]["vwap"] = ["999999"]
+        result = r031.compose_split(picks(20), vwap, [], cfg)
+        self.assertEqual(result["vwap_fill"], 1)
+        self.assertEqual(len(result["lists"]["vwap"]), 17)
+
     def test_split_rule_list_also_watches_the_vwap_targets(self):
         # [2026-12-05] (user) rule = Select head + the VWAP targets; rule-excluded codes stay out; watchlist / tick slots unchanged
         vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]

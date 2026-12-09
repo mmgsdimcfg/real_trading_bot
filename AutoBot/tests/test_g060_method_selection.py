@@ -3,6 +3,7 @@
 import sys
 import tempfile
 import unittest
+from datetime import time
 from pathlib import Path
 
 import numpy as np
@@ -49,8 +50,34 @@ def test_vwap_requires_actual_anchor_and_evaluation_end():
     assert g.vwap_ok(missing_anchor) == (False, "missing_vwap_anchor")
 
 
+def test_vwap_checks_full_and_late_session_coverage():
+    raw = _bars(np.linspace(10000, 11000, 380), [50000] * 380)
+    thin_full = g.vwap_metrics(raw.drop(raw.index[80:118]), 9800)
+    thin_late = g.vwap_metrics(raw.drop(raw.index[-15:-8]), 9800)
+    minimum = g.vwap_metrics(raw.drop(raw.index[80:111].union(raw.index[-15:-9])), 9800)
+    assert g.vwap_ok(thin_full) == (False, "sparse_bars")
+    assert g.vwap_ok(thin_late) == (False, "sparse_bars")
+    assert g.vwap_ok(minimum) == (True, "")
+
+
+def test_vwap_requires_a_valid_previous_close_for_price_limit():
+    raw = _bars(np.linspace(10000, 11000, 380), [50000] * 380)
+    for prev in (None, 0.0, -1.0, float("nan"), float("inf")):
+        assert g.vwap_ok(g.vwap_metrics(raw, prev)) == (False, "missing_prev_close")
+
+
+def test_vwap_uses_calendar_window_on_delayed_session():
+    window = g.vwap_window((time(10, 0), time(16, 30)))
+    assert (window.anchor, window.end, window.minutes, window.last_hour_minutes) == (time(11, 0), time(16, 20), 375, 60)
+    raw = _bars(np.linspace(10000, 11000, 380), [50000] * 380, start="2026-11-19 10:01")
+    assert g.vwap_ok(g.vwap_metrics(raw, 9800, window)) == (True, "")
+    assert g.vwap_ok(g.vwap_metrics(raw.iloc[:330], 9800, window)) == (False, "missing_eval_end")
+    assert g.vwap_window(None) is None
+
+
 def test_rank_vwap_by_share_then_turnover():
-    base = {"has_eval_end": True, "close": 5000.0, "vwap": 4900.0, "vwap_10": 4800.0, "rise_pct": 3.0}
+    base = {"has_eval_end": True, "coverage": 1.0, "late_coverage": 1.0,
+            "close": 5000.0, "vwap": 4900.0, "vwap_10": 4800.0, "rise_pct": 3.0}
     cands = {
         "000010": {**base, "above": 0.80, "turnover": 9e9},
         "000020": {**base, "above": 0.95, "turnover": 4e9},

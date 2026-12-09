@@ -447,15 +447,17 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     claim = include_claims(cfg)
     lists: dict[str, list[str]] = {}
     head = dict(sz)
-    vwap_fill = 0
+    vwap_extra_slots: list[str] = []
     for m in SPLIT_ORDER:
         ex = set(cfg["exclude"][m])
         if m == "vwap":
             # [2026-12-01] (user 2026-12-01) tick slots the rule list leaves empty (g002 s1 picks at most 20 < rule 25) go to VWAP:
             # the rule + VWAP tick budget (rule 25 + VWAP 15 = 40) stays used; never past what the rule size had reserved
-            vwap_fill = max(0, min(sz["rule"], TICK_CAP - sz["vwap"]) - len(lists["rule"]))
-            head["vwap"] = sz["vwap"] + vwap_fill
+            free_slots = max(0, min(sz["rule"], TICK_CAP - sz["vwap"]) - len(lists["rule"]))
+            head["vwap"] = sz["vwap"] + free_slots
         out = [c for c in full[m] if c not in ex and claim.get(c, m) == m][: head[m]]
+        if m == "vwap":
+            vwap_extra_slots = out[sz["vwap"]:]
         out += [c for c in cfg["include"][m] if c not in ex and c not in out and claim.get(c) == m]
         lists[m] = out
     lists = {m: lists[m] for m in METHODS}
@@ -490,7 +492,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         "tick_short": [c for c in order[TICK_CAP:] if c in set(lists["rule"]) or c in set(lists["vwap"])],
         "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),
         # [2026-12-01] VWAP targets added on the tick slots the rule list left empty
-        "vwap_fill": vwap_fill,
+        "vwap_fill": len(set(vwap_extra_slots).intersection(order[:TICK_CAP])),
         # [2026-12-05] VWAP targets the rule list watches too (SPLIT_RULE_WATCHES_VWAP)
         "rule_vwap": rule_vwap,
         # fewer than asked for: the selection had fewer symbols
