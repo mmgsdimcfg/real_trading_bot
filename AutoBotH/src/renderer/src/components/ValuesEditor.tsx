@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-09] type=feat - EditItem.readonlyNote: a read-only row says where the key is changed (설정 > 고급: the control tab keys)
  * - [2026-11-05] type=feat - r001 value editor (guide 2.2): one row per key - key + base/saved override + "미적용" mark, a widget
  *   picked by type (bool toggle, int/float/str input with a "= 0.40%" hint for *_PCT, list/dict JSON textarea), a [기본값] button
  *   (unset) and the row error (input error or the server's `rejected` message verbatim). Nothing is sent while typing:
@@ -25,6 +26,8 @@ export interface EditItem {
   editable: boolean;
   /** shown for read-only rows */
   current?: unknown;
+  /** [2026-12-09] why a row is read-only / where it is changed (shown instead of "읽기 전용") */
+  readonlyNote?: string;
 }
 
 /** [2026-12-01] how long a stored value may wait for the condition JSON before its draft is dropped anyway */
@@ -249,7 +252,7 @@ export function ValuesEditor({ items, ed, disabled, alerts }: { items: EditItem[
                     기본 {fmtValue(it.base)}
                     {pctHint(it.key, it.base) && ` (${pctHint(it.key, it.base).slice(2)})`}
                     {hasOverride && <b> · 저장값 {fmtValue(it.override)}</b>}
-                    {!it.editable && ' · 읽기 전용'}
+                    {!it.editable && (it.readonlyNote ? <> · 읽기 전용 - {it.readonlyNote}</> : ' · 읽기 전용')}
                   </div>
                   {alert && <div className="vblock">{alert}</div>}
                 </td>

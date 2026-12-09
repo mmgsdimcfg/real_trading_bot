@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-09] type=feat - (user 2026-12-09: 설정 창과 제어 창의 중복 정리) managedKeyNote(): the keys the control tab (and 설정 > 운용
+ *   시간) store with their own confirmations / r003-running locks are read-only in 설정 > 고급: 전체 설정값, with where to change them
  * - [2026-12-09] type=feat - 매매 시간 = 프리 | 정규장 | 애프터 each (user 2026-12-09): NxtState.pre / .regular = r001 *_NXT_PRE_TRADING /
  *   *_REGULAR_TRADING (NXT_PRE_KEYS / REGULAR_KEYS, undefined on an older server), *_NXT_TRADING = 애프터 now. methodSessionsOf /
  *   methodSessionsRunning (each switch as the method uses it), sessionChanges (the keys one stored choice writes)
@@ -50,6 +52,23 @@
 
 import { shellPath, shellQuote } from './shell';
 import type { EdgeLiveLimits, PaperExitState, PaperModeState } from './paper';
+import {
+  AUTO_SELL_KEY,
+  AUTO_SELL_SCOPE_KEY,
+  DAY_CLOSE_KEY,
+  EDGE_LIVE_KEY,
+  EDGE_LIVE_LIMIT_KEYS,
+  PAPER_KEY,
+  PAPER_LOG_ONLY_KEY,
+  RULE_BUY_KEY,
+  RULE_EXIT_KEYS,
+  RULE_VARIANT_KEY,
+  STRATEGY_KEY,
+  VWAP_EXIT_KEYS,
+  VWAP_LIVE_KEY,
+  VWAP_LIVE_LIMIT_KEYS,
+  VWAP_MODE_KEY,
+} from './paper';
 
 // ---- response types --------------------------------------------------------------------------
 
@@ -409,6 +428,17 @@ export const NXT_ALL_KEYS: string[] = [
   ...Object.values(NXT_PRE_KEYS),
   ...Object.values(REGULAR_KEYS),
 ];
+/** [2026-12-09] (user 2026-12-09) where a key is changed when a screen of its own stores it (with its confirmations, the draft / 적용 of
+ *  매매 시간 and the "r003 running" lock of the method switches): such keys are read-only in 설정 > 고급: 전체 설정값. null = editable there */
+export function managedKeyNote(key: string): string | null {
+  if (key === NXT_KEY) return '위 운용 시간에서 바꿉니다';
+  if (NXT_ALL_KEYS.includes(key) || key === DAY_CLOSE_KEY) return '제어 탭 매매 시간에서 바꿉니다';
+  const method = [PAPER_KEY, STRATEGY_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_VARIANT_KEY, EDGE_LIVE_KEY, VWAP_MODE_KEY, VWAP_LIVE_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY];
+  if (method.includes(key)) return '제어 탭 매매 방식에서 바꿉니다';
+  if ([...Object.values(RULE_EXIT_KEYS), ...Object.values(VWAP_EXIT_KEYS)].includes(key)) return '제어 탭 청산 방식에서 바꿉니다';
+  if ([...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(VWAP_LIVE_LIMIT_KEYS)].includes(key)) return '제어 탭 실제 주문 한도에서 바꿉니다';
+  return null;
+}
 /** r001 MORNING_NXT_START / REGULAR_START */
 export const NXT_OPEN = '08:00';
 export const REGULAR_OPEN = '09:00';
