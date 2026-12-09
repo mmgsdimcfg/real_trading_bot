@@ -2,6 +2,12 @@
 
 # Update log
 # - [2026-12-09] type=feat owner=claude
+#     summary: (사용자 요청) 매매 시간 = 프리 | 정규장 | 애프터 각각 켜기 / 끄기 (방식별). *_NXT_TRADING 은 이제 애프터(NXT 장후)만 정하고,
+#       *_NXT_PRE_TRADING(프리, 기본 False) / *_REGULAR_TRADING(정규장 신규 매수, 기본 True) 신설. 기본값 = 정규장 + 애프터 (사용자 결정):
+#       EDGE_NXT_TRADING / VWAP_NXT_TRADING 기본 False -> True. 정규장 OFF 는 신규 매수만 멈춘다 (보유분 손절 / 익절 / 청산은 계속, 사용자 결정).
+#     impact: live (r003 재시작 후). 저장된 설정(live_overrides)은 그대로 - 프리는 새 키라 기본(꺼짐)을 따른다
+#     compatibility: backward-compatible (롤백: *_NXT_PRE_TRADING=True 면 종전 '프리 / 애프터 + 정규장')
+# - [2026-12-09] type=feat owner=claude
 #     summary: (사용자 결정 "정규장만 진입으로 명시", 규칙 조건 검토 결함 5) RULE_NXT_NEW_ENTRY = False 신설 - 규칙 매매 NXT 신규 매수 끔.
 #       RULE_NXT_TRADING 은 보유분의 NXT 매도 / 청산만 정한다. 틱 소스가 KRX 뿐이라 NXT 규칙 매수는 원래 한 번도 나지 않았다.
 #     impact: 없음 (동작 그대로) - NXT 세션의 규칙 매수 반려가 FEED_STALE 대신 진입 시간(_001)으로 남는다
@@ -1961,14 +1967,26 @@ ENABLE_NXT_TRADING = True
 #   Edge AI: 보유분의 NXT 시간 청산 / 19:59:50 당일 청산 / 가상 매매의 NXT 판정. 실제 신규 매수는 정규장만 (모델이 정규장 1분봉만 씀).
 #   VWAP: 장전 08:00~08:40 신규 매수(VWAP_LIVE_NXT_PRE_ENTRY_START/_END, NXT 매도1호가 지정가) / 보유분 NXT 청산 / 19:59:50 당일 청산.
 #   AutoBotH 제어 > 매매 방식 카드의 "매매 시간" (맨 위 "매매 시간" 은 세 값을 한 번에 바꿈). r003 재시작 후 적용.
+# [2026-12-09] (사용자 요청: 프리 | 정규장 | 애프터 각각) *_NXT_TRADING = 애프터 (15:30~20:00 NXT 장후 매매 / 19:59:50 당일 청산).
+#   그 전에는 프리와 애프터를 함께 정했다. 프리는 아래 *_NXT_PRE_TRADING, 정규장 신규 매수는 *_REGULAR_TRADING.
 RULE_NXT_TRADING = True
 # [2026-12-09] (규칙 조건 검토 결함 5, 사용자 결정 "정규장만 진입으로 명시") 규칙 매매의 NXT 세션 신규 매수. False: 신규 매수는 정규장만
 #   (RULE_NXT_TRADING 이 켜져 있어도 - 그 값은 보유분의 NXT 매도 / 19:59:50 청산만 정한다). 규칙 트리거의 틱은 KRX 파일(r013)만 읽어
 #   NXT 세션에는 늘 TICK_ABSTAIN_FEED_STALE 로 막혔다(11~12월 규칙 매수 모두 09:00~15:30). 지금 동작을 이름으로 남긴 것. True 로
 #   켜도 NXT 틱 연결 없이는 여전히 매수되지 않는다.
 RULE_NXT_NEW_ENTRY = False
-EDGE_NXT_TRADING = False
-VWAP_NXT_TRADING = False
+EDGE_NXT_TRADING = True    # [2026-12-09] 기본 False -> True (사용자: 기본값 = 정규장 + 애프터)
+VWAP_NXT_TRADING = True    # [2026-12-09] 기본 False -> True
+# [2026-12-09] (사용자 요청) 프리 = NXT 장전 08:00~08:50 의 매매 (그 방식의 신규 매수 / 보유분 매도). False(기본) = 장전에는 주문 없음.
+#   ENABLE_NXT_SESSION / ENABLE_NXT_TRADING 도 켜져 있어야 한다. 규칙 신규 매수는 RULE_NXT_NEW_ENTRY, Edge AI 실제 신규 매수는 정규장만인 것은 그대로.
+RULE_NXT_PRE_TRADING = False
+EDGE_NXT_PRE_TRADING = False
+VWAP_NXT_PRE_TRADING = False
+# [2026-12-09] (사용자 요청, '신규 매수만 중단' 결정) 정규장 = 정규장 신규 매수. False = 그 방식은 정규장에 새로 사지 않는다
+#   (실제 / 가상 모두). 보유분의 손절 / 익절 / 시간 청산과 15:20 당일 청산은 계속한다. 기본 True.
+RULE_REGULAR_TRADING = True
+EDGE_REGULAR_TRADING = True
+VWAP_REGULAR_TRADING = True
 MORNING_NXT_START = dt_time(8, 0)
 MORNING_NXT_END = dt_time(8, 50)
 REGULAR_START = dt_time(9, 0)

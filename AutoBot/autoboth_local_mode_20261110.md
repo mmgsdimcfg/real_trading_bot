@@ -787,3 +787,20 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   종전대로 자기 horizon 을 쓴다. 모델은 horizon 으로 학습됐으므로 끄면 학습 조건과 실제 보유가 달라진다(사용자 확인 후 결정).
 - 가상 상태 파일 `edge_only_status_<date>.json` 에 `time_exit` (bool). 앱 가상 매매 상태 줄은 꺼져 있으면 "시간 청산 꺼짐".
 - 앱(2.3.74_001 / 1.1.47_001): 매매 방식 설정 Edge AI "매수 신호 · 가상 매매" 에 `EDGE_TIME_EXIT`. r003 재시작 후 적용.
+
+## 매매 시간 프리 | 정규장 | 애프터 따로 (2026-12-09, 사용자 "각각 on/off, 기본값은 정규장과 애프터만")
+
+- 신규 r001 `RULE_ / EDGE_ / VWAP_NXT_PRE_TRADING`(기본 False) = 프리(NXT 장전 08:00~08:50), `RULE_ / EDGE_ / VWAP_REGULAR_TRADING`
+  (기본 True) = 정규장 신규 매수. 기존 `*_NXT_TRADING` 은 이제 애프터(15:30~20:00, 19:59:50 당일 청산)만 뜻한다.
+  `EDGE_NXT_TRADING` / `VWAP_NXT_TRADING` 기본값 False -> True (코드 기본값만 - 저장된 live_overrides 는 그대로).
+  `ENABLE_NXT_SESSION` / `ENABLE_NXT_TRADING` 은 종전대로 세 방식 위 전체 스위치(`nxt_trading_enabled()` 에 프리 값도 포함).
+- r003: `nxt_trading_for(m)` = 애프터, `nxt_pre_trading_for(m)` = 프리, `nxt_session_trading_for(m, now)` = 지금 NXT 세션(오전 = 프리,
+  오후 = 애프터)의 값, `regular_trading_for(m)`. 정규장 꺼짐 = 정규장 신규 매수만 막음(`is_new_entry_allowed`) - 보유분 손절 · 익절 ·
+  시간 청산 · 당일 청산은 계속. 가상 러너(r022 / r029)는 `entry_sessions` 로 꺼진 세션의 가상 매수를 안 하고(로그 "매매 시간 꺼짐"),
+  `nxt_close` = 애프터 값으로 19:59:50 청산 여부를 정한다. 시작 로그 `매매 시간 | 규칙 정규장+애프터 / ...`.
+- r016 계약 변경 없음(키 6개 추가): 앱은 `get` 에 여섯 키를 더 읽고(`NXT_ALL_KEYS`), 세 개가 모두 있을 때만 프리 / 정규장을 따로 다룬다
+  (옛 서버: 프리 = 애프터, 정규장 켜짐, 해당 버튼 꺼짐). 쓰기는 `set` 한 번(`sessionChanges`: 세 방식의 애프터 / 프리 / 정규장 +
+  `ENABLE_NXT_TRADING` = 프리 · 애프터 중 하나라도 켜짐, 켜질 때 `ENABLE_NXT_SESSION` 도 켬). r003 재시작 후 적용.
+- 앱(AutoBotH 2.3.78 / AutoBotHtsH 1.1.52): 제어 > 매매 시간 줄 = 개별 / 일괄(그대로) + 프리 | 정규장 | 애프터 토글(세 방식 일괄, 방식마다
+  다르면 점선) + 당일 청산 켬 / 끔 + 오른쪽 "적용". 세 가지는 바꿔도 바로 저장되지 않고, 바뀐 것이 있으면 "적용" 이 켜지며 빨간 테두리가
+  된다(확인 창에 바뀌는 항목 목록). 각 방식 카드의 매매 시간도 프리 | 정규장 | 애프터 토글(개별일 때).

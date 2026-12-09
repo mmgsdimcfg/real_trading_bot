@@ -1345,6 +1345,14 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tm-sec.tm-hours-bulk .seg.tm-hours-seg button { opacity: 0.55; }
 .tm-sec.tm-hours-bulk .seg.tm-hours-seg .badge-warn { opacity: 1; }
 .tm-hours .tm-hours-gap { margin-left: 14px; }
+/* [2026-12-09] (user 2026-12-09) 프리 | 정규장 | 애프터 each on / off; mixed = the methods differ (일괄 row) */
+.seg.tm-sess-seg button.mixed { border-color: var(--primary-bg); border-style: dashed; }
+/* [2026-12-09] 적용: disabled until something changed, then enabled with a red frame */
+.tm-hours .tm-apply-box { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.tm-hours .tm-apply { min-width: 64px; border: 1px solid var(--border); border-radius: 8px; }
+.tm-hours .tm-apply:disabled { opacity: 0.45; cursor: default; }
+.tm-hours .tm-apply.dirty:not(:disabled) { border: 2px solid var(--st-fail, #e5484d); color: var(--st-fail, #e5484d); font-weight: 600; }
+.tm-hours .tm-hours-note { flex-basis: 100%; }
 .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .unit-card dl, .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: 12.5px; }
 .unit-card dt, .method-side dt { color: var(--text-3); white-space: nowrap; }

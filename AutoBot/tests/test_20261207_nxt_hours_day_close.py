@@ -84,7 +84,8 @@ class R003WindowTest(unittest.TestCase):
         r = self.r003
         d = datetime(2026, 12, 7)
         with mock.patch.object(r, "nxt_trading_for", lambda m: True), mock.patch.object(r, "ENABLE_NXT_SESSION", True), \
-                mock.patch.object(r001, "VWAP_NXT_TRADING", True):
+                mock.patch.object(r, "nxt_pre_trading_for", lambda m: True), \
+                mock.patch.object(r001, "VWAP_NXT_TRADING", True):   # [2026-12-09] 프리 is its own switch
             self.assertTrue(r._vwap_nxt_entry_now("vwap", d.replace(hour=8, minute=20), True))
             self.assertFalse(r._vwap_nxt_entry_now("vwap", d.replace(hour=8, minute=45), True))
             self.assertFalse(r._vwap_nxt_entry_now("vwap", d.replace(hour=15, minute=33), True))

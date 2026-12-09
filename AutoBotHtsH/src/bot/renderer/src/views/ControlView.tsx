@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-09] type=feat - (user 2026-12-09) 매매 시간 = 프리 | 정규장 | 애프터 each on / off (top row: all three methods, 일괄;
+ *   cards: per method, 개별). 개별 / 일괄, the sessions and 당일 청산 are a draft now: the 적용 button (disabled while nothing changed,
+ *   enabled with a red frame otherwise) stores them in one r016 set (confirm dialog lists the changes); 취소 drops the draft
  * - [2026-12-09] type=feat - 규칙 매매 카드 매매 시간에도 "실제 신규 매수는 정규장만" (server r001 RULE_NXT_NEW_ENTRY=False: NXT 세션은
  *   보유분 매도 / 청산만, 규칙 조건 검토 결함 5)
  * - [2026-12-06] type=feat - (user 2026-12-06: 수동 지정 익절 / 손절은 모두 삭제, 학습으로 도출한 값을 쓴다) Edge AI 카드의 청산 방식 입력칸
@@ -96,12 +99,18 @@ import {
   fmtValue,
   historyText,
   lastExitText,
-  NXT_KEY,
-  NXT_TRADE_KEY,
-  NXT_METHOD_KEYS,
   methodNxtOn,
-  methodNxtRunning,
+  methodSessionsOf,
+  methodSessionsRunning,
+  sameSessions,
+  sessionChanges,
+  sessionsKo,
+  SESSION_HOURS,
+  SESSION_KEYS,
+  SESSION_KO,
+  type MethodSessions,
   type NxtMethod,
+  type TradeSession,
   pctHint,
   pendingCount,
   RISK_PROFILES,
@@ -626,19 +635,19 @@ export function ControlView() {
   // [2026-11-29] 매매 시간: orders in the NXT sessions too (ENABLE_NXT_TRADING, needs the monitoring hours ENABLE_NXT_SESSION)
   // [2026-12-04] (user 2026-12-04) per method (RULE_ / EDGE_ / VWAP_NXT_TRADING) - the top row applies one choice to all three
   const nxt = control.nxt;
-  const nxtTrade = nxt?.trade;
-  const nxtMethods = nxt?.methods;
-  const hoursOf = (m: NxtMethod) => methodNxtOn(nxt, m);
-  const hoursRunningOf = (m: NxtMethod) => (nxt && st?.running ? methodNxtRunning(nxt, m) : null);
+  const hoursOf = (m: NxtMethod) => methodNxtOn(nxt, m); // the stored 애프터 (the close texts of the exit dialogs)
+  // [2026-12-09] (user 2026-12-09) 매매 시간 = 프리 | 정규장 | 애프터 each, per method. 개별 / 일괄, the sessions and 당일 청산 are edited
+  // as a draft; 적용 (enabled with a red frame only while the draft differs from what is stored) stores them in one r016 set
+  const storedSessions = useMemo(
+    () => Object.fromEntries(HOURS_METHODS.map((m) => [m, methodSessionsOf(nxt, m)])) as Record<NxtMethod, MethodSessions>,
+    [nxt],
+  );
+  const sessionsSame = (all: Record<NxtMethod, MethodSessions>) => HOURS_METHODS.every((m) => sameSessions(all[m], all[HOURS_METHODS[0]]));
+  const hoursRunningOf = (m: NxtMethod) => (nxt && st?.running ? methodSessionsRunning(nxt, m) : null);
   const hoursPendingOf = (m: NxtMethod) => {
     const r = hoursRunningOf(m);
-    return r !== null && r !== hoursOf(m);
+    return r !== null && !sameSessions(r, storedSessions[m]);
   };
-  const hoursEach = HOURS_METHODS.map(hoursOf);
-  /** some method trades the NXT sessions (the common close text: NXT symbols at 19:59:50) */
-  const hoursAll = hoursEach.some(Boolean);
-  /** the top row: the one choice of all three (null = the methods differ) */
-  const hoursSame: boolean | null = hoursEach.every((v) => v === hoursEach[0]) ? hoursEach[0] : null;
   const hoursPending = HOURS_METHODS.some(hoursPendingOf);
   // [2026-12-04] (user 2026-12-04) 매매 시간 개별 / 일괄: 일괄 = the top row sets all three (card rows off), 개별 = each card (top row off).
   // A view choice only (kept in localStorage); with no choice yet it follows the stored values (they differ -> 개별)
@@ -646,114 +655,127 @@ export function ControlView() {
     const v = localStorage.getItem('ctl.hoursMode');
     return v === 'bulk' || v === 'each' ? v : null;
   });
-  const hoursMode: 'bulk' | 'each' = hoursModePick ?? (hoursSame === null ? 'each' : 'bulk');
-  const pickHoursMode = (m: 'bulk' | 'each') => {
-    setHoursModePick(m);
-    localStorage.setItem('ctl.hoursMode', m);
-  };
+  const storedMode: 'bulk' | 'each' = hoursModePick ?? (sessionsSame(storedSessions) ? 'bulk' : 'each');
   // [2026-12-03] (user 2026-12-03) 당일 청산 (server DAY_CLOSE_ENABLED): with 매매 시간 it decides when / whether holdings close for the day
   const dayCloseSt = control.dayClose;
   const dayCloseOn = dayCloseSt ? dayCloseSt.effective !== 'false' : true;
   const dayClosePending = !!dayCloseSt && !!st?.running && dayCloseSt.running !== null && (dayCloseSt.running !== 'false') !== dayCloseOn;
+  const [hoursDraft, setHoursDraft] = useState<HoursDraft | null>(null);
+  const view: HoursDraft = hoursDraft ?? { mode: storedMode, sessions: storedSessions, dayClose: dayCloseOn };
+  const hoursMode = view.mode;
+  const sessChanged = !!hoursDraft && HOURS_METHODS.some((m) => !sameSessions(hoursDraft.sessions[m], storedSessions[m]));
+  const dayCloseChanged = !!hoursDraft && !!dayCloseSt && hoursDraft.dayClose !== dayCloseOn;
+  const modeChanged = !!hoursDraft && hoursDraft.mode !== storedMode;
+  const hoursDirty = sessChanged || dayCloseChanged || modeChanged;
+  const editHours = (fn: (d: HoursDraft) => HoursDraft) => setHoursDraft(fn(view));
+  const viewSame = sessionsSame(view.sessions);
   // [2026-12-04 Codex] the methods differ: each one's close time
-  const closeTextFor = (dayOn: boolean) =>
-    hoursSame !== null || !dayOn ? closeTextOf(hoursAll, dayOn) : `당일 청산 - ${HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${closeChipOf(hoursOf(m), true)}`).join(' · ')}`;
-  const closeText = closeTextFor(dayCloseOn);
-  const setDayClose = async (on: boolean) => {
-    if (!dayCloseSt || on === dayCloseOn) return;
-    const text = on
-      ? `규칙 · Edge AI · VWAP 매매 보유분을 매매 시간 끝에 정리합니다: ${closeTextFor(true)}.`
-      : '당일 청산을 하지 않습니다. 보유분은 다음 날로 넘어가고, 다음 날에도 봇이 각 방식의 청산 기준(손절 · 익절 · 보유 시간 등)으로 관리합니다.\n'
-        + '보유 시간 기준은 날을 넘겨 계산되므로 다음 날 장 시작 뒤 바로 시간 청산될 수 있습니다. 가상 매매 보유도 같이 다음 날로 넘어갑니다 (다음 날 기록에 이어서 표시).';
-    if (!window.confirm(`당일 청산: ${on ? '켬' : '끔'}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
-    setModeBusy(true);
-    try {
-      const r = await window.api.ctlSet({ [DAY_CLOSE_KEY]: on }, { quick: true });
-      const rej = r.data?.rejected?.[DAY_CLOSE_KEY];
-      if (!r.ok || rej) window.alert(`당일 청산 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
-      else bumpHistory();
-    } finally {
-      setModeBusy(false);
-    }
+  const closeTextWith = (sessions: Record<NxtMethod, MethodSessions>, dayOn: boolean) =>
+    sessionsSame(sessions) || !dayOn
+      ? closeTextOf(HOURS_METHODS.some((m) => sessions[m].after), dayOn)
+      : `당일 청산 - ${HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${closeChipOf(sessions[m].after, true)}`).join(' · ')}`;
+  const closeText = closeTextWith(storedSessions, dayCloseOn);
+  /** a server without the 프리 / 정규장 keys (older code): those buttons are off */
+  const sessKnown = (k: TradeSession) => (k === 'after' ? !!nxt : k === 'pre' ? !!nxt?.pre : !!nxt?.regular);
+  const toggleBulk = (k: TradeSession) =>
+    editHours((d) => {
+      const allOn = HOURS_METHODS.every((m) => d.sessions[m][k]);
+      return { ...d, sessions: Object.fromEntries(HOURS_METHODS.map((m) => [m, { ...d.sessions[m], [k]: !allOn }])) as Record<NxtMethod, MethodSessions> };
+    });
+  const toggleMethod = (m: NxtMethod, k: TradeSession) => editHours((d) => ({ ...d, sessions: { ...d.sessions, [m]: { ...d.sessions[m], [k]: !d.sessions[m][k] } } }));
+  /** the top row: true = every method on, false = none, null = the methods differ */
+  const bulkValue = (k: TradeSession): boolean | null => {
+    const vals = HOURS_METHODS.map((m) => view.sessions[m][k]);
+    return vals.every(Boolean) ? true : vals.some(Boolean) ? null : false;
   };
-  const setHours = async (all: boolean) => {
-    // [2026-12-04 Codex] nothing to store only when every stored key already says so (a common switch off can hide a method's true)
-    const stored = nxtMethods
-      ? HOURS_METHODS.every((m) => nxtMethods[m].effective === all) && (!nxtTrade || nxtTrade.effective === all) && (!all || nxt?.effective)
-      : all === hoursSame;
-    if (!nxt || stored) return;
-    if (!all && !nxtTrade) return void window.alert('서버가 매매 시간 설정(ENABLE_NXT_TRADING)을 모릅니다. 서버 코드 갱신 후 바꿀 수 있습니다.');
-    const text = (nxtMethods ? '규칙 · Edge AI · VWAP 매매 모두에 같은 매매 시간을 적용합니다 (각 카드에서 방식별로 다시 바꿀 수 있습니다).\n\n' : '')
-      + (all
-      ? '프리 / 애프터(NXT 08:00~08:50, 15:30~20:00)와 정규장 모두에서 매매합니다. Edge AI 의 실제 신규 매수는 정규장에서만 합니다 (모델 미지원).\n'
-        + (dayCloseOn ? 'NXT 거래 가능 종목은 19:59:50 에, 나머지는 15:20 에 당일 청산합니다 (규칙 · Edge AI · VWAP 공통).' : '당일 청산은 꺼져 있습니다 (다음 날에도 청산 기준으로 관리).')
-        + (nxt.effective ? '' : '\n\n모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).')
-      : '정규장(09:00~15:30)에서만 매매합니다. NXT 시간에는 주문이 나가지 않고, ' + (dayCloseOn ? '보유분은 15:20 에 당일 청산합니다.\n' : '당일 청산은 꺼져 있어 보유분은 다음 날 정규장에서 관리합니다.\n')
-        + '정규장 밖에서는 손절도 나가지 않습니다.\n\n'
-        + '차트 · 현재가 등 조회 화면과 모니터링 시간은 그대로입니다.');
-    if (!window.confirm(`매매 시간 (일괄): ${HOURS_KO(all)}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
-    setModeBusy(true);
-    try {
+  const sessionButtons = (value: (k: TradeSession) => boolean | null, disabled: boolean, onToggle: (k: TradeSession) => void, cls: string, scope: string) => (
+    <span className={`seg tm-sess-seg${cls}`}>
+      {SESSION_KEYS.map((k) => {
+        const v = value(k);
+        return (
+          <button
+            key={k}
+            type="button"
+            className={v === true ? 'on' : v === null ? 'mixed' : ''}
+            aria-pressed={v === true}
+            disabled={disabled || !sessKnown(k)}
+            title={
+              !sessKnown(k)
+                ? '서버가 이 설정(프리 / 정규장 따로)을 모릅니다 - 서버 코드 갱신 후 바꿀 수 있습니다'
+                : `${scope} ${SESSION_KO[k]} ${SESSION_HOURS[k]} ${v === null ? '(방식마다 다름) ' : ''}- 누르면 ${v === true ? '끄기' : '켜기'}. ${SESSION_NOTE[k]}`
+            }
+            onClick={() => onToggle(k)}
+          >
+            {SESSION_KO[k]}
+          </button>
+        );
+      })}
+    </span>
+  );
+  const applyHours = async () => {
+    if (!hoursDraft || !hoursDirty) return;
+    if (sessChanged && (!nxt || !nxt.methods)) {
+      return void window.alert('서버가 방식별 매매 시간 설정(RULE_ / EDGE_ / VWAP_NXT_TRADING)을 모릅니다. 서버 코드 갱신 후 바꿀 수 있습니다.');
+    }
+    const lines: string[] = [];
+    if (modeChanged) lines.push(`보기: ${HOURS_MODE_KO[storedMode]} -> ${HOURS_MODE_KO[hoursDraft.mode]} (화면 선택 - 서버 설정은 그대로)`);
+    for (const m of HOURS_METHODS) {
+      if (!sameSessions(hoursDraft.sessions[m], storedSessions[m])) lines.push(`${METHOD_HOURS_KO[m]}: ${sessionsKo(storedSessions[m])} -> ${sessionsKo(hoursDraft.sessions[m])}`);
+    }
+    if (dayCloseChanged) lines.push(`당일 청산: ${dayCloseOn ? '켬' : '끔'} -> ${hoursDraft.dayClose ? '켬' : '끔'}`);
+    const notes: string[] = [];
+    if (sessChanged) {
+      if (HOURS_METHODS.some((m) => !hoursDraft.sessions[m].regular)) notes.push('정규장을 끈 방식은 정규장에 새로 사지 않습니다 (실제 · 가상). 보유분의 손절 · 익절 · 시간 청산과 당일 청산은 계속합니다.');
+      if (HOURS_METHODS.some((m) => !hoursDraft.sessions[m].pre && !hoursDraft.sessions[m].after)) notes.push('프리 · 애프터를 모두 끈 방식은 NXT 시간에 주문하지 않습니다 (정규장 밖에서는 손절도 나가지 않음).');
+      if (HOURS_METHODS.some((m) => hoursDraft.sessions[m].pre || hoursDraft.sessions[m].after)) notes.push('규칙 매매와 Edge AI 의 실제 신규 매수는 정규장에서만 합니다 (NXT 시간은 보유분 매도 · 청산, Edge AI 는 가상 판정).');
+      if (nxt && !nxt.effective && HOURS_METHODS.some((m) => hoursDraft.sessions[m].pre || hoursDraft.sessions[m].after)) notes.push('모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).');
+    }
+    if (sessChanged || dayCloseChanged) notes.push(`${closeTextWith(hoursDraft.sessions, hoursDraft.dayClose)}.`);
+    const server = sessChanged || dayCloseChanged;
+    if (!window.confirm(`매매 시간 적용\n\n${lines.join('\n')}${notes.length ? `\n\n${notes.join('\n')}` : ''}${server ? '\n\nr003 재시작 후부터 적용됩니다.' : ''}\n\n적용할까요?`)) return;
+    if (server) {
       const changes: Record<string, boolean> = {};
-      if (nxtTrade) changes[NXT_TRADE_KEY] = all;
-      if (nxtMethods) for (const m of HOURS_METHODS) changes[NXT_METHOD_KEYS[m]] = all;
-      if (all && !nxt.effective) changes[NXT_KEY] = true;
-      const r = await window.api.ctlSet(changes, { quick: true }); // [2026-12-01] NXT is in the quick re-read
-      const rej = Object.values(r.data?.rejected || {})[0];
-      if (!r.ok || rej) window.alert(`매매 시간을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
-      else bumpHistory();
-    } finally {
-      setModeBusy(false);
+      if (sessChanged && nxt) Object.assign(changes, sessionChanges(nxt, hoursDraft.sessions));
+      if (dayCloseChanged) changes[DAY_CLOSE_KEY] = hoursDraft.dayClose;
+      setModeBusy(true);
+      try {
+        const r = await window.api.ctlSet(changes, { quick: true }); // [2026-12-01] NXT is in the quick re-read
+        const rej = Object.values(r.data?.rejected || {})[0];
+        if (!r.ok || rej) return void window.alert(`매매 시간을 적용하지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+        bumpHistory();
+      } finally {
+        setModeBusy(false);
+      }
     }
+    if (modeChanged || hoursModePick === null) {
+      setHoursModePick(hoursDraft.mode);
+      localStorage.setItem('ctl.hoursMode', hoursDraft.mode);
+    }
+    setHoursDraft(null);
   };
-  /** [2026-12-04] one method's 매매 시간. Switching the common NXT switches on for it keeps the other methods as they show now */
-  const setMethodHours = async (m: NxtMethod, all: boolean) => {
-    if (!nxt || all === hoursOf(m)) return;
-    if (!nxtMethods) {
-      return void window.alert('서버가 방식별 매매 시간 설정(RULE_ / EDGE_ / VWAP_NXT_TRADING)을 모릅니다. 서버 코드 갱신 후 바꿀 수 있습니다.\n(위 "매매 시간 · 일괄" 은 지금도 쓸 수 있습니다)');
-    }
-    const text = (all ? METHOD_HOURS_ON[m] : `${METHOD_HOURS_KO[m]}는 정규장(09:00~15:30)에서만 매매합니다. NXT 시간에는 이 방식의 주문이 나가지 않습니다.`)
-      + `\n${closeTextOf(all, dayCloseOn)} (이 방식 보유분).`
-      + (all && !nxt.effective ? '\n\n모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).' : '');
-    if (!window.confirm(`${METHOD_HOURS_KO[m]} 매매 시간: ${HOURS_KO(all)}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
-    const changes: Record<string, boolean> = { [NXT_METHOD_KEYS[m]]: all };
-    if (all && (!nxt.effective || (nxtTrade && !nxtTrade.effective))) {
-      // the common switches were off: every method showed 정규장만 - the others keep it
-      for (const o of HOURS_METHODS) if (o !== m) changes[NXT_METHOD_KEYS[o]] = false;
-      if (nxtTrade && !nxtTrade.effective) changes[NXT_TRADE_KEY] = true;
-      if (!nxt.effective) changes[NXT_KEY] = true;
-    }
-    setModeBusy(true);
-    try {
-      const r = await window.api.ctlSet(changes, { quick: true });
-      const rej = Object.values(r.data?.rejected || {})[0];
-      if (!r.ok || rej) window.alert(`매매 시간을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
-      else bumpHistory();
-    } finally {
-      setModeBusy(false);
-    }
-  };
-  /** [2026-12-04] the 매매 시간 section of a method card */
+  /** [2026-12-04] the 매매 시간 section of a method card ([2026-12-09] 프리 | 정규장 | 애프터) */
   const hoursRow = (m: NxtMethod) => {
-    const on = hoursOf(m);
-    const chip = closeChipOf(on, dayCloseOn);
+    const s = view.sessions[m];
+    const chip = closeChipOf(s.after, view.dayClose);
     const run = hoursRunningOf(m);
     const off = busy || !connected || modeBusy || !nxt || hoursMode === 'bulk';
+    const changed = !!hoursDraft && !sameSessions(s, storedSessions[m]);
+    const hours = SESSION_KEYS.filter((k) => s[k]).map((k) => SESSION_HOURS[k]).join(' · ') || '매매 안 함';
     return (
       <div className={`tm-sec${hoursMode === 'bulk' ? ' tm-hours-bulk' : ''}`}>
         <div className="tm-lab">
-          매매 시간 <i>{on ? '08:00~19:59' : '09:00~15:20'} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}{(m === 'edge' || m === 'rule') && on ? ' · 실제 신규 매수는 정규장만' : ''}{hoursMode === 'bulk' ? ' · 일괄 설정 중 (위 매매 시간에서 "개별" 을 고르면 바꿀 수 있습니다)' : ''}</i>
+          매매 시간{' '}
+          <i>
+            {hours} · {chip === '안 함' ? '당일 청산 안 함' : `당일 청산 ${chip}`}
+            {(m === 'edge' || m === 'rule') && (s.pre || s.after) ? ' · 실제 신규 매수는 정규장만' : ''}
+            {!s.regular ? ' · 정규장 신규 매수 안 함 (보유분 청산은 계속)' : ''}
+            {hoursMode === 'bulk' ? ' · 일괄 설정 중 (위 매매 시간에서 "개별" 을 고르면 바꿀 수 있습니다)' : ''}
+          </i>
         </div>
         <div className="tm-hours-line">
-          <div className="seg tm-hours-seg" title={`서버 ${NXT_METHOD_KEYS[m]} - 프리 / 애프터 포함은 위 일괄 설정의 공통 스위치(ENABLE_NXT_SESSION / ENABLE_NXT_TRADING)도 켜져 있어야 합니다`}>
-            <button type="button" className={nxt && !on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, false)}>
-              정규장만
-            </button>
-            <button type="button" className={on ? 'on' : ''} disabled={off} onClick={() => void setMethodHours(m, true)}>
-              프리 / 애프터 + 정규장
-            </button>
-          </div>
-          {run !== null && run !== on && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {HOURS_KO(run)})</span>}
+          {sessionButtons((k) => s[k], off, (k) => toggleMethod(m, k), ' tm-hours-seg', METHOD_HOURS_KO[m])}
+          {changed && <span className="badge-warn">위 "적용" 을 눌러야 저장됩니다</span>}
+          {run !== null && !sameSessions(run, storedSessions[m]) && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {sessionsKo(run)})</span>}
         </div>
       </div>
     );
@@ -1089,41 +1111,41 @@ export function ControlView() {
         <MethodCards units={units} botRunning={st ? !!st.running : null} disabled={busy || !connected || modeBusy} setUnit={setUnit} onStored={bumpHistory} />
         <div className="tm-hours">
           <b title="개별 = 아래 각 카드의 매매 시간에서 방식별로 · 일괄 = 여기서 규칙 · Edge AI · VWAP 매매에 한 번에">매매 시간</b>
-          <span className="seg" title="개별: 각 카드에서 방식별로 정합니다 (이 줄의 일괄 버튼은 꺼짐) · 일괄: 이 줄에서 세 방식에 한 번에 정합니다 (카드의 매매 시간은 꺼짐). 화면 선택일 뿐 서버 설정은 바꾸지 않습니다">
-            <button type="button" className={hoursMode === 'each' ? 'on' : ''} onClick={() => pickHoursMode('each')}>
+          <span className="seg" title="개별: 각 카드에서 방식별로 정합니다 (이 줄의 프리 / 정규장 / 애프터는 꺼짐) · 일괄: 이 줄에서 세 방식에 한 번에 정합니다 (카드의 매매 시간은 꺼짐). 화면 선택일 뿐 서버 설정은 바꾸지 않습니다">
+            <button type="button" className={hoursMode === 'each' ? 'on' : ''} onClick={() => editHours((d) => ({ ...d, mode: 'each' }))}>
               개별
             </button>
-            <button type="button" className={hoursMode === 'bulk' ? 'on' : ''} onClick={() => pickHoursMode('bulk')}>
+            <button type="button" className={hoursMode === 'bulk' ? 'on' : ''} onClick={() => editHours((d) => ({ ...d, mode: 'bulk' }))}>
               일괄
             </button>
           </span>
-          <span className={`seg${hoursMode === 'each' ? ' dis' : ''}`} title="세 방식 모두에 적용: 서버 RULE_ / EDGE_ / VWAP_NXT_TRADING + ENABLE_NXT_TRADING (프리 / 애프터 포함은 모니터링 시간 ENABLE_NXT_SESSION 도 필요)">
-            <button type="button" className={nxt && hoursSame === false ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt || hoursMode === 'each'} onClick={() => void setHours(false)}>
-              정규장만
-            </button>
-            <button type="button" className={hoursSame === true ? 'on' : ''} disabled={busy || !connected || modeBusy || !nxt || hoursMode === 'each'} onClick={() => void setHours(true)}>
-              프리 / 애프터 + 정규장
-            </button>
-          </span>
-          {nxt && hoursSame === null && (
-            <span className="muted small" title="방식별 매매 시간 - 개별: 각 카드에서 바꿉니다 · 일괄: 왼쪽에서 하나를 고르면 세 방식에 같은 값이 들어갑니다">
-              방식별 다름: {HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${hoursOf(m) ? '프리 / 애프터 + 정규장' : '정규장만'}`).join(' · ')}
-            </span>
-          )}
+          {/* [2026-12-09] (user 2026-12-09) 프리 | 정규장 | 애프터, each on / off (세 방식 모두에) */}
+          {sessionButtons(bulkValue, busy || !connected || modeBusy || !nxt || hoursMode === 'each', toggleBulk, hoursMode === 'each' ? ' dis' : '', '세 방식 모두')}
           {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (방식별 매매 시간)</span>}
           {/* [2026-12-03] (user 2026-12-03) 당일 청산 next to 매매 시간 - the rule / Edge AI / VWAP holdings, one switch */}
           <b className="tm-hours-gap">당일 청산</b>
-          <span className="seg" title={dayCloseSt ? `서버 DAY_CLOSE_ENABLED - 켬: ${closeTextFor(true)} · 끔: 다음 날에도 청산 기준으로 관리 (규칙 · Edge AI · VWAP 공통)` : '서버가 당일 청산 설정(DAY_CLOSE_ENABLED)을 모릅니다 - 서버 코드 갱신 필요'}>
-            <button type="button" className={dayCloseSt && dayCloseOn ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => void setDayClose(true)}>
+          <span className="seg" title={dayCloseSt ? `서버 DAY_CLOSE_ENABLED - 켬: ${closeTextWith(view.sessions, true)} · 끔: 다음 날에도 청산 기준으로 관리 (규칙 · Edge AI · VWAP 공통)` : '서버가 당일 청산 설정(DAY_CLOSE_ENABLED)을 모릅니다 - 서버 코드 갱신 필요'}>
+            <button type="button" className={dayCloseSt && view.dayClose ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => editHours((d) => ({ ...d, dayClose: true }))}>
               켬
             </button>
-            <button type="button" className={dayCloseSt && !dayCloseOn ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => void setDayClose(false)}>
+            <button type="button" className={dayCloseSt && !view.dayClose ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => editHours((d) => ({ ...d, dayClose: false }))}>
               끔
             </button>
           </span>
           {dayClosePending && <span className="badge-warn">→ r003 재시작 후 적용</span>}
-          <span className="muted small">
-            {hoursSame === null ? '방식별 매매 시간' : hoursAll ? '08:00~19:59 매매' : '09:00~15:20 매매'} · {closeText} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
+          {/* [2026-12-09] (user 2026-12-09) the changes above are stored only with 적용 - enabled with a red frame while something changed */}
+          <span className="tm-apply-box">
+            {hoursDirty && (
+              <button type="button" className="mini" disabled={modeBusy} onClick={() => setHoursDraft(null)} title="바꾼 내용을 버리고 저장된 값으로 되돌립니다">
+                취소
+              </button>
+            )}
+            <button type="button" className={`tm-apply${hoursDirty ? ' dirty' : ''}`} disabled={!hoursDirty || busy || !connected || modeBusy} onClick={() => void applyHours()} title={hoursDirty ? '바꾼 매매 시간 · 당일 청산 · 개별 / 일괄을 저장합니다' : '바꾼 내용이 없습니다'}>
+              적용
+            </button>
+          </span>
+          <span className="muted small tm-hours-note">
+            {viewSame ? `${sessionsKo(view.sessions.rule)} 매매` : `방식별 다름: ${HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${sessionsKo(view.sessions[m])}`).join(' · ')}`} · {closeTextWith(view.sessions, view.dayClose)} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
           </span>
         </div>
         <p className="muted small tm-units-note">
@@ -1761,13 +1783,18 @@ const exitText = (k: PaperExitKind, v: number | null | undefined): string =>
 
 /** [2026-12-04] 매매 시간 per method (user 2026-12-04) */
 const HOURS_METHODS: NxtMethod[] = ['rule', 'edge', 'vwap'];
-const HOURS_KO = (all: boolean) => (all ? '프리 / 애프터 + 정규장' : '정규장만');
 const METHOD_HOURS_KO: Record<NxtMethod, string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
-const METHOD_HOURS_ON: Record<NxtMethod, string> = {
-  rule: '규칙 매매가 정규장과 NXT 시간(08:00~08:50, 15:30~20:00) 모두에서 신규 매수 · 매도합니다.',
-  edge: 'Edge AI 매매가 NXT 시간에도 가상 매매 판정과 보유분 청산 관리를 합니다. 실제 신규 매수는 정규장에서만 합니다 (모델 미지원).',
-  // [2026-12-07] (user 2026-12-07) the after-market buys too, real and paper alike
-  vwap: 'VWAP 매매가 NXT 장전(08:00~08:40) · 장후(15:35~19:30) 신규 매수와 NXT 시간 보유분 청산까지 합니다 (실제 · 가상 공통, 정규장 신규 매수 마감 14:30 은 그대로).',
+/** [2026-12-09] (user 2026-12-09) the 매매 시간 row is a draft until 적용 */
+interface HoursDraft {
+  mode: 'bulk' | 'each';
+  sessions: Record<NxtMethod, MethodSessions>;
+  dayClose: boolean;
+}
+const HOURS_MODE_KO: Record<'bulk' | 'each', string> = { bulk: '일괄', each: '개별' };
+const SESSION_NOTE: Record<TradeSession, string> = {
+  pre: 'NXT 프리마켓 - 보유분 매도 · 청산 (VWAP 는 장전 신규 매수 08:00~08:40 도)',
+  regular: '정규장 신규 매수 - 끄면 새로 사지 않고 보유분의 손절 · 익절 · 청산만 합니다',
+  after: 'NXT 애프터마켓 - 보유분 매도 · 19:59:50 당일 청산 (VWAP 는 장후 신규 매수 15:35~19:30 도)',
 };
 /** [2026-12-04] the rule trade's two boxes */
 const RULE_VARIANT_SHORT: Record<RuleVariant, string> = { normal: '지금까지의 조건값 (세부 설정 저장값 포함)', extended: '상승 초입 매수용 조건값 묶음 (백테스트 초기값)' };

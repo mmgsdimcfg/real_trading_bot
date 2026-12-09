@@ -29,17 +29,20 @@ at = lambda h, m, s=0: datetime.combine(D.date(), dt_time(h, m, s))   # noqa: E7
 
 
 def hours(rule=True, edge=False, vwap=False, session=True, trading=True):
-    """r003's copies of the switches (r003 imports them from r001)"""
+    """r003's copies of the switches (r003 imports them from r001). [2026-12-09] a method on = 프리 and 애프터 both (the 12-04 meaning)"""
     return mock.patch.multiple(r003, ENABLE_NXT_SESSION=session, ENABLE_NXT_TRADING=trading,
-                               RULE_NXT_TRADING=rule, EDGE_NXT_TRADING=edge, VWAP_NXT_TRADING=vwap)
+                               RULE_NXT_TRADING=rule, EDGE_NXT_TRADING=edge, VWAP_NXT_TRADING=vwap,
+                               RULE_NXT_PRE_TRADING=rule, EDGE_NXT_PRE_TRADING=edge, VWAP_NXT_PRE_TRADING=vwap)
 
 
 class DefaultsTest(unittest.TestCase):
     def test_first_values_keep_todays_behaviour(self):
-        # user 2026-12-04: rule = pre / after + regular, Edge AI / VWAP = regular session only
-        self.assertTrue(r001.RULE_NXT_TRADING)
-        self.assertFalse(r001.EDGE_NXT_TRADING)
-        self.assertFalse(r001.VWAP_NXT_TRADING)
+        # [2026-12-09] (user 2026-12-09) first values = 정규장 + 애프터 for every method (was: rule pre / after + regular, the
+        # others regular only)
+        for m in ("RULE", "EDGE", "VWAP"):
+            self.assertTrue(getattr(r001, f"{m}_NXT_TRADING"), m)          # 애프터
+            self.assertFalse(getattr(r001, f"{m}_NXT_PRE_TRADING"), m)     # 프리
+            self.assertTrue(getattr(r001, f"{m}_REGULAR_TRADING"), m)      # 정규장
         self.assertTrue(hasattr(r001, "VWAP_LIVE_NXT_PRE"))      # kept so an old live_overrides.json still loads
 
 
@@ -186,6 +189,71 @@ class RuleCloseTest(unittest.TestCase):
     def test_rule_regular_only_closes_its_nxt_symbol_at_1520(self):
         self.assertEqual(self.close_1520(rule_nxt=False).call_count, 1)    # even though Edge AI / VWAP trade the NXT sessions
         self.assertEqual(self.close_1520(rule_nxt=True).call_count, 0)     # deferred to the 19:59:50 NXT close
+
+
+def sessions(m="vwap", pre=False, regular=True, after=True):
+    """[2026-12-09] one method's 프리 / 정규장 / 애프터 (the other methods off) with the NXT switches over all three on"""
+    up = m.upper()
+    vals = {f"{x}_{k}": False for x in ("RULE", "EDGE", "VWAP") for k in ("NXT_TRADING", "NXT_PRE_TRADING")}
+    vals.update({f"{x}_REGULAR_TRADING": True for x in ("RULE", "EDGE", "VWAP")})
+    vals.update({f"{up}_NXT_PRE_TRADING": pre, f"{up}_REGULAR_TRADING": regular, f"{up}_NXT_TRADING": after})
+    return mock.patch.multiple(r003, ENABLE_NXT_SESSION=True, ENABLE_NXT_TRADING=True, **vals)
+
+
+@unittest.skipIf(r003 is None, "broker SDK missing")
+class SessionSwitchTest(unittest.TestCase):
+    """[2026-12-09] (user 2026-12-09) 매매 시간 = 프리 | 정규장 | 애프터 each: *_NXT_PRE_TRADING / *_REGULAR_TRADING / *_NXT_TRADING (= 애프터)"""
+
+    def test_pre_and_after_are_separate(self):
+        with sessions("vwap", pre=False, after=True):
+            self.assertFalse(r003.nxt_session_trading_for("vwap", at(8, 20)))
+            self.assertTrue(r003.nxt_session_trading_for("vwap", at(16, 0)))
+            self.assertFalse(r003.nxt_session_trading_for("vwap", at(10, 0)))          # the regular session is not an NXT one
+            self.assertFalse(r003.nxt_hold_session(at(8, 20), True, "vwap"))          # no pre-market sell either
+            self.assertTrue(r003.nxt_hold_session(at(16, 0), True, "vwap"))
+            self.assertEqual(r003.day_close_time(True, "vwap"), r003.AFTERNOON_NXT_FORCE_EXIT)
+            self.assertFalse(r003.is_new_entry_allowed(at(8, 20), True, "vwap"))
+            self.assertTrue(r003.is_new_entry_allowed(at(16, 0), True, "vwap"))
+        with sessions("vwap", pre=True, after=False):
+            self.assertTrue(r003.nxt_hold_session(at(8, 20), True, "vwap"))
+            self.assertFalse(r003.nxt_hold_session(at(16, 0), True, "vwap"))
+            self.assertEqual(r003.day_close_time(True, "vwap"), r003.REGULAR_FORCE_EXIT)   # no after-market: closed at 15:20
+            self.assertTrue(r003.nxt_trading_enabled())                                # the pre-market alone keeps NXT orders on
+
+    def test_regular_off_stops_new_buys_only(self):
+        with sessions("vwap", regular=False):
+            self.assertFalse(r003.is_new_entry_allowed(at(10, 0), True, "vwap"))
+            self.assertTrue(r003.is_new_entry_allowed(at(10, 0), True, "edge"))        # the other methods keep theirs
+            self.assertTrue(r003.regular_trading_for("edge"))
+            # exits are not touched: the day close of a holding still follows 애프터
+            self.assertEqual(r003.day_close_time(True, "vwap"), r003.AFTERNOON_NXT_FORCE_EXIT)
+        with sessions("vwap", regular=True):
+            self.assertTrue(r003.is_new_entry_allowed(at(10, 0), True, "vwap"))
+
+    def test_start_log_text(self):
+        with sessions("vwap", pre=False, regular=True, after=True):
+            self.assertEqual(r003.trade_sessions_ko("vwap"), "정규장+애프터")
+            self.assertEqual(r003.trade_sessions_ko("rule"), "정규장")
+        with sessions("vwap", pre=False, regular=False, after=False):
+            self.assertEqual(r003.trade_sessions_ko("vwap"), "없음")
+
+    def test_paper_runner_follows_the_switches(self):
+        class Fake:
+            pass
+        runner = Fake()
+        with sessions("edge", pre=False, regular=True, after=True):
+            r003._paper_trade_sessions(runner, "edge")
+        self.assertEqual(runner.entry_sessions, {"regular", "nxt_after"})
+        self.assertTrue(runner.nxt_close)
+        import r022_edge_only as r022
+        logs = []
+        fake = Fake()
+        fake.entry_sessions, fake.TRACE_STRATEGY, fake.log = {"regular"}, "edge", logs.append
+        fake._stage = mock.Mock(side_effect=AssertionError("must not buy"))
+        for _ in range(2):
+            r022.EdgeOnlyRunner._open_position(fake, "005930", "삼성전자", at(8, 20), 70_000.0, "watch", "nxt_pre", 0.4, 0.3, "t")
+        self.assertEqual(len(logs), 1)                    # one note per symbol and session
+        self.assertIn("매매 시간 꺼짐", logs[0])
 
 
 if __name__ == "__main__":

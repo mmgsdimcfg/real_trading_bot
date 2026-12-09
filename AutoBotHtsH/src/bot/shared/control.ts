@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-09] type=feat - 매매 시간 = 프리 | 정규장 | 애프터 each (user 2026-12-09): NxtState.pre / .regular = r001 *_NXT_PRE_TRADING /
+ *   *_REGULAR_TRADING (NXT_PRE_KEYS / REGULAR_KEYS, undefined on an older server), *_NXT_TRADING = 애프터 now. methodSessionsOf /
+ *   methodSessionsRunning (each switch as the method uses it), sessionChanges (the keys one stored choice writes)
  * - [2026-12-07] type=feat - raw data archive (user 2026-12-07): JOB_NAMES + 'archive' / 'unarchive', JobDateRow.archived,
  *   JobDataInfo.archived, JobMissingInfo.archived (r021 / g063)
  * - [2026-12-06] type=feat - ControlState.paperExit removed (server EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN deleted, user 2026-12-06)
@@ -363,8 +366,24 @@ export interface NxtState {
   trade?: NxtFlag;
   /** [2026-12-04] r001 RULE_ / EDGE_ / VWAP_NXT_TRADING (each method's 매매 시간) - undefined: the server does not know the keys yet */
   methods?: Record<NxtMethod, NxtFlag>;
+  /** [2026-12-09] r001 RULE_ / EDGE_ / VWAP_NXT_PRE_TRADING (프리) - undefined: an older server (프리 = the method's NXT switch then) */
+  pre?: Record<NxtMethod, NxtFlag>;
+  /** [2026-12-09] r001 RULE_ / EDGE_ / VWAP_REGULAR_TRADING (정규장 new buys) - undefined: an older server (always on) */
+  regular?: Record<NxtMethod, NxtFlag>;
 }
 export type NxtMethod = 'rule' | 'edge' | 'vwap';
+/** [2026-12-09] (user 2026-12-09) the three trading sessions of a method, each on / off */
+export interface MethodSessions {
+  pre: boolean;
+  regular: boolean;
+  after: boolean;
+}
+export const SESSION_KEYS = ['pre', 'regular', 'after'] as const;
+export type TradeSession = (typeof SESSION_KEYS)[number];
+export const SESSION_KO: Record<TradeSession, string> = { pre: '프리', regular: '정규장', after: '애프터' };
+export const SESSION_HOURS: Record<TradeSession, string> = { pre: '08:00~08:50', regular: '09:00~15:20', after: '15:30~19:59' };
+/** [2026-12-09] (user 2026-12-09) the first values: 정규장 + 애프터 (r001) */
+export const SESSIONS_DEFAULT: MethodSessions = { pre: false, regular: true, after: true };
 export interface NxtFlag {
   effective: boolean;
   running: boolean | null;
@@ -378,6 +397,18 @@ export const NXT_KEY = 'ENABLE_NXT_SESSION';
 export const NXT_TRADE_KEY = 'ENABLE_NXT_TRADING';
 /** [2026-12-04] 매매 시간 per method: true = 프리 / 애프터 + 정규장, false = 정규장만 (needs NXT_KEY and NXT_TRADE_KEY on) */
 export const NXT_METHOD_KEYS: Record<NxtMethod, string> = { rule: 'RULE_NXT_TRADING', edge: 'EDGE_NXT_TRADING', vwap: 'VWAP_NXT_TRADING' };
+/** [2026-12-09] 프리 (NXT pre-market) per method; NXT_METHOD_KEYS are the 애프터 (after-market) since then */
+export const NXT_PRE_KEYS: Record<NxtMethod, string> = { rule: 'RULE_NXT_PRE_TRADING', edge: 'EDGE_NXT_PRE_TRADING', vwap: 'VWAP_NXT_PRE_TRADING' };
+/** [2026-12-09] 정규장 new buys per method (off = no new regular-session buys; the holdings' exits go on) */
+export const REGULAR_KEYS: Record<NxtMethod, string> = { rule: 'RULE_REGULAR_TRADING', edge: 'EDGE_REGULAR_TRADING', vwap: 'VWAP_REGULAR_TRADING' };
+/** [2026-12-09] every key the 매매 시간 read asks for */
+export const NXT_ALL_KEYS: string[] = [
+  'ENABLE_NXT_SESSION',
+  'ENABLE_NXT_TRADING',
+  ...Object.values(NXT_METHOD_KEYS),
+  ...Object.values(NXT_PRE_KEYS),
+  ...Object.values(REGULAR_KEYS),
+];
 /** r001 MORNING_NXT_START / REGULAR_START */
 export const NXT_OPEN = '08:00';
 export const REGULAR_OPEN = '09:00';
@@ -403,6 +434,61 @@ export function parseNxt(data: unknown): NxtState | null {
   const edge = flag(values?.[NXT_METHOD_KEYS.edge]);
   const vwap = flag(values?.[NXT_METHOD_KEYS.vwap]);
   if (rule && edge && vwap) out.methods = { rule, edge, vwap };
+  // [2026-12-09] 프리 / 정규장 per method - only when the server reports all three of a kind
+  const three = (keys: Record<NxtMethod, string>): Record<NxtMethod, NxtFlag> | undefined => {
+    const r = flag(values?.[keys.rule]);
+    const e = flag(values?.[keys.edge]);
+    const v = flag(values?.[keys.vwap]);
+    return r && e && v ? { rule: r, edge: e, vwap: v } : undefined;
+  };
+  const pre = three(NXT_PRE_KEYS);
+  const regular = three(REGULAR_KEYS);
+  if (pre) out.pre = pre;
+  if (regular) out.regular = regular;
+  return out;
+}
+
+/** [2026-12-09] the method's stored 프리 / 정규장 / 애프터 as the bot will use them (the common NXT switches over 프리 / 애프터). An older
+ * server without the 프리 keys: 프리 = 애프터 (one switch then); without the 정규장 keys: 정규장 on */
+export function methodSessionsOf(nxt: NxtState | null | undefined, m: NxtMethod): MethodSessions {
+  const after = methodNxtOn(nxt, m);
+  if (!nxt) return { pre: false, regular: true, after: false };
+  const common = nxt.effective && (nxt.trade ? nxt.trade.effective : true);
+  return {
+    pre: nxt.pre ? common && nxt.pre[m].effective : after,
+    regular: nxt.regular ? nxt.regular[m].effective : true,
+    after,
+  };
+}
+/** [2026-12-09] the same as the running r003 uses them - null when not known */
+export function methodSessionsRunning(nxt: NxtState | null | undefined, m: NxtMethod): MethodSessions | null {
+  const after = methodNxtRunning(nxt, m);
+  if (!nxt || after === null) return null;
+  const common = [nxt.running, nxt.trade ? nxt.trade.running : true];
+  const pre = nxt.pre ? (common.some((v) => v === false) ? false : common.some((v) => v === null) ? null : nxt.pre[m].running) : after;
+  const regular = nxt.regular ? nxt.regular[m].running : true;
+  if (pre === null || regular === null) return null;
+  return { pre, regular, after };
+}
+export const sameSessions = (a: MethodSessions, b: MethodSessions): boolean => a.pre === b.pre && a.regular === b.regular && a.after === b.after;
+/** [2026-12-09] 프리 / 정규장 / 애프터 that are on, for a line of text ("없음" = none) */
+export function sessionsKo(s: MethodSessions): string {
+  return SESSION_KEYS.filter((k) => s[k]).map((k) => SESSION_KO[k]).join(' + ') || '없음';
+}
+/** [2026-12-09] the keys that store every method's 프리 / 정규장 / 애프터 (all three methods at once - the common switches follow: on
+ * when some method trades 프리 or 애프터; the monitoring hours are switched on with them, never off). A server without the 프리 /
+ * 정규장 keys gets only what it knows (callers check nxt.pre / nxt.regular first) */
+export function sessionChanges(nxt: NxtState, all: Record<NxtMethod, MethodSessions>): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  const methods: NxtMethod[] = ['rule', 'edge', 'vwap'];
+  for (const m of methods) {
+    out[NXT_METHOD_KEYS[m]] = all[m].after;
+    if (nxt.pre) out[NXT_PRE_KEYS[m]] = all[m].pre;
+    if (nxt.regular) out[REGULAR_KEYS[m]] = all[m].regular;
+  }
+  const anyNxt = methods.some((m) => all[m].pre || all[m].after);
+  if (nxt.trade) out[NXT_TRADE_KEY] = anyNxt;
+  if (anyNxt && !nxt.effective) out[NXT_KEY] = true;
   return out;
 }
 

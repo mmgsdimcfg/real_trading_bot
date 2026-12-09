@@ -195,8 +195,10 @@ def _vwap_nxt(flag):
     import contextlib
     stack = contextlib.ExitStack()
     stack.enter_context(mock.patch.object(r001, "VWAP_NXT_TRADING", flag))
+    stack.enter_context(mock.patch.object(r001, "VWAP_NXT_PRE_TRADING", flag))   # [2026-12-09] 프리 is its own switch
     if r003 is not None:
         stack.enter_context(mock.patch.object(r003, "VWAP_NXT_TRADING", flag))
+        stack.enter_context(mock.patch.object(r003, "VWAP_NXT_PRE_TRADING", flag))
     return stack
 
 
@@ -344,6 +346,7 @@ class NxtPreOrderTest(VwapLiveTest):
             # session too - its stop loss goes out there on the NXT price (before, it waited for 09:00)
             api = _api(side_state(r023.EDGE), dict(pos))
             with mock.patch.object(r003, "fetch_live_price", return_value=9_000.0), mock.patch.object(r003, "EDGE_NXT_TRADING", True), \
+                    mock.patch.object(r003, "EDGE_NXT_PRE_TRADING", True), \
                     mock.patch.object(r003, "EDGE_LIVE_ORDERS", True), mock.patch.object(r003, "EDGE_ONLY_MODE", "paper"), \
                     mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), \
                     mock.patch.object(api, "_refresh_bot_fills", return_value=True), \

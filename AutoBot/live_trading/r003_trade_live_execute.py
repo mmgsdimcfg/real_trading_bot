@@ -21,6 +21,14 @@ Update log format (append only):
 
 Update log:
 - [2026-12-09] type=feat owner=claude
+    summary: (사용자 요청) 매매 시간 = 프리 | 정규장 | 애프터 각각 (방식별, r001 *_NXT_PRE_TRADING / *_REGULAR_TRADING / *_NXT_TRADING=애프터).
+      nxt_trading_for(method) = 애프터 (NXT 장후 매매 / 19:59:50 청산), nxt_pre_trading_for = 프리, nxt_session_trading_for(method, now) =
+      그 시각 NXT 세션의 값, regular_trading_for = 정규장 신규 매수 (False 면 is_new_entry_allowed 가 정규장에서 False - 보유분 청산은 그대로).
+      nxt_hold_session / is_new_entry_allowed / 규칙 NXT 매도 / VWAP 장전 매수가 세션별 값을 따른다. 가상 매매(r022 / r029)도 같은 값
+      (entry_sessions, nxt_close). 시작 로그에 방식별 프리 / 정규장 / 애프터.
+    impact: live (r003 재시작 후). 지금 저장된 설정 기준으로는 프리(장전 08:00~08:50) 주문만 꺼진다 - 장전 신규 매수는 이미 꺼져 있었다
+    compatibility: backward-compatible (롤백: r001 *_NXT_PRE_TRADING=True)
+- [2026-12-09] type=feat owner=claude
     summary: (사용자 결정, 규칙 조건 검토 결함 5) is_new_entry_allowed - 규칙 매매 신규 매수는 r001 RULE_NXT_NEW_ENTRY(False)면 정규장만.
       RULE_NXT_TRADING 은 보유분 NXT 매도 / 청산만 정한다. Edge / VWAP 의 NXT 판단은 그대로.
     impact: live (r003 재시작 후, 동작 그대로 - NXT 규칙 매수는 틱 소스가 없어 원래 없었다)
@@ -1225,6 +1233,12 @@ from r001_define_config import (
     RULE_NXT_NEW_ENTRY,
     EDGE_NXT_TRADING,
     VWAP_NXT_TRADING,
+    RULE_NXT_PRE_TRADING,
+    EDGE_NXT_PRE_TRADING,
+    VWAP_NXT_PRE_TRADING,
+    RULE_REGULAR_TRADING,
+    EDGE_REGULAR_TRADING,
+    VWAP_REGULAR_TRADING,
     NXT_FORCE_EXIT_BID_TICKS,
     ENABLE_GATE_DECISION_LOG,
     ENABLE_LIVE_QUOTE_LOG,
@@ -2620,15 +2634,57 @@ def nxt_trading_enabled() -> bool:
     """[2026-11-23] Orders go out in the NXT sessions too (자동매매 시간 = 08:00~20:00). ENABLE_NXT_SESSION alone only means the
     loop watches those hours (monitoring / paper trading).
     [2026-12-04] = some method trades in the NXT sessions (r001 RULE_ / EDGE_ / VWAP_NXT_TRADING) - what one method may do there is
-    nxt_trading_for(method)"""
-    return bool(ENABLE_NXT_SESSION and ENABLE_NXT_TRADING and (RULE_NXT_TRADING or EDGE_NXT_TRADING or VWAP_NXT_TRADING))
+    nxt_trading_for(method). [2026-12-09] the pre-market (*_NXT_PRE_TRADING) counts too"""
+    return bool(ENABLE_NXT_SESSION and ENABLE_NXT_TRADING and (RULE_NXT_TRADING or EDGE_NXT_TRADING or VWAP_NXT_TRADING
+                                                              or RULE_NXT_PRE_TRADING or EDGE_NXT_PRE_TRADING or VWAP_NXT_PRE_TRADING))
+
+
+def _method_value(method: str, rule, edge, vwap):
+    """[2026-12-09] the per-method r001 value of "rule" / "edge" / "vwap" (an unknown method follows the rule strategy)"""
+    return {"edge": edge, "vwap": vwap}.get(str(method or "").lower(), rule)
 
 
 def nxt_trading_for(method: str) -> bool:
     """[2026-12-04] (user 2026-12-04: 매매 시간 per method) the method ("rule" / "edge" / "vwap") trades in the NXT sessions: its
-    r001 *_NXT_TRADING on and NXT trading on at all (nxt_trading_enabled). An unknown method follows the rule strategy."""
-    flag = {"edge": EDGE_NXT_TRADING, "vwap": VWAP_NXT_TRADING}.get(str(method or "").lower(), RULE_NXT_TRADING)
-    return bool(flag) and nxt_trading_enabled()
+    r001 *_NXT_TRADING on and NXT trading on at all (nxt_trading_enabled). An unknown method follows the rule strategy.
+    [2026-12-09] (user 2026-12-09: 프리 | 정규장 | 애프터) = the AFTER-market (애프터): NXT after-market buys / sells and the 19:59:50
+    day close. The pre-market is nxt_pre_trading_for, a given moment nxt_session_trading_for."""
+    return bool(_method_value(method, RULE_NXT_TRADING, EDGE_NXT_TRADING, VWAP_NXT_TRADING)) and nxt_trading_enabled()
+
+
+def nxt_pre_trading_for(method: str) -> bool:
+    """[2026-12-09] the method trades in the NXT pre-market (프리, 08:00~08:50): r001 *_NXT_PRE_TRADING and NXT trading on"""
+    return bool(_method_value(method, RULE_NXT_PRE_TRADING, EDGE_NXT_PRE_TRADING, VWAP_NXT_PRE_TRADING)) and nxt_trading_enabled()
+
+
+def nxt_session_trading_for(method: str, now: datetime) -> bool:
+    """[2026-12-09] the method trades in the NXT session `now` falls in: 프리 in the pre-market, 애프터 in the after-market (False outside)"""
+    t = now.time()
+    if MORNING_NXT_START <= t <= MORNING_NXT_END:
+        return nxt_pre_trading_for(method)
+    if AFTERNOON_NXT_START <= t <= AFTERNOON_NXT_END:
+        return nxt_trading_for(method)
+    return False
+
+
+def regular_trading_for(method: str) -> bool:
+    """[2026-12-09] (user 2026-12-09) 정규장: the method buys in the regular session (r001 *_REGULAR_TRADING). False stops its new
+    buys only - its holdings are still sold by their exits and closed for the day (user decision "신규 매수만 중단")"""
+    return bool(_method_value(method, RULE_REGULAR_TRADING, EDGE_REGULAR_TRADING, VWAP_REGULAR_TRADING))
+
+
+def _paper_trade_sessions(runner, method: str) -> None:
+    """[2026-12-09] a paper runner (r022 / r029) follows the method's 프리 / 정규장 / 애프터: new paper buys only in the sessions that
+    are on, NXT holdings kept to 19:59:50 only with 애프터 (as the live orders)"""
+    runner.entry_sessions = {k for k, on in (("regular", regular_trading_for(method)), ("nxt_pre", nxt_pre_trading_for(method)),
+                                             ("nxt_after", nxt_trading_for(method))) if on}
+    runner.nxt_close = bool(nxt_trading_for(method))
+
+
+def trade_sessions_ko(method: str) -> str:
+    """[2026-12-09] the method's 매매 시간 for the start log: 프리 / 정규장 / 애프터 that are on"""
+    on = [ko for ko, v in (("프리", nxt_pre_trading_for(method)), ("정규장", regular_trading_for(method)), ("애프터", nxt_trading_for(method))) if v]
+    return "+".join(on) or "없음"
 
 
 def is_nxt_session(now: datetime) -> bool:
@@ -2738,7 +2794,8 @@ def nxt_hold_session(now: datetime, nxt_tradeable: bool, method: str = "edge") -
     """[2026-12-03] an NXT session in which a holding of an NXT-tradeable symbol is still watched and may be sold (orders go out in
     the NXT sessions) - the side strategies' exits there (their new buys stay in the regular session)
     [2026-12-04] the 매매 시간 of the method that holds it (nxt_trading_for)"""
-    return bool(nxt_tradeable) and nxt_trading_for(method) and is_nxt_session(now)
+    # [2026-12-09] the session's own switch (프리 / 애프터)
+    return bool(nxt_tradeable) and is_nxt_session(now) and nxt_session_trading_for(method, now)
 
 
 _VWAP_FAST_STATE: dict = {}   # [2026-12-02] the last minute the VWAP fast lane ran
@@ -2800,6 +2857,8 @@ def can_trade_code_now(now: datetime, nxt_tradeable: bool) -> bool:
 def is_new_entry_allowed(now: datetime, nxt_tradeable: bool, method: str = "rule") -> bool:
     """[2026-12-04] method: whose 매매 시간 decides the NXT sessions (the side strategies pass their own - Codex review)"""
     if is_regular_session(now):
+        if not regular_trading_for(method):
+            return False   # [2026-12-09] (user 2026-12-09) 정규장 OFF: no new regular-session buys of this method (exits go on)
         # [2026-10-04] 점심 구간/진입 허용창 밖 신규 매수 금지(r001 ENABLE_MIDDAY_NO_ENTRY,
         # ENABLE_REGULAR_ENTRY_WINDOW) - 보유 종목 매도는 영향 없음
         if str(method or "").lower() not in ("edge", "vwap") and is_rule_regular_buy_closed(now.time()):
@@ -2809,7 +2868,7 @@ def is_new_entry_allowed(now: datetime, nxt_tradeable: bool, method: str = "rule
     # trigger reads KRX ticks only, so an NXT-session rule buy never happened anyway (RULE_NXT_TRADING keeps the NXT sells / close)
     if str(method or "").lower() not in ("edge", "vwap") and not RULE_NXT_NEW_ENTRY:
         return False
-    if not nxt_trading_for(method) or not nxt_tradeable or not is_nxt_session(now):   # [2026-11-23] 자동매매 시간 = 정규장만이면 NXT 신규 매수 없음 ([2026-12-04] 규칙 매매의 매매 시간)
+    if not nxt_session_trading_for(method, now) or not nxt_tradeable or not is_nxt_session(now):   # [2026-12-09] 프리 / 애프터 each, [2026-11-23] 자동매매 시간 = 정규장만이면 NXT 신규 매수 없음 ([2026-12-04] 규칙 매매의 매매 시간)
         return False
     current_time = now.time()
     if MORNING_NXT_START <= current_time <= MORNING_NXT_END:
@@ -3399,8 +3458,9 @@ def _make_vwap_paper_runner(date_str: str):
         from r029_vwap_trade import make_runner
         # [2026-12-07] (user 2026-12-07) paper NXT follows the VWAP 매매 시간 (as the live VWAP buys / the Edge AI paper runner)
         _vr = make_runner(_cfg_vw, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
-                          nxt=bool(nxt_trading_for(r023.VWAP)))
+                          nxt=bool(nxt_trading_for(r023.VWAP) or nxt_pre_trading_for(r023.VWAP)))
         if _vr is not None:
+            _paper_trade_sessions(_vr, r023.VWAP)   # [2026-12-09] 프리 / 정규장 / 애프터 of VWAP
             _vr.targets = _METHOD_TARGETS["vwap"]  # [2026-11-27] VWAP_TARGET_CODES: new paper entries only on listed codes
             # [2026-12-07] (Codex review) the after-market paper check uses the day's open / VWAP of the KRX quote, as the live one
             _vr.day_ref = lambda _c, _n: fetch_day_ref_prices(str(_c).zfill(6), _n, False)
@@ -3458,7 +3518,7 @@ def _make_edge_only_runner(date_str: str):
                                 # [2026-11-25] Edge AI live orders on: candidates only (the same signal is not counted twice)
                                 log_only=bool(getattr(_cfg_mod, "EDGE_ONLY_LOG_ONLY", False)) or _edge_live_config_ok()[0],
                                 # [2026-11-25] paper NXT follows the trading hours (nxt_trading_enabled), not EDGE_ONLY_NXT
-                                nxt=bool(nxt_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
+                                nxt=bool(nxt_trading_for(r023.EDGE) or nxt_pre_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
                                 close_only=close_only,  # [2026-12-06] exits = the model's label (no user-set values)
                                 # [2026-12-07] the model has no cut: paper trading explores the top N % (live orders never do)
                                 explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0),
@@ -3468,6 +3528,7 @@ def _make_edge_only_runner(date_str: str):
                                 time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)))
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         runner.day_close = day_close_on()       # [2026-12-07] (user) 당일 청산 off: no paper session close either
+        _paper_trade_sessions(runner, r023.EDGE)   # [2026-12-09] 프리 / 정규장 / 애프터 of Edge AI
         runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes
         # [2026-11-20] the day's KRX tick files also price the paper positions r003 did not evaluate (poll_orphans)
         runner.tick_feed = CollectorTickFeed(_cfg_mod.TICK_DATA_DIR / date_str, date_str, CANDLE_CONFIRM_DELAY_SECONDS)
@@ -7409,7 +7470,7 @@ class TradingAPI:
             return False
         # [2026-12-04 Codex] 규칙 매매의 매매 시간 = 정규장만: a rule (or untagged) sell never goes to NXT, whatever turned it up
         # (a missed 15:20 close seen after a restart in the after-market while another method trades the NXT sessions)
-        if strategy not in r023.SIDE and order_spec["exchange"] == "NXT" and not nxt_trading_for("rule"):
+        if strategy not in r023.SIDE and order_spec["exchange"] == "NXT" and not nxt_session_trading_for("rule", now):   # [2026-12-09] 프리 / 애프터
             log(f"  [SELL SKIP   ] {_sym_label(code)} | RULE_NXT_OFF - 규칙 매매는 정규장만 (NXT 매도 안 함) | reason={reason}")
             return False
 
@@ -7730,7 +7791,7 @@ def side_share_over_cap(strategy: str, price) -> float | None:
 def _vwap_nxt_pre_now(strategy: str, now: datetime, nxt_tradeable: bool) -> bool:
     """[2026-11-30] a VWAP live buy / exit of this symbol runs in the NXT pre-market now: VWAP strategy, NXT trading on, morning NXT
     session, NXT symbol, r001 VWAP_LIVE_NXT_PRE (r005 vwap_nxt_pre_session) - [2026-12-04] VWAP_NXT_TRADING"""
-    if strategy != r023.VWAP or not nxt_trading_for(r023.VWAP):   # [2026-12-04] VWAP 의 매매 시간 (r001 VWAP_NXT_TRADING)
+    if strategy != r023.VWAP or not nxt_pre_trading_for(r023.VWAP):   # [2026-12-09] VWAP 의 프리 (r001 VWAP_NXT_PRE_TRADING)
         return False
     import r005_buy_conditions as _r005
     return _r005.vwap_nxt_pre_session(classify_buy_session(now), nxt_tradeable)
@@ -8830,7 +8891,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     log(f"  [FEAT R004 WL] Watchlist source: {watch_file}")
 
     # [2026-12-04] each method's 매매 시간
-    log("  [NXT TRADING ] 매매 시간 | " + " / ".join(f"{ko} {'프리/애프터+정규장' if nxt_trading_for(m) else '정규장만'}"
+    log("  [NXT TRADING ] 매매 시간 | " + " / ".join(f"{ko} {trade_sessions_ko(m)}"   # [2026-12-09] 프리 / 정규장 / 애프터
                                                    for m, ko in (("rule", "규칙"), (r023.EDGE, "Edge AI"), (r023.VWAP, "VWAP"))))
     if nxt_trading_enabled():
         log("MODE BANNER: REGULAR+NXT_MODE")
@@ -9587,7 +9648,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 # buys were closed at 15:20). Rule buys there are refused by is_new_entry_allowed; a symbol without a holding goes on, so
                 # the side strategies (VWAP pre-market buy) still see it
                 if (pos is not None and pos.get("quantity", 0) > 0 and not is_regular_session(current_dt)
-                        and not nxt_trading_for("rule")):
+                        and not nxt_session_trading_for("rule", current_dt)):   # [2026-12-09] 프리 / 애프터 each
                     _edge_note(api, code, "rule_nxt_off", f"  [🔴HOLD SKIP ] {symbol_label} | RULE_NXT_OFF (규칙 매매 시간 = 정규장만 - NXT 세션 매도 안 함)", 600.0)
                     continue
                 # [2026-12-02] (user 2026-12-02) rule trade OFF = no rule sells either: the holding is the user's to manage

@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-09] type=feat - refreshNxt / refreshPaper read NXT_ALL_KEYS (+ *_NXT_PRE_TRADING / *_REGULAR_TRADING, user 2026-12-09)
  * - [2026-12-07] type=feat - ctl:jobStart unarchive -> r016 job start unarchive --since A --date B (raw data restore, g063)
  * - [2026-12-06] type=feat - refreshPaper no longer reads EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN (deleted on the server, user 2026-12-06)
  * - [2026-12-06] type=feat - ctl:jobMissing / ctl:jobStart edgeOnly -> r016 --edge-only (backfill: Edge AI 학습 종목만, user 2026-12-06)
@@ -76,8 +77,7 @@ import {
   buildR016Command,
   isMarketHours,
   NXT_KEY,
-  NXT_TRADE_KEY,
-  NXT_METHOD_KEYS,
+  NXT_ALL_KEYS,
   parseNxt,
   parseR016Output,
   setArgs,
@@ -401,7 +401,7 @@ export function createControl(deps: ControlDeps) {
     try {
       // [2026-11-23] + ENABLE_NXT_TRADING. An older server reports it as unknown (rc 2) but still returns the first key
       // [2026-12-04 Codex] a server without the method keys answers rc 2 with the keys it knows: those are used as they are
-      const r = await c.run(['get', NXT_KEY, NXT_TRADE_KEY, ...Object.values(NXT_METHOD_KEYS)]);
+      const r = await c.run(['get', ...NXT_ALL_KEYS]); // [2026-12-09] + 프리 / 정규장 keys
       let parsed = parseNxt(r.data);
       if (!parsed) {
         const r2 = await c.run(['get', NXT_KEY]);
@@ -572,7 +572,7 @@ export function createControl(deps: ControlDeps) {
       // [2026-11-25] + Edge AI live orders (EDGE_LIVE_ORDERS and its limits)
       // [2026-12-01] + the NXT switches (user 2026-12-01: the NXT section's change / reset): one get for every switch of the
       // control / settings tabs, so a quick change shows them all after this one read
-      const r = await cl().run(['get', NXT_KEY, NXT_TRADE_KEY, ...Object.values(NXT_METHOD_KEYS), STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY]);
+      const r = await cl().run(['get', ...NXT_ALL_KEYS, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY]);
       if (myGen !== gen) return;
       const m = parseModes(r.data);
       push({

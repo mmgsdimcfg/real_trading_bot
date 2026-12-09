@@ -603,6 +603,10 @@ class EdgeOnlyRunner:
         self.bars: dict[str, pd.DataFrame] = {}
         # [2026-11-23] NXT sessions too (r001 EDGE_ONLY_NXT and ENABLE_NXT_SESSION): their bars are kept apart from the regular store
         self.nxt = bool(nxt)
+        # [2026-12-09] (user 2026-12-09: 매매 시간 = 프리 | 정규장 | 애프터) the sessions new paper buys may open in (None = every one the
+        # runner judges) and whether an NXT holding is kept to NXT_CLOSE (None = self.nxt) - r003 sets both from the method's switches
+        self.entry_sessions: set[str] | None = None
+        self.nxt_close: bool | None = None
         self.xbars: dict[tuple[str, str], pd.DataFrame] = {}
         # [2026-11-25] per-symbol NXT eligibility as r003 reports it (nxt_map); unknown = regular only
         self.nxt_ok: dict[str, bool] = {}
@@ -960,10 +964,10 @@ class EdgeOnlyRunner:
         try:
             t = now.time()
             pool = [c for c in (codes if codes is not None else list(self.positions)) if c in self.positions]
-            due = [c for c in pool if final or t >= close_time_of(self.positions[c], self.nxt)]
+            due = [c for c in pool if final or t >= close_time_of(self.positions[c], self.nxt_closes())]
             if not due:
                 return 0
-            regular_due = [c for c in due if close_time_of(self.positions[c], self.nxt) == REGULAR_CLOSE]
+            regular_due = [c for c in due if close_time_of(self.positions[c], self.nxt_closes()) == REGULAR_CLOSE]
             if final and wait_s > 0 and regular_due and t < AUCTION_WAIT_UNTIL:
                 # wait for the auction print, at most wait_s and never past AUCTION_WAIT_UNTIL. Elapsed = the larger of the real
                 # (monotonic) time and the requested sleeps, so slow file reads count; the file is read only from 15:30 on
@@ -1005,7 +1009,7 @@ class EdgeOnlyRunner:
         pos = self.positions.get(code)
         if pos is None:
             return False
-        if close_time_of(pos, self.nxt) == REGULAR_CLOSE:
+        if close_time_of(pos, self.nxt_closes()) == REGULAR_CLOSE:
             px = self._auction_price(code) if t >= AUCTION_PRINT_FROM else None
             if px:
                 return self._close(code, now, "close_regular", float(px), fill="auction")
@@ -1359,11 +1363,21 @@ class EdgeOnlyRunner:
         self._open_position(code, name, now, price, group, session, prob=float(prob), threshold=threshold, reason=reason,
                             model_id=(meta or {}).get("model_id"))
 
+    def nxt_closes(self) -> bool:
+        """[2026-12-09] an NXT holding of this runner is kept to NXT_CLOSE (the method's 애프터 switch; default: the runner trades NXT)"""
+        return bool(self.nxt if self.nxt_close is None else self.nxt_close)
+
     def _open_position(self, code: str, name: str, now: datetime, price: float, group: str, session: str, prob: float | None,
                        threshold: float | None, reason: str, model_id=None, entry_px: float | None = None) -> None:
         """[2026-11-27] the paper buy itself (book, ENTRY record, log line) - split from _check_entry so another signal (r029 VWAP
         trade, prob None) opens positions the same way. [2026-12-03] entry_px: a resting limit's fill price (r029 limit entry);
-        None = the price + 1 tick as before"""
+        None = the price + 1 tick as before. [2026-12-09] no buy in a session whose switch is off (entry_sessions)"""
+        if self.entry_sessions is not None and str(session or "regular") not in self.entry_sessions:
+            seen = self.__dict__.setdefault("_session_off_logged", set())
+            if (code, session) not in seen:          # once per symbol and session
+                seen.add((code, session))
+                self.log(f"{TAG} {self.TRACE_STRATEGY} {code} {name} | 매매 시간 꺼짐 ({session}) - 가상 매수 안 함")
+            return
         self._stage(code, "bought", prob)
         label = self._label()
         entry = float(entry_px) if entry_px is not None and entry_px > 0 else price + krx_tick_size(price)
@@ -1371,7 +1385,7 @@ class EdgeOnlyRunner:
                "sl": entry * (1 - label["sl"] / 100.0), "horizon": label["horizon"], "prob": prob, "group": group,
                "session": session,
                # [2026-11-25] an NXT holding (kept until NXT_CLOSE): the runner trades NXT and r003 says the symbol is NXT-tradable
-               "nxt": bool(self.nxt and (session != "regular" or (group == "watch" and self.nxt_ok.get(code, False))))}
+               "nxt": bool(self.nxt_closes() and (session != "regular" or (group == "watch" and self.nxt_ok.get(code, False))))}
         self.positions[code] = pos
         self.entries[group] += 1
         explore = bool(getattr(self, "exploring", False)) and prob is not None
@@ -1387,7 +1401,7 @@ class EdgeOnlyRunner:
 
     def _check_exit(self, code: str, now: datetime, price: float) -> None:
         pos = self.positions[code]
-        if self.day_close and now.time() >= close_time_of(pos, self.nxt):
+        if self.day_close and now.time() >= close_time_of(pos, self.nxt_closes()):
             # [2026-11-25] the session close has come: session_close() fills it (auction print / NXT close), no tp / sl now
             # [2026-12-07] 당일 청산 off: no session close - tp / sl / time go on while the symbol is priced
             self.session_close(now, codes=[code])
@@ -1599,7 +1613,7 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         if pos is not None:
             row["position"] = {"entry": pos["entry"], "tp": pos["tp"], "sl": pos["sl"], "ts": pd.Timestamp(pos["ts"]).isoformat(),
                                "prob": pos.get("prob"), "session": pos.get("session", "regular"), "nxt": bool(pos.get("nxt")),
-                               "close": close_time_of(pos, runner.nxt).strftime("%H:%M:%S")}
+                               "close": close_time_of(pos, runner.nxt_closes()).strftime("%H:%M:%S")}
         symbols.append(row)
     meta = {}
     try:
