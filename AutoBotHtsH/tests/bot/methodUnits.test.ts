@@ -28,6 +28,7 @@ describe('unitInfos', () => {
     expect(none.vwap_live.state).toBe('unknown');
     const unreported = by(unitInfos({ ...today, vwapLive: m('true', null) }, true)); // the bot runs but did not report the key
     expect(unreported.vwap_live).toMatchObject({ state: 'unknown', entryRunning: null });
+    expect(unreported.vwap_paper).toMatchObject({ state: 'run', entryRunning: true });
     expect(unreported.edge_paper.state).toBe('run'); // the other methods are not affected
   });
 

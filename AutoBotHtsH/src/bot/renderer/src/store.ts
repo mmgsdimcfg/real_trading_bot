@@ -220,6 +220,7 @@ interface State {
   sched: SchedView | null;
   status: AppStatus;
   snapshot: Snapshot | null;
+  currentTradeNotes: Pick<Snapshot, 'date' | 'strategyNotes'> | null;
   /** current price per code of the viewed day (empty until read / when r003 wrote no quote log) */
   quotes: Record<string, LiveQuote>;
   conditions: ConditionsDoc | null;
@@ -291,6 +292,7 @@ export const useStore = create<State>()((set, get) => ({
   sched: null,
   status: { conn: 'idle', date: '', live: false },
   snapshot: null,
+  currentTradeNotes: null,
   quotes: {},
   conditions: null,
   settings: null,
@@ -457,7 +459,14 @@ export const useStore = create<State>()((set, get) => ({
 export function initStore(): void {
   const api = window.api;
   void api.getStatus().then((status: AppStatus) => useStore.setState({ status }));
-  void api.getSnapshot().then((snapshot: Snapshot | null) => useStore.setState({ snapshot }));
+  const applySnapshot = (snapshot: Snapshot | null) => {
+    const { status } = useStore.getState();
+    if (snapshot && status.date && status.date !== snapshot.date) return;
+    if (snapshot && status.live && !snapshot.replay) {
+      useStore.setState({ snapshot, currentTradeNotes: { date: snapshot.date, strategyNotes: snapshot.strategyNotes } });
+    } else useStore.setState({ snapshot });
+  };
+  void api.getSnapshot().then(applySnapshot);
   void api.getConditions().then((conditions: ConditionsDoc) => useStore.setState({ conditions }));
   void api.getSettings().then((settings: Settings) => useStore.setState({ settings }));
   api.onStatus((status) => {
@@ -465,6 +474,9 @@ export function initStore(): void {
     // [2026-11-18] another run mode (Raspberry Pi <-> this PC): data fetched from the old host must not be shown again
     const prevMode = useStore.getState().status.mode;
     if (prevMode && status.mode && prevMode !== status.mode) clearDataCache();
+    if (status.conn !== 'connected' || (prevMode && status.mode && prevMode !== status.mode)) {
+      useStore.setState({ currentTradeNotes: null });
+    }
     // another day: nothing of the old day may stay on screen (the new day's snapshot follows)
     if (prev && status.date && prev !== status.date) useStore.setState({ status, snapshot: null, quotes: {}, selected: null, timeline: null });
     else useStore.setState({ status });
@@ -515,7 +527,7 @@ export function initStore(): void {
 
   api.onSnapshot((snapshot) => {
     const prevDate = useStore.getState().snapshot?.date;
-    useStore.setState({ snapshot });
+    applySnapshot(snapshot);
     if (snapshot && prevDate && prevDate !== snapshot.date) useStore.setState({ selected: null, timeline: null });
     const st = useStore.getState();
     if (st.selected && (tabShown('timeline') || tabShown('pipeline'))) void st.refreshTimeline();

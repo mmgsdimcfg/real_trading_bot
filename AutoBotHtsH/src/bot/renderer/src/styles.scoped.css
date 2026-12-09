@@ -516,11 +516,38 @@
 .bot-root .tl-method .chip b.gain { color: var(--gain); }
 .bot-root .tl-method .chip b.loss { color: var(--loss); }
 .bot-root .strat-sum { padding: 12px 16px 0; }
-.bot-root .strat-sum table.grid tbody tr { cursor: pointer; }
-.bot-root .strat-sum table.grid tbody tr.sel td { background: var(--hover); }
-.bot-root .strat-sum table.grid tbody tr:not(.run) td:first-child b { font-weight: 500; color: var(--text-2); }
-.bot-root .strat-sum .st-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-idle); margin-right: 6px; }
-.bot-root .strat-sum .st-dot.on { background: var(--st-pass); }
+.bot-root .comparison-title { margin: 4px 0 0; font-size: var(--fs); }
+.bot-root .comparison-subtitle { margin: 2px 0 14px; color: var(--text-2); }
+.bot-root .comparison-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.bot-root .comparison-card {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+}
+.bot-root .comparison-card strong:first-child { flex: 1 0 max-content; }
+.bot-root .comparison-counts { color: var(--text-2); }
+.bot-root .comparison-pnl { margin-inline-start: auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bot-root .comparison-grid { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
+.bot-root .comparison-grid table { width: 100%; min-width: 31em; border-collapse: separate; border-spacing: 0; table-layout: fixed; background: var(--surface); }
+.bot-root .comparison-strategy { width: 22%; }
+.bot-root .comparison-grid th { text-align: left; padding: 9px 12px; }
+.bot-root .comparison-grid thead { background: var(--surface-2); }
+.bot-root .comparison-grid tbody :is(th, td) { border-top: 1px solid var(--border); }
+.bot-root .comparison-grid tr > :not(:first-child) { border-left: 1px solid var(--border); }
+.bot-root .comparison-grid td { padding: 0; }
+.bot-root .comparison-grid .comparison-cell {
+  width: 100%; display: grid; gap: 2px; padding: 8px 12px; border: 0; border-radius: 0;
+  background: transparent; color: var(--text); font: inherit; text-align: left;
+}
+.bot-root .comparison-grid button.comparison-cell:hover,
+.bot-root .comparison-grid button.comparison-cell:focus-visible { background: var(--hover); }
+.bot-root .comparison-grid button.comparison-cell:focus-visible { outline-offset: -2px; }
+.bot-root .comparison-state { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text-2); }
+.bot-root .comparison-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.bot-root .comparison-state.running { color: var(--st-pass); }
+.bot-root .comparison-state.blocked { color: var(--st-hold); }
+.bot-root .comparison-metrics { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
+.bot-root .order-filters { border-top: 1px solid var(--border); margin-top: 14px; }
+.bot-root .order-filters [aria-label="주문 내역 전략"] { margin-inline-start: auto; }
 .bot-root .strat-bar.period { padding: 0 0 10px; }
 .bot-root .strat-bar input.ymd { width: 92px; padding: 3px 6px; }
 .bot-root .range-days table.grid tbody tr { cursor: pointer; }

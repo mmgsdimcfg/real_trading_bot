@@ -36,19 +36,17 @@ import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
-import { fmtKstTime } from '../../../shared/time';
+import { fmtKstTime, ymdDash } from '../../../shared/time';
 import { feeLabel, pnlKrw as netKrw, pnlPct as netPct } from '../../../shared/fees';
 import { cumByMethod, kpiByMethod, type CumPoint, type MethodKpi } from '../../../shared/cumPnl';
 import { textWidth } from '../../../shared/labelLanes';
-import { sideExitKo, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
-import type { PaperBook, PaperTrade } from '../../../shared/paper';
+import { sideExitKo, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
+import { edgeProbAt, PAPER_EXIT_KO, paperAsOf, paperTradesFor, probBuckets, type PaperBook, type PaperTrade } from '../../../shared/paper';
+import type { Trade } from '../../../shared/types';
 import { peek, put } from '../dataCache';
-import { ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
-import { edgeProbAt, probBuckets } from '../../../shared/paper';
-import { paperAsOf } from '../../../shared/paper';
+import { paperKrw, paperQty, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
 import { activeRuleUnit, liveNotes, unitInfos } from '../../../shared/methodUnits';
 import { isYmd, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
-import { ymdDash } from '../../../shared/time';
 
 /** how often a range that contains the live day is read again */
 const RANGE_REFRESH_MS = 15000;
@@ -64,8 +62,11 @@ function usePaperTrades(book: PaperBook, day: string | undefined, tick: number |
     const kept = peek<PaperRes>(key);
     setRes(kept || null);
     void window.api.getPaper(day, book).then((r) => {
+      if (!alive) return;
       if (r.ok) put(key, { day, ...r });
-      if (alive && (r.ok || !kept)) setRes({ day, ...r });
+      if (r.ok || !kept) setRes({ day, ...r });
+    }).catch(() => {
+      if (alive && !kept) setRes(null);
     });
     return () => {
       alive = false;
@@ -77,8 +78,53 @@ function usePaperTrades(book: PaperBook, day: string | undefined, tick: number |
 /** [2026-11-30] line colours of the cumulative chart (Edge AI / VWAP as their tags) */
 const CUM_COLOR: Record<TradeStrategy, string> = { rule: '#8a8a8a', edge: '#8a63d2', vwap: '#1f9d8f' };
 
+const MODES = ['live', 'paper'] as const;
+const MODE_KO = { live: '실전', paper: '가상', all: '전체 모드' };
+type Mode = (typeof MODES)[number];
+type Summary = { buys: number; sells: number; wins: number; pnlKrw: number; unknown?: number };
+
+function comparisonState(unit: ReturnType<typeof unitInfos>[number] | undefined) {
+  if (!unit || unit.state === 'unknown') return { label: '상태 미확인', tone: 'idle' };
+  if (unit.state === 'closing' || unit.stateKo.startsWith('신규 매수 중단')) return { label: '신규 매수 중단', tone: 'blocked' };
+  if (unit.entryRunning) return { label: '실행 중', tone: 'running' };
+  return { label: '중지', tone: 'idle' };
+}
+
+function comparisonTotals(rows: (Summary | null)[]): Summary | null {
+  const total = { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 };
+  for (const row of rows) {
+    if (!row) return null;
+    total.buys += row.buys;
+    total.sells += row.sells;
+    total.wins += row.wins;
+    total.pnlKrw += row.pnlKrw;
+    total.unknown += row.unknown ?? 0;
+  }
+  return total;
+}
+
+function comparisonPnl(row: Summary | null) {
+  return row && row.sells > (row.unknown ?? 0) ? fmtKrw(row.pnlKrw) : '—';
+}
+
+function paperOrderRows(rows: PaperTrade[], strategy: PaperBook, budget: number, net: boolean): Trade[] {
+  return paperTradesFor(rows, net).flatMap((t) => {
+    const qty = paperQty(t.entry, budget);
+    const common = { code: t.code, name: t.name, strategy, qty, paper: true, raw: '' };
+    const fills: Trade[] = [];
+    if (!t.carriedFrom) fills.push({ ...common, side: 'BUY', ts: t.entryTs, price: t.entry, reason: t.trigger ?? '' });
+    if (t.exitTs !== undefined) {
+      fills.push({
+        ...common, side: 'SELL', ts: t.exitTs, price: t.exit ?? NaN,
+        reason: t.reason ? PAPER_EXIT_KO[t.reason] ?? t.reason : '',
+        pnlPct: t.netPct, pnlKrw: paperKrw(t.entry, budget, { netPct: t.netPct }),
+      });
+    }
+    return fills;
+  });
+}
+
 export function TradesView() {
-  const sumCols = useColWidths('autoboth.cols.sumCols', 8);
   const rangeCols = useColWidths('autoboth.cols.rangeCols', 7);
   const tradeCols = useColWidths('autoboth.cols.tradeCols', 10);
   const snap = useStore((s) => s.snapshot);
@@ -87,30 +133,39 @@ export function TradesView() {
   const setTab = useStore((s) => s.setTab);
   const net = useStore((s) => s.feesIncluded);
   const setNet = useStore((s) => s.setFeesIncluded);
-  const allTrades = snap?.trades || [];
   const status = useStore((s) => s.status);
+  const day = status.date || snap?.date || '';
+  const daySnap = snap?.date === day ? snap : null;
+  const liveDataKnown = !!(daySnap?.files.length || daySnap?.trades.length);
+  const allTrades = daySnap?.trades || [];
   const control = useStore((s) => s.control);
   const filter = useStore((s) => s.tradeFilter);
   const setFilter = useStore((s) => s.setTradeFilter);
   const openResults = useStore((s) => s.openResults);
-  const day = snap?.date || status.date;
-  const tick = status.live ? snap?.generatedAt : 0;
+  const tick = status.live ? daySnap?.generatedAt : daySnap ? 1 : 0;
   // [2026-11-28, Codex review] in a replay the paper books are cut at the cursor like the real trades (a buy / an exit after it
   // has not happened yet)
-  const replayAt = snap?.replay?.cursor ?? null;
+  const replayAt = daySnap?.replay?.cursor ?? null;
   const paperEdgeAll = usePaperTrades('edge', day, tick, status.conn);
   const paperVwapAll = usePaperTrades('vwap', day, tick, status.conn);
   const paperEdge = useMemo(() => (paperEdgeAll ? paperAsOf(paperEdgeAll, replayAt) : paperEdgeAll), [paperEdgeAll, replayAt]);
   const paperVwap = useMemo(() => (paperVwapAll ? paperAsOf(paperVwapAll, replayAt) : paperVwapAll), [paperVwapAll, replayAt]);
   const budget = usePaperBudget();
   // what each run unit does now, from the running bot only (the same source as the method board)
-  const liveNote = useMemo(() => (status.live ? liveNotes(snap?.strategyNotes, snap?.lastLineTs || 0) : {}), [snap, status.live]);
+  const currentNotes = useStore((s) => s.currentTradeNotes);
+  const liveNote = useMemo(() => {
+    if (status.live) return liveNotes(daySnap?.strategyNotes, daySnap?.lastLineTs || 0);
+    if (currentNotes?.date !== status.serverDate || !currentNotes) return {};
+    const started = Date.parse(control.status?.snapshot?.started_at ?? '');
+    const notes = currentNotes.strategyNotes?.filter((note) => !Number.isFinite(started) || note.lastTs >= started);
+    return liveNotes(notes, Date.now());
+  }, [currentNotes, status.live, status.serverDate, daySnap, control.status]);
   const units = useMemo(
-    () => unitInfos(control, control.status ? !!control.status.running : null, { dryRun: !!control.status?.dry_run, liveNote }),
-    [control, liveNote],
+    () => unitInfos(control, status.conn === 'connected' ? control.status?.running ?? null : null, { dryRun: !!control.status?.dry_run, liveNote }),
+    [control, liveNote, status.conn],
   );
   const ruleUnit = activeRuleUnit(control, control.status ? !!control.status.running : null);
-  const modes = useMemo(() => strategyModes(control), [control]);
+  const [orderMode, setOrderMode] = useState<Mode | 'all'>('live');
   // every method's real trades (net when the switch is on) for the summary table, whatever the filter
   const allRows = useMemo(
     () =>
@@ -202,9 +257,9 @@ export function TradesView() {
   // ---- [2026-11-27] period: the viewed day, or a range of days read by the main process -------------------------------------
   const [period, setPeriod] = useState<Period>('day');
   /** a day inside the shown week / month (starts at the viewed day) */
-  const [anchor, setAnchor] = useState<string>('');
+  const [anchor, setAnchor] = useState<{ day: string; date: string } | null>(null);
   const [custom, setCustom] = useState<{ from: string; to: string }>({ from: '', to: '' });
-  const base = isYmd(anchor) ? anchor : day || '';
+  const base = anchor?.day === day ? anchor.date : day;
   const range: [string, string] | null =
     period === 'day' || !isYmd(base)
       ? null
@@ -296,17 +351,35 @@ export function TradesView() {
     );
   };
 
-  const sellLabel = (t: (typeof sells)[number]) => {
+  const sellLabel = (t: Trade) => {
     const ex = strategyOfTrade(t) !== 'rule' ? sideExitKo(t.reason) : '';
     return ex ? `${TRADE_STRATEGY_SHORT[strategyOfTrade(t)]} ${ex}` : condTitle(conditions, 'sell', t.condKey);
   };
-  const modeRows: { s: TradeStrategy; mode: 'live' | 'paper' }[] = [
-    { s: 'rule', mode: 'live' },
-    { s: 'edge', mode: 'live' },
-    { s: 'edge', mode: 'paper' },
-    { s: 'vwap', mode: 'live' },
-    { s: 'vwap', mode: 'paper' },
-  ];
+  const isDay = period === 'day';
+  const rangeComplete = !!rangeDays?.length && !rangeRes?.res.failed?.length;
+  const summary = (strategy: TradeStrategy, mode: Mode): Summary | null => {
+    if (mode === 'live') {
+      if (isDay) return liveDataKnown ? byStrategy[strategy] : null;
+      return rangeComplete && rangeSum ? realOf(rangeSum.real[strategy]) : null;
+    }
+    if (strategy === 'rule') return null;
+    if (isDay) return paperSum[strategy];
+    return rangeComplete && rangeSum && rangeDays?.every((d) => d.paper[strategy]) ? paperOf(rangeSum.paper[strategy], net) : null;
+  };
+  const counts = (d: Summary | null) => d ? `매수 ${fmtInt(d.buys)}건 · 청산 ${fmtInt(d.sells)}건` : '—';
+  const paperOrders = useMemo(() => [
+    ...paperOrderRows(paperEdge ?? [], 'edge', budget.krw, net),
+    ...paperOrderRows(paperVwap ?? [], 'vwap', budget.krw, net),
+  ], [paperEdge, paperVwap, budget.krw, net]);
+  const orderRows = [
+    ...(orderMode === 'paper' ? [] : [...trades.filter((t) => t.side === 'BUY'), ...sells]),
+    ...(orderMode === 'live' ? [] : paperOrders.filter((t) => filter === 'all' || strategyOfTrade(t) === filter)),
+  ].sort((a, b) => a.ts - b.ts);
+  const missingPaper = orderMode !== 'live' && (
+    (filter === 'all' || filter === 'edge') && !paperEdge ||
+    (filter === 'all' || filter === 'vwap') && !paperVwap ||
+    filter === 'rule'
+  );
 
   return (
     <div className="trades">
@@ -321,15 +394,15 @@ export function TradesView() {
           </div>
           {(period === 'week' || period === 'month') && isYmd(base) && (
             <>
-              <button type="button" className="chip link" onClick={() => setAnchor(shiftPeriod(period, base, -1))}>
+              <button type="button" className="chip link" onClick={() => setAnchor({ day, date: shiftPeriod(period, base, -1) })}>
                 ◀ 이전
               </button>
               <b className="mono">{range ? `${ymdDash(range[0])} ~ ${ymdDash(range[1])}` : ''}</b>
-              <button type="button" className="chip link" onClick={() => setAnchor(shiftPeriod(period, base, 1))}>
+              <button type="button" className="chip link" onClick={() => setAnchor({ day, date: shiftPeriod(period, base, 1) })}>
                 다음 ▶
               </button>
               {day && base !== day && (
-                <button type="button" className="chip link" title="보고 있는 날짜가 든 기간으로" onClick={() => setAnchor('')}>
+                <button type="button" className="chip link" title="보고 있는 날짜가 든 기간으로" onClick={() => setAnchor(null)}>
                   {ymdDash(day)} 기준
                 </button>
               )}
@@ -372,118 +445,86 @@ export function TradesView() {
             </>
           )}
         </div>
-        <div className="cols-scroll">
-        <ColReset cols={sumCols} />
-        <table {...colTable(sumCols, 'grid')}>
-          <ColGroup cols={sumCols} />
-          <thead>
-            <ColTr cols={sumCols} head>
-              <th>매매 방식<ColGrip cols={sumCols} i={0} /></th>
-              <th>모드<ColGrip cols={sumCols} i={1} /></th>
-              <th title="실행 중인 봇의 설정 (봇이 꺼져 있으면 저장된 설정). 오늘 도중에 바꿨다면 그 전 거래도 아래 숫자에 들어 있습니다">지금 상태<ColGrip cols={sumCols} i={2} /></th>
-              <th className="num">매수<ColGrip cols={sumCols} i={3} /></th>
-              <th className="num">매도 (청산)<ColGrip cols={sumCols} i={4} /></th>
-              <th className="num">승률<ColGrip cols={sumCols} i={5} /></th>
-              <th className="num" title="실제 = 로그의 실현 손익 · 가상 = 1회 매수 상한 금액으로 샀다고 본 손익 - 둘 다 제세금 포함 스위치 반영">손익<ColGrip cols={sumCols} i={6} /></th>
-              <th>내역 위치<ColGrip cols={sumCols} i={7} /></th>
-            </ColTr>
-          </thead>
-          <tbody>
-            {(['live', 'paper'] as const).map((mode) => {
-              // [2026-12-07] (user 2026-12-07) totals on top: the real rows added up, the paper rows apart (never mixed)
-              const isDay = period === 'day';
-              const ds = modeRows
-                .filter((x) => x.mode === mode)
-                .map(({ s }) =>
-                  isDay ? (mode === 'live' ? byStrategy[s] : paperSum[s as PaperBook]) : !rangeSum ? null : mode === 'live' ? realOf(rangeSum.real[s]) : paperOf(rangeSum.paper[s as PaperBook], net),
-                )
-                .filter(Boolean) as { buys: number; sells: number; wins: number; pnlKrw: number; unknown?: number }[];
-              if (!ds.length) return null;
-              const t = ds.reduce<{ buys: number; sells: number; wins: number; pnlKrw: number; unknown: number }>((a, d) => ({ buys: a.buys + d.buys, sells: a.sells + d.sells, wins: a.wins + d.wins, pnlKrw: a.pnlKrw + (d.sells ? d.pnlKrw : 0), unknown: a.unknown + (Number(d.unknown) || 0) }), { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 });
-              return (
-                <ColTr cols={sumCols} key={`total:${mode}`} className="row-total nohover" title={`${mode === 'live' ? '실제' : '가상'} 매매 방식들의 합계 (실제와 가상은 따로 셉니다)`}>
-                  <td>합계</td>
-                  <td>
-                    <span className={`tag mode-${mode}`}>{mode === 'live' ? '실제' : '가상'}</span>
-                  </td>
-                  <td />
-                  <td className="num">{t.buys}건</td>
-                  <td className="num">{t.sells}건</td>
-                  <td className="num">{t.sells - t.unknown > 0 ? `${Math.round((t.wins / (t.sells - t.unknown)) * 100)}%` : '-'}</td>
-                  <td className={`num ${pnlClass(t.sells ? t.pnlKrw : undefined)}`}>{t.sells ? fmtKrw(t.pnlKrw) : '-'}</td>
-                  <td />
-                </ColTr>
-              );
-            })}
-            {modeRows.map(({ s, mode }) => {
-              const m = modes[s];
-              const on = mode === 'live' ? m.live : m.paper;
-              const isDay = period === 'day';
-              const d = isDay
-                ? mode === 'live'
-                  ? byStrategy[s]
-                  : paperSum[s as PaperBook]
-                : !rangeSum
-                  ? null
-                  : mode === 'live'
-                    ? realOf(rangeSum.real[s])
-                    : paperOf(rangeSum.paper[s as PaperBook], net);
-              const sel = isDay && mode === 'live' && filter === s;
-              const openN = mode === 'paper' ? (isDay ? paperSum[s as PaperBook]?.open : rangeSum?.paper[s as PaperBook].open) || 0 : 0;
-              const unk = d && 'unknown' in d ? Number((d as { unknown?: number }).unknown) || 0 : 0;
-              return (
-                <ColTr cols={sumCols}
-                  key={`${s}:${mode}`}
-                  className={`${sel ? 'sel' : ''} ${on ? 'run' : ''}`}
-                  title={!isDay ? '기간 합계 - 날짜별 내역은 아래 표의 날짜를 누르세요' : mode === 'live' ? '누르면 아래 내역을 이 매매 방식으로 거릅니다 (다시 누르면 전체)' : '누르면 가상 매매 탭의 이 장부를 엽니다'}
-                  onClick={() => (!isDay ? undefined : mode === 'live' ? setFilter(sel ? 'all' : s) : openResults(s, 'paper'))}
-                >
-                  <td>
-                    <b>{TRADE_STRATEGY_KO[s]}</b>
-                  </td>
-                  <td>
-                    <span className={`tag mode-${mode}`}>{mode === 'live' ? '실제' : '가상'}</span>
-                  </td>
-                  <td>
-                    <span className={`st-dot ${on ? 'on' : ''}`} />
-                    {/* [2026-11-28, Codex review] the running bot's state (bot off / dry-run / pending are said), not the stored switch */}
-                    {/* [2026-12-03] fix (user 2026-12-03: 규칙 매매 shown 중지 while Extended ran): the rule trade has two units - the one
-                        of the running (else stored) variant, not the first in the list (Normal) */}
-                    {(s === 'rule' ? units.find((u) => u.key === ruleUnit) : units.find((u) => u.method === s && u.mode === mode))?.stateKo ?? '확인 안 됨'}
-                  </td>
-                  <td className="num">{d ? `${d.buys}건` : '-'}</td>
-                  <td className="num">
-                    {d ? `${d.sells}건` : '-'}
-                    {openN > 0 ? <span className="muted small"> · 보유 {openN}</span> : null}
-                  </td>
-                  <td className="num" title={d && unk ? `손익을 알 수 없는 매도 ${unk}건은 승률과 손익에서 뺐습니다` : undefined}>
-                    {d && d.sells - unk > 0 ? `${Math.round((d.wins / (d.sells - unk)) * 100)}%` : '-'}
-                    {d && unk ? <span className="muted small"> · 미확인 {unk}</span> : null}
-                  </td>
-                  <td className={`num ${pnlClass(d && d.sells ? d.pnlKrw : undefined)}`}>{d && d.sells ? fmtKrw(d.pnlKrw) : '-'}</td>
-                  <td className="muted small">{!isDay ? '아래 날짜별 표' : mode === 'live' ? (sel ? '아래 표시 중 ▼' : '이 탭 (누르면 거름)') : '가상 매매 탭 →'}</td>
-                </ColTr>
-              );
-            })}
-          </tbody>
-        </table>
+        <h2 className="comparison-title">전략별 비교</h2>
+        <p className="comparison-subtitle">현재 매매 상태 · 선택 기간 거래 집계</p>
+        <div className="comparison-totals">
+          {MODES.map((mode) => {
+            const strategies = mode === 'live' ? TRADE_STRATEGIES : (['edge', 'vwap'] as const);
+            const total = comparisonTotals(strategies.map((strategy) => summary(strategy, mode)));
+            const known = total ? total.sells - (total.unknown ?? 0) : 0;
+            return (
+              <div className="comparison-card" key={mode}>
+                <strong>{MODE_KO[mode]} 합계</strong>
+                <span className="comparison-counts">{total ? counts(total) : '매수 — · 청산 —'} · 승률 {total && known > 0 ? `${Math.round(total.wins / known * 100)}%` : '—'}</span>
+                <strong className="comparison-pnl">{comparisonPnl(total)}</strong>
+              </div>
+            );
+          })}
         </div>
-        {period === 'day' && (
-        <div className="strat-bar">
-          <div className="seg" title="아래 요약 · 차트 · 내역에 보일 실제 매매">
-            <button type="button" className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>
-              전체 {allTrades.length}
-            </button>
-            {TRADE_STRATEGIES.map((s) => (
-              <button key={s} type="button" className={filter === s ? 'on' : ''} onClick={() => setFilter(s)}>
-                {TRADE_STRATEGY_SHORT[s]} {byStrategy[s].buys + byStrategy[s].sells}
-              </button>
-            ))}
+        <div className="comparison-grid">
+          <table aria-label="전략별 실전·가상 비교">
+            <colgroup><col className="comparison-strategy" /><col /><col /></colgroup>
+            <thead>
+              <tr><th scope="col">매매 전략</th>{MODES.map((mode) => <th scope="col" key={mode}>{MODE_KO[mode]}</th>)}</tr>
+            </thead>
+            <tbody>
+              {TRADE_STRATEGIES.map((strategy) => (
+                <tr key={strategy}>
+                  <th scope="row">{TRADE_STRATEGY_KO[strategy]}</th>
+                  {MODES.map((mode) => {
+                    const unit = strategy === 'rule' && mode === 'live'
+                      ? units.find((u) => u.key === ruleUnit)
+                      : units.find((u) => u.method === strategy && u.mode === mode);
+                    const state = comparisonState(unit);
+                    const d = summary(strategy, mode);
+                    const supported = strategy !== 'rule' || mode === 'live';
+                    const content = (
+                      <>
+                        <span className={`comparison-state ${state.tone}`} title={unit?.stateKo}>{state.label}</span>
+                        <span className="comparison-metrics">
+                          <span className="comparison-counts">{counts(d)}</span>
+                          <strong className="comparison-pnl">{comparisonPnl(d)}</strong>
+                        </span>
+                      </>
+                    );
+                    return (
+                      <td key={mode}>
+                        {isDay && supported ? (
+                          <button type="button" className="comparison-cell"
+                            aria-label={`${TRADE_STRATEGY_KO[strategy]} ${MODE_KO[mode]} 주문 내역 · ${state.label} · ${counts(d)} · ${comparisonPnl(d)}`}
+                            onClick={() => {
+                              setFilter(orderMode === mode && filter === strategy ? 'all' : strategy);
+                              setOrderMode(mode);
+                            }}>
+                            {content}
+                          </button>
+                        ) : <div className="comparison-cell">{content}</div>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {isDay && (
+          <div className="strat-bar order-filters">
+            <strong>주문 내역</strong>
+            <div className="seg" role="group" aria-label="주문 내역 모드">
+              {(['all', ...MODES] as const).map((mode) => (
+                <button type="button" key={mode} aria-pressed={orderMode === mode} className={orderMode === mode ? 'on' : ''} onClick={() => setOrderMode(mode)}>{MODE_KO[mode]}</button>
+              ))}
+            </div>
+            <div className="seg" role="group" aria-label="주문 내역 전략">
+              <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>전체{orderMode === 'live' && liveDataKnown ? ` ${allTrades.length}` : ''}</button>
+              {TRADE_STRATEGIES.map((strategy) => (
+                <button type="button" key={strategy} aria-pressed={filter === strategy} className={filter === strategy ? 'on' : ''} onClick={() => setFilter(strategy)}>{TRADE_STRATEGY_SHORT[strategy]}{orderMode === 'live' && liveDataKnown ? ` ${byStrategy[strategy].buys + byStrategy[strategy].sells}` : ''}</button>
+              ))}
+            </div>
+            {orderMode !== 'live' && (filter === 'edge' || filter === 'vwap') && (
+              <button type="button" className="chip link" onClick={() => openResults(filter, 'paper')}>가상 매매 탭 →</button>
+            )}
           </div>
-          <span className="muted small">
-            실제 주문 내역{filter === 'all' ? ' 전체' : `: ${TRADE_STRATEGY_KO[filter]}`} · 현재 모드 - {TRADE_STRATEGIES.map((s) => `${TRADE_STRATEGY_SHORT[s]} ${strategyModeKo(modes[s])}`).join(' · ')}
-          </span>
-        </div>
         )}
       </div>
       {period !== 'day' && (
@@ -708,7 +749,9 @@ export function TradesView() {
           />
         </>
       )}
-      <div className="table-wrap">
+      <div className="table-wrap" aria-label={`주문 내역 · ${MODE_KO[orderMode]}`}>
+        <h4>주문 내역 · {MODE_KO[orderMode]}</h4>
+        {missingPaper && <p className="muted small">선택한 전략의 가상 장부를 확인할 수 없습니다.</p>}
         <ColReset cols={tradeCols} />
         <table {...colTable(tradeCols, 'grid')}>
           <ColGroup cols={tradeCols} />
@@ -727,7 +770,7 @@ export function TradesView() {
             </ColTr>
           </thead>
           <tbody>
-            {trades.length > 0 &&
+            {orderMode === 'live' && trades.length > 0 &&
               (() => {
                 // [2026-12-07] (user 2026-12-07) the sum of the fills below on top: buys with their amount, sells with winners / losers,
                 // the P/L sum and the mean rate per sell (sells without a known P/L are left out of those)
@@ -763,7 +806,7 @@ export function TradesView() {
                   </ColTr>
                 );
               })()}
-            {[...trades.filter((t) => t.side === 'BUY'), ...sells].sort((a, b) => a.ts - b.ts).map((t, i) => (
+            {orderRows.map((t, i) => (
               <ColTr cols={tradeCols}
                 key={i}
                 title={t.raw}
@@ -780,22 +823,22 @@ export function TradesView() {
                 <td>
                   <span className={`tag strat-${strategyOfTrade(t)}`}>{TRADE_STRATEGY_SHORT[strategyOfTrade(t)]}</span>
                 </td>
-                <td>{t.side === 'BUY' ? '매수' : '매도'}</td>
+                <td>{orderMode === 'all' ? `${t.paper ? '가상' : '실전'} · ` : ''}{t.side === 'BUY' ? '매수' : '매도'}</td>
                 <td className="num" title={t.approx ? '이 주문은 그날 로그에 체결 기록 블록이 없어 주문 접수 / 체결 확인 줄로 만든 행입니다: 가격은 주문가(지정가), 수량은 마지막으로 확인된 체결 수량' : undefined}>
                   {t.approx ? '≈ ' : ''}
                   {fmtInt(t.price)}
                 </td>
                 <td className="num">{fmtInt(t.qty)}</td>
-                <td>{t.side === 'SELL' ? sellLabel(t as (typeof sells)[number]) : ''}</td>
+                <td>{t.side === 'SELL' && !t.paper ? sellLabel(t) : ''}</td>
                 <td className="reason">{t.reason}</td>
                 <td className={`num ${pnlClass(t.pnlKrw)}`}>{t.side === 'SELL' ? fmtKrw(t.pnlKrw) : ''}</td>
                 <td className={`num ${pnlClass(t.pnlPct)}`}>{t.side === 'SELL' ? fmtPct(t.pnlPct) : ''}</td>
               </ColTr>
             ))}
-            {!trades.length && (
+            {!orderRows.length && (
               <ColTr cols={tradeCols}>
                 <td colSpan={10} className="muted center">
-                  {filter === 'all' ? '거래가 없습니다.' : `${TRADE_STRATEGY_KO[filter]}의 실제 거래가 없습니다.`}
+                  {missingPaper || (orderMode !== 'paper' && !liveDataKnown) ? '—' : '거래가 없습니다.'}
                 </td>
               </ColTr>
             )}
