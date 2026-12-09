@@ -103,19 +103,20 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
       },
       {
         title: '모멘텀 전환 (참고)',
-        desc: 'RSI·MACD·DI+ 동시 돌파 - 히스토리에만',
+        desc: 'VWAP 회복 또는 VWAP 위 MA5·MA20 상향 교차',
         toggle: 'setups.momentum.on',
-        note: 'RSI · MACD · DI+ 동시 돌파 - 참고용이라 히스토리에만 남기고 카카오톡은 보내지 않습니다 (팝업은 옵션).',
+        note: '완료 봉 종가가 VWAP 위일 때만 감지합니다. 참고용 알람이며 카카오톡은 보내지 않습니다 (팝업은 옵션).',
         fields: [
           // [2026-12-04] (user 2026-12-04) a reference kind, off by default: history only, no KakaoTalk
           {
             path: 'setups.momentum.on',
             label: '사용',
             kind: 'bool',
-            hint: 'RSI · MACD · DI+ 가 몇 봉 안에 모두 위로 돌파 (MACD 0선 근처, 종가 > MA5 > MA20). 과거 643 종목·일 검증에서 아무 봉과 성과 차이가 없어 참고용 - 히스토리에만 남기고 카카오톡은 보내지 않습니다',
+            hint: 'VWAP 회복 또는 MA5·MA20 상향 교차 봉에서 DI+ 우위와 MACD 상승을 확인합니다',
           },
-          { path: 'setups.momentum.bars', label: '세 지표 돌파 기한', unit: '봉 안' },
-          { path: 'setups.momentum.zeroPct', label: 'MACD 돌파 위치', unit: '% 이내 (주가 대비, 0선에서)' },
+          { path: 'setups.momentum.bars', label: 'MA 교차용 MACD 돌파 기한', unit: '봉 안' },
+          { path: 'setups.momentum.zeroPct', label: 'MA 교차용 MACD 0선 거리', unit: '% 이내 (주가 대비, 0선에서)' },
+          { path: 'setups.momentum.maxVwapPct', label: 'VWAP 위 최대 이격', unit: '% 이하' },
           { path: 'setups.momentum.rsiMax', label: 'RSI 상한', unit: '이하' },
           { path: 'setups.momentum.popup', label: '팝업도 띄우기', kind: 'bool', hint: '끄면 히스토리에만 남습니다 (소리 · 카카오톡 없음)' },
         ],

@@ -41,8 +41,16 @@ def test_vwap_filters():
     assert g.vwap_metrics(_bars([1000] * 10), None) is None
 
 
+def test_vwap_requires_actual_anchor_and_evaluation_end():
+    raw = _bars(np.linspace(10000, 11000, 380), [50000] * 380)
+    truncated = g.vwap_metrics(raw.iloc[:-1], prev_close=9800.0)
+    missing_anchor = g.vwap_metrics(raw.drop(raw.index[59]), prev_close=9800.0)
+    assert g.vwap_ok(truncated) == (False, "missing_eval_end")
+    assert g.vwap_ok(missing_anchor) == (False, "missing_vwap_anchor")
+
+
 def test_rank_vwap_by_share_then_turnover():
-    base = {"close": 5000.0, "vwap": 4900.0, "vwap_10": 4800.0, "rise_pct": 3.0}
+    base = {"has_eval_end": True, "close": 5000.0, "vwap": 4900.0, "vwap_10": 4800.0, "rise_pct": 3.0}
     cands = {
         "000010": {**base, "above": 0.80, "turnover": 9e9},
         "000020": {**base, "above": 0.95, "turnover": 4e9},

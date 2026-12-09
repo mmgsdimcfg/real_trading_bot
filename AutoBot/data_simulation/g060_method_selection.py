@@ -171,17 +171,21 @@ def vwap_metrics(raw: pd.DataFrame | None, prev_close: float | None) -> dict | N
     if mask.sum() < 30:
         return None
     above = float(np.mean(c[mask] > vw[mask]))
-    at10 = np.nonzero((times >= VWAP_TREND_AT) & np.isfinite(vw))[0]
+    at10 = np.nonzero((times == VWAP_TREND_AT) & np.isfinite(vw))[0]
     vwap_10 = float(vw[at10[0]]) if len(at10) else float("nan")
     close, vwap = float(c[-1]), float(vw[-1])
     rise = (close / prev_close - 1.0) * 100.0 if prev_close else float("nan")
-    return {"above": above, "close": close, "vwap": vwap, "vwap_10": vwap_10, "turnover": float(np.nansum(c * v)),
+    return {"has_eval_end": bool(times[-1] == VWAP_EVAL_TO), "above": above, "close": close, "vwap": vwap, "vwap_10": vwap_10, "turnover": float(np.nansum(c * v)),
             "rise_pct": rise, "close_vs_vwap_pct": (close / vwap - 1.0) * 100.0 if vwap > 0 else float("nan")}
 
 
 def vwap_ok(m: dict | None) -> tuple[bool, str]:
     if m is None:
         return False, "no_bars"
+    if not m["has_eval_end"]:
+        return False, "missing_eval_end"
+    if not math.isfinite(m["vwap_10"]):
+        return False, "missing_vwap_anchor"
     if m["close"] < MIN_PRICE:
         return False, "price"
     if m["turnover"] < MIN_TURNOVER:
@@ -192,7 +196,7 @@ def vwap_ok(m: dict | None) -> tuple[bool, str]:
         return False, "above_ratio"
     if not m["close"] > m["vwap"]:
         return False, "close_below_vwap"
-    if not (math.isfinite(m["vwap_10"]) and m["vwap"] > m["vwap_10"]):
+    if not m["vwap"] > m["vwap_10"]:
         return False, "vwap_not_rising"
     return True, ""
 
@@ -413,7 +417,7 @@ def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, mode
     lines = [f"# {date} 매매 방식별 선별 (g060)", "",
              f"- Select (규칙, g002 선별): {len(select)}종목",
              f"- VWAP: {len(vwap)}종목 - 정규장 1분봉 09:05~15:20 중 VWAP 위 마감 비율 {VWAP_ABOVE_MIN:.0%} 이상, 마감가 > VWAP, "
-             f"VWAP 10:00 대비 상승, 거래대금 {MIN_TURNOVER / 1e8:.0f}억 이상, {MIN_PRICE:,.0f}원 이상, 상한가 고정 제외",
+             f"10:00·15:20 완료 봉 필수, VWAP 10:00 대비 상승, 거래대금 {MIN_TURNOVER / 1e8:.0f}억 이상, {MIN_PRICE:,.0f}원 이상, 상한가 고정 제외",
              f"- Edge AI: {len(edge)}종목 - 모델 {model.get('model_id') or '-'} (기준 {f(model.get('threshold'), 3)}), "
              f"거래대금 상위 {pool_n}종목의 진입 트리거 지점 확률 (기준 통과 횟수 -> 상위 {EDGE_TOP_K}개 평균)",
              "- 겹치는 종목: Select 우선, VWAP / Edge AI 는 순위(순위 / 목록 길이)가 더 높은 쪽", "",
