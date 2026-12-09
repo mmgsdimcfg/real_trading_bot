@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-09] type=fix - (user 2026-12-09) 가상 매매 대상 합계 = 오늘 전체 (청산 내역 합계 + 가상 보유 합계): it summed only
+ *   the rows below (a closed symbol by its last trade, the symbols that left the list not at all) and showed +28,554원 next to
+ *   청산 -48,857원 / 보유 -1,772원
  * - [2026-12-09] type=feat - (user 2026-12-09) 가상 매매 대상 / 가상 보유 / 청산 내역 are three tabs (one shown at a time, the
  *   choice kept in localStorage autoboth.paperSec); the counts are on the tab buttons
  * - [2026-12-08] type=feat - (user 2026-12-08) VWAP book 대상 표: the 확률 cell of a limit-wait / held symbol shows the Edge AI
@@ -482,37 +485,48 @@ export function PaperView() {
           <tbody>
             {stRows.length > 0 &&
               (() => {
-                // [2026-12-07] (user 2026-12-07) the sum of the rows below on top: what each row shows (a held symbol at the current
-                // price, a closed one by its last trade of the day - every closed trade is in the 청산 내역 sum)
+                // [2026-12-07] (user 2026-12-07) the sum on top. [2026-12-09] (user 2026-12-09: 청산 내역 -48,857원 인데 여기는 +28,554원)
+                // it summed only the rows below - a closed symbol by its LAST trade, and none of the symbols that left today's list
+                // (9 of 19 closed symbols, 9 of 22 trades on 12-09). Now the day's whole result, the two other tabs' sums together:
+                // every closed trade (= 청산 내역 합계) + every open position at the current price (= 가상 보유 합계)
                 let cost = 0;
                 let krw = 0;
-                let held = 0;
-                let closedN = 0;
                 let win = 0;
                 let lose = 0;
-                for (const x of stRows) {
-                  const tr = tradeOf.get(x.code);
-                  const buy = x.position?.entry ?? tr?.open?.entry ?? tr?.last?.entry;
-                  const isHeld = !!(x.position || tr?.open);
-                  if (!isHeld && !tr?.last) continue;
-                  const v = isHeld ? paperEval(buy, quotes[x.code]?.price ?? x.price, orderKrw, net)?.krw : paperKrw(buy, orderKrw, { netPct: tr!.last!.netPct ?? 0 });
-                  if (isHeld) held += 1;
-                  else closedN += 1;
-                  const q = paperQty(buy, orderKrw);
-                  if (!q || !buy || v === undefined) continue;
-                  cost += q * buy;
+                let closedKrw = 0;
+                let openKrw = 0;
+                let openN = 0;
+                for (const t of closed) {
+                  const q = paperQty(t.entry, orderKrw);
+                  if (t.netPct !== undefined) {
+                    if (t.netPct > 0) win += 1;
+                    else if (t.netPct < 0) lose += 1;
+                  }
+                  if (!q || !t.entry) continue;
+                  const v = paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }) ?? 0;
+                  cost += q * t.entry;
                   krw += v;
-                  if (v > 0) win += 1;
-                  else if (v < 0) lose += 1;
+                  closedKrw += v;
+                }
+                for (const t of open) {
+                  const q = paperQty(t.entry, orderKrw);
+                  const ev = paperEval(t.entry, quotes[t.code]?.price ?? statusPrice.get(t.code), orderKrw, net);
+                  if (!q || !ev) continue;
+                  cost += q * t.entry;
+                  krw += ev.krw;
+                  openKrw += ev.krw;
+                  openN += 1;
+                  if (ev.krw > 0) win += 1;
+                  else if (ev.krw < 0) lose += 1;
                 }
                 const pct = cost > 0 ? (krw / cost) * 100 : undefined;
                 return (
                   <ColTr cols={paperSymCols}
                     className="row-total"
-                    title={`아래 줄들의 합계 (${net ? '수수료·세금 뺌' : '비용 차감 전'}) - 보유 = 현재가 평가, 청산 = 종목별 오늘 마지막 거래. 오늘 청산 전체는 청산 내역 합계를 보세요`}
+                    title={`오늘 전체 (${net ? '수수료·세금 뺌' : '비용 차감 전'}) = 청산 ${closed.length}건 ${fmtKrw(closedKrw)} (청산 내역 합계) + 보유 ${openN}건 평가 ${fmtKrw(openKrw)} (가상 보유 합계). 아래 줄은 종목별 지금 상태(청산 종목은 마지막 거래)라 더해도 이 값과 다를 수 있습니다`}
                   >
                     <td>
-                      합계 {stRows.length}종목 · 보유 {held} · 청산 {closedN}
+                      오늘 전체 · 청산 {closed.length}건 · 보유 {open.length}
                     </td>
                     <td />
                     <td />
