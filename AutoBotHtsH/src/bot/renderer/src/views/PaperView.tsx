@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-09] type=feat - (user 2026-12-09) 가상 매매 대상 / 가상 보유 / 청산 내역 are three tabs (one shown at a time, the
+ *   choice kept in localStorage autoboth.paperSec); the counts are on the tab buttons
  * - [2026-12-08] type=feat - (user 2026-12-08) VWAP book 대상 표: the 확률 cell of a limit-wait / held symbol shows the Edge AI
  *   probability of its last VWAP signal bar ("E"); stage 'limit' reads 보유·매수 상한 도달 (새 매수 안 함)
  * - [2026-12-08] type=feat - (user 2026-12-08) VWAP 매매 book: its trades have no probability, so the bands (and the 확률 columns)
@@ -162,6 +164,10 @@ type StatusRes = { day: string; ok: boolean; status: PaperStatus | null; error?:
 /** a status file older than this (while the day is live) is called stale */
 const STATUS_STALE_MS = 60000;
 
+/** [2026-12-09] the three parts of the window shown one at a time (tabs) */
+type PaperSec = 'targets' | 'open' | 'closed';
+const PAPER_SEC_KEY = 'autoboth.paperSec';
+
 export function PaperView() {
   const paperSymCols = useColWidths('autoboth.cols.paperSymCols', 13);
   const paperOpenCols = useColWidths('autoboth.cols.paperOpenCols', 12);
@@ -219,6 +225,18 @@ export function PaperView() {
   const statusPrice = useMemo(() => new Map((pst?.symbols || []).map((x) => [x.code, x.price])), [pst]);
 
   const [grp, setGrp] = useState<'all' | PaperGroup>('all');
+  const [sec, setSecState] = useState<PaperSec>(() => {
+    const v = localStorage.getItem(PAPER_SEC_KEY);
+    return v === 'open' || v === 'closed' ? v : 'targets';
+  });
+  const setSec = (v: PaperSec) => {
+    setSecState(v);
+    try {
+      localStorage.setItem(PAPER_SEC_KEY, v);
+    } catch {
+      /* storage full / off: the choice lasts for this window only */
+    }
+  };
   // [2026-11-30] "제세금 포함": every figure below follows it
   const net = useStore((s) => s.feesIncluded);
   const setNet = useStore((s) => s.setFeesIncluded);
@@ -392,6 +410,24 @@ export function PaperView() {
       </div>
       {res && !res.ok && <p className="err">{res.error}</p>}
 
+      <div className="toolbar paper-sec">
+        <div className="seg" role="tablist" aria-label="가상 매매 구역">
+          {(
+            [
+              ['targets', `가상 매매 대상 (${stRows.length})`],
+              ['open', `가상 보유 (${open.length})`],
+              ['closed', `청산 내역 (${closed.length})`],
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={sec === k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {sec === 'targets' && (
+        <>
       <h4>
         가상 매매 대상 ({stRows.length})
         {pst && <span className="muted small"> · {fmtKstTime(pst.asof)} 기준{stale ? ' (오래됨 - 봇이 멈췄거나 정규장 밖)' : ''}</span>}
@@ -555,8 +591,11 @@ export function PaperView() {
           </tbody>
         </table>
       </div>
+        </>
+      )}
 
-      <h4>가상 보유 ({open.length})</h4>
+      {sec === 'open' && (
+        <>
       {(() => {
         // [2026-12-08] (user 2026-12-08) the held paper positions by buy probability band, at the current price
         const evOf = (t: PaperTrade) => paperEval(t.entry, quotes[t.code]?.price ?? statusPrice.get(t.code), orderKrw, net);
@@ -665,7 +704,11 @@ export function PaperView() {
           </tbody>
         </table>
       </div>
+        </>
+      )}
 
+      {sec === 'closed' && (
+        <>
       <h4>
         청산 내역 ({closed.length})
         {(() => {
@@ -819,6 +862,8 @@ export function PaperView() {
           </tbody>
         </table>
       </div>
+        </>
+      )}
     </div>
   );
 }

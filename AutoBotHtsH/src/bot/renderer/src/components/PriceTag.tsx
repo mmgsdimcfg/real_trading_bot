@@ -45,9 +45,17 @@ export function PriceTag({ code, detail = false, fallback }: { code: string | nu
         {label} <b className={side(v)}>{n(v)}</b>
       </span>
     );
+  // [2026-12-09] (user 2026-12-09) the quote time sits on the price line: one row less in the timeline panel
   return (
     <span className="quote-line">
-      {main}
+      <span className="quote-main">
+        {main}
+        <span className="quote-time muted" title={title}>
+          {fmtKstTime(q.t).slice(0, 5)}
+          {q.market === 'NX' ? ' NXT' : ''}
+          {q.source === 'kis' ? ' KIS' : ''}
+        </span>
+      </span>
       <span className="quote-detail" title={title}>
         {cell('시', q.open)}
         {cell('고', q.high)}
@@ -67,11 +75,6 @@ export function PriceTag({ code, detail = false, fallback }: { code: string | nu
             거래대금 <b>{fmtKrwShort(q.value)}</b>
           </span>
         )}
-        <span className="qd-cell muted">
-          {fmtKstTime(q.t).slice(0, 5)}
-          {q.market === 'NX' ? ' NXT' : ''}
-          {q.source === 'kis' ? ' KIS' : ''}
-        </span>
       </span>
     </span>
   );

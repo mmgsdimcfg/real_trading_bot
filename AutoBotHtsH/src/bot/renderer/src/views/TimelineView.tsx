@@ -895,8 +895,11 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
       return (
         <span className="tl-sell-pos" title={h.raw}>
           {h.mode === 'paper' ? '가상 ' : ''}보유 {h.qty ?? '-'}주 · 원가 {fmtInt(h.avg)} · 손익 <b className={cls(h.pnlPct)}>{pct(h.pnlPct)}</b>
-          {levelGapKo(h.pnlPct, h.tpPct, h.slPct) && <span>{levelGapKo(h.pnlPct, h.tpPct, h.slPct)}</span>}
-          <span className="muted">({fmtKstTime(h.ts).slice(0, 5)} 봇 점검)</span>
+          {/* [2026-12-09] (user 2026-12-09) the level gaps and the check time on one line */}
+          <span>
+            {levelGapKo(h.pnlPct, h.tpPct, h.slPct) ? `${levelGapKo(h.pnlPct, h.tpPct, h.slPct)} ` : ''}
+            <span className="muted">({fmtKstTime(h.ts).slice(0, 5)} 봇 점검)</span>
+          </span>
         </span>
       );
     if (paperOpen) {

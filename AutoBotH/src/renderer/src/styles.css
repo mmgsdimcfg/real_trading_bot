@@ -523,11 +523,38 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
 .tl-method .chip b.gain { color: var(--gain); }
 .tl-method .chip b.loss { color: var(--loss); }
 .strat-sum { padding: 12px 16px 0; }
-.strat-sum table.grid tbody tr { cursor: pointer; }
-.strat-sum table.grid tbody tr.sel td { background: var(--hover); }
-.strat-sum table.grid tbody tr:not(.run) td:first-child b { font-weight: 500; color: var(--text-2); }
-.strat-sum .st-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-idle); margin-right: 6px; }
-.strat-sum .st-dot.on { background: var(--st-pass); }
+.comparison-title { margin: 4px 0 0; font-size: 23px; }
+.comparison-subtitle { margin: 2px 0 14px; color: var(--text-2); }
+.comparison-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.comparison-card {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+}
+.comparison-card strong:first-child { flex: 1 0 max-content; }
+.comparison-counts { color: var(--text-2); }
+.comparison-pnl { margin-inline-start: auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.comparison-grid { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
+.comparison-grid table { width: 100%; min-width: 31em; border-collapse: separate; border-spacing: 0; table-layout: fixed; background: var(--surface); }
+.comparison-strategy { width: 22%; }
+.comparison-grid th { text-align: left; padding: 9px 12px; }
+.comparison-grid thead { background: var(--surface-2); }
+.comparison-grid tbody :is(th, td) { border-top: 1px solid var(--border); }
+.comparison-grid tr > :not(:first-child) { border-left: 1px solid var(--border); }
+.comparison-grid td { padding: 0; }
+.comparison-grid .comparison-cell {
+  width: 100%; display: grid; gap: 2px; padding: 8px 12px; border: 0; border-radius: 0;
+  background: transparent; color: var(--text); font: inherit; text-align: left;
+}
+.comparison-grid button.comparison-cell:hover,
+.comparison-grid button.comparison-cell:focus-visible { background: var(--hover); }
+.comparison-grid button.comparison-cell:focus-visible { outline-offset: -2px; }
+.comparison-state { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text-2); }
+.comparison-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.comparison-state.running { color: var(--st-pass); }
+.comparison-state.blocked { color: var(--st-hold); }
+.comparison-metrics { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
+.order-filters { border-top: 1px solid var(--border); margin-top: 14px; }
+.order-filters [aria-label="주문 내역 전략"] { margin-inline-start: auto; }
 .strat-bar.period { padding: 0 0 10px; }
 .strat-bar input.ymd { width: 92px; padding: 3px 6px; }
 .range-days table.grid tbody tr { cursor: pointer; }
@@ -1177,6 +1204,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .paper-view tr.row-held td { background: var(--hover, rgba(127, 127, 127, 0.08)); }
 .paper-view td.prob-ok { color: var(--st-pass); font-weight: 600; }
 .paper-view .toolbar.small { gap: 14px; font-size: 12px; }
+.paper-view .paper-sec { margin-top: 10px; }
 /* [2026-12-07] room between the last column (time) and the vertical scrollbar */
 .paper-view { scrollbar-gutter: stable; }
 .paper-view .grid th:last-child, .paper-view .grid td:last-child { padding-right: 24px; }
@@ -1407,9 +1435,16 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tl-sym { display: flex; align-items: center; gap: 6px; }
 .tl-sym > select { flex: 1; min-width: 0; }
 .tl-side .quote-line { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.tl-side .tl-sec { container-type: inline-size; }
+.quote-main { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+.quote-time { font-size: 12px; white-space: nowrap; }
+.tl-side .quote-main { display: flex; }
+.tl-side .quote-time { margin-left: auto; }
 .tl-side .quote-line .price-tag { font-size: 13px; }
 .tl-side .quote-line .price-tag b { font-size: 22px; margin-right: 4px; }
-.tl-side .quote-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 3px 14px; }
+/* [2026-12-09] fixed columns (auto-fit measured the height as one column -> blank rows); 3 columns when the panel is wide */
+.tl-side .quote-detail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 3px 14px; }
+@container (min-width: 31em) { .tl-side .quote-detail { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .tl-side .qd-cell { display: flex; justify-content: space-between; gap: 6px; }
 .tl-side .auto-view { flex-wrap: wrap; white-space: normal; }
 .tl-stage { padding: 5px 8px; border-radius: 5px; font-weight: 600; }
@@ -1433,7 +1468,8 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tl-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .tl-kind .seg button { padding: 2px 9px; font-size: 12px; }
 .tl-kind select { padding: 2px 6px; font-size: 12px; }
-.tl-side .ind-toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 4px 6px; }
+.tl-side .ind-toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: start; gap: 4px 6px; }
+@container (min-width: 34em) { .tl-side .ind-toggles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .tl-side .tl-kind { flex-wrap: nowrap; }
 .tl-side .tl-kind .seg { display: flex; flex: 1 1 auto; min-width: 0; }
 .tl-side .tl-kind .seg button { flex: 1 1 0; min-width: 0; padding: 2px 4px; }

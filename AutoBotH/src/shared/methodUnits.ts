@@ -64,7 +64,7 @@ function view(c: Modes, which: 'stored' | 'running'): Modes {
   }
   return out;
 }
-const runningKnown = (c: Modes, keys: (keyof Modes)[]): boolean => keys.every((k) => !c[k] || (c[k] as PaperModeState).running !== null);
+const runningKnown = (c: Modes, keys: readonly (keyof Modes)[]): boolean => keys.every((k) => !c[k] || (c[k] as PaperModeState).running !== null);
 
 const STATE_KO: Record<UnitState, string> = { run: '실행 중', pending: '적용 대기', closing: '신규 진입 중지', stop: '중지', botoff: '봇 꺼짐', unknown: '확인 불가' };
 
@@ -119,7 +119,8 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     const variant = UNIT_VARIANT[key];
     let entryStored = mode === 'live' ? s.live : s.paper;
     if (variant && entryStored !== null) entryStored = entryStored && variantStored === variant;
-    const known = botRunning === true && runningKnown(c, methodKeys[method]);
+    const keys = key === 'vwap_paper' ? (['vwapMode'] as const) : methodKeys[method];
+    const known = botRunning === true && runningKnown(c, keys);
     let entryRunning = known ? (mode === 'live' ? r.live : r.paper) : null;
     if (variant && entryRunning !== null) entryRunning = entryRunning && variantRunning === variant;
     // Edge AI real orders beside the rule trade need the Edge AI trade itself on in the running bot (r003 _edge_live_config_ok)

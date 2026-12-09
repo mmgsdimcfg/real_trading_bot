@@ -516,11 +516,38 @@
 .bot-root .tl-method .chip b.gain { color: var(--gain); }
 .bot-root .tl-method .chip b.loss { color: var(--loss); }
 .bot-root .strat-sum { padding: 12px 16px 0; }
-.bot-root .strat-sum table.grid tbody tr { cursor: pointer; }
-.bot-root .strat-sum table.grid tbody tr.sel td { background: var(--hover); }
-.bot-root .strat-sum table.grid tbody tr:not(.run) td:first-child b { font-weight: 500; color: var(--text-2); }
-.bot-root .strat-sum .st-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-idle); margin-right: 6px; }
-.bot-root .strat-sum .st-dot.on { background: var(--st-pass); }
+.bot-root .comparison-title { margin: 4px 0 0; font-size: var(--fs); }
+.bot-root .comparison-subtitle { margin: 2px 0 14px; color: var(--text-2); }
+.bot-root .comparison-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.bot-root .comparison-card {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+}
+.bot-root .comparison-card strong:first-child { flex: 1 0 max-content; }
+.bot-root .comparison-counts { color: var(--text-2); }
+.bot-root .comparison-pnl { margin-inline-start: auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bot-root .comparison-grid { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }
+.bot-root .comparison-grid table { width: 100%; min-width: 31em; border-collapse: separate; border-spacing: 0; table-layout: fixed; background: var(--surface); }
+.bot-root .comparison-strategy { width: 22%; }
+.bot-root .comparison-grid th { text-align: left; padding: 9px 12px; }
+.bot-root .comparison-grid thead { background: var(--surface-2); }
+.bot-root .comparison-grid tbody :is(th, td) { border-top: 1px solid var(--border); }
+.bot-root .comparison-grid tr > :not(:first-child) { border-left: 1px solid var(--border); }
+.bot-root .comparison-grid td { padding: 0; }
+.bot-root .comparison-grid .comparison-cell {
+  width: 100%; display: grid; gap: 2px; padding: 8px 12px; border: 0; border-radius: 0;
+  background: transparent; color: var(--text); font: inherit; text-align: left;
+}
+.bot-root .comparison-grid button.comparison-cell:hover,
+.bot-root .comparison-grid button.comparison-cell:focus-visible { background: var(--hover); }
+.bot-root .comparison-grid button.comparison-cell:focus-visible { outline-offset: -2px; }
+.bot-root .comparison-state { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text-2); }
+.bot-root .comparison-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.bot-root .comparison-state.running { color: var(--st-pass); }
+.bot-root .comparison-state.blocked { color: var(--st-hold); }
+.bot-root .comparison-metrics { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; }
+.bot-root .order-filters { border-top: 1px solid var(--border); margin-top: 14px; }
+.bot-root .order-filters [aria-label="주문 내역 전략"] { margin-inline-start: auto; }
 .bot-root .strat-bar.period { padding: 0 0 10px; }
 .bot-root .strat-bar input.ymd { width: 92px; padding: 3px 6px; }
 .bot-root .range-days table.grid tbody tr { cursor: pointer; }
@@ -1170,6 +1197,7 @@
 .bot-root .paper-view tr.row-held td { background: var(--hover, rgba(127, 127, 127, 0.08)); }
 .bot-root .paper-view td.prob-ok { color: var(--st-pass); font-weight: 600; }
 .bot-root .paper-view .toolbar.small { gap: 14px; font-size: var(--fs); }
+.bot-root .paper-view .paper-sec { margin-top: 10px; }
 /* [2026-12-07] room between the last column (time) and the vertical scrollbar */
 .bot-root .paper-view .grid th:last-child, .bot-root .paper-view .grid td:last-child { padding-right: 24px; }
 /* [2026-12-07] a table wider than the view is clipped at the edge of its .table-wrap (padding does not help there): keep the
@@ -1399,9 +1427,16 @@
 .bot-root .tl-sym { display: flex; align-items: center; gap: 6px; }
 .bot-root .tl-sym > select { flex: 1; min-width: 0; }
 .bot-root .tl-side .quote-line { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.bot-root .tl-side .tl-sec { container-type: inline-size; }
+.bot-root .quote-main { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+.bot-root .quote-time { font-size: var(--fs); white-space: nowrap; }
+.bot-root .tl-side .quote-main { display: flex; }
+.bot-root .tl-side .quote-time { margin-left: auto; }
 .bot-root .tl-side .quote-line .price-tag { font-size: var(--fs); }
 .bot-root .tl-side .quote-line .price-tag b { font-size: var(--fs); margin-right: 4px; }
-.bot-root .tl-side .quote-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 3px 14px; }
+/* [2026-12-09] fixed columns (auto-fit measured the height as one column -> blank rows); 3 columns when the panel is wide */
+.bot-root .tl-side .quote-detail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 3px 14px; }
+@container (min-width: 31em) { .bot-root .tl-side .quote-detail { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .bot-root .tl-side .qd-cell { display: flex; justify-content: space-between; gap: 6px; }
 .bot-root .tl-side .auto-view { flex-wrap: wrap; white-space: normal; }
 .bot-root .tl-stage { padding: 5px 8px; border-radius: 5px; font-weight: 600; }
@@ -1425,7 +1460,8 @@
 .bot-root .tl-kind { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .bot-root .tl-kind .seg button { padding: 2px 9px; font-size: var(--fs); }
 .bot-root .tl-kind select { padding: 2px 6px; font-size: var(--fs); }
-.bot-root .tl-side .ind-toggles { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 4px 6px; }
+.bot-root .tl-side .ind-toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: start; gap: 4px 6px; }
+@container (min-width: 34em) { .bot-root .tl-side .ind-toggles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .bot-root .tl-side .tl-kind { flex-wrap: nowrap; }
 .bot-root .tl-side .tl-kind .seg { display: flex; flex: 1 1 auto; min-width: 0; }
 .bot-root .tl-side .tl-kind .seg button { flex: 1 1 0; min-width: 0; padding: 2px 4px; }
