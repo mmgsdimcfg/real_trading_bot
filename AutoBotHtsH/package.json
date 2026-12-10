@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.56_009: Select·EdgeAI·VWAP 방식별 대상 분리와 ALARM 용도 안내 (연결된 AutoBot 업데이트 필요)",
     "type=fix - v1.1.56_008: 제어에서 매매 방식의 실행 대상을 단일 선택으로 전환하고 선택된 항목의 재클릭 해제 방지",
     "type=fix - v1.1.56_007: 제어의 매매 시간과 방식 요약을 상단에 배치하고 규칙·Edge AI·VWAP 상세 카드를 열별로 정렬",
     "type=fix - v1.1.56_006: 반등 알림은 반등 감시 설정으로, 당일 청산은 제어의 매도 설정으로 이동",
@@ -378,7 +379,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "008",
+    "buildNumber": "009",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

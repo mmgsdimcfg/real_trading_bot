@@ -26,10 +26,8 @@ VWAP[:split_sizes.vwap] (15), Edge AI = Edge AI[:split_sizes.edge] (50); the wat
 the tick collector's 40 subscriptions go to the two methods that need ticks (the rule trade's tick trigger, the VWAP trade's
 60-tick cross); Edge AI judges on 1-minute bars and needs none. Without the two selection files the old mode "ranking" is used.
 
-[2026-12-05] (user 2026-12-05) split mode: the rule list also watches the VWAP targets (SPLIT_RULE_WATCHES_VWAP) - rule =
-Select head + the VWAP list. One symbol is still held by one method only: r003 never starts a rule buy on a held / ordering
-symbol, and the VWAP buy skips a symbol another method holds or orders (user choice (가): the first method to buy keeps it).
-The watchlist and the 40 tick slots do not change (the VWAP codes were in them already).
+[2026-12-10] Split mode keeps Select, Edge AI and VWAP in separate target lists. The VWAP codes keep their place
+in the union watchlist and the 40 tick slots. Each method uses the same target list for real and paper entry.
 
 Update log:
 - [2026-12-05] type=feat owner=claude
@@ -75,7 +73,6 @@ MODES = ("split", "ranking")
 SPLIT_ORDER = ("rule", "vwap", "edge")  # split mode: watchlist order (tick methods first) and the owner of a doubly included code
 DEFAULT_SPLIT_SIZES = {"rule": 25, "vwap": 15, "edge": 50}
 SPLIT_SIZE_RANGE = {"rule": (1, 100), "vwap": (1, 100), "edge": (1, 100)}
-SPLIT_RULE_WATCHES_VWAP = True   # [2026-12-05] (user) split mode: rule targets = Select head + the VWAP targets
 SPLIT_FILES = {"vwap": "_{d}_vwap_picks.txt", "edge": "_{d}_edgeai_picks.txt"}
 TICK_CAP = 40                    # g011 MAX_SUBSCRIPTIONS / r003 _TICK_COLLECTOR_MAX_CODES
 WATCH_MAX = 100                  # r016 WATCHLIST_MAX_CODES
@@ -390,12 +387,12 @@ def file_key(path: Path) -> str | None:
         return None
 
 
-def header_matches(header: dict[str, str], picks_key: str | None) -> bool:
+def header_matches(header: dict[str, str], picks_key: str | None, *, allow_legacy: bool = True) -> bool:
     """[2026-12-01 Codex review] the selection (its header from read_selection) was made from THIS picks file: a same-day rescan
     that rewrote the picks while g060 failed / still runs leaves lists of the old picks - they must not be mixed with the new
-    Select. A file without the header (g060 before 2026-12-01) is accepted."""
+    Select. A file without the header (g060 before 2026-12-01) can still be displayed."""
     k = header.get("picks")
-    return k is None or (picks_key is not None and k == picks_key)
+    return allow_legacy if k is None else picks_key is not None and k == picks_key
 
 
 def split_files(data_dir: Path, date: str) -> dict[str, Path]:
@@ -471,13 +468,6 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     if dropped:
         gone = set(dropped)
         lists = {m: [c for c in v if c not in gone] for m, v in lists.items()}
-    # [2026-12-05] (user 2026-12-05) the rule trade also watches the VWAP targets; a code always-excluded for the rule trade stays out.
-    # Added after the watchlist order is fixed: the VWAP codes keep their place (and their tick slots)
-    rule_vwap: list[str] = []
-    if SPLIT_RULE_WATCHES_VWAP:
-        ex_rule = set(cfg["exclude"]["rule"])
-        rule_vwap = [c for c in lists["vwap"] if c not in ex_rule and c not in set(lists["rule"])]
-        lists["rule"] = lists["rule"] + rule_vwap
     rows: dict[str, dict] = {}
     rank_in = {**{c: i + 1 for i, c in enumerate(e_all)}, **{c: i + 1 for i, c in enumerate(v_all)}, **{c: i + 1 for i, c in enumerate(a)}}
     for c in order:
@@ -493,8 +483,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),
         # [2026-12-01] VWAP targets added on the tick slots the rule list left empty
         "vwap_fill": len(set(vwap_extra_slots).intersection(order[:TICK_CAP])),
-        # [2026-12-05] VWAP targets the rule list watches too (SPLIT_RULE_WATCHES_VWAP)
-        "rule_vwap": rule_vwap,
+        "rule_vwap": [],  # legacy preview field, now always empty in split mode
         # fewer than asked for: the selection had fewer symbols
         "short": {"rule": max(0, sz["rule"] - len(a)), "vwap": max(0, sz["vwap"] - len(v_all)), "edge": max(0, sz["edge"] - len(e_all))},
         "excluded": {m: [c for c in cfg["exclude"][m] if c in full[m]] for m in METHODS},

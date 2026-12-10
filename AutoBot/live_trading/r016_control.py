@@ -1749,7 +1749,8 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
         # [2026-12-01 Codex review] each list and its header from one read; lists made from another picks file (same-day rescan)
         # are never mixed with the current Select
         (vw, vh), (ed, eh) = r031.read_selection(sf["vwap"]), r031.read_selection(sf["edge"])
-        stale = [sf[m].name for m, lst, h in (("vwap", vw, vh), ("edge", ed, eh)) if lst is not None and not r031.header_matches(h, pk)]
+        stale = [sf[m].name for m, lst, h in (("vwap", vw, vh), ("edge", ed, eh))
+                 if lst is not None and not r031.header_matches(h, pk, allow_legacy=False)]
         if vw is not None and ed is not None and not stale:
             comp = r031.compose_split(picks, vw, ed, cfg, names, date=day)
             comp["split_files"] = {m: str(p) for m, p in sf.items()}
@@ -1792,6 +1793,9 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
             return out
         comp = out["composition"]
         day = out["date"]
+        if comp.get("mode_fallback"):
+            return {**out, "ok": False,
+                    "error": f"방식별 분리 목록을 저장할 수 없습니다. {day} 종목 선별을 다시 실행하세요."}
         if expect and comp.get("digest") != expect:
             return {**out, "ok": False, "error": "the composition changed since it was shown - look at it again and apply"}
         lists = {r001.METHOD_TARGET_KEYS[m]: sorted(comp["lists"][m]) for m in r001.METHOD_TARGET_KEYS}

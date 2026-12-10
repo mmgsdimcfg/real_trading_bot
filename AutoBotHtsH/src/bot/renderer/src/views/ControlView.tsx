@@ -1133,6 +1133,7 @@ export function ControlView() {
           <div className="muted small tm-hours-note">
             <p>{viewSame ? `${sessionsKo(view.sessions.rule)} 매매` : HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${sessionsKo(view.sessions[m])}`).join(' · ')} · {closeTextWith(view.sessions, dayCloseOn)}</p>
             <p>매매 방식은 r003 정지 중에 변경할 수 있으며, 다음 시작부터 적용됩니다.</p>
+            <p>방식별 분리 대상은 규칙 = Select, Edge AI = EdgeAI, VWAP = VWAP입니다. 실전과 가상은 장 마감 선별에서 구성한 방식별 대상을 사용합니다.</p>
             {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (방식별 매매 시간)</span>}
           </div>
           <span className="tm-apply-box">

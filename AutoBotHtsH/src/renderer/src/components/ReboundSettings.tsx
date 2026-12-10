@@ -471,6 +471,7 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
 
           <section>
             <h3>감시 대상</h3>
+            <p className="muted small">아래에서 고른 관심종목 탭을 감시합니다. ALARM에는 오늘 반등 알림이 발생한 종목이 자동으로 모입니다.</p>
             <div className="rb-row">
               <label>
                 관심종목 탭 이름

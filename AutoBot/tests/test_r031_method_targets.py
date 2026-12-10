@@ -158,6 +158,8 @@ class ConfigTest(unittest.TestCase):
 class ControlTest(unittest.TestCase):
     """r016 targets get / config / apply on a temp runtime"""
 
+    mode = "ranking"
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -169,6 +171,7 @@ class ControlTest(unittest.TestCase):
         head = "| rank | picked | code | name | score | fail_reasons | eligible |\n| --- | --- | --- | --- | --- | --- | --- |\n"
         (day / f"_{DAY}_scan_all.md").write_text(head + "".join(f"| {i} |  | {i:06d} | S{i} | {100 - i} | x | N |\n" for i in range(1, 80)), encoding="utf-8")
         self.paths.config_dir.mkdir(parents=True, exist_ok=True)
+        r031.save_config(self.paths.config_dir, {**r031.default_config(), "mode": self.mode}, "test")
         self.p = mock.patch.object(r016, "collector_status", return_value={"running": False, "missing": []})
         self.p.start()
 
@@ -179,7 +182,7 @@ class ControlTest(unittest.TestCase):
     def test_get_is_read_only_and_apply_writes_the_watchlist_and_the_three_lists(self):
         out = r016.targets_compose(self.paths, DAY)
         self.assertTrue(out["ok"])
-        self.assertEqual(out["config_state"], "missing")
+        self.assertEqual(out["config_state"], "ok")
         self.assertEqual({m: len(v) for m, v in out["composition"]["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 77})
         self.assertFalse(self.paths.watchlist.exists())
         self.assertFalse(self.paths.overrides.exists())
@@ -267,13 +270,7 @@ if __name__ == "__main__":
 
 
 class SplitTest(unittest.TestCase):
-    """[2026-11-30] mode split: Select / VWAP / Edge AI from the selection files, rule 25 / VWAP 15 / Edge AI 50, watch order.
-    These check each method's own list: the rule list's extra VWAP codes (2026-12-05) are switched off here and checked below."""
-
-    def setUp(self):
-        p = mock.patch.object(r031, "SPLIT_RULE_WATCHES_VWAP", False)
-        p.start()
-        self.addCleanup(p.stop)
+    """Select, VWAP and Edge AI each supply their own targets in split mode."""
 
     def test_split_lists_heads_no_overlap_and_watch_order(self):
         sel = picks(50)
@@ -365,26 +362,6 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(result["vwap_fill"], 1)
         self.assertEqual(len(result["lists"]["vwap"]), 17)
 
-    def test_split_rule_list_also_watches_the_vwap_targets(self):
-        # [2026-12-05] (user) rule = Select head + the VWAP targets; rule-excluded codes stay out; watchlist / tick slots unchanged
-        vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
-        ed = [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 251)]
-        cfg = r031.default_config()
-        cfg["exclude"]["rule"] = ["000102"]
-        with mock.patch.object(r031, "SPLIT_RULE_WATCHES_VWAP", False):
-            off = r031.compose_split(picks(20), vw, ed, cfg)
-        with mock.patch.object(r031, "SPLIT_RULE_WATCHES_VWAP", True):
-            on = r031.compose_split(picks(20), vw, ed, cfg)
-        own = off["lists"]["rule"]
-        self.assertEqual(on["lists"]["vwap"], off["lists"]["vwap"])
-        self.assertEqual(on["lists"]["rule"], own + [c for c in on["lists"]["vwap"] if c != "000102"])
-        self.assertEqual(on["rule_vwap"], [c for c in on["lists"]["vwap"] if c != "000102"])
-        self.assertEqual(off["rule_vwap"], [])
-        self.assertEqual(on["watch"], off["watch"])
-        self.assertEqual((on["no_tick"], on["tick_short"]), (off["no_tick"], off["tick_short"]))
-        self.assertIn("rule", on["rows"]["000101"]["in"])
-        self.assertNotIn("rule", on["rows"]["000102"]["in"])
-
     def test_split_tick_short_lists_rule_and_vwap_codes_past_the_tick_slots(self):
         sel = picks(50)
         vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
@@ -406,17 +383,20 @@ class SplitTest(unittest.TestCase):
 class SplitControlTest(ControlTest):
     """r016 with the g060 selection files present"""
 
+    mode = "split"
+
     def setUp(self):
         super().setUp()
         day = self.paths.runtime_root / "data" / DAY
-        (day / f"_{DAY}_vwap_picks.txt").write_text("\n".join(f"{i:06d},V{i}" for i in range(101, 121)), encoding="utf-8")
-        (day / f"_{DAY}_edgeai_picks.txt").write_text("\n".join(f"{i:06d},E{i}" for i in range(201, 261)), encoding="utf-8")
+        key = r031.file_key(day / f"_{DAY}_picks.txt")
+        self._with_header(key, "\n".join(f"{i:06d},E{i}" for i in range(201, 261)))
 
     def test_get_is_read_only_and_apply_writes_the_watchlist_and_the_three_lists(self):
         out = r016.targets_compose(self.paths, DAY)
         c = out["composition"]
         self.assertEqual(c["mode"], "split")
-        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 23, "vwap": 20, "edge": 50})   # VWAP 15 + the 22 slots rule left (only 20 there); rule = 3 + the 20 VWAP (2026-12-05)
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 3, "vwap": 20, "edge": 50})
+        self.assertEqual(c["rule_vwap"], [])
         res = r016.targets_apply(self.paths, "test", DAY)
         self.assertTrue(res["ok"], res.get("error"))
         wl = r016.read_watchlist(self.paths)
@@ -440,11 +420,21 @@ class SplitControlTest(ControlTest):
         self.assertFalse(r016.targets_apply(self.paths, "t", DAY, expect=shown)["ok"])
         self.assertFalse(self.paths.watchlist.exists())
 
-    def test_without_the_selection_files_the_ranking_is_used_and_says_why(self):
+    def test_without_the_selection_files_the_ranking_preview_cannot_be_applied(self):
         (self.paths.runtime_root / "data" / DAY / f"_{DAY}_edgeai_picks.txt").unlink()
         c = r016.targets_compose(self.paths, DAY)["composition"]
         self.assertEqual(c["mode"], "ranking")
         self.assertIn("edgeai_picks", c["mode_fallback"])
+        self.assertFalse(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        self.assertFalse(self.paths.watchlist.exists())
+        self.assertFalse(self.paths.overrides.exists())
+
+    def test_unverified_legacy_selection_is_not_applied(self):
+        path = self.paths.runtime_root / "data" / DAY / f"_{DAY}_edgeai_picks.txt"
+        path.write_text("000201,E201\n", encoding="utf-8")
+        self.assertFalse(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        self.assertFalse(self.paths.watchlist.exists())
+        self.assertFalse(self.paths.overrides.exists())
 
     def _with_header(self, key: str, edge_rows: str = "", status: str = "ok"):
         day = self.paths.runtime_root / "data" / DAY
@@ -454,11 +444,14 @@ class SplitControlTest(ControlTest):
 
     def test_selection_of_other_picks_is_not_mixed_with_the_select(self):
         # [2026-12-01 Codex review] same-day rescan: lists made from the old picks fall back to ranking, the tabs are not shown
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        saved = self.paths.watchlist.read_bytes(), self.paths.overrides.read_bytes()
         self._with_header("0123456789abcdef", "000201,E201")
         c = r016.targets_compose(self.paths, DAY)["composition"]
         self.assertEqual(c["mode"], "ranking")
         self.assertIn("older picks", c["mode_fallback"])
-        r016.targets_apply(self.paths, "t", DAY)
+        self.assertFalse(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        self.assertEqual((self.paths.watchlist.read_bytes(), self.paths.overrides.read_bytes()), saved)
         sel = r016.watchlist_selection(self.paths)
         self.assertEqual((len(sel["select"]), sel["vwap"], sel["edge"]), (3, None, None))
 

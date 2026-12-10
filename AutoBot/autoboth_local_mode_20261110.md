@@ -629,8 +629,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     거래대금 30억 이상 · 상한가 고정 제외, 비율 → 거래대금 순) / `_D_edgeai_picks.txt`(EdgeAI 50: Edge AI 매매 모델을 거래대금 상위
     300종목의 진입 트리거 지점에 적용, 기준 통과 횟수 → 상위 3개 확률 평균 순) / `_D_method_selection.md` 를 쓴다(겹치면 Select 우선,
     VWAP · EdgeAI 는 상대 순위가 높은 쪽). 대상 목록 = 각 목록 앞에서 `split_sizes` {rule 25, vwap 15, edge 50}, 감시목록 = 규칙,
-    VWAP, Edge AI 순(틱 40 구독 = 규칙 + VWAP, Edge AI 는 1분봉이라 틱 불필요). 두 파일이 없으면 ranking 으로 구성하고
-    `composition.mode_fallback` 에 이유. split 구성 결과에 `mode`, `vwap_extra`, `split_sizes`, `split_files`,
+    VWAP, Edge AI 순(틱 40 구독 = 규칙 + VWAP, Edge AI 는 1분봉이라 틱 불필요). 선별 파일이 없거나 현재 Select와 같은
+    선별 결과인지 확인할 수 없으면 ranking 미리보기만 제공한다. `composition.mode_fallback`에 이유를 남기고 적용을 거부한다.
+    split 구성 결과에 `mode`, `vwap_extra`, `split_sizes`, `split_files`,
     `tabs{select, vwap, edge}`(각 50개 이하 전체 목록, `[{code, name}]`) 가 더해진다. `rows[].src` 에 `"vwap"` 추가.
     `targets config` 에 `mode`, `split_sizes{rule, vwap, edge}`(1..100). split 의 `composed` 판정은 picks 앞 `split_sizes.rule` 개.
     split 의 `exclude` 는 목록 앞을 자르기 전에 빠진다(다음 순위가 자리를 채움), `include` 는 그 방식 목록 뒤에 더해진다.
@@ -656,10 +657,8 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
       `composition.vwap_fill` (= min(rule, 40 - vwap) - 규칙 목록 길이, 0 이상). `short.vwap` 은 설정 수 기준 그대로.
       `watchlist_vs_picks` split 판정은 `r031.split_rule_head`(규칙 항상 제외 / 다른 방식 포함을 뺀 뒤 앞 rule 개).
       g060 `assign`: 소유 방식이 잘라낸 공유 종목은 다른 쪽이 받는다(양방향, 종목마다 한 번).
-    - (사용자 2026-12-05) split 의 규칙 대상(`lists.rule`, RULE_TARGET_CODES)에 VWAP 대상도 들어간다(`r031.SPLIT_RULE_WATCHES_VWAP`,
-      규칙 항상 제외 종목은 빼고): `composition.rule_vwap` = 그렇게 더해진 VWAP 종목. 감시목록 순서 · 틱 40 · `tabs` 는 그대로.
-      한 종목은 먼저 산 방식만 보유한다((가)): r003 은 보유 / 주문 중인 종목에 규칙 신규 매수를 평가하지 않고, VWAP 매수도
-      다른 방식이 보유 / 주문 중이면 건너뛴다. 앱의 보유 종목 매매법 표시는 실제 매수 기록 기준이라 겹쳐도 하나다.
+    - (사용자 2026-12-10) split에서는 Select → 규칙, EdgeAI → Edge AI, VWAP → VWAP으로 신규 매수 대상을 분리한다.
+      지원하는 방식에서 실전과 가상은 동일한 대상 목록을 사용한다. 감시목록 순서와 틱 40칸 배정은 유지한다.
     - 앱 `ctl:targetsApply` 결과에 `r003Restart: started | declined | not_running | busy | unknown | failed` (+ `r003RestartError`):
       main 이 재시작을 묻고, 승인 뒤 바쁨 구간 안에서 r003 이 실행 중일 때만 재시작해 결과를 기다린다(호출 쪽은 다시 재시작하지
       않는다). AutoBotHtsH 탭 변경을 봇에 저장하지 못하면 그 변경만 탭에서 되돌린다.
