@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.56_002: 타임라인에서 이전 날짜의 체결로 당일 분봉·틱봉이 화면 중간부터 그려지던 문제 수정",
     "type=fix - v1.1.56_001: 장마감 VWAP 대상 선정의 분봉 수집률·전일 종가 검증 및 실제 틱 보충 수 수정 (연결된 AutoBot 코드 업데이트 필요)",
     "type=fix - v1.1.55_001: 모멘텀 전환 알람에 VWAP 바로 아래 접근 구간 추가 · 하단 허용 거리 기본 0.2%",
     "type=fix - v1.1.54_001: 모멘텀 전환 알람을 VWAP 위 초기 회복·MA 교차 봉에서 판정하고 VWAP 아래 및 과도하게 이격된 종목을 제외",
@@ -371,7 +372,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

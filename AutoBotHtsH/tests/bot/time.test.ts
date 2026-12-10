@@ -4,8 +4,17 @@
  * - [2026-11-19] type=test - KRX only: 09:00-20:00 (KRX after-hours market)
  */
 import { describe, expect, it } from 'vitest';
-import { fmtKstDateTime, kstToEpoch, shownSessionRange, tradingSessionRange } from '../../src/bot/shared/time';
+import { fmtKstDateTime, kstDayRange, kstToEpoch, shownSessionRange, tradingSessionRange } from '../../src/bot/shared/time';
 import { regularOnly } from '../../src/bot/shared/price';
+
+it('keeps the timeline on the selected KST day when a paper holding has a previous-day fill', () => {
+  const [start, end] = kstDayRange('20261210')!;
+  const carriedBuy = kstToEpoch('2026-12-09', '08:20:19');
+  const current = [kstToEpoch('2026-12-10', '08:00:00'), kstToEpoch('2026-12-10', '09:09:00')];
+  expect(kstDayRange('2026-12-10')).toEqual([start, end]);
+  expect([start, end].map(fmtKstDateTime)).toEqual(['2026-12-10 00:00:00', '2026-12-11 00:00:00']);
+  expect([carriedBuy, ...current, end].filter((ts) => ts >= start && ts < end)).toEqual(current);
+});
 
 describe('tradingSessionRange', () => {
   it('NXT symbol: 08:00 - 20:00 KST', () => {

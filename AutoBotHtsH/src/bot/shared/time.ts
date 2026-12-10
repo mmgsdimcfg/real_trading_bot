@@ -54,6 +54,14 @@ export function hhmmToSeconds(hhmm: string): number {
   return m ? +m[1] * 3600 + +m[2] * 60 : 9 * 3600;
 }
 
+/** Epoch bounds of the selected KST calendar day, with an exclusive end. */
+export function kstDayRange(date: string | undefined): [number, number] | null {
+  const d = /^\d{8}$/.test(date || '') ? ymdDash(date as string) : date || '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  const start = kstToEpoch(d, '00:00:00');
+  return [start, start + 24 * 60 * 60000];
+}
+
 /** [2026-11-16] The day's whole trading session as epoch ms: NXT symbols 08:00 - 20:00, KRX only 09:00 - 20:00 (KST; [2026-11-19]
  *  KRX after-hours market until 20:00, no pre-market).
  *  `date` is "20261116" or "2026-11-16"; null when it is neither. */
