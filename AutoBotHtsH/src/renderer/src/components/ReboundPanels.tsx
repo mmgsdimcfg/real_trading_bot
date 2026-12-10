@@ -29,6 +29,12 @@ const KST = 9 * 3600000;
 const when = (t: number) => new Date(t + KST).toISOString().slice(5, 16).replace('T', ' ');
 const num = (x: number | undefined, d = 1) => (x === undefined || !Number.isFinite(x) ? '-' : x.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d }));
 
+function openSymbolChart(code: string) {
+  const { setCodeAll, open } = useStore.getState();
+  setCodeAll(code);
+  open('chart', { code });
+}
+
 const DAY = 86400000;
 /** KST midnight (epoch ms) of the day holding t */
 export const kstDay0 = (t: number) => Math.floor((t + KST) / DAY) * DAY - KST;
@@ -170,7 +176,7 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
   const pick = (it: ReboundHistoryItem) => {
     setSel(it.id);
     // [2026-11-28] the picked alert's symbol goes to every open symbol window - chart, current price ... (user)
-    // only windows that are open follow: picking a row never opens a new window (the "차트" button does that)
+    // Only windows that are open follow a single click.
     const st = useStore.getState();
     if (st.wins.some((w) => SYMBOL_WINS.includes(w.type) && w.code !== it.code)) st.setCodeAll(it.code);
     if (!it.read) void window.hts.reboundHistoryRead([it.id]).then(load);
@@ -266,10 +272,19 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
         </div>
         {!items.length && <p className="muted small rb-hist-empty">아직 알림이 없습니다. 감지되어 팝업이 뜬 알림이 여기에 쌓입니다 (최대 500건).</p>}
         {items.map((it) => (
-          <div key={it.id} data-id={it.id} className={`rb-hist-row ${it.id === sel ? 'on' : ''} ${it.read ? '' : 'unread'}`} onClick={() => pick(it)}>
+          <div
+            key={it.id}
+            data-id={it.id}
+            className={`rb-hist-row ${it.id === sel ? 'on' : ''} ${it.read ? '' : 'unread'}`}
+            onClick={() => pick(it)}
+            onDoubleClick={() => {
+              openSymbolChart(it.code);
+              useStore.getState().open('quote', { code: it.code });
+            }}
+          >
             <i title={it.read ? '확인함' : '미확인'} />
             <span className="rb-hist-when">{when(it.at)}</span>
-            <b title={it.code}>{it.name}</b>
+            <b title={`${it.code} · 더블클릭하면 현재가와 차트 열기`}>{it.name}</b>
             {it.prob !== undefined && (
               <span className="rb-hist-prob mono" title={`알림 때 Edge AI 확률${sinceAlert(it) === undefined ? '' : ` · 알림가 대비 ${sinceAlert(it)! >= 0 ? '+' : ''}${sinceAlert(it)!.toFixed(2)}%`}`}>
                 {it.prob.toFixed(3)}
@@ -376,7 +391,7 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
             </p>
             {cur.kakao && <p className={cur.kakao === 'sent' ? 'rb-ok' : 'rb-warn'}>{cur.kakao === 'sent' ? '카카오톡으로 전송했습니다.' : `카카오톡 전송 실패: ${cur.kakaoError || ''}`}</p>}
             <div className="rb-hist-actions">
-              <button type="button" onClick={() => (useStore.getState().setCodeAll(cur.code), useStore.getState().open('chart', { code: cur.code }))} title="이 종목을 열린 종목 창에 표시하고 차트 창을 앞으로">
+              <button type="button" onClick={() => openSymbolChart(cur.code)} title="이 종목을 열린 종목 창에 표시하고 차트 창을 앞으로">
                 종목 열기
               </button>
               <button type="button" onClick={() => void window.hts.reboundHistoryPopup(cur.id)}>
