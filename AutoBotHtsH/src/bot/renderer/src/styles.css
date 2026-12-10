@@ -1314,8 +1314,15 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tl-mode.var { color: var(--text-2, var(--text-3)); }
 .method-sum.common .ms-box[class*='m-'] { border-left: 4px solid var(--m); }
 .method-sum.common .ms-item b { font-size: 13.5px; }
-.tm-hours { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 16px 4px; }
-.tm-units-note { padding: 0 16px; margin: 4px 0 10px; }
+.control.cards section.tm { container: tm-panel / inline-size; --tm-gutter: 12px; --tm-gap: 12px; }
+.tm-heading-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.tm-hours { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px 20px; padding: 10px var(--tm-gutter) 12px; }
+.tm-hours-controls { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; min-width: 0; }
+.tm-hours-controls > b { white-space: nowrap; }
+.tm-hours-note { min-width: 0; }
+.tm-hours-note p { margin: 0; }
+.tm-hours-note p + p { margin-top: 2px; }
+.tm-hours-note .badge-warn { display: inline-block; margin-top: 4px; }
 .unit-card .uc-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; background: color-mix(in srgb, var(--m) 16%, transparent); border-bottom: 2px solid var(--m); }
 .unit-card.live:not(.m-rule) .uc-head { background: color-mix(in srgb, var(--m) 26%, transparent); }
 .unit-card .uc-head b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1323,7 +1330,38 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .uc-switch.on { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
 .uc-switch.dis { opacity: 0.55; cursor: default; }
 /* [2026-12-02] three method cards: ON | OFF switch, Normal · Extended / 가상 · 실전, 실전 끄면 보유분 */
-.method-cards.unit-cards.tiles.ctl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tm .method-cards.unit-cards.tiles.ctl, .tm-grid.tm-details {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--tm-gap);
+  padding: 0 var(--tm-gutter);
+}
+.tm-grid.tm-details { margin-top: var(--tm-gap); }
+.tm-grid.tm-grid-low { padding-inline: var(--tm-gutter); }
+.tm-details .tm-detail { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: var(--tm-gap); container: none; }
+.tm-detail-body, .tm-detail-footer { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tm-detail-body { container: tm / inline-size; }
+.tm-detail-footer { padding-top: 8px; border-top: 2px solid color-mix(in srgb, var(--text-3) 60%, var(--border)); }
+.tm-detail-body .opt-grid { grid-template-columns: minmax(0, 1fr); }
+.tm-detail-body .opt-card { min-height: 60px; }
+.tm-detail-body .xf-set { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tm-detail-body .xf-set > .xf-apply { grid-column: 1 / -1; min-height: 38px; }
+.tm-detail .tm-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.tm-detail .tm-top .tm-apply { font-size: 0.92em; }
+.tm .method-card .uc-head { min-height: 44px; }
+@container tm-panel (max-width: 1120px) {
+  .tm-hours { grid-template-columns: minmax(0, 1fr) auto; }
+  .tm-hours-note { grid-column: 1 / -1; grid-row: 2; }
+}
+@container tm-panel (max-width: 1000px) {
+  .tm .method-cards.unit-cards.tiles.ctl, .tm-grid.tm-details { grid-template-columns: minmax(0, 1fr); }
+  .tm-details .tm-detail { grid-row: auto; grid-template-rows: auto auto; }
+}
+.tm-detail .tm-top .tm-name { overflow-wrap: anywhere; }
+@container tm (max-width: 365px) {
+  .tm-detail .tm-top { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .tm-detail .tm-top .tm-apply { grid-column: 2; grid-row: 2; }
+  .tm-detail .tm-top .sw { grid-column: 3; grid-row: 1; }
+}
 .method-card .mc-sw { margin-left: auto; flex: none; }
 .method-card .mc-sw button { font-size: 11.5px; font-weight: 700; padding: 2px 12px; }
 .method-card .mc-sw button.on:not(.off) { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
@@ -1344,7 +1382,6 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tm-hours .seg.dis { opacity: 0.45; }
 .tm-sec.tm-hours-bulk .seg.tm-hours-seg button { opacity: 0.55; }
 .tm-sec.tm-hours-bulk .seg.tm-hours-seg .badge-warn { opacity: 1; }
-.tm-hours .tm-hours-gap { margin-left: 14px; }
 /* [2026-12-09] (user 2026-12-09) 프리 | 정규장 | 애프터 each on / off; mixed = the methods differ (일괄 row) */
 .seg.tm-sess-seg button.mixed { border-color: var(--primary-bg); border-style: dashed; }
 /* [2026-12-09] 적용: disabled until something changed, then enabled with a red frame */
@@ -1352,7 +1389,6 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tm-hours .tm-apply { min-width: 64px; border: 1px solid var(--border); border-radius: 8px; }
 .tm-hours .tm-apply:disabled { opacity: 0.45; cursor: default; }
 .tm-hours .tm-apply.dirty:not(:disabled) { border: 2px solid var(--st-fail, #e5484d); color: var(--st-fail, #e5484d); font-weight: 600; }
-.tm-hours .tm-hours-note { flex-basis: 100%; }
 .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .unit-card dl, .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: 12.5px; }
 .unit-card dt, .method-side dt { color: var(--text-3); white-space: nowrap; }

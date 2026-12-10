@@ -1306,8 +1306,15 @@
 .bot-root .tl-mode.var { color: var(--text-2, var(--text-3)); }
 .bot-root .method-sum.common .ms-box[class*='m-'] { border-left: 4px solid var(--m); }
 .bot-root .method-sum.common .ms-item b { font-size: var(--fs); }
-.bot-root .tm-hours { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 4px 16px 4px; }
-.bot-root .tm-units-note { padding: 0 16px; margin: 4px 0 10px; }
+.bot-root .control.cards section.tm { container: tm-panel / inline-size; --tm-gutter: 12px; --tm-gap: 12px; }
+.bot-root .tm-heading-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.bot-root .tm-hours { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px 20px; padding: 10px var(--tm-gutter) 12px; }
+.bot-root .tm-hours-controls { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; min-width: 0; }
+.bot-root .tm-hours-controls > b { white-space: nowrap; }
+.bot-root .tm-hours-note { min-width: 0; }
+.bot-root .tm-hours-note p { margin: 0; }
+.bot-root .tm-hours-note p + p { margin-top: 2px; }
+.bot-root .tm-hours-note .badge-warn { display: inline-block; margin-top: 4px; }
 .bot-root .unit-card .uc-head { display: flex; align-items: center; gap: 6px; padding: 7px 10px; background: color-mix(in srgb, var(--m) 16%, transparent); border-bottom: 2px solid var(--m); }
 .bot-root .unit-card.live:not(.m-rule) .uc-head { background: color-mix(in srgb, var(--m) 26%, transparent); }
 .bot-root .unit-card .uc-head b { font-size: var(--fs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1315,7 +1322,38 @@
 .bot-root .uc-switch.on { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
 .bot-root .uc-switch.dis { opacity: 0.55; cursor: default; }
 /* [2026-12-02] three method cards: ON | OFF switch, Normal · Extended / 가상 · 실전, 실전 끄면 보유분 */
-.bot-root .method-cards.unit-cards.tiles.ctl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bot-root .tm .method-cards.unit-cards.tiles.ctl, .bot-root .tm-grid.tm-details {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--tm-gap);
+  padding: 0 var(--tm-gutter);
+}
+.bot-root .tm-grid.tm-details { margin-top: var(--tm-gap); }
+.bot-root .tm-grid.tm-grid-low { padding-inline: var(--tm-gutter); }
+.bot-root .tm-details .tm-detail { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: var(--tm-gap); container: none; }
+.bot-root .tm-detail-body, .bot-root .tm-detail-footer { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.bot-root .tm-detail-body { container: tm / inline-size; }
+.bot-root .tm-detail-footer { padding-top: 8px; border-top: 2px solid color-mix(in srgb, var(--text-3) 60%, var(--border)); }
+.bot-root .tm-detail-body .opt-grid { grid-template-columns: minmax(0, 1fr); }
+.bot-root .tm-detail-body .opt-card { min-height: 60px; }
+.bot-root .tm-detail-body .xf-set { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bot-root .tm-detail-body .xf-set > .xf-apply { grid-column: 1 / -1; min-height: 38px; }
+.bot-root .tm-detail .tm-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.bot-root .tm-detail .tm-top .tm-apply { font-size: 0.92em; }
+.bot-root .tm .method-card .uc-head { min-height: 44px; }
+@container tm-panel (max-width: 1120px) {
+  .bot-root .tm-hours { grid-template-columns: minmax(0, 1fr) auto; }
+  .bot-root .tm-hours-note { grid-column: 1 / -1; grid-row: 2; }
+}
+@container tm-panel (max-width: 1000px) {
+  .bot-root .tm .method-cards.unit-cards.tiles.ctl, .bot-root .tm-grid.tm-details { grid-template-columns: minmax(0, 1fr); }
+  .bot-root .tm-details .tm-detail { grid-row: auto; grid-template-rows: auto auto; }
+}
+.bot-root .tm-detail .tm-top .tm-name { overflow-wrap: anywhere; }
+@container tm (max-width: 365px) {
+  .bot-root .tm-detail .tm-top { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .bot-root .tm-detail .tm-top .tm-apply { grid-column: 2; grid-row: 2; }
+  .bot-root .tm-detail .tm-top .sw { grid-column: 3; grid-row: 1; }
+}
 .bot-root .method-card .mc-sw { margin-left: auto; flex: none; }
 .bot-root .method-card .mc-sw button { font-size: var(--fs); font-weight: 700; padding: 2px 12px; }
 .bot-root .method-card .mc-sw button.on:not(.off) { background: var(--st-pass); border-color: var(--st-pass); color: #fff; }
@@ -1336,7 +1374,6 @@
 .bot-root .tm-hours .seg.dis { opacity: 0.45; }
 .bot-root .tm-sec.tm-hours-bulk .seg.tm-hours-seg button { opacity: 0.55; }
 .bot-root .tm-sec.tm-hours-bulk .seg.tm-hours-seg .badge-warn { opacity: 1; }
-.bot-root .tm-hours .tm-hours-gap { margin-left: 14px; }
 /* [2026-12-09] (user 2026-12-09) 프리 | 정규장 | 애프터 each on / off; mixed = the methods differ (일괄 row) */
 .bot-root .seg.tm-sess-seg button.mixed { border-color: var(--primary-bg); border-style: dashed; }
 /* [2026-12-09] 적용: disabled until something changed, then enabled with a red frame */
@@ -1344,7 +1381,6 @@
 .bot-root .tm-hours .tm-apply { min-width: 64px; border: 1px solid var(--border); border-radius: 8px; }
 .bot-root .tm-hours .tm-apply:disabled { opacity: 0.45; cursor: default; }
 .bot-root .tm-hours .tm-apply.dirty:not(:disabled) { border: 2px solid var(--st-fail, #e5484d); color: var(--st-fail, #e5484d); font-weight: 600; }
-.bot-root .tm-hours .tm-hours-note { flex-basis: 100%; }
 .bot-root .uc-switch input { margin: 0; width: 13px; height: 13px; }
 .bot-root .unit-card dl, .bot-root .method-side dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; padding: 8px 10px 10px; font-size: var(--fs); }
 .bot-root .unit-card dt, .bot-root .method-side dt { color: var(--text-3); white-space: nowrap; }

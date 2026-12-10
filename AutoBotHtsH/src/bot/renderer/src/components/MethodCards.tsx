@@ -41,7 +41,6 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
   /** busy / not connected / another switch running */
   disabled: boolean;
   setUnit: (u: UnitInfo, on: boolean) => void;
-  onStored?: () => void;
 }) {
   const control = useStore((s) => s.control);
   const lock = methodLock(botRunning);
@@ -68,11 +67,11 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
       <div key={m} className={`unit-card m-${m} method-card ${on ? 'on' : ''} ${pick === 1 && m !== 'rule' ? 'live' : ''}`}>
         <div className="uc-head">
           <b>{METHOD_KO[m]}</b>
-          <span className={`seg mc-sw ${off ? 'dis' : ''}`} title={lock || unitLock || '켜기 / 끄기 (r003 다음 시작부터 적용)'}>
-            <button type="button" className={on ? 'on' : ''} disabled={off || !!unitLock || on === true} onClick={turnOn}>
+          <span className={`seg mc-sw ${off ? 'dis' : ''}`} role="group" aria-label={METHOD_KO[m]} title={lock || unitLock || '켜기 / 끄기 (r003 다음 시작부터 적용)'}>
+            <button type="button" className={on ? 'on' : ''} aria-pressed={on === true} disabled={off || !!unitLock || on === true} onClick={turnOn}>
               ON
             </button>
-            <button type="button" className={on === false ? 'on off' : ''} disabled={off || on === false} onClick={turnOff}>
+            <button type="button" className={on === false ? 'on off' : ''} aria-pressed={on === false} disabled={off || on === false} onClick={turnOff}>
               OFF
             </button>
           </span>
@@ -87,6 +86,7 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
                     key={u.key}
                     type="button"
                     className={`${pick === i ? 'on' : ''} ${i === 1 && m !== 'rule' ? 'live' : ''}`}
+                    aria-pressed={pick === i}
                     disabled={off || pick === i || !!u.locked}
                     title={u.locked || (i === 1 && m !== 'rule' ? '실제 계좌로 매수 주문 (확인 창 2회)' : '')}
                     onClick={() => setUnit(u, true)}

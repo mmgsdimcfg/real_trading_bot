@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.56_007: 제어의 매매 시간과 방식 요약을 상단에 배치하고 규칙·Edge AI·VWAP 상세 카드를 열별로 정렬",
     "type=fix - v1.1.56_006: 반등 알림은 반등 감시 설정으로, 당일 청산은 제어의 매도 설정으로 이동",
     "type=fix - v1.1.56_005: VWAP 아래 반등감시 팝업 제외 및 모멘텀 팝업 종목별 제한, 20시 이후 당일청산 설정 시 가상 보유 종가 정산 (연결된 AutoBot 업데이트 필요)",
     "type=feat - v1.1.56_004: 반등감시 히스토리에서 종목을 더블클릭하면 현재가와 차트 창을 함께 열기",
@@ -376,7 +377,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "006",
+    "buildNumber": "007",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
