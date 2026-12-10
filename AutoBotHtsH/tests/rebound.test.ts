@@ -16,7 +16,7 @@ import { join } from 'node:path';
 const userData = mkdtempSync(join(tmpdir(), 'rebound-test-'));
 vi.mock('electron', () => ({ app: { getPath: () => userData }, BrowserWindow: class {}, screen: {}, shell: { beep: () => undefined } }));
 
-import { completedBars, detectRebound, findPlunge, inEdge, lastCrossUp, plungeFall, maAngle, mergeConfig, msToNextPoll, REBOUND_DEFAULTS, sessionOf, tabCodes, type ReboundConfig } from '../src/shared/rebound';
+import { belowPopupVwap, completedBars, detectRebound, findPlunge, inEdge, lastCrossUp, plungeFall, maAngle, mergeConfig, msToNextPoll, REBOUND_DEFAULTS, sessionOf, tabCodes, type ReboundConfig } from '../src/shared/rebound';
 import { applySets, barsToCsv, main, parseBars, replay } from '../src/shared/reboundReplay';
 import { ReboundWatcher, sampleAlert, configPath } from '../src/main/reboundPoller';
 import { alertHtml, csvRow, logDetection, type AlertInfo } from '../src/main/reboundAlert';
@@ -153,6 +153,13 @@ describe('indicator values at the detected bar, from their definitions', () => {
 });
 
 describe('helpers', () => {
+  it('uses the current price for the popup VWAP gate with a completed-close fallback', () => {
+    expect(belowPopupVwap({ close: 101, vwap: 100 }, 99)).toBe(true);
+    expect(belowPopupVwap({ close: 99, vwap: 100 }, 101)).toBe(false);
+    expect(belowPopupVwap({ close: 99, vwap: 100 }, 100)).toBe(false);
+    expect(belowPopupVwap({ close: 99, vwap: 100 }, 0)).toBe(true);
+    expect(belowPopupVwap({ close: 99, vwap: NaN })).toBe(false);
+  });
   const bar = (t: number, o: number, h: number, l: number, c: number, v: number): Bar => ({ t: t * 60000, o, h, l, c, v });
   const flat = (k: number, px = 10000, v = 100) => Array.from({ length: k }, (_, i) => bar(i, px, px, px, px, v));
 

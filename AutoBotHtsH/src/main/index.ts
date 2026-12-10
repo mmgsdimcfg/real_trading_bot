@@ -60,7 +60,7 @@ import { ReboundWatcher, sampleAlert } from './reboundPoller';
 import { AlertPopups, reboundDir, type AlertInfo } from './reboundAlert';
 import { ReboundHistory } from './reboundHistory';
 import { KakaoTalk, type KakaoState } from './reboundKakao';
-import { alertSummary, isReference } from '../shared/rebound';
+import { alertSummary, belowPopupVwap, isReference } from '../shared/rebound';
 
 const TASKBAR_TITLE_PAD = '⠀'.repeat(40);
 app.on('browser-window-created', (_e, w) => {
@@ -577,6 +577,8 @@ const popups = new AlertPopups(
   (id) => history.markRead([id]),
 );
 const stockLink = (code: string) => `https://m.stock.naver.com/domestic/stock/${code}/total`;
+const momentumPopupCodes = new Set<string>();
+let momentumPopupDay = '';
 /** an alert: kept in the history, shown as a popup and (alert.kakao) sent to the user's KakaoTalk */
 function raiseAlert(a: AlertInfo, cfg: typeof rebound.config): void {
   const item = history.add(a);
@@ -584,7 +586,15 @@ function raiseAlert(a: AlertInfo, cfg: typeof rebound.config): void {
   void edgeProbNow(a.code).then((p) => p && history.setProb(item.id, p.prob, p.at), () => undefined);
   // [2026-12-04] (user 2026-12-04) a reference kind (모멘텀 전환): the history only - a popup when its own option says so, no KakaoTalk
   const ref = isReference(a.res);
-  if (!ref || cfg.setups.momentum.popup) popups.show(a, ref ? { ...cfg, alert: { ...cfg.alert, sound: false } } : cfg, item.id);
+  const day = new Date(a.at + 9 * 3600000).toISOString().slice(0, 10);
+  if (day !== momentumPopupDay) {
+    momentumPopupDay = day;
+    momentumPopupCodes.clear();
+  }
+  if (!belowPopupVwap(a.res.snap, a.price) && (!ref || (cfg.setups.momentum.popup && !momentumPopupCodes.has(a.code)))) {
+    popups.show(a, ref ? { ...cfg, alert: { ...cfg.alert, sound: false } } : cfg, item.id);
+    if (ref) momentumPopupCodes.add(a.code);
+  }
   if (ref || !cfg.alert.kakao) return;
   kakao.send(alertSummary(a), stockLink(a.code)).then(
     () => history.setKakao(item.id, 'sent'),

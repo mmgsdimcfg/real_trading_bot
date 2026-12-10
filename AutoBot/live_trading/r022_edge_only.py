@@ -188,9 +188,11 @@ Update log:
 """
 from __future__ import annotations
 
+import csv
 import json
+import math
 import re
-from datetime import datetime, time as dt_time, timedelta
+from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -424,6 +426,51 @@ def close_missed_days(out_dir: Path, ticks_root: Path, today: str, log: Callable
         except Exception:
             pass
     return n
+
+
+def settle_at_daily_close(data_root: Path, now: datetime) -> int:
+    """Settle today's Edge and VWAP paper books under the caller's r003 instance lock."""
+    day = now.strftime("%Y%m%d")
+    pending = []
+    prices: dict[str, float] = {}
+    for prefix in ("edge_only", "vwap_paper"):
+        path = data_root / "live_runtime" / f"{prefix}_{day}.jsonl"
+        if not path.is_file():
+            continue
+        for code, rec in _open_entries(path).items():
+            if code not in prices:
+                prices[code] = _paper_daily_close(data_root, day, code)
+            entry, price = float(rec["entry"]), prices[code]
+            held = (pd.Timestamp(now) - pd.Timestamp(rec["ts"])).total_seconds() / 60
+            out = {key: rec[key] for key in ("code", "name", "prob", "group", "session", "nxt") if key in rec}
+            out.update(event="EXIT", ts=now.isoformat(timespec="seconds"), reason="close_regular",
+                       entry=entry, exit=price, net_pct=net_pct(entry, price), held_min=round(held, 1),
+                       fill="daily_close")
+            pending.append((path, json.dumps(out, ensure_ascii=False, default=str)))
+    for path, line in pending:
+        _append_line(path, line)
+    return len(pending)
+
+
+def _paper_daily_close(data_root: Path, day: str, code: str) -> float:
+    auction = last_print_until(data_root / "ticks" / day / f"{code}.csv", day, "153200", ("close_auction",))
+    if auction and math.isfinite(auction[0]):
+        return auction[0]
+    market_end = datetime.strptime(day + "2000", "%Y%m%d%H%M").replace(tzinfo=timezone(timedelta(hours=9)))
+    for path in sorted((data_root / day).glob(f"{code}_*_daily.csv")):
+        if path.stat().st_mtime < market_end.timestamp():
+            continue
+        with path.open(encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh):
+                if row.get("date") != day:
+                    continue
+                try:
+                    price = float(row.get("close") or "")
+                except ValueError:
+                    continue
+                if math.isfinite(price) and price > 0:
+                    return price
+    raise ValueError(f"{day} {code}: confirmed KRX close is unavailable")
 
 
 def _append_line(path: Path, line: str) -> None:

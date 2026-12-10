@@ -86,6 +86,61 @@ class Base(unittest.TestCase):
 
 
 class OverrideTests(Base):
+    def test_late_day_close_settles_only_today_at_confirmed_close(self):
+        data = self.paths.runtime_root / "data"
+        daily = data / "20261210"
+        daily.mkdir(parents=True)
+        books = self.paths.r003_lock.parent
+        books.mkdir()
+        entry = json.dumps({"event": "ENTRY", "code": "005930", "entry": 100,
+                            "ts": "2026-12-10T10:00:00", "nxt": True}) + "\n"
+        edge = books / "edge_only_20261210.jsonl"
+        vwap = books / "vwap_paper_20261210.jsonl"
+        prior = books / "edge_only_20261209.jsonl"
+        for book in (edge, vwap, prior):
+            book.write_text(entry, encoding="utf-8")
+        self.run_cli("set", "DAY_CLOSE_ENABLED=false")
+        with mock.patch.object(r016, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime(2026, 12, 10, 19, 59, 59)
+            rc, out = self.run_cli("set", "DAY_CLOSE_ENABLED=true")
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(edge.read_text(encoding="utf-8"), entry)
+            self.run_cli("set", "DAY_CLOSE_ENABLED=false")
+
+            clock.now.return_value = datetime(2026, 12, 10, 20)
+            rc, out = self.run_cli("set", "DAY_CLOSE_ENABLED=true")
+            self.assertEqual(rc, 2, out)
+            self.assertFalse(r016.read_overrides(self.paths)["DAY_CLOSE_ENABLED"])
+            self.assertEqual(edge.read_text(encoding="utf-8"), entry)
+            daily_file = daily / "005930_stock_daily.csv"
+            daily_file.write_text("date,close\n20261209,101\n20261210,109\n", encoding="utf-8")
+            os.utime(daily_file, (1, 1))
+            rc, out = self.run_cli("set", "DAY_CLOSE_ENABLED=true")
+            self.assertEqual(rc, 2, out)
+            self.assertEqual(edge.read_text(encoding="utf-8"), entry)
+            post_close = datetime.fromisoformat("2026-12-10T20:01:00+09:00").timestamp()
+            os.utime(daily_file, (post_close, post_close))
+            with r016.r019.locked_file(self.paths.r003_lock):
+                rc, out = self.run_cli("set", "DAY_CLOSE_ENABLED=true")
+            self.assertEqual(rc, 2, out)
+            self.assertIn("r003", out["error"])
+            self.assertFalse(r016.read_overrides(self.paths)["DAY_CLOSE_ENABLED"])
+            rc, out = self.run_cli("set", "DAY_CLOSE_ENABLED=true")
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(out["paper_closed"], 2)
+            for book in (edge, vwap):
+                rows = list(map(json.loads, book.read_text(encoding="utf-8").splitlines()))
+                self.assertEqual((rows[-1]["event"], rows[-1]["exit"], rows[-1]["fill"]), ("EXIT", 109, "daily_close"))
+            self.assertEqual(prior.read_text(encoding="utf-8"), entry)
+            rc, out = self.run_cli("set", "DAY_CLOSE_ENABLED=true")
+            self.assertEqual(rc, 0, out)
+            self.assertNotIn("paper_closed", out)
+            self.assertEqual(len(edge.read_text(encoding="utf-8").splitlines()), 2)
+            self.run_cli("set", "DAY_CLOSE_ENABLED=false")
+            rc, out = self.run_cli("unset", "DAY_CLOSE_ENABLED")
+            self.assertEqual(rc, 0, out)
+            self.assertEqual(out["paper_closed"], 0)
+
     def test_set_valid_keys_writes_file_and_history(self):
         rc, out = self.run_cli("--by", "autoboth", "set", "ENABLE_PROFIT_LOCK=false", "PROFIT_LOCK_GIVEBACK_PCT=0.006", "EDGE_AI_MODE=shadow")
         self.assertEqual(rc, 0, out)

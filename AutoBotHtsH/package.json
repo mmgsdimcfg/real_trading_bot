@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.56_005: VWAP 아래 반등감시 팝업 제외 및 모멘텀 팝업 종목별 제한, 20시 이후 당일청산 설정 시 가상 보유 종가 정산 (연결된 AutoBot 업데이트 필요)",
     "type=feat - v1.1.56_004: 반등감시 히스토리에서 종목을 더블클릭하면 현재가와 차트 창을 함께 열기",
     "type=fix - v1.1.56_003: 반등감시 설정 상단에서 팝업 유지 시간을 지정하고 미설정 상태의 기본값을 5초로 변경",
     "type=fix - v1.1.56_002: 타임라인에서 이전 날짜의 체결로 당일 분봉·틱봉이 화면 중간부터 그려지던 문제 수정",
@@ -374,7 +375,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "004",
+    "buildNumber": "005",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

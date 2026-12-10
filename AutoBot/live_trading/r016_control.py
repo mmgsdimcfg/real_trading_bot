@@ -165,7 +165,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, time as dt_time
+from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -2065,6 +2065,21 @@ class _JsonArgumentParser(argparse.ArgumentParser):
         sys.exit(2)
 
 
+def _settle_late_day_close(paths: ControlPaths, stack: contextlib.ExitStack, was_on, next_on) -> dict:
+    if was_on is not False or next_on is not True:
+        return {}
+    now = datetime.now(timezone(timedelta(hours=9))).replace(tzinfo=None)
+    if now.time() < dt_time(20):
+        return {}
+    try:
+        stack.enter_context(r019.locked_file(paths.r003_lock, timeout=0))
+    except TimeoutError:
+        raise ValueError("r003 is still running; retry after it stops") from None
+    with contextlib.redirect_stdout(io.StringIO()):
+        from r022_edge_only import settle_at_daily_close
+    return {"paper_closed": settle_at_daily_close(paths.runtime_root / "data", now)}
+
+
 def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runner: Runner = _run) -> int:
     paths = paths or default_paths()
     ap = _JsonArgumentParser(description="r003 remote control (JSON out)")
@@ -2264,8 +2279,9 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
         switch = assignments.pop(BUY_CONDITION_SWITCH_KEY, None)
         accepted, rejected = validate_assignments(assignments)
         disarmed = False
+        settlement = {}
         if accepted or switch is not None:
-            with write_lock(paths):
+            with write_lock(paths), contextlib.ExitStack() as stack:
                 overrides = read_overrides_strict(paths)
                 if overrides is None:
                     # nothing is written: rewriting the file from an empty read would lose every other stored value
@@ -2295,6 +2311,13 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                     accepted.pop(_k, None)
                 before = {k: overrides.get(k) for k in accepted}
                 if accepted:
+                    was_on = overrides.get("DAY_CLOSE_ENABLED", base_value("DAY_CLOSE_ENABLED"))
+                    try:
+                        settlement = _settle_late_day_close(paths, stack, was_on, accepted.get("DAY_CLOSE_ENABLED"))
+                    except Exception as exc:
+                        msg = f"20:00 paper settlement failed: {exc}"
+                        return _emit({"ok": False, "accepted": {}, "rejected": {**rejected, "DAY_CLOSE_ENABLED": msg},
+                                      "restart_required": False, "edge_live_disarmed": False, "error": msg}, 2)
                     overrides.update(accepted)
                     disarmed = disarm_edge_live(overrides, set(accepted), accepted.get("EDGE_LIVE_ORDERS") is True)
                     write_overrides(paths, overrides, args.by)
@@ -2303,24 +2326,32 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                     if disarmed:
                         append_history(paths, "set", {"EDGE_LIVE_ORDERS": {"from": True, "to": False}}, args.by + " (auto: gate changed)")
         return _emit({"ok": not rejected, "accepted": {k: _jsonable(v) for k, v in accepted.items()}, "rejected": rejected,
-                      "restart_required": bool(accepted), "edge_live_disarmed": bool(accepted) and disarmed},
+                      "restart_required": bool(accepted), "edge_live_disarmed": bool(accepted) and disarmed,
+                      **settlement},
                      2 if rejected else 0)
 
     if args.cmd in ("unset", "reset"):
-        with write_lock(paths):
+        settlement = {}
+        with write_lock(paths), contextlib.ExitStack() as stack:
             overrides = read_overrides(paths)
             keys = list(overrides) if args.cmd == "reset" else args.keys
             removed = {k: _jsonable(overrides.pop(k)) for k in keys if k in overrides}
             missing = [k for k in keys if k not in removed]
             disarmed = False
             if removed:
+                try:
+                    settlement = _settle_late_day_close(paths, stack, removed.get("DAY_CLOSE_ENABLED"),
+                                                        base_value("DAY_CLOSE_ENABLED"))
+                except Exception as exc:
+                    return _emit({"ok": False, "removed": {}, "not_set": missing, "restart_required": False,
+                                  "edge_live_disarmed": False, "error": f"20:00 paper settlement failed: {exc}"}, 2)
                 disarmed = disarm_edge_live(overrides, set(removed), False)   # [2026-11-25] a gate key went back to its default
                 write_overrides(paths, overrides, args.by)
                 append_history(paths, args.cmd, removed, args.by)
                 if disarmed:
                     append_history(paths, "set", {"EDGE_LIVE_ORDERS": {"from": True, "to": False}}, args.by + " (auto: gate changed)")
         return _emit({"ok": True, "removed": removed, "not_set": missing, "restart_required": bool(removed),
-                      "edge_live_disarmed": disarmed})
+                      "edge_live_disarmed": disarmed, **settlement})
 
     if args.cmd == "history":
         rows = []

@@ -731,6 +731,7 @@ export function ControlView() {
       if (nxt && !nxt.effective && HOURS_METHODS.some((m) => hoursDraft.sessions[m].pre || hoursDraft.sessions[m].after)) notes.push('모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).');
     }
     if (sessChanged || dayCloseChanged) notes.push(`${closeTextWith(hoursDraft.sessions, hoursDraft.dayClose)}.`);
+    if (dayCloseChanged && hoursDraft.dayClose) notes.push('20시 이후 적용 시 오늘 가상 보유분을 KRX 확정 종가로 정산합니다.');
     const server = sessChanged || dayCloseChanged;
     if (!window.confirm(`매매 시간 적용\n\n${lines.join('\n')}${notes.length ? `\n\n${notes.join('\n')}` : ''}${server ? '\n\nr003 재시작 후부터 적용됩니다.' : ''}\n\n적용할까요?`)) return;
     if (server) {
@@ -742,6 +743,9 @@ export function ControlView() {
         const r = await window.api.ctlSet(changes, { quick: true }); // [2026-12-01] NXT is in the quick re-read
         const rej = Object.values(r.data?.rejected || {})[0];
         if (!r.ok || rej) return void window.alert(`매매 시간을 적용하지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+        if (r.data?.paper_closed !== undefined) {
+          window.alert(`가상 보유 ${r.data.paper_closed}건을 오늘 KRX 확정 종가로 정산했습니다.`);
+        }
         bumpHistory();
       } finally {
         setModeBusy(false);

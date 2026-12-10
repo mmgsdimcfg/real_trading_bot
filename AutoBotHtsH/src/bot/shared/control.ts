@@ -246,6 +246,7 @@ export interface SetResult {
   accepted: Record<string, unknown>;
   rejected: Record<string, string>;
   restart_required?: boolean;
+  paper_closed?: number;
   error?: string;
 }
 
