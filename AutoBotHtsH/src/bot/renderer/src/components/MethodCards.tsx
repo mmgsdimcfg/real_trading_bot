@@ -35,11 +35,30 @@ export function methodLock(botRunning: boolean | null): string {
   return '';
 }
 
-export function MethodCards({ units, botRunning, disabled, setUnit }: {
+export function MethodOption({ name, checked, disabled, title, onSelect, children }: {
+  name: string;
+  checked: boolean;
+  disabled: boolean;
+  title?: string;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className={`opt-card${checked ? ' on' : ''}${checked || disabled ? ' dis' : ''}`} title={title}>
+      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={(e) => {
+        if (e.currentTarget.checked && !checked) onSelect();
+      }} />
+      <span className="opt-txt">{children}</span>
+    </label>
+  );
+}
+
+export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: {
   units: UnitInfo[];
   botRunning: boolean | null;
   /** busy / not connected / another switch running */
   disabled: boolean;
+  modeLock: (u: UnitInfo) => string;
   setUnit: (u: UnitInfo, on: boolean) => void;
 }) {
   const control = useStore((s) => s.control);
@@ -87,8 +106,8 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
                     type="button"
                     className={`${pick === i ? 'on' : ''} ${i === 1 && m !== 'rule' ? 'live' : ''}`}
                     aria-pressed={pick === i}
-                    disabled={off || pick === i || !!u.locked}
-                    title={u.locked || (i === 1 && m !== 'rule' ? '실제 계좌로 매수 주문 (확인 창 2회)' : '')}
+                    disabled={off || pick === i || !!modeLock(u)}
+                    title={lock || modeLock(u) || (i === 1 && m !== 'rule' ? '실제 계좌로 매수 주문 (확인 창 2회)' : '')}
                     onClick={() => setUnit(u, true)}
                   >
                     {PAIR_KO[m][i]}
@@ -106,7 +125,9 @@ export function MethodCards({ units, botRunning, disabled, setUnit }: {
                   ? m === 'vwap'
                     ? '실전: 실제 계좌로 매수 / 매도 · 같은 신호를 가상 장부에도 기록'
                     : '실전: 실제 계좌로 매수 / 매도'
-                  : '가상: 실제 주문 없이 가상 매수 / 매도와 기록만 · 실전으로 산 보유분은 직접 관리'}
+                  : m === 'edge' && control.paperLogOnly?.effective === 'true'
+                    ? '가상: 신호 후보만 기록 · 실전으로 산 보유분은 직접 관리'
+                    : '가상: 실제 주문 없이 가상 매수 / 매도와 기록만 · 실전으로 산 보유분은 직접 관리'}
           </p>
           <p className={`uc-state ust-${state ? state.state : on ? active.state : 'stop'}`} title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
             {state ? state.stateKo : '꺼짐'}

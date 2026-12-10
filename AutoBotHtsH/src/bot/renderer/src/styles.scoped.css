@@ -766,7 +766,8 @@
 .bot-root .opt-card.on { border-color: var(--text); box-shadow: 0 0 0 1px var(--text) inset; }
 .bot-root .opt-card.dis { cursor: default; }
 .bot-root .opt-card.dis:not(.on) { opacity: 0.6; }
-.bot-root .opt-card input[type='checkbox'] { margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--primary-bg); flex: none; }
+.bot-root .opt-card input:is([type='checkbox'], [type='radio']) { margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--primary-bg); flex: none; cursor: inherit; }
+.bot-root .opt-card:has(input[type='radio']:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .bot-root .opt-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .bot-root .opt-txt b { display: flex; align-items: center; gap: 6px; font-size: var(--fs); }
 .bot-root .opt-txt > span { color: var(--text-3); font-size: var(--fs); line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }

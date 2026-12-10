@@ -773,7 +773,8 @@ button.xf-apply:disabled { opacity: 1; background: var(--surface-2); border-colo
 .opt-card.on { border-color: var(--text); box-shadow: 0 0 0 1px var(--text) inset; }
 .opt-card.dis { cursor: default; }
 .opt-card.dis:not(.on) { opacity: 0.6; }
-.opt-card input[type='checkbox'] { margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--primary-bg); flex: none; }
+.opt-card input:is([type='checkbox'], [type='radio']) { margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--primary-bg); flex: none; cursor: inherit; }
+.opt-card:has(input[type='radio']:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .opt-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .opt-txt b { display: flex; align-items: center; gap: 6px; font-size: 13.5px; }
 .opt-txt > span { color: var(--text-3); font-size: 12px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }

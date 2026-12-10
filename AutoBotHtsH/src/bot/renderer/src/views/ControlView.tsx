@@ -89,8 +89,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
-import { unitInfos } from '../../../shared/methodUnits';
-import { MethodCards, methodLock } from '../components/MethodCards';
+import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
+import { MethodCards, MethodOption, methodLock } from '../components/MethodCards';
 import { peek, put } from '../dataCache';
 import type { RunMode } from '../../../shared/types';
 import {
@@ -488,6 +488,7 @@ function HostPanel() {
 
 export function ControlView() {
   const control = useStore((s) => s.control);
+  const busy = !!control.busy;
   const openResults = useStore((s) => s.openResults);
   const openMethod = useStore((s) => s.openMethod);
   const connected = useStore((s) => s.status.conn === 'connected');
@@ -601,7 +602,7 @@ export function ControlView() {
     };
   }, [connected, isLocal]);
   // [2026-11-27] the method on / off handlers live in useMethodSwitch (shared with the method board, MethodView)
-  const { setServerKind, setVwap, setVwapLive, setEdgeLive, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
+  const { setServerKind, setVwap, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
   // [2026-11-29] the six units: what is stored (the switch) and what the running bot does (the state line)
   const units = useMemo(() => unitInfos(control, st ? !!st.running : null, { dryRun: !!st?.dry_run }), [control, st]);
   // [2026-12-02] (user 2026-12-02) every method on / off switch of this tab is usable only while r003 is stopped
@@ -829,6 +830,26 @@ export function ControlView() {
   // [2026-11-27] real Edge AI orders only from a model that passed the promotion check (server r001 EDGE_LIVE_REQUIRE_PROMOTED:
   // r016 refuses to switch it on, r003 refuses each signal). undefined = model info not loaded yet - the server decides
   const modelNotPromoted = edgeModel !== undefined && !edgeModel?.promoted;
+  const modeLock = (unit: UnitInfo): string => {
+    if (unit.locked) return unit.locked;
+    if (unit.mode !== 'live' || unit.method === 'rule' || unit.switchOn !== false) return '';
+    if (unit.method === 'edge' && modelNotPromoted) return '승격된 Edge AI 모델이 필요합니다';
+    return autoSellMode === 'all' ? '' : '자동 매도를 전체 자동으로 설정해야 합니다';
+  };
+  const methodControlsDisabled = busy || !connected || modeBusy || methodLocked;
+  const modeOption = (key: UnitKey) => {
+    const unit = units.find((u) => u.key === key);
+    const reason = unit ? modeLock(unit) : '';
+    const disabled = methodControlsDisabled || !unit || unit.switchOn === null || !!reason;
+    return {
+      checked: unit?.switchOn === true,
+      disabled,
+      title: methodLock(st ? !!st.running : null) || reason || undefined,
+      onSelect: () => {
+        if (unit && unit.switchOn === false && !disabled) setUnit(unit, true);
+      },
+    };
+  };
   // [2026-11-13] AUTO_SELL_SCOPE: the automatic sells sell only what the bot bought / the whole holding (hand-bought included)
   const sellScope = control.autoSellScope;
   const sellScopeMode = autoSellScopeOf(sellScope?.effective);
@@ -850,7 +871,6 @@ export function ControlView() {
     }
   };
   const profile = mode?.profile ?? ((st?.risk_profile as RiskProfile) || 'neutral');
-  const busy = !!control.busy;
   const btn = serviceButtons(st, busy || !connected);
   const summary = botSummary(st);
   const svc = st?.service;
@@ -1126,7 +1146,7 @@ export function ControlView() {
             </button>
           </span>
         </div>
-        <MethodCards units={units} botRunning={st ? !!st.running : null} disabled={busy || !connected || modeBusy} setUnit={setUnit} />
+        <MethodCards units={units} botRunning={st ? !!st.running : null} disabled={busy || !connected || modeBusy} modeLock={modeLock} setUnit={setUnit} />
         {(normalMode || tradeMode === 'edge') && (
           <div className={normalMode ? 'tm-grid tm-details' : 'tm-grid'}>
             {normalMode && (
@@ -1151,20 +1171,13 @@ export function ControlView() {
                       <div className="tm-lab">
                         실행 대상 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
                       </div>
-                      {/* [2026-12-04] (user 2026-12-04) Normal / Extended as boxes like 실제 매매 / 가상 매매 */}
-                      <div className="opt-grid">
-                        {RULE_VARIANTS.map((v) => {
-                          const dis = busy || !connected || modeBusy || methodLocked;
-                          return (
-                            <label key={v} className={`opt-card${variantNow === v ? ' on' : ''}${dis ? ' dis' : ''}`} title={RULE_VARIANT_NOTE[v]}>
-                              <input type="checkbox" checked={variantNow === v} disabled={dis || variantNow === v} onChange={() => void setVariant(v)} />
-                              <span className="opt-txt">
-                                <b>{RULE_VARIANT_KO[v]}</b>
-                                <span>{RULE_VARIANT_SHORT[v]}</span>
-                              </span>
-                            </label>
-                          );
-                        })}
+                      <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 조건값">
+                        {RULE_VARIANTS.map((v) => (
+                          <MethodOption key={v} name="rule-variant" checked={variantNow === v} disabled={methodControlsDisabled} title={RULE_VARIANT_NOTE[v]} onSelect={() => void setVariant(v)}>
+                            <b>{RULE_VARIANT_KO[v]}</b>
+                            <span>{RULE_VARIANT_SHORT[v]}</span>
+                          </MethodOption>
+                        ))}
                       </div>
                       {variantPending && (
                         <div className="tm-notes">
@@ -1258,55 +1271,30 @@ export function ControlView() {
                       <div className="tm-lab">
                         실행 대상 <i>실제 매매 중에는 가상 매수 없이 신호 후보만 기록</i>
                       </div>
-                      <div className="opt-grid">
-                        <label
-                          className={`opt-card${liveOn ? ' on' : ''}${busy || !connected || modeBusy || !edgeLive ? ' dis' : ''}`}
-                          title={
-                            edgeLive
-                              ? 'Edge AI 신호로 실제 주문 (서버 EDGE_LIVE_ORDERS, 규칙 매매와 병행, 작은 한도). r003 재시작 후 적용'
-                              : '실제 매매는 서버 코드 갱신 후 쓸 수 있습니다'
-                          }
-                        >
-                          <input type="checkbox" checked={liveOn} disabled={busy || !connected || modeBusy || methodLocked || !edgeLive} onChange={(e) => void setEdgeLive(e.target.checked)} />
-                          <span className="opt-txt">
-                            <b>
-                              실제 매매 <span className="tag live">LIVE</span>
-                            </b>
-                            <span className={edgeLive && modelNotPromoted ? 'warn-text' : undefined}>
-                              {!edgeLive
-                                ? '서버 코드 갱신 후 쓸 수 있습니다'
-                                : modelNotPromoted
-                                  ? liveOn
-                                    ? '모델 미승격 - 켜져 있어도 실제 주문은 나가지 않습니다'
-                                    : '모델 미승격 - 승격된 모델에서만 켤 수 있습니다'
-                                  : liveOn
-                                    ? 'Edge AI 신호로 실제 주문 (규칙 매매와 병행)'
-                                    : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}
-                            </span>
+                      <div className="opt-grid" role="radiogroup" aria-label="Edge AI 매매 실행 대상">
+                        <MethodOption name="edge-mode" {...modeOption('edge_live')}>
+                          <b>실제 매매 <span className="tag live">LIVE</span></b>
+                          <span className={edgeLive && modelNotPromoted ? 'warn-text' : undefined}>
+                            {!edgeLive
+                              ? '서버 코드 갱신 후 쓸 수 있습니다'
+                              : modelNotPromoted
+                                ? liveOn
+                                  ? '모델 미승격 · 실제 주문 제한'
+                                  : '모델 미승격 · 승격된 모델에서만 선택 가능'
+                                : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}
                           </span>
-                        </label>
-                        <label
-                          className={`opt-card${!liveOn && paperBuys ? ' on' : ''}${busy || !connected || modeBusy || !logOnly || liveOn ? ' dis' : ''}`}
-                          title="실제 주문 없이 가상 매수 / 청산을 기록 (가상 매매 탭, 서버 EDGE_ONLY_LOG_ONLY 의 반대). r003 재시작 후 적용"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={!liveOn && paperBuys}
-                            disabled={busy || !connected || modeBusy || methodLocked || !logOnly || liveOn}
-                            onChange={(e) => void setPaperBuys(e.target.checked)}
-                          />
-                          <span className="opt-txt">
-                            <b>가상 매매</b>
-                            <span>
-                              {liveOn
-                                ? '실제 매매 중에는 가상 매수 없이 신호 후보만 기록합니다'
-                                : paperBuys
-                                  ? '실제 주문 없이 가상 매매 탭에 기록'
-                                  : '꺼짐 - 신호가 뜬 봉을 후보로만 기록'}
-                            </span>
-                          </span>
-                        </label>
+                        </MethodOption>
+                        <MethodOption name="edge-mode" {...modeOption('edge_paper')}>
+                          <b>가상 매매</b>
+                          <span>{logOnly?.effective === 'true' ? '신호 후보만 기록' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
+                        </MethodOption>
                       </div>
+                      {!liveOn && logOnly && (
+                        <label className="check">
+                          <input type="checkbox" checked={!paperBuys} disabled={methodControlsDisabled} onChange={(e) => void setPaperBuys(!e.currentTarget.checked)} />
+                          신호 후보만 기록
+                        </label>
+                      )}
                       {(livePending || (!liveOn && paperBuysPending)) && (
                         <div className="tm-notes">
                           {livePending && (
@@ -1401,30 +1389,15 @@ export function ControlView() {
                       <div className="tm-lab">
                         실행 대상 <i>실제 매매를 켜도 가상 매매는 같은 신호로 함께 기록</i>
                       </div>
-                      <div className="opt-grid">
-                        <label
-                          className={`opt-card danger${vwapLiveOn ? ' on' : ''}${busy || !connected || modeBusy || !vwapLive ? ' dis' : ''}`}
-                          title={
-                            vwapLive
-                              ? '실제 계좌로 VWAP 매매 주문 (서버 VWAP_TRADE_LIVE_ORDERS). 작은 한도 안에서 규칙 매매와 병행, 켜려면 자동 매도가 전체여야 합니다. 가상 매매도 같은 신호로 함께 돕니다. r003 재시작 후 적용'
-                              : '서버 코드 갱신 후 사용할 수 있습니다'
-                          }
-                        >
-                          <input type="checkbox" checked={vwapLiveOn} disabled={busy || !connected || modeBusy || methodLocked || !vwapLive} onChange={(e) => void setVwapLive(e.target.checked)} />
-                          <span className="opt-txt">
-                            <b>
-                              실제 매매 <span className="tag danger">LIVE</span>
-                            </b>
-                            <span>{vwapLiveOn ? '켜짐 · 실제 계좌로 주문 중' : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}</span>
-                          </span>
-                        </label>
-                        <label className="opt-card on dis" title="실제 주문 없이 가상 매수 / 청산을 기록 (가상 매매 탭의 VWAP 매매 장부). 실제 매매가 켜져 있어도 같은 신호로 함께 돕니다">
-                          <input type="checkbox" checked disabled readOnly />
-                          <span className="opt-txt">
-                            <b>가상 매매</b>
-                            <span>{vwapLiveOn ? '실제 매매와 같은 신호로 함께 기록 (주문 없음)' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
-                          </span>
-                        </label>
+                      <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 실행 대상">
+                        <MethodOption name="vwap-mode" {...modeOption('vwap_live')}>
+                          <b>실제 매매 <span className="tag live">LIVE</span></b>
+                          <span>{vwapLive ? '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만' : '서버 코드 갱신 후 쓸 수 있습니다'}</span>
+                        </MethodOption>
+                        <MethodOption name="vwap-mode" {...modeOption('vwap_paper')}>
+                          <b>가상 매매</b>
+                          <span>실제 주문 없이 가상 매매 탭에 기록</span>
+                        </MethodOption>
                       </div>
                       {vwapLivePending && (
                         <div className="tm-notes">
