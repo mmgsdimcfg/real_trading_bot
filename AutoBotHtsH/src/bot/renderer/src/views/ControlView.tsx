@@ -86,7 +86,7 @@
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboChanges, comboLabel, TRADE_KIND_KO, type TradeKind, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos } from '../../../shared/methodUnits';
@@ -222,7 +222,7 @@ function ProfileInfo({ current, children }: { current: RiskProfile; children?: R
           </table>
           <p className="muted small">
             모든 프로파일에서 같은 것: 하드스탑 -3.5% (매수 4분 뒤 활성, 10초 확인), ATR 손절 1.5×ATR·최소 -3.5% (4분 뒤, 20초 확인), 1차 익절 +3.0%에 40% (ATR 연동), 이익 잠금 +1.0% 뒤
-            -0.4% 반납 시 전량, 당일 청산은 제어 탭의 매매 시간 · 당일 청산 설정을 따름 (정규장만 15:20 / 프리 · 애프터면 NXT 가능 종목 19:59:50). 값은 서버 live_trading/risk_profiles/*.json 기준이며 바꾼 프로파일은 다음 실행/재시작부터
+            -0.4% 반납 시 전량, 당일 청산은 제어 탭의 매도 설정과 매매 시간을 따름 (정규장만 15:20 / 프리 · 애프터면 NXT 가능 종목 19:59:50). 값은 서버 live_trading/risk_profiles/*.json 기준이며 바꾼 프로파일은 다음 실행/재시작부터
             적용됩니다.
           </p>
         </div>
@@ -569,35 +569,9 @@ export function ControlView() {
   const rulesPending = !!ruleBuy && ruleBuy.running !== null && (ruleBuy.pending || rulesRunning !== rulesOn);
   const paperOn = tradeMode === 'rules+paper';
   const paperRunning = runningMode === 'rules+paper';
-  const rb = reboundApi();
-  const [reboundOn, setReboundOn] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (!rb) return;
-    let alive = true;
-    const load = () =>
-      void rb
-        .reboundStatus()
-        .then((s) => alive && setReboundOn(!!s.enabled))
-        .catch(() => undefined);
-    load();
-    const id = window.setInterval(load, 10000);
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const kinds: TradeKind[] = ['rules', 'paper']; // [2026-11-25] 매매 방식 = these two; 반등 알림 is its own group
-  const comboNow = { rules: rulesOn, paper: paperOn, rebound: !!reboundOn };
-  const comboRunning = { rules: rulesRunning, paper: paperRunning, rebound: !!reboundOn };
-  const setKind = async (kind: TradeKind, on: boolean) => {
-    if (kind === 'rebound') {
-      if (!rb) return;
-      const s = await rb.reboundEnable(on);
-      setReboundOn(!!s.enabled);
-      return;
-    }
-    await setServerKind(kind, on);
-  };
+  const kinds: ('rules' | 'paper')[] = ['rules', 'paper'];
+  const comboNow = { rules: rulesOn, paper: paperOn };
+  const comboRunning = { rules: rulesRunning, paper: paperRunning };
   /** the server runs another strategy (edge = Edge AI real orders, basic): back to the rule-based strategy */
   const toNormal = async () => {
     if (
@@ -661,12 +635,11 @@ export function ControlView() {
   const dayCloseOn = dayCloseSt ? dayCloseSt.effective !== 'false' : true;
   const dayClosePending = !!dayCloseSt && !!st?.running && dayCloseSt.running !== null && (dayCloseSt.running !== 'false') !== dayCloseOn;
   const [hoursDraft, setHoursDraft] = useState<HoursDraft | null>(null);
-  const view: HoursDraft = hoursDraft ?? { mode: storedMode, sessions: storedSessions, dayClose: dayCloseOn };
+  const view: HoursDraft = hoursDraft ?? { mode: storedMode, sessions: storedSessions };
   const hoursMode = view.mode;
   const sessChanged = !!hoursDraft && HOURS_METHODS.some((m) => !sameSessions(hoursDraft.sessions[m], storedSessions[m]));
-  const dayCloseChanged = !!hoursDraft && !!dayCloseSt && hoursDraft.dayClose !== dayCloseOn;
   const modeChanged = !!hoursDraft && hoursDraft.mode !== storedMode;
-  const hoursDirty = sessChanged || dayCloseChanged || modeChanged;
+  const hoursDirty = sessChanged || modeChanged;
   const editHours = (fn: (d: HoursDraft) => HoursDraft) => setHoursDraft(fn(view));
   const viewSame = sessionsSame(view.sessions);
   // [2026-12-04 Codex] the methods differ: each one's close time
@@ -722,7 +695,6 @@ export function ControlView() {
     for (const m of HOURS_METHODS) {
       if (!sameSessions(hoursDraft.sessions[m], storedSessions[m])) lines.push(`${METHOD_HOURS_KO[m]}: ${sessionsKo(storedSessions[m])} -> ${sessionsKo(hoursDraft.sessions[m])}`);
     }
-    if (dayCloseChanged) lines.push(`당일 청산: ${dayCloseOn ? '켬' : '끔'} -> ${hoursDraft.dayClose ? '켬' : '끔'}`);
     const notes: string[] = [];
     if (sessChanged) {
       if (HOURS_METHODS.some((m) => !hoursDraft.sessions[m].regular)) notes.push('정규장을 끈 방식은 정규장에 새로 사지 않습니다 (실제 · 가상). 보유분의 손절 · 익절 · 시간 청산과 당일 청산은 계속합니다.');
@@ -730,22 +702,16 @@ export function ControlView() {
       if (HOURS_METHODS.some((m) => hoursDraft.sessions[m].pre || hoursDraft.sessions[m].after)) notes.push('규칙 매매와 Edge AI 의 실제 신규 매수는 정규장에서만 합니다 (NXT 시간은 보유분 매도 · 청산, Edge AI 는 가상 판정).');
       if (nxt && !nxt.effective && HOURS_METHODS.some((m) => hoursDraft.sessions[m].pre || hoursDraft.sessions[m].after)) notes.push('모니터링 시간도 08:00~20:00 으로 함께 바뀝니다 (틱 수집기 · 장 마감 작업 시각이 따라갑니다).');
     }
-    if (sessChanged || dayCloseChanged) notes.push(`${closeTextWith(hoursDraft.sessions, hoursDraft.dayClose)}.`);
-    if (dayCloseChanged && hoursDraft.dayClose) notes.push('20시 이후 적용 시 오늘 가상 보유분을 KRX 확정 종가로 정산합니다.');
-    const server = sessChanged || dayCloseChanged;
+    const server = sessChanged;
     if (!window.confirm(`매매 시간 적용\n\n${lines.join('\n')}${notes.length ? `\n\n${notes.join('\n')}` : ''}${server ? '\n\nr003 재시작 후부터 적용됩니다.' : ''}\n\n적용할까요?`)) return;
     if (server) {
       const changes: Record<string, boolean> = {};
       if (sessChanged && nxt) Object.assign(changes, sessionChanges(nxt, hoursDraft.sessions));
-      if (dayCloseChanged) changes[DAY_CLOSE_KEY] = hoursDraft.dayClose;
       setModeBusy(true);
       try {
         const r = await window.api.ctlSet(changes, { quick: true }); // [2026-12-01] NXT is in the quick re-read
         const rej = Object.values(r.data?.rejected || {})[0];
         if (!r.ok || rej) return void window.alert(`매매 시간을 적용하지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
-        if (r.data?.paper_closed !== undefined) {
-          window.alert(`가상 보유 ${r.data.paper_closed}건을 오늘 KRX 확정 종가로 정산했습니다.`);
-        }
         bumpHistory();
       } finally {
         setModeBusy(false);
@@ -757,10 +723,30 @@ export function ControlView() {
     }
     setHoursDraft(null);
   };
+  const setDayClose = async (on: boolean) => {
+    if (!dayCloseSt || on === dayCloseOn) return;
+    const settlement = on ? '\n한국시간 20시 이후 적용 시 오늘 가상 보유분을 KRX 확정 종가로 정산합니다.' : '';
+    if (!window.confirm(`당일 청산 ${on ? '켬' : '끔'}\n\n${closeTextWith(storedSessions, on)}.${settlement}\n실행 중인 봇에는 r003 재시작 후 적용됩니다. 바꿀까요?`)) return;
+    setModeBusy(true);
+    try {
+      const r = await window.api.ctlSet({ [DAY_CLOSE_KEY]: on }, { quick: true });
+      const rejection = r.data?.rejected?.[DAY_CLOSE_KEY];
+      if (!r.ok || rejection) {
+        window.alert(`당일 청산 설정을 바꾸지 못했습니다: ${rejection || r.error || '알 수 없는 오류'}`);
+        return;
+      }
+      if (r.data?.paper_closed !== undefined) {
+        window.alert(`가상 보유 ${r.data.paper_closed}건을 오늘 KRX 확정 종가로 정산했습니다.`);
+      }
+      bumpHistory();
+    } finally {
+      setModeBusy(false);
+    }
+  };
   /** [2026-12-04] the 매매 시간 section of a method card ([2026-12-09] 프리 | 정규장 | 애프터) */
   const hoursRow = (m: NxtMethod) => {
     const s = view.sessions[m];
-    const chip = closeChipOf(s.after, view.dayClose);
+    const chip = closeChipOf(s.after, dayCloseOn);
     const run = hoursRunningOf(m);
     const off = busy || !connected || modeBusy || !nxt || hoursMode === 'bulk';
     const changed = !!hoursDraft && !sameSessions(s, storedSessions[m]);
@@ -1074,7 +1060,7 @@ export function ControlView() {
       </section>
 
       {/* [2026-11-25] 매매 방식 (user 2026-11-25, design mock): its own card - one tile per trading kind (icon, name, switch) with its
-          exits inside (rule: engine chips + 추가 기준 fields; Edge AI: exit fields + 실행 대상 option cards), then 반등 알림 and 매도 설정 */}
+          exits inside (rule: engine chips + 추가 기준 fields; Edge AI: exit fields + 실행 대상 option cards), then 매도 설정 */}
       <section className="card tm">
         <div className="card-head">
           <div>
@@ -1126,17 +1112,6 @@ export function ControlView() {
           {/* [2026-12-09] (user 2026-12-09) 프리 | 정규장 | 애프터, each on / off (세 방식 모두에) */}
           {sessionButtons(bulkValue, busy || !connected || modeBusy || !nxt || hoursMode === 'each', toggleBulk, hoursMode === 'each' ? ' dis' : '', '세 방식 모두')}
           {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (방식별 매매 시간)</span>}
-          {/* [2026-12-03] (user 2026-12-03) 당일 청산 next to 매매 시간 - the rule / Edge AI / VWAP holdings, one switch */}
-          <b className="tm-hours-gap">당일 청산</b>
-          <span className="seg" title={dayCloseSt ? `서버 DAY_CLOSE_ENABLED - 켬: ${closeTextWith(view.sessions, true)} · 끔: 다음 날에도 청산 기준으로 관리 (규칙 · Edge AI · VWAP 공통)` : '서버가 당일 청산 설정(DAY_CLOSE_ENABLED)을 모릅니다 - 서버 코드 갱신 필요'}>
-            <button type="button" className={dayCloseSt && view.dayClose ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => editHours((d) => ({ ...d, dayClose: true }))}>
-              켬
-            </button>
-            <button type="button" className={dayCloseSt && !view.dayClose ? 'on' : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onClick={() => editHours((d) => ({ ...d, dayClose: false }))}>
-              끔
-            </button>
-          </span>
-          {dayClosePending && <span className="badge-warn">→ r003 재시작 후 적용</span>}
           {/* [2026-12-09] (user 2026-12-09) the changes above are stored only with 적용 - enabled with a red frame while something changed */}
           <span className="tm-apply-box">
             {hoursDirty && (
@@ -1144,12 +1119,12 @@ export function ControlView() {
                 취소
               </button>
             )}
-            <button type="button" className={`tm-apply${hoursDirty ? ' dirty' : ''}`} disabled={!hoursDirty || busy || !connected || modeBusy} onClick={() => void applyHours()} title={hoursDirty ? '바꾼 매매 시간 · 당일 청산 · 개별 / 일괄을 저장합니다' : '바꾼 내용이 없습니다'}>
+            <button type="button" className={`tm-apply${hoursDirty ? ' dirty' : ''}`} disabled={!hoursDirty || busy || !connected || modeBusy} onClick={() => void applyHours()} title={hoursDirty ? '바꾼 매매 시간 · 개별 / 일괄을 저장합니다' : '바꾼 내용이 없습니다'}>
               적용
             </button>
           </span>
           <span className="muted small tm-hours-note">
-            {viewSame ? `${sessionsKo(view.sessions.rule)} 매매` : `방식별 다름: ${HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${sessionsKo(view.sessions[m])}`).join(' · ')}`} · {closeTextWith(view.sessions, view.dayClose)} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
+            {viewSame ? `${sessionsKo(view.sessions.rule)} 매매` : `방식별 다름: ${HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${sessionsKo(view.sessions[m])}`).join(' · ')}`} · {closeTextWith(view.sessions, dayCloseOn)} · 차트 · 현재가 등 조회 화면은 이 설정과 관계없이 계속 갱신됩니다
           </span>
         </div>
         <p className="muted small tm-units-note">
@@ -1170,7 +1145,7 @@ export function ControlView() {
                     checked={rulesOn}
                     disabled={busy || !connected || modeBusy || methodLocked || !ruleBuy}
                     title={ruleBuy ? '규칙 매수 조건(r005)으로 실제 매수 주문 (서버 RULE_BUY_ENABLED)' : '서버 코드 갱신 후 끌 수 있습니다'}
-                    onChange={(v) => void setKind('rules', v)}
+                    onChange={(v) => void setServerKind('rules', v)}
                   />
                 </div>
                 {ruleVariant && (
@@ -1265,7 +1240,7 @@ export function ControlView() {
                     checked={paperOn}
                     disabled={busy || !connected || modeBusy || methodLocked || !paper}
                     title="Edge AI 모델 신호로 매수 / 청산 (서버 EDGE_ONLY_MODE)"
-                    onChange={(v) => void setKind('paper', v)}
+                    onChange={(v) => void setServerKind('paper', v)}
                   />
                 </div>
                 {!paperOn && (liveHeld || liveRunning) && (
@@ -1548,39 +1523,13 @@ export function ControlView() {
             )}
           </div>
         )}
-        <div className={`tm-grid tm-grid-low${rb ? ' two' : ''}`}>
-          {rb && (
-            <div className={`tm-card${reboundOn ? ' on' : ''}`}>
-              <div className="tm-top">
-                <Ico n="bell" />
-                <div className="tm-name">
-                  <b>
-                    {TRADE_KIND_KO.rebound} <span className="tag ok">즉시 적용</span>
-                  </b>
-                  <span>관심 종목 반등 감시</span>
-                </div>
-                <Switch
-                  checked={!!reboundOn}
-                  disabled={reboundOn === null}
-                  title="관심 종목의 반등 조건 감시 + 팝업 / 카카오 알림 (이 PC 의 앱에서 동작, 바로 적용)"
-                  onChange={(v) => void setKind('rebound', v)}
-                />
-              </div>
-              <div className="chips">
-                <span className="chip">팝업</span>
-                <span className="chip">카카오</span>
-                <button type="button" className="chip link" title="반등감시 창 열기 (조건 · 알림 · 히스토리)" onClick={() => window.dispatchEvent(new Event('rebound-settings'))}>
-                  세부 설정 →
-                </button>
-              </div>
-            </div>
-          )}
+        <div className="tm-grid tm-grid-low">
           <div className="tm-card">
             <div className="tm-top">
               <Ico n="sell" />
               <div className="tm-name">
                 <b>매도 설정</b>
-                <span>자동 매도 범위와 대상 · r003 재시작 후 적용</span>
+                <span>자동 매도 범위와 대상 · 당일 청산</span>
               </div>
             </div>
             <div className="sel-grid">
@@ -1614,6 +1563,15 @@ export function ControlView() {
                   </select>
                 </label>
               )}
+              <label className="sel-field" title={dayCloseSt ? closeTextWith(storedSessions, dayCloseOn) : '당일 청산 설정을 사용하려면 서버 코드를 갱신하세요.'}>
+                <span>당일 청산</span>
+                <select value={dayCloseSt ? String(dayCloseOn) : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onChange={(e) => void setDayClose(e.target.value === 'true')}>
+                  {!dayCloseSt && <option value="">-</option>}
+                  <option value="true">켬</option>
+                  <option value="false">끔</option>
+                </select>
+                {dayClosePending && <span className="badge-warn">→ r003 재시작 후 적용</span>}
+              </label>
             </div>
             {((autoSell && (autoSellPending || autoSellMode !== 'all')) || (!autoSell && strategy) || (sellScope && (sellScopePending || sellScopeMode === 'all'))) && (
               <div className="tm-notes">
@@ -1792,7 +1750,6 @@ const METHOD_HOURS_KO: Record<NxtMethod, string> = { rule: '규칙 매매', edge
 interface HoursDraft {
   mode: 'bulk' | 'each';
   sessions: Record<NxtMethod, MethodSessions>;
-  dayClose: boolean;
 }
 const HOURS_MODE_KO: Record<'bulk' | 'each', string> = { bulk: '일괄', each: '개별' };
 const SESSION_NOTE: Record<TradeSession, string> = {
@@ -2017,12 +1974,4 @@ function EdgeLiveLimitsEdit({ st, disabled, status, vwap = false }: { st: EdgeLi
       </div>
     </div>
   );
-}
-
-/** [2026-11-25] the rebound watcher's on / off of AutoBotHtsH (its preload has these; AutoBotH has no rebound watcher -> null) */
-type ReboundApi = { reboundStatus: () => Promise<{ enabled: boolean }>; reboundEnable: (on: boolean) => Promise<{ enabled: boolean }> };
-function reboundApi(): ReboundApi | null {
-  // AutoBotHtsH's preload exposes them on window.hts (Codex review)
-  const a = (window as unknown as { hts?: Partial<ReboundApi> }).hts;
-  return a && typeof a.reboundStatus === 'function' && typeof a.reboundEnable === 'function' ? (a as ReboundApi) : null;
 }

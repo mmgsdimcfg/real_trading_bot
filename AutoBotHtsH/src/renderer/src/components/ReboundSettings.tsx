@@ -343,9 +343,10 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
   const [saved, setSaved] = useState('');
   const [st, setSt] = useState<ReboundStatus | null>(null);
   const [msg, setMsg] = useState('');
+  const [changing, setChanging] = useState(false);
 
   useEffect(() => {
-    void window.hts.reboundConfig().then((c) => (setCfg(c), setSaved(JSON.stringify(c))));
+    void window.hts.reboundConfig().then((c) => (setCfg(c), setSaved(JSON.stringify({ ...c, enabled: false }))));
     void window.hts.reboundStatus().then(setSt);
     const off = window.hts.onReboundStatus(setSt);
     return () => void off();
@@ -353,15 +354,34 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
   const tabName = cfg?.tab.trim() || '';
   const group = useMemo(() => watch.find((g) => g.name.trim().toLowerCase() === tabName.toLowerCase()), [watch, tabName]);
   if (!cfg) return null;
-  const dirty = JSON.stringify(cfg) !== saved;
+  const dirty = JSON.stringify({ ...cfg, enabled: false }) !== saved;
   const set = (path: string, v: unknown) => (setCfg(setAt(cfg, path, v)), setMsg(''));
 
+  const enable = async (on: boolean) => {
+    setChanging(true);
+    try {
+      setSt(await window.hts.reboundEnable(on));
+      setMsg('');
+    } catch {
+      setMsg('반등 알림을 바꾸지 못했습니다.');
+    } finally {
+      setChanging(false);
+    }
+  };
   const save = async () => {
-    const r = await window.hts.reboundSaveConfig(cfg);
-    setCfg(r.config);
-    setSaved(JSON.stringify(r.config));
-    setSt(r.status);
-    setMsg(JSON.stringify(r.config) === JSON.stringify(cfg) ? '저장했습니다. 다음 분부터 적용됩니다.' : '저장했습니다. 범위를 벗어난 값은 기본값으로 바뀌었습니다.');
+    const draft = { ...cfg, enabled: st?.enabled ?? cfg.enabled };
+    setChanging(true);
+    try {
+      const r = await window.hts.reboundSaveConfig(draft);
+      setCfg(r.config);
+      setSaved(JSON.stringify({ ...r.config, enabled: false }));
+      setSt(r.status);
+      setMsg(JSON.stringify(r.config) === JSON.stringify(draft) ? '저장했습니다. 다음 분부터 적용됩니다.' : '저장했습니다. 범위를 벗어난 값은 기본값으로 바뀌었습니다.');
+    } catch {
+      setMsg('반등 감시 설정을 저장하지 못했습니다.');
+    } finally {
+      setChanging(false);
+    }
   };
   // the symbol list is the watchlist tab itself: changes are kept at once (like the watchlist window)
   const editCodes = (codes: string[]) => {
@@ -426,8 +446,9 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
         <div className="rb-body" style={tab === 'settings' ? undefined : { display: 'none' }}>
           <section className="rb-top">
             <label className="check rb-onoff">
-              <input type="checkbox" checked={cfg.enabled} onChange={(e) => set('enabled', e.target.checked)} /> <b>감시 켜기</b>
+              <input type="checkbox" role="switch" checked={st?.enabled ?? cfg.enabled} disabled={!st || changing} onChange={(e) => void enable(e.target.checked)} /> <b>반등 알림</b>
             </label>
+            <span className="muted small">즉시 적용</span>
             <span className="muted">
               현재 상태: <b>{st ? STATE[st.enabled ? st.state : 'off'] : '-'}</b>
               {st?.state === 'run' ? ` · ${st.codes}종목` : ''}
@@ -560,7 +581,7 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
             기본값으로
           </button>
           <span className="rb-msg">{msg || (dirty ? '저장하지 않은 변경이 있습니다.' : '')}</span>
-          <button type="button" className="primary" disabled={!dirty} onClick={() => void save()}>
+          <button type="button" className="primary" disabled={!dirty || changing} onClick={() => void save()}>
             저장
           </button>
           <button type="button" onClick={onClose}>
