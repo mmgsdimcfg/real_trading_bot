@@ -307,7 +307,7 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   },
   stage: { on: true, bars: 30, volMult: 2, require: false },
   sessions: { krx: ['09:00', '15:30'], nxtPre: ['08:00', '08:50'], nxtAfter: ['15:40', '20:00'] },
-  alert: { cooldownMin: 30, sound: true, autoCloseSec: 10, kakao: false, maxPopups: 6 },
+  alert: { cooldownMin: 30, sound: true, autoCloseSec: 5, kakao: false, maxPopups: 6 },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

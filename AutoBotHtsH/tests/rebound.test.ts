@@ -252,12 +252,11 @@ describe('helpers', () => {
     expect(tabCodes(g, 'none')).toBe(null);
   });
 
-  // [2026-12-09] (user 2026-12-09) 팝업 유지 시간: default 10 s, a saved 0 (계속 유지) and a saved N stay
-  it('mergeConfig: popup hold time default 10 s, saved 0 = 계속 유지 and N kept', () => {
-    expect(mergeConfig({}).alert.autoCloseSec).toBe(10);
+  it('mergeConfig: popup hold time defaults to 5 s and preserves saved preferences', () => {
+    expect(mergeConfig({}).alert.autoCloseSec).toBe(5);
     expect(mergeConfig({ alert: { autoCloseSec: 0 } }).alert.autoCloseSec).toBe(0);
     expect(mergeConfig({ alert: { autoCloseSec: 25 } }).alert.autoCloseSec).toBe(25);
-    expect(mergeConfig({ alert: { autoCloseSec: Number.NaN } }).alert.autoCloseSec).toBe(10);
+    expect(mergeConfig({ alert: { autoCloseSec: Number.NaN } }).alert.autoCloseSec).toBe(5);
   });
 
   it('mergeConfig: wrong types and unknown keys fall back to the defaults', () => {

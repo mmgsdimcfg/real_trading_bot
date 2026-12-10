@@ -184,7 +184,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-field2 .rb-switch { justify-self: end; }
 /* [2026-12-09] 팝업 유지 시간: 계속 유지 / N 초 */
 .rb-hold { display: inline-flex; align-items: center; gap: 6px; justify-self: end; }
-.rb-field2 .rb-hold input[type='number'] { width: 64px; }
+.rb-hold input[type='number'] { width: 64px; }
 .rb-field2 em { font-style: normal; color: var(--text-3); font-size: calc(var(--fs) - 1px); line-height: 1.2; }
 .rb-field2.changed > span { color: var(--accent); font-weight: 600; }
 .rb-switch { width: 34px; height: 20px; padding: 0; border-radius: 999px; border: 0; background: var(--text-3); position: relative; flex: none; cursor: pointer; }
@@ -196,7 +196,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-onoff { font-size: calc(var(--fs) + 1px); }
 .rb-warn { color: var(--st-fail); }
 .rb-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; }
-.rb-row label { display: flex; flex-direction: column; gap: 3px; color: var(--text-2); }
+.rb-row label, .rb-popup-duration { display: flex; flex-direction: column; gap: 3px; color: var(--text-2); }
 .rb-row input[type='text'] { width: 150px; }
 .rb-session > span { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; }
 .rb-codes { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 6px 0; max-height: 120px; overflow: auto; }

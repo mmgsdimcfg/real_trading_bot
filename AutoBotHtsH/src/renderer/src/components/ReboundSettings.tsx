@@ -30,6 +30,7 @@ interface Field {
   kind?: Kind;
   unit?: string;
 }
+const POPUP_DURATION: Field = { path: 'alert.autoCloseSec', label: '팝업 유지 시간', kind: 'hold' };
 /** [2026-12-04] (user 2026-12-04) grouped like the history detail: 추가 유형 / 필수 조건 / 가점 / 추세 구조 / 단계 판단, then the common
  *  settings - each group a header, its parts sub-headers */
 interface Section {
@@ -230,7 +231,6 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
         fields: [
           { path: 'alert.cooldownMin', label: '같은 종목 다시 알림까지', unit: '분' },
           { path: 'alert.sound', label: '알림음', kind: 'bool' },
-          { path: 'alert.autoCloseSec', label: '팝업 유지 시간', kind: 'hold', hint: '계속 유지 = 직접 닫을 때까지 둡니다. 초를 정하면 그 시간이 지나 저절로 닫히고, 그 알람은 미확인으로 남아 제목 줄에 개수가 표시됩니다 (기본 10초)' },
           { path: 'alert.maxPopups', label: '화면에 두는 팝업 수', unit: '개' },
         ],
       },
@@ -384,13 +384,13 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
       const keep = Number.isFinite(n) && n <= 0;
       return (
         <span className="rb-hold">
-          <select value={keep ? 'keep' : 'sec'} onChange={(e) => set(f.path, e.target.value === 'keep' ? 0 : n > 0 ? n : REBOUND_DEFAULTS.alert.autoCloseSec)}>
+          <select id="rb-popup-mode" value={keep ? 'keep' : 'sec'} onChange={(e) => set(f.path, e.target.value === 'keep' ? 0 : n > 0 ? n : REBOUND_DEFAULTS.alert.autoCloseSec)}>
             <option value="keep">계속 유지</option>
             <option value="sec">초 지정</option>
           </select>
           {!keep && (
             <>
-              <input type="number" min={1} step={1} value={Number.isFinite(n) ? n : ''} onChange={(e) => set(f.path, e.target.value === '' ? NaN : Number(e.target.value))} />
+              <input aria-label="팝업 유지 시간(초)" type="number" min={1} step={1} value={Number.isFinite(n) ? n : ''} onChange={(e) => set(f.path, e.target.value === '' ? NaN : Number(e.target.value))} />
               <span className="muted">초</span>
             </>
           )}
@@ -435,6 +435,17 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
               {st ? ` · 알림 ${st.alerts}회` : ''}
             </span>
             {st?.note && <span className="rb-warn">{st.note}</span>}
+          </section>
+
+          <section>
+            <h3>알람 팝업</h3>
+            <div className="rb-row">
+              <div className="rb-popup-duration">
+                <label htmlFor="rb-popup-mode" title="자동으로 닫힌 알람은 히스토리에 미확인으로 남습니다.">{POPUP_DURATION.label}</label>
+                {input(POPUP_DURATION)}
+              </div>
+              <span className="muted small">기본 {REBOUND_DEFAULTS.alert.autoCloseSec}초</span>
+            </div>
           </section>
 
           <section>

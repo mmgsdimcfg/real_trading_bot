@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.56_003: 반등감시 설정 상단에서 팝업 유지 시간을 지정하고 미설정 상태의 기본값을 5초로 변경",
     "type=fix - v1.1.56_002: 타임라인에서 이전 날짜의 체결로 당일 분봉·틱봉이 화면 중간부터 그려지던 문제 수정",
     "type=fix - v1.1.56_001: 장마감 VWAP 대상 선정의 분봉 수집률·전일 종가 검증 및 실제 틱 보충 수 수정 (연결된 AutoBot 코드 업데이트 필요)",
     "type=fix - v1.1.55_001: 모멘텀 전환 알람에 VWAP 바로 아래 접근 구간 추가 · 하단 허용 거리 기본 0.2%",
@@ -372,7 +373,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
