@@ -6,7 +6,7 @@ export const RULE_VARIANTS = ['normal', 'extended'] as const;
 export type RuleVariant = (typeof RULE_VARIANTS)[number];
 export type RulePaperBooks = Record<RuleVariant, Trade[] | null>;
 
-export function parseRuleReplay(text: string, date: string, variant: RuleVariant): Trade[] {
+export function parseRuleReplay(text: string, date: string, variant: RuleVariant, source?: 'live' | 'replay'): Trade[] {
   const rows: Trade[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -32,9 +32,12 @@ export function parseRuleReplay(text: string, date: string, variant: RuleVariant
           ? undefined
           : price - gross / qty;
     const bm = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)/.exec(String(r.buy_ts || ''));
+    const resolvedSource = source ?? (r.source === 'live_paper' ? 'live' : undefined);
     rows.push({
       code: String(r.code), name: String(r.name || ''), ts: kstToEpoch(m[1], m[2]), side, price, qty,
-      strategy: 'rule', ruleVariant: variant, paper: true, reason: String(r.reason || ''), raw: '',
+      strategy: 'rule', ruleVariant: variant, paper: true,
+      ...(resolvedSource ? { paperSource: resolvedSource } : {}),
+      reason: String(r.reason || ''), raw: '',
       buyPrice, buyTs: bm ? kstToEpoch(bm[1], bm[2]) : undefined,
       pnlKrw: gross, pnlPct: Number.isFinite(r.pnl_pct as number) ? Number(r.pnl_pct) : undefined,
     });

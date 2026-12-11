@@ -9132,16 +9132,23 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     # loop turn so the active slots start with symbols a method may buy (no list = nothing is done)
     if any(_METHOD_TARGETS.values()):
         try:
+            _any_live_method = bool(RULE_BUY_ENABLED or (edge_live or {}).get("enabled") or (vwap_live or {}).get("enabled"))
             _n_rest = _split_watchlist_by_candidate(
                 watch_codes_ordered, active_set, backup_pool, first_active_at,
                 lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper), now, ACTIVE_WATCHLIST_SIZE,
                 # [2026-12-07] (Codex review) with the real VWAP orders on, a VWAP paper holding does not go ahead of the real-buy
                 # candidates (its exits still run on the tick files, poll_orphans, or in the active loop when it has a slot)
-                first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper, None if RULE_BUY_ENABLED else rule_paper),
-                # [2026-12-07 Codex round 3] a VWAP-paper-only holding (no method may buy it) still gets a free slot - its exits on live
+                first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper, None if _any_live_method else rule_paper),
+                # [2026-12-07 Codex round 3] a paper-only holding (no live method may buy it) still gets a free slot - its exits on live
                 # quotes - but only behind every real-buy candidate (was: left out of the candidates, exits on tick files only)
-                last=lambda _c: (bool((vwap_live or {}).get("enabled")) and _paper_holds(_c, None, vwap_paper)
-                                 and not _method_buy_candidate(_c, edge_live, vwap_live, edge_only, None, rule_paper)))
+                last=lambda _c: (
+                    (
+                        (bool((vwap_live or {}).get("enabled")) and _paper_holds(_c, None, vwap_paper))
+                        or (_any_live_method and _paper_holds(_c, None, None, rule_paper))
+                    )
+                    and not _method_buy_candidate(_c, edge_live, vwap_live, edge_only, None, None)
+                ),
+            )
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 | active={len(active_set)} backup={len(backup_pool)} "
                 f"(어느 방식의 대상도 아님 {_n_rest} - 대기열 뒤) | backup_codes={','.join(backup_pool)}")
         except Exception as exc:
@@ -9682,6 +9689,32 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             log(f"  [VWAP PAPER  ] {symbol_label} error: {exc}")
                     continue
 
+                def _run_rule_paper_skip_fallback() -> None:
+                    if rule_paper is None or _is_recheck or code not in rule_paper.positions:
+                        return
+                    if is_nxt_session(current_dt) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J":
+                        return
+                    try:
+                        _rp_allow_sell = is_regular_session(current_dt) or nxt_session_trading_for("rule", current_dt)
+                        _rp_px = rule_paper._feed_price(code, current_dt, nxt_tradeable)
+                        if _rp_px is None:
+                            _cached_px = live_price_cache.get(code)
+                            _cached_at = live_price_cache_at.get(code)
+                            if (
+                                _cached_px is not None
+                                and _cached_px > 0
+                                and isinstance(_cached_at, datetime)
+                                and (current_dt - _cached_at).total_seconds() <= LIVE_PRICE_STALE_TTL_SECONDS
+                            ):
+                                _rp_px = float(_cached_px)
+                        if _rp_px is not None and _rp_px > 0:
+                            rule_paper.on_symbol_no_frame(
+                                code, name, current_dt, float(_rp_px), "cached_skip", nxt_tradeable,
+                                sell_services, allow_sell_now=_rp_allow_sell,
+                            )
+                    except Exception as exc:
+                        log(f"  [RULE PAPER  ] {symbol_label} skip fallback error: {exc}")
+
                 pos = api.get_open_positions().get(code)
                 # [2026-12-04] (user 2026-12-04) 규칙 매매 시간 = 정규장만: no rule sell of a holding in the NXT sessions (its today's
                 # buys were closed at 15:20). Rule buys there are refused by is_new_entry_allowed; a symbol without a holding goes on, so
@@ -9689,10 +9722,12 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 if (pos is not None and pos.get("quantity", 0) > 0 and not is_regular_session(current_dt)
                         and not nxt_session_trading_for("rule", current_dt)):   # [2026-12-09] 프리 / 애프터 each
                     _edge_note(api, code, "rule_nxt_off", f"  [🔴HOLD SKIP ] {symbol_label} | RULE_NXT_OFF (규칙 매매 시간 = 정규장만 - NXT 세션 매도 안 함)", 600.0)
+                    _run_rule_paper_skip_fallback()
                     continue
                 # [2026-12-02] (user 2026-12-02) rule trade OFF = no rule sells either: the holding is the user's to manage
                 if pos is not None and pos.get("quantity", 0) > 0 and rule_off_holds():
                     _edge_note(api, code, "rule_off", f"  [🔴HOLD SKIP ] {symbol_label} | RULE_OFF (규칙 매매 꺼짐 - 보유분 매도 안 함, 직접 관리)", 600.0)
+                    _run_rule_paper_skip_fallback()
                     continue
                 # [2026-12-03] (user 2026-12-03) 당일 청산 off: what the bot bought on an earlier day was not closed - it is managed by
                 # the sell conditions now (the bot's own shares only; a holding bought by hand stays outside)
@@ -9701,12 +9736,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 if (pos is not None and pos.get("quantity", 0) > 0 and not _is_today_buy_position(code, pos, date_str, traded_today)
                         and not (not day_close_on() and api.sells_bot_quantity_only() and api.bot_quantity(code) > 0)):
                     log(f"  [🔴HOLD SKIP ] {symbol_label} | NOT_TODAY_BUY_POSITION")
+                    _run_rule_paper_skip_fallback()
                     continue
                 # [2026-11-13] AUTO_SELL_SCOPE="bot_only": 봇이 산 수량이 없는 보유분(MTS 직접 매수)은 매도 평가하지 않는다.
                 # 대기 중인 봇 주문이 있으면(체결 직후 장부 반영 전) 건너뛰지 않는다.
                 if (pos is not None and pos.get("quantity", 0) > 0 and api.sells_bot_quantity_only()
                         and api.bot_quantity(code) <= 0 and not api.has_pending_order(code)):
                     log(f"  [🔴HOLD SKIP ] {symbol_label} | NOT_BOT_POSITION (bought outside the bot - sell left to the user)")
+                    _run_rule_paper_skip_fallback()
                     continue
                 # [2026-11-11] a holding whose code is not in today's watchlist (removed by the user, or never listed) is left alone:
                 # no sell evaluation here, no 15:20 / 19:59 close (run_scheduled_liquidations already skips non-watchlist codes).
@@ -9714,6 +9751,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 if (pos is not None and pos.get("quantity", 0) > 0 and not MANAGE_POSITIONS_OUTSIDE_WATCHLIST
                         and code not in watch_map):
                     log(f"  [🔴HOLD SKIP ] {symbol_label} | NOT_IN_WATCHLIST (sell / close left to the user)")
+                    _run_rule_paper_skip_fallback()
                     continue
 
                 cached_frame = frame_cache.get(code)
@@ -9747,6 +9785,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             _sell_without_frame(code, name, symbol_label, current_dt, nxt_tradeable, pos, date_str)
                         except Exception as exc:
                             log(f"  [SELL NOFRAME] {symbol_label} error: {exc}")
+                    _run_rule_paper_skip_fallback()
                     continue
 
                 bar_time = frame.index[-1]
@@ -9902,184 +9941,137 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     float(price),
                     _num(buy_cur, "BB_MIDDLE"),
                 )
-                # [2026-12-11] Rule strategy live virtual (paper) trading (r033, no real orders)
-                if (
-                    rule_paper is not None
-                    and not _is_recheck
-                    and price is not None and price > 0
-                    and not (is_nxt_session(current_dt) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J")
-                ):
-                    try:
-                        _rp_allow_sell = is_regular_session(current_dt) or nxt_session_trading_for("rule", current_dt)
-                        rule_paper.on_symbol(
-                            code, name, current_dt, frame, buy_frame, cur, bar_time,
-                            float(price), price_source, nxt_tradeable,
-                            buy_services, sell_services, allow_sell_now=_rp_allow_sell,
-                        )
-                    except Exception as exc:
-                        log(f"  [RULE PAPER  ] {symbol_label} error: {exc}")
-                pending = api.get_pending_order(code)
-
-                if pending is not None:
-                    pending_side = str(pending.get("side", "")).upper() or "UNKNOWN"
-                    pending_qty = int(pending.get("quantity", 0))
-                    pending_time = pending.get("submitted_at", current_dt)
-                    # [2026-11-04 Codex #15] 매수 주문이 부분 체결된 채 대기 중이면(보유수량>0) 체결분의 손절/익절 감시를
-                    # 계속한다(종전엔 피라미딩만 예외라 체결분이 감시 공백에 놓였다). 잔량은 refresh_pending_orders가
-                    # PARTIAL_BUY_CANCEL_AFTER_SECONDS 뒤 취소한다.
-                    is_partial_buy_pending = (
-                        pending_side == "BUY"
-                        and pos is not None
-                        and int(pos.get("quantity", 0) or 0) > 0
-                    )
-                    log(
-                        f"  [PENDING     ] {symbol_label} | side={pending_side} qty={pending_qty} "
-                        f"submitted={pending_time:%H:%M:%S} | order_no={pending.get('order_no', '') or 'UNKNOWN'}"
-                        + (" | BUY_PARTIAL_IN_FLIGHT - position monitoring continues" if is_partial_buy_pending else "")
-                    )
-                    if not is_partial_buy_pending:
-                        continue
-
-                log(
-                    f"  [CHECK       ] {symbol_label} | bars={len(frame)} live={price:,.0f}  bar_close={float(cur['close']):,.0f} | "
-                    f"confirmed_bar={bar_time:%H:%M:%S} cutoff={last_closed_bar:%H:%M:%S} bar_age={bar_age_sec:.0f}s | "
-                    f"MA5={_num(cur, 'MA_5'):.1f} BB_MID={_num(cur, 'BB_MIDDLE'):.1f} BB_UP={_num(cur, 'BB_UPPER'):.1f} BB_LW={_num(cur, 'BB_LOWER'):.1f} | "
-                    f"CROSS relation={cross_info.get('relation')} upper={float(cross_info.get('upper_trigger', 0.0)):.1f} lower={float(cross_info.get('lower_trigger', 0.0)):.1f} pending={cross_info.get('pending_side')} cnt={cross_info.get('pending_count')} sec={float(cross_info.get('pending_seconds', 0.0)):.0f} signal={cross_info.get('signal')} | "
-                    f"RSI={_num(cur, 'RSI'):.1f} SIG={_num(cur, 'RSI_SIGNAL'):.1f} | "
-                    f"K={_num(cur, 'STOCH_K'):.1f} D={_num(cur, 'STOCH_D'):.1f} | "
-                    f"WR={_num(cur, 'WILLIAMS_R'):.1f} WD={_num(cur, 'WILLIAMS_D'):.1f} | "
-                    f"MACD={_num(cur, 'MACD'):.2f} SIG={_num(cur, 'MACD_SIGNAL'):.2f} HIST={_num(cur, 'MACD_HIST'):.2f} | "
-                    f"ADX={_num(cur, 'ADX'):.1f} +DI={_num(cur, 'DI_PLUS'):.1f} -DI={_num(cur, 'DI_MINUS'):.1f} | "
-                    f"VOL={_num(cur, 'volume'):,.0f} VOLMA={_num(cur, 'VOL_MA20'):,.0f} | "
-                    f"VWAP={_num(cur, 'VWAP'):,.0f} OBV={_num(cur, 'OBV'):,.0f} OBVMA={_num(cur, 'OBV_MA'):,.0f}"
-                )
-
-                if pos is None or pos.get("quantity", 0) <= 0:
-                    recent_price_samples.pop(code, None)
-                    post_buy_bb_drop_state.pop(code, None)
-                    breakeven_fail_state.pop(code, None)
-                    no_trend_exit_state.pop(code, None)
-                    atr_stop_confirm_state.pop(code, None)
-                    hard_stop_confirm_state.pop(code, None)
-
-                if pos is not None and pos.get("quantity", 0) > 0:
-                    # 보유 종목: 번호 붙은 매도/포지션 관리 조건(r006_sell_conditions)을 순서대로 평가한다.
-                    # 조건이 이 종목의 이번 틱 처리를 끝내면(주문 시도/보류) 평가가 거기서 멈춘다.
-                    buy_confirm_state.pop(code, None)
-                    buy_trigger_age_state.pop(code, None)
-                    evaluate_sell_conditions(SellContext(
-                        code=code, name=name, symbol_label=symbol_label, current_dt=current_dt,
-                        nxt_tradeable=nxt_tradeable, pos=pos, price=price, price_source=price_source,
-                        frame=frame, cur=cur, bar_time=bar_time, cross_info=cross_info, date_str=date_str,
-                        api=api, state=sell_state, risk=risk, services=sell_services,
-                    ))
-                else:
-                    # 신규 진입: 번호 붙은 매수 조건(r005_buy_conditions)을 순서대로 평가한다. 하이브리드 매수 경로가
-                    # 유일한 신규 매수 경로다(2026-09-20 1분봉 골든크로스 단독/1분봉 Entry Score/3분봉 단독 경로 삭제):
-                    # 1분봉 트리거 -> 3분봉 컨텍스트 -> 주문 직전 안전장치 순서.
-                    trailing_sell_confirm_state.pop(code, None)
-                    buy_ctx = BuyContext(
-                        code=code, symbol_label=symbol_label, current_dt=current_dt, nxt_tradeable=nxt_tradeable,
-                        price=price, price_source=price_source, bar_time=bar_time, buy_frame=buy_frame,
-                        cross_info=cross_info, config=SHARED_STRATEGY_CONFIG, api=api,
-                        state=BuyState(
-                            buy_confirm_state=buy_confirm_state, buy_trigger_age_state=buy_trigger_age_state,
-                            signal_buy_bar=signal_buy_bar,
-                            hard_stop_today_codes=hard_stop_today_codes, gap_blocked_codes=gap_blocked_codes,
-                            traded_today=traded_today, tick_nofile_logged=tick_nofile_logged,
-                        ),
-                        risk=risk, services=buy_services,
-                    )
-                    # [2026-11-27] per-method target list (Codex review: before the evaluation, so nothing is reserved / counted
-                    # for a symbol the method does not trade): the main buy belongs to the rule trade, or to the Edge AI trade
-                    # when TRADING_STRATEGY_MODE=edge. Outside the list = "the rule trade did not order it this turn" below
-                    _main_method = "edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule"
-                    if method_is_target(_main_method, code, _METHOD_TARGETS[_main_method]):
-                        if _main_method == "rule":
-                            _note_rule_buy_closed(symbol_label, code, current_dt)
-                        _buy_decision = check_buy_conditions(buy_ctx)
-                        # [2026-12-02] stopped at _022 with count 1 in THIS look: one re-check later in the turn (TurnScan)
-                        _cst = buy_confirm_state.get(code) or {}
-                        if (not _buy_decision.approved and _buy_decision.failed is not None
-                                and int(getattr(_buy_decision.failed, "no", 0) or 0) == 22
-                                and int(_cst.get("count", 0) or 0) == 1 and _cst.get("confirmed_at") == current_dt
-                                and SYMBOL_OWN_CLOCK and _scan.request(code, current_dt)):
-                            log(f"  [BUY RECHECK ] {symbol_label} | _022 1/2 - 이 턴에서 {BUY_CONFIRM_RECHECK_SECONDS:.0f}초 뒤 "
-                                "다시 판정")
-                    else:
-                        _buy_decision = _NOT_TARGET_DECISION
-                        _note_not_target(_main_method, symbol_label, code, current_dt)
-                    # [2026-10-05] 점심 금지/진입 허용창 때문에 _001에서 막힌 종목의 관찰(shadow) 기록 - 상태 사본으로
-                    # 평가하므로 실제 매수 판정에는 영향 없음(r005 evaluate_entry_time_shadow).
+                # [2026-12-11] Rule strategy live virtual (paper) trading (r033, no real orders) — runs AFTER live order handling
+                def _run_rule_paper() -> None:
                     if (
-                        ENABLE_GATE_DECISION_LOG
-                        and not _buy_decision.approved
-                        and _buy_decision.failed is not None and _buy_decision.failed.no == 1
-                        and is_regular_session(current_dt)
-                        and current_dt.time() < REGULAR_NEW_ENTRY_CUTOFF
-                        and is_regular_new_entry_blocked_time(current_dt.time())
+                        rule_paper is not None
+                        and not _is_recheck
+                        and price is not None and price > 0
+                        and not (is_nxt_session(current_dt) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J")
                     ):
                         try:
-                            evaluate_entry_time_shadow(
-                                buy_ctx,
-                                "MIDDAY_SHADOW" if is_midday_no_entry_time(current_dt.time()) else "ENTRY_WINDOW_SHADOW",
+                            _rp_allow_sell = is_regular_session(current_dt) or nxt_session_trading_for("rule", current_dt)
+                            rule_paper.on_symbol(
+                                code, name, current_dt, frame, buy_frame, cur, bar_time,
+                                float(price), price_source, nxt_tradeable,
+                                buy_services, sell_services, allow_sell_now=_rp_allow_sell,
                             )
                         except Exception as exc:
-                            log(f"  [GATE SHADOW ] {symbol_label} error: {exc}")
-                    # [2026-12-02 Codex round 3] a re-check is for the rule confirm only: Edge / VWAP had this symbol's look already
-                    if not _buy_decision.approved and not _is_recheck:
-                        # [2026-11-25] Edge AI live: the rule strategy did not order this symbol - the edge signal may
-                        try:
-                            _edge_live_try_buy(
-                            api, edge_live, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source, bar_time,
-                            buy_frame, cross_info, traded_today, hard_stop_today_codes, gap_blocked_codes, tick_nofile_logged,
-                            risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min)
-                            # [2026-11-27] VWAP trade live: the same turn, its own signal / limits / book
-                            _edge_live_try_buy(
-                            api, vwap_live, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source, bar_time,
-                            buy_frame, cross_info, traded_today, hard_stop_today_codes, gap_blocked_codes, tick_nofile_logged,
-                            risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min, strategy=r023.VWAP)
-                        except Exception as exc:
-                            log(f"  [EDGE LIVE   ] {symbol_label} buy error: {exc}")
-                    if _buy_decision.approved:
-                        # 모든 조건 통과 - _024가 traded_today/signal_buy_bar를 '예약'해 둔 상태다.
-                        buy_reason, prev_bar, qty = buy_ctx.buy_reason, buy_ctx.prev_bar, buy_ctx.qty
-                        session, buy_detail, norm_code = buy_ctx.session, buy_ctx.buy_detail, buy_ctx.norm_code
-                        _re_st = reentry_state.get(code)
-                        _is_reentry = bool(_re_st and _re_st.get("readded") and _re_st.get("bot") and _re_st.get("filled"))
-                        if _is_reentry and REENTRY_MODE == "shadow":
-                            # [2026-09-29] 관찰 모드: 주문 없이 '재매수했을 신호'만 기록한다. 가상 보유/청산을
-                            # 추적하지 않으므로 종목당 첫 재진입 신호 1회만 기록하고 한도를 소진시킨다(Codex 1차
-                            # 검토 E-1: 한도>=2에서 같은 상승구간 반복 신호를 별개 재진입으로 세는 문제 방지).
-                            # _024가 걸어 둔 traded_today 예약은 실제 주문이 없으니 되돌린다(전량 매도 시 이미
-                            # 지워졌던 상태로 복귀).
-                            _re_st["used"] = max(int(_re_st.get("used", 0)) + 1, _reentry_limit(_re_st))
-                            traded_today.discard(norm_code)
-                            api.live_state["traded_today"] = traded_today
-                            _re_st["readded"] = False
-                            _re_st["graduated"] = True
-                            active_set.discard(code)
-                            first_active_at.pop(code, None)
-                            buy_confirm_state.pop(code, None)
-                            buy_trigger_age_state.pop(code, None)
-                            api._mark_trade_lock(code, current_dt)
-                            _shadow_msg = (
-                                f"[REENTRY SHDW] {_sym_label(code)}({name}) | would BUY qty={qty} price={price:,.0f} "
-                                f"session={session} used={_re_st['used']}/{_reentry_limit(_re_st)} | reason={buy_reason}"
-                            )
-                            log(f"  {_shadow_msg}")
-                            log_trade(_shadow_msg)
+                            log(f"  [RULE PAPER  ] {symbol_label} error: {exc}")
+
+                try:
+                    pending = api.get_pending_order(code)
+
+                    if pending is not None:
+                        pending_side = str(pending.get("side", "")).upper() or "UNKNOWN"
+                        pending_qty = int(pending.get("quantity", 0))
+                        pending_time = pending.get("submitted_at", current_dt)
+                        # [2026-11-04 Codex #15] 매수 주문이 부분 체결된 채 대기 중이면(보유수량>0) 체결분의 손절/익절 감시를
+                        # 계속한다(종전엔 피라미딩만 예외라 체결분이 감시 공백에 놓였다). 잔량은 refresh_pending_orders가
+                        # PARTIAL_BUY_CANCEL_AFTER_SECONDS 뒤 취소한다.
+                        is_partial_buy_pending = (
+                            pending_side == "BUY"
+                            and pos is not None
+                            and int(pos.get("quantity", 0) or 0) > 0
+                        )
+                        log(
+                            f"  [PENDING     ] {symbol_label} | side={pending_side} qty={pending_qty} "
+                            f"submitted={pending_time:%H:%M:%S} | order_no={pending.get('order_no', '') or 'UNKNOWN'}"
+                            + (" | BUY_PARTIAL_IN_FLIGHT - position monitoring continues" if is_partial_buy_pending else "")
+                        )
+                        if not is_partial_buy_pending:
                             continue
-                        if not RULE_BUY_ENABLED and str(TRADING_STRATEGY_MODE).lower() != "edge":
-                            # [2026-11-25] 규칙 매매 꺼짐(사용자 매매 방식 선택): 주문 없음 - 규칙 기반 전략(normal / basic)만, Edge AI
-                            # 실주문(edge)은 이 스위치와 무관(Codex 검토). _025 의 traded_today 예약을 되돌리고
-                            # signal_buy_bar 는 남겨 같은 봉에서 반복 기록하지 않는다.
-                            traded_today.discard(norm_code)
-                            api.live_state["traded_today"] = traded_today
-                            log(f"  [RULE BUY OFF] {symbol_label} | would BUY qty={qty} price={price:,.0f} session={session} | reason={buy_reason}")
-                            if _is_recheck:       # [2026-12-02] the side strategies had this symbol's first look already
-                                continue
-                            try:                  # [2026-11-25] Edge AI live: rule buys are off, the edge signal may still buy
+
+                    log(
+                        f"  [CHECK       ] {symbol_label} | bars={len(frame)} live={price:,.0f}  bar_close={float(cur['close']):,.0f} | "
+                        f"confirmed_bar={bar_time:%H:%M:%S} cutoff={last_closed_bar:%H:%M:%S} bar_age={bar_age_sec:.0f}s | "
+                        f"MA5={_num(cur, 'MA_5'):.1f} BB_MID={_num(cur, 'BB_MIDDLE'):.1f} BB_UP={_num(cur, 'BB_UPPER'):.1f} BB_LW={_num(cur, 'BB_LOWER'):.1f} | "
+                        f"CROSS relation={cross_info.get('relation')} upper={float(cross_info.get('upper_trigger', 0.0)):.1f} lower={float(cross_info.get('lower_trigger', 0.0)):.1f} pending={cross_info.get('pending_side')} cnt={cross_info.get('pending_count')} sec={float(cross_info.get('pending_seconds', 0.0)):.0f} signal={cross_info.get('signal')} | "
+                        f"RSI={_num(cur, 'RSI'):.1f} SIG={_num(cur, 'RSI_SIGNAL'):.1f} | "
+                        f"K={_num(cur, 'STOCH_K'):.1f} D={_num(cur, 'STOCH_D'):.1f} | "
+                        f"WR={_num(cur, 'WILLIAMS_R'):.1f} WD={_num(cur, 'WILLIAMS_D'):.1f} | "
+                        f"MACD={_num(cur, 'MACD'):.2f} SIG={_num(cur, 'MACD_SIGNAL'):.2f} HIST={_num(cur, 'MACD_HIST'):.2f} | "
+                        f"ADX={_num(cur, 'ADX'):.1f} +DI={_num(cur, 'DI_PLUS'):.1f} -DI={_num(cur, 'DI_MINUS'):.1f} | "
+                        f"VOL={_num(cur, 'volume'):,.0f} VOLMA={_num(cur, 'VOL_MA20'):,.0f} | "
+                        f"VWAP={_num(cur, 'VWAP'):,.0f} OBV={_num(cur, 'OBV'):,.0f} OBVMA={_num(cur, 'OBV_MA'):,.0f}"
+                    )
+
+                    if pos is None or pos.get("quantity", 0) <= 0:
+                        recent_price_samples.pop(code, None)
+                        post_buy_bb_drop_state.pop(code, None)
+                        breakeven_fail_state.pop(code, None)
+                        no_trend_exit_state.pop(code, None)
+                        atr_stop_confirm_state.pop(code, None)
+                        hard_stop_confirm_state.pop(code, None)
+
+                    if pos is not None and pos.get("quantity", 0) > 0:
+                        # 보유 종목: 번호 붙은 매도/포지션 관리 조건(r006_sell_conditions)을 순서대로 평가한다.
+                        # 조건이 이 종목의 이번 틱 처리를 끝내면(주문 시도/보류) 평가가 거기서 멈춘다.
+                        buy_confirm_state.pop(code, None)
+                        buy_trigger_age_state.pop(code, None)
+                        evaluate_sell_conditions(SellContext(
+                            code=code, name=name, symbol_label=symbol_label, current_dt=current_dt,
+                            nxt_tradeable=nxt_tradeable, pos=pos, price=price, price_source=price_source,
+                            frame=frame, cur=cur, bar_time=bar_time, cross_info=cross_info, date_str=date_str,
+                            api=api, state=sell_state, risk=risk, services=sell_services,
+                        ))
+                    else:
+                        # 신규 진입: 번호 붙은 매수 조건(r005_buy_conditions)을 순서대로 평가한다. 하이브리드 매수 경로가
+                        # 유일한 신규 매수 경로다(2026-09-20 1분봉 골든크로스 단독/1분봉 Entry Score/3분봉 단독 경로 삭제):
+                        # 1분봉 트리거 -> 3분봉 컨텍스트 -> 주문 직전 안전장치 순서.
+                        trailing_sell_confirm_state.pop(code, None)
+                        buy_ctx = BuyContext(
+                            code=code, symbol_label=symbol_label, current_dt=current_dt, nxt_tradeable=nxt_tradeable,
+                            price=price, price_source=price_source, bar_time=bar_time, buy_frame=buy_frame,
+                            cross_info=cross_info, config=SHARED_STRATEGY_CONFIG, api=api,
+                            state=BuyState(
+                                buy_confirm_state=buy_confirm_state, buy_trigger_age_state=buy_trigger_age_state,
+                                signal_buy_bar=signal_buy_bar,
+                                hard_stop_today_codes=hard_stop_today_codes, gap_blocked_codes=gap_blocked_codes,
+                                traded_today=traded_today, tick_nofile_logged=tick_nofile_logged,
+                            ),
+                            risk=risk, services=buy_services,
+                        )
+                        # [2026-11-27] per-method target list (Codex review: before the evaluation, so nothing is reserved / counted
+                        # for a symbol the method does not trade): the main buy belongs to the rule trade, or to the Edge AI trade
+                        # when TRADING_STRATEGY_MODE=edge. Outside the list = "the rule trade did not order it this turn" below
+                        _main_method = "edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule"
+                        if method_is_target(_main_method, code, _METHOD_TARGETS[_main_method]):
+                            if _main_method == "rule":
+                                _note_rule_buy_closed(symbol_label, code, current_dt)
+                            _buy_decision = check_buy_conditions(buy_ctx)
+                            # [2026-12-02] stopped at _022 with count 1 in THIS look: one re-check later in the turn (TurnScan)
+                            _cst = buy_confirm_state.get(code) or {}
+                            if (not _buy_decision.approved and _buy_decision.failed is not None
+                                    and int(getattr(_buy_decision.failed, "no", 0) or 0) == 22
+                                    and int(_cst.get("count", 0) or 0) == 1 and _cst.get("confirmed_at") == current_dt
+                                    and SYMBOL_OWN_CLOCK and _scan.request(code, current_dt)):
+                                log(f"  [BUY RECHECK ] {symbol_label} | _022 1/2 - 이 턴에서 {BUY_CONFIRM_RECHECK_SECONDS:.0f}초 뒤 "
+                                    "다시 판정")
+                        else:
+                            _buy_decision = _NOT_TARGET_DECISION
+                            _note_not_target(_main_method, symbol_label, code, current_dt)
+                        # [2026-10-05] 점심 금지/진입 허용창 때문에 _001에서 막힌 종목의 관찰(shadow) 기록 - 상태 사본으로
+                        # 평가하므로 실제 매수 판정에는 영향 없음(r005 evaluate_entry_time_shadow).
+                        if (
+                            ENABLE_GATE_DECISION_LOG
+                            and not _buy_decision.approved
+                            and _buy_decision.failed is not None and _buy_decision.failed.no == 1
+                            and is_regular_session(current_dt)
+                            and current_dt.time() < REGULAR_NEW_ENTRY_CUTOFF
+                            and is_regular_new_entry_blocked_time(current_dt.time())
+                        ):
+                            try:
+                                evaluate_entry_time_shadow(
+                                    buy_ctx,
+                                    "MIDDAY_SHADOW" if is_midday_no_entry_time(current_dt.time()) else "ENTRY_WINDOW_SHADOW",
+                                )
+                            except Exception as exc:
+                                log(f"  [GATE SHADOW ] {symbol_label} error: {exc}")
+                        # [2026-12-02 Codex round 3] a re-check is for the rule confirm only: Edge / VWAP had this symbol's look already
+                        if not _buy_decision.approved and not _is_recheck:
+                            # [2026-11-25] Edge AI live: the rule strategy did not order this symbol - the edge signal may
+                            try:
                                 _edge_live_try_buy(
                                 api, edge_live, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source, bar_time,
                                 buy_frame, cross_info, traded_today, hard_stop_today_codes, gap_blocked_codes, tick_nofile_logged,
@@ -10091,45 +10083,97 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                 risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min, strategy=r023.VWAP)
                             except Exception as exc:
                                 log(f"  [EDGE LIVE   ] {symbol_label} buy error: {exc}")
-                            continue
-                        # [2026-12-02 Codex round 3] the symbol's look took API time: the entry window / session is checked once
-                        # more on the wall clock right before the order (a look started at 15:19:58 must not order in the auction)
-                        _order_now = datetime.now()
-                        if SYMBOL_OWN_CLOCK and (not is_new_entry_allowed(_order_now, nxt_tradeable)
-                                                 or turn_session_key(_order_now) != turn_session_key(current_dt)):
-                            log(f"  [BUY SKIP    ] {symbol_label} | ENTRY_WINDOW_CLOSED_AT_ORDER {_order_now:%H:%M:%S}")
-                            traded_today.discard(norm_code)
-                            api.live_state["traded_today"] = traded_today
-                            signal_buy_bar.pop(code, None)
-                            continue
-                        # [2026-12-06] BUY EVAL line written when the order goes out (now or after the flow wait)
-                        _eval_msg = (
-                            f"  [BUY EVAL    ] {symbol_label} | OK {buy_reason} | {current_dt:%H:%M:%S} | "
-                            f"LIVE {price:,.0f} | BB {_num(prev_bar, 'BB_MIDDLE'):.1f}->{_num(buy_frame.iloc[-1], 'BB_MIDDLE'):.1f} | "
-                            f"RSI={_num(buy_frame.iloc[-1], 'RSI'):.1f} SIG={_num(buy_frame.iloc[-1], 'RSI_SIGNAL'):.1f} | "
-                            f"K={_num(prev_bar, 'STOCH_K'):.1f}->{_num(buy_frame.iloc[-1], 'STOCH_K'):.1f} D={_num(buy_frame.iloc[-1], 'STOCH_D'):.1f} | "
-                            f"WR={_num(prev_bar, 'WILLIAMS_R'):.1f}->{_num(buy_frame.iloc[-1], 'WILLIAMS_R'):.1f} WD={_num(buy_frame.iloc[-1], 'WILLIAMS_D'):.1f} | "
-                            f"MACD {_num(prev_bar, 'MACD'):.2f}->{_num(buy_frame.iloc[-1], 'MACD'):.2f} SIG={_num(buy_frame.iloc[-1], 'MACD_SIGNAL'):.2f} | "
-                            f"ADX={_num(buy_frame.iloc[-1], 'ADX'):.1f} +DI={_num(buy_frame.iloc[-1], 'DI_PLUS'):.1f} -DI={_num(buy_frame.iloc[-1], 'DI_MINUS'):.1f} | "
-                            f"VOL={_num(buy_frame.iloc[-1], 'volume'):,.0f} VOLMA={_num(buy_frame.iloc[-1], 'VOL_MA20'):,.0f} | "
-                            f"VWAP={_num(buy_frame.iloc[-1], 'VWAP'):,.0f} OBV={_num(buy_frame.iloc[-1], 'OBV'):,.0f} OBVMA={_num(buy_frame.iloc[-1], 'OBV_MA'):,.0f}"
-                        )
-                        _buy_p = dict(code=code, norm_code=norm_code, name=name, symbol_label=symbol_label, price=price, qty=qty,
-                                      session=session, buy_detail=buy_detail, buy_reason=buy_reason, nxt_tradeable=nxt_tradeable,
-                                      turn_key=turn_session_key(current_dt), eval_msg=_eval_msg, is_reentry=_is_reentry, re_st=_re_st)
-                        # [2026-12-06] (user) regular-session rule buy: wait up to RULE_BUY_FLOW_WAIT_SECONDS for the 10 s trade flow / L1 book
-                        # (r032) - the traded_today reservation of _024 stays while it waits; the order goes out from _poll_flow_waits
-                        if int(RULE_BUY_FLOW_WAIT_SECONDS or 0) > 0 and is_regular_session(current_dt):
-                            if norm_code not in api.buy_flow_waits:
-                                _w_now = datetime.now()
-                                api.buy_flow_waits[norm_code] = r032.FlowWait(
-                                    code=norm_code, started=_w_now, deadline=_w_now + timedelta(seconds=int(RULE_BUY_FLOW_WAIT_SECONDS)),
-                                    payload=_buy_p)
-                                log(f"  [BUY WAIT    ] {symbol_label} | 체결·잔량 대기 최대 {int(RULE_BUY_FLOW_WAIT_SECONDS)}초 | "
-                                    f"qty={qty} price={price:,.0f} | {buy_reason}")
-                                _poll_flow_waits(only=norm_code)   # the print at the signal counts (as in the research)
-                            continue
-                        _rule_buy_order(_buy_p, current_dt, price)
+                        if _buy_decision.approved:
+                            # 모든 조건 통과 - _024가 traded_today/signal_buy_bar를 '예약'해 둔 상태다.
+                            buy_reason, prev_bar, qty = buy_ctx.buy_reason, buy_ctx.prev_bar, buy_ctx.qty
+                            session, buy_detail, norm_code = buy_ctx.session, buy_ctx.buy_detail, buy_ctx.norm_code
+                            _re_st = reentry_state.get(code)
+                            _is_reentry = bool(_re_st and _re_st.get("readded") and _re_st.get("bot") and _re_st.get("filled"))
+                            if _is_reentry and REENTRY_MODE == "shadow":
+                                # [2026-09-29] 관찰 모드: 주문 없이 '재매수했을 신호'만 기록한다. 가상 보유/청산을
+                                # 추적하지 않으므로 종목당 첫 재진입 신호 1회만 기록하고 한도를 소진시킨다(Codex 1차
+                                # 검토 E-1: 한도>=2에서 같은 상승구간 반복 신호를 별개 재진입으로 세는 문제 방지).
+                                # _024가 걸어 둔 traded_today 예약은 실제 주문이 없으니 되돌린다(전량 매도 시 이미
+                                # 지워졌던 상태로 복귀).
+                                _re_st["used"] = max(int(_re_st.get("used", 0)) + 1, _reentry_limit(_re_st))
+                                traded_today.discard(norm_code)
+                                api.live_state["traded_today"] = traded_today
+                                _re_st["readded"] = False
+                                _re_st["graduated"] = True
+                                active_set.discard(code)
+                                first_active_at.pop(code, None)
+                                buy_confirm_state.pop(code, None)
+                                buy_trigger_age_state.pop(code, None)
+                                api._mark_trade_lock(code, current_dt)
+                                _shadow_msg = (
+                                    f"[REENTRY SHDW] {_sym_label(code)}({name}) | would BUY qty={qty} price={price:,.0f} "
+                                    f"session={session} used={_re_st['used']}/{_reentry_limit(_re_st)} | reason={buy_reason}"
+                                )
+                                log(f"  {_shadow_msg}")
+                                log_trade(_shadow_msg)
+                                continue
+                            if not RULE_BUY_ENABLED and str(TRADING_STRATEGY_MODE).lower() != "edge":
+                                # [2026-11-25] 규칙 매매 꺼짐(사용자 매매 방식 선택): 주문 없음 - 규칙 기반 전략(normal / basic)만, Edge AI
+                                # 실주문(edge)은 이 스위치와 무관(Codex 검토). _025 의 traded_today 예약을 되돌리고
+                                # signal_buy_bar 는 남겨 같은 봉에서 반복 기록하지 않는다.
+                                traded_today.discard(norm_code)
+                                api.live_state["traded_today"] = traded_today
+                                log(f"  [RULE BUY OFF] {symbol_label} | would BUY qty={qty} price={price:,.0f} session={session} | reason={buy_reason}")
+                                if _is_recheck:       # [2026-12-02] the side strategies had this symbol's first look already
+                                    continue
+                                try:                  # [2026-11-25] Edge AI live: rule buys are off, the edge signal may still buy
+                                    _edge_live_try_buy(
+                                    api, edge_live, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source, bar_time,
+                                    buy_frame, cross_info, traded_today, hard_stop_today_codes, gap_blocked_codes, tick_nofile_logged,
+                                    risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min)
+                                    # [2026-11-27] VWAP trade live: the same turn, its own signal / limits / book
+                                    _edge_live_try_buy(
+                                    api, vwap_live, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source, bar_time,
+                                    buy_frame, cross_info, traded_today, hard_stop_today_codes, gap_blocked_codes, tick_nofile_logged,
+                                    risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min, strategy=r023.VWAP)
+                                except Exception as exc:
+                                    log(f"  [EDGE LIVE   ] {symbol_label} buy error: {exc}")
+                                continue
+                            # [2026-12-02 Codex round 3] the symbol's look took API time: the entry window / session is checked once
+                            # more on the wall clock right before the order (a look started at 15:19:58 must not order in the auction)
+                            _order_now = datetime.now()
+                            if SYMBOL_OWN_CLOCK and (not is_new_entry_allowed(_order_now, nxt_tradeable)
+                                                     or turn_session_key(_order_now) != turn_session_key(current_dt)):
+                                log(f"  [BUY SKIP    ] {symbol_label} | ENTRY_WINDOW_CLOSED_AT_ORDER {_order_now:%H:%M:%S}")
+                                traded_today.discard(norm_code)
+                                api.live_state["traded_today"] = traded_today
+                                signal_buy_bar.pop(code, None)
+                                continue
+                            # [2026-12-06] BUY EVAL line written when the order goes out (now or after the flow wait)
+                            _eval_msg = (
+                                f"  [BUY EVAL    ] {symbol_label} | OK {buy_reason} | {current_dt:%H:%M:%S} | "
+                                f"LIVE {price:,.0f} | BB {_num(prev_bar, 'BB_MIDDLE'):.1f}->{_num(buy_frame.iloc[-1], 'BB_MIDDLE'):.1f} | "
+                                f"RSI={_num(buy_frame.iloc[-1], 'RSI'):.1f} SIG={_num(buy_frame.iloc[-1], 'RSI_SIGNAL'):.1f} | "
+                                f"K={_num(prev_bar, 'STOCH_K'):.1f}->{_num(buy_frame.iloc[-1], 'STOCH_K'):.1f} D={_num(buy_frame.iloc[-1], 'STOCH_D'):.1f} | "
+                                f"WR={_num(prev_bar, 'WILLIAMS_R'):.1f}->{_num(buy_frame.iloc[-1], 'WILLIAMS_R'):.1f} WD={_num(buy_frame.iloc[-1], 'WILLIAMS_D'):.1f} | "
+                                f"MACD {_num(prev_bar, 'MACD'):.2f}->{_num(buy_frame.iloc[-1], 'MACD'):.2f} SIG={_num(buy_frame.iloc[-1], 'MACD_SIGNAL'):.2f} | "
+                                f"ADX={_num(buy_frame.iloc[-1], 'ADX'):.1f} +DI={_num(buy_frame.iloc[-1], 'DI_PLUS'):.1f} -DI={_num(buy_frame.iloc[-1], 'DI_MINUS'):.1f} | "
+                                f"VOL={_num(buy_frame.iloc[-1], 'volume'):,.0f} VOLMA={_num(buy_frame.iloc[-1], 'VOL_MA20'):,.0f} | "
+                                f"VWAP={_num(buy_frame.iloc[-1], 'VWAP'):,.0f} OBV={_num(buy_frame.iloc[-1], 'OBV'):,.0f} OBVMA={_num(buy_frame.iloc[-1], 'OBV_MA'):,.0f}"
+                            )
+                            _buy_p = dict(code=code, norm_code=norm_code, name=name, symbol_label=symbol_label, price=price, qty=qty,
+                                          session=session, buy_detail=buy_detail, buy_reason=buy_reason, nxt_tradeable=nxt_tradeable,
+                                          turn_key=turn_session_key(current_dt), eval_msg=_eval_msg, is_reentry=_is_reentry, re_st=_re_st)
+                            # [2026-12-06] (user) regular-session rule buy: wait up to RULE_BUY_FLOW_WAIT_SECONDS for the 10 s trade flow / L1 book
+                            # (r032) - the traded_today reservation of _024 stays while it waits; the order goes out from _poll_flow_waits
+                            if int(RULE_BUY_FLOW_WAIT_SECONDS or 0) > 0 and is_regular_session(current_dt):
+                                if norm_code not in api.buy_flow_waits:
+                                    _w_now = datetime.now()
+                                    api.buy_flow_waits[norm_code] = r032.FlowWait(
+                                        code=norm_code, started=_w_now, deadline=_w_now + timedelta(seconds=int(RULE_BUY_FLOW_WAIT_SECONDS)),
+                                        payload=_buy_p)
+                                    log(f"  [BUY WAIT    ] {symbol_label} | 체결·잔량 대기 최대 {int(RULE_BUY_FLOW_WAIT_SECONDS)}초 | "
+                                        f"qty={qty} price={price:,.0f} | {buy_reason}")
+                                    _poll_flow_waits(only=norm_code)   # the print at the signal counts (as in the research)
+                                continue
+                            _rule_buy_order(_buy_p, current_dt, price)
+                finally:
+                    _run_rule_paper()
 
             current_dt = _turn_dt   # [2026-12-02] the turn's own time again for the bookkeeping below
             # [2026-11-19] Edge-AI-only paper trading of the tick collector's symbols outside the watchlist (r022, no orders,

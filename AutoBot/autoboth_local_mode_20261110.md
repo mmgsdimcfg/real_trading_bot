@@ -803,3 +803,14 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 - 앱(AutoBotH 2.3.78 / AutoBotHtsH 1.1.52): 제어 > 매매 시간 줄 = 개별 / 일괄(그대로) + 프리 | 정규장 | 애프터 토글(세 방식 일괄, 방식마다
   다르면 점선) + 당일 청산 켬 / 끔 + 오른쪽 "적용". 세 가지는 바꿔도 바로 저장되지 않고, 바뀐 것이 있으면 "적용" 이 켜지며 빨간 테두리가
   된다(확인 창에 바뀌는 항목 목록). 각 방식 카드의 매매 시간도 프리 | 정규장 | 애프터 토글(개별일 때).
+
+## 규칙 매매 실시간 가상 매매 (2026-12-11)
+
+- r001 `RULE_PAPER_MODE`(str, `off` | `paper`, 기본 `off`): 규칙 매매(Normal / Extended, `RULE_TRADE_VARIANT`)를 실제 주문 없이
+  실시간 가상 매매 장부(`runtime/data/live_runtime/rule_<variant>_paper_<YYYYMMDD>.jsonl`)에 기록하고, 상태 스냅샷
+  (`rule_<variant>_paper_status_<YYYYMMDD>.json`)에 미청산 추적 상태(`positions_state`)와 쿨다운(`trade_lock_until`)을 저장한다.
+- `RULE_BUY_ENABLED=true` + `RULE_PAPER_MODE=paper` 이면 실전과 가상을 병행하고, `RULE_BUY_ENABLED=false` + `RULE_PAPER_MODE=paper` 이면
+  가상 단독 모드로 동작한다. `g066_rule_paper_replay.py` 리플레이 결과는 `rule_<variant>_replay_<YYYYMMDD>.jsonl` 에 별도 저장하여
+  실시간 가상 장부를 덮어쓰지 않는다(앱 `rulePaper:get` 은 실시간 가상 장부를 우선 읽고 없을 때 리플레이를 읽는다).
+- r016 `validate_rule_paper`: `TRADING_STRATEGY_MODE=edge` 상태에서 `RULE_PAPER_MODE=paper` 를 켜려 하면 같은 배치의 규칙 모드 관련 키
+  (`RULE_PAPER_MODE`, `RULE_BUY_ENABLED`, `RULE_TRADE_VARIANT`, `TRADING_STRATEGY_MODE`) 를 함께 거부한다.

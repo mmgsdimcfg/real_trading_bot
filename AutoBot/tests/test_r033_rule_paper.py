@@ -142,6 +142,85 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertEqual(records[1]["buy_price"], 10_010)
             self.assertEqual(records[1]["reason"], "RULE_PAPER_CLOSE_REGULAR")
             self.assertEqual(records[1]["qty"], 49)
+            self.assertTrue(records[1]["gross"])
+
+    def test_paper_services_strip_network_and_restore_exit_meta_and_cooldown(self):
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            called: list[str] = []
+            bs, ss, _ = _services("regular")
+            bs = r033.replace(
+                bs,
+                fetch_orderbook_totals=lambda _c, _m: called.append("ob") or (1.0, 1.0),
+                fetch_bid_ask=lambda _c, _m: called.append("ba") or (1.0, 2.0),
+                fetch_prev_close=lambda _c, _d, _n: called.append("pc") or 100.0,
+                fetch_day_ref_prices=lambda _c, _d, _n: called.append("dr") or (100.0, 100.0),
+                tick_trigger=lambda _c, _d: called.append("tt") or None,
+                account_sync_age=lambda: called.append("asa") or 1.0,
+            )
+            now_buy = datetime(2026, 12, 11, 9, 30, 0)
+            frame, _, bar_time = _sample_frames(now_buy, 10_000.0)
+            runner = r033.RulePaperRunner(
+                out_dir=out_dir,
+                date_str="20261211",
+                variant="normal",
+                log=lambda _m: None,
+                config=r033._strategy_config_from_cfg(r001),
+                max_order_krw=500_000.0,
+                cooldown_minutes=5.0,
+            )
+            stripped = runner._paper_buy_services(bs)
+            self.assertEqual(stripped.fetch_orderbook_totals("005930", "J"), (None, None))
+            self.assertIsNone(stripped.fetch_bid_ask)
+            self.assertIsNone(stripped.fetch_prev_close("005930", now_buy, False))
+            self.assertEqual(stripped.fetch_day_ref_prices("005930", now_buy, False), (None, None))
+            self.assertIsNone(stripped.tick_trigger)
+            self.assertIsNone(stripped.account_sync_age)
+            self.assertEqual(called, [])
+
+            buy_ctx = r005.BuyContext(
+                code="005930",
+                symbol_label="005930_삼성전자",
+                current_dt=now_buy,
+                nxt_tradeable=False,
+                price=10_000.0,
+                price_source="live",
+                bar_time=bar_time,
+                buy_frame=frame,
+                cross_info={},
+                config=r033._strategy_config_from_cfg(r001),
+                api=runner.api,
+                state=runner.buy_state,
+                risk=runner.risk,
+                services=stripped,
+                buy_reason="TRIPLE_CROSS",
+                session="regular",
+                qty=20,
+            )
+            self.assertTrue(runner._open_position(buy_ctx, "삼성전자"))
+            runner.positions["005930"]["highest_price"] = 10_450.0
+            runner.positions["005930"]["tp1_done"] = True
+            runner.api._mark_trade_lock("000660", now_buy)
+            runner.write_status(now_buy, force=True)
+
+            restored = r033.RulePaperRunner(
+                out_dir=out_dir,
+                date_str="20261211",
+                variant="normal",
+                log=lambda _m: None,
+                config=r033._strategy_config_from_cfg(r001),
+                max_order_krw=500_000.0,
+                cooldown_minutes=5.0,
+            )
+            self.assertEqual(restored.positions["005930"]["highest_price"], 10_450.0)
+            self.assertTrue(restored.positions["005930"]["tp1_done"])
+            self.assertTrue(restored.api._in_cooldown("000660", datetime(2026, 12, 11, 9, 32, 0)))
+
+    def test_g066_writes_replay_ledger_separate_from_live_paper(self):
+        src = (TESTS_DIR.parent / "data_simulation" / "g066_rule_paper_replay.py").read_text(encoding="utf-8")
+        self.assertIn("rule_{variant}_replay_{day}.jsonl", src)
+        self.assertIn("rule_*_replay_*.jsonl", src)
+        self.assertNotIn("rule_{variant}_paper_{day}.jsonl", src)
 
     def test_skips_over_budget_and_isolates_silent_logs(self):
         with TemporaryDirectory() as tmp:
@@ -173,8 +252,9 @@ class TestR033RulePaper(unittest.TestCase):
     def test_r016_rule_paper_mode_validation(self):
         self.assertEqual(r016.CHOICE_KEYS.get("RULE_PAPER_MODE"), ("off", "paper"))
         self.assertEqual(r016.validate_rule_paper({"RULE_PAPER_MODE": "paper"}, {"TRADING_STRATEGY_MODE": "normal"}), {})
-        rej = r016.validate_rule_paper({"RULE_PAPER_MODE": "paper"}, {"TRADING_STRATEGY_MODE": "edge"})
+        rej = r016.validate_rule_paper({"RULE_PAPER_MODE": "paper", "RULE_BUY_ENABLED": False}, {"TRADING_STRATEGY_MODE": "edge"})
         self.assertIn("RULE_PAPER_MODE", rej)
+        self.assertIn("RULE_BUY_ENABLED", rej)
         self.assertEqual(r016.validate_rule_paper({"RULE_PAPER_MODE": "off"}, {"TRADING_STRATEGY_MODE": "edge"}), {})
 
     def test_make_runner_respects_mode_and_open_positions(self):

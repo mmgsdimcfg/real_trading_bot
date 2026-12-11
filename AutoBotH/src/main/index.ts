@@ -714,8 +714,10 @@ async function readRulePaper(date: string): Promise<RulePaperBooks> {
   const svc = pricesFor(mode);
   const read = async (variant: 'normal' | 'extended') => {
     try {
-      const text = await svc.paperLog(date, `rule_${variant}_paper`);
-      return text === null ? null : parseRuleReplay(text, date, variant);
+      const liveText = await svc.paperLog(date, `rule_${variant}_paper`);
+      if (liveText !== null) return parseRuleReplay(liveText, date, variant, 'live');
+      const replayText = await svc.paperLog(date, `rule_${variant}_replay`);
+      return replayText === null ? null : parseRuleReplay(replayText, date, variant, 'replay');
     } catch {
       return null;
     }

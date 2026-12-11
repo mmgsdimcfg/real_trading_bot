@@ -36,12 +36,12 @@ export function methodCardBanner(params: {
   on: boolean | null;
   isLive: boolean;
   isExt: boolean;
-  hasRulePaper: boolean;
+  rulePaperOn: boolean;
   paperLogOnly: boolean;
   state: UnitInfo | null;
   unitLock: string;
 }): MethodCardBanner {
-  const { method, on, isLive, isExt, hasRulePaper, paperLogOnly, state, unitLock } = params;
+  const { method, on, isLive, isExt, rulePaperOn, paperLogOnly, state, unitLock } = params;
   const tone: MethodBannerTone = !on ? 'off' : isLive ? 'live' : 'paper';
   const pending = state?.state === 'pending';
   const statusText =
@@ -65,7 +65,7 @@ export function methodCardBanner(params: {
 
   const runningSuffix = !state || state.state === 'run' ? ' 중' : '';
   const headline = isLive
-    ? method === 'vwap' || (method === 'rule' && hasRulePaper)
+    ? method === 'vwap' || (method === 'rule' && rulePaperOn)
       ? `실전+가상 매매${runningSuffix}`
       : `실전 매매${runningSuffix}`
     : `가상 매매${runningSuffix}`;
@@ -188,7 +188,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
       on,
       isLive: isLiveCard,
       isExt,
-      hasRulePaper,
+      rulePaperOn: m === 'rule' && control.rulePaperMode?.effective === 'paper',
       paperLogOnly: control.paperLogOnly?.effective === 'true',
       state,
       unitLock,

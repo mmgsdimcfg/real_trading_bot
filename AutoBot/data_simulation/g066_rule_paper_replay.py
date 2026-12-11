@@ -28,7 +28,7 @@ def main() -> None:
     with TemporaryDirectory(prefix="rule-paper-", dir=ledger_dir) as work:
         path = Path(work)
         for variant in ("normal", "extended"):
-            output = path / f"rule_{variant}_paper_{day}.jsonl"
+            output = path / f"rule_{variant}_replay_{day}.jsonl"
             env = {k: v for k, v in os.environ.items() if not k.startswith("G003_")}
             env.update(
                 AUTO_TRADING_RUNTIME=str(args.runtime.resolve()),
@@ -53,7 +53,7 @@ def main() -> None:
                 raise SystemExit(f"{variant} replay failed for {day}:\n{tail}")
             if not output.stat().st_size:
                 output.write_text("\n", encoding="utf-8")
-        for ledger in path.glob("rule_*_paper_*.jsonl"):
+        for ledger in path.glob("rule_*_replay_*.jsonl"):
             ledger.replace(ledger_dir / ledger.name)
 
 

@@ -288,6 +288,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
         ];
     if (!window.confirm(`규칙 매매 ${RULE_VARIANT_KO[variant]} (${wantLive ? '실제 매매' : '가상 매매'}): 켬\n\n${lines.join('\n\n')}\n\n바꿀까요?`)) return false;
     if (wantLive && !rulesOn && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 규칙 매매 매수 주문이 나갑니다. 켤까요?')) return false;
+    if (!wantLive && rulesOn && !window.confirm('한 번 더 확인합니다.\n\n실제 매매를 끄면 이미 실전으로 보유 중인 규칙 매매 종목의 자동 매도·손절도 중단됩니다. 가상 매매로 전환할까요?')) return false;
     setModeBusy(true);
     try {
       const r = await window.api.ctlSet(changes, { quick: true });

@@ -629,10 +629,9 @@ def validate_rule_paper(accepted: dict, overrides: dict) -> dict:
     if not touched or str(eff("RULE_PAPER_MODE")).strip().lower() != "paper":
         return {}
     if str(eff("TRADING_STRATEGY_MODE")).strip().lower() == "edge":
-        return {
-            key: "RULE_PAPER_MODE=paper is not available in TRADING_STRATEGY_MODE=edge - switch RULE_PAPER_MODE off first"
-            for key in touched
-        }
+        all_rule_keys = {"RULE_PAPER_MODE", "RULE_BUY_ENABLED", "RULE_TRADE_VARIANT", "TRADING_STRATEGY_MODE"} & set(accepted)
+        reason = "RULE_PAPER_MODE=paper is not available in TRADING_STRATEGY_MODE=edge - switch RULE_PAPER_MODE off first"
+        return {key: reason for key in all_rule_keys}
     return {}
 
 

@@ -1038,7 +1038,7 @@ export function createControl(deps: ControlDeps) {
     clear: () => {
       gen++;
       statusInFlight = null;
-      push({ status: null, statusAt: undefined, error: undefined, nxt: undefined, paper: undefined, strategy: undefined, autoSell: undefined, autoSellScope: undefined, paperLogOnly: undefined, ruleBuy: undefined, ruleVariant: undefined, vwapMode: undefined, vwapExit: undefined, vwapLive: undefined, vwapLiveLimits: undefined, edgeLive: undefined, edgeLiveLimits: undefined, ruleExit: undefined, targets: undefined, exitWhenOff: undefined, dayClose: undefined, lastAction: undefined });
+      push({ status: null, statusAt: undefined, error: undefined, nxt: undefined, paper: undefined, strategy: undefined, autoSell: undefined, autoSellScope: undefined, paperLogOnly: undefined, ruleBuy: undefined, rulePaperMode: undefined, ruleVariant: undefined, vwapMode: undefined, vwapExit: undefined, vwapLive: undefined, vwapLiveLimits: undefined, edgeLive: undefined, edgeLiveLimits: undefined, ruleExit: undefined, targets: undefined, exitWhenOff: undefined, dayClose: undefined, lastAction: undefined });
     },
   };
 }

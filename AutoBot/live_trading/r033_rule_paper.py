@@ -297,78 +297,112 @@ class RulePaperRunner:
             return False
 
     def _restore(self) -> None:
-        if not self.out_path.is_file():
-            return
-        try:
-            lines = self.out_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError as exc:
-            self._safe_log(f"{TAG} restore read failed: {type(exc).__name__}: {exc}")
-            return
         restored = 0
-        for line in lines:
-            if not line.strip():
-                continue
+        if self.out_path.is_file():
             try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            code = str(rec.get("code") or "").zfill(6)
-            if not code or not code.isdigit():
-                continue
-            action = str(rec.get("action") or "").upper()
-            try:
-                price = float(rec.get("price") or 0.0)
-                qty = int(rec.get("qty") or 0)
-            except (TypeError, ValueError):
-                continue
-            if price <= 0 or qty <= 0:
-                continue
-            try:
-                ts_dt = datetime.fromisoformat(str(rec.get("ts") or ""))
-            except ValueError:
-                ts_dt = datetime.now()
-            if action == "BUY":
-                cur = self.positions.get(code)
-                if cur is None:
-                    self.positions[code] = {
-                        "name": str(rec.get("name") or code),
-                        "buy_price": price,
-                        "quantity": qty,
-                        "entry_quantity": qty,
-                        "buy_time": ts_dt,
-                        "highest_price": price,
-                        "current_price": price,
-                        "session": str(rec.get("session") or "regular"),
-                        "nxt_tradeable": bool(rec.get("nxt", False)),
-                    }
-                else:
-                    old_q = int(cur.get("quantity", 0) or 0)
-                    new_q = old_q + qty
-                    cur["buy_price"] = (float(cur["buy_price"]) * old_q + price * qty) / new_q
-                    cur["quantity"] = new_q
-                    cur["entry_quantity"] = int(cur.get("entry_quantity", 0) or 0) + qty
-                self.traded_today.add(code)
-                self._entries_count += 1
-                restored += 1
-            elif action == "SELL":
-                pos = self.positions.get(code)
-                if pos is not None:
-                    rem = int(pos.get("quantity", 0) or 0) - qty
-                    if rem <= 0:
-                        self.positions.pop(code, None)
-                        self.traded_today.discard(code)
-                    else:
-                        pos["quantity"] = rem
+                lines = self.out_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError as exc:
+                self._safe_log(f"{TAG} restore read failed: {type(exc).__name__}: {exc}")
+                lines = []
+            for line in lines:
+                if not line.strip():
+                    continue
                 try:
-                    pnl = float(rec.get("pnl_krw") or 0.0)
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                code = str(rec.get("code") or "").zfill(6)
+                if not code or not code.isdigit():
+                    continue
+                action = str(rec.get("action") or "").upper()
+                try:
+                    price = float(rec.get("price") or 0.0)
+                    qty = int(rec.get("qty") or 0)
                 except (TypeError, ValueError):
-                    pnl = 0.0
-                self.api.live_state["realized_pnl_krw"] = float(self.api.live_state.get("realized_pnl_krw", 0.0)) + pnl
-                self.api.last_sell_fill_price[code] = price
-                reason = str(rec.get("reason") or "")
-                if "HARD_STOP" in reason or "NET_STOP" in reason or "ADAPTIVE_STOP" in reason:
-                    self.hard_stop_today_codes.add(code)
-                self._exits_count += 1
+                    continue
+                if price <= 0 or qty <= 0:
+                    continue
+                try:
+                    ts_dt = datetime.fromisoformat(str(rec.get("ts") or ""))
+                except ValueError:
+                    ts_dt = datetime.now()
+                if action == "BUY":
+                    cur = self.positions.get(code)
+                    if cur is None:
+                        self.positions[code] = {
+                            "name": str(rec.get("name") or code),
+                            "buy_price": price,
+                            "quantity": qty,
+                            "entry_quantity": qty,
+                            "buy_time": ts_dt,
+                            "highest_price": price,
+                            "current_price": price,
+                            "session": str(rec.get("session") or "regular"),
+                            "nxt_tradeable": bool(rec.get("nxt", False)),
+                        }
+                    else:
+                        old_q = int(cur.get("quantity", 0) or 0)
+                        new_q = old_q + qty
+                        cur["buy_price"] = (float(cur["buy_price"]) * old_q + price * qty) / new_q
+                        cur["quantity"] = new_q
+                        cur["entry_quantity"] = int(cur.get("entry_quantity", 0) or 0) + qty
+                    self.traded_today.add(code)
+                    self._entries_count += 1
+                    restored += 1
+                elif action == "SELL":
+                    pos = self.positions.get(code)
+                    if pos is not None:
+                        rem = int(pos.get("quantity", 0) or 0) - qty
+                        if rem <= 0:
+                            self.positions.pop(code, None)
+                            self.traded_today.discard(code)
+                        else:
+                            pos["quantity"] = rem
+                    try:
+                        pnl = float(rec.get("pnl_krw") or 0.0)
+                    except (TypeError, ValueError):
+                        pnl = 0.0
+                    self.api.live_state["realized_pnl_krw"] = float(self.api.live_state.get("realized_pnl_krw", 0.0)) + pnl
+                    self.api.last_sell_fill_price[code] = price
+                    reason = str(rec.get("reason") or "")
+                    if "HARD_STOP" in reason or "NET_STOP" in reason or "ADAPTIVE_STOP" in reason:
+                        self.hard_stop_today_codes.add(code)
+                    self._exits_count += 1
+        if self.status_path.is_file():
+            try:
+                snap = json.loads(self.status_path.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                snap = None
+            if isinstance(snap, dict):
+                pos_meta = snap.get("positions_state")
+                if isinstance(pos_meta, dict):
+                    for code, meta in pos_meta.items():
+                        norm = str(code).zfill(6)
+                        pos = self.positions.get(norm)
+                        if pos is None or not isinstance(meta, dict):
+                            continue
+                        if isinstance(meta.get("highest_price"), (int, float)) and math.isfinite(float(meta["highest_price"])):
+                            pos["highest_price"] = max(float(pos.get("highest_price", 0.0) or 0.0), float(meta["highest_price"]))
+                        if isinstance(meta.get("entry_quantity"), int) and meta["entry_quantity"] > 0:
+                            pos["entry_quantity"] = max(int(pos.get("entry_quantity", 0) or 0), int(meta["entry_quantity"]))
+                        for k, v in meta.items():
+                            if k in ("name", "buy_price", "quantity", "buy_time", "highest_price", "entry_quantity"):
+                                continue
+                            if isinstance(v, (int, float, bool, str)) and v is not None:
+                                if isinstance(v, float) and not math.isfinite(v):
+                                    continue
+                                pos[k] = v
+                locks = snap.get("trade_lock_until")
+                if isinstance(locks, dict):
+                    for code, raw_until in locks.items():
+                        norm = str(code).zfill(6)
+                        if not norm.isdigit():
+                            continue
+                        try:
+                            until_dt = datetime.fromisoformat(str(raw_until))
+                        except ValueError:
+                            continue
+                        self.api.trade_lock_until[norm] = until_dt
         if restored or self.positions:
             self._safe_log(
                 f"{TAG} restored ({self.variant}) | entries={self._entries_count} exits={self._exits_count} "
@@ -441,6 +475,7 @@ class RulePaperRunner:
         self.buy_state.buy_trigger_age_state.pop(code, None)
         self._entries_count += 1
         self._stage(code, name, fill_px, "bought", buy_ctx.current_dt)
+        self.write_status(buy_ctx.current_dt, force=True)
         self._safe_log(
             f"{TAG} {code}_{name} ({self.variant}) | PAPER BUY qty={qty} price={fill_px:,.0f} "
             f"session={session} | {buy_ctx.buy_reason}"
@@ -489,6 +524,7 @@ class RulePaperRunner:
             "buy_ts": buy_ts,
             "pnl_krw": int(round(gross_krw)),
             "pnl_pct": gross_pct,
+            "gross": True,
             "reason": str(reason or "RULE_PAPER_EXIT"),
             "variant": self.variant,
             "source": "live_paper",
@@ -518,6 +554,7 @@ class RulePaperRunner:
         else:
             pos["quantity"] = rem
             self._stage(norm, name, fill_px, "held", now)
+        self.write_status(now, force=True)
         self._safe_log(
             f"{TAG} {norm}_{name} ({self.variant}) | PAPER SELL qty={sell_qty} price={fill_px:,.0f} "
             f"pnl={gross_krw:+,.0f}원 ({gross_pct:+.2f}%) | {reason}"
@@ -525,7 +562,17 @@ class RulePaperRunner:
         return True
 
     def _paper_buy_services(self, buy_services):
-        return replace(buy_services, log=lambda _msg: None, record_gate_decision=None)
+        return replace(
+            buy_services,
+            log=lambda _msg: None,
+            record_gate_decision=None,
+            fetch_orderbook_totals=lambda _code, _mkt: (None, None),
+            fetch_bid_ask=None,
+            fetch_prev_close=lambda _code, _dt, _nxt: None,
+            fetch_day_ref_prices=lambda _code, _dt, _nxt: (None, None),
+            tick_trigger=None,
+            account_sync_age=None,
+        )
 
     def _paper_sell_services(self, sell_services):
         return replace(sell_services, log=lambda _msg: None, record_gate_decision=None, exit_live=None)
@@ -787,6 +834,25 @@ class RulePaperRunner:
         if not force and mono - self._last_status_at < STATUS_EVERY_S:
             return
         self._last_status_at = mono
+        positions_state: dict[str, dict[str, Any]] = {}
+        for code, pos in self.positions.items():
+            if not isinstance(pos, dict):
+                continue
+            meta: dict[str, Any] = {}
+            for k, v in pos.items():
+                if k in ("name", "buy_price", "quantity", "buy_time"):
+                    continue
+                if isinstance(v, (int, float, bool, str)) and v is not None:
+                    if isinstance(v, float) and not math.isfinite(v):
+                        continue
+                    meta[k] = v
+            if meta:
+                positions_state[str(code).zfill(6)] = meta
+        trade_lock_until = {
+            str(code).zfill(6): dt.isoformat(timespec="seconds")
+            for code, dt in self.api.trade_lock_until.items()
+            if isinstance(dt, datetime)
+        }
         payload = {
             "asof": now.isoformat(timespec="seconds"),
             "date": self.date_str,
@@ -797,6 +863,8 @@ class RulePaperRunner:
             "exits": self._exits_count,
             "realized_pnl_krw": round(float(self.api.live_state.get("realized_pnl_krw", 0.0)), 2),
             "symbols": list(self.sym_state.values()),
+            "positions_state": positions_state,
+            "trade_lock_until": trade_lock_until,
         }
         tmp = self.status_path.with_suffix(".tmp")
         try:
@@ -842,6 +910,10 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             return None
         out_dir = Path(out_dir)
         variant = "extended" if str(getattr(cfg, "RULE_TRADE_VARIANT", "normal")).strip().lower() == "extended" else "normal"
+        other_variant = "normal" if variant == "extended" else "extended"
+        other_open = open_codes_in(out_dir / f"{FILE_PREFIX}_{other_variant}_paper_{date_str}.jsonl")
+        if other_open:
+            log(f"{TAG} 주의: 다른 조건값({other_variant}) 가상 장부에 미청산 포지션 {len(other_open)}종목이 남아 있습니다 ({','.join(sorted(other_open))})")
         mode = str(getattr(cfg, "RULE_PAPER_MODE", "off")).strip().lower()
         day_close = bool(getattr(cfg, "DAY_CLOSE_ENABLED", True))
         close_only = False
