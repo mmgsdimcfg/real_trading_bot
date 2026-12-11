@@ -219,6 +219,7 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-ok { color: var(--st-pass); }
 /* [2026-12-08] (user 2026-12-08) rebound history: alerts by the Edge AI probability at the alert */
 .rb-hist-wrap { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.rb-hist-pct { flex: 0 0 auto; font-size: 11px; }
 .rb-hist-prob { color: var(--text-2); font-size: 11px; }
 .rb-hist { display: grid; grid-template-columns: 400px 1fr; min-height: 420px; height: calc(100vh - 260px); max-height: 640px; }
 .rb-hist-list { border-right: 1px solid var(--border); overflow: auto; outline: none; }

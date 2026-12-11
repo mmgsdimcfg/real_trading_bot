@@ -2,7 +2,7 @@
 // - [2026-11-20] type=feat (AutoBotHtsH: one AutoBotH view (src/bot/renderer/src/views) inside a workspace window, under .bot-root so
 //   the AutoBotH stylesheet (styles.scoped.css) and colour tokens apply only there. The views keep their own state (bot store); the
 //   window that gets the focus becomes the bot store's current tab. The replay bar is shown where AutoBotH showed it (not on 제어 /
-//   데이터 작업 / 수집기 / 보유 현황 / 가상 매매 / 설정). BotStatusStrip: the AutoBotH status line under the toolbar; BotConfirm: its
+//   데이터 작업 / 수집기 / 보유 현황 / 설정). BotStatusStrip: the AutoBotH status line under the toolbar; BotConfirm: its
 //   app-styled confirmation dialog)
 // - [2026-11-20] type=feat (A symbol picked in a bot window (timeline, board, positions, trades, paper, bot chart, timeline 자동 보기)
 //   is shown in every open HTS symbol window too - chart, current price, stock info, news (followCode; nothing is opened). One way
@@ -45,7 +45,7 @@ const VIEW: Record<BotTab, () => ReactNode> = {
   paper: PaperView,
   settings: SettingsView,
 };
-const NO_REPLAY: BotTab[] = ['control', 'settings', 'jobs', 'collector', 'positions', 'paper', 'timeline']; // timeline: in its own top row (2026-12-08)
+const NO_REPLAY: BotTab[] = ['control', 'settings', 'jobs', 'collector', 'positions', 'timeline']; // timeline: in its own top row (2026-12-08)
 
 export const botTabOf = (w: Win): BotTab | null => {
   if (!isBotWin(w.type)) return null;

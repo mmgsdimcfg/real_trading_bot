@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v1.1.57_001: 가상매매 창에서 날짜별 장부 리플레이 및 반등감시 종목명 옆 현재 등락률 표시",
     "type=fix - v1.1.56_010: 현재가가 VWAP 아래이거나 비교할 수 없으면 반등 알림, 히스토리, 카카오톡에서 제외",
     "type=fix - v1.1.56_009: Select·EdgeAI·VWAP 방식별 대상 분리와 ALARM 용도 안내 (연결된 AutoBot 업데이트 필요)",
     "type=fix - v1.1.56_008: 제어에서 매매 방식의 실행 대상을 단일 선택으로 전환하고 선택된 항목의 재클릭 해제 방지",
@@ -326,7 +327,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.56",
+  "version": "1.1.57",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -380,7 +381,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "010",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

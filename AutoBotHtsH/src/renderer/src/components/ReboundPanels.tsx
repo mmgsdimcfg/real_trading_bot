@@ -193,26 +193,36 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
   }, [focus, items]); // eslint-disable-line react-hooks/exhaustive-deps
   const unread = items.filter((x) => !x.read).length;
   // [2026-12-08] (user 2026-12-08) current prices of the alerts that kept a probability: change since the alert, by probability band
-  const [now, setNow] = useState<Record<string, number>>({});
-  const probCodes = useMemo(() => [...new Set(items.filter((x) => x.prob !== undefined).map((x) => x.code))].slice(0, 40), [items]);
+  const [now, setNow] = useState<Record<string, Quote>>({});
+  const quoteCodes = useMemo(() => [...new Set(items.map((x) => x.code))], [items]);
   useEffect(() => {
-    if (!probCodes.length) return;
+    if (!quoteCodes.length) return;
     let alive = true;
+    let offset = 0;
+    let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
-      const out: Record<string, number> = {};
-      for (const c of probCodes) {
-        const r = await window.hts.call<Quote>('quote', c);
-        if (r.ok && r.data && r.data.price > 0) out[c] = r.data.price;
+      const out: Record<string, Quote> = {};
+      const end = Math.min(offset + 40, quoteCodes.length);
+      for (const code of quoteCodes.slice(offset, end)) {
+        if (!alive) return;
+        try {
+          const r = await window.hts.call<Quote>('quote', code);
+          if (r.ok && r.data && r.data.price > 0) out[code] = r.data;
+        } catch {
+          // Retry the quote on the next rotation.
+        }
       }
-      if (alive) setNow((o) => ({ ...o, ...out }));
+      if (!alive) return;
+      setNow((previous) => ({ ...previous, ...out }));
+      offset = end === quoteCodes.length ? 0 : end;
+      timer = setTimeout(() => void tick(), 30000);
     };
     void tick();
-    const t = setInterval(() => void tick(), 30000);
-    return () => ((alive = false), clearInterval(t));
-  }, [probCodes.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { alive = false; clearTimeout(timer); };
+  }, [quoteCodes.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   const alertPx = (it: ReboundHistoryItem) => it.price ?? it.res.snap.close;
   const sinceAlert = (it: ReboundHistoryItem): number | undefined => {
-    const p = now[it.code];
+    const p = now[it.code]?.price;
     const a = alertPx(it);
     return p && a > 0 ? (p / a - 1) * 100 : undefined;
   };
@@ -271,29 +281,40 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
           </button>
         </div>
         {!items.length && <p className="muted small rb-hist-empty">아직 알림이 없습니다. 감지되어 팝업이 뜬 알림이 여기에 쌓입니다 (최대 500건).</p>}
-        {items.map((it) => (
-          <div
-            key={it.id}
-            data-id={it.id}
-            className={`rb-hist-row ${it.id === sel ? 'on' : ''} ${it.read ? '' : 'unread'}`}
-            onClick={() => pick(it)}
-            onDoubleClick={() => {
-              openSymbolChart(it.code);
-              useStore.getState().open('quote', { code: it.code });
-            }}
-          >
-            <i title={it.read ? '확인함' : '미확인'} />
-            <span className="rb-hist-when">{when(it.at)}</span>
-            <b title={`${it.code} · 더블클릭하면 현재가와 차트 열기`}>{it.name}</b>
-            {it.prob !== undefined && (
-              <span className="rb-hist-prob mono" title={`알림 때 Edge AI 확률${sinceAlert(it) === undefined ? '' : ` · 알림가 대비 ${sinceAlert(it)! >= 0 ? '+' : ''}${sinceAlert(it)!.toFixed(2)}%`}`}>
-                {it.prob.toFixed(3)}
-              </span>
-            )}
-            <span className="rb-hist-score" title={kindLabel(it.res)}>{it.res.setup ? SETUP_LABEL[it.res.setup] : `${it.res.score}점`}</span>
-            {it.kakao && <span className={it.kakao === 'sent' ? 'rb-ok' : 'rb-warn'} title={it.kakao === 'sent' ? '카카오톡 전송됨' : `카카오톡 전송 실패: ${it.kakaoError || ''}`}>톡</span>}
-          </div>
-        ))}
+        {items.map((it) => {
+          const current = now[it.code]?.changePct;
+          const hasCurrent = current !== undefined && Number.isFinite(current);
+          const change = hasCurrent ? current : it.changePct;
+          return (
+            <div
+              key={it.id}
+              data-id={it.id}
+              className={`rb-hist-row ${it.id === sel ? 'on' : ''} ${it.read ? '' : 'unread'}`}
+              onClick={() => pick(it)}
+              onDoubleClick={() => {
+                openSymbolChart(it.code);
+                useStore.getState().open('quote', { code: it.code });
+              }}
+            >
+              <i title={it.read ? '확인함' : '미확인'} />
+              <span className="rb-hist-when">{when(it.at)}</span>
+              <b title={`${it.code} · 더블클릭하면 현재가와 차트 열기`}>{it.name}</b>
+              {change !== undefined && Number.isFinite(change) && (
+                <span className={'rb-hist-pct mono ' + (change > 0 ? 'up' : change < 0 ? 'down' : 'muted')}
+                  title={hasCurrent ? '현재가의 전일 종가 대비 등락률' : '감지 당시 전일 종가 대비 등락률'}>
+                  {change > 0 ? '+' : ''}{num(change, 2)}%
+                </span>
+              )}
+              {it.prob !== undefined && (
+                <span className="rb-hist-prob mono" title={`알림 때 Edge AI 확률${sinceAlert(it) === undefined ? '' : ` · 알림가 대비 ${sinceAlert(it)! >= 0 ? '+' : ''}${sinceAlert(it)!.toFixed(2)}%`}`}>
+                  {it.prob.toFixed(3)}
+                </span>
+              )}
+              <span className="rb-hist-score" title={kindLabel(it.res)}>{it.res.setup ? SETUP_LABEL[it.res.setup] : `${it.res.score}점`}</span>
+              {it.kakao && <span className={it.kakao === 'sent' ? 'rb-ok' : 'rb-warn'} title={it.kakao === 'sent' ? '카카오톡 전송됨' : `카카오톡 전송 실패: ${it.kakaoError || ''}`}>톡</span>}
+            </div>
+          );
+        })}
       </div>
       <div className="rb-hist-detail">
         {!cur ? (
