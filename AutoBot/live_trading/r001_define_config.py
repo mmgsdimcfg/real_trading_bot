@@ -2874,4 +2874,5 @@ def _apply_rule_variant(namespace: dict | None = None) -> dict[str, object]:
 
 
 _apply_live_overrides()
+_RULE_NORMAL_VALUES = {key: globals()[key] for key in RULE_EXTENDED_VALUES if key in globals()}
 _apply_rule_variant()

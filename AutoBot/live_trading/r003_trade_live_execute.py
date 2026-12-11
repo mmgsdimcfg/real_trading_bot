@@ -7230,6 +7230,10 @@ class TradingAPI:
         price, no split and no reprice; the limits are checked once more here and the day's entry is on disk before the order."""
         norm_code = str(code).zfill(6)
         edge = strategy in r023.SIDE              # [2026-11-27] a side strategy's order (edge / vwap): same order form, own limits
+        if not edge and str(TRADING_STRATEGY_MODE).lower() != "edge":
+            from r001_define_config import RULE_TRADE_VARIANT
+            variant = "extended" if RULE_TRADE_VARIANT == "extended" else "normal"
+            buy_detail = f"{buy_detail} rule_variant={variant}".strip()
         _sp = _side_spec(strategy) if edge else None
         if edge:
             why = self.edge_live_block_reason(norm_code, now, strategy)

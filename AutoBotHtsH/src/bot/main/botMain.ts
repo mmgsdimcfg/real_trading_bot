@@ -66,7 +66,9 @@ import { basename, join } from 'node:path';
 import type { AppStatus, ConditionsDoc, RunMode, Settings, Snapshot } from '../shared/types';
 import { getMeta, getProxyConfig, getSecret, getSettings, localPaths, localProblem, saveSettings, setMeta } from './settings';
 import { killAllProxyChildren } from './proxy';
-import { SshConnection } from './ssh';
+import { SshConnection, shellPath, shellQuote } from './ssh';
+import { parseRuleReplay, type RulePaperBooks } from '../shared/ruleReplay';
+import { serverCodeDir } from '../shared/control';
 import { LocalHost, HostSwitch } from './host';
 import { makeLocalRunner } from './localRunner';
 import { fetchConditions, loadLocalConditions, r015Fallback } from './conditions';
@@ -689,6 +691,56 @@ ipcMain.handle('file:saveText', async (_e, defaultName: string, text: string): P
 // [2026-11-27] results per trading method and mode of every day in [from, to] (YYYYMMDD): the daily buy_sell log + both paper
 // books of each day that has a log folder. Read-only; a finished day is kept in memory (its files no longer change)
 const rangeDayCache = new Map<string, DayResults>();
+
+async function readRulePaper(date: string): Promise<RulePaperBooks> {
+  const svc = pricesFor(mode);
+  const read = async (variant: 'normal' | 'extended') => {
+    try {
+      const text = await svc.paperLog(date, `rule_${variant}_paper`);
+      return text === null ? null : parseRuleReplay(text, date, variant);
+    } catch {
+      return null;
+    }
+  };
+  const [normal, extended] = await Promise.all([read('normal'), read('extended')]);
+  return { normal, extended };
+}
+
+ipcMain.handle('rulePaper:get', async (_e, date: string) => {
+  if (!isYmd(date) || !files.connected) return { normal: null, extended: null };
+  const g = hostGen;
+  const books = await readRulePaper(date);
+  return g === hostGen ? books : { normal: null, extended: null };
+});
+
+const ruleReplayRunning = new Set<string>();
+ipcMain.handle('rulePaper:run', async (_e, date: string) => {
+  if (!isYmd(date) || !files.connected) return { ok: false, error: '연결 상태와 날짜를 확인하세요.' };
+  if (!status.serverDate || date > status.serverDate) return { ok: false, error: '오늘 또는 이전 날짜를 선택하세요.' };
+  const g = hostGen;
+  const key = `${g}/${date}`;
+  if (ruleReplayRunning.has(key)) return { ok: false, error: '이 날짜의 가상 매매를 계산 중입니다.' };
+  ruleReplayRunning.add(key);
+  const script = 'data_simulation/g066_rule_paper_replay.py';
+  const timeout = 45 * 60_000;
+  try {
+    const s = getSettings();
+    const result = mode === 'local'
+      ? await makeLocalRunner(() => {
+        const p = localPaths(s);
+        return { python: p.python, script: join(p.codeDir, script), cwd: p.codeDir, by };
+      })(['--date', date, '--runtime', localPaths(s).runtime], timeout)
+      : await ssh.exec(`cd ${shellQuote(serverCodeDir(s.remoteRoot))} && ${shellPath(s.pythonPath)} ${script} --date ${date} --runtime ${shellPath(s.remoteRoot + '/runtime')}`, timeout);
+    if (g !== hostGen) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
+    if (result.code !== 0) return { ok: false, error: (result.err || result.out || '규칙 가상 매매 계산 실패').trim().slice(-1000) };
+    rangeDayCache.clear();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: errMsg(e) };
+  } finally {
+    ruleReplayRunning.delete(key);
+  }
+});
 ipcMain.handle('results:range', async (_e, from: string, to: string, budget?: number): Promise<RangeResults> => {
   if (!files.connected) return { ok: false, days: [], error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   if (!isYmd(from) || !isYmd(to) || from > to) return { ok: false, days: [], error: '날짜 범위가 올바르지 않습니다.' };
@@ -726,7 +778,7 @@ ipcMain.handle('results:range', async (_e, from: string, to: string, budget?: nu
         const real = eng.getTrades().filter((t) => hasFilledQuantity(t) && !t.paper);
         const books = { edge: await paper('edge'), vwap: await paper('vwap') };
         const row = dayResults(d, real, books, b);
-        row.fills = { real, paper: books };
+        row.fills = { real, paper: books, rulePaper: await readRulePaper(d) };
         if (g !== hostGen) return { ok: false, days: [], error: '실행 위치가 바뀌었습니다.' };
         if (isPastDate(d) && row.paper.edge && row.paper.vwap) rangeDayCache.set(key, row);
         days.push(row);

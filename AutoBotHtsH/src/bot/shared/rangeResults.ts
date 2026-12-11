@@ -11,6 +11,7 @@ import { pnlKrw as feePnl } from './fees';
 import { paperSummary, type PaperBook, type PaperTrade } from './paper';
 import { fillAmount, strategyOfTrade, type TradeStrategy } from './strategy';
 import type { Trade } from './types';
+import type { RulePaperBooks } from './ruleReplay';
 
 export interface MethodSum {
   turnover: number;
@@ -53,7 +54,7 @@ export const paperFillQuantity = (entry: number | undefined, budget: number): nu
   entry !== undefined && Number.isFinite(entry) && entry > 0 && Number.isFinite(budget) && budget > 0 ? Math.floor(budget / entry) : 0;
 
 export interface DayResults {
-  fills?: { real: Trade[]; paper: Record<PaperBook, PaperTrade[] | null> };
+  fills?: { real: Trade[]; paper: Record<PaperBook, PaperTrade[] | null>; rulePaper?: RulePaperBooks };
   /** YYYYMMDD */
   date: string;
   real: Record<TradeStrategy, MethodSum>;

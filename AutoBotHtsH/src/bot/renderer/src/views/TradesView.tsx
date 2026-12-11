@@ -43,9 +43,10 @@ import { textWidth } from '../../../shared/labelLanes';
 import { fillAmount, sideExitKo, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import { edgeProbAt, PAPER_EXIT_KO, paperAsOf, paperTradesFor, probBuckets, type PaperBook, type PaperTrade } from '../../../shared/paper';
 import type { Trade } from '../../../shared/types';
+import { RULE_VARIANTS, rulePaperFees, type RulePaperBooks, type RuleVariant } from '../../../shared/ruleReplay';
 import { peek, put } from '../dataCache';
 import { paperKrw, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
-import { activeRuleUnit, liveNotes, unitInfos } from '../../../shared/methodUnits';
+import { liveNotes, unitInfos } from '../../../shared/methodUnits';
 import { hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 
 /** how often a range that contains the live day is read again */
@@ -81,6 +82,9 @@ const CUM_COLOR: Record<TradeStrategy, string> = { rule: '#8a8a8a', edge: '#8a63
 const MODES = ['live', 'paper'] as const;
 const MODE_KO = { live: '실전', paper: '가상', all: '전체 모드' };
 type Mode = (typeof MODES)[number];
+type RuleScope = RuleVariant | 'unknown';
+const RULE_LABEL: Record<RuleScope, string> = { normal: '규칙 매매 (Normal)', extended: '규칙 매매 (Extended)', unknown: '규칙 매매 (미분류)' };
+const matchesRuleScope = (t: Trade, scope: RuleScope | null) => !scope || ((t.strategy === 'rule' || !t.strategy) && (t.ruleVariant ?? 'unknown') === scope);
 type Summary = { turnover: number; unknownAmount: number; buys: number; sells: number; wins: number; pnlKrw: number; unknown?: number };
 
 function comparisonState(unit: ReturnType<typeof unitInfos>[number] | undefined) {
@@ -177,8 +181,25 @@ export function TradesView() {
     () => unitInfos(control, status.conn === 'connected' ? control.status?.running ?? null : null, { dryRun: !!control.status?.dry_run, liveNote }),
     [control, liveNote, status.conn],
   );
-  const ruleUnit = activeRuleUnit(control, control.status ? !!control.status.running : null);
   const [orderMode, setOrderMode] = useState<Mode | 'all'>('live');
+  const [ruleScope, setRuleScope] = useState<RuleScope | null>(null);
+  const [ruleReplay, setRuleReplay] = useState<{ day: string; books: RulePaperBooks } | null>(null);
+  const [ruleRev, setRuleRev] = useState(0);
+  const [ruleRunning, setRuleRunning] = useState(false);
+  const [ruleError, setRuleError] = useState('');
+  useEffect(() => {
+    if (!day) return;
+    let alive = true;
+    window.api.getRulePaper(day).then((books) => {
+      if (alive) setRuleReplay({ day, books });
+    }).catch(() => {
+      if (alive) setRuleReplay(null);
+    });
+    return () => { alive = false; };
+  }, [day, status.conn, ruleRev]);
+  const dayRuleBooks = ruleReplay?.day === day ? ruleReplay?.books : null;
+  const dayRuleFills = useMemo(() => [...(dayRuleBooks?.normal ?? []), ...(dayRuleBooks?.extended ?? [])]
+    .filter((t) => replayAt === null || t.ts <= replayAt).map((t) => rulePaperFees(t, net)), [dayRuleBooks, replayAt, net]);
   // every method's real trades (net when the switch is on) for the summary table, whatever the filter
   const allRows = useMemo(() => allTrades.map((t) => pricedFill(t, net)), [allTrades, net]);
   const byStrategy = useMemo(() => strategySummary(allRows), [allRows]);
@@ -187,8 +208,9 @@ export function TradesView() {
   const paperOrders = useMemo(() => [
     ...paperOrderRows(paperEdge ?? [], 'edge', budget.krw, net),
     ...paperOrderRows(paperVwap ?? [], 'vwap', budget.krw, net),
-  ], [paperEdge, paperVwap, budget.krw, net]);
-  const trades = useMemo(() => selectFills(allRows, paperOrders, orderMode, filter), [allRows, paperOrders, orderMode, filter]);
+    ...dayRuleFills,
+  ], [paperEdge, paperVwap, budget.krw, net, dayRuleFills]);
+  const trades = useMemo(() => selectFills(allRows, paperOrders, orderMode, filter).filter((t) => filter !== 'rule' || matchesRuleScope(t, ruleScope)), [allRows, paperOrders, orderMode, filter, ruleScope]);
   const sells = useMemo(() => trades.filter((t) => t.side === 'SELL'), [trades]);
   // [2026-12-08] (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) the VWAP real sells by the Edge AI probability r003 computed
   // on their buy signal bar (strategy_eval_vwap edge_prob, mode live; the row at or before the buy fill within 15 min - the
@@ -364,20 +386,55 @@ export function TradesView() {
     return rangeComplete && rangeSum && rangeDays?.every((d) => d.paper[strategy]) ? paperOf(rangeSum.paper[strategy], net) : null;
   };
   const counts = (d: Summary | null) => d ? `매수 ${fmtInt(d.buys)}건 · 청산 ${fmtInt(d.sells)}건` : '—';
+  const rangeRulePaper = useMemo(() => (rangeDays ?? []).flatMap((d) =>
+    [...(d.fills?.rulePaper?.normal ?? []), ...(d.fills?.rulePaper?.extended ?? [])].map((t) => rulePaperFees(t, net))), [rangeDays, net]);
+  const rangeRuleReal = useMemo(() => (rangeDays ?? []).flatMap((d) =>
+    (d.fills?.real ?? []).filter((t) => t.strategy === 'rule' || !t.strategy).map((t) => pricedFill(t, net))), [rangeDays, net]);
+  const ruleReal = isDay ? allRows : rangeRuleReal;
+  const rulePaper = isDay ? dayRuleFills : rangeRulePaper;
+  const ruleSummary = (scope: RuleScope, mode: Mode): Summary | null => {
+    if (mode === 'live' && !(isDay ? liveDataKnown : rangeComplete)) return null;
+    if (mode === 'paper') {
+      if (scope === 'unknown') return null;
+      const available = isDay ? dayRuleBooks?.[scope] != null : rangeDays?.some((d) => d.fills?.rulePaper?.[scope] != null);
+      if (!available) return null;
+    }
+    const rows = (mode === 'live' ? ruleReal : rulePaper).filter((t) => (t.strategy === 'rule' || !t.strategy) && (t.ruleVariant ?? 'unknown') === scope);
+    return strategySummary(rows).rule;
+  };
+  const ruleScopes: RuleScope[] = [...RULE_VARIANTS];
+  if (ruleReal.some((t) => (t.strategy === 'rule' || !t.strategy) && !t.ruleVariant)) ruleScopes.push('unknown');
   const rangeFills = useMemo(() => {
     if (isDay || !rangeDays) return [];
     return rangeDays.flatMap(({ fills }) => fills ? selectFills(
       fills.real.map((t) => pricedFill(t, net)),
-      [...paperOrderRows(fills.paper.edge ?? [], 'edge', budget.krw, net), ...paperOrderRows(fills.paper.vwap ?? [], 'vwap', budget.krw, net)],
+      [...paperOrderRows(fills.paper.edge ?? [], 'edge', budget.krw, net), ...paperOrderRows(fills.paper.vwap ?? [], 'vwap', budget.krw, net), ...(fills.rulePaper?.normal ?? []).map((t) => rulePaperFees(t, net)), ...(fills.rulePaper?.extended ?? []).map((t) => rulePaperFees(t, net))],
       orderMode,
       filter,
-    ) : []);
-  }, [isDay, rangeDays, net, budget.krw, orderMode, filter]);
+    ) : []).filter((t) => filter !== 'rule' || matchesRuleScope(t, ruleScope));
+  }, [isDay, rangeDays, net, budget.krw, orderMode, filter, ruleScope]);
   const orderRows = useMemo(() => [...(isDay ? trades : rangeFills)].sort((a, b) => a.ts - b.ts), [isDay, trades, rangeFills]);
   const missingPaper = orderMode !== 'live' && (isDay
-    ? ((filter === 'all' || filter === 'edge') && !paperEdge) || ((filter === 'all' || filter === 'vwap') && !paperVwap)
+    ? ((filter === 'all' || filter === 'edge') && !paperEdge) || ((filter === 'all' || filter === 'vwap') && !paperVwap) || (filter === 'rule' && (!ruleScope ? !dayRuleBooks?.normal && !dayRuleBooks?.extended : ruleScope === 'unknown' || !dayRuleBooks?.[ruleScope]))
     : !!rangeDays?.some((d) => ((filter === 'all' || filter === 'edge') && !d.paper.edge) || ((filter === 'all' || filter === 'vwap') && !d.paper.vwap)));
-  const selectScope = (mode: Mode | 'all', strategy: TradeStrategy | 'all') => {
+  const runRuleReplay = async () => {
+    if (!day || ruleRunning) return;
+    setRuleRunning(true);
+    setRuleError('');
+    try {
+      const result = await window.api.runRulePaper(day);
+      if (result.ok) {
+        setRuleRev((n) => n + 1);
+        setRangeRev((n) => n + 1);
+      } else setRuleError(result.error || '규칙 가상 매매 계산 실패');
+    } catch (e) {
+      setRuleError(String(e));
+    } finally {
+      setRuleRunning(false);
+    }
+  };
+  const selectScope = (mode: Mode | 'all', strategy: TradeStrategy | 'all', scope: RuleScope | null = null) => {
+    setRuleScope(scope);
     setOrderMode(mode);
     setFilter(strategy);
   };
@@ -448,10 +505,24 @@ export function TradesView() {
         </div>
         <h2 className="comparison-title">전략별 비교</h2>
         <p className="comparison-subtitle">현재 매매 상태 · 선택 기간 거래 집계</p>
+        {isDay && (
+          <div className="strat-bar">
+            <button type="button" className="chip link" disabled={ruleRunning || !status.serverDate || !day || day > status.serverDate} onClick={() => void runRuleReplay()}>
+              {ruleRunning ? '규칙 가상 매매 계산 중…' : 'Normal·Extended 가상 리플레이 계산'}
+            </button>
+            <span className="muted small">선택 날짜에 수집된 데이터로 가상 체결을 계산해 저장합니다.</span>
+            {ruleError && <span className="err-text small" role="status">{ruleError}</span>}
+          </div>
+        )}
         <div className="comparison-totals">
           {MODES.map((mode) => {
             const strategies = mode === 'live' ? TRADE_STRATEGIES : (['edge', 'vwap'] as const);
-            const total = comparisonTotals(strategies.map((strategy) => summary(strategy, mode)));
+            const rows = strategies.map((strategy) => summary(strategy, mode));
+            if (mode === 'paper') rows.push(...RULE_VARIANTS.flatMap((scope) => {
+              const row = ruleSummary(scope, 'paper');
+              return row ? [row] : [];
+            }));
+            const total = comparisonTotals(rows);
             const known = total ? total.sells - (total.unknown ?? 0) : 0;
             return (
               <div className="comparison-card" key={mode}>
@@ -479,16 +550,19 @@ export function TradesView() {
               </tr>
             </thead>
             <tbody>
-              {TRADE_STRATEGIES.map((strategy) => (
-                <tr key={strategy}>
-                  <th scope="row"><button type="button" className="comparison-filter" aria-pressed={filter === strategy && orderMode === 'all'} onClick={() => selectScope('all', strategy)}>{TRADE_STRATEGY_KO[strategy]}</button></th>
+              {[...ruleScopes.map((scope) => ({ strategy: 'rule' as const, scope })),
+                { strategy: 'edge' as const, scope: null }, { strategy: 'vwap' as const, scope: null }].map(({ strategy, scope }) => (
+                <tr key={scope ?? strategy}>
+                  <th scope="row"><button type="button" className="comparison-filter" aria-pressed={filter === strategy && orderMode === 'all' && ruleScope === scope} onClick={() => selectScope('all', strategy, scope)}>{scope ? RULE_LABEL[scope] : TRADE_STRATEGY_KO[strategy]}</button></th>
                   {MODES.map((mode) => {
-                    const unit = strategy === 'rule' && mode === 'live'
-                      ? units.find((u) => u.key === ruleUnit)
+                    const unit = scope
+                      ? mode === 'live' ? units.find((u) => u.key === (scope === 'extended' ? 'rule_ext' : 'rule_normal') && scope !== 'unknown') : undefined
                       : units.find((u) => u.method === strategy && u.mode === mode);
-                    const state = comparisonState(unit);
-                    const d = summary(strategy, mode);
-                    const supported = strategy !== 'rule' || mode === 'live';
+                    const state = scope && mode === 'paper'
+                      ? { label: scope === 'unknown' ? '—' : '날짜별 리플레이', tone: 'idle' }
+                      : comparisonState(unit);
+                    const d = scope ? ruleSummary(scope, mode) : summary(strategy, mode);
+                    const supported = scope !== 'unknown' || mode === 'live';
                     const content = (
                       <>
                         <span className={`comparison-state ${state.tone}`} title={unit?.stateKo}>{state.label}</span>
@@ -503,8 +577,8 @@ export function TradesView() {
                         {supported ? (
                           <button type="button" className="comparison-cell"
                             aria-label={`${TRADE_STRATEGY_KO[strategy]} ${MODE_KO[mode]} 주문 내역 · ${state.label} · ${counts(d)} · ${comparisonPnl(d)}`}
-                            aria-pressed={orderMode === mode && filter === strategy}
-                            onClick={() => selectScope(mode, strategy)}>
+                            aria-pressed={orderMode === mode && filter === strategy && ruleScope === scope}
+                            onClick={() => selectScope(mode, strategy, scope)}>
                             {content}
                           </button>
                         ) : <div className="comparison-cell">{content}</div>}
@@ -524,9 +598,9 @@ export function TradesView() {
               ))}
             </div>
             <div className="seg" role="group" aria-label="주문 내역 전략">
-              <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => setFilter('all')}>전체{isDay && orderMode === 'live' && liveDataKnown ? ` ${allTrades.length}` : ''}</button>
+              <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => selectScope(orderMode, 'all')}>전체{isDay && orderMode === 'live' && liveDataKnown ? ` ${allTrades.length}` : ''}</button>
               {TRADE_STRATEGIES.map((strategy) => (
-                <button type="button" key={strategy} aria-pressed={filter === strategy} className={filter === strategy ? 'on' : ''} onClick={() => setFilter(strategy)}>{TRADE_STRATEGY_SHORT[strategy]}{isDay && orderMode === 'live' && liveDataKnown ? ` ${byStrategy[strategy].buys + byStrategy[strategy].sells}` : ''}</button>
+                <button type="button" key={strategy} aria-pressed={filter === strategy} className={filter === strategy ? 'on' : ''} onClick={() => selectScope(orderMode, strategy)}>{TRADE_STRATEGY_SHORT[strategy]}{isDay && orderMode === 'live' && liveDataKnown ? ` ${byStrategy[strategy].buys + byStrategy[strategy].sells}` : ''}</button>
               ))}
             </div>
             {orderMode !== 'live' && (filter === 'edge' || filter === 'vwap') && (
@@ -535,7 +609,7 @@ export function TradesView() {
           </div>
       </div>
       <div className="table-wrap" aria-label={`주문 내역 · ${MODE_KO[orderMode]}`}>
-        <h4>체결 내역 · {MODE_KO[orderMode]}</h4>
+        <h4>체결 내역 · {MODE_KO[orderMode]}{filter === 'rule' && ruleScope ? ` · ${RULE_LABEL[ruleScope]}` : ''}</h4>
         {missingPaper && <p className="muted small">선택한 전략의 가상 장부를 확인할 수 없습니다.</p>}
         <ColReset cols={tradeCols} />
         <table {...colTable(tradeCols, 'grid')}>
@@ -611,7 +685,7 @@ export function TradesView() {
                   {t.code} {t.name} <NxtTag code={t.code} />
                 </td>
                 <td>
-                  <span className={`tag strat-${strategyOfTrade(t)}`}>{TRADE_STRATEGY_SHORT[strategyOfTrade(t)]}</span>
+                  <span className={`tag strat-${strategyOfTrade(t)}`}>{t.ruleVariant === 'normal' ? 'Normal' : t.ruleVariant === 'extended' ? 'Extended' : TRADE_STRATEGY_SHORT[strategyOfTrade(t)]}</span>
                 </td>
                 <td>{orderMode === 'all' ? `${t.paper ? '가상' : '실전'} · ` : ''}{t.side === 'BUY' ? '매수' : '매도'}</td>
                 <td className="num" title={t.approx ? '이 주문은 그날 로그에 체결 기록 블록이 없어 주문 접수 / 체결 확인 줄로 만든 행입니다: 가격은 주문가(지정가), 수량은 마지막으로 확인된 체결 수량' : undefined}>

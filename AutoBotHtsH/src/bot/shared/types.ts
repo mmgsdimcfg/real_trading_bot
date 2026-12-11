@@ -105,6 +105,7 @@ export interface Trade {
   raw: string;
   /** [2026-11-27] the trading method the order came from (shared/strategy); absent = rule */
   strategy?: 'rule' | 'edge' | 'vwap';
+  ruleVariant?: 'normal' | 'extended';
   /** [2026-11-27] built from the order's SUBMIT / PENDING lines because the day's log has no fill block for it: the price is
    *  the order's limit price and the quantity the filled quantity last seen - not a confirmed average */
   approx?: boolean;

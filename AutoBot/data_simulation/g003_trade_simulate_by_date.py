@@ -405,6 +405,16 @@ except ModuleNotFoundError as exc:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "live_trading"))  # r001_define_config, r002_strategy_core_shared
 
+_replay_variant = os.environ.get("G003_RULE_VARIANT", "").strip()
+if _replay_variant:
+    if _replay_variant not in {"normal", "extended"}:
+        raise SystemExit("G003_RULE_VARIANT must be normal or extended")
+    import r001_define_config as _rule_config
+
+    vars(_rule_config).update(_rule_config._RULE_NORMAL_VALUES)
+    _rule_config.RULE_TRADE_VARIANT = _replay_variant
+    _rule_config._apply_rule_variant()
+
 from r001_define_config import (
     ENTRY_TRIGGER_MODE,
     TICK_DATA_DIR,
@@ -2687,7 +2697,7 @@ def simulate_date(
 
     selected_names = dict(names or {})
     _r004_path = LIVE_TRADING_DIR / "r004_trade_watchlist_today.txt"
-    _r004_picks = load_picks(_r004_path) if not codes else None
+    _r004_picks = load_picks(_r004_path) if not codes and not _replay_variant else None
     picks_file = resolve_picks_file(data_dir, date_str)
     picks = None if codes or _r004_picks else load_picks(picks_file)
     watchlist_source = ""
@@ -4170,7 +4180,7 @@ def simulate_date(
         else:
             _recs = [{"date": date_str, "code": r.code, "name": r.name, "action": r.action, "ts": r.bar_time.isoformat(),
                       "price": float(r.price), "qty": int(r.qty), "reason": str(r.reason), "session": r.session,
-                      "pnl_pct": r.pnl_pct} for r in sim.trade_log]
+                      "pnl_pct": r.pnl_pct, "pnl_krw": r.pnl_krw} for r in sim.trade_log]
         if ledger_misses:
             print(f"[WARN] g065 plan fills the ledger could not book: {len(ledger_misses)} {ledger_misses[:5]}", file=sys.stderr)
         _out = Path(G003_TRADES_JSONL)
