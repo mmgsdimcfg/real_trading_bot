@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-11] type=style - B안 카드 상단 모드 배너(실전 주황 · 가상 파랑 · 꺼짐 회색 빗금) + 자동매매 필 스위치 + 2열 라디오 선택 버튼으로 개편
  * - [2026-12-02] type=feat - (user 2026-12-02) 매매 방식 = three method cards (규칙 매매 / Edge AI 매매 / VWAP 매매), the same for all
  *   three: an ON | OFF switch; when ON the rule trade picks Normal / Extended and Edge AI / VWAP pick 가상 / 실전. OFF = no buy and no
  *   sell of the method's holdings, 가상 = paper only (the shares bought with real orders are the user's) - a line under the switch says
@@ -18,6 +19,66 @@ const PAIR: Record<TradeStrategy, [UnitKey, UnitKey]> = { rule: ['rule_normal', 
 // [2026-12-07] VWAP 실전 = real orders + the paper book on the same signals (r029 make_runner)
 const PAIR_KO: Record<TradeStrategy, [string, string]> = { rule: ['Normal', 'Extended'], edge: ['가상', '실전'], vwap: ['가상', '실전+가상'] };
 const PAIR_LABEL: Record<TradeStrategy, string> = { rule: '조건값', edge: '매매', vwap: '매매' };
+
+export type MethodBannerTone = 'live' | 'paper' | 'off';
+
+export interface MethodCardBanner {
+  tone: MethodBannerTone;
+  eyebrow: string;
+  headline: string;
+  sub: string;
+  pending: boolean;
+}
+
+/** [2026-12-11] derive the top banner copy and tone for a method card */
+export function methodCardBanner(params: {
+  method: TradeStrategy;
+  on: boolean | null;
+  isLive: boolean;
+  isExt: boolean;
+  hasRulePaper: boolean;
+  paperLogOnly: boolean;
+  state: UnitInfo | null;
+  unitLock: string;
+}): MethodCardBanner {
+  const { method, on, isLive, isExt, hasRulePaper, paperLogOnly, state, unitLock } = params;
+  const tone: MethodBannerTone = !on ? 'off' : isLive ? 'live' : 'paper';
+  const pending = state?.state === 'pending';
+  const statusText =
+    on === null
+      ? '확인 중'
+      : on === false
+        ? pending && state
+          ? state.stateKo
+          : '정지'
+        : state
+          ? state.stateKo
+          : '실행 중';
+  const eyebrow = `${METHOD_KO[method]} · ${statusText}${unitLock ? ` · ${unitLock}` : ''}`;
+
+  if (on === null) {
+    return { tone, eyebrow, headline: '확인 중', sub: '서버 상태를 불러오는 중입니다', pending };
+  }
+  if (on === false) {
+    return { tone, eyebrow, headline: '꺼짐', sub: '신규 매수도, 보유분 매도도 하지 않음', pending };
+  }
+
+  const runningSuffix = !state || state.state === 'run' ? ' 중' : '';
+  const headline = isLive
+    ? method === 'vwap' || (method === 'rule' && hasRulePaper)
+      ? `실전+가상 매매${runningSuffix}`
+      : `실전 매매${runningSuffix}`
+    : `가상 매매${runningSuffix}`;
+
+  const variantSuffix = method === 'rule' ? ` · 조건값 ${isExt ? 'Extended' : 'Normal'}` : '';
+  const sub = isLive
+    ? `실제 계좌로 주문합니다${variantSuffix}`
+    : method === 'edge' && paperLogOnly
+      ? '신호 후보만 기록합니다'
+      : `실제 주문 없이 기록만 합니다${variantSuffix}`;
+
+  return { tone, eyebrow, headline, sub, pending };
+}
 
 /** the method's on state and which of its two units is on (null = not known) */
 export function methodState(units: UnitInfo[], m: TradeStrategy): { on: boolean | null; pick: 0 | 1 | null } {
@@ -122,89 +183,103 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
               ? rpExt
               : null;
     const isLiveCard = m === 'rule' ? ruleMode === 'live' : pick === 1;
+    const banner = methodCardBanner({
+      method: m,
+      on,
+      isLive: isLiveCard,
+      isExt,
+      hasRulePaper,
+      paperLogOnly: control.paperLogOnly?.effective === 'true',
+      state,
+      unitLock,
+    });
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
     return (
-      <div key={m} className={`unit-card m-${m} method-card ${on ? 'on' : ''} ${isLiveCard ? 'live' : ''}`}>
-        <div className="uc-head">
-          <b>{METHOD_KO[m]}</b>
-          <span className={`seg mc-sw ${off ? 'dis' : ''}`} role="group" aria-label={METHOD_KO[m]} title={lock || unitLock || '켜기 / 끄기 (r003 다음 시작부터 적용)'}>
-            <button type="button" className={on ? 'on' : ''} aria-pressed={on === true} disabled={off || !!unitLock || on === true} onClick={turnOn}>
-              ON
-            </button>
-            <button type="button" className={on === false ? 'on off' : ''} aria-pressed={on === false} disabled={off || on === false} onClick={turnOff}>
-              OFF
-            </button>
-          </span>
+      <div key={m} className={`unit-card m-${m} method-card mc-tone-${banner.tone}${on ? ' on' : ''}${isLiveCard ? ' live' : ''}${banner.pending ? ' pending' : ''}`}>
+        <div className="mc-banner" title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
+          <div className="mc-eyebrow">{banner.eyebrow}</div>
+          <div className="mc-headline">{banner.headline}</div>
+          <div className="mc-sub">{banner.sub}</div>
         </div>
         <div className="mc-body">
+          <div className="mc-row mc-toggle-row">
+            <span className="mc-lbl">자동매매</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={on === true}
+              aria-label={`${METHOD_KO[m]} 자동매매`}
+              className={`mc-pill-sw${on ? ' on' : ''}${off ? ' dis' : ''}`}
+              disabled={off || (!on && !!unitLock)}
+              title={lock || unitLock || '켜기 / 끄기 (r003 다음 시작부터 적용)'}
+              onClick={() => (on ? turnOff() : turnOn())}
+            >
+              <span className="mc-pill-txt">{on ? '켜짐' : '꺼짐'}</span>
+              <span className="mc-pill-knob" aria-hidden="true" />
+            </button>
+          </div>
           {on && (
-            <div className="mc-row">
-              <span className="muted">{PAIR_LABEL[m]}</span>
-              <span className={`seg ${off ? 'dis' : ''}`}>
-                {variantTargets.map((u, i) => (
-                  <button
-                    key={u.key}
-                    type="button"
-                    className={`${pick === i ? 'on' : ''} ${i === 1 && m !== 'rule' ? 'live' : ''}`}
-                    aria-pressed={pick === i}
-                    disabled={off || pick === i || !!modeLock(u)}
-                    title={lock || modeLock(u) || (i === 1 && m !== 'rule' ? '실제 계좌로 매수 주문 (확인 창 2회)' : '')}
-                    onClick={() => setUnit(u, true)}
-                  >
-                    {PAIR_KO[m][i]}
-                  </button>
-                ))}
-              </span>
+            <div className="mc-row mc-opt-row">
+              <span className="mc-lbl">{PAIR_LABEL[m]}</span>
+              <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label={`${METHOD_KO[m]} ${PAIR_LABEL[m]}`}>
+                {variantTargets.map((u, i) => {
+                  const selected = pick === i;
+                  const toneCls = m === 'rule' ? 'variant' : i === 1 ? 'live' : 'paper';
+                  return (
+                    <button
+                      key={u.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`mc-opt ${toneCls}${selected ? ' on' : ''}`}
+                      disabled={off || selected || !!modeLock(u)}
+                      title={lock || modeLock(u) || (i === 1 && m !== 'rule' ? '실제 계좌로 매수 주문 (확인 창 2회)' : '')}
+                      onClick={() => setUnit(u, true)}
+                    >
+                      <span className="mc-dot" aria-hidden="true" />
+                      <span>{PAIR_KO[m][i]}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
           {on && m === 'rule' && rpCur && (
-            <div className="mc-row">
-              <span className="muted">매매</span>
-              <span className={`seg ${off ? 'dis' : ''}`}>
+            <div className="mc-row mc-opt-row">
+              <span className="mc-lbl">매매</span>
+              <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label="규칙 매매 실행 모드">
                 <button
                   type="button"
-                  className={ruleMode === 'paper' ? 'on' : ''}
-                  aria-pressed={ruleMode === 'paper'}
+                  role="radio"
+                  aria-checked={ruleMode === 'paper'}
+                  className={`mc-opt paper${ruleMode === 'paper' ? ' on' : ''}`}
                   disabled={off || ruleMode === 'paper' || !!modeLock(rpCur)}
                   title={lock || modeLock(rpCur) || '실제 주문 없이 실시간 가상 매수 / 매도'}
                   onClick={() => setUnit(rpCur, true)}
                 >
-                  가상
+                  <span className="mc-dot" aria-hidden="true" />
+                  <span>가상</span>
                 </button>
                 <button
                   type="button"
-                  className={`${ruleMode === 'live' ? 'on live' : 'live'}`}
-                  aria-pressed={ruleMode === 'live'}
+                  role="radio"
+                  aria-checked={ruleMode === 'live'}
+                  className={`mc-opt live${ruleMode === 'live' ? ' on' : ''}`}
                   disabled={off || ruleMode === 'live' || !!modeLock(rlCur)}
                   title={lock || modeLock(rlCur) || '실제 계좌로 매수 주문 · 같은 조건 가상 장부 병행 기록 (확인 창 2회)'}
                   onClick={() => setUnit(rlCur, true)}
                 >
-                  {hasRulePaper ? '실전+가상' : '실전'}
+                  <span className="mc-dot" aria-hidden="true" />
+                  <span>{hasRulePaper ? '실전+가상' : '실전'}</span>
                 </button>
-              </span>
+              </div>
             </div>
           )}
-          <p className="muted small mc-note">
-            {on === false
-              ? '꺼짐: 신규 매수도, 보유분 매도도 하지 않음 (직접 관리)'
-              : m === 'rule'
-                ? ruleMode === 'paper'
-                  ? '가상: 실제 주문 없이 선택한 조건값으로 가상 매수 / 매도와 기록만 · 실전 보유분은 직접 관리'
-                  : hasRulePaper
-                    ? '실전: 규칙대로 실제 계좌 매수 / 매도 · 같은 조건을 가상 장부에도 기록'
-                    : '켜짐: 규칙대로 실제 매수 / 매도'
-                : pick === 1
-                  ? m === 'vwap'
-                    ? '실전: 실제 계좌로 매수 / 매도 · 같은 신호를 가상 장부에도 기록'
-                    : '실전: 실제 계좌로 매수 / 매도'
-                  : m === 'edge' && control.paperLogOnly?.effective === 'true'
-                    ? '가상: 신호 후보만 기록 · 실전으로 산 보유분은 직접 관리'
-                    : '가상: 실제 주문 없이 가상 매수 / 매도와 기록만 · 실전으로 산 보유분은 직접 관리'}
-          </p>
-          <p className={`uc-state ust-${state ? state.state : on ? active.state : 'stop'}`} title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
-            {state ? state.stateKo : '꺼짐'}
-            {unitLock ? <span className="muted"> · {unitLock}</span> : null}
-          </p>
+          {on === false && (
+            <p className="mc-off-note">
+              보유분은 직접 관리하세요. 켜면 {m === 'rule' && !hasRulePaper ? '실전' : '가상'} 모드로 다시 시작합니다.
+            </p>
+          )}
         </div>
       </div>
     );
