@@ -530,7 +530,8 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 10px 12px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
 }
-.comparison-card strong:first-child { flex: 1 0 max-content; }
+.comparison-card > strong { flex: 1 0 max-content; }
+.comparison-card .comparison-turnover { flex-basis: 100%; font-variant-numeric: tabular-nums; }
 .comparison-counts { color: var(--text-2); }
 .comparison-pnl { margin-inline-start: auto; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .comparison-grid { border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }

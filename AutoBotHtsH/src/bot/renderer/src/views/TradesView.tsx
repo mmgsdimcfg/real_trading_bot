@@ -81,7 +81,7 @@ const CUM_COLOR: Record<TradeStrategy, string> = { rule: '#8a8a8a', edge: '#8a63
 const MODES = ['live', 'paper'] as const;
 const MODE_KO = { live: '실전', paper: '가상', all: '전체 모드' };
 type Mode = (typeof MODES)[number];
-type Summary = { buys: number; sells: number; wins: number; pnlKrw: number; unknown?: number };
+type Summary = { turnover: number; unknownAmount: number; buys: number; sells: number; wins: number; pnlKrw: number; unknown?: number };
 
 function comparisonState(unit: ReturnType<typeof unitInfos>[number] | undefined) {
   if (!unit || unit.state === 'unknown') return { label: '상태 미확인', tone: 'idle' };
@@ -91,7 +91,7 @@ function comparisonState(unit: ReturnType<typeof unitInfos>[number] | undefined)
 }
 
 function comparisonTotals(rows: (Summary | null)[]): Summary | null {
-  const total = { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 };
+  const total = { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0, turnover: 0, unknownAmount: 0 };
   for (const row of rows) {
     if (!row) return null;
     total.buys += row.buys;
@@ -99,6 +99,8 @@ function comparisonTotals(rows: (Summary | null)[]): Summary | null {
     total.wins += row.wins;
     total.pnlKrw += row.pnlKrw;
     total.unknown += row.unknown ?? 0;
+    total.turnover += row.turnover;
+    total.unknownAmount += row.unknownAmount;
   }
   return total;
 }
@@ -331,7 +333,7 @@ export function TradesView() {
     if (p === 'custom' && !isYmd(custom.from) && isYmd(base)) setCustom({ from: periodRange('month', base)[0], to: base });
     setPeriod(p);
   };
-  const realOf = (d: DayResults['real'][TradeStrategy]) => ({ buys: d.buys, sells: d.sells, wins: net ? d.winsNet : d.wins, pnlKrw: net ? d.pnlNet : d.pnlKrw, unknown: d.unknown || 0 });
+  const realOf = (d: DayResults['real'][TradeStrategy]) => ({ buys: d.buys, sells: d.sells, wins: net ? d.winsNet : d.wins, pnlKrw: net ? d.pnlNet : d.pnlKrw, unknown: d.unknown || 0, turnover: d.turnover, unknownAmount: d.unknownAmount });
   const openDay = (ymd: string) => {
     setPeriod('day');
     if (ymd !== day) void window.api.openDay(ymd);
@@ -455,8 +457,15 @@ export function TradesView() {
             return (
               <div className="comparison-card" key={mode}>
                 <strong>{MODE_KO[mode]} 합계</strong>
+                <span className="comparison-turnover" title={total?.unknownAmount
+                  ? `매수·매도 체결금액 합계 · 금액 미확인 ${fmtInt(total.unknownAmount)}건 제외`
+                  : '매수·매도 체결금액 합계'}>
+                  총 매매금액 <b>{total && (!total.unknownAmount || total.turnover > 0) ? `${fmtInt(total.turnover)}원${total.unknownAmount ? ' (일부)' : ''}` : '—'}</b>
+                </span>
                 <span className="comparison-counts">{total ? counts(total) : '매수 — · 청산 —'} · 승률 {total && known > 0 ? `${Math.round(total.wins / known * 100)}%` : '—'}</span>
-                <strong className="comparison-pnl">{comparisonPnl(total)}</strong>
+                <span className="comparison-pnl" title={net ? '실현 손익 · 제세금 포함' : '실현 손익 · 비용 차감 전'}>
+                  손익금액 <strong className={pnlClass(total?.pnlKrw)}>{comparisonPnl(total)}</strong>
+                </span>
               </div>
             );
           })}

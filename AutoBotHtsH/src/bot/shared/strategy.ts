@@ -49,7 +49,13 @@ export function sideExitKo(reason: string | undefined): string {
 
 export const strategyOfTrade = (t: Pick<Trade, 'strategy'>): TradeStrategy => t.strategy || 'rule';
 
+export function fillAmount(t: Pick<Trade, 'price' | 'qty'>): number | undefined {
+  return Number.isFinite(t.price) && t.price > 0 && Number.isFinite(t.qty) && t.qty > 0 ? t.price * t.qty : undefined;
+}
+
 export interface StrategyDaySummary {
+  turnover: number;
+  unknownAmount: number;
   buys: number;
   sells: number;
   wins: number;
@@ -58,14 +64,17 @@ export interface StrategyDaySummary {
   unknown: number;
 }
 /** real trades of the day per method (pnl from the sells as given - the caller passes net or gross rows) */
-export function strategySummary(trades: Pick<Trade, 'side' | 'strategy' | 'pnlKrw'>[]): Record<TradeStrategy, StrategyDaySummary> {
+export function strategySummary(trades: Pick<Trade, 'side' | 'strategy' | 'pnlKrw' | 'price' | 'qty'>[]): Record<TradeStrategy, StrategyDaySummary> {
   const out: Record<TradeStrategy, StrategyDaySummary> = {
-    rule: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 },
-    edge: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 },
-    vwap: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0 },
+    rule: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0, turnover: 0, unknownAmount: 0 },
+    edge: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0, turnover: 0, unknownAmount: 0 },
+    vwap: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, unknown: 0, turnover: 0, unknownAmount: 0 },
   };
   for (const t of trades) {
     const e = out[strategyOfTrade(t)];
+    const amount = fillAmount(t);
+    e.turnover += amount ?? 0;
+    if (amount === undefined) e.unknownAmount++;
     if (t.side === 'BUY') e.buys++;
     else {
       e.sells++;

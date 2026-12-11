@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.57_002: 매매 결과의 실전·가상 합계에 총 매매금액과 색상 있는 실현 손익 표시",
     "type=feat - v1.1.57_001: 가상매매 창에서 날짜별 장부 리플레이 및 반등감시 종목명 옆 현재 등락률 표시",
     "type=fix - v1.1.56_010: 현재가가 VWAP 아래이거나 비교할 수 없으면 반등 알림, 히스토리, 카카오톡에서 제외",
     "type=fix - v1.1.56_009: Select·EdgeAI·VWAP 방식별 대상 분리와 ALARM 용도 안내 (연결된 AutoBot 업데이트 필요)",
@@ -381,7 +382,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

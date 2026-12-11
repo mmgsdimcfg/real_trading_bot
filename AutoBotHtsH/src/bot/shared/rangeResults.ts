@@ -9,10 +9,12 @@
 
 import { pnlKrw as feePnl } from './fees';
 import { paperSummary, type PaperBook, type PaperTrade } from './paper';
-import { strategyOfTrade, type TradeStrategy } from './strategy';
+import { fillAmount, strategyOfTrade, type TradeStrategy } from './strategy';
 import type { Trade } from './types';
 
 export interface MethodSum {
+  turnover: number;
+  unknownAmount: number;
   buys: number;
   sells: number;
   wins: number;
@@ -25,6 +27,8 @@ export interface MethodSum {
   unknown: number;
 }
 export interface PaperSum {
+  turnover: number;
+  unknownAmount: number;
   buys: number;
   sells: number;
   wins: number;
@@ -38,9 +42,10 @@ export interface PaperSum {
 
 /** [2026-11-30] a paper sum as the 매매 결과 table shows it: net (pnlKrw / wins) or gross (pnlGross / winsGross; a sum made before
  *  the gross fields existed shows its net figures) */
-export function paperOf(p: PaperSum | null | undefined, net: boolean): { buys: number; sells: number; wins: number; open: number; pnlKrw: number } | null {
+export function paperOf(p: PaperSum | null | undefined, net: boolean): { buys: number; sells: number; wins: number; open: number; pnlKrw: number; turnover: number; unknownAmount: number } | null {
   if (!p) return null;
-  return net ? { buys: p.buys, sells: p.sells, wins: p.wins, open: p.open, pnlKrw: p.pnlKrw } : { buys: p.buys, sells: p.sells, wins: p.winsGross ?? p.wins, open: p.open, pnlKrw: p.pnlGross ?? p.pnlKrw };
+  const money = { turnover: p.turnover ?? 0, unknownAmount: p.unknownAmount ?? p.buys + p.sells };
+  return net ? { ...money, buys: p.buys, sells: p.sells, wins: p.wins, open: p.open, pnlKrw: p.pnlKrw } : { ...money, buys: p.buys, sells: p.sells, wins: p.winsGross ?? p.wins, open: p.open, pnlKrw: p.pnlGross ?? p.pnlKrw };
 }
 export interface DayResults {
   /** YYYYMMDD */
@@ -57,30 +62,44 @@ export interface RangeResults {
   failed?: string[];
 }
 
-const zeroReal = (): MethodSum => ({ buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 });
-const zeroPaper = (): PaperSum => ({ buys: 0, sells: 0, wins: 0, open: 0, pnlKrw: 0, pnlGross: 0, winsGross: 0 });
+const zeroReal = (): MethodSum => ({ buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0, turnover: 0, unknownAmount: 0 });
+const zeroPaper = (): PaperSum => ({ buys: 0, sells: 0, wins: 0, open: 0, pnlKrw: 0, pnlGross: 0, winsGross: 0, turnover: 0, unknownAmount: 0 });
 
 export function paperDaySum(rows: PaperTrade[], budget: number): PaperSum {
   const s = paperSummary(rows);
   let krw = 0;
   let gross = 0;
   let winsGross = 0;
+  let turnover = 0;
+  let unknownAmount = 0;
   for (const t of rows) {
-    if (t.exitTs === undefined || !(t.entry > 0)) continue;
+    if (!(t.entry > 0) || !Number.isFinite(t.entry)) {
+      unknownAmount += t.exitTs === undefined ? 1 : 2;
+      continue;
+    }
     const q = Math.floor(budget / t.entry);
+    turnover += q * t.entry;
+    if (t.exitTs === undefined) continue;
+    if (q > 0) {
+      if (t.exit !== undefined && Number.isFinite(t.exit) && t.exit > 0) turnover += q * t.exit;
+      else unknownAmount++;
+    }
     const netK = q > 0 ? (q * t.entry * (t.netPct ?? 0)) / 100 : 0;
     krw += netK;
     const g = t.exit && t.exit > 0 ? q * (t.exit - t.entry) : netK;
     gross += g;
     if (t.exit && t.exit > 0 ? t.exit > t.entry : (t.netPct ?? 0) > 0) winsGross++;
   }
-  return { buys: rows.length, sells: s.closed, wins: s.wins, open: s.open, pnlKrw: krw, pnlGross: gross, winsGross };
+  return { buys: rows.length, sells: s.closed, wins: s.wins, open: s.open, pnlKrw: krw, pnlGross: gross, winsGross, turnover, unknownAmount };
 }
 
 export function dayResults(date: string, trades: Trade[], paper: Record<PaperBook, PaperTrade[] | null>, budget: number): DayResults {
   const real: Record<TradeStrategy, MethodSum> = { rule: zeroReal(), edge: zeroReal(), vwap: zeroReal() };
   for (const t of trades) {
     const e = real[strategyOfTrade(t)];
+    const amount = fillAmount(t);
+    e.turnover += amount ?? 0;
+    if (amount === undefined) e.unknownAmount++;
     if (t.side === 'BUY') {
       e.buys++;
       continue;
@@ -109,10 +128,10 @@ export function sumResults(days: DayResults[]): { real: Record<TradeStrategy, Me
   const real: Record<TradeStrategy, MethodSum> = { rule: zeroReal(), edge: zeroReal(), vwap: zeroReal() };
   const paper: Record<PaperBook, PaperSum> = { edge: zeroPaper(), vwap: zeroPaper() };
   for (const d of days) {
-    for (const k of Object.keys(real) as TradeStrategy[]) for (const f of Object.keys(real[k]) as (keyof MethodSum)[]) real[k][f] += d.real[k][f];
+    for (const k of Object.keys(real) as TradeStrategy[]) for (const f of Object.keys(real[k]) as (keyof MethodSum)[]) real[k][f] += d.real[k][f] ?? (f === 'unknownAmount' ? d.real[k].buys + d.real[k].sells : 0);
     for (const b of Object.keys(paper) as PaperBook[]) {
       const p = d.paper[b];
-      if (p) for (const f of Object.keys(paper[b]) as (keyof PaperSum)[]) paper[b][f] += p[f];
+      if (p) for (const f of Object.keys(paper[b]) as (keyof PaperSum)[]) paper[b][f] += p[f] ?? (f === 'unknownAmount' ? p.buys + p.sells : 0);
     }
   }
   // open paper positions do not add up over days (each day closes its own): the last day's count

@@ -40,9 +40,9 @@ describe('trade method of a real trade', () => {
     const t = e.getTrades();
     expect(t.map((x) => x.strategy)).toEqual(['rule', 'vwap', 'vwap', 'edge', 'edge', 'rule']);
     const s = strategySummary(t);
-    expect(s.vwap).toEqual({ buys: 1, sells: 1, wins: 1, pnlKrw: 300, unknown: 0 });
-    expect(s.edge).toEqual({ buys: 1, sells: 1, wins: 0, pnlKrw: -90, unknown: 0 });
-    expect(s.rule).toEqual({ buys: 1, sells: 1, wins: 0, pnlKrw: -100, unknown: 0 });
+    expect(s.vwap).toEqual({ buys: 1, sells: 1, wins: 1, pnlKrw: 300, unknown: 0, turnover: 20300, unknownAmount: 0 });
+    expect(s.edge).toEqual({ buys: 1, sells: 1, wins: 0, pnlKrw: -90, unknown: 0, turnover: 17910, unknownAmount: 0 });
+    expect(s.rule).toEqual({ buys: 1, sells: 1, wins: 0, pnlKrw: -100, unknown: 0, turnover: 19900, unknownAmount: 0 });
   });
 });
 
@@ -80,7 +80,7 @@ describe('sells without a known result', () => {
   it('are counted apart: not a 0 in the sum, not in the win rate', () => {
     const t = (p: Partial<Trade>): Trade => ({ code: '000001', name: 'A', side: 'SELL', ts: 1, price: 100, qty: 1, reason: '', raw: '', ...p });
     const s = strategySummary([t({ pnlKrw: 500 }), t({ pnlKrw: undefined }), t({ pnlKrw: -200 })]);
-    expect(s.rule).toEqual({ buys: 0, sells: 3, wins: 1, pnlKrw: 300, unknown: 1 });
+    expect(s.rule).toEqual({ buys: 0, sells: 3, wins: 1, pnlKrw: 300, unknown: 1, turnover: 300, unknownAmount: 0 });
   });
 });
 
