@@ -42,7 +42,7 @@ import { join } from 'node:path';
 import { KisClient, KisError } from './kisClient';
 import { KisMarket } from './kisMarket';
 import { DemoTrader, KisTrader, type Trader } from './kisOrder';
-import { maskAccount, orderProblem, orderText, orderVenue, parseAccount, reviseProblem, venueProblem, type OrderReq, type OrderState, type OrderVenue, type ReviseReq } from '../shared/order';
+import { maskAccount, ORDER_TYPE_KO, ORDER_TYPES, orderNeedsPrice, orderProblem, orderText, orderVenue, parseAccount, reviseProblem, venueProblem, type OrderReq, type OrderState, type OrderType, type OrderVenue, type ReviseReq } from '../shared/order';
 import { DemoMarket, DEMO_MASTER } from './demoMarket';
 import { Master } from './master';
 import { DemoFeed, KisFeed, type Feed, type RtData, type RtStatus } from './realtime';
@@ -350,12 +350,14 @@ ipcMain.handle('ord:setAccount', (_e, text: string | null) =>
     return orderState();
   }),
 );
+const asOrderType = (t: unknown): OrderType => (ORDER_TYPES.includes(t as OrderType) ? (t as OrderType) : 'limit');
+
 ipcMain.handle('ord:buyable', (_e, code: string, type: string, price: number) =>
   ordRes(async () => {
     const t = trader();
     if (!t) throw new Error(noTrader);
     if (!isCode(String(code))) throw new Error('종목 코드 형식 오류');
-    return t.buyable(String(code), type === 'market' ? 'market' : 'limit', Math.max(0, Math.round(Number(price)) || 0));
+    return t.buyable(String(code), asOrderType(type), Math.max(0, Math.round(Number(price)) || 0));
   }),
 );
 ipcMain.handle('ord:balance', () =>
@@ -384,7 +386,7 @@ ipcMain.handle('ord:place', (_e, raw: Partial<OrderReq>) =>
     const t = trader();
     if (!t) throw new Error(noTrader);
     if (raw?.side !== 'buy' && raw?.side !== 'sell') throw new Error('매수 / 매도를 고르세요.');
-    const o: OrderReq = { code: String(raw.code || ''), side: raw.side, type: raw.type === 'market' ? 'market' : 'limit', qty: Number(raw.qty), price: Number(raw.price) || 0 };
+    const o: OrderReq = { code: String(raw.code || ''), side: raw.side, type: asOrderType(raw.type), qty: Number(raw.qty), price: Number(raw.price) || 0 };
     const bad = orderProblem(o);
     if (bad) throw new Error(bad);
     // [2026-12-01] the exchange is decided here, at the moment of the order (NXT pre / after-market for NXT symbols)
@@ -404,50 +406,6 @@ ipcMain.handle('ord:place', (_e, raw: Partial<OrderReq>) =>
     }
   }),
 );
-ipcMain.handle('ord:cancelAll', () =>
-  ordRes(async () => {
-    const t = trader();
-    if (!t) throw new Error(noTrader);
-    const list = await t.openOrders();
-    if (!list.length) return { total: 0, cancelled: 0, remaining: 0, failed: [] as string[] };
-    const won = (n: number) => n.toLocaleString('ko-KR');
-    const lines = list.slice(0, 15).map((o) => `- ${o.name || o.code}(${o.code}) ${o.side === 'sell' ? '매도' : '매수'} ${o.type === 'market' ? '시장가' : `${won(o.price)}원`} 잔량 ${won(o.remain)}주 (주문 ${o.no})`);
-    if (list.length > 15) lines.push(`외 ${list.length - 15}건`);
-    const summary = `총 ${list.length}건의 미체결 주문을 모두 취소합니다.\n\n${lines.join('\n')}`;
-    const skipConfirm = backend?.kind === 'demo' && process.env.HTSH_ORDER_NOCONFIRM === '1';
-    if (!skipConfirm) {
-      if (!win || win.isDestroyed()) throw new Error('전송하지 않았습니다.');
-      const st = orderState();
-      const where = st.mode === 'demo' ? '데모 계좌 (실제 주문 아님)' : `${st.env === 'real' ? '실전' : '모의'} 계좌 ${st.account}`;
-      const r = await dialog.showMessageBox(win, {
-        type: 'warning',
-        title: '미체결 전체 취소 확인',
-        message: summary,
-        detail: `${where}\n\n모든 미체결 주문의 잔량을 취소할까요?`,
-        buttons: ['전체 취소 실행', '돌아가기'],
-        defaultId: 1,
-        cancelId: 1,
-        noLink: true,
-      });
-      if (r.response !== 0) throw new Error('전송하지 않았습니다.');
-    }
-    let cancelled = 0;
-    const failed: string[] = [];
-    for (const o of list) {
-      try {
-        const res = await t.revise({ no: o.no, branch: o.branch, kind: 'cancel', type: o.type, price: 0, qty: o.remain, venue: o.venue });
-        cancelled++;
-        orderLog(`${t.kind} 일괄취소 ${o.name || o.code} 주문 ${o.no} 잔량 ${won(o.remain)}주 -> 접수 주문번호 ${res.no}`);
-      } catch (e) {
-        const msg = errMsg(e);
-        failed.push(`${o.name || o.code}(${o.no}): ${msg}`);
-        orderLog(`${t.kind} 일괄취소 ${o.name || o.code} 주문 ${o.no} -> 실패 ${msg}`);
-      }
-    }
-    const afterList = await t.openOrders().catch(() => []);
-    return { total: list.length, cancelled, remaining: afterList.length, failed };
-  }),
-);
 ipcMain.handle('ord:revise', (_e, raw: Partial<ReviseReq> & { code?: string; side?: string }) =>
   ordRes(async () => {
     const t = trader();
@@ -457,7 +415,7 @@ ipcMain.handle('ord:revise', (_e, raw: Partial<ReviseReq> & { code?: string; sid
       no: String(raw.no || ''),
       branch: String(raw.branch || ''),
       kind: raw.kind,
-      type: raw.type === 'market' ? 'market' : 'limit',
+      type: asOrderType(raw.type),
       price: Number(raw.price) || 0,
       qty: Number(raw.qty),
       venue: raw.venue ? String(raw.venue) : undefined,
@@ -487,7 +445,7 @@ ipcMain.handle('ord:cancelAll', () =>
     const list = await t.openOrders();
     if (!list.length) return { total: 0, cancelled: 0, remaining: 0, failed: [] as string[] };
     const won = (n: number) => n.toLocaleString('ko-KR');
-    const lines = list.slice(0, 15).map((o) => `- ${o.name || o.code}(${o.code}) ${o.side === 'sell' ? '매도' : '매수'} ${o.type === 'market' ? '시장가' : `${won(o.price)}원`} 잔량 ${won(o.remain)}주 (주문 ${o.no})`);
+    const lines = list.slice(0, 15).map((o) => `- ${o.name || o.code}(${o.code}) ${o.side === 'sell' ? '매도' : '매수'} ${!orderNeedsPrice(o.type) ? ORDER_TYPE_KO[o.type] : `${won(o.price)}원`} 잔량 ${won(o.remain)}주 (주문 ${o.no})`);
     if (list.length > 15) lines.push(`외 ${list.length - 15}건`);
     const summary = `총 ${list.length}건의 미체결 주문을 모두 취소합니다.\n\n${lines.join('\n')}`;
     const skipConfirm = backend?.kind === 'demo' && process.env.HTSH_ORDER_NOCONFIRM === '1';

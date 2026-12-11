@@ -4,9 +4,39 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { evaluatePriceAlerts, normalizePriceAlerts } from '../src/shared/priceAlerts';
 import { matchShortcut } from '../src/shared/shortcuts';
 import { builtInPresets, normalizeCustomPresets, PRESET_MAX } from '../src/shared/layoutPresets';
+
+function collectTsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) out.push(...collectTsFiles(full));
+    else if (name.endsWith('.ts') || name.endsWith('.tsx')) out.push(full);
+  }
+  return out;
+}
+
+describe('IPC handler uniqueness', () => {
+  it('registers every ipcMain.handle channel at most once across AutoBotHtsH/src', () => {
+    const srcRoot = resolve(__dirname, '../src');
+    const seen = new Map<string, string>();
+    const dups: string[] = [];
+    const pat = /ipcMain\.handle\(\s*['"]([^'"]+)['"]/g;
+    for (const file of collectTsFiles(srcRoot)) {
+      const text = readFileSync(file, 'utf8');
+      for (const m of text.matchAll(pat)) {
+        const ch = m[1];
+        if (seen.has(ch)) dups.push(`${ch}: ${seen.get(ch)} & ${file}`);
+        else seen.set(ch, file);
+      }
+    }
+    expect(dups).toEqual([]);
+  });
+});
 
 describe('priceAlerts', () => {
   it('normalizes rules and evaluates above / below one-shot triggers', () => {
