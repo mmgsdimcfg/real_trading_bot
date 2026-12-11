@@ -255,16 +255,6 @@ function Ico({ n }: { n: string }) {
   );
 }
 
-/** [2026-11-25] on / off switch (a checkbox drawn as a switch) */
-function Switch({ checked, disabled, title, onChange }: { checked: boolean; disabled?: boolean; title?: string; onChange: (on: boolean) => void }) {
-  return (
-    <label className={`sw${disabled ? ' dis' : ''}`} title={title}>
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <i />
-    </label>
-  );
-}
-
 /**
  * 매매 실행 위치: both hosts as radio rows (role, r003, tick collector). The checked row is the host the [실행] button starts r003
  * on (= settings.runMode / the open connection); checking the other row saves runMode and reconnects (what 설정/연결 > 실행 위치 >
@@ -607,7 +597,7 @@ export function ControlView() {
     };
   }, [connected, isLocal]);
   // [2026-11-27] the method on / off handlers live in useMethodSwitch (shared with the method board, MethodView)
-  const { has, setServerKind, setRuleMode, setVwap, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
+  const { has, setRuleMode, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
   // [2026-11-29] the six units: what is stored (the switch) and what the running bot does (the state line)
   const units = useMemo(() => unitInfos(control, st ? !!st.running : null, { dryRun: !!st?.dry_run }), [control, st]);
   // [2026-12-02] (user 2026-12-02) every method on / off switch of this tab is usable only while r003 is stopped
@@ -1164,13 +1154,6 @@ export function ControlView() {
                       <b>{TRADE_KIND_KO.rules}</b>
                       <span>{has.rulePaper ? '규칙 매수 조건으로 실전 또는 가상 매수 / 매도' : '규칙 매수 조건으로 실제 매수 주문'}</span>
                     </div>
-                    <span className="tm-apply">↻ 재시작 후 적용</span>
-                    <Switch
-                      checked={ruleAnyOn}
-                      disabled={busy || !connected || modeBusy || methodLocked || !ruleBuy}
-                      title={ruleBuy ? '규칙 매수 조건(r005)으로 매수 / 매도 (RULE_BUY_ENABLED / RULE_PAPER_MODE)' : '서버 코드 갱신 후 끌 수 있습니다'}
-                      onChange={(v) => void (has.rulePaper ? setRuleMode(variantNow, v ? 'paper' : 'off') : setServerKind('rules', v))}
-                    />
                   </div>
                   {ruleVariant && (
                     <div className="tm-sec">
@@ -1278,13 +1261,6 @@ export function ControlView() {
                       </b>
                       <span>{paper ? '모델 신호로 매수 / 청산' : '서버 코드 갱신 후 선택할 수 있습니다'}</span>
                     </div>
-                    <span className="tm-apply">↻ 재시작 후 적용</span>
-                    <Switch
-                      checked={paperOn}
-                      disabled={busy || !connected || modeBusy || methodLocked || !paper}
-                      title="Edge AI 모델 신호로 매수 / 청산 (서버 EDGE_ONLY_MODE)"
-                      onChange={(v) => void setServerKind('paper', v)}
-                    />
                   </div>
                   {!paperOn && (liveHeld || liveRunning) && (
                     <div className="tm-sec">
@@ -1404,13 +1380,6 @@ export function ControlView() {
                       <b>VWAP 매매</b>
                       <span>VWAP 위 + 60틱 골든크로스로 매수 / 청산</span>
                     </div>
-                    <span className="tm-apply">↻ 재시작 후 적용</span>
-                    <Switch
-                      checked={vwapOn}
-                      disabled={busy || !connected || modeBusy || methodLocked}
-                      title="VWAP 매매 (서버 VWAP_TRADE_MODE off / paper, r029). 켜면 가상 매매로 시작하고, 실제 주문은 아래 '실제 매매'를 따로 켜야 나갑니다"
-                      onChange={(v) => void setVwap(v)}
-                    />
                   </div>
                   {vwapOn && (
                     <div className="tm-sec">
