@@ -55,7 +55,7 @@
  */
 
 import { DayEngine } from '../shared/engine';
-import { dayResults, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
+import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
 import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf, type PaperStatus } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
@@ -723,7 +723,10 @@ ipcMain.handle('results:range', async (_e, from: string, to: string, budget?: nu
             return null;
           }
         };
-        const row = dayResults(d, eng.getTrades(), { edge: await paper('edge'), vwap: await paper('vwap') }, b);
+        const real = eng.getTrades().filter((t) => hasFilledQuantity(t) && !t.paper);
+        const books = { edge: await paper('edge'), vwap: await paper('vwap') };
+        const row = dayResults(d, real, books, b);
+        row.fills = { real, paper: books };
         if (g !== hostGen) return { ok: false, days: [], error: '실행 위치가 바뀌었습니다.' };
         if (isPastDate(d) && row.paper.edge && row.paper.vwap) rangeDayCache.set(key, row);
         days.push(row);

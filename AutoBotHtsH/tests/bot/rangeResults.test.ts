@@ -26,6 +26,15 @@ describe('results of a day and of a range', () => {
     expect(d.paper.vwap).toBeNull();
   });
 
+  it('excludes zero-share fills and counts a carried paper position only when it closes', () => {
+    const carried = { ...paper(10_000, 2), exit: 10_200, carriedFrom: '20261210' };
+    const d = dayResults('20261211', [{ ...buy('rule'), qty: 0 }, sell('rule', 1000)], {
+      edge: [paper(200_000, 2), carried], vwap: [],
+    }, 100_000);
+    expect(d.real.rule).toMatchObject({ buys: 0, sells: 1, turnover: 101_000 });
+    expect(d.paper.edge).toMatchObject({ buys: 0, sells: 1, turnover: 102_000, pnlKrw: 2000 });
+  });
+
   it('sums days; a book that could not be read on a day adds nothing; open = the last day', () => {
     const a = dayResults('20261126', [sell('rule', 1000)], { edge: [paper(10000, 2), paper(10000)], vwap: [] }, 100_000);
     const b = dayResults('20261127', [sell('rule', -300), sell('edge', 50)], { edge: null, vwap: [paper(10000, 1), paper(10000)] }, 100_000);

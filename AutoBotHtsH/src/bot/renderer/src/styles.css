@@ -546,6 +546,8 @@ code, .mono { font-family: Consolas, 'D2Coding', monospace; }
   width: 100%; display: grid; gap: 2px; padding: 8px 12px; border: 0; border-radius: 0;
   background: transparent; color: var(--text); font: inherit; text-align: left;
 }
+.comparison-grid .comparison-filter { width: 100%; text-align: left; font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+.comparison-grid button[aria-pressed="true"] { background: var(--hover); }
 .comparison-grid button.comparison-cell:hover,
 .comparison-grid button.comparison-cell:focus-visible { background: var(--hover); }
 .comparison-grid button.comparison-cell:focus-visible { outline-offset: -2px; }

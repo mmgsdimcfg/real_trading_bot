@@ -47,7 +47,13 @@ export function paperOf(p: PaperSum | null | undefined, net: boolean): { buys: n
   const money = { turnover: p.turnover ?? 0, unknownAmount: p.unknownAmount ?? p.buys + p.sells };
   return net ? { ...money, buys: p.buys, sells: p.sells, wins: p.wins, open: p.open, pnlKrw: p.pnlKrw } : { ...money, buys: p.buys, sells: p.sells, wins: p.winsGross ?? p.wins, open: p.open, pnlKrw: p.pnlGross ?? p.pnlKrw };
 }
+export const hasFilledQuantity = (t: Pick<Trade, 'qty'>): boolean => Number.isFinite(t.qty) && t.qty > 0;
+
+export const paperFillQuantity = (entry: number | undefined, budget: number): number =>
+  entry !== undefined && Number.isFinite(entry) && entry > 0 && Number.isFinite(budget) && budget > 0 ? Math.floor(budget / entry) : 0;
+
 export interface DayResults {
+  fills?: { real: Trade[]; paper: Record<PaperBook, PaperTrade[] | null> };
   /** YYYYMMDD */
   date: string;
   real: Record<TradeStrategy, MethodSum>;
@@ -66,36 +72,36 @@ const zeroReal = (): MethodSum => ({ buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlN
 const zeroPaper = (): PaperSum => ({ buys: 0, sells: 0, wins: 0, open: 0, pnlKrw: 0, pnlGross: 0, winsGross: 0, turnover: 0, unknownAmount: 0 });
 
 export function paperDaySum(rows: PaperTrade[], budget: number): PaperSum {
-  const s = paperSummary(rows);
+  const filled = rows.filter((t) => paperFillQuantity(t.entry, budget) > 0);
+  const s = paperSummary(filled);
+  let buys = 0;
   let krw = 0;
   let gross = 0;
   let winsGross = 0;
   let turnover = 0;
   let unknownAmount = 0;
-  for (const t of rows) {
-    if (!(t.entry > 0) || !Number.isFinite(t.entry)) {
-      unknownAmount += t.exitTs === undefined ? 1 : 2;
-      continue;
+  for (const t of filled) {
+    const q = paperFillQuantity(t.entry, budget);
+    if (!t.carriedFrom) {
+      buys++;
+      turnover += q * t.entry;
     }
-    const q = Math.floor(budget / t.entry);
-    turnover += q * t.entry;
     if (t.exitTs === undefined) continue;
-    if (q > 0) {
-      if (t.exit !== undefined && Number.isFinite(t.exit) && t.exit > 0) turnover += q * t.exit;
-      else unknownAmount++;
-    }
+    if (t.exit !== undefined && Number.isFinite(t.exit) && t.exit > 0) turnover += q * t.exit;
+    else unknownAmount++;
     const netK = q > 0 ? (q * t.entry * (t.netPct ?? 0)) / 100 : 0;
     krw += netK;
     const g = t.exit && t.exit > 0 ? q * (t.exit - t.entry) : netK;
     gross += g;
     if (t.exit && t.exit > 0 ? t.exit > t.entry : (t.netPct ?? 0) > 0) winsGross++;
   }
-  return { buys: rows.length, sells: s.closed, wins: s.wins, open: s.open, pnlKrw: krw, pnlGross: gross, winsGross, turnover, unknownAmount };
+  return { buys, sells: s.closed, wins: s.wins, open: s.open, pnlKrw: krw, pnlGross: gross, winsGross, turnover, unknownAmount };
 }
 
 export function dayResults(date: string, trades: Trade[], paper: Record<PaperBook, PaperTrade[] | null>, budget: number): DayResults {
   const real: Record<TradeStrategy, MethodSum> = { rule: zeroReal(), edge: zeroReal(), vwap: zeroReal() };
   for (const t of trades) {
+    if (!hasFilledQuantity(t) || t.paper) continue;
     const e = real[strategyOfTrade(t)];
     const amount = fillAmount(t);
     e.turnover += amount ?? 0;
