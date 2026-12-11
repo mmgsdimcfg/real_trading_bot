@@ -1391,10 +1391,32 @@ export function ControlView() {
                       <span>{has.rulePaper ? '규칙 매수 조건으로 실전 또는 가상 매수 / 매도' : '규칙 매수 조건으로 실제 매수 주문'}</span>
                     </div>
                   </div>
+                  {ruleAnyOn && rulePaperMode && (
+                    <div className="tm-sec">
+                      <div className="tm-lab">
+                        실행 대상 <i>실제 매매를 켜도 가상 매매는 같은 조건으로 함께 기록</i>
+                      </div>
+                      <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 대상">
+                        <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
+                          <b>실제 매매 <span className="tag live">LIVE</span></b>
+                          <span>실제 계좌로 주문 · 같은 조건 가상 장부 병행 기록</span>
+                        </MethodOption>
+                        <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
+                          <b>가상 매매</b>
+                          <span>실제 주문 없이 가상 매매 탭에 기록</span>
+                        </MethodOption>
+                      </div>
+                      {(rulesPending || rulePaperPending) && (
+                        <div className="tm-notes">
+                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제+가상 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {ruleVariant && (
                     <div className="tm-sec">
                       <div className="tm-lab">
-                        실행 대상 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
+                        조건값 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
                       </div>
                       <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 조건값">
                         {RULE_VARIANTS.map((v) => (
@@ -1410,28 +1432,6 @@ export function ControlView() {
                         </div>
                       )}
                       {variantNow === 'extended' && <div className="muted small rule-variant-note">{RULE_VARIANT_NOTE.extended}</div>}
-                    </div>
-                  )}
-                  {ruleAnyOn && rulePaperMode && (
-                    <div className="tm-sec">
-                      <div className="tm-lab">
-                        실행 모드 <i>실제 매매를 켜도 가상 매매는 같은 조건으로 함께 기록</i>
-                      </div>
-                      <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 모드">
-                        <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
-                          <b>실제 매매 <span className="tag live">LIVE</span></b>
-                          <span>실제 계좌 매수 / 매도 · 같은 조건 가상 장부 병행 기록</span>
-                        </MethodOption>
-                        <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
-                          <b>가상 매매</b>
-                          <span>실제 주문 없이 실시간 가상 매수 / 매도만 기록</span>
-                        </MethodOption>
-                      </div>
-                      {(rulesPending || rulePaperPending) && (
-                        <div className="tm-notes">
-                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제+가상 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
-                        </div>
-                      )}
                     </div>
                   )}
                   <div className="tm-sec">

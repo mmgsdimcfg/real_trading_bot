@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=style - v1.1.60_003: 제어 창 규칙 매매 카드에서 실제 매매/가상 매매를 상단 '실행 대상'으로 올리고 Normal/Extended '조건값'을 아래로 배치해 Edge AI·VWAP 매매 카드와 정렬 통일",
     "type=fix - v1.1.60_002: (1) 메인 프로세스 시작 시 ord:cancelAll IPC 중복 등록으로 앱 실행이 중단되던 오류 수정 (2) KRX 추가 주문유형(조건부·최유리·IOC·FOK)이 메인 프로세스에서 지정가로 변환되던 문제 수정",
     "type=feat - v1.1.60_001: (1) KIS REST/WS 연결 진단 및 제어창 'API · 연결 진단' 카드 (2) 가상 매매 '규칙 매매' 탭 및 제어창 일일 손실 게이지 · 2중 확인 비상 정지 (3) 주문창 미체결 페이지네이션·전체 취소, 봇 보유 충돌 경고, KRX 추가 주문유형(조건부·최유리·IOC·FOK) 및 지정가 체결 알림 (4) 봇·주문 실시간 알림(팝업·카카오, 기본 꺼짐) 및 목표가 알림(알림 전용) (5) 차트 보유 평단·체결 오버레이, 보유현황 [매도] 프리필, 안전 단축키(Ctrl+K / Alt+1~8), CSV 내보내기, 작업공간 레이아웃 프리셋 (연결된 AutoBot 업데이트 필요)",
     "type=fix - v1.1.59_004: 앱 내부 창 최대화 시 제목 표시줄 상단이 잘리거나 상단 바와 겹쳐 보이던 문제 수정",
@@ -390,7 +391,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

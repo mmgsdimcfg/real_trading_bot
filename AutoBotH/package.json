@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=style - v2.3.81_002: 제어 창 규칙 매매 카드에서 실제 매매/가상 매매를 상단 '실행 대상'으로 올리고 Normal/Extended '조건값'을 아래로 배치해 Edge AI·VWAP 매매 카드와 정렬 통일",
     "type=feat - v2.3.81_001: (1) 제어창 'API · 연결 진단' 카드, 일일 손실 한도 게이지, 2중 확인 비상 정지 추가 (2) 가상 매매 '규칙 매매' 탭(실시간 상태·보유·청산) 추가 (3) 매매 결과 당일 체결·보유 현황 CSV 내보내기 추가 (4) 규칙 가상 매매(r033/r003/r016) 독립 검토 결함 수정 반영 (연결된 AutoBot 업데이트 필요)",
     "type=style - v2.3.80_003: 제어 창 하단 매매 방식 상세 카드의 중복 ON/OFF 스위치와 재시작 안내 문구 제거",
     "type=style - v2.3.80_002: 제어 창 매매 방식 카드를 상단 모드 배너(실전 주황 · 가상 파랑 · 꺼짐 회색 빗금)와 자동매매 스위치 · 라디오 선택 UI로 개편",
@@ -347,7 +348,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
