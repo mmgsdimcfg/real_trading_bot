@@ -60,7 +60,7 @@ import { ReboundWatcher, sampleAlert } from './reboundPoller';
 import { AlertPopups, reboundDir, type AlertInfo } from './reboundAlert';
 import { ReboundHistory } from './reboundHistory';
 import { KakaoTalk, type KakaoState } from './reboundKakao';
-import { alertSummary, belowPopupVwap, isReference } from '../shared/rebound';
+import { alertSummary, isReference } from '../shared/rebound';
 
 const TASKBAR_TITLE_PAD = '⠀'.repeat(40);
 app.on('browser-window-created', (_e, w) => {
@@ -591,7 +591,7 @@ function raiseAlert(a: AlertInfo, cfg: typeof rebound.config): void {
     momentumPopupDay = day;
     momentumPopupCodes.clear();
   }
-  if (!belowPopupVwap(a.res.snap, a.price) && (!ref || (cfg.setups.momentum.popup && !momentumPopupCodes.has(a.code)))) {
+  if (!ref || (cfg.setups.momentum.popup && !momentumPopupCodes.has(a.code))) {
     popups.show(a, ref ? { ...cfg, alert: { ...cfg.alert, sound: false } } : cfg, item.id);
     if (ref) momentumPopupCodes.add(a.code);
   }

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 const userData = mkdtempSync(join(tmpdir(), 'rebound-test-'));
 vi.mock('electron', () => ({ app: { getPath: () => userData }, BrowserWindow: class {}, screen: {}, shell: { beep: () => undefined } }));
 
-import { belowPopupVwap, completedBars, detectRebound, findPlunge, inEdge, lastCrossUp, plungeFall, maAngle, mergeConfig, msToNextPoll, REBOUND_DEFAULTS, sessionOf, tabCodes, type ReboundConfig } from '../src/shared/rebound';
+import { completedBars, detectRebound, findPlunge, inEdge, lastCrossUp, plungeFall, maAngle, mergeConfig, msToNextPoll, REBOUND_DEFAULTS, sessionOf, tabCodes, type ReboundConfig } from '../src/shared/rebound';
 import { applySets, barsToCsv, main, parseBars, replay } from '../src/shared/reboundReplay';
 import { ReboundWatcher, sampleAlert, configPath } from '../src/main/reboundPoller';
 import { alertHtml, csvRow, logDetection, type AlertInfo } from '../src/main/reboundAlert';
@@ -153,13 +153,6 @@ describe('indicator values at the detected bar, from their definitions', () => {
 });
 
 describe('helpers', () => {
-  it('uses the current price for the popup VWAP gate with a completed-close fallback', () => {
-    expect(belowPopupVwap({ close: 101, vwap: 100 }, 99)).toBe(true);
-    expect(belowPopupVwap({ close: 99, vwap: 100 }, 101)).toBe(false);
-    expect(belowPopupVwap({ close: 99, vwap: 100 }, 100)).toBe(false);
-    expect(belowPopupVwap({ close: 99, vwap: 100 }, 0)).toBe(true);
-    expect(belowPopupVwap({ close: 99, vwap: NaN })).toBe(false);
-  });
   const bar = (t: number, o: number, h: number, l: number, c: number, v: number): Bar => ({ t: t * 60000, o, h, l, c, v });
   const flat = (k: number, px = 10000, v = 100) => Array.from({ length: k }, (_, i) => bar(i, px, px, px, px, v));
 
@@ -358,7 +351,7 @@ describe('watcher pass', () => {
       // what KIS would return at `clock`: every bar started so far, the running minute included
       return { bars: ref.filter((b) => b.t <= clock), name: '한국피아이엠' };
     },
-    quote: async () => ({ code: '448900', price: 38500, change: -950, changePct: -2.41, sign: '5' }),
+    quote: async () => ({ code: '448900', price: 41000, change: -950, changePct: -2.41, sign: '5' }),
   } as unknown as MarketBackend;
   let current: MarketBackend | null = backend;
   const watcher = new ReboundWatcher({
@@ -472,7 +465,7 @@ describe('watcher pass - lower highs blocked', () => {
   const backend = {
     kind: 'kis',
     chart: async () => ({ bars: ref.filter((b) => b.t <= clock), name: '한국피아이엠' }),
-    quote: async () => ({ code: '448900', price: 38500, change: -950, changePct: -2.41, sign: '5' }),
+    quote: async () => ({ code: '448900', price: 41000, change: -950, changePct: -2.41, sign: '5' }),
   } as unknown as MarketBackend;
   const watcher = new ReboundWatcher({ backend: () => backend, master: { get: () => undefined, nxtKnown: false }, log: () => undefined, alert: (a) => alerts.push(a), status: () => undefined, now: () => clock });
   let stamp = Math.floor(Date.now() / 1000) + 10000;
@@ -490,6 +483,39 @@ describe('watcher pass - lower highs blocked', () => {
   };
   const mkWatcher = () =>
     new ReboundWatcher({ backend: () => backend, master: { get: () => undefined, nxtKnown: false }, log: () => undefined, alert: (a) => alerts.push(a), status: () => undefined, now: () => clock });
+
+  it('suppresses below-VWAP and unavailable quotes, then alerts at VWAP without a cooldown', async () => {
+    mkdirSync(join(userData, 'watchlist'), { recursive: true });
+    writeFileSync(join(userData, 'watchlist', 'watchlist.json'), JSON.stringify({ groups: [{ id: 'g1', name: 'TEST', codes: ['448900'] }], imported: {} }));
+    setLh({ block: false });
+    clock = at('14:56') + 2000;
+    const vwap = detectRebound(upTo(at('14:55'))).snap.vwap;
+    const quote = vi.spyOn(backend, 'quote');
+    const base = await backend.quote('448900');
+    try {
+      for (const reason of ['below_vwap', 'quote_unavailable']) {
+        if (reason === 'below_vwap') quote.mockResolvedValueOnce({ ...base, price: vwap - 1 });
+        else quote.mockRejectedValueOnce(new Error('quote failed'));
+        const blockedWatcher = mkWatcher();
+        const n = alerts.length;
+        await blockedWatcher.tick();
+        expect(alerts).toHaveLength(n);
+        expect(blockedWatcher.status.alerts).toBe(0);
+        const row = rows().at(-1)!.split(',');
+        expect([row[4], row[37]]).toEqual(['0', reason]);
+
+        clock = at('15:06') + 2000;
+        quote.mockResolvedValueOnce({ ...base, price: detectRebound(upTo(at('15:05'))).snap.vwap });
+        await blockedWatcher.tick();
+        expect(alerts).toHaveLength(n + 1);
+        expect(blockedWatcher.status.alerts).toBe(1);
+        clock = at('14:56') + 2000;
+      }
+    } finally {
+      quote.mockRestore();
+      alerts.length = 0;
+    }
+  });
 
   it('14:55 under lower highs, no divergence exemption: logged only; 15:05 with the exemption: alerted (no cooldown from 14:55)', async () => {
     mkdirSync(join(userData, 'watchlist'), { recursive: true });

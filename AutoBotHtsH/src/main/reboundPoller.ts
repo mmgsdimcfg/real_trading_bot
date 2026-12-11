@@ -219,22 +219,27 @@ export class ReboundWatcher {
     // [2026-11-25] the cooldown is per symbol and kind: a V turn at 09:15 does not silence the pullback of the same symbol at 09:41
     const ck = cooldownKey(code, res);
     const cool = now - (this.lastAlert.get(ck) ?? -Infinity) < this.cfg.alert.cooldownMin * 60000;
+    let suppressed = cool ? 'cooldown' : '';
     if (!cool) {
       try {
         const q = await backend.quote(code);
         info.price = q.price;
         info.changePct = q.changePct;
       } catch {
-        /* the popup shows the bar's close instead */
+        // A completed bar's close cannot confirm the current price.
       }
+      if (!this.cfg.enabled) suppressed = 'disabled';
+      else if (!(info.price !== undefined && Number.isFinite(info.price) && info.price > 0)) suppressed = 'quote_unavailable';
+      else if (!(Number.isFinite(res.snap.vwap) && res.snap.vwap > 0)) suppressed = 'vwap_unavailable';
+      else if (info.price < res.snap.vwap) suppressed = 'below_vwap';
     }
     try {
-      logDetection(info, !cool, cool ? 'cooldown' : ''); // [2026-11-24] why it was not alerted (Codex)
+      logDetection(info, !suppressed, suppressed);
     } catch (e) {
       this.d.log(`[rebound] 감지 기록 실패: ${(e as Error).message}`);
     }
     this.d.log(`[rebound] 감지 [${kindLabel(res)}] ${name}(${code}) 봉 ${hhmm(res.snap.t)} ${res.setup ? res.setups?.[res.setup]?.note ?? '' : `점수 ${res.score}`}${cool ? ' - 쿨다운 중, 알림 생략' : ''}`);
-    if (cool) return;
+    if (suppressed) return;
     this.lastAlert.set(ck, now);
     this.st.alerts++;
     this.d.alert(info, this.cfg);

@@ -372,11 +372,6 @@ export const SETUP_KEYS = Object.keys(SETUP_LABEL) as SetupKind[];
 /** [2026-12-04] reference kinds: kept in the history only (no KakaoTalk; a popup only when the kind's own popup option is on) */
 export const isReference = (res: { setup?: SetupKind } | null | undefined): boolean => res?.setup === 'momentum';
 
-export function belowPopupVwap(snap: Pick<ReboundSnapshot, 'close' | 'vwap'>, currentPrice?: number): boolean {
-  const price = currentPrice !== undefined && Number.isFinite(currentPrice) && currentPrice > 0
-    ? currentPrice : snap.close;
-  return Number.isFinite(snap.vwap) && snap.vwap > 0 && price > 0 && price < snap.vwap;
-}
 /** the kinds a result has checks for (a history item from before a kind was added has none for it) */
 export const setupKeysOf = (setups: Partial<Record<SetupKind, Check>> | undefined): SetupKind[] => (setups ? SETUP_KEYS.filter((k) => !!setups[k]) : []);
 export const CLASSIC_LABEL = '바닥 반등 초입';
