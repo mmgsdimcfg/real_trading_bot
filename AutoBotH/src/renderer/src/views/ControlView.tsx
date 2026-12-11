@@ -86,15 +86,18 @@
  */
 
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
 import { MethodCards, MethodOption, methodLock } from '../components/MethodCards';
 import { peek, put } from '../dataCache';
+import { pnlKrw } from '../../../shared/fees';
+import { fmtInt, fmtKrw, pnlClass } from '../lib';
 import type { RunMode } from '../../../shared/types';
 import {
   collectorReasonKo,
+  dailyLossGauge,
   botSummary,
   fmtValue,
   historyText,
@@ -115,6 +118,7 @@ import {
   pendingCount,
   RISK_PROFILES,
   serviceButtons,
+  type DoctorReport,
   type HistoryRow,
   type R016Status,
   type RiskProfile,
@@ -476,9 +480,41 @@ function HostPanel() {
   );
 }
 
+interface KisTelemetrySnap {
+  mode: string | null;
+  env: string;
+  rest: {
+    env: string;
+    calls: number;
+    callsByApi: Record<string, number>;
+    rateLimitHits: number;
+    authReissues: number;
+    errors: number;
+    lastError: string;
+    tokenExpiresAt?: number;
+  } | null;
+  ws: {
+    status: string;
+    subs: number;
+    maxSubs: number;
+    drops: number;
+    reconnects: number;
+    paused: boolean;
+  } | null;
+}
+
+interface LossCfg {
+  enabled: boolean;
+  limitKrw: number;
+  includeUnrealized: boolean;
+}
+
 export function ControlView() {
   const control = useStore((s) => s.control);
   const busy = !!control.busy;
+  const snap = useStore((s) => s.snapshot);
+  const quotes = useStore((s) => s.quotes);
+  const feesIncluded = useStore((s) => s.feesIncluded);
   const openResults = useStore((s) => s.openResults);
   const openMethod = useStore((s) => s.openMethod);
   const connected = useStore((s) => s.status.conn === 'connected');
@@ -492,6 +528,10 @@ export function ControlView() {
   const [history, setHistory] = useState<HistoryRow[]>(() => peek<HistoryRow[]>('control:history') || []);
   const [histErr, setHistErr] = useState('');
   const [overrides, setOverrides] = useState<SchemaKey[]>(() => peek<SchemaKey[]>('control:overrides') || []);
+  const [lossCfg, setLossCfg] = useState<LossCfg | null>(() => peek<LossCfg>('control:lossCfg') || null);
+  const [doctor, setDoctor] = useState<{ ok: boolean; data?: DoctorReport | null; error?: string } | null>(null);
+  const [docBusy, setDocBusy] = useState(false);
+  const [kisTel, setKisTel] = useState<KisTelemetrySnap | null>(null);
   const [msg, setMsg] = useState('');
 
   // form follows the server until the user changes it
@@ -891,10 +931,92 @@ export function ControlView() {
       if (r.ok && r.data) put('control:overrides', r.data.keys.filter((k) => k.has_override));
       if (alive && r.ok && r.data) setOverrides(r.data.keys.filter((k) => k.has_override));
     });
+    void window.api.ctlSchema(true).then((r) => {
+      if (!alive || !r.ok || !r.data) return;
+      const byKey = new Map(r.data.keys.map((k) => [k.key, k]));
+      const cfg: LossCfg = {
+        enabled: byKey.get('ENABLE_DAILY_LOSS_LIMIT_GATE')?.effective !== false,
+        limitKrw: Number(byKey.get('DAILY_LOSS_LIMIT_KRW')?.effective ?? 150_000) || 150_000,
+        includeUnrealized: byKey.get('DAILY_LOSS_LIMIT_INCLUDE_UNREALIZED')?.effective !== false,
+      };
+      setLossCfg(put('control:lossCfg', cfg));
+    });
     return () => {
       alive = false;
     };
   }, [connected, historyRev, st?.override_count, st?.pending_restart, st?.service?.started_at]);
+
+  useEffect(() => {
+    const fn = (window as unknown as { hts?: { kisTelemetry?: () => Promise<KisTelemetrySnap> } }).hts?.kisTelemetry;
+    if (!fn) return;
+    let alive = true;
+    const poll = () => void fn().then((r) => alive && setKisTel(r)).catch(() => undefined);
+    poll();
+    const id = window.setInterval(poll, 15_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  const runDoctorCheck = async () => {
+    setDocBusy(true);
+    try {
+      const r = await window.api.ctlDoctor();
+      setDoctor({ ok: r.ok, data: r.data, error: r.error });
+      const fn = (window as unknown as { hts?: { kisTelemetry?: () => Promise<KisTelemetrySnap> } }).hts?.kisTelemetry;
+      if (fn) void fn().then(setKisTel).catch(() => undefined);
+    } finally {
+      setDocBusy(false);
+    }
+  };
+
+  const emergencyStop = async () => {
+    const liveChanges: Record<string, boolean> = {};
+    if (rulesOn && ruleBuy) liveChanges[RULE_BUY_KEY] = false;
+    if (liveOn && edgeLive) liveChanges[EDGE_LIVE_KEY] = false;
+    if (vwapLiveOn && vwapLive) liveChanges[VWAP_LIVE_KEY] = false;
+    const changeNames = Object.keys(liveChanges);
+    if (
+      !window.confirm(
+        '비상 정지를 실행합니다.\n\n' +
+          `- 신규 실전 매수 잠금: ${changeNames.length ? changeNames.join(', ') : '이미 모두 꺼짐'}\n` +
+          `- r003 봇: ${st?.running ? '즉시 정지 요청' : '현재 정지 상태'}\n` +
+          '- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 주문 창에서 직접 정리).\n\n' +
+          '계속할까요?',
+      )
+    )
+      return;
+    if (!window.confirm('한 번 더 확인합니다.\n\n지금 비상 정지를 실행할까요?')) return;
+    setMsg('');
+    if (changeNames.length) {
+      setModeBusy(true);
+      try {
+        const res = await window.api.ctlSet(liveChanges, { quick: true });
+        if (!res.ok) {
+          setMsg(`비상 정지 스위치 잠금 실패: ${res.error || '알 수 없는 오류'}`);
+          return;
+        }
+      } finally {
+        setModeBusy(false);
+      }
+    }
+    if (st?.running) {
+      const stopRes = await window.api.ctlService('stop', {});
+      if (stopRes.cancelled) {
+        setMsg('실전 매수 스위치는 껐으나 r003 정지는 취소되었습니다.');
+        bumpHistory();
+        return;
+      }
+      if (!stopRes.ok) {
+        setMsg(`실전 매수 스위치는 껐으나 봇 정지 실패: ${stopRes.error}`);
+        bumpHistory();
+        return;
+      }
+    }
+    setMsg('비상 정지 완료: 신규 실전 매수 잠금 + 봇 정지 요청. 미체결 주문은 주문 창에서 확인하세요.');
+    bumpHistory();
+  };
 
   const run = async (verb: 'start' | 'stop' | 'restart') => {
     setMsg('');
@@ -960,6 +1082,32 @@ export function ControlView() {
     isLocal ? '크래시 시 60초 후 재시작 (10분 3회까지)' : '서버 재부팅 후에는 여기서 [실행]',
   ].join(' · ');
 
+  const lossGauge = useMemo(() => {
+    let realizedKrw = 0;
+    for (const t of snap?.trades || []) {
+      if (t.paper || t.side !== 'SELL') continue;
+      if (feesIncluded && t.buyPrice && t.buyPrice > 0 && t.price > 0 && t.qty > 0) {
+        realizedKrw += pnlKrw(t.buyPrice, t.price, t.qty, true);
+      } else if (Number.isFinite(t.pnlKrw as number)) {
+        realizedKrw += t.pnlKrw as number;
+      }
+    }
+    let unrealizedKrw = 0;
+    for (const sym of snap?.symbols || []) {
+      const pos = sym.position;
+      const px = quotes[sym.code]?.price;
+      if (!pos || !(pos.qty > 0) || !(pos.buyPrice > 0) || !(px && px > 0)) continue;
+      unrealizedKrw += feesIncluded ? pnlKrw(pos.buyPrice, px, pos.qty, true) : (px - pos.buyPrice) * pos.qty;
+    }
+    return dailyLossGauge({
+      realizedKrw,
+      unrealizedKrw,
+      includeUnrealized: lossCfg?.includeUnrealized ?? true,
+      limitKrw: lossCfg?.limitKrw ?? 0,
+      enabled: lossCfg?.enabled ?? false,
+    });
+  }, [snap, quotes, feesIncluded, lossCfg]);
+
   return (
     <div className="control cards">
       <HostPanel />
@@ -983,6 +1131,9 @@ export function ControlView() {
             </button>
             <button className={st?.running ? 'danger-text' : ''} disabled={!btn.stop} onClick={() => void run('stop')}>
               정지
+            </button>
+            <button type="button" className="danger-text" disabled={busy || !connected || modeBusy} title="신규 실전 매수 스위치를 모두 끄고 r003 정지를 요청합니다 (자동 시장가 청산 없음)" onClick={() => void emergencyStop()}>
+              비상 정지
             </button>
             <button className="primary" disabled={!btn.start} title={btn.startReason || ''} onClick={() => void run('start')}>
               {hostName}에서 실행
@@ -1014,6 +1165,28 @@ export function ControlView() {
             </span>
           </div>
         </div>
+        {lossCfg && (
+          <div className={`card-row loss-gauge lg-${lossGauge.level}`}>
+            <span className="lg-title" title="r001 DAILY_LOSS_LIMIT_KRW 기준 당일 실현+평가 손익 게이지 (실행 차단 기준은 서버 r003 스냅샷 기준)">
+              일일 손실 한도
+              {!lossGauge.enabled ? ' (꺼짐)' : lossGauge.level === 'breached' ? ' (한도 도달)' : ''}
+            </span>
+            {lossGauge.enabled && (
+              <div className="loss-bar" aria-label={`일일 손실 한도 사용률 ${lossGauge.pct.toFixed(0)}%`}>
+                <div className="loss-fill" style={{ width: `${Math.min(100, Math.round(lossGauge.ratio * 100))}%` }} />
+              </div>
+            )}
+            <span className="lg-nums mono">
+              <b className={pnlClass(lossGauge.effectivePnlKrw)}>{fmtKrw(lossGauge.effectivePnlKrw)}</b>
+              {lossGauge.enabled ? ` / -${fmtInt(lossGauge.limitKrw)}원 (${lossGauge.pct.toFixed(0)}%)` : ''}
+            </span>
+            <span className="muted small">
+              실현 {fmtKrw(lossGauge.realizedKrw)} · 평가 {fmtKrw(lossGauge.unrealizedKrw)}
+              {liveLimits && liveOn ? ` · Edge 한도 -${fmtInt(Number(liveLimits.loss.running ?? liveLimits.loss.effective) || 0)}원` : ''}
+              {vwapLimits && vwapLiveOn ? ` · VWAP 한도 -${fmtInt(Number(vwapLimits.loss.running ?? vwapLimits.loss.effective) || 0)}원` : ''}
+            </span>
+          </div>
+        )}
         <div className="card-row">
           <label>
             프로파일{' '}
@@ -1240,6 +1413,9 @@ export function ControlView() {
                     </button>
                     <button type="button" className="chip link" title="매매 결과 탭에서 규칙 매매의 내역을 봅니다" onClick={() => openResults('rule', !rulesOn && rulePaperOn ? 'paper' : 'live')}>
                       매매 결과 →
+                    </button>
+                    <button type="button" className="chip link" title="가상 매매 탭의 규칙 매매 장부를 봅니다" onClick={() => openResults('rule', 'paper')}>
+                      가상 결과 →
                     </button>
                   </div>
                 </div>
@@ -1618,6 +1794,46 @@ export function ControlView() {
             <p className="muted">재시작을 기다리는 변경이 없습니다.</p>
           )}
           <p className="muted small">설정값은 파이프라인 탭에서 노드를 눌러 바꾸거나, 설정/연결 탭의 "고급: 전체 설정값"에서 바꿉니다.</p>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-head">
+          <div>
+            <Ico n="hist" />
+            <span className="title">API · 연결 진단</span>
+            <span className="sub">KIS REST/WS 호출 · 토큰 · r016 doctor</span>
+          </div>
+          <div className="card-actions">
+            <button type="button" disabled={docBusy || !connected} onClick={() => void runDoctorCheck()}>
+              {docBusy ? '진단 중…' : '진단 실행'}
+            </button>
+          </div>
+        </div>
+        <div className="card-body">
+          {kisTel?.rest ? (
+            <div className="diag-grid">
+              <span>REST ({kisTel.rest.env}) <b>{fmtInt(kisTel.rest.calls)}회</b></span>
+              <span>EGW00201 <b className={kisTel.rest.rateLimitHits > 0 ? 'warn-text' : ''}>{fmtInt(kisTel.rest.rateLimitHits)}회</b></span>
+              <span>오류 <b className={kisTel.rest.errors > 0 ? 'warn-text' : ''}>{fmtInt(kisTel.rest.errors)}회</b></span>
+              <span>토큰 만료 <b>{kisTel.rest.tokenExpiresAt ? new Date(kisTel.rest.tokenExpiresAt).toLocaleTimeString('ko-KR', { hour12: false }) : '-'}</b></span>
+              {kisTel.ws && <span>WS 구독 <b>{kisTel.ws.subs}/{kisTel.ws.maxSubs}</b> · 끊김 {kisTel.ws.drops} · 재연결 {kisTel.ws.reconnects}</span>}
+              {kisTel.rest.lastError && <span className="muted small">최근 오류: {kisTel.rest.lastError}</span>}
+            </div>
+          ) : (
+            <p className="muted small">상단 KIS 세션 텔레메트리가 없거나 AutoBot 단독 모드입니다.</p>
+          )}
+          {doctor && (
+            <div className="diag-doc">
+              {doctor.error && <p className="err-text small">진단 실패: {doctor.error}</p>}
+              {doctor.data && (
+                <p className={doctor.data.ok ? 'muted small' : 'warn-text small'}>
+                  {doctor.data.ok ? 'r016 doctor: 정상' : `r016 doctor 문제 ${doctor.data.problems.length}건`} · Python {doctor.data.python || '-'} · 코드 {doctor.data.code?.commit?.slice(0, 7) || '-'} · KIS 토큰(오늘) {doctor.data.kis_config?.token_today ? '있음' : '없음'}
+                  {doctor.data.problems.length ? ` — ${doctor.data.problems.join(' / ')}` : ''}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </section>
 

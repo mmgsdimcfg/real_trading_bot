@@ -1556,3 +1556,13 @@
 .bot-root .tl-raw-pop-h b { flex: 1; }
 .bot-root .tl-raw-pop pre { margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: var(--fs); user-select: text; -webkit-user-select: text; }
 .bot-root .tl-side .ind-chip + .ind-chip { display: none; }
+/* [2026-12-11] 일일 손실 한도 게이지 + API/연결 진단 요약 */
+.bot-root .loss-gauge { gap: 12px; flex-wrap: wrap; }
+.bot-root .lg-title { font-size: var(--fs); font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.bot-root .loss-bar { flex: 1 1 160px; max-width: 260px; height: 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.bot-root .loss-fill { height: 100%; border-radius: 999px; background: var(--st-ok, #34a853); transition: width 150ms ease; }
+.bot-root .loss-gauge.lg-warn .loss-fill { background: #e09f24; }
+.bot-root .loss-gauge.lg-danger .loss-fill, .bot-root .loss-gauge.lg-breached .loss-fill { background: var(--st-fail); }
+.bot-root .lg-nums { font-size: var(--fs); white-space: nowrap; }
+.bot-root .diag-grid { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: var(--fs); align-items: center; }
+.bot-root .diag-doc { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }

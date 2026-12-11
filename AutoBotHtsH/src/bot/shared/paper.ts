@@ -699,6 +699,12 @@ export const PAPER_BOOK_KO: Record<PaperBook, string> = { edge: 'Edge AI 매매'
 export const PAPER_BOOK_PREFIX: Record<PaperBook, string> = { edge: 'edge_only', vwap: 'vwap_paper' };
 export const paperBookOf = (v: unknown): PaperBook => (v === 'vwap' ? 'vwap' : 'edge');
 
+/** [2026-12-11] PaperView tab selector includes the rule strategy paper book alongside Edge AI and VWAP */
+export type PaperViewBook = PaperBook | 'rule';
+export const PAPER_VIEW_BOOKS: PaperViewBook[] = ['edge', 'vwap', 'rule'];
+export const PAPER_VIEW_BOOK_KO: Record<PaperViewBook, string> = { edge: 'Edge AI 매매', vwap: 'VWAP 매매', rule: '규칙 매매' };
+export const paperViewBookOf = (v: unknown): PaperViewBook => (v === 'vwap' || v === 'rule' ? v : 'edge');
+
 /** [2026-11-27] r001 RULE_TRADE_VARIANT: the rule strategy's condition values - 'normal' (as before) or 'extended' (the "early rise"
  *  bundle RULE_EXTENDED_VALUES written over the constants). A server without the key: null (the choice is not shown) */
 export const RULE_VARIANT_KEY = 'RULE_TRADE_VARIANT';

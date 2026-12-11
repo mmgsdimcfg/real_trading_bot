@@ -13,6 +13,8 @@ import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import type { MasterItem, KisEnv } from '../shared/kis';
 import type { Res } from '../shared/market';
 import type { Balance, Buyable, Fill, OpenOrder, OrderReq, OrderResult, OrderState, OrderType, ReviseReq } from '../shared/order';
+import type { KisClientStats } from '../main/kisClient';
+import type { KisWsStats } from '../main/realtime';
 import type { PickGroup, PicksEntry } from '../shared/watchPicks';
 import type { ReboundConfig } from '../shared/rebound';
 import type { HistoryItem } from '../main/reboundHistory';
@@ -41,6 +43,20 @@ const on = <T>(ch: string, cb: (d: T) => void) => {
   ipcRenderer.on(ch, h);
   return () => ipcRenderer.removeListener(ch, h);
 };
+
+export interface KisTelemetry {
+  mode: 'kis' | 'demo' | 'guest' | null;
+  env: KisEnv;
+  rest: KisClientStats | null;
+  ws: KisWsStats | null;
+}
+
+export interface CancelAllResult {
+  total: number;
+  cancelled: number;
+  remaining: number;
+  failed: string[];
+}
 
 export interface AuthState {
   status: 'in' | 'out';
@@ -84,6 +100,7 @@ const hts = {
   guestHostSave: (req: { enabled: boolean; port: number; password?: string }): Promise<Res<GuestHostState>> => ipcRenderer.invoke('guest:hostSave', req),
   logout: (forget: boolean): Promise<AuthState> => ipcRenderer.invoke('auth:logout', forget),
   onAuth: (cb: (s: AuthState) => void) => on('auth:state', cb),
+  kisTelemetry: (): Promise<KisTelemetry> => ipcRenderer.invoke('kis:telemetry'),
   call: <T>(method: string, ...args: unknown[]): Promise<Res<T>> => ipcRenderer.invoke('mkt:call', method, ...args),
   search: (q: string): Promise<MasterItem[]> => ipcRenderer.invoke('master:search', q),
   symbol: (code: string): Promise<MasterItem | null> => ipcRenderer.invoke('master:get', code),
@@ -135,6 +152,7 @@ const hts = {
   orderFills: (): Promise<Res<Fill[]>> => ipcRenderer.invoke('ord:fills'),
   orderPlace: (o: OrderReq): Promise<Res<OrderResult>> => ipcRenderer.invoke('ord:place', o),
   orderRevise: (r: ReviseReq & { code: string; side: string }): Promise<Res<OrderResult>> => ipcRenderer.invoke('ord:revise', r),
+  orderCancelAll: (): Promise<Res<CancelAllResult>> => ipcRenderer.invoke('ord:cancelAll'),
 };
 
 export type Hts = typeof hts;

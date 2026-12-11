@@ -23,6 +23,16 @@ export interface RtData {
 
 export type RtStatus = 'off' | 'connecting' | 'on' | 'error';
 
+export interface KisWsStats {
+  status: RtStatus;
+  subs: number;
+  maxSubs: number;
+  drops: number;
+  reconnects: number;
+  paused: boolean;
+  lastError: string;
+}
+
 export interface Feed {
   subscribe(tr: string, code: string): void;
   unsubscribe(tr: string, code: string): void;
@@ -43,6 +53,9 @@ export class KisFeed implements Feed {
   /** when the current connection opened, and how many connections in a row dropped within 30 s of opening */
   private openedAt = 0;
   private quickDrops = 0;
+  private hadOpened = false;
+  private drops = 0;
+  private reconnects = 0;
   status: RtStatus = 'off';
   lastError = '';
   /** [2026-11-26] bot first: while set, no socket is opened (subscriptions are kept for the resume) */
@@ -110,6 +123,8 @@ export class KisFeed implements Feed {
     const ws = new WebSocket(`${KIS_DOMAINS[this.env].ws}/tryitout/H0STCNT0`);
     this.ws = ws;
     ws.on('open', () => {
+      if (this.hadOpened) this.reconnects++;
+      this.hadOpened = true;
       this.openedAt = Date.now();
       this.setStatus('on');
       for (const k of this.subs.keys()) this.send(key, '1', k);
@@ -138,6 +153,7 @@ export class KisFeed implements Feed {
       if (this.ws !== ws) return;
       this.ws = null;
       if (this.closed) return;
+      if (!this.paused) this.drops++;
       // a session that keeps dropping right after it opens usually means another program uses the same app key's realtime
       // session (KIS ends one of them) - stop for 5 minutes instead of knocking the other program off again and again
       const quick = this.openedAt && Date.now() - this.openedAt < 30000;
@@ -196,6 +212,18 @@ export class KisFeed implements Feed {
     if (!n) return;
     this.subs.delete(k);
     void this.approvalKey().then((key) => this.send(key, '2', k));
+  }
+
+  stats(): KisWsStats {
+    return {
+      status: this.status,
+      subs: this.subs.size,
+      maxSubs: MAX_SUBS,
+      drops: this.drops,
+      reconnects: this.reconnects,
+      paused: !!this.paused,
+      lastError: this.lastError,
+    };
   }
 
   close(): void {

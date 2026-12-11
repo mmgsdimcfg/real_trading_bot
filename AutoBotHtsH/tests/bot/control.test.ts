@@ -505,3 +505,14 @@ describe('tick collector helpers', () => {
     expect([fmtBytes(512), fmtBytes(2048), fmtBytes(79361919), fmtBytes(5.2 * 1024 ** 3), fmtBytes(null)]).toEqual(['512 B', '2 KB', '76 MB', '5.2 GB', '-']);
   });
 });
+
+describe('dailyLossGauge', () => {
+  it('computes levels and effective PnL with/without unrealized loss', async () => {
+    const { dailyLossGauge } = await import('../../src/bot/shared/control');
+    expect(dailyLossGauge({ realizedKrw: -50_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: false }).level).toBe('off');
+    expect(dailyLossGauge({ realizedKrw: 10_000, unrealizedKrw: -20_000, includeUnrealized: false, limitKrw: 100_000, enabled: true })).toMatchObject({ effectivePnlKrw: 10_000, lossUsedKrw: 0, level: 'ok' });
+    expect(dailyLossGauge({ realizedKrw: -40_000, unrealizedKrw: -25_000, includeUnrealized: true, limitKrw: 100_000, enabled: true })).toMatchObject({ lossUsedKrw: 65_000, pct: 65, level: 'warn' });
+    expect(dailyLossGauge({ realizedKrw: -90_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: true }).level).toBe('danger');
+    expect(dailyLossGauge({ realizedKrw: -110_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: true })).toMatchObject({ ratio: 1, remainingKrw: 0, level: 'breached' });
+  });
+});

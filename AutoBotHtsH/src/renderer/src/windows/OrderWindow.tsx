@@ -343,6 +343,26 @@ export function OrderWindow({ win }: { win: Win }) {
       setBusy(false);
     }
   };
+  const cancelAll = async () => {
+    if (busy || !open.length) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await window.hts.orderCancelAll();
+      if (!r.ok) {
+        await after(false, r.error);
+        return;
+      }
+      const d = r.data;
+      const summary = d.failed.length
+        ? `전체 ${d.total}건 중 ${d.cancelled}건 취소 · 실패 ${d.failed.length}건 · 잔여 미체결 ${d.remaining}건 (${d.failed[0]})`
+        : `미체결 ${d.cancelled}건 취소 요청 완료 (잔여 미체결 ${d.remaining}건)`;
+      await after(d.failed.length === 0, summary);
+      setEdit(null);
+    } finally {
+      setBusy(false);
+    }
+  };
   /** [2026-12-01] (user 2026-12-01) an open order's row: the window (and the linked windows) go to its symbol and its side */
   const goOrder = (o: { code: string; side: OrderSide }) => {
     if (o.side !== side) setOpts(win.id, { side: o.side });
@@ -586,6 +606,16 @@ export function OrderWindow({ win }: { win: Win }) {
         )}
         <span>
           {loadErr && <span className="down small">{loadErr} </span>}
+          {tab === 'open' && (
+            <button
+              className="mini danger-text"
+              disabled={!ready || busy || !open.length}
+              title="현재 계좌의 모든 미체결 주문을 확인 후 일괄 취소합니다"
+              onClick={() => void cancelAll()}
+            >
+              미체결 전체 취소
+            </button>
+          )}
           <button className="mini" disabled={!ready} onClick={() => void loadAccount()}>
             새로고침
           </button>

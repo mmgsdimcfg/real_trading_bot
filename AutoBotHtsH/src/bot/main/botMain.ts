@@ -67,7 +67,7 @@ import type { AppStatus, ConditionsDoc, RunMode, Settings, Snapshot } from '../s
 import { getMeta, getProxyConfig, getSecret, getSettings, localPaths, localProblem, saveSettings, setMeta } from './settings';
 import { killAllProxyChildren } from './proxy';
 import { SshConnection, shellPath, shellQuote } from './ssh';
-import { parseRuleReplay, type RulePaperBooks } from '../shared/ruleReplay';
+import { parseRulePaperStatus, parseRuleReplay, type RulePaperBooks } from '../shared/ruleReplay';
 import { serverCodeDir } from '../shared/control';
 import { LocalHost, HostSwitch } from './host';
 import { makeLocalRunner } from './localRunner';
@@ -713,6 +713,20 @@ ipcMain.handle('rulePaper:get', async (_e, date: string) => {
   const g = hostGen;
   const books = await readRulePaper(date);
   return g === hostGen ? books : { normal: null, extended: null };
+});
+
+ipcMain.handle('rulePaper:status', async (_e, date: string, variant?: string) => {
+  if (!files.connected) return { ok: false, status: null, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
+  if (!isYmd(date)) return { ok: false, status: null, error: '날짜 형식이 올바르지 않습니다.' };
+  const v = variant === 'extended' ? 'extended' : 'normal';
+  const g = hostGen;
+  try {
+    const text = await pricesFor(mode).paperStatus(date, `rule_${v}_paper`);
+    if (g !== hostGen) return { ok: false, status: null, error: '실행 위치가 바뀌었습니다.' };
+    return { ok: true, status: text ? parseRulePaperStatus(text) : null };
+  } catch (e) {
+    return { ok: false, status: null, error: errMsg(e) };
+  }
 });
 
 const ruleReplayRunning = new Set<string>();

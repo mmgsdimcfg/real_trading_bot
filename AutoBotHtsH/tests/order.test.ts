@@ -288,4 +288,36 @@ describe('[2026-12-01] order exchange (KRX / NXT)', () => {
     expect(venueProblem({ type: 'limit' }, 'NXT')).toBe('');
     expect(venueProblem({ type: 'market' }, 'KRX')).toBe('');
   });
+
+  it('paginates openOrders across continuation pages and deduplicates order numbers', async () => {
+    const { KisTrader } = await import('../src/main/kisOrder');
+    const calls: string[] = [];
+    const fakeClient = {
+      env: 'real' as const,
+      trade: async (_api: string, params: Record<string, string>, trCont = '') => {
+        calls.push(`${trCont}|${params.CTX_AREA_NK100}`);
+        if (!trCont) {
+          return {
+            output: [
+              { odno: '001', ord_gno_brno: '001', pdno: '005930', prdt_name: '삼성전자', sll_buy_dvsn_cd: '02', ord_dvsn_cd: '00', ord_unpr: '70000', ord_qty: '5', tot_ccld_qty: '0', psbl_qty: '5', ord_tmd: '090500' },
+            ],
+            trCont: 'M',
+            ctx: { fk: 'FK1', nk: 'NK1' },
+          };
+        }
+        return {
+          output: [
+            { odno: '001', ord_gno_brno: '001', pdno: '005930', prdt_name: '삼성전자', sll_buy_dvsn_cd: '02', ord_dvsn_cd: '00', ord_unpr: '70000', ord_qty: '5', tot_ccld_qty: '0', psbl_qty: '5', ord_tmd: '090500' },
+            { odno: '002', ord_gno_brno: '001', pdno: '000660', prdt_name: 'SK하이닉스', sll_buy_dvsn_cd: '01', ord_dvsn_cd: '00', ord_unpr: '200000', ord_qty: '2', tot_ccld_qty: '0', psbl_qty: '2', ord_tmd: '090600' },
+          ],
+          trCont: 'D',
+          ctx: { fk: '', nk: '' },
+        };
+      },
+    };
+    const trader = new KisTrader(fakeClient as unknown as import('../src/main/kisClient').KisClient, acct);
+    const list = await trader.openOrders();
+    expect(calls).toEqual(['|', 'N|NK1']);
+    expect(list.map((o) => o.no)).toEqual(['002', '001']);
+  });
 });

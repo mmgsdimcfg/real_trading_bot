@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRuleReplay, rulePaperFees } from '../../src/bot/shared/ruleReplay';
+import { parseRulePaperStatus, parseRuleReplay, rulePaperFees, rulePaperPositions } from '../../src/bot/shared/ruleReplay';
 import { kstToEpoch } from '../../src/bot/shared/time';
 
 describe('rule paper replay ledgers', () => {
@@ -33,5 +33,34 @@ describe('rule paper replay ledgers', () => {
       paperSource: 'live',
     });
     expect(parseRuleReplay(raw, '20261211', 'normal', 'replay')[0].paperSource).toBe('replay');
+  });
+
+  it('tracks open rule paper positions with weighted average cost and parses rule status JSON', () => {
+    const ledger = [
+      { date: '20261211', code: '005930', name: '삼성전자', action: 'BUY', ts: '2026-12-11T09:10:00', price: 10000, qty: 4 },
+      { date: '20261211', code: '005930', name: '삼성전자', action: 'BUY', ts: '2026-12-11T09:13:00', price: 10300, qty: 4 },
+      { date: '20261211', code: '005930', name: '삼성전자', action: 'SELL', ts: '2026-12-11T09:20:00', price: 10500, qty: 3, pnl_krw: 1050 },
+      { date: '20261211', code: '000660', name: 'SK하이닉스', action: 'BUY', ts: '2026-12-11T09:15:00', price: 200000, qty: 2 },
+      { date: '20261211', code: '000660', name: 'SK하이닉스', action: 'SELL', ts: '2026-12-11T09:25:00', price: 199000, qty: 2, pnl_krw: -2000 },
+    ].map((x) => JSON.stringify(x)).join('\n');
+    const fills = parseRuleReplay(ledger, '20261211', 'normal', 'live');
+    const open = rulePaperPositions(fills);
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ code: '005930', qty: 5, buyPrice: 10150, variant: 'normal', paperSource: 'live' });
+
+    const st = parseRulePaperStatus(JSON.stringify({
+      asof: '2026-12-11T09:25:10',
+      date: '20261211',
+      variant: 'extended',
+      close_only: true,
+      open: 1,
+      entries: 2,
+      exits: 1,
+      realized_pnl_krw: 1050,
+      symbols: [{ code: '005930', name: '삼성전자', price: 10400, stage: 'held', position: true, at: '2026-12-11T09:25:00' }],
+    }));
+    expect(st).toMatchObject({ date: '20261211', variant: 'extended', closeOnly: true, open: 1, entries: 2, exits: 1, realizedPnlKrw: 1050 });
+    expect(st?.symbols[0]).toMatchObject({ code: '005930', price: 10400, stage: 'held', position: true });
+    expect(parseRulePaperStatus('not-json')).toBeNull();
   });
 });

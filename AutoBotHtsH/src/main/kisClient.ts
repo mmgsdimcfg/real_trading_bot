@@ -40,12 +40,32 @@ export interface KisResponse {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const keyHash = (k: string) => createHash('sha256').update(k).digest('hex').slice(0, 12);
 
+export interface KisClientStats {
+  env: KisEnv;
+  calls: number;
+  callsByApi: Record<string, number>;
+  rateLimitHits: number;
+  authReissues: number;
+  errors: number;
+  lastError: string;
+  lastErrorAt: number;
+  tokenExpiresAt?: number;
+  startedAt: number;
+}
+
 export class KisClient {
   private token: TokenCache | null;
   private tokenPromise: Promise<string> | null = null;
   private approval: { key: string; at: number } | null = null;
   private nextSlot = 0;
   calls = 0;
+  private callsByApi: Record<string, number> = {};
+  private rateLimitHits = 0;
+  private authReissues = 0;
+  private errors = 0;
+  private lastError = '';
+  private lastErrorAt = 0;
+  readonly startedAt = Date.now();
 
   constructor(
     readonly creds: Creds,
@@ -102,6 +122,7 @@ export class KisClient {
         : Date.now() + (Number(j.expires_in) || 86400) * 1000;
       this.token = { token, expiresAt, env: this.creds.env, keyHash: keyHash(this.creds.appKey) };
       this.tokens.save(this.token);
+      this.authReissues++;
       this.log(`[auth] 접근 토큰 발급 (만료 ${expTxt || new Date(expiresAt).toISOString()})`);
       return token;
     })().finally(() => (this.tokenPromise = null));
@@ -110,6 +131,21 @@ export class KisClient {
 
   tokenExpiresAt(): number | undefined {
     return this.token?.expiresAt;
+  }
+
+  stats(): KisClientStats {
+    return {
+      env: this.creds.env,
+      calls: this.calls,
+      callsByApi: { ...this.callsByApi },
+      rateLimitHits: this.rateLimitHits,
+      authReissues: this.authReissues,
+      errors: this.errors,
+      lastError: this.lastError,
+      lastErrorAt: this.lastErrorAt,
+      tokenExpiresAt: this.tokenExpiresAt(),
+      startedAt: this.startedAt,
+    };
   }
 
   /** websocket approval key (valid 24 h; one per session is enough) */
@@ -128,6 +164,7 @@ export class KisClient {
     const token = await this.accessToken();
     await this.slot();
     this.calls++;
+    this.callsByApi[api] = (this.callsByApi[api] || 0) + 1;
     const qs = new URLSearchParams(params).toString();
     const res = await fetch(`${this.base}${ep.path}?${qs}`, {
       method: 'GET',
@@ -144,6 +181,7 @@ export class KisClient {
     const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     const code = String(j.msg_cd || '');
     if (j.rt_cd !== '0') {
+      if (code === 'EGW00201') this.rateLimitHits++;
       if (retry && code === 'EGW00201') {
         // too many calls per second (shared app key) - wait and try once more
         await sleep(1100);
@@ -153,7 +191,11 @@ export class KisClient {
         await this.accessToken(true);
         return this.get(api, params, trCont, false);
       }
-      throw new KisError(`${String(j.msg1 || `HTTP ${res.status}`).trim()}${code ? ` (${code})` : ''}`, code, res.status);
+      const errMsgText = `${String(j.msg1 || `HTTP ${res.status}`).trim()}${code ? ` (${code})` : ''}`;
+      this.errors++;
+      this.lastError = errMsgText;
+      this.lastErrorAt = Date.now();
+      throw new KisError(errMsgText, code, res.status);
     }
     return { output: j.output, output1: j.output1, output2: j.output2, output3: j.output3, trCont: res.headers.get('tr_cont') || '', msg: String(j.msg1 || '') };
   }
@@ -167,6 +209,7 @@ export class KisClient {
     const token = await this.accessToken();
     await this.slot();
     this.calls++;
+    this.callsByApi[api] = (this.callsByApi[api] || 0) + 1;
     const headers = {
       'content-type': 'application/json; charset=utf-8',
       authorization: `Bearer ${token}`,
@@ -183,6 +226,7 @@ export class KisClient {
     const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     const code = String(j.msg_cd || '');
     if (j.rt_cd !== '0') {
+      if (code === 'EGW00201') this.rateLimitHits++;
       // both are refusals of the gateway: the call never reached the order system, so sending it again cannot double an order
       if (retry && code === 'EGW00201') {
         await sleep(1100);
@@ -192,7 +236,11 @@ export class KisClient {
         await this.accessToken(true);
         return this.trade(api, params, trCont, false);
       }
-      throw new KisError(`${String(j.msg1 || `HTTP ${res.status}`).trim()}${code ? ` (${code})` : ''}`, code, res.status);
+      const errMsgText = `${String(j.msg1 || `HTTP ${res.status}`).trim()}${code ? ` (${code})` : ''}`;
+      this.errors++;
+      this.lastError = errMsgText;
+      this.lastErrorAt = Date.now();
+      throw new KisError(errMsgText, code, res.status);
     }
     return {
       output: j.output,

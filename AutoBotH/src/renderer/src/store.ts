@@ -33,12 +33,15 @@
  *   started by initStore) keeps it fresh while another tab is open and the chart tab comes back on it
  * - [2026-11-19] type=feat - openChart(code): another tab (작업 탭 선별 결과) opens the chart tab on a symbol (chartRequest, taken
  *   once by ChartView); a watched symbol is also selected
+ * - [2026-11-20] type=feat - AutoBotHtsH: the tabs are windows of the combined app. setTab / openChart also call the handler set with
+ *   setTabHandlers() (opens or focuses the bot window), and "is this tab on screen" asks it too (the snapshot refreshes the selected
+ *   symbol's timeline while a timeline or pipeline window is open)
  */
 
 import { create } from 'zustand';
 import type { AppStatus, ConditionsDoc, EvalEvent, Settings, Side, Snapshot, Trade } from '../../shared/types';
 import type { ControlState } from '../../shared/control';
-import type { PaperBook } from '../../shared/paper';
+import { paperViewBookOf, type PaperViewBook } from '../../shared/paper';
 import type { TradeFilter, TradeStrategy } from '../../shared/strategy';
 import type { StrategyEvent } from '../../shared/strategyEvents';
 import type { ChartKind } from '../../shared/price';
@@ -154,9 +157,9 @@ const BUY_EVAL_ONLY_KEY = 'autoboth.timelineBuyEvalOnly';
 /** [2026-11-11] 매매 결과 / 보유 현황: "제세금 포함" (net of the estimated commission + sell tax) */
 const FEES_INCLUDED_KEY = 'autoboth.feesIncluded';
 const PAPER_BOOK_KEY = 'autoboth.paperBook';
-function loadPaperBook(): PaperBook {
+function loadPaperBook(): PaperViewBook {
   try {
-    return localStorage.getItem(PAPER_BOOK_KEY) === 'vwap' ? 'vwap' : 'edge';
+    return paperViewBookOf(localStorage.getItem(PAPER_BOOK_KEY));
   } catch {
     return 'edge';
   }
@@ -196,6 +199,13 @@ function loadFlag(key: string): boolean {
 }
 
 export type Tab = 'control' | 'jobs' | 'collector' | 'method' | 'pipeline' | 'board' | 'timeline' | 'chart' | 'positions' | 'trades' | 'paper' | 'settings';
+
+/** [2026-11-20] AutoBotHtsH: open / focus the window of a tab, and whether one is open (default: the single-tab app) */
+let tabHandlers: { open: (t: Tab) => void; shown: (t: Tab) => boolean } | null = null;
+export function setTabHandlers(h: { open: (t: Tab) => void; shown: (t: Tab) => boolean }): void {
+  tabHandlers = h;
+}
+const tabShown = (t: Tab) => (tabHandlers ? tabHandlers.shown(t) : useStore.getState().tab === t);
 
 /** local-mode scheduler state pushed by main ('sched') */
 export interface SchedView {
@@ -261,8 +271,8 @@ interface State {
   tradeFilter: TradeFilter;
   setTradeFilter: (f: TradeFilter) => void;
   /** [2026-11-27] 가상 매매: which paper book is shown (Edge AI / VWAP), kept in localStorage */
-  paperBook: PaperBook;
-  setPaperBook: (b: PaperBook) => void;
+  paperBook: PaperViewBook;
+  setPaperBook: (b: PaperViewBook) => void;
   /** open the results of a method in a mode: real -> 매매 결과 filtered, paper -> 가상 매매 with that book */
   openResults: (strategy: TradeFilter, mode: 'live' | 'paper') => void;
   setTab: (t: Tab) => void;
@@ -349,7 +359,7 @@ export const useStore = create<State>()((set, get) => ({
     }
   },
   openResults: (strategy, mode) => {
-    if (mode === 'paper' && (strategy === 'edge' || strategy === 'vwap')) {
+    if (mode === 'paper' && (strategy === 'edge' || strategy === 'vwap' || strategy === 'rule')) {
       get().setPaperBook(strategy);
       get().setTab('paper');
     } else {
@@ -414,10 +424,14 @@ export const useStore = create<State>()((set, get) => ({
       /* storage unavailable */
     }
   },
-  setTab: (tab) => set({ tab }),
+  setTab: (tab) => {
+    set({ tab });
+    tabHandlers?.open(tab);
+  },
   openChart: (code) => {
     if (get().snapshot?.symbols.some((s) => s.code === code)) get().select(code);
     set({ chartRequest: code, tab: 'chart' });
+    tabHandlers?.open('chart');
   },
   takeChartRequest: () => set({ chartRequest: null }),
   setChartCode: (day, code) => {
@@ -516,7 +530,7 @@ export function initStore(): void {
     applySnapshot(snapshot);
     if (snapshot && prevDate && prevDate !== snapshot.date) useStore.setState({ selected: null, timeline: null });
     const st = useStore.getState();
-    if (st.selected && (st.tab === 'timeline' || st.tab === 'pipeline')) void st.refreshTimeline();
+    if (st.selected && (tabShown('timeline') || tabShown('pipeline'))) void st.refreshTimeline();
     // current prices of the day (at the replay time on a replayed past day)
     if (snapshot) {
       const day = snapshot.date;

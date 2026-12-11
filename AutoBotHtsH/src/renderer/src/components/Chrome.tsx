@@ -27,7 +27,7 @@ import { BotStatusTitle } from '../windows/BotWindow';
 import { useCall, useOutsideClose, useSymbol } from '../hooks';
 import type { IndexQuote } from '../../../shared/market';
 import { fmtNum, fmtPct, signOf, upDown } from '../lib';
-import type { ReboundStatus } from '../../../preload/index';
+import type { KisTelemetry, ReboundStatus } from '../../../preload/index';
 
 const THEME_NEXT: Record<Theme, Theme> = { system: 'light', light: 'dark', dark: 'system' };
 const THEME_LABEL: Record<Theme, [string, string]> = { system: ['◐', '시스템 설정'], light: ['☀', '라이트'], dark: ['☾', '다크'] };
@@ -110,6 +110,53 @@ function ReboundChip() {
   );
 }
 
+function KisHealthChip() {
+  const mode = useStore((s) => s.auth?.mode);
+  const [tel, setTel] = useState<KisTelemetry | null>(null);
+  useEffect(() => {
+    if (mode !== 'kis' || !window.hts?.kisTelemetry) return setTel(null);
+    let alive = true;
+    const poll = () => void window.hts.kisTelemetry().then((r) => alive && setTel(r)).catch(() => undefined);
+    poll();
+    const id = window.setInterval(poll, 15_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [mode]);
+  if (mode !== 'kis' || !tel?.rest) return null;
+  const r = tel.rest;
+  const remMin = r.tokenExpiresAt ? Math.max(0, Math.round((r.tokenExpiresAt - Date.now()) / 60_000)) : null;
+  const warn = r.rateLimitHits > 0 || (remMin !== null && remMin < 120);
+  const topApis = Object.entries(r.callsByApi)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([k, v]) => `${k}:${v}`)
+    .join(', ');
+  const tip = [
+    `KIS REST (${r.env}): 총 ${r.calls}건${topApis ? ` (${topApis})` : ''}`,
+    `초당 제한(EGW00201): ${r.rateLimitHits}회 · 오류: ${r.errors}회${r.lastError ? ` · 최근: ${r.lastError}` : ''}`,
+    `토큰 만료: ${r.tokenExpiresAt ? `${new Date(r.tokenExpiresAt).toLocaleTimeString('ko-KR', { hour12: false })} (${remMin}분 남음)` : '미확인'} · 재발급: ${r.authReissues}회`,
+    tel.ws ? `WS 구독: ${tel.ws.subs}/${tel.ws.maxSubs} · 끊김: ${tel.ws.drops} · 재연결: ${tel.ws.reconnects}` : '',
+    '클릭하면 봇 제어/진단 창을 엽니다',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return (
+    <button
+      type="button"
+      className={`rt rt-${warn ? 'connecting' : 'on'}`}
+      style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', color: 'inherit' }}
+      title={tip}
+      onClick={() => void useStore.getState().openBot('control')}
+    >
+      <i /> API {r.calls}
+      {r.rateLimitHits > 0 ? ` · EGW201:${r.rateLimitHits}` : ''}
+      {remMin !== null && remMin < 120 ? ` · 토큰 ${remMin}m` : ''}
+    </button>
+  );
+}
+
 /** [2026-11-22] number of rebound alerts not looked at yet (their popup closed by itself); a click opens the history */
 function ReboundUnread() {
   const [n, setN] = useState(0);
@@ -182,6 +229,7 @@ export function TitleBar({ onSettings }: { onSettings: () => void }) {
             </span>
             <ReboundChip />
             <ReboundUnread />
+            <KisHealthChip />
             {mode === 'kis' && auth.keyHint && <span className="muted">앱키 {auth.keyHint}</span>}
             <span className="muted" title={auth.master.error || ''}>
               종목 {auth.master.size.toLocaleString()}

@@ -41,7 +41,7 @@
 import { create } from 'zustand';
 import type { AppStatus, ConditionsDoc, EvalEvent, Settings, Side, Snapshot, Trade } from '../../shared/types';
 import type { ControlState } from '../../shared/control';
-import type { PaperBook } from '../../shared/paper';
+import { paperViewBookOf, type PaperViewBook } from '../../shared/paper';
 import type { TradeFilter, TradeStrategy } from '../../shared/strategy';
 import type { StrategyEvent } from '../../shared/strategyEvents';
 import type { ChartKind } from '../../shared/price';
@@ -157,9 +157,9 @@ const BUY_EVAL_ONLY_KEY = 'autoboth.timelineBuyEvalOnly';
 /** [2026-11-11] 매매 결과 / 보유 현황: "제세금 포함" (net of the estimated commission + sell tax) */
 const FEES_INCLUDED_KEY = 'autoboth.feesIncluded';
 const PAPER_BOOK_KEY = 'autoboth.paperBook';
-function loadPaperBook(): PaperBook {
+function loadPaperBook(): PaperViewBook {
   try {
-    return localStorage.getItem(PAPER_BOOK_KEY) === 'vwap' ? 'vwap' : 'edge';
+    return paperViewBookOf(localStorage.getItem(PAPER_BOOK_KEY));
   } catch {
     return 'edge';
   }
@@ -271,8 +271,8 @@ interface State {
   tradeFilter: TradeFilter;
   setTradeFilter: (f: TradeFilter) => void;
   /** [2026-11-27] 가상 매매: which paper book is shown (Edge AI / VWAP), kept in localStorage */
-  paperBook: PaperBook;
-  setPaperBook: (b: PaperBook) => void;
+  paperBook: PaperViewBook;
+  setPaperBook: (b: PaperViewBook) => void;
   /** open the results of a method in a mode: real -> 매매 결과 filtered, paper -> 가상 매매 with that book */
   openResults: (strategy: TradeFilter, mode: 'live' | 'paper') => void;
   setTab: (t: Tab) => void;
@@ -359,7 +359,7 @@ export const useStore = create<State>()((set, get) => ({
     }
   },
   openResults: (strategy, mode) => {
-    if (mode === 'paper' && (strategy === 'edge' || strategy === 'vwap')) {
+    if (mode === 'paper' && (strategy === 'edge' || strategy === 'vwap' || strategy === 'rule')) {
       get().setPaperBook(strategy);
       get().setTab('paper');
     } else {

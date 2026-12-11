@@ -1295,3 +1295,39 @@ export function fmtBytes(n: number | null | undefined): string {
   if (n >= 1024) return `${Math.round(n / 1024)} KB`;
   return `${n} B`;
 }
+
+export type DailyLossLevel = 'off' | 'ok' | 'warn' | 'danger' | 'breached';
+
+export interface DailyLossGauge {
+  enabled: boolean;
+  limitKrw: number;
+  realizedKrw: number;
+  unrealizedKrw: number;
+  effectivePnlKrw: number;
+  lossUsedKrw: number;
+  remainingKrw: number;
+  ratio: number;
+  pct: number;
+  level: DailyLossLevel;
+}
+
+/** Read-only progress gauge against r001 DAILY_LOSS_LIMIT_KRW. */
+export function dailyLossGauge(params: {
+  realizedKrw: number;
+  unrealizedKrw: number;
+  includeUnrealized: boolean;
+  limitKrw: number;
+  enabled: boolean;
+}): DailyLossGauge {
+  const realizedKrw = Number.isFinite(params.realizedKrw) ? params.realizedKrw : 0;
+  const unrealizedKrw = Number.isFinite(params.unrealizedKrw) ? params.unrealizedKrw : 0;
+  const effectivePnlKrw = params.includeUnrealized ? realizedKrw + unrealizedKrw : realizedKrw;
+  const limitKrw = Number.isFinite(params.limitKrw) && params.limitKrw > 0 ? params.limitKrw : 0;
+  const enabled = !!params.enabled && limitKrw > 0;
+  const lossUsedKrw = Math.max(0, -effectivePnlKrw);
+  const remainingKrw = enabled ? Math.max(0, limitKrw - lossUsedKrw) : 0;
+  const pct = enabled ? (lossUsedKrw / limitKrw) * 100 : 0;
+  const ratio = enabled ? Math.min(1, lossUsedKrw / limitKrw) : 0;
+  const level: DailyLossLevel = !enabled ? 'off' : pct >= 100 ? 'breached' : pct >= 85 ? 'danger' : pct >= 60 ? 'warn' : 'ok';
+  return { enabled, limitKrw, realizedKrw, unrealizedKrw, effectivePnlKrw, lossUsedKrw, remainingKrw, ratio, pct, level };
+}

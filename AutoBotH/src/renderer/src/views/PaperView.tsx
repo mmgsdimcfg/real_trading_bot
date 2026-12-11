@@ -61,7 +61,7 @@ import { useStore } from '../store';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { NxtTag } from '../components/NxtTag';
 import { fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
-import { feeLabel } from '../../../shared/fees';
+import { feeLabel, pnlKrw as calcPnlKrw, pnlPct as calcPnlPct } from '../../../shared/fees';
 import { fmtKstTime } from '../../../shared/time';
 import {
   PAPER_EXIT_KO,
@@ -81,10 +81,22 @@ import {
   type PaperTrade,
   edgeCutText,
   paperExploring,
-  PAPER_BOOKS,
-  PAPER_BOOK_KO,
+  PAPER_VIEW_BOOKS,
+  PAPER_VIEW_BOOK_KO,
+  ruleVariantOf,
   type PaperBook,
+  type PaperViewBook,
+  type RuleVariant,
+  RULE_VARIANTS,
+  RULE_VARIANT_KO,
 } from '../../../shared/paper';
+import {
+  RULE_PAPER_STAGE_KO,
+  rulePaperFees,
+  rulePaperPositions,
+  type RulePaperBooks,
+  type RulePaperStatus,
+} from '../../../shared/ruleReplay';
 import { peek, put } from '../dataCache';
 import { showCode, staysHere, syncCode } from '../showCode';
 
@@ -173,15 +185,438 @@ type PaperSec = 'targets' | 'open' | 'closed';
 const PAPER_SEC_KEY = 'autoboth.paperSec';
 
 export function PaperView() {
+  const book = useStore((s) => s.paperBook);
+  const pickBook = useStore((s) => s.setPaperBook);
+  if (book === 'rule') return <RulePaperBookView pickBook={pickBook} />;
+  return <SidePaperBookView book={book} pickBook={pickBook} />;
+}
+
+function RulePaperBookView({ pickBook }: { pickBook: (b: PaperViewBook) => void }) {
+  const symCols = useColWidths('autoboth.cols.rulePaperSymCols', 10);
+  const openCols = useColWidths('autoboth.cols.rulePaperOpenCols', 8);
+  const doneCols = useColWidths('autoboth.cols.rulePaperDoneCols', 11);
+  const snap = useStore((s) => s.snapshot);
+  const status = useStore((s) => s.status);
+  const control = useStore((s) => s.control);
+  const openResults = useStore((s) => s.openResults);
+  const quotes = useStore((s) => s.quotes);
+  const select = useStore((s) => s.select);
+  const setTab = useStore((s) => s.setTab);
+  const net = useStore((s) => s.feesIncluded);
+  const setNet = useStore((s) => s.setFeesIncluded);
+
+  const day = snap?.date || status.date;
+  const cursor = snap?.replay?.cursor ?? null;
+  const tick = status.live ? snap?.generatedAt : 0;
+  const storedVariant = ruleVariantOf(control.ruleVariant?.running ?? control.ruleVariant?.effective);
+  const [pickedVariant, setPickedVariant] = useState<RuleVariant | null>(null);
+  const variant = pickedVariant ?? storedVariant;
+
+  const [savedSec, setSecState] = useState<PaperSec>(() => {
+    const v = localStorage.getItem(PAPER_SEC_KEY);
+    return v === 'open' || v === 'closed' ? v : 'targets';
+  });
+  const sec = cursor !== null && savedSec === 'targets' ? 'open' : savedSec;
+  const setSec = (v: PaperSec) => {
+    setSecState(v);
+    try {
+      localStorage.setItem(PAPER_SEC_KEY, v);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+
+  const bKey = `rulePaperBooks:${day}`;
+  const [booksRes, setBooksRes] = useState<{ day: string; books: RulePaperBooks } | null>(() => (day ? peek<{ day: string; books: RulePaperBooks }>(bKey) || null : null));
+  useEffect(() => {
+    if (!day) return;
+    let alive = true;
+    const kept = peek<{ day: string; books: RulePaperBooks }>(bKey);
+    setBooksRes(kept || null);
+    void window.api.getRulePaper(day).then((books) => {
+      put(bKey, { day, books });
+      if (alive) setBooksRes({ day, books });
+    }).catch(() => {
+      if (alive && !kept) setBooksRes(null);
+    });
+    return () => { alive = false; };
+  }, [day, tick, status.conn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const stKey = `rulePaperStatus:${variant}:${day}`;
+  const [stRes, setStRes] = useState<{ day: string; variant: RuleVariant; ok: boolean; status: RulePaperStatus | null; error?: string } | null>(
+    () => (day ? peek<{ day: string; variant: RuleVariant; ok: boolean; status: RulePaperStatus | null; error?: string }>(stKey) || null : null),
+  );
+  useEffect(() => {
+    if (!day) return;
+    let alive = true;
+    const kept = peek<{ day: string; variant: RuleVariant; ok: boolean; status: RulePaperStatus | null; error?: string }>(stKey);
+    setStRes(kept || null);
+    void window.api.getRulePaperStatus(day, variant).then((r) => {
+      if (r.ok) put(stKey, { day, variant, ...r });
+      if (alive && (r.ok || !kept)) setStRes({ day, variant, ...r });
+    }).catch(() => {
+      if (alive && !kept) setStRes(null);
+    });
+    return () => { alive = false; };
+  }, [day, tick, status.conn, variant]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pst = cursor === null && stRes && stRes.day === day && stRes.variant === variant ? stRes.status : null;
+  const stale = !!pst && !!status.live && Number.isFinite(pst.asof) && Date.now() - pst.asof > STATUS_STALE_MS;
+  const rawTrades = useMemo(() => {
+    const rows = booksRes && booksRes.day === day ? booksRes.books[variant] ?? [] : [];
+    return rows.filter((t) => cursor === null || t.ts <= cursor);
+  }, [booksRes, day, variant, cursor]);
+  const open = useMemo(() => rulePaperPositions(rawTrades), [rawTrades]);
+  const buys = useMemo(() => rawTrades.filter((t) => t.side === 'BUY'), [rawTrades]);
+  const closed = useMemo(
+    () => rawTrades.filter((t) => t.side === 'SELL').map((t) => rulePaperFees(t, net)).sort((a, b) => b.ts - a.ts),
+    [rawTrades, net],
+  );
+  const hasLive = rawTrades.some((t) => t.paperSource === 'live') || !!pst;
+  const hasReplay = rawTrades.some((t) => t.paperSource === 'replay');
+  const sourceBadge = hasLive ? '실시간 가상' : hasReplay ? '리플레이' : null;
+  const stRows = useMemo(() => {
+    const rows = pst?.symbols || [];
+    return [...rows].sort((a, b) => Number(b.position) - Number(a.position) || a.code.localeCompare(b.code));
+  }, [pst]);
+  const statusPrice = useMemo(() => new Map((pst?.symbols || []).map((x) => [x.code, x.price])), [pst]);
+  const priceOf = (code: string) => {
+    const q = quotes[code];
+    if (cursor !== null) return q && q.t <= cursor ? q.price : undefined;
+    return q?.price ?? statusPrice.get(code);
+  };
+  const go = (code: string) => {
+    syncCode(code);
+    if (snap?.symbols.some((s) => s.code === code)) {
+      select(code);
+      if (!staysHere()) setTab('timeline');
+    }
+  };
+
+  let closedBuyAmt = 0;
+  let closedSellAmt = 0;
+  let closedPnl = 0;
+  let closedWins = 0;
+  const byReason = new Map<string, number>();
+  for (const t of closed) {
+    if (t.buyPrice && t.buyPrice > 0) closedBuyAmt += t.buyPrice * t.qty;
+    closedSellAmt += t.price * t.qty;
+    if (Number.isFinite(t.pnlKrw as number)) {
+      closedPnl += t.pnlKrw as number;
+      if ((t.pnlKrw as number) > 0) closedWins += 1;
+    }
+    const r = t.reason || '-';
+    byReason.set(r, (byReason.get(r) || 0) + 1);
+  }
+  const closedMeanPct = closedBuyAmt > 0 ? (closedPnl / closedBuyAmt) * 100 : undefined;
+  const rulePaperMode = control.rulePaperMode;
+  const ruleBuy = control.ruleBuy;
+  const runningPaper = rulePaperMode?.running === 'paper';
+  const runningLive = ruleBuy?.running === 'true';
+  const modeText = !rulePaperMode
+    ? '서버가 규칙 가상 매매 설정을 모릅니다 (서버 코드 갱신 필요)'
+    : runningPaper
+      ? runningLive
+        ? '실행 중인 봇: 실제 + 가상 매매 진행 중 (가상은 같은 조건 · 주문 없음)'
+        : '실행 중인 봇: 가상 매매 진행 중 (주문 없음)'
+      : rulePaperMode.running === null
+        ? `봇이 실행 중이 아닙니다 · 저장된 설정: ${rulePaperMode.effective === 'paper' ? '켜짐' : '꺼짐'}`
+        : '실행 중인 봇: 규칙 가상 매매 꺼짐';
+
+  return (
+    <div className="paper-view">
+      <div className="toolbar">
+        <div className="seg" title="가상 매매 장부: Edge AI 매매 / VWAP 매매 / 규칙 매매 (서버에 따로 기록됩니다)">
+          {PAPER_VIEW_BOOKS.map((b) => (
+            <button key={b} type="button" className={b === 'rule' ? 'on' : ''} onClick={() => pickBook(b)}>
+              {PAPER_VIEW_BOOK_KO[b]}
+            </button>
+          ))}
+        </div>
+        <span className={`badge-mode ${runningPaper ? 'on' : ''}`}>{modeText}</span>
+        {sourceBadge && <span className="chip">{sourceBadge}</span>}
+        {pst?.closeOnly && !stale && (
+          <span className="badge-warn" title="신규 가상 매수는 멈추고 기존에 열린 규칙 가상 보유만 조건대로 청산 중입니다">
+            신규 가상 매수 꺼짐 (기존 보유만 청산)
+          </span>
+        )}
+        {rulePaperMode?.pending && <span className="badge-warn">⚠ 설정이 바뀌었습니다 → r003 재시작 후 적용</span>}
+        <button type="button" className="chip link" title="규칙 매매의 실제 주문 내역: 매매 결과 탭을 규칙 매매로 걸러 엽니다" onClick={() => openResults('rule', 'live')}>
+          실제 매매 결과 →
+        </button>
+        <span className="muted">규칙 매매 조건(r005/r006) 그대로 실시간 가상 체결을 기록합니다 (r033 · 실제 주문 없음).</span>
+      </div>
+      <div className="toolbar">
+        <div className="seg" role="group" aria-label="규칙 매매 조건값">
+          {RULE_VARIANTS.map((v) => (
+            <button key={v} type="button" className={variant === v ? 'on' : ''} onClick={() => setPickedVariant(v)}>
+              {RULE_VARIANT_KO[v]}
+            </button>
+          ))}
+        </div>
+        <label className="check" title={`켜면 손익에서 추정 비용을 뺍니다 (${feeLabel()}) - 보유 중은 지금 판다고 본 비용. 보유 현황 / 매매 결과와 같은 설정`}>
+          <input type="checkbox" checked={net} onChange={(e) => setNet(e.target.checked)} /> 제세금 포함
+        </label>
+      </div>
+      <div className="kpis">
+        <div className="kpi">
+          <span>청산 / 보유</span>
+          <b>{closed.length} / {open.length}</b>
+        </div>
+        <div className="kpi">
+          <span>오늘 매수 / 청산</span>
+          <b className="small">매수 {buys.length}건 · 청산 {closed.length}건</b>
+        </div>
+        <div className="kpi">
+          <span>승률</span>
+          <b>{closed.length ? `${Math.round((closedWins / closed.length) * 100)}% (${closedWins}/${closed.length})` : '-'}</b>
+        </div>
+        <div className="kpi">
+          <span>{net ? '순손익 합계 (제세금 포함)' : '손익 합계 (비용 차감 전)'}</span>
+          <b className={pnlClass(closed.length ? closedPnl : undefined)}>
+            {closed.length ? `${closedMeanPct !== undefined ? `${fmtPct(closedMeanPct)} · ` : ''}${fmtKrw(closedPnl)}` : '-'}
+          </b>
+          {closed.length > 0 && (
+            <small className="nowrap">
+              매수 {fmtInt(Math.round(closedBuyAmt))}원 · 매도 {fmtInt(Math.round(closedSellAmt))}원
+            </small>
+          )}
+        </div>
+        <div className="kpi">
+          <span>청산 사유</span>
+          <b className="small">
+            {[...byReason.entries()].map(([k, n]) => `${k} ${n}`).join(' · ') || '-'}
+          </b>
+        </div>
+      </div>
+      {cursor !== null && <p className="muted">{fmtKstTime(cursor)} 기준 규칙 가상 보유 및 청산 내역</p>}
+
+      <div className="toolbar paper-sec">
+        <div className="seg" role="tablist" aria-label="규칙 가상 매매 구역">
+          {(
+            [
+              ['targets', `가상 매매 대상 (${stRows.length})`],
+              ['open', `가상 보유 (${open.length})`],
+              ['closed', `청산 내역 (${closed.length})`],
+            ] as const
+          ).filter(([k]) => cursor === null || k !== 'targets').map(([k, label]) => (
+            <button key={k} type="button" role="tab" aria-selected={sec === k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {sec === 'targets' && (
+        <>
+          <h4>
+            가상 매매 대상 ({stRows.length})
+            {pst && Number.isFinite(pst.asof) && <span className="muted small"> · {fmtKstTime(pst.asof)} 기준{stale ? ' (오래됨 - 봇이 멈췄거나 장외)' : ''}</span>}
+          </h4>
+          <div className="table-wrap">
+            <ColReset cols={symCols} />
+            <table {...colTable(symCols, 'grid')}>
+              <ColGroup cols={symCols} />
+              <thead>
+                <ColTr cols={symCols} head>
+                  <th>종목<ColGrip cols={symCols} i={0} /></th>
+                  <th className="num">현재가<ColGrip cols={symCols} i={1} /></th>
+                  <th className="num">매수가<ColGrip cols={symCols} i={2} /></th>
+                  <th className="num">수량<ColGrip cols={symCols} i={3} /></th>
+                  <th className="num">총매수액<ColGrip cols={symCols} i={4} /></th>
+                  <th className="num">평가 수익률<ColGrip cols={symCols} i={5} /></th>
+                  <th className="num">평가 손익<ColGrip cols={symCols} i={6} /></th>
+                  <th>상태 / 마지막 판단<ColGrip cols={symCols} i={7} /></th>
+                  <th>보유<ColGrip cols={symCols} i={8} /></th>
+                  <th className="num">확인 시각<ColGrip cols={symCols} i={9} /></th>
+                </ColTr>
+              </thead>
+              <tbody>
+                {stRows.map((x) => {
+                  const pos = open.find((p) => p.code === x.code);
+                  const px = quotes[x.code]?.price ?? x.price;
+                  const evPnl = pos && px && px > 0 ? calcPnlKrw(pos.buyPrice, px, pos.qty, net) : undefined;
+                  const evPct = pos && px && px > 0 ? calcPnlPct(pos.buyPrice, px, pos.qty, net) : undefined;
+                  return (
+                    <ColTr cols={symCols} key={x.code} onClick={() => go(x.code)} onDoubleClick={() => showCode(x.code)} title={DBL_TIP} className={x.position ? 'row-held' : undefined}>
+                      <td>{x.code} {x.name} <NxtTag code={x.code} /></td>
+                      <td className="num">{fmtInt(px)}</td>
+                      <td className="num">{pos ? fmtInt(pos.buyPrice) : '-'}</td>
+                      <td className="num">{pos ? `${fmtInt(pos.qty)}주` : '-'}</td>
+                      <td className="num">{pos ? fmtInt(Math.round(pos.buyPrice * pos.qty)) : '-'}</td>
+                      <td className={`num ${pnlClass(evPct)}`}>{evPct !== undefined ? fmtPct(evPct) : '-'}</td>
+                      <td className={`num ${pnlClass(evPnl)}`}>{fmtKrw(evPnl)}</td>
+                      <td>{RULE_PAPER_STAGE_KO[x.stage] || x.stage || '-'}</td>
+                      <td>{x.position || pos ? '보유' : '-'}</td>
+                      <td className="num mono">{x.at && Number.isFinite(x.at) ? fmtKstTime(x.at) : '-'}</td>
+                    </ColTr>
+                  );
+                })}
+                {!stRows.length && (
+                  <ColTr cols={symCols}>
+                    <td colSpan={10} className="muted center">
+                      {stRes && !stRes.ok
+                        ? stRes.error
+                        : pst
+                          ? '가상 매매 대상이 없습니다.'
+                          : '규칙 가상 매매 상태 파일이 없습니다 (규칙 가상 매매가 꺼져 있거나 아직 실행 전).'}
+                    </td>
+                  </ColTr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {sec === 'open' && (
+        <div className="table-wrap">
+          <ColReset cols={openCols} />
+          <table {...colTable(openCols, 'grid')}>
+            <ColGroup cols={openCols} />
+            <thead>
+              <ColTr cols={openCols} head>
+                <th>매수 시각<ColGrip cols={openCols} i={0} /></th>
+                <th>종목<ColGrip cols={openCols} i={1} /></th>
+                <th className="num">매수가<ColGrip cols={openCols} i={2} /></th>
+                <th className="num">수량<ColGrip cols={openCols} i={3} /></th>
+                <th className="num">총매수액<ColGrip cols={openCols} i={4} /></th>
+                <th className="num">현재가<ColGrip cols={openCols} i={5} /></th>
+                <th className="num">평가 수익률<ColGrip cols={openCols} i={6} /></th>
+                <th className="num">평가 손익<ColGrip cols={openCols} i={7} /></th>
+              </ColTr>
+            </thead>
+            <tbody>
+              {open.length > 0 && (() => {
+                let cost = 0;
+                let krw = 0;
+                let n = 0;
+                let up = 0;
+                let down = 0;
+                for (const p of open) {
+                  const px = priceOf(p.code);
+                  if (!px || px <= 0) continue;
+                  const evK = calcPnlKrw(p.buyPrice, px, p.qty, net);
+                  cost += p.buyPrice * p.qty;
+                  krw += evK;
+                  n += 1;
+                  if (evK > 0) up += 1;
+                  else if (evK < 0) down += 1;
+                }
+                const pct = cost > 0 ? (krw / cost) * 100 : undefined;
+                return (
+                  <ColTr cols={openCols} className="row-total">
+                    <td>합계</td>
+                    <td>{open.length}건 · 이익 {up} / 손실 {down}</td>
+                    <td />
+                    <td />
+                    <td className="num">{cost ? fmtInt(Math.round(cost)) : '-'}</td>
+                    <td />
+                    <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
+                    <td className={`num ${pnlClass(pct)}`}>{n ? fmtKrw(krw) : '-'}</td>
+                  </ColTr>
+                );
+              })()}
+              {open.map((p) => {
+                const px = priceOf(p.code);
+                const evK = px && px > 0 ? calcPnlKrw(p.buyPrice, px, p.qty, net) : undefined;
+                const evP = px && px > 0 ? calcPnlPct(p.buyPrice, px, p.qty, net) : undefined;
+                return (
+                  <ColTr cols={openCols} key={`${p.code}-${p.buyTs}`} onClick={() => go(p.code)} onDoubleClick={() => showCode(p.code)} title={DBL_TIP}>
+                    <td className="mono">{fmtKstTime(p.buyTs)}</td>
+                    <td>
+                      {p.code} {p.name} <NxtTag code={p.code} />
+                      {p.paperSource === 'replay' && <span className="code-tag">리플레이</span>}
+                    </td>
+                    <td className="num">{fmtInt(p.buyPrice)}</td>
+                    <td className="num">{fmtInt(p.qty)}주</td>
+                    <td className="num">{fmtInt(Math.round(p.buyPrice * p.qty))}</td>
+                    <td className="num">{fmtInt(px)}</td>
+                    <td className={`num ${pnlClass(evP)}`}>{fmtPct(evP)}</td>
+                    <td className={`num ${pnlClass(evK)}`}>{fmtKrw(evK)}</td>
+                  </ColTr>
+                );
+              })}
+              {!open.length && (
+                <ColTr cols={openCols}>
+                  <td colSpan={8} className="muted center">열린 규칙 가상 보유가 없습니다.</td>
+                </ColTr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {sec === 'closed' && (
+        <div className="table-wrap">
+          <ColReset cols={doneCols} />
+          <table {...colTable(doneCols, 'grid')}>
+            <ColGroup cols={doneCols} />
+            <thead>
+              <ColTr cols={doneCols} head>
+                <th>매수 시각<ColGrip cols={doneCols} i={0} /></th>
+                <th>매도 시각<ColGrip cols={doneCols} i={1} /></th>
+                <th>종목<ColGrip cols={doneCols} i={2} /></th>
+                <th>구분<ColGrip cols={doneCols} i={3} /></th>
+                <th className="num">매수가<ColGrip cols={doneCols} i={4} /></th>
+                <th className="num">수량<ColGrip cols={doneCols} i={5} /></th>
+                <th className="num">총매수액<ColGrip cols={doneCols} i={6} /></th>
+                <th className="num">매도가<ColGrip cols={doneCols} i={7} /></th>
+                <th className="num">{net ? '순수익률' : '수익률'}<ColGrip cols={doneCols} i={8} /></th>
+                <th className="num">{net ? '순손익' : '손익'}<ColGrip cols={doneCols} i={9} /></th>
+                <th>청산 사유<ColGrip cols={doneCols} i={10} /></th>
+              </ColTr>
+            </thead>
+            <tbody>
+              {closed.length > 0 && (
+                <ColTr cols={doneCols} className="row-total">
+                  <td>합계</td>
+                  <td />
+                  <td>{closed.length}건 · 이익 {closedWins} / 손실 {closed.length - closedWins}</td>
+                  <td />
+                  <td />
+                  <td />
+                  <td className="num">{closedBuyAmt ? fmtInt(Math.round(closedBuyAmt)) : '-'}</td>
+                  <td />
+                  <td className={`num ${pnlClass(closedMeanPct)}`}>{fmtPct(closedMeanPct)}</td>
+                  <td className={`num ${pnlClass(closedPnl)}`}>{fmtKrw(closedPnl)}</td>
+                  <td>{[...byReason].map(([k, n]) => `${k} ${n}`).join(' · ')}</td>
+                </ColTr>
+              )}
+              {closed.map((t, idx) => (
+                <ColTr cols={doneCols} key={`${t.code}-${t.ts}-${idx}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
+                  <td className="mono">{t.buyTs ? fmtKstTime(t.buyTs) : '-'}</td>
+                  <td className="mono">{fmtKstTime(t.ts)}</td>
+                  <td>{t.code} {t.name} <NxtTag code={t.code} /></td>
+                  <td>{t.paperSource === 'replay' ? '리플레이' : '실시간'}</td>
+                  <td className="num">{fmtInt(t.buyPrice)}</td>
+                  <td className="num">{fmtInt(t.qty)}주</td>
+                  <td className="num">{t.buyPrice ? fmtInt(Math.round(t.buyPrice * t.qty)) : '-'}</td>
+                  <td className="num">{fmtInt(t.price)}</td>
+                  <td className={`num ${pnlClass(t.pnlPct)}`}>{fmtPct(t.pnlPct)}</td>
+                  <td className={`num ${pnlClass(t.pnlKrw)}`}>{fmtKrw(t.pnlKrw)}</td>
+                  <td className="reason">{t.reason}</td>
+                </ColTr>
+              ))}
+              {!closed.length && (
+                <ColTr cols={doneCols}>
+                  <td colSpan={11} className="muted center">청산된 규칙 가상 거래가 없습니다.</td>
+                </ColTr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: PaperViewBook) => void }) {
   const paperSymCols = useColWidths('autoboth.cols.paperSymCols', 13);
   const paperOpenCols = useColWidths('autoboth.cols.paperOpenCols', 12);
   const paperDoneCols = useColWidths('autoboth.cols.paperDoneCols3', 12);
   const snap = useStore((s) => s.snapshot);
   const status = useStore((s) => s.status);
-  // [2026-11-27] which paper book: the Edge AI trade or the VWAP trade (their own files on the server)
-  // (in the store since 2026-11-27 so 매매 결과 / 제어 can open a book)
-  const book: PaperBook = useStore((s) => s.paperBook);
-  const pickBook = useStore((s) => s.setPaperBook);
   const openResults = useStore((s) => s.openResults);
   const edgeMode = useStore((s) => s.control.paper);
   const vwapMode = useStore((s) => s.control.vwapMode);
@@ -325,10 +760,10 @@ export function PaperView() {
   return (
     <div className="paper-view">
       <div className="toolbar">
-        <div className="seg" title="가상 매매 장부: Edge AI 매매 / VWAP 매매 (서버에 따로 기록됩니다)">
-          {PAPER_BOOKS.map((b) => (
+        <div className="seg" title="가상 매매 장부: Edge AI 매매 / VWAP 매매 / 규칙 매매 (서버에 따로 기록됩니다)">
+          {PAPER_VIEW_BOOKS.map((b) => (
             <button key={b} type="button" className={book === b ? 'on' : ''} onClick={() => pickBook(b)}>
-              {PAPER_BOOK_KO[b]}
+              {PAPER_VIEW_BOOK_KO[b]}
             </button>
           ))}
         </div>
@@ -344,7 +779,7 @@ export function PaperView() {
         {book === 'vwap' && vwapLiveRunning && <span className="badge-warn">실제 주문 내역은 매매 결과 탭에 있습니다</span>}
         {book === 'edge' && realEdge && <span className="badge-warn">매매 방식이 Edge AI(실제 주문)입니다 - 가상 매매는 돌지 않고, 실제 내역은 매매 결과 탭에 있습니다</span>}
         {book === 'edge' && liveEdge && !realEdge && <span className="badge-warn">Edge AI 실제 매매 중 - 실제 주문 내역은 이 창이 아니라 매매 결과 탭에 있습니다</span>}
-        <button type="button" className="chip link" title={`${PAPER_BOOK_KO[book]}의 실제 주문 내역: 매매 결과 탭을 이 매매 방식으로 걸러 엽니다`} onClick={() => openResults(book, 'live')}>
+        <button type="button" className="chip link" title={`${PAPER_VIEW_BOOK_KO[book]}의 실제 주문 내역: 매매 결과 탭을 이 매매 방식으로 걸러 엽니다`} onClick={() => openResults(book, 'live')}>
           실제 매매 결과 →
         </button>
         <span className="muted">Edge AI 확률만으로 판단한 가상 매수/매도 기록입니다. 실제 주문·계좌와 무관합니다. 켜고 끄기는 제어 탭.</span>

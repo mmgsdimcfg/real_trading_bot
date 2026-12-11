@@ -97,6 +97,8 @@ export const api = {
   saveText: (defaultName: string, text: string): Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }> => ipcRenderer.invoke('file:saveText', defaultName, text),
   /** [2026-11-27] results per trading method and mode of every day in [from, to] (YYYYMMDD); budget = per-order KRW for paper sizing */
   getRulePaper: (date: string): Promise<import('../shared/ruleReplay').RulePaperBooks> => ipcRenderer.invoke('rulePaper:get', date),
+  getRulePaperStatus: (date: string, variant?: 'normal' | 'extended'): Promise<{ ok: boolean; status: import('../shared/ruleReplay').RulePaperStatus | null; error?: string }> =>
+    ipcRenderer.invoke('rulePaper:status', date, variant),
   runRulePaper: (date: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('rulePaper:run', date),
   getRangeResults: (from: string, to: string, budget?: number): Promise<RangeResults> => ipcRenderer.invoke('results:range', from, to, budget),
   /** [2026-11-19] status of every paper-traded symbol of a day (server r022; null = no status file) */

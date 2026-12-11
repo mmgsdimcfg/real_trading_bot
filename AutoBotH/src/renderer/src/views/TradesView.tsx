@@ -633,7 +633,7 @@ export function TradesView() {
               <button type="button" aria-pressed={fillScope === 'completed'} className={fillScope === 'completed' ? 'on' : ''} onClick={() => setFillScope('completed')}>청산 완료</button>
               <button type="button" aria-pressed={fillScope === 'all'} className={fillScope === 'all' ? 'on' : ''} onClick={() => setFillScope('all')}>전체 체결</button>
             </div>
-            {orderMode !== 'live' && (filter === 'edge' || filter === 'vwap') && (
+            {orderMode !== 'live' && (filter === 'edge' || filter === 'vwap' || filter === 'rule') && (
               <button type="button" className="chip link" onClick={() => openResults(filter, 'paper')}>가상 매매 탭 →</button>
             )}
           </div>

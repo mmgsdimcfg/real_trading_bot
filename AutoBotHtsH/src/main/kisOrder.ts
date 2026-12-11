@@ -85,12 +85,29 @@ export class KisTrader implements Trader {
   }
 
   async openOrders(): Promise<OpenOrder[]> {
-    if (this.client.env === 'paper') {
-      const r = await this.client.trade('daily_ccld', dailyOpenParams(this.acct, kstYmd()));
-      return toOpenOrders(r.output1);
+    const out: OpenOrder[] = [];
+    const seen = new Set<string>();
+    let fk = '';
+    let nk = '';
+    let cont = '';
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const r =
+        this.client.env === 'paper'
+          ? await this.client.trade('daily_ccld', dailyOpenParams(this.acct, kstYmd(), fk, nk), cont)
+          : await this.client.trade('psbl_rvsecncl', openOrderParams(this.acct, fk, nk), cont);
+      const batch = toOpenOrders(this.client.env === 'paper' ? r.output1 : r.output);
+      for (const o of batch) {
+        if (seen.has(o.no)) continue;
+        seen.add(o.no);
+        out.push(o);
+      }
+      if (r.trCont !== 'F' && r.trCont !== 'M') break;
+      fk = r.ctx?.fk || '';
+      nk = r.ctx?.nk || '';
+      if (!nk.trim()) break;
+      cont = 'N';
     }
-    const r = await this.client.trade('psbl_rvsecncl', openOrderParams(this.acct));
-    return toOpenOrders(r.output);
+    return out.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
   }
 
   async fills(): Promise<Fill[]> {

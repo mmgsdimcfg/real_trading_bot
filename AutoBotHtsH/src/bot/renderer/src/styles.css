@@ -1564,3 +1564,13 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tl-raw-pop-h b { flex: 1; }
 .tl-raw-pop pre { margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 12px; user-select: text; -webkit-user-select: text; }
 .tl-side .ind-chip + .ind-chip { display: none; }
+/* [2026-12-11] 일일 손실 한도 게이지 + API/연결 진단 요약 */
+.loss-gauge { gap: 12px; flex-wrap: wrap; }
+.lg-title { font-size: 12.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.loss-bar { flex: 1 1 160px; max-width: 260px; height: 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.loss-fill { height: 100%; border-radius: 999px; background: var(--st-ok, #34a853); transition: width 150ms ease; }
+.loss-gauge.lg-warn .loss-fill { background: #e09f24; }
+.loss-gauge.lg-danger .loss-fill, .loss-gauge.lg-breached .loss-fill { background: var(--st-fail); }
+.lg-nums { font-size: 13px; white-space: nowrap; }
+.diag-grid { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; align-items: center; }
+.diag-doc { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }

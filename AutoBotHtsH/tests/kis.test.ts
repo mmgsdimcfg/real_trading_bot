@@ -260,3 +260,46 @@ describe('trade identity', () => {
     expect(addRealtimeTrade(seeded, t(117.82))).toHaveLength(1);
   });
 });
+
+describe('KisClient telemetry stats', () => {
+  it('tracks calls, per-API counts, EGW00201 rate limits, token reissues and errors without leaking keys', async () => {
+    const { KisClient } = await import('../src/main/kisClient');
+    const origFetch = globalThis.fetch;
+    let step = 0;
+    globalThis.fetch = (async () => {
+      step++;
+      if (step === 1) {
+        return new Response(JSON.stringify({ access_token: 'tok-1', expires_in: 86400 }), { status: 200 });
+      }
+      if (step === 2) {
+        return new Response(JSON.stringify({ rt_cd: '1', msg_cd: 'EGW00201', msg1: '초당 거래건수 초과' }), { status: 200 });
+      }
+      if (step === 3) {
+        return new Response(JSON.stringify({ rt_cd: '0', output: { stck_prpr: '70000' } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ rt_cd: '1', msg_cd: 'EGW99999', msg1: 'bad request' }), { status: 400 });
+    }) as typeof fetch;
+    try {
+      const client = new KisClient(
+        { env: 'real', appKey: 'APPKEY123456789012', appSecret: 'APPSECRET1234567890' },
+        { load: () => null, save: () => undefined },
+      );
+      await client.get('inquire_price', { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: '005930' });
+      await expect(client.get('inquire_price', { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: '005930' })).rejects.toThrow('bad request');
+      const s = client.stats();
+      expect(s.env).toBe('real');
+      expect(s.authReissues).toBe(1);
+      expect(s.calls).toBe(3);
+      expect(s.callsByApi.inquire_price).toBe(3);
+      expect(s.rateLimitHits).toBe(1);
+      expect(s.errors).toBe(1);
+      expect(s.lastError).toContain('EGW99999');
+      const json = JSON.stringify(s);
+      expect(json).not.toContain('APPKEY123456789012');
+      expect(json).not.toContain('APPSECRET1234567890');
+      expect(json).not.toContain('tok-1');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }, 10000);
+});
