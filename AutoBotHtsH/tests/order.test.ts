@@ -5,6 +5,7 @@ import {
   maskAccount,
   onTick,
   openOrderParams,
+  ordDvsn,
   orderBody,
   orderProblem,
   orderText,
@@ -319,5 +320,40 @@ describe('[2026-12-01] order exchange (KRX / NXT)', () => {
     const list = await trader.openOrders();
     expect(calls).toEqual(['|', 'N|NK1']);
     expect(list.map((o) => o.no)).toEqual(['002', '001']);
+  });
+});
+
+describe('[2026-12-12] KRX additional order types (#6)', () => {
+  it('encodes all 6 order types, skips price checks on best_limit, and restricts NXT to limit', () => {
+    expect(ordDvsn('limit')).toBe('00');
+    expect(ordDvsn('market')).toBe('01');
+    expect(ordDvsn('cond_limit')).toBe('02');
+    expect(ordDvsn('best_limit')).toBe('03');
+    expect(ordDvsn('ioc_limit')).toBe('11');
+    expect(ordDvsn('fok_limit')).toBe('12');
+
+    expect(orderProblem({ code: '005930', side: 'buy', type: 'best_limit', qty: 2, price: 0 })).toBe('');
+    expect(orderProblem({ code: '005930', side: 'buy', type: 'cond_limit', qty: 2, price: 0 })).toContain('가격');
+    expect(orderProblem({ code: '005930', side: 'buy', type: 'ioc_limit', qty: 2, price: 70000 })).toBe('');
+    expect(orderBody(acct, { code: '005930', side: 'buy', type: 'best_limit', qty: 3, price: 70000 }).ORD_UNPR).toBe('0');
+    expect(orderBody(acct, { code: '005930', side: 'buy', type: 'ioc_limit', qty: 3, price: 70000 }).ORD_DVSN).toBe('11');
+    expect(psblOrderParams(acct, '005930', 'best_limit', 70000).ORD_DVSN).toBe('01');
+    expect(orderText({ code: '005930', side: 'buy', type: 'best_limit', qty: 3, price: 0 })).toContain('최유리지정가');
+    expect(venueProblem({ type: 'ioc_limit' }, 'NXT')).toContain('지정가');
+    expect(venueProblem({ type: 'ioc_limit' }, 'KRX')).toBe('');
+  });
+
+  it('handles best_limit / ioc_limit / fok_limit / cond_limit in DemoTrader', async () => {
+    const dt = new DemoTrader(async () => 70000, () => '삼성전자');
+    await dt.place({ code: '005930', side: 'buy', type: 'best_limit', qty: 5, price: 0 });
+    expect((await dt.fills())[0].qty).toBe(5);
+    // IOC below market does not rest on book
+    await dt.place({ code: '005930', side: 'buy', type: 'ioc_limit', qty: 2, price: 69000 });
+    expect(await dt.openOrders()).toHaveLength(0);
+    // Conditional limit rests on book when not crossing
+    await dt.place({ code: '005930', side: 'buy', type: 'cond_limit', qty: 2, price: 69000 });
+    const open = await dt.openOrders();
+    expect(open).toHaveLength(1);
+    expect(open[0].type).toBe('cond_limit');
   });
 });

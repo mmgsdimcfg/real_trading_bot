@@ -23,6 +23,7 @@ import { Login } from './components/Login';
 import { installEdgeScrollbars } from './edgeScrollbars';
 import { installDetailsAutoClose } from './hooks';
 import { BotConfirm, BotStatusDetails } from './windows/BotWindow';
+import { isInputTarget, matchShortcut } from '../../shared/shortcuts';
 
 export function App() {
   const auth = useStore((s) => s.auth);
@@ -53,6 +54,39 @@ export function App() {
     };
   }, []);
   const loggedIn = auth?.status === 'in';
+
+  useEffect(() => {
+    if (!loggedIn) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const act = matchShortcut({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        inInput: isInputTarget(e.target),
+      });
+      if (!act) return;
+      e.preventDefault();
+      if (act === 'focusSearch') {
+        const inp = document.querySelector<HTMLInputElement>('.main-tb .sym-search input');
+        inp?.focus();
+        inp?.select();
+        return;
+      }
+      const st = useStore.getState();
+      const activeCode = st.wins.find((w) => w.id === st.active)?.code || st.lastCode;
+      if (act.startsWith('win:')) {
+        const t = act.slice(4) as 'chart' | 'quote' | 'order' | 'watch';
+        st.open(t, { code: activeCode });
+      } else if (act.startsWith('bot:')) {
+        const b = act.slice(4) as 'control' | 'positions' | 'trades' | 'paper';
+        st.openBot(b);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [loggedIn]);
 
   // [2026-11-20] scrollbars appear at the edge under the cursor
   useEffect(() => installEdgeScrollbars(), []);

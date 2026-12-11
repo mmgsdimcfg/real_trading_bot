@@ -48,6 +48,7 @@ import { peek, put } from '../dataCache';
 import { paperKrw, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
 import { liveNotes, unitInfos } from '../../../shared/methodUnits';
 import { completedTradeRows, hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
+import { tradesRowsCsv } from '../../../shared/csvExport';
 
 /** how often a range that contains the live day is read again */
 const RANGE_REFRESH_MS = 15000;
@@ -483,7 +484,23 @@ export function TradesView() {
             </>
           )}
           {period === 'day' ? (
-            <span className="muted small">{day ? `${ymdDash(day)} 하루` : ''}</span>
+            <>
+              <span className="muted small">{day ? `${ymdDash(day)} 하루` : ''}</span>
+              <button
+                type="button"
+                className="chip link"
+                disabled={!orderRows.length}
+                title="선택한 범위의 당일 체결 목록을 CSV 파일로 저장합니다"
+                onClick={() =>
+                  void window.api
+                    .saveText(`매매내역_${day || 'today'}${net ? '_제세금포함' : ''}.csv`, tradesRowsCsv(orderRows, net))
+                    .then((r) => setCsvMsg(r.ok ? `저장했습니다: ${r.path}` : r.canceled ? '' : `저장하지 못했습니다: ${r.error || '오류'}`))
+                }
+              >
+                CSV 내보내기
+              </button>
+              {csvMsg && <span className="muted small">{csvMsg}</span>}
+            </>
           ) : (
             <>
               <button type="button" className="chip link" disabled={!range || rangeBusy} onClick={() => setRangeRev((n) => n + 1)}>

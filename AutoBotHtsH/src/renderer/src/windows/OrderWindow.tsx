@@ -35,10 +35,11 @@ import { NxtMark } from '../components/NxtTag';
 import { useStore as useBotStore } from '../../../bot/renderer/src/store';
 import { peek as peekBot, put as putBot } from '../../../bot/renderer/src/dataCache';
 import type { HoldingsDoc } from '../../../bot/shared/control';
+import { fillsRowsCsv } from '../../../bot/shared/csvExport';
 import { feeLabel, tradeCosts } from '../../../bot/shared/fees';
 import { SymbolSearch } from '../components/SymbolSearch';
 import type { OrderBook, Quote } from '../../../shared/kis';
-import { orderProblem, reviseProblem, stepPrice, tickSize, type Balance, type Buyable, type Fill, type OpenOrder, type OrderSide, type OrderState, type OrderType } from '../../../shared/order';
+import { ORDER_TYPE_KO, orderNeedsPrice, orderProblem, reviseProblem, stepPrice, tickSize, type Balance, type Buyable, type Fill, type OpenOrder, type OrderSide, type OrderState, type OrderType } from '../../../shared/order';
 import { arrow, fmtInt, fmtPct, signOf, upDown } from '../lib';
 
 const digits = (s: string) => s.replace(/[^\d]/g, '');
@@ -184,7 +185,7 @@ export function OrderWindow({ win }: { win: Win }) {
   const qtyNum = toNum(qty);
   const [sess, setSess] = useState(0);
   useEffect(() => setSess((n) => n + 1), [st]);
-  const buyKey = `${mode}|${env}|${sess}|${code}|${type}|${type === 'market' ? 0 : priceNum}`;
+  const buyKey = `${mode}|${env}|${sess}|${code}|${type}|${!orderNeedsPrice(type) ? 0 : priceNum}`;
   const buyGen = useRef(0);
   const buyKeyNow = useRef(buyKey);
   buyKeyNow.current = buyKey;
@@ -264,16 +265,91 @@ export function OrderWindow({ win }: { win: Win }) {
   }, [code, live?.price, edit]);
 
   // ---- account data: balance / open orders polled while the window is shown, the buyable amount on every price change ----
+  const acctSessionKey = `${mode || ''}|${env || ''}|${st?.account || ''}`;
+  const prevOpenRef = useRef<{ key: string; map: Map<string, OpenOrder> } | null>(null);
+  const manualCancelRef = useRef(new Set<string>());
+
   const loadAccount = useCallback(async () => {
     // today's fills only while their tab is shown (one more account call)
     const gen = acctGen.current;
     const [b, o, f] = await Promise.all([window.hts.orderBalance(), window.hts.orderOpen(), tab === 'fills' ? window.hts.orderFills() : null]);
     if (gen !== acctGen.current) return; // asked for the previous mode / server
     if (b.ok) setBal(b.data);
-    if (o.ok) setOpen(o.data);
+    if (o.ok) {
+      setOpen(o.data);
+      const nextMap = new Map(o.data.map((x) => [x.no, x]));
+      if (!prevOpenRef.current || prevOpenRef.current.key !== acctSessionKey) {
+        prevOpenRef.current = { key: acctSessionKey, map: nextMap };
+        manualCancelRef.current.clear();
+      } else {
+        const prevMap = prevOpenRef.current.map;
+        const partialFills: OpenOrder[] = [];
+        const vanished: OpenOrder[] = [];
+        for (const [no, prev] of prevMap) {
+          const cur = nextMap.get(no);
+          if (cur) {
+            if (cur.filled > prev.filled) partialFills.push(cur);
+          } else if (!manualCancelRef.current.has(no)) {
+            vanished.push(prev);
+          }
+        }
+        let fillLookup = f?.ok ? f.data : null;
+        if (vanished.length && !fillLookup) {
+          const fr = await window.hts.orderFills().catch(() => null);
+          if (gen === acctGen.current && fr?.ok) {
+            fillLookup = fr.data;
+            setFills(fr.data);
+          }
+        }
+        const byNo = new Map((fillLookup || []).map((fl) => [fl.no, fl]));
+        const notifyFill = (no: string, symCode: string, symName: string, sideOrd: OrderSide, title: string, detail: string) => {
+          setMsg({ ok: true, text: `체결 알림: ${title}` });
+          void window.hts.botAlertNotify?.({
+            id: `limitFill:${no}:${Date.now()}`,
+            key: `limitFill:${no}:${sideOrd}:${title}`,
+            kind: 'tradeFill',
+            at: Date.now(),
+            code: symCode,
+            title,
+            detail,
+            severity: 'info',
+          });
+        };
+        for (const cur of partialFills) {
+          const sideLabel = cur.side === 'buy' ? '매수' : '매도';
+          notifyFill(
+            `${cur.no}:${cur.filled}`,
+            cur.code,
+            cur.name,
+            cur.side,
+            `${cur.name || cur.code} ${sideLabel} 부분체결 ${fmtInt(cur.filled)}/${fmtInt(cur.qty)}주`,
+            `${fmtInt(cur.price)}원 지정가 · 잔여 ${fmtInt(cur.remain)}주`,
+          );
+        }
+        for (const old of vanished) {
+          const matched = byNo.get(old.no);
+          if (!matched && fillLookup) continue; // cancelled outside this form
+          const sideLabel = old.side === 'buy' ? '매수' : '매도';
+          const fillPx = matched?.price || old.price;
+          const fillQty = matched?.qty || old.qty;
+          notifyFill(
+            old.no,
+            old.code,
+            old.name,
+            old.side,
+            `${old.name || old.code} ${sideLabel} 전량체결 ${fmtInt(fillQty)}주`,
+            `체결가 ${fmtInt(fillPx)}원 (주문 ${old.no})`,
+          );
+        }
+        for (const no of Array.from(manualCancelRef.current)) {
+          if (!nextMap.has(no)) manualCancelRef.current.delete(no);
+        }
+        prevOpenRef.current = { key: acctSessionKey, map: nextMap };
+      }
+    }
     if (f?.ok) setFills(f.data);
     setLoadErr(b.ok ? (o.ok ? (f && !f.ok ? f.error : '') : o.error) : b.error);
-  }, [tab]);
+  }, [tab, acctSessionKey]);
   useEffect(() => {
     if (!ready || win.min) return;
     void loadAccount();
@@ -283,11 +359,11 @@ export function OrderWindow({ win }: { win: Win }) {
   const loadBuyable = useCallback(async () => {
     if (buyKey !== buyKeyNow.current) return;
     const gen = ++buyGen.current;
-    const r = await window.hts.orderBuyable(code, type, type === 'market' ? 0 : priceNum);
+    const r = await window.hts.orderBuyable(code, type, !orderNeedsPrice(type) ? 0 : priceNum);
     if (gen === buyGen.current) setBuyableRes({ key: buyKey, data: r.ok ? r.data : null });
   }, [code, type, priceNum, buyKey]);
   useEffect(() => {
-    if (!ready || side !== 'buy' || (type === 'limit' && !(priceNum > 0))) return;
+    if (!ready || side !== 'buy' || (orderNeedsPrice(type) && !(priceNum > 0))) return;
     const id = window.setTimeout(() => void loadBuyable(), 400);
     return () => window.clearTimeout(id);
   }, [ready, side, type, priceNum, loadBuyable]);
@@ -339,7 +415,7 @@ export function OrderWindow({ win }: { win: Win }) {
   const fillSum = useMemo(() => (fills || []).reduce((s, f) => ({ ...s, [f.side]: s[f.side] + f.amount }), { buy: 0, sell: 0 }), [fills]);
   const costSum = useMemo(() => (bal?.holdings || []).reduce((s, h) => s + h.avgPrice * h.qty, 0), [bal]);
   const maxQty = edit ? edit.remain : side === 'buy' ? buyable?.qty ?? 0 : holding?.sellable ?? 0;
-  const unit = type === 'market' ? live?.price || 0 : priceNum;
+  const unit = !orderNeedsPrice(type) ? live?.price || 0 : priceNum;
   const amount = unit * qtyNum;
 
   const problem = edit
@@ -371,7 +447,7 @@ export function OrderWindow({ win }: { win: Win }) {
         await after(r.ok, r.ok ? `정정 접수 - 주문번호 ${r.data.no}` : r.error);
         if (r.ok) setEdit(null);
       } else {
-        const r = await window.hts.orderPlace({ code, side, type, qty: qtyNum, price: type === 'market' ? 0 : priceNum });
+        const r = await window.hts.orderPlace({ code, side, type, qty: qtyNum, price: !orderNeedsPrice(type) ? 0 : priceNum });
         await after(r.ok, r.ok ? `${side === 'buy' ? '매수' : '매도'} 주문 접수 - 주문번호 ${r.data.no}` : r.error);
         if (r.ok) setQty('');
       }
@@ -383,8 +459,10 @@ export function OrderWindow({ win }: { win: Win }) {
     if (busy) return;
     setBusy(true);
     setMsg(null);
+    manualCancelRef.current.add(o.no);
     try {
       const r = await window.hts.orderRevise({ no: o.no, branch: o.branch, kind: 'cancel', type: o.type, price: 0, qty: o.remain, venue: o.venue, code: o.code, side: o.side });
+      if (!r.ok) manualCancelRef.current.delete(o.no);
       await after(r.ok, r.ok ? `취소 접수 - 주문번호 ${r.data.no}` : r.error);
       if (edit?.no === o.no) setEdit(null);
     } finally {
@@ -395,9 +473,12 @@ export function OrderWindow({ win }: { win: Win }) {
     if (busy || !open.length) return;
     setBusy(true);
     setMsg(null);
+    const tracked = open.map((o) => o.no);
+    for (const no of tracked) manualCancelRef.current.add(no);
     try {
       const r = await window.hts.orderCancelAll();
       if (!r.ok) {
+        for (const no of tracked) manualCancelRef.current.delete(no);
         await after(false, r.error);
         return;
       }
@@ -523,29 +604,45 @@ export function OrderWindow({ win }: { win: Win }) {
           )}
           <div className="ord-rows">
             <span>유형</span>
-            <span className="seg">
-              <button className={type === 'limit' ? 'on' : ''} onClick={() => setType('limit')}>
-                지정가
-              </button>
-              <button className={type === 'market' ? 'on' : ''} disabled={!!edit} onClick={() => setType('market')}>
-                시장가
-              </button>
+            <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+              <span className="seg" style={{ flex: 1 }}>
+                <button className={type === 'limit' ? 'on' : ''} onClick={() => setType('limit')}>
+                  지정가
+                </button>
+                <button className={type === 'market' ? 'on' : ''} disabled={!!edit} onClick={() => setType('market')}>
+                  시장가
+                </button>
+              </span>
+              <select
+                aria-label="KRX 추가 주문 유형"
+                disabled={!!edit}
+                value={type === 'limit' || type === 'market' ? '' : type}
+                onChange={(e) => e.target.value && setType(e.target.value as OrderType)}
+                title="KRX 추가 주문 유형 (조건부지정가 · 최유리지정가 · IOC · FOK)"
+                style={{ width: 'auto', minWidth: 96 }}
+              >
+                <option value="">추가유형 ▾</option>
+                <option value="cond_limit">조건부지정가</option>
+                <option value="best_limit">최유리지정가</option>
+                <option value="ioc_limit">IOC지정가</option>
+                <option value="fok_limit">FOK지정가</option>
+              </select>
             </span>
             <span>가격</span>
             <span className="ord-step">
-              <button disabled={type === 'market' || !(priceNum || stepBase)} onClick={() => ((priced.current = code), setPrice(String(stepPrice(priceNum || stepBase, -1))))} title="한 호가 아래">
+              <button disabled={!orderNeedsPrice(type) || !(priceNum || stepBase)} onClick={() => ((priced.current = code), setPrice(String(stepPrice(priceNum || stepBase, -1))))} title="한 호가 아래">
                 −
               </button>
               <input
                 className="num"
                 inputMode="numeric"
-                disabled={type === 'market'}
-                value={type === 'market' ? '' : price === '' ? '' : Number(price).toLocaleString('ko-KR')}
-                placeholder={type === 'market' ? '시장가' : '가격'}
+                disabled={!orderNeedsPrice(type)}
+                value={!orderNeedsPrice(type) ? '' : price === '' ? '' : Number(price).toLocaleString('ko-KR')}
+                placeholder={!orderNeedsPrice(type) ? ORDER_TYPE_KO[type] : '가격'}
                 onChange={(e) => ((priced.current = code), setPrice(digits(e.target.value)))}
                 onKeyDown={(e) => e.key === 'Enter' && void submit()}
               />
-              <button disabled={type === 'market' || !(priceNum || stepBase)} onClick={() => ((priced.current = code), setPrice(String(stepPrice(priceNum || stepBase, 1))))} title="한 호가 위">
+              <button disabled={!orderNeedsPrice(type) || !(priceNum || stepBase)} onClick={() => ((priced.current = code), setPrice(String(stepPrice(priceNum || stepBase, 1))))} title="한 호가 위">
                 +
               </button>
               <u>원</u>
@@ -612,7 +709,7 @@ export function OrderWindow({ win }: { win: Win }) {
           {!edit && venue && venue.code === code && (
             <p className={`ord-venue${venue.venue === 'NXT' ? ' nxt' : ''}`} title="NXT 거래 가능 종목은 NXT 프리마켓(08:00~08:50) · 애프터마켓(15:40~20:00)에 NXT로, 그 밖에는 KRX로 주문합니다">
               주문 시장 <b>{venue.label}</b>
-              {venue.venue === 'NXT' && type === 'market' ? <span className="bad"> · NXT 는 지정가만</span> : null}
+              {venue.venue === 'NXT' && type !== 'limit' ? <span className="bad"> · NXT 는 지정가만</span> : null}
             </p>
           )}
           {botConflict && (
@@ -667,6 +764,23 @@ export function OrderWindow({ win }: { win: Win }) {
               onClick={() => void cancelAll()}
             >
               미체결 전체 취소
+            </button>
+          )}
+          {tab === 'fills' && window.api?.saveText && (
+            <button
+              className="mini"
+              disabled={!fills?.length}
+              title="오늘 체결 내역을 CSV 파일로 저장합니다"
+              onClick={() => {
+                if (!fills?.length) return;
+                const ymd = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
+                void window.api.saveText(`계좌체결_${ymd}.csv`, fillsRowsCsv(fills)).then((r) => {
+                  if (r.ok) setMsg({ ok: true, text: `CSV 저장 완료: ${r.path}` });
+                  else if (!r.canceled) setMsg({ ok: false, text: `CSV 저장 실패: ${r.error || '오류'}` });
+                });
+              }}
+            >
+              CSV 저장
             </button>
           )}
           <button className="mini" disabled={!ready} onClick={() => void loadAccount()}>

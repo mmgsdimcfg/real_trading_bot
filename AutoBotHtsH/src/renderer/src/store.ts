@@ -38,6 +38,7 @@ import type { AuthState } from '../../preload/index';
 import type { OrderBook, Quote, TradeTick } from '../../shared/kis';
 import { addRealtimeTrades, mergeTrades } from '../../shared/live';
 import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, syncAlarmTab, undoSelectionEdits } from '../../shared/watchPicks';
+import { normalizeCustomPresets, PRESET_MAX, type LayoutPreset } from '../../shared/layoutPresets';
 import { todayAlerts } from './components/AlarmMark';
 
 const METHOD_KO: Record<'rule' | 'edge' | 'vwap', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
@@ -250,6 +251,11 @@ interface State {
   setFontPt: (pt: number) => void;
   /** [2026-11-20] the open symbol windows (chart / current price / info / news) show `code`; nothing is opened */
   followCode: (code: string) => void;
+  /** [2026-12-12] #8 custom workspace layout presets */
+  customPresets: LayoutPreset[];
+  applyPreset: (preset: LayoutPreset) => void;
+  savePreset: (name: string) => boolean;
+  deletePreset: (id: string) => void;
 }
 
 const LAYOUT_KEY = 'htsh.layout.v1';
@@ -299,6 +305,7 @@ export const displayedWin = (w: Win, a: Area): Win => (a.w > 0 && a.h > 0 ? clam
 const initial = loadLayout();
 
 const WATCH_KEY = 'htsh.watch.v1';
+const PRESETS_KEY = 'htsh.layout.presets.v1';
 const THEME_KEY = 'htsh.theme';
 const FONT_KEY = 'autobothtsh.fontPt';
 export const FONT_PTS = [8, 9, 10, 11, 12, 13, 14];
@@ -353,6 +360,22 @@ function loadTheme(): Theme {
 export function applyTheme(t: Theme): void {
   if (t === 'system') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
+}
+
+function loadCustomPresets(): LayoutPreset[] {
+  try {
+    return normalizeCustomPresets(JSON.parse(localStorage.getItem(PRESETS_KEY) || 'null'));
+  } catch {
+    return [];
+  }
+}
+
+function persistCustomPresets(list: LayoutPreset[]): void {
+  try {
+    localStorage.setItem(PRESETS_KEY, JSON.stringify(list));
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 export const useStore = create<State>()((set, get) => {
@@ -643,6 +666,64 @@ export const useStore = create<State>()((set, get) => {
       } catch {
         /* storage unavailable */
       }
+    },
+    customPresets: loadCustomPresets(),
+    applyPreset: (preset) => {
+      const s = get();
+      let z = s.zTop;
+      const wins: Win[] = [];
+      for (const pw of preset.wins) {
+        const type = pw.type as WinType;
+        if (!WIN_TITLE[type]) continue;
+        const w = clampWin(
+          {
+            id: newId(),
+            type,
+            x: pw.x,
+            y: pw.y,
+            w: pw.w,
+            h: pw.h,
+            z: ++z,
+            min: !!pw.min,
+            max: !!pw.max,
+            link: pw.link ?? 0,
+            code: s.lastCode,
+            opts: {},
+          },
+          s.area,
+        );
+        wins.push(w);
+      }
+      const nextWins = onePerKind(wins);
+      commit({ wins: nextWins, active: nextWins.length ? nextWins[nextWins.length - 1].id : null, zTop: z });
+    },
+    savePreset: (name) => {
+      const trimmed = String(name || '').trim().slice(0, 32);
+      const curWins = get().wins;
+      if (!trimmed || !curWins.length) return false;
+      const preset: LayoutPreset = {
+        id: `p${Date.now().toString(36)}`,
+        name: trimmed,
+        wins: curWins.map((w) => ({
+          type: w.type,
+          x: w.x,
+          y: w.y,
+          w: w.w,
+          h: w.h,
+          ...(w.link ? { link: w.link } : {}),
+          ...(w.min ? { min: true } : {}),
+          ...(w.max ? { max: true } : {}),
+        })),
+      };
+      const next = [preset, ...get().customPresets.filter((p) => p.name !== trimmed)].slice(0, PRESET_MAX);
+      set({ customPresets: next });
+      persistCustomPresets(next);
+      return true;
+    },
+    deletePreset: (id) => {
+      const next = get().customPresets.filter((p) => p.id !== id);
+      set({ customPresets: next });
+      persistCustomPresets(next);
     },
   };
 });

@@ -29,6 +29,7 @@ import { useStore, type Win } from '../store';
 import { mergeTrades } from '../../../shared/live';
 import { useCall, useOutsideClose, useRealtime, useSymbol } from '../hooks';
 import { WatchStar } from './ListWindows';
+import { PriceAlertBell } from '../components/PriceAlertBell';
 import { NxtMark } from '../components/NxtTag';
 import { SymbolSearch } from '../components/SymbolSearch';
 import type { OrderBook, Quote, TradeTick } from '../../../shared/kis';
@@ -217,6 +218,7 @@ export function QuoteWindow({ win }: { win: Win }) {
         <div className="q-id">
           <SymbolSearch compact value={code} onPick={(c) => setCode(win.id, c)} />
           <b className="q-name">{sym?.name || live.raw?.hts_kor_isnm || code}</b> <span className="mono muted">{code}</span> {sym?.nxt && <NxtMark />} <WatchStar code={code} />{' '}
+          <PriceAlertBell code={code} name={sym?.name || live.raw?.hts_kor_isnm || code} price={live.price} />{' '}
           <span className="muted small">
             {live.market} {live.sector}
           </span>

@@ -13,6 +13,7 @@ import {
   dailyParams,
   openOrderParams,
   orderBody,
+  orderNeedsPrice,
   orderProblem,
   psblOrderParams,
   reviseBody,
@@ -167,7 +168,7 @@ export class DemoTrader implements Trader {
   }
 
   async buyable(code: string, type: OrderType, price: number): Promise<Buyable> {
-    const p = type === 'market' || !(price > 0) ? await this.priceOf(code) : price;
+    const p = !orderNeedsPrice(type) || !(price > 0) ? await this.priceOf(code) : price;
     const cash = Math.max(0, this.freeCash());
     const qty = p > 0 ? Math.floor(cash / p) : 0;
     return { cash, amount: cash, qty, maxAmount: cash, maxQty: qty };
@@ -211,14 +212,18 @@ export class DemoTrader implements Trader {
     const bad = orderProblem(o);
     if (bad) throw new Error(bad);
     const now = await this.priceOf(o.code);
-    const price = o.type === 'market' ? now : o.price;
+    const needsPrice = orderNeedsPrice(o.type);
+    const price = !needsPrice ? now : o.price;
     if (o.side === 'buy' && price * o.qty > this.freeCash()) throw new Error('주문가능금액을 초과했습니다. (데모)');
     if (o.side === 'sell' && o.qty > this.sellable(o.code)) throw new Error('매도가능수량을 초과했습니다. (데모)');
     const no = String(++this.seq).padStart(10, '0');
     const time = kstHms();
-    const crosses = o.type === 'market' || (o.side === 'buy' ? o.price >= now : o.price <= now);
-    if (crosses) this.fill(o.code, o.side, o.qty, now, no, o.type === 'market' ? 0 : o.price);
-    else this.open.push({ no, branch: '00950', code: o.code, name: this.nameOf(o.code), side: o.side, type: o.type, price, qty: o.qty, filled: 0, remain: o.qty, time, venue: o.venue || 'KRX' });
+    const crosses = !needsPrice || (o.side === 'buy' ? o.price >= now : o.price <= now);
+    if (crosses) {
+      this.fill(o.code, o.side, o.qty, now, no, !needsPrice ? 0 : o.price);
+    } else if (o.type !== 'ioc_limit' && o.type !== 'fok_limit') {
+      this.open.push({ no, branch: '00950', code: o.code, name: this.nameOf(o.code), side: o.side, type: o.type, price, qty: o.qty, filled: 0, remain: o.qty, time, venue: o.venue || 'KRX' });
+    }
     return { no, branch: '00950', time };
   }
 

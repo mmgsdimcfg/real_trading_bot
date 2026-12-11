@@ -64,7 +64,8 @@ import { IndicatorToggles } from '../components/IndicatorToggles';
 import { useTodayAlerts } from '../components/AlarmMark';
 import { SymbolSearch } from '../components/SymbolSearch';
 import { NxtTag } from '../components/NxtTag';
-import { useCall, useOutsideClose, useRealtime } from '../hooks';
+import { PriceAlertBell } from '../components/PriceAlertBell';
+import { useCall, useOutsideClose, useRealtime, useSymbol } from '../hooks';
 import { MIN_SIZES, TICK_SIZES, type Bar, type ChartKind } from '../../../shared/price';
 import { INDEX_ONLY_PANES, INV_MONTHS, INV_MONTHS_LABEL, normalizeParams, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams, type InvMonths } from '../../../shared/indicators';
 
@@ -179,6 +180,7 @@ export function ChartWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
   const setCode = useStore((s) => s.setCode);
   const auth = useStore((s) => s.auth);
+  const sym = useSymbol(win.code);
   const rtOn = auth?.rt.status === 'on';
   const rtMsg = auth?.rt.msg;
   const botSnap = useBotStore((s) => s.snapshot);
@@ -492,6 +494,7 @@ export function ChartWindow({ win }: { win: Win }) {
         <SymbolSearch compact value={win.code} onPick={(c) => setCode(win.id, c)} />
         <NxtTag code={win.code} />
         <WatchStar code={win.code} />
+        <PriceAlertBell code={win.code} name={sym?.name || win.code} price={refQuote.data?.price || (bars.length ? bars[bars.length - 1].c : undefined)} />
         <span className="seg">
           {KINDS.map(([k, l]) => (
             <button key={k} className={kind === k ? 'on' : ''} onClick={() => setOpts(win.id, { kind: k })}>

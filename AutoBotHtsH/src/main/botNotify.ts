@@ -14,9 +14,11 @@ import {
   detectSnapshotAlerts,
   formatBotAlertKakao,
   normalizeBotAlertConfig,
+  scrubBotAlertText,
   type BotAlertConfig,
   type BotAlertEvent,
 } from '../bot/shared/botAlerts';
+import type { PriceAlertRule } from '../shared/priceAlerts';
 import type { KakaoTalk } from './reboundKakao';
 
 const POPUP_W = 360;
@@ -129,6 +131,39 @@ export class BotNotifier {
       }
     }
     return { ok: true };
+  }
+
+  /** External notifications (e.g. OrderWindow limit-fill alerts) routed through opt-in dedup + scrub pipeline. */
+  notifyExternal(raw: BotAlertEvent): void {
+    const ev: BotAlertEvent = {
+      ...raw,
+      title: scrubBotAlertText(raw.title),
+      detail: scrubBotAlertText(raw.detail),
+    };
+    void this.dispatch(ev);
+  }
+
+  /** Target price alert (notification only - never places an order). */
+  showPriceAlert(rule: PriceAlertRule, price: number): void {
+    const dirKo = rule.dir === 'above' ? '이상' : '이하';
+    const ev: BotAlertEvent = {
+      id: `priceAlert:${rule.id}:${Date.now()}`,
+      key: `priceAlert:${rule.id}:${rule.target}`,
+      kind: 'tradeFill',
+      at: Date.now(),
+      code: rule.code,
+      title: `[목표가 도달] ${rule.name || rule.code} ${price.toLocaleString('ko-KR')}원`,
+      detail: `${rule.target.toLocaleString('ko-KR')}원 ${dirKo} 도달 · 알림 전용 (자동 주문 없음)`,
+      severity: 'info',
+    };
+    this.recordHistory(ev);
+    this.showPopup(ev);
+    if (this.cfg.kakao) {
+      const link = rule.code ? `https://m.stock.naver.com/domestic/stock/${rule.code}/total` : undefined;
+      void this.kakao.send(formatBotAlertKakao(ev), link).catch((e) => {
+        this.log(`[price-alert] 카카오 전송 실패: ${(e as Error).message}`);
+      });
+    }
   }
 
   private recordHistory(ev: BotAlertEvent): void {

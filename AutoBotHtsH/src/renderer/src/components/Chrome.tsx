@@ -22,6 +22,8 @@
 import { RT_YIELD_MSG } from '../../../shared/collectorLock';
 import { useEffect, useRef, useState } from 'react';
 import { BOT_GROUPS, BOT_TITLE, botWinOf, SYMBOL_WINS, useStore, WIN_TITLE, type Win, type WinType, type ArrangeMode, type Theme } from '../store';
+import { builtInPresets } from '../../../shared/layoutPresets';
+import { SHORTCUT_LIST } from '../../../shared/shortcuts';
 import { SymbolSearch } from './SymbolSearch';
 import { BotStatusTitle } from '../windows/BotWindow';
 import { useCall, useOutsideClose, useSymbol } from '../hooks';
@@ -321,13 +323,17 @@ const ARR: [ArrangeMode | 'min' | 'restore' | 'close', string][] = [
 
 export function Toolbar() {
   const active = useStore((s) => s.wins.find((w) => w.id === s.active));
+  const area = useStore((s) => s.area);
   const lastCode = useStore((s) => s.lastCode);
-  const { open, openBot, setCode, arrange, minimizeAll, restoreAll, closeAll } = useStore.getState();
+  const customPresets = useStore((s) => s.customPresets);
+  const { open, openBot, setCode, arrange, minimizeAll, restoreAll, closeAll, applyPreset, savePreset, deletePreset } = useStore.getState();
   const [arrOpen, setArrOpen] = useState(false);
+  const [presetName, setPresetName] = useState('');
   const [botOpen, setBotOpen] = useState(false);
   const botRef = useOutsideClose<HTMLSpanElement>(botOpen, () => setBotOpen(false));
   const arrRef = useOutsideClose<HTMLSpanElement>(arrOpen, () => setArrOpen(false));
   const openWins = useStore((s) => s.wins);
+  const presets = [...builtInPresets(area), ...customPresets];
   return (
     <div className="toolbar main-tb">
       <SymbolSearch
@@ -396,6 +402,55 @@ export function Toolbar() {
                 {label}
               </button>
             ))}
+            <span className="dd-caption">레이아웃 프리셋</span>
+            {presets.map((p) => (
+              <span key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    setArrOpen(false);
+                    applyPreset(p);
+                  }}
+                >
+                  {p.name}
+                </button>
+                {!p.builtIn && (
+                  <button
+                    className="mini"
+                    title="프리셋 삭제"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deletePreset(p.id);
+                    }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </span>
+            ))}
+            <div style={{ display: 'flex', gap: 4, padding: '4px 6px' }} onClick={(e) => e.stopPropagation()}>
+              <input
+                value={presetName}
+                placeholder="프리셋 이름"
+                onChange={(e) => setPresetName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && savePreset(presetName)) setPresetName('');
+                }}
+                style={{ width: 96 }}
+              />
+              <button
+                className="mini"
+                disabled={!presetName.trim() || !openWins.length}
+                onClick={() => {
+                  if (savePreset(presetName)) setPresetName('');
+                }}
+              >
+                저장
+              </button>
+            </div>
+            <span className="dd-caption" title={SHORTCUT_LIST.map((s) => `${s.keys}: ${s.label}`).join('\n')}>
+              단축키: Ctrl+K 검색 · Alt+1~8 창
+            </span>
           </span>
         )}
       </span>

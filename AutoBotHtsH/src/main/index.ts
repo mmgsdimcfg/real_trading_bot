@@ -55,6 +55,8 @@ import { isCode, toKrxRecord, WS_COMBINED, type KisEnv, type WsTr } from '../sha
 import { KIS_SPEC_COMMIT } from '../shared/kisSpec.generated';
 import { attachBotWindow, botQuit, edgeProbNow, setBotAlertHook } from '../bot/main/botMain';
 import { BotNotifier } from './botNotify';
+import { PriceAlertStore } from './priceAlertStore';
+import type { PriceAlertDir } from '../shared/priceAlerts';
 import { localCollectorPid } from './collectorGuard';
 import { RT_YIELD_MSG } from '../shared/collectorLock';
 import { ReboundWatcher, sampleAlert } from './reboundPoller';
@@ -122,9 +124,23 @@ function authState() {
 // ---- realtime batching ----
 let rtBuf: RtData[] = [];
 let rtTimer: NodeJS.Timeout | null = null;
+const lastRtPriceAt = new Map<string, number>();
+function checkPriceAlerts(prices: Record<string, number>): void {
+  const hit = priceAlerts.evaluate(prices);
+  if (!hit.length) return;
+  for (const h of hit) botNotifier.showPriceAlert(h.rule, h.price);
+  send('priceAlert:updated', priceAlerts.list());
+}
 function onRt(raw: RtData) {
   const d: RtData = { ...raw, ...toKrxRecord(raw.tr, raw.rec) };
   if (d.tr === 'H0STASP0') rtBuf = rtBuf.filter((x) => !(x.tr === 'H0STASP0' && x.code === d.code));
+  if ((d.tr === 'H0STCNT0' || d.tr === 'H0UNCNT0') && d.rec?.STCK_PRPR) {
+    const px = Number(String(d.rec.STCK_PRPR).replace(/,/g, ''));
+    if (Number.isFinite(px) && px > 0) {
+      lastRtPriceAt.set(d.code, Date.now());
+      checkPriceAlerts({ [d.code]: px });
+    }
+  }
   rtBuf.push(d);
   if (!rtTimer)
     rtTimer = setTimeout(() => {
@@ -768,6 +784,55 @@ ipcMain.handle('botAlert:save', (_e, raw: unknown) => botNotifier.saveConfig(raw
 ipcMain.handle('botAlert:history', () => botNotifier.getHistory());
 ipcMain.handle('botAlert:test', () => botNotifier.testAlert());
 ipcMain.on('botAlert:lossCfg', (_e, enabled: boolean, limitKrw: number) => botNotifier.setLossLimit(enabled, limitKrw));
+ipcMain.handle('botAlert:notify', (_e, ev: unknown) => {
+  const r = ev && typeof ev === 'object' ? (ev as Record<string, unknown>) : null;
+  if (!r || typeof r.id !== 'string' || typeof r.key !== 'string' || typeof r.title !== 'string' || typeof r.detail !== 'string') return;
+  botNotifier.notifyExternal({
+    id: r.id,
+    key: r.key,
+    kind: r.kind === 'botStop' || r.kind === 'dailyLossWarn' || r.kind === 'orderFail' ? r.kind : 'tradeFill',
+    at: Number.isFinite(Number(r.at)) ? Number(r.at) : Date.now(),
+    code: typeof r.code === 'string' && /^[0-9A-Z]{6}$/.test(r.code) ? r.code : undefined,
+    title: r.title.slice(0, 120),
+    detail: r.detail.slice(0, 240),
+    severity: r.severity === 'error' || r.severity === 'warn' ? r.severity : 'info',
+  });
+});
+
+// ---- [2026-12-12] #7 target price alerts (notification only, no auto-order) ----
+const priceAlerts = new PriceAlertStore(log);
+ipcMain.handle('priceAlert:list', () => priceAlerts.list());
+ipcMain.handle('priceAlert:add', (_e, req: { code?: string; name?: string; dir?: PriceAlertDir; target?: number }) => {
+  const rules = priceAlerts.add({
+    code: String(req?.code || ''),
+    name: String(req?.name || req?.code || ''),
+    dir: req?.dir === 'below' ? 'below' : 'above',
+    target: Number(req?.target),
+  });
+  return rules;
+});
+ipcMain.handle('priceAlert:remove', (_e, id: string) => priceAlerts.remove(String(id || '')));
+ipcMain.handle('priceAlert:toggle', (_e, id: string, enabled: boolean) => priceAlerts.toggle(String(id || ''), !!enabled));
+let priceAlertTimer: NodeJS.Timeout | null = null;
+async function pollPriceAlerts(): Promise<void> {
+  if (!backend || (backend.kind !== 'kis' && backend.kind !== 'demo')) return;
+  const now = Date.now();
+  const codes = priceAlerts
+    .activeCodes()
+    .filter((c) => now - (lastRtPriceAt.get(c) || 0) >= 25_000)
+    .slice(0, 10);
+  if (!codes.length) return;
+  const prices: Record<string, number> = {};
+  for (const c of codes) {
+    try {
+      const q = await backend.quote(c);
+      if (q && q.price > 0) prices[c] = q.price;
+    } catch {
+      /* skip failing quote */
+    }
+  }
+  checkPriceAlerts(prices);
+}
 
 // ---- window ----
 function versionLabel(): string {
@@ -888,6 +953,8 @@ void app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('kr.xgraph.autobothtsh');
   createWindow();
   rebound.start();
+  if (priceAlertTimer) clearInterval(priceAlertTimer);
+  priceAlertTimer = setInterval(() => void pollPriceAlerts(), 30_000);
   void applyGuestHost();
   // HTSH_DEMO=1: start in demo mode (screen tests)
   if (process.env.HTSH_DEMO === '1') {
@@ -898,6 +965,10 @@ void app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  if (priceAlertTimer) {
+    clearInterval(priceAlertTimer);
+    priceAlertTimer = null;
+  }
   void guestHost.stop();
   closeSession();
   botNotifier.closeAll();

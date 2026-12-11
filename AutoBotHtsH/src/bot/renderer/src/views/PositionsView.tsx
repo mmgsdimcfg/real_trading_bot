@@ -30,6 +30,7 @@ import { peek, put, storedAt } from '../dataCache';
 import { condTitle, fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { fmtKstTime } from '../../../shared/time';
 import { feeLabel, netTrades, pnlKrw, pnlPct } from '../../../shared/fees';
+import { positionsRowsCsv } from '../../../shared/csvExport';
 import { strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import { sideSellNote } from '../../../shared/sideTimeline';
 import type { MarketQuote } from '../../../shared/price';
@@ -90,6 +91,7 @@ export function PositionsView() {
   const [now, setNow] = useState(Date.now());
   const [docErr, setDocErr] = useState<string | undefined>();
   const [filter, setFilter] = useState<OriginFilter>('all');
+  const [csvMsg, setCsvMsg] = useState('');
   const connected = status.conn === 'connected';
   const hasHtsOrder = typeof window !== 'undefined' && !!(window as unknown as { hts?: { orderPlace?: unknown } }).hts?.orderPlace;
 
@@ -278,6 +280,36 @@ export function PositionsView() {
         <label className="check fee-switch" title={`평가 손익에서 예상 거래 비용을 뺍니다: ${feeLabel()} (봇 설정 r001과 같은 비율)`}>
           <input type="checkbox" checked={net} onChange={(e) => setNet(e.target.checked)} /> 제세금 포함
         </label>
+        <button
+          type="button"
+          className="chip link"
+          disabled={!rows.length}
+          title="보유 현황 표를 CSV 파일로 저장합니다"
+          onClick={() =>
+            void window.api
+              .saveText(
+                `보유현황_${snap?.date || 'today'}${net ? '_제세금포함' : ''}.csv`,
+                positionsRowsCsv(
+                  rows.map((x) => ({
+                    code: x.r.code,
+                    name: x.r.name || x.r.code,
+                    origin: ORIGIN_KO[x.r.origin],
+                    buyTs: x.r.buyTs,
+                    buyPrice: x.r.buyPrice,
+                    qty: x.shown,
+                    price: x.price,
+                    krw: x.krw,
+                    pct: x.pct,
+                  })),
+                  net,
+                ),
+              )
+              .then((res) => setCsvMsg(res.ok ? `저장했습니다: ${res.path}` : res.canceled ? '' : `저장 실패: ${res.error || '오류'}`))
+          }
+        >
+          CSV 저장
+        </button>
+        {csvMsg && <span className="muted small">{csvMsg}</span>}
       </div>
       <p className="small pos-methods" style={{ margin: '0 16px 6px' }} title={`매매 방식 = 오늘 그 종목을 산 봇 매매 방식. 평가 = 봇 수량 기준, 실현 = 오늘 매도${net ? ` - ${feeLabel()} 차감` : ''}`}>
         <span className="muted">방식별{net ? ' (제세금 포함)' : ''}</span>

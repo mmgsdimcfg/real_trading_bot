@@ -20,6 +20,7 @@ import type { ReboundConfig } from '../shared/rebound';
 import type { HistoryItem } from '../main/reboundHistory';
 import type { KakaoState as KakaoStateT } from '../main/reboundKakao';
 import type { BotAlertConfig, BotAlertEvent } from '../bot/shared/botAlerts';
+import type { PriceAlertDir, PriceAlertRule } from '../shared/priceAlerts';
 
 export type ReboundHistoryItem = HistoryItem;
 export type KakaoState = KakaoStateT;
@@ -160,6 +161,13 @@ const hts = {
   botAlertHistory: (): Promise<BotAlertEvent[]> => ipcRenderer.invoke('botAlert:history'),
   botAlertTest: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('botAlert:test'),
   botAlertLossCfg: (enabled: boolean, limitKrw: number): void => ipcRenderer.send('botAlert:lossCfg', enabled, limitKrw),
+  botAlertNotify: (ev: BotAlertEvent): Promise<void> => ipcRenderer.invoke('botAlert:notify', ev),
+  // [2026-12-12] #7 target price alerts (notification only, no auto-order)
+  priceAlertList: (): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:list'),
+  priceAlertAdd: (req: { code: string; name: string; dir: PriceAlertDir; target: number }): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:add', req),
+  priceAlertRemove: (id: string): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:remove', id),
+  priceAlertToggle: (id: string, enabled: boolean): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:toggle', id, enabled),
+  onPriceAlertUpdated: (cb: (rules: PriceAlertRule[]) => void) => on('priceAlert:updated', cb),
 };
 
 export type Hts = typeof hts;

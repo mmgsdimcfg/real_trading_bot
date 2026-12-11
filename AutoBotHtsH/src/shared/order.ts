@@ -14,7 +14,17 @@
 import type { KisEnv } from './kis';
 
 export type OrderSide = 'buy' | 'sell';
-export type OrderType = 'limit' | 'market';
+export type OrderType = 'limit' | 'market' | 'cond_limit' | 'best_limit' | 'ioc_limit' | 'fok_limit';
+export const ORDER_TYPES: OrderType[] = ['limit', 'market', 'cond_limit', 'best_limit', 'ioc_limit', 'fok_limit'];
+export const ORDER_TYPE_KO: Record<OrderType, string> = {
+  limit: '지정가',
+  market: '시장가',
+  cond_limit: '조건부지정가',
+  best_limit: '최유리지정가',
+  ioc_limit: 'IOC지정가',
+  fok_limit: 'FOK지정가',
+};
+export const orderNeedsPrice = (t: OrderType): boolean => t !== 'market' && t !== 'best_limit';
 
 export interface Account {
   /** 종합계좌번호, 8 digits */
@@ -51,7 +61,7 @@ export function orderVenue(hm: string, nxt: boolean | undefined, env: KisEnv): {
 
 /** [2026-12-01] what the exchange of a new order cannot take: NXT pre / after-market are limit orders only */
 export function venueProblem(o: Pick<OrderReq, 'type'>, venue: OrderVenue): string {
-  return venue === 'NXT' && o.type === 'market' ? 'NXT 프리 / 애프터마켓은 지정가 주문만 받습니다.' : '';
+  return venue === 'NXT' && o.type !== 'limit' ? 'NXT 프리 / 애프터마켓은 지정가 주문만 받습니다.' : '';
 }
 
 /** an open (unfilled) order as the window lists it */
@@ -269,10 +279,10 @@ export const onTick = (price: number): boolean => Number.isInteger(price) && pri
 export function orderProblem(o: OrderReq, limits?: { upper?: number; lower?: number }): string {
   if (!/^[0-9A-Z]{6}$/.test(o.code)) return '종목 코드를 확인하세요.';
   if (o.side !== 'buy' && o.side !== 'sell') return '매수 / 매도를 고르세요.';
-  if (o.type !== 'limit' && o.type !== 'market') return '주문 유형을 고르세요.';
+  if (!ORDER_TYPES.includes(o.type)) return '주문 유형을 고르세요.';
   if (!Number.isInteger(o.qty) || o.qty <= 0) return '수량을 1주 이상의 정수로 입력하세요.';
   if (o.qty > 1_000_000) return '수량이 너무 큽니다 (100만 주 초과).';
-  if (o.type === 'market') return '';
+  if (!orderNeedsPrice(o.type)) return '';
   if (!Number.isInteger(o.price) || o.price <= 0) return '가격을 입력하세요.';
   if (!onTick(o.price)) return `호가 단위(${tickSize(o.price).toLocaleString('ko-KR')}원)에 맞지 않는 가격입니다.`;
   if (limits?.upper && o.price > limits.upper) return `상한가(${limits.upper.toLocaleString('ko-KR')}원)보다 높은 가격입니다.`;
@@ -280,17 +290,35 @@ export function orderProblem(o: OrderReq, limits?: { upper?: number; lower?: num
   return '';
 }
 
-/** ORD_DVSN: 00 지정가, 01 시장가 */
-export const ordDvsn = (t: OrderType) => (t === 'market' ? '01' : '00');
+const ORD_DVSN_MAP: Record<OrderType, string> = {
+  limit: '00',
+  market: '01',
+  cond_limit: '02',
+  best_limit: '03',
+  ioc_limit: '11',
+  fok_limit: '12',
+};
+const DVSN_TO_TYPE: Record<string, OrderType> = {
+  '00': 'limit',
+  '01': 'market',
+  '02': 'cond_limit',
+  '03': 'best_limit',
+  '11': 'ioc_limit',
+  '12': 'fok_limit',
+};
+
+/** ORD_DVSN: 00 지정가, 01 시장가, 02 조건부지정가, 03 최유리지정가, 11 IOC지정가, 12 FOK지정가 */
+export const ordDvsn = (t: OrderType): string => ORD_DVSN_MAP[t] || '00';
 
 /** one line a person reads before confirming: "매수 005930 지정가 70,000원 × 10주 = 700,000원" */
 export function orderText(o: OrderReq, name?: string): string {
   const won = (n: number) => n.toLocaleString('ko-KR');
   const head = `${o.side === 'buy' ? '매수' : '매도'} ${name ? `${name}(${o.code})` : o.code}`;
   const where = o.venue === 'NXT' ? ' [NXT]' : '';
-  return o.type === 'market'
-    ? `${head} 시장가 × ${won(o.qty)}주${where}`
-    : `${head} 지정가 ${won(o.price)}원 × ${won(o.qty)}주 = ${won(o.price * o.qty)}원${where}`;
+  const typeKo = ORDER_TYPE_KO[o.type] || '지정가';
+  return !orderNeedsPrice(o.type)
+    ? `${head} ${typeKo} × ${won(o.qty)}주${where}`
+    : `${head} ${typeKo} ${won(o.price)}원 × ${won(o.qty)}주 = ${won(o.price * o.qty)}원${where}`;
 }
 
 // ---- request bodies (the exchange of a new order: OrderReq.venue - orderVenue(); a revise / cancel goes to its order's exchange) ----
@@ -304,7 +332,7 @@ export function orderBody(a: Account, o: OrderReq): Record<string, string> {
     PDNO: o.code,
     ORD_DVSN: ordDvsn(o.type),
     ORD_QTY: String(o.qty),
-    ORD_UNPR: o.type === 'market' ? '0' : String(o.price),
+    ORD_UNPR: !orderNeedsPrice(o.type) ? '0' : String(o.price),
     EXCG_ID_DVSN_CD: o.venue || VENUE,
     SLL_TYPE: o.side === 'sell' ? '01' : '',
     CNDT_PRIC: '',
@@ -332,7 +360,7 @@ export function reviseBody(a: Account, r: ReviseReq): Record<string, string> {
     ORD_DVSN: ordDvsn(r.type),
     RVSE_CNCL_DVSN_CD: r.kind === 'cancel' ? '02' : '01',
     ORD_QTY: String(r.qty),
-    ORD_UNPR: r.kind === 'cancel' || r.type === 'market' ? '0' : String(r.price),
+    ORD_UNPR: r.kind === 'cancel' || !orderNeedsPrice(r.type) ? '0' : String(r.price),
     QTY_ALL_ORD_YN: 'Y',
     EXCG_ID_DVSN_CD: r.venue || VENUE,
   };
@@ -353,8 +381,8 @@ export const psblOrderParams = (a: Account, code: string, type: OrderType, price
   CANO: a.cano,
   ACNT_PRDT_CD: a.prod,
   PDNO: code,
-  ORD_UNPR: type === 'market' ? '0' : String(Math.max(0, Math.round(price) || 0)),
-  ORD_DVSN: ordDvsn(type),
+  ORD_UNPR: orderNeedsPrice(type) ? String(Math.max(0, Math.round(price) || 0)) : '0',
+  ORD_DVSN: orderNeedsPrice(type) ? '00' : '01',
   CMA_EVLU_AMT_ICLD_YN: 'N',
   OVRS_ICLD_YN: 'N',
 });
@@ -452,7 +480,7 @@ export function toOpenOrders(output: unknown): OpenOrder[] {
         code: str(r.pdno),
         name: str(r.prdt_name),
         side: (str(r.sll_buy_dvsn_cd) === '01' ? 'sell' : 'buy') as OrderSide,
-        type: (str(r.ord_dvsn_cd) === '01' ? 'market' : 'limit') as OrderType,
+        type: (DVSN_TO_TYPE[str(r.ord_dvsn_cd)] || 'limit') as OrderType,
         price: num(r.ord_unpr),
         qty,
         filled,
