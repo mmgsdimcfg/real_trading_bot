@@ -53,7 +53,8 @@ import { GUEST_PASS_MIN, GUEST_PORT_DEFAULT, GuestHost, lanAddresses, normalizeH
 import { INDEX_INV_MARKET, type MarketBackend, type Res } from '../shared/market';
 import { isCode, toKrxRecord, WS_COMBINED, type KisEnv, type WsTr } from '../shared/kis';
 import { KIS_SPEC_COMMIT } from '../shared/kisSpec.generated';
-import { attachBotWindow, botQuit, edgeProbNow } from '../bot/main/botMain';
+import { attachBotWindow, botQuit, edgeProbNow, setBotAlertHook } from '../bot/main/botMain';
+import { BotNotifier } from './botNotify';
 import { localCollectorPid } from './collectorGuard';
 import { RT_YIELD_MSG } from '../shared/collectorLock';
 import { ReboundWatcher, sampleAlert } from './reboundPoller';
@@ -747,6 +748,27 @@ ipcMain.handle('rebound:openDir', () => {
   return shell.openPath(reboundDir());
 });
 
+// ---- [2026-12-12] #3 bot & order event notifications (opt-in popup + KakaoTalk) ----
+const botNotifier = new BotNotifier({
+  kakao,
+  log,
+  onOpen: () => {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  },
+});
+setBotAlertHook({
+  onControl: (c) => botNotifier.onControl(c as Parameters<typeof botNotifier.onControl>[0]),
+  onSnapshot: (s, live) => botNotifier.onSnapshot(s, live),
+});
+ipcMain.handle('botAlert:config', () => botNotifier.getConfig());
+ipcMain.handle('botAlert:save', (_e, raw: unknown) => botNotifier.saveConfig(raw));
+ipcMain.handle('botAlert:history', () => botNotifier.getHistory());
+ipcMain.handle('botAlert:test', () => botNotifier.testAlert());
+ipcMain.on('botAlert:lossCfg', (_e, enabled: boolean, limitKrw: number) => botNotifier.setLossLimit(enabled, limitKrw));
+
 // ---- window ----
 function versionLabel(): string {
   try {
@@ -833,6 +855,7 @@ function createWindow(): void {
   w.on('closed', () => {
     rebound.stop();
     popups.closeAll(); // popups are windows too: left open they would keep the app from quitting
+    botNotifier.closeAll();
   });
   w.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//.test(url)) void shell.openExternal(url);
@@ -877,6 +900,7 @@ void app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   void guestHost.stop();
   closeSession();
+  botNotifier.closeAll();
   botQuit();
   app.quit();
 });

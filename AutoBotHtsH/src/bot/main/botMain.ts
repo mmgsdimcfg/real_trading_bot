@@ -244,6 +244,15 @@ const DATE_CHECK_MS = 60000;
 
 function send(ch: string, data: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send(ch, data);
+  if (ch === 'control') botAlertHook?.onControl?.(data as import('../shared/control').ControlState);
+}
+
+let botAlertHook: {
+  onControl?: (c: import('../shared/control').ControlState) => void;
+  onSnapshot?: (s: Snapshot, live: boolean) => void;
+} | null = null;
+export function setBotAlertHook(h: typeof botAlertHook): void {
+  botAlertHook = h;
 }
 
 function setStatus(patch: Partial<AppStatus>): void {
@@ -314,6 +323,7 @@ async function pushSnapshot(): Promise<void> {
   if (snap && session) {
     lastSnapshot = snap;
     send('snapshot', snap);
+    botAlertHook?.onSnapshot?.(snap, !!status.live);
   }
 }
 

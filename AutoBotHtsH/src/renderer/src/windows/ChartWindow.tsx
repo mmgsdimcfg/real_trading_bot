@@ -53,8 +53,12 @@
 // - [2026-11-30] type=fix (The index window's market panes (MARKET_PANES: 프로그램 / 등락 종목 / 상한·하한 / 신고·신저 / ADR) are not offered here)
 import { kindLabel } from '../../../shared/rebound';
 import type { Quote } from '../../../shared/kis';
+import type { Balance, Fill } from '../../../shared/order';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { kstDay, useStore, type Win } from '../store';
+import { useStore as useBotStore } from '../../../bot/renderer/src/store';
+import { kstToEpoch } from '../../../bot/shared/time';
+import type { Trade } from '../../../bot/shared/types';
 import { PriceChart } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { useTodayAlerts } from '../components/AlarmMark';
@@ -93,6 +97,46 @@ const KINDS: [ChartKind, string][] = [
 const DAYS = [1, 2, 3, 5, 10, 20];
 /** minute charts: trading days loaded when the window has no saved choice (today + the two days before) */
 const DEFAULT_DAYS = 3;
+
+// [2026-12-12] #5 shared 60s single-flight cache for account balance + today's fills overlay across open ChartWindow instances
+const OVERLAY_TTL_MS = 60_000;
+const chartOverlayCache: {
+  key: string;
+  at: number;
+  bal: Balance | null;
+  fills: Fill[] | null;
+  inflight: Promise<void> | null;
+} = { key: '', at: 0, bal: null, fills: null, inflight: null };
+
+async function loadChartOverlay(key: string): Promise<{ bal: Balance | null; fills: Fill[] | null }> {
+  if (chartOverlayCache.key !== key) {
+    chartOverlayCache.key = key;
+    chartOverlayCache.at = 0;
+    chartOverlayCache.bal = null;
+    chartOverlayCache.fills = null;
+    chartOverlayCache.inflight = null;
+  }
+  if (Date.now() - chartOverlayCache.at < OVERLAY_TTL_MS && (chartOverlayCache.bal || chartOverlayCache.fills)) {
+    return { bal: chartOverlayCache.bal, fills: chartOverlayCache.fills };
+  }
+  if (!chartOverlayCache.inflight) {
+    chartOverlayCache.inflight = Promise.all([
+      window.hts.orderBalance().catch(() => ({ ok: false as const, error: '' })),
+      window.hts.orderFills().catch(() => ({ ok: false as const, error: '' })),
+    ])
+      .then(([b, f]) => {
+        if (chartOverlayCache.key !== key) return;
+        if (b.ok) chartOverlayCache.bal = b.data;
+        if (f.ok) chartOverlayCache.fills = f.data;
+        chartOverlayCache.at = Date.now();
+      })
+      .finally(() => {
+        chartOverlayCache.inflight = null;
+      });
+  }
+  await chartOverlayCache.inflight;
+  return { bal: chartOverlayCache.bal, fills: chartOverlayCache.fills };
+}
 /** [2026-11-29] minute charts: the most trading days the server gives, and how many are added when the chart is moved to its oldest bar */
 const MAX_DAYS = 20;
 const MORE_DAYS = 3;
@@ -134,8 +178,10 @@ function useThrottled<T>(v: T, ms: number, key: string): T {
 export function ChartWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
   const setCode = useStore((s) => s.setCode);
-  const rtOn = useStore((s) => s.auth?.rt.status === 'on');
-  const rtMsg = useStore((s) => s.auth?.rt.msg);
+  const auth = useStore((s) => s.auth);
+  const rtOn = auth?.rt.status === 'on';
+  const rtMsg = auth?.rt.msg;
+  const botSnap = useBotStore((s) => s.snapshot);
   const mergeTrades = useStore((s) => s.mergeTrades);
   const tradesLive = useStore((s) => s.rt.trades[win.code]) || NO_TRADES;
   // [2026-11-30] the chart takes the realtime trades at most 4 times a second (a busy stock sends tens a second)
@@ -154,6 +200,8 @@ export function ChartWindow({ win }: { win: Win }) {
     sig?: boolean;
     /** [2026-11-24] name tags on the price-pane lines (default on) */
     tags?: boolean;
+    /** [2026-12-12] #5 show holding avg price line & today's fills on intraday charts (default on) */
+    posOverlay?: boolean;
     invM?: InvMonths;
     volR?: number;
     oscH?: number;
@@ -209,6 +257,60 @@ export function ChartWindow({ win }: { win: Win }) {
   const panelRef = useOutsideClose<HTMLSpanElement>(panel !== '', () => setPanel(''));
   const sig = o.sig ?? true;
   const tags = o.tags ?? true;
+  const posOverlay = o.posOverlay !== false;
+  const overlayKey = auth?.status === 'in' && auth.mode !== 'guest' ? `${auth.mode}|${auth.env}` : '';
+  const [acctOverlay, setAcctOverlay] = useState<{ bal: Balance | null; fills: Fill[] | null }>(() => ({
+    bal: chartOverlayCache.key === overlayKey ? chartOverlayCache.bal : null,
+    fills: chartOverlayCache.key === overlayKey ? chartOverlayCache.fills : null,
+  }));
+  useEffect(() => {
+    if (!posOverlay || !overlayKey || win.min) return;
+    let alive = true;
+    const poll = () =>
+      void loadChartOverlay(overlayKey).then((d) => {
+        if (alive) setAcctOverlay(d);
+      });
+    poll();
+    const id = window.setInterval(poll, OVERLAY_TTL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [posOverlay, overlayKey, win.min]);
+
+  const overlayBuyPrice = useMemo(() => {
+    if (!posOverlay) return undefined;
+    const h = acctOverlay.bal?.holdings.find((x) => x.code === win.code);
+    if (h && h.qty > 0 && h.avgPrice > 0) return h.avgPrice;
+    const bp = botSnap?.symbols.find((s) => s.code === win.code)?.position?.buyPrice;
+    return bp && bp > 0 ? bp : undefined;
+  }, [posOverlay, acctOverlay.bal, botSnap, win.code]);
+
+  const overlayTrades = useMemo<Trade[]>(() => {
+    if (!posOverlay || !intraday) return [];
+    const todayYmd = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    const out: Trade[] = [];
+    for (const f of acctOverlay.fills || []) {
+      if (f.code !== win.code || !(f.qty > 0) || !(f.price > 0) || f.time.length < 6) continue;
+      const hhmmss = `${f.time.slice(0, 2)}:${f.time.slice(2, 4)}:${f.time.slice(4, 6)}`;
+      const ts = kstToEpoch(todayYmd, hhmmss);
+      if (!Number.isFinite(ts)) continue;
+      out.push({
+        code: f.code,
+        name: f.name,
+        side: f.side === 'buy' ? 'BUY' : 'SELL',
+        ts,
+        price: f.price,
+        qty: f.qty,
+        reason: '계좌 체결',
+        raw: '',
+      });
+    }
+    if (out.length) return out;
+    const todayCompact = todayYmd.replace(/-/g, '');
+    if (botSnap?.date !== todayCompact) return [];
+    return (botSnap.trades || []).filter((t) => !t.paper && t.code === win.code);
+  }, [posOverlay, intraday, acctOverlay.fills, botSnap, win.code]);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(300);
 
@@ -451,6 +553,9 @@ export function ChartWindow({ win }: { win: Win }) {
                 <label className="check" title="이동평균·VWAP 등 가격 차트의 선마다 이름을 빈 곳에 표시">
                   <input type="checkbox" checked={tags} onChange={(e) => setOpts(win.id, { tags: e.target.checked })} /> 선 이름
                 </label>
+                <label className="check" title="현재 보유 종목의 평균단가 선과 오늘 체결 마커를 차트에 표시">
+                  <input type="checkbox" checked={posOverlay} onChange={(e) => setOpts(win.id, { posOverlay: e.target.checked })} /> 보유·체결
+                </label>
                 <button className="mini" onClick={() => setPanel('params')}>
                   기간 설정…
                 </button>
@@ -523,7 +628,8 @@ export function ChartWindow({ win }: { win: Win }) {
             onViewCount={(c) => setZoom((z) => ({ ...z, [`${kind}/${n}`]: c }))}
             onReachStart={kind === 'min' && loadDays < MAX_DAYS ? () => setMore({ key: reqKey, days: Math.min(MAX_DAYS - days, moreDays + MORE_DAYS) }) : undefined}
             onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k), indV: 2 }))}
-            trades={[]}
+            trades={overlayTrades}
+            buyPrice={overlayBuyPrice}
             refClose={refQuote.data?.prevClose}
             priceLimits
             alerts={bells}

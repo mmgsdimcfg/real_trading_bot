@@ -91,6 +91,7 @@ export function PositionsView() {
   const [docErr, setDocErr] = useState<string | undefined>();
   const [filter, setFilter] = useState<OriginFilter>('all');
   const connected = status.conn === 'connected';
+  const hasHtsOrder = typeof window !== 'undefined' && !!(window as unknown as { hts?: { orderPlace?: unknown } }).hts?.orderPlace;
 
   // account holdings with the bot's / hand-bought quantity (r016 holdings: a file r003 writes at every account sync)
   useEffect(() => {
@@ -424,15 +425,35 @@ export function PositionsView() {
                   </td>
                   <td className={`num ${pnlClass(krw)}`}>{fmtKrw(krw)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
-                  {sideNote ? (
-                    <td className="reason" title={sideNote.raw}>
-                      {fmtKstTime(sideNote.ts)} [{TRADE_STRATEGY_SHORT[m!]}] {sideNote.text}
-                    </td>
-                  ) : (
-                    <td className="reason" title={ls?.raw || ''}>
-                      {ls ? `${fmtKstTime(ls.ts)} ${condTitle(conditions, 'sell', ls.condKey)}${ls.reason ? ` · ${ls.reason}` : ''}` : '-'}
-                    </td>
-                  )}
+                  {(() => {
+                    const reasonTitle = sideNote ? sideNote.raw : ls?.raw || '';
+                    const reasonText = sideNote
+                      ? `${fmtKstTime(sideNote.ts)} [${TRADE_STRATEGY_SHORT[m!]}] ${sideNote.text}`
+                      : ls
+                        ? `${fmtKstTime(ls.ts)} ${condTitle(conditions, 'sell', ls.condKey)}${ls.reason ? ` · ${ls.reason}` : ''}`
+                        : '-';
+                    return (
+                      <td className="reason" title={reasonTitle}>
+                        {hasHtsOrder ? (
+                          <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{reasonText}</span>
+                            <button
+                              className="mini"
+                              title="주문창에서 이 종목의 매도 주문을 현재가로 준비합니다 (확인은 주문창에서)"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                window.dispatchEvent(new CustomEvent('hts-open-order', { detail: { code: r.code, side: 'sell', price: price ?? r.buyPrice } }));
+                              }}
+                            >
+                              매도
+                            </button>
+                          </span>
+                        ) : (
+                          reasonText
+                        )}
+                      </td>
+                    );
+                  })()}
                 </ColTr>
               );
             })}

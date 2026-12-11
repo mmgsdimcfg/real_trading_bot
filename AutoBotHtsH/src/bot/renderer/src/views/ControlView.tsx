@@ -93,6 +93,13 @@ import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUn
 import { MethodCards, MethodOption, methodLock } from '../components/MethodCards';
 import { peek, put } from '../dataCache';
 import { pnlKrw } from '../../../shared/fees';
+import {
+  BOT_ALERT_KINDS,
+  BOT_ALERT_KIND_KO,
+  type BotAlertConfig,
+  type BotAlertEvent,
+  type BotAlertKind,
+} from '../../../shared/botAlerts';
 import { fmtInt, fmtKrw, pnlClass } from '../lib';
 import type { RunMode } from '../../../shared/types';
 import {
@@ -509,6 +516,16 @@ interface LossCfg {
   includeUnrealized: boolean;
 }
 
+interface HtsAlertBridge {
+  botAlertConfig?: () => Promise<BotAlertConfig>;
+  botAlertSave?: (cfg: BotAlertConfig) => Promise<BotAlertConfig>;
+  botAlertHistory?: () => Promise<BotAlertEvent[]>;
+  botAlertTest?: () => Promise<{ ok: boolean; error?: string }>;
+  botAlertLossCfg?: (enabled: boolean, limitKrw: number) => void;
+}
+const getHtsAlerts = (): HtsAlertBridge | undefined =>
+  (window as unknown as { hts?: HtsAlertBridge }).hts;
+
 export function ControlView() {
   const control = useStore((s) => s.control);
   const busy = !!control.busy;
@@ -532,6 +549,10 @@ export function ControlView() {
   const [doctor, setDoctor] = useState<{ ok: boolean; data?: DoctorReport | null; error?: string } | null>(null);
   const [docBusy, setDocBusy] = useState(false);
   const [kisTel, setKisTel] = useState<KisTelemetrySnap | null>(null);
+  const [alertCfg, setAlertCfg] = useState<BotAlertConfig | null>(null);
+  const [alertHist, setAlertHist] = useState<BotAlertEvent[]>([]);
+  const [alertNote, setAlertNote] = useState('');
+  const [alertBusy, setAlertBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
   // form follows the server until the user changes it
@@ -940,6 +961,7 @@ export function ControlView() {
         includeUnrealized: byKey.get('DAILY_LOSS_LIMIT_INCLUDE_UNREALIZED')?.effective !== false,
       };
       setLossCfg(put('control:lossCfg', cfg));
+      getHtsAlerts()?.botAlertLossCfg?.(cfg.enabled, cfg.limitKrw);
     });
     return () => {
       alive = false;
@@ -958,6 +980,47 @@ export function ControlView() {
       window.clearInterval(id);
     };
   }, []);
+
+  useEffect(() => {
+    const bridge = getHtsAlerts();
+    if (!bridge?.botAlertConfig) return;
+    let alive = true;
+    void bridge.botAlertConfig().then((c) => alive && setAlertCfg(c)).catch(() => undefined);
+    void bridge.botAlertHistory?.().then((h) => alive && setAlertHist(h)).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const saveAlertCfg = async (next: BotAlertConfig) => {
+    const bridge = getHtsAlerts();
+    if (!bridge?.botAlertSave) return;
+    setAlertBusy(true);
+    setAlertNote('');
+    try {
+      const saved = await bridge.botAlertSave(next);
+      setAlertCfg(saved);
+    } catch (e) {
+      setAlertNote(`저장 실패: ${(e as Error).message}`);
+    } finally {
+      setAlertBusy(false);
+    }
+  };
+
+  const runAlertTest = async () => {
+    const bridge = getHtsAlerts();
+    if (!bridge?.botAlertTest) return;
+    setAlertBusy(true);
+    setAlertNote('');
+    try {
+      const r = await bridge.botAlertTest();
+      const hist = await bridge.botAlertHistory?.();
+      if (hist) setAlertHist(hist);
+      setAlertNote(r.ok ? '테스트 알림을 보냈습니다.' : `테스트 일부 실패: ${r.error || '카카오톡 오류'}`);
+    } finally {
+      setAlertBusy(false);
+    }
+  };
 
   const runDoctorCheck = async () => {
     setDocBusy(true);
@@ -1836,6 +1899,86 @@ export function ControlView() {
           )}
         </div>
       </section>
+
+      {getHtsAlerts()?.botAlertConfig && alertCfg && (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <Ico n="hist" />
+              <span className="title">봇 · 주문 알림</span>
+              <span className="sub">r003 중지 · 체결 · 손실 한도 · 주문 실패 (기본 꺼짐)</span>
+            </div>
+            <div className="card-actions">
+              <button type="button" disabled={alertBusy} onClick={() => void runAlertTest()}>
+                알림 테스트
+              </button>
+            </div>
+          </div>
+          <div className="card-body">
+            <div className="diag-grid">
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={alertCfg.enabled}
+                  disabled={alertBusy}
+                  onChange={(e) => void saveAlertCfg({ ...alertCfg, enabled: e.target.checked })}
+                />
+                실시간 알림 사용
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={alertCfg.popup}
+                  disabled={alertBusy || !alertCfg.enabled}
+                  onChange={(e) => void saveAlertCfg({ ...alertCfg, popup: e.target.checked })}
+                />
+                화면 팝업
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={alertCfg.sound}
+                  disabled={alertBusy || !alertCfg.enabled}
+                  onChange={(e) => void saveAlertCfg({ ...alertCfg, sound: e.target.checked })}
+                />
+                알림음
+              </label>
+              <label className="check" title="바닥 반등 설정에서 등록한 카카오톡 나에게 보내기 토큰을 사용합니다 (계좌번호/키 마스킹)">
+                <input
+                  type="checkbox"
+                  checked={alertCfg.kakao}
+                  disabled={alertBusy || !alertCfg.enabled}
+                  onChange={(e) => void saveAlertCfg({ ...alertCfg, kakao: e.target.checked })}
+                />
+                카카오톡 나에게 보내기
+              </label>
+            </div>
+            <div className="diag-grid" style={{ marginTop: 8 }}>
+              {BOT_ALERT_KINDS.map((k: BotAlertKind) => (
+                <label key={k} className="check">
+                  <input
+                    type="checkbox"
+                    checked={alertCfg.kinds[k]}
+                    disabled={alertBusy || !alertCfg.enabled}
+                    onChange={(e) =>
+                      void saveAlertCfg({
+                        ...alertCfg,
+                        kinds: { ...alertCfg.kinds, [k]: e.target.checked },
+                      })
+                    }
+                  />
+                  {BOT_ALERT_KIND_KO[k]}
+                </label>
+              ))}
+            </div>
+            <p className="muted small" style={{ marginTop: 8 }}>
+              최근 세션 알림 {alertHist.length}건
+              {alertHist[0] ? ` · 최신: ${alertHist[0].title} (${new Date(alertHist[0].at).toLocaleTimeString('ko-KR', { hour12: false })})` : ''}
+              {alertNote ? ` · ${alertNote}` : ''}
+            </p>
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <div className="card-head">

@@ -38,12 +38,18 @@ export function App() {
     const openRules = () => void useStore.getState().open('rules');
     window.addEventListener('rebound-settings', open);
     const openStrategy = (e: Event) => void useStore.getState().open((e as CustomEvent).detail === 'vwap' ? 'vwapcfg' : 'edgecfg');
+    const openHtsOrder = (e: Event) => {
+      const d = (e as CustomEvent<{ code?: string; side?: 'buy' | 'sell'; price?: number }>).detail;
+      if (d?.code) useStore.getState().openOrder(d.code, d.side === 'buy' ? 'buy' : 'sell', d.price);
+    };
     window.addEventListener('rule-settings', openRules);
     window.addEventListener('strategy-settings', openStrategy);
+    window.addEventListener('hts-open-order', openHtsOrder);
     return () => {
       window.removeEventListener('rebound-settings', open);
       window.removeEventListener('rule-settings', openRules);
       window.removeEventListener('strategy-settings', openStrategy);
+      window.removeEventListener('hts-open-order', openHtsOrder);
     };
   }, []);
   const loggedIn = auth?.status === 'in';

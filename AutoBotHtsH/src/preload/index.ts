@@ -19,6 +19,7 @@ import type { PickGroup, PicksEntry } from '../shared/watchPicks';
 import type { ReboundConfig } from '../shared/rebound';
 import type { HistoryItem } from '../main/reboundHistory';
 import type { KakaoState as KakaoStateT } from '../main/reboundKakao';
+import type { BotAlertConfig, BotAlertEvent } from '../bot/shared/botAlerts';
 
 export type ReboundHistoryItem = HistoryItem;
 export type KakaoState = KakaoStateT;
@@ -153,6 +154,12 @@ const hts = {
   orderPlace: (o: OrderReq): Promise<Res<OrderResult>> => ipcRenderer.invoke('ord:place', o),
   orderRevise: (r: ReviseReq & { code: string; side: string }): Promise<Res<OrderResult>> => ipcRenderer.invoke('ord:revise', r),
   orderCancelAll: (): Promise<Res<CancelAllResult>> => ipcRenderer.invoke('ord:cancelAll'),
+  // [2026-12-12] #3 opt-in bot/order alert notifications (popup + KakaoTalk)
+  botAlertConfig: (): Promise<BotAlertConfig> => ipcRenderer.invoke('botAlert:config'),
+  botAlertSave: (cfg: BotAlertConfig): Promise<BotAlertConfig> => ipcRenderer.invoke('botAlert:save', cfg),
+  botAlertHistory: (): Promise<BotAlertEvent[]> => ipcRenderer.invoke('botAlert:history'),
+  botAlertTest: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('botAlert:test'),
+  botAlertLossCfg: (enabled: boolean, limitKrw: number): void => ipcRenderer.send('botAlert:lossCfg', enabled, limitKrw),
 };
 
 export type Hts = typeof hts;

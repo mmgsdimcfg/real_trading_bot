@@ -33,6 +33,8 @@ import { useCall, useRealtime, useSymbol } from '../hooks';
 import { OrderBookView } from './QuoteWindow';
 import { NxtMark } from '../components/NxtTag';
 import { useStore as useBotStore } from '../../../bot/renderer/src/store';
+import { peek as peekBot, put as putBot } from '../../../bot/renderer/src/dataCache';
+import type { HoldingsDoc } from '../../../bot/shared/control';
 import { feeLabel, tradeCosts } from '../../../bot/shared/fees';
 import { SymbolSearch } from '../components/SymbolSearch';
 import type { OrderBook, Quote } from '../../../shared/kis';
@@ -130,6 +132,52 @@ export function OrderWindow({ win }: { win: Win }) {
   const [edit, setEdit] = useState<OpenOrder | null>(null);
   const [acctText, setAcctText] = useState('');
   const [acctOpen, setAcctOpen] = useState(false);
+
+  // [2026-12-12] #4 bot position conflict check (read shared holdings cache / poll every 30s when bot is connected)
+  const botConn = useBotStore((s) => s.status.conn);
+  const botSnapPos = useBotStore((s) => s.snapshot?.symbols.find((x) => x.code === code)?.position);
+  const [botHoldings, setBotHoldings] = useState<HoldingsDoc | null>(() => peekBot<HoldingsDoc>('positions:holdings') || null);
+  useEffect(() => {
+    if (win.min || botConn !== 'connected' || !window.api?.ctlHoldings) return;
+    let alive = true;
+    const loadBotHoldings = async () => {
+      try {
+        const r = await window.api.ctlHoldings();
+        if (alive && r.ok && r.data) setBotHoldings(putBot('positions:holdings', r.data));
+      } catch {
+        /* non-fatal */
+      }
+    };
+    void loadBotHoldings();
+    const id = window.setInterval(() => void loadBotHoldings(), 30_000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [win.min, botConn]);
+
+  const botConflict = useMemo(() => {
+    if (edit || !code) return null;
+    const row = botHoldings?.available ? botHoldings.holdings.find((h) => h.code === code) : undefined;
+    const botQty = row?.bot_qty ?? botSnapPos?.qty ?? 0;
+    const manualQty = row?.manual_qty ?? 0;
+    if (botQty <= 0) return null;
+    const scope = botHoldings?.auto_sell_scope;
+    const scopeKo = scope === 'all' ? '전체 자동매도' : scope === 'bot' ? '봇 매수분만 자동매도' : '봇 보유';
+    if (side === 'sell') {
+      const qn = toNum(qty);
+      const part = manualQty > 0 ? `봇 ${fmtInt(botQty)}주 · 직접 ${fmtInt(manualQty)}주` : `봇 ${fmtInt(botQty)}주`;
+      const warnOver = qn > manualQty && (manualQty > 0 ? ` · 직접 수량(${fmtInt(manualQty)}주) 초과` : '');
+      return {
+        tone: scope === 'all' || qn > manualQty ? 'warn' : 'info',
+        text: `봇 충돌 주의: ${part} (${scopeKo})${warnOver}`,
+      };
+    }
+    return {
+      tone: 'info',
+      text: `봇이 ${fmtInt(botQty)}주 보유 중 — 수동 추가 매수 시 평단이 합산됩니다`,
+    };
+  }, [edit, code, botHoldings, botSnapPos, side, qty]);
 
   const ready = !!st?.ready;
   const priceNum = toNum(price);
@@ -565,6 +613,11 @@ export function OrderWindow({ win }: { win: Win }) {
             <p className={`ord-venue${venue.venue === 'NXT' ? ' nxt' : ''}`} title="NXT 거래 가능 종목은 NXT 프리마켓(08:00~08:50) · 애프터마켓(15:40~20:00)에 NXT로, 그 밖에는 KRX로 주문합니다">
               주문 시장 <b>{venue.label}</b>
               {venue.venue === 'NXT' && type === 'market' ? <span className="bad"> · NXT 는 지정가만</span> : null}
+            </p>
+          )}
+          {botConflict && (
+            <p className={`ord-warn ${botConflict.tone}`} title="AutoBot 보유 현황(r016 holdings) 기준 충돌 안내 — 실제 주문은 아래 주문 버튼을 눌러야 실행됩니다">
+              {botConflict.text}
             </p>
           )}
           <p className={`ord-msg${msg ? (msg.ok ? ' ok' : ' bad') : over ? ' bad' : ''}`}>
