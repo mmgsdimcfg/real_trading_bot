@@ -66,6 +66,11 @@ function LinkPicker({ win }: { win: Win }) {
   );
 }
 
+/** [2026-12-11] maximized MDI frames fill the workspace via inset so ResizeObserver lag or border thickness cannot shift/clip the title bar */
+export function frameStyle(win: Pick<Win, 'max' | 'z'>, shown: Pick<Win, 'x' | 'y' | 'w' | 'h'>) {
+  return win.max ? { left: 0, top: 0, right: 0, bottom: 0, zIndex: win.z } : { left: shown.x, top: shown.y, width: shown.w, height: shown.h, zIndex: win.z };
+}
+
 function Frame({ win, active }: { win: Win; active: boolean }) {
   const { focus, move, resize, toggleMin, toggleMax, close } = useStore.getState();
   const area = useStore((s) => s.area);
@@ -112,7 +117,7 @@ function Frame({ win, active }: { win: Win; active: boolean }) {
   };
 
   const Body = bodyOf(win.type);
-  const style = win.max ? { left: 0, top: 0, width: area.w, height: area.h, zIndex: win.z } : { left: shown.x, top: shown.y, width: shown.w, height: shown.h, zIndex: win.z };
+  const style = frameStyle(win, shown);
   const hasSym = SYMBOL_WINS.includes(win.type);
   return (
     <div className={`mdi-win ${active ? 'active' : ''} ${win.max ? 'max' : ''}`} style={style} onMouseDown={() => focus(win.id)}>
@@ -153,9 +158,14 @@ export function Workspace() {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setArea({ w: el.clientWidth, h: el.clientHeight }));
+    const sync = () => {
+      if (el.scrollTop) el.scrollTop = 0;
+      if (el.scrollLeft) el.scrollLeft = 0;
+      setArea({ w: el.clientWidth, h: el.clientHeight });
+    };
+    const ro = new ResizeObserver(sync);
     ro.observe(el);
-    setArea({ w: el.clientWidth, h: el.clientHeight });
+    sync();
     return () => ro.disconnect();
   }, [setArea]);
   const minimized = wins.filter((w) => w.min);

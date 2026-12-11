@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.59_004: 앱 내부 창 최대화 시 제목 표시줄 상단이 잘리거나 상단 바와 겹쳐 보이던 문제 수정",
     "type=style - v1.1.59_003: 제어 창 하단 매매 방식 상세 카드의 중복 ON/OFF 스위치와 재시작 안내 문구 제거",
     "type=style - v1.1.59_002: 제어 창 매매 방식 카드를 상단 모드 배너(실전 주황 · 가상 파랑 · 꺼짐 회색 빗금)와 자동매매 스위치 · 라디오 선택 UI로 개편",
     "type=feat - v1.1.59_001: (1) 매매 결과 창에 청산(매도) 완료된 매매 내역만 표시하고 실전·가상 구분과 매수가 보조줄 정리 (2) 규칙 매매(Normal·Extended) 실시간 가상매매 및 실전+가상 병행 추가 (연결된 AutoBot 업데이트 필요)",
@@ -387,7 +388,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "004",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

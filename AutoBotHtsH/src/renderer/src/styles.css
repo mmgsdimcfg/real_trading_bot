@@ -99,7 +99,7 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--text); overflow: hidden; }
+body { background: var(--bg); color: var(--text); overflow: clip; }
 
 /* [2026-11-20] thin scrollbars, hidden until the cursor reaches the edge (edgeScrollbars.ts) */
 ::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
@@ -307,22 +307,22 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .q-id .sym-search { font-weight: normal; }
 
 /* workspace */
-.workspace-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.workspace { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg); isolation: isolate; }
+.workspace-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: clip; }
+.workspace { position: relative; flex: 1; min-height: 0; overflow: clip; background: var(--bg); isolation: isolate; }
 .ws-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); }
 .tray { display: flex; gap: 4px; padding: 3px 6px; background: var(--surface); border-top: 1px solid var(--border); overflow-x: auto; flex-shrink: 0; }
 .tray button { border-left: 3px solid var(--border); font-size: var(--fs); }
-.mdi-win { position: absolute; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28); overflow: hidden; }
+.mdi-win { position: absolute; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28); overflow: clip; }
 .mdi-win.active { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); box-shadow: 0 6px 26px var(--shadow); }
-.mdi-win.max { border-radius: 0; }
-.mdi-title { display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 4px 0 8px; background: var(--surface-2); border-bottom: 1px solid var(--border); border-top: 2px solid transparent; cursor: default; user-select: none; flex-shrink: 0; }
+.mdi-win.max { border-radius: 0; border: 0; box-shadow: none; }
+.mdi-title { display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 2px 4px 2px 8px; line-height: 1.35; background: var(--surface-2); border-bottom: 1px solid var(--border); border-top: 2px solid transparent; cursor: default; user-select: none; flex-shrink: 0; }
 .mdi-win.active .mdi-title { background: var(--surface-3); }
 .mdi-sym { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .mdi-btns { margin-left: auto; display: flex; }
 .mdi-btns button { border: none; background: none; width: 28px; height: 24px; padding: 0; border-radius: 4px; font-size: var(--fs); }
 .mdi-btns button:hover { background: var(--hover); }
 .mdi-btns button.close:hover { background: #e81123; color: #fff; }
-.mdi-body { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.mdi-body { flex: 1; min-height: 0; overflow: clip; display: flex; flex-direction: column; }
 .rz { position: absolute; z-index: 5; }
 .rz-n, .rz-s { left: 6px; right: 6px; height: 5px; cursor: ns-resize; }
 .rz-n { top: -2px; }
@@ -676,13 +676,13 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .dd-check:hover { background: var(--hover); }
 
 /* ---- [2026-11-20] AutoBotHtsH: AutoBotH windows / status line / menu ---- */
-.bot-root.bot-win { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; }
+.bot-root.bot-win { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: clip; }
 .bot-root.bot-win > .app-main { flex: 1; min-height: 0; }
 /* [2026-11-24] strip under the toolbar: open windows (left) + bot status details (right); bot connection / bot / day in the title bar */
-.status-strip { height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding-left: 8px; background: var(--surface); border-bottom: 1px solid var(--border); overflow: hidden; }
+.status-strip { min-height: 30px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 3px 0 3px 8px; background: var(--surface); border-bottom: 1px solid var(--border); overflow: clip; }
 .open-wins { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; font-size: var(--fs); }
 .open-wins::-webkit-scrollbar { display: none; }
-.open-wins .ow-item { flex-shrink: 0; height: 22px; padding: 0 9px; border: 1px solid var(--border); border-radius: 4px; background: none; color: var(--text-2); font-size: var(--fs); cursor: pointer; }
+.open-wins .ow-item { flex-shrink: 0; min-height: 22px; padding: 2px 9px; line-height: 1.3; border: 1px solid var(--border); border-radius: 4px; background: none; color: var(--text-2); font-size: var(--fs); cursor: pointer; }
 .open-wins .ow-item:hover { color: var(--text); border-color: var(--text-3); }
 .open-wins .ow-item.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .open-wins .ow-item.min { opacity: 0.55; border-style: dashed; }

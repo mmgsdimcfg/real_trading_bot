@@ -4,6 +4,8 @@
  *   at a time (starting one stops the other; a saved-on auto view stays off when another started since)
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 // minimal browser globals for the renderer modules
@@ -24,6 +26,7 @@ vi.stubGlobal('CustomEvent', class extends Event {
 });
 
 const { onePerKind } = await import('../src/renderer/src/store');
+const { frameStyle } = await import('../src/renderer/src/components/Workspace');
 const { autoViewMayResume, autoViewStarted, onAutoViewStarted } = await import('../src/bot/renderer/src/components/AutoView');
 
 describe('windows', () => {
@@ -50,5 +53,20 @@ describe('one auto view at a time', () => {
     expect(autoViewMayResume('watch')).toBe(true);
     offT();
     offW();
+  });
+});
+
+describe('maximized MDI window framing', () => {
+  it('uses CSS inset 0..0 for maximized windows and saved bounds otherwise', () => {
+    expect(frameStyle({ max: true, z: 7 }, { x: 10, y: 20, w: 600, h: 400 })).toEqual({ left: 0, top: 0, right: 0, bottom: 0, zIndex: 7 });
+    expect(frameStyle({ max: false, z: 4 }, { x: 10, y: 20, w: 600, h: 400 })).toEqual({ left: 10, top: 20, width: 600, height: 400, zIndex: 4 });
+  });
+  it('prevents accidental scroll-offset clipping on workspace and MDI shells', () => {
+    const css = readFileSync(resolve(import.meta.dirname, '../src/renderer/src/styles.css'), 'utf8');
+    expect(css).toMatch(/\.workspace\s*\{[^}]*overflow:\s*clip/);
+    expect(css).toMatch(/\.mdi-win\s*\{[^}]*overflow:\s*clip/);
+    expect(css).toMatch(/\.mdi-body\s*\{[^}]*overflow:\s*clip/);
+    expect(css).toMatch(/\.mdi-title\s*\{[^}]*min-height:\s*28px/);
+    expect(css).not.toMatch(/\.mdi-title\s*\{[^}]*(?<![-\w])height:\s*28px/);
   });
 });
