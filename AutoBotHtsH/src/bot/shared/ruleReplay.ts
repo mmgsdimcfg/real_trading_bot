@@ -10,17 +10,33 @@ export function parseRuleReplay(text: string, date: string, variant: RuleVariant
   const rows: Trade[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const r = JSON.parse(line);
-    const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)/.exec(r.ts);
-    const side = String(r.action).toUpperCase();
-    if (!m || m[1] !== ymdDash(date) || !/^\d{6}$/.test(r.code) || (side !== 'BUY' && side !== 'SELL')
-      || !Number.isFinite(r.price) || !(r.price > 0) || !Number.isInteger(r.qty) || !(r.qty > 0)) continue;
-    const gross = side === 'SELL' && Number.isFinite(r.pnl_krw) ? Number(r.pnl_krw) : undefined;
-    const buyPrice = gross === undefined ? undefined : r.price - gross / r.qty;
+    let r: Record<string, unknown>;
+    try {
+      r = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)/.exec(String(r.ts || ''));
+    const side = String(r.action || '').toUpperCase();
+    const price = Number(r.price);
+    const qty = Number(r.qty);
+    if (!m || m[1] !== ymdDash(date) || !/^\d{6}$/.test(String(r.code || '')) || (side !== 'BUY' && side !== 'SELL')
+      || !Number.isFinite(price) || !(price > 0) || !Number.isInteger(qty) || !(qty > 0)) continue;
+    const gross = side === 'SELL' && Number.isFinite(r.pnl_krw as number) ? Number(r.pnl_krw) : undefined;
+    const rawBuyPrice = Number(r.buy_price);
+    const buyPrice = side !== 'SELL'
+      ? undefined
+      : Number.isFinite(rawBuyPrice) && rawBuyPrice > 0
+        ? rawBuyPrice
+        : gross === undefined
+          ? undefined
+          : price - gross / qty;
+    const bm = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)/.exec(String(r.buy_ts || ''));
     rows.push({
-      code: r.code, name: String(r.name || ''), ts: kstToEpoch(m[1], m[2]), side, price: r.price, qty: r.qty,
+      code: String(r.code), name: String(r.name || ''), ts: kstToEpoch(m[1], m[2]), side, price, qty,
       strategy: 'rule', ruleVariant: variant, paper: true, reason: String(r.reason || ''), raw: '',
-      buyPrice, pnlKrw: gross, pnlPct: Number.isFinite(r.pnl_pct) ? r.pnl_pct : undefined,
+      buyPrice, buyTs: bm ? kstToEpoch(bm[1], bm[2]) : undefined,
+      pnlKrw: gross, pnlPct: Number.isFinite(r.pnl_pct as number) ? Number(r.pnl_pct) : undefined,
     });
   }
   return rows;

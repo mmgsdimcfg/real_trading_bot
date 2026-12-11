@@ -196,3 +196,20 @@ describe('parseDayTargets (2026-12-05: a past day uses that day\'s lists)', () =
     expect(parseDayTargets(null)).toEqual({});
   });
 });
+
+describe('[2026-12-11] rule paper units (가상 / 실전+가상)', () => {
+  it('handles standalone rule paper, parallel live+paper, and legacy servers', () => {
+    const paperOnly = by(unitInfos({ ...today, ruleBuy: m('false'), rulePaperMode: m('paper'), ruleVariant: m('extended') }, true));
+    expect(paperOnly.rule_ext_paper).toMatchObject({ switchOn: true, state: 'run', entryRunning: true, locked: '' });
+    expect(paperOnly.rule_ext).toMatchObject({ switchOn: false, state: 'stop', entryRunning: false });
+    expect(paperOnly.rule_normal_paper).toMatchObject({ switchOn: false, state: 'stop', entryRunning: false });
+
+    const parallel = by(unitInfos({ ...today, ruleBuy: m('true'), rulePaperMode: m('paper'), ruleVariant: m('normal') }, true));
+    expect(parallel.rule_normal).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
+    expect(parallel.rule_normal_paper).toMatchObject({ switchOn: false, state: 'run', entryRunning: true });
+
+    const legacy = by(unitInfos({ ...today, ruleBuy: m('true'), ruleVariant: m('normal') }, true));
+    expect(legacy.rule_normal).toMatchObject({ switchOn: true, state: 'run', locked: '' });
+    expect(legacy.rule_normal_paper).toMatchObject({ switchOn: null, locked: '서버가 이 설정을 모릅니다' });
+  });
+});

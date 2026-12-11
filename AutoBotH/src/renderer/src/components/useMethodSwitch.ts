@@ -23,6 +23,8 @@ import {
   comboChanges,
   EDGE_LIVE_KEY,
   EDGE_LIVE_ON_WARNING,
+  RULE_BUY_KEY,
+  RULE_PAPER_MODE_KEY,
   RULE_VARIANT_KEY,
   RULE_VARIANT_KO,
   RULE_VARIANT_NOTE,
@@ -45,16 +47,18 @@ export type ServerKind = 'rules' | 'paper';
 export interface MethodSwitch {
   /** stored settings (what the switches show; the running bot may differ until its restart) */
   rulesOn: boolean;
+  rulePaperOn: boolean;
   edgeOn: boolean;
   edgeLiveOn: boolean;
   vwapOn: boolean;
   vwapLiveOn: boolean;
   /** the server knows the switch (false: older server / state not read yet - the control is locked) */
-  has: { rules: boolean; edge: boolean; edgeLive: boolean; vwap: boolean; vwapLive: boolean };
+  has: { rules: boolean; rulePaper: boolean; edge: boolean; edgeLive: boolean; vwap: boolean; vwapLive: boolean };
   /** TRADING_STRATEGY_MODE is the rule-based one (normal): the rule / Edge AI switches apply */
   normalMode: boolean;
   /** each resolves true when the change was stored (false: cancelled, refused or not needed) */
   setServerKind: (kind: ServerKind, on: boolean) => Promise<boolean>;
+  setRuleMode: (variant: RuleVariant, mode: 'off' | 'paper' | 'live') => Promise<boolean>;
   setEdgeLive: (on: boolean) => Promise<boolean>;
   setVwap: (on: boolean) => Promise<boolean>;
   setVwapLive: (on: boolean) => Promise<boolean>;
@@ -72,8 +76,10 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
   const strategy = control.strategy;
   const tradeMode = tradeModeOf(strategy?.effective, paper?.effective);
   const ruleBuy = control.ruleBuy;
+  const rulePaperMode = control.rulePaperMode;
   const normalMode = !strategy || tradeMode === 'rules' || tradeMode === 'rules+paper';
   const rulesOn = ruleBuy ? ruleBuy.effective === 'true' : true;
+  const rulePaperOn = rulePaperMode?.effective === 'paper';
   const paperOn = tradeMode === 'rules+paper';
   const vwapMode = control.vwapMode;
   const vwapOn = vwapMode?.effective === 'paper';
@@ -149,6 +155,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     const next = { rules: kind === 'rules' ? on : rulesOn, paper: kind === 'paper' ? on : paperOn };
     const changes = comboChanges(next, { rules: rulesOn, paper: paperOn }, !!ruleBuy);
     if (!changes) return false;
+    if (kind === 'rules' && !on && rulePaperOn && rulePaperMode) changes[RULE_PAPER_MODE_KEY] = 'off';
     // [2026-11-25] Edge AI 매매 off: its live orders go off with it (stored too - nothing stays on out of sight)
     // ... and on: it starts with the live orders off too - they are switched on by their own checkbox and its warning only
     if (kind === 'paper' && control.edgeLive?.effective === 'true') changes[EDGE_LIVE_KEY] = false;
@@ -201,7 +208,9 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
         '주문: 정규장 14:50 까지, 매도1호가 지정가 1회 (재주문 없음). 청산: 아래 청산 기준 / 15:20.\n' +
         'Edge 가 산 수량은 Edge 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다. 실전을 끄면(가상 / OFF) 그 보유분은 직접 관리합니다.\n' +
         '켜져 있는 동안 가상 매매는 후보만 기록합니다.'
-      : 'Edge AI 실제 매매를 끄고 가상 매매로 돌아갑니다 - 실제 주문 없이 가상 매수 / 매도만 하고 기록합니다.\n이미 실전으로 산 Edge 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).';
+      : 'Edge AI 실제 매매를 끄고 가상 매매로 돌아갑니다. ' +
+        (control.paperLogOnly?.effective === 'true' ? '가상 매수 없이 신호 후보만 기록합니다.' : '실제 주문 없이 가상 매수 / 매도만 기록합니다.') +
+        '\n이미 실전으로 산 Edge 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).';
     const restart = 'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요.';
     if (!window.confirm(`Edge AI 실제 매매: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;
     if (on && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 Edge AI 매수 주문이 나갑니다. 켤까요?')) return false;
@@ -215,26 +224,70 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     }
     return false;
   };
-  // [2026-11-29] 규칙 Normal / Extended: ON = rule buys on with that variant (both keys in one stored step), OFF = rule buys off
-  const setRuleUnit = async (variant: RuleVariant, on: boolean): Promise<boolean> => {
-    if (!on) return setServerKind('rules', false);
+  // [2026-12-11] 규칙 Normal / Extended: off | paper (가상 단독) | live (실전+가상 병행)
+  const setRuleMode = async (variant: RuleVariant, mode: 'off' | 'paper' | 'live'): Promise<boolean> => {
     const rv = control.ruleVariant;
     const variantNow = ruleVariantOf(rv?.effective);
     if (!rv && variant === 'extended') {
       window.alert('서버가 규칙 매매 Extended 설정을 모릅니다 (서버 코드 갱신 후 선택할 수 있습니다).');
       return false;
     }
-    const changes: Record<string, string | boolean> = { ...(rulesOn ? {} : comboChanges({ rules: true, paper: paperOn }, { rules: false, paper: paperOn }, !!ruleBuy) || {}) };
-    if (!rulesOn && !Object.keys(changes).length) return false;
+    if (mode === 'off') {
+      const changes: Record<string, string | boolean> = {};
+      if (rulesOn && ruleBuy) changes[RULE_BUY_KEY] = false;
+      if (rulePaperOn && rulePaperMode) changes[RULE_PAPER_MODE_KEY] = 'off';
+      if (!Object.keys(changes).length) return false;
+      const msg =
+        '규칙 매매를 끕니다. 신규 매수(실전·가상 모두)를 하지 않고,\n' +
+        '이미 보유한 규칙 매매 종목도 팔지 않습니다 (익절 · 손절 · 트레일링 · 당일 청산 모두) - 직접 관리해야 합니다.\n\n' +
+        'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요.';
+      if (!window.confirm(`규칙 매매: 끔\n\n${msg}\n\n바꿀까요?`)) return false;
+      setModeBusy(true);
+      try {
+        const r = await window.api.ctlSet(changes, { quick: true });
+        const rej = Object.values(r.data?.rejected || {})[0];
+        if (!r.ok || rej) window.alert(`규칙 매매 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+        else {
+          bumpHistory();
+          return true;
+        }
+      } finally {
+        setModeBusy(false);
+      }
+      return false;
+    }
+    if (mode === 'paper' && !rulePaperMode) {
+      window.alert('서버가 규칙 매매 가상 매매 설정을 모릅니다 (서버 코드 갱신 후 사용할 수 있습니다).');
+      return false;
+    }
+    const wantLive = mode === 'live';
+    const wantPaper = mode === 'paper' || !!rulePaperMode;
+    const changes: Record<string, string | boolean> = {};
+    if (ruleBuy && (ruleBuy.effective === 'true') !== wantLive) changes[RULE_BUY_KEY] = wantLive;
+    if (rulePaperMode && (rulePaperMode.effective === 'paper') !== wantPaper) changes[RULE_PAPER_MODE_KEY] = wantPaper ? 'paper' : 'off';
     if (rv && variantNow !== variant) changes[RULE_VARIANT_KEY] = variant;
     if (!Object.keys(changes).length) return false;
-    const lines = [
-      rulesOn ? `규칙 매매를 ${RULE_VARIANT_KO[variantNow]} 에서 ${RULE_VARIANT_KO[variant]} 로 바꿉니다 (둘 중 하나만 켜집니다).` : `규칙 매매를 ${RULE_VARIANT_KO[variant]} 조건값으로 켭니다. 규칙 매수 조건을 통과하면 실제 매수 주문을 냅니다.`,
-      `${RULE_VARIANT_KO[variant]}: ${RULE_VARIANT_NOTE[variant]}`,
-      ...(variant === 'extended' ? ['Extended 는 백테스트 초기값이며 수익성이 검증된 값이 아닙니다.'] : []),
-      'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요 - 재시작하면 미체결 주문 추적이 끊깁니다.',
-    ];
-    if (!window.confirm(`규칙 매매 ${RULE_VARIANT_KO[variant]}: 켬\n\n${lines.join('\n\n')}\n\n바꿀까요?`)) return false;
+    const lines = wantLive
+      ? [
+          rulesOn
+            ? `규칙 매매 실제 매매를 ${RULE_VARIANT_KO[variant]} 조건값으로 바꿉니다.`
+            : `규칙 매매를 ${RULE_VARIANT_KO[variant]} 실제 매매로 켭니다. 규칙 매수 조건을 통과하면 실제 계좌로 매수 주문을 냅니다.` +
+              (rulePaperMode ? '\n켜져 있는 동안 같은 조건으로 규칙 가상 매매도 함께 기록합니다 (가상 장부 · 주문 없음).' : ''),
+          `${RULE_VARIANT_KO[variant]}: ${RULE_VARIANT_NOTE[variant]}`,
+          ...(variant === 'extended' ? ['Extended 는 백테스트 초기값이며 수익성이 검증된 값이 아닙니다.'] : []),
+          'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요 - 재시작하면 미체결 주문 추적이 끊깁니다.',
+        ]
+      : [
+          rulesOn
+            ? `규칙 매매 실제 매매를 끄고 ${RULE_VARIANT_KO[variant]} 가상 매매로 돌아갑니다 (실제 주문 없음, 실시간 가상 매매만 기록).`
+            : `규칙 매매를 ${RULE_VARIANT_KO[variant]} 가상 매매로 켭니다 - 실제 주문 없이 실시간 가상 매수 / 매도만 수행하고 매매결과 탭에 기록합니다.`,
+          ...(rulesOn ? ['이미 실전으로 산 규칙 매매 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).'] : []),
+          `${RULE_VARIANT_KO[variant]}: ${RULE_VARIANT_NOTE[variant]}`,
+          ...(variant === 'extended' ? ['Extended 는 백테스트 초기값이며 수익성이 검증된 값이 아닙니다.'] : []),
+          'r003 재시작 후부터 적용됩니다.',
+        ];
+    if (!window.confirm(`규칙 매매 ${RULE_VARIANT_KO[variant]} (${wantLive ? '실제 매매' : '가상 매매'}): 켬\n\n${lines.join('\n\n')}\n\n바꿀까요?`)) return false;
+    if (wantLive && !rulesOn && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 규칙 매매 매수 주문이 나갑니다. 켤까요?')) return false;
     setModeBusy(true);
     try {
       const r = await window.api.ctlSet(changes, { quick: true });
@@ -249,14 +302,9 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     }
     return false;
   };
-  // [2026-11-28] a method's paper and real cards: one of the two runs (user 2026-11-28).
-  //   paper ON  = the method on, in paper: switches real orders off when they are on, else switches the method on
-  //   paper OFF = the method off
-  //   real ON   = real orders on (the method is switched on first when it is off - it stops there if that was not stored)
-  //   real OFF  = back to paper (the method stays on; the paper card switches it off)
   const setUnit = (u: UnitInfo, on: boolean): void => {
     const variant = UNIT_VARIANT[u.key];
-    if (variant) return void setRuleUnit(variant, on);
+    if (variant) return void setRuleMode(variant, on ? u.mode : 'off');
     const edgeM = u.method === 'edge';
     const methodOn = edgeM ? paperOn : vwapOn;
     const methodLiveOn = edgeM ? liveOn : vwapLiveOn;
@@ -281,13 +329,15 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
   return {
     setUnit,
     rulesOn,
+    rulePaperOn,
     edgeOn: paperOn,
     edgeLiveOn: liveOn,
     vwapOn,
     vwapLiveOn,
-    has: { rules: !!ruleBuy, edge: !!paper && !!strategy, edgeLive: !!edgeLive, vwap: !!vwapMode, vwapLive: !!vwapLive },
+    has: { rules: !!ruleBuy, rulePaper: !!rulePaperMode, edge: !!paper && !!strategy, edgeLive: !!edgeLive, vwap: !!vwapMode, vwapLive: !!vwapLive },
     normalMode,
     setServerKind,
+    setRuleMode,
     setEdgeLive,
     setVwap,
     setVwapLive,

@@ -19,17 +19,18 @@ import type { ControlState } from './control';
 import { ruleVariantOf, type PaperModeState, type RuleVariant } from './paper';
 import { strategyModes, type TradeStrategy } from './strategy';
 
-export type UnitKey = 'rule_normal' | 'rule_ext' | 'edge_paper' | 'edge_live' | 'vwap_paper' | 'vwap_live';
-export const UNIT_KEYS: UnitKey[] = ['rule_normal', 'rule_ext', 'edge_paper', 'edge_live', 'vwap_paper', 'vwap_live'];
-export const UNIT_METHOD: Record<UnitKey, TradeStrategy> = { rule_normal: 'rule', rule_ext: 'rule', edge_paper: 'edge', edge_live: 'edge', vwap_paper: 'vwap', vwap_live: 'vwap' };
-export const UNIT_MODE: Record<UnitKey, 'live' | 'paper'> = { rule_normal: 'live', rule_ext: 'live', edge_paper: 'paper', edge_live: 'live', vwap_paper: 'paper', vwap_live: 'live' };
-export const UNIT_KO: Record<UnitKey, string> = { rule_normal: '규칙 매매', rule_ext: '규칙 매매', edge_paper: 'Edge AI 매매', edge_live: 'Edge AI 매매', vwap_paper: 'VWAP 매매', vwap_live: 'VWAP 매매' };
-/** the small label beside the name: which of the method's two units this is */
-export const UNIT_TAG: Record<UnitKey, string> = { rule_normal: 'Normal', rule_ext: 'Extended', edge_paper: '가상', edge_live: '실전', vwap_paper: '가상', vwap_live: '실전' };
-export const UNIT_SHORT: Record<UnitKey, string> = { rule_normal: '규칙(Normal)', rule_ext: '규칙(Extended)', edge_paper: 'AI(가상)', edge_live: 'AI(실전)', vwap_paper: 'VWAP(가상)', vwap_live: 'VWAP(실전)' };
+export type UnitKey = 'rule_normal_paper' | 'rule_normal' | 'rule_ext_paper' | 'rule_ext' | 'edge_paper' | 'edge_live' | 'vwap_paper' | 'vwap_live';
+export const UNIT_KEYS: UnitKey[] = ['rule_normal_paper', 'rule_normal', 'rule_ext_paper', 'rule_ext', 'edge_paper', 'edge_live', 'vwap_paper', 'vwap_live'];
+export const UNIT_METHOD: Record<UnitKey, TradeStrategy> = { rule_normal_paper: 'rule', rule_normal: 'rule', rule_ext_paper: 'rule', rule_ext: 'rule', edge_paper: 'edge', edge_live: 'edge', vwap_paper: 'vwap', vwap_live: 'vwap' };
+export const UNIT_MODE: Record<UnitKey, 'live' | 'paper'> = { rule_normal_paper: 'paper', rule_normal: 'live', rule_ext_paper: 'paper', rule_ext: 'live', edge_paper: 'paper', edge_live: 'live', vwap_paper: 'paper', vwap_live: 'live' };
+export const UNIT_KO: Record<UnitKey, string> = { rule_normal_paper: '규칙 매매', rule_normal: '규칙 매매', rule_ext_paper: '규칙 매매', rule_ext: '규칙 매매', edge_paper: 'Edge AI 매매', edge_live: 'Edge AI 매매', vwap_paper: 'VWAP 매매', vwap_live: 'VWAP 매매' };
+/** the small label beside the name: which of the method's units this is */
+export const UNIT_TAG: Record<UnitKey, string> = { rule_normal_paper: 'Normal 가상', rule_normal: 'Normal', rule_ext_paper: 'Extended 가상', rule_ext: 'Extended', edge_paper: '가상', edge_live: '실전', vwap_paper: '가상', vwap_live: '실전' };
+export const UNIT_SHORT: Record<UnitKey, string> = { rule_normal_paper: '규칙(Normal·가상)', rule_normal: '규칙(Normal)', rule_ext_paper: '규칙(Extended·가상)', rule_ext: '규칙(Extended)', edge_paper: 'AI(가상)', edge_live: 'AI(실전)', vwap_paper: 'VWAP(가상)', vwap_live: 'VWAP(실전)' };
 /** the rule unit of a variant / the variant of a rule unit (undefined: not a rule unit) */
 export const RULE_UNIT: Record<RuleVariant, UnitKey> = { normal: 'rule_normal', extended: 'rule_ext' };
-export const UNIT_VARIANT: Partial<Record<UnitKey, RuleVariant>> = { rule_normal: 'normal', rule_ext: 'extended' };
+export const RULE_PAPER_UNIT: Record<RuleVariant, UnitKey> = { normal: 'rule_normal_paper', extended: 'rule_ext_paper' };
+export const UNIT_VARIANT: Partial<Record<UnitKey, RuleVariant>> = { rule_normal_paper: 'normal', rule_normal: 'normal', rule_ext_paper: 'extended', rule_ext: 'extended' };
 
 /** run: new entries by the running bot · pending: running and stored differ (applied by a restart) · closing: paper unit while
  *  the method places real orders (no new paper entries) · stop: off · botoff: the bot is not running · unknown: not reported */
@@ -52,8 +53,8 @@ export interface UnitInfo {
   stateKo: string;
 }
 
-type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive'>;
-const KEYS: (keyof Modes)[] = ['strategy', 'ruleBuy', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive'];
+type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive'>;
+const KEYS: (keyof Modes)[] = ['strategy', 'ruleBuy', 'rulePaperMode', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive'];
 /** the same state with every running value dropped (what the next start would do) / required (what the running bot does) */
 function view(c: Modes, which: 'stored' | 'running'): Modes {
   const out: Modes = {};
@@ -106,6 +107,7 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
   const variantStored: RuleVariant = ruleVariantOf(c.ruleVariant?.effective);
   const variantRunning: RuleVariant = ruleVariantOf(c.ruleVariant ? c.ruleVariant.running : 'normal');
   const methodKeys: Record<TradeStrategy, (keyof Modes)[]> = { rule: ['strategy', 'ruleBuy', 'ruleVariant'], edge: ['strategy', 'paper', 'edgeLive', 'paperLogOnly'], vwap: ['strategy', 'vwapMode', 'vwapLive'] };
+  const rulePaperStored = c.rulePaperMode ? c.rulePaperMode.effective === 'paper' : false;
   const methodOn: Record<TradeStrategy, boolean | null> = {
     rule: c.ruleBuy ? c.ruleBuy.effective === 'true' : c.strategy ? true : null,
     edge: c.paper ? c.paper.effective === 'paper' : null,
@@ -119,7 +121,11 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     const variant = UNIT_VARIANT[key];
     let entryStored = mode === 'live' ? s.live : s.paper;
     if (variant && entryStored !== null) entryStored = entryStored && variantStored === variant;
-    const keys = key === 'vwap_paper' ? (['vwapMode'] as const) : methodKeys[method];
+    const keys = key === 'vwap_paper'
+      ? (['vwapMode'] as const)
+      : variant && mode === 'paper'
+        ? (['strategy', 'rulePaperMode', 'ruleVariant'] as const)
+        : methodKeys[method];
     const known = botRunning === true && runningKnown(c, keys);
     let entryRunning = known ? (mode === 'live' ? r.live : r.paper) : null;
     if (variant && entryRunning !== null) entryRunning = entryRunning && variantRunning === variant;
@@ -128,9 +134,15 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     let switchOn: boolean | null;
     let locked = '';
     if (variant) {
-      switchOn = methodOn.rule === null ? null : methodOn.rule && variantStored === variant;
-      if (!c.ruleBuy || (variant === 'extended' && !c.ruleVariant)) locked = '서버가 이 설정을 모릅니다';
-      else if (!normal) locked = edgeOnly ? 'Edge AI 단독 모드' : '서버 매매 방식이 normal 이 아님';
+      if (mode === 'paper') {
+        switchOn = !c.rulePaperMode ? null : rulePaperStored && variantStored === variant && methodOn.rule !== true;
+        if (!c.rulePaperMode || (variant === 'extended' && !c.ruleVariant)) locked = '서버가 이 설정을 모릅니다';
+        else if (!normal) locked = edgeOnly ? 'Edge AI 단독 모드' : '서버 매매 방식이 normal 이 아님';
+      } else {
+        switchOn = methodOn.rule === null ? null : methodOn.rule && variantStored === variant;
+        if (!c.ruleBuy || (variant === 'extended' && !c.ruleVariant)) locked = '서버가 이 설정을 모릅니다';
+        else if (!normal) locked = edgeOnly ? 'Edge AI 단독 모드' : '서버 매매 방식이 normal 이 아님';
+      }
     } else {
       const live = method === 'edge' ? c.edgeLive : c.vwapLive;
       const liveOn = !!live && live.effective === 'true' && methodOn[method] === true;

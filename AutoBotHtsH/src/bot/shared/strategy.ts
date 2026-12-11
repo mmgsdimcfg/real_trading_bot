@@ -105,13 +105,14 @@ type Mode = { effective: string; running: string | null; pending: boolean } | un
 const val = (m: Mode): string | null => (m ? m.running ?? m.effective : null);
 
 /** the mode of each method from the control state (r016 settings: running value when the bot runs, else the stored one) */
-export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive'>): Record<TradeStrategy, StrategyModeInfo> {
+export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive'>): Record<TradeStrategy, StrategyModeInfo> {
   const sm = val(c.strategy);
   const edgeOnly = sm === 'edge'; // TRADING_STRATEGY_MODE=edge: the Edge AI strategy places the real orders, no rule trade
   const normal = sm === null ? null : sm === 'normal';
   const pend = (...ms: Mode[]) => ms.some((m) => !!m?.pending);
   const run = (...ms: Mode[]) => ms.some((m) => !!m && m.running !== null);
   const ruleBuy = val(c.ruleBuy);
+  const rulePaper = val(c.rulePaperMode);
   const edgeLive = val(c.edgeLive);
   const paper = val(c.paper);
   const logOnly = val(c.paperLogOnly) === 'true';
@@ -124,9 +125,9 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'pa
   return {
     rule: {
       live: edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true',
-      paper: false,
-      pending: pend(c.strategy, c.ruleBuy),
-      fromRunning: run(c.strategy, c.ruleBuy),
+      paper: edgeOnly ? false : rulePaper === null ? false : rulePaper === 'paper',
+      pending: pend(c.strategy, c.ruleBuy, c.rulePaperMode),
+      fromRunning: run(c.strategy, c.ruleBuy, c.rulePaperMode),
     },
     edge: {
       live: edgeLiveOn,

@@ -50,6 +50,11 @@ export function paperOf(p: PaperSum | null | undefined, net: boolean): { buys: n
 }
 export const hasFilledQuantity = (t: Pick<Trade, 'qty'>): boolean => Number.isFinite(t.qty) && t.qty > 0;
 
+/** 매매결과 상세 표에 표시할 '청산(매도) 완료된 실제 체결 내역'만 남긴다 (미청산 매수/단독 매수 행·수량 0 제외). */
+export function completedTradeRows<T extends Pick<Trade, 'side' | 'qty'>>(rows: T[]): T[] {
+  return rows.filter((t) => t.side === 'SELL' && hasFilledQuantity(t));
+}
+
 export const paperFillQuantity = (entry: number | undefined, budget: number): number =>
   entry !== undefined && Number.isFinite(entry) && entry > 0 && Number.isFinite(budget) && budget > 0 ? Math.floor(budget / entry) : 0;
 

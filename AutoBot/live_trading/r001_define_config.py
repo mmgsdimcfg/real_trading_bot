@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 
 # Update log
 # - [2026-12-09] type=feat owner=claude
@@ -1641,6 +1641,11 @@ TRADING_STRATEGY_MODE = "normal"   # "normal" | "basic" | "edge"
 # 주문을 내지 않는다([RULE BUY OFF] 로그만). 규칙 기반 전략(TRADING_STRATEGY_MODE normal / basic)에만 적용 - edge 는 무관. 보유분 매도(AUTO_SELL_MODE / 엔진 / 당일 청산), 미체결 매수 정리, 일일 손실·재진입 회계,
 # 가상 매매(EDGE_ONLY_MODE), 수집은 그대로. AUTO_SELL_MODE 가 stop_only / off 면 보유가 남을 수 있다. r003 재시작 후 적용.
 RULE_BUY_ENABLED = True
+# [2026-12-11] 규칙 매매 실시간 가상 매매 모드 ("off" | "paper", r033_rule_paper.py).
+# "paper" = 실제 주문 없이 현재 RULE_TRADE_VARIANT(normal/extended) 조건값으로 실시간 가상 매수·매도를 수행하고
+# runtime/data/live_runtime/rule_<variant>_paper_<날짜>.jsonl 에 기록한다.
+# RULE_BUY_ENABLED=True 와 함께 켜면 실전+가상 병행, False 와 함께 켜면 규칙 가상 단독으로 동작한다. r003 재시작 후 적용.
+RULE_PAPER_MODE = "off"               # "off" | "paper"
 # [2026-11-27] 매매법별 대상 종목 (사용자 요청: 매매법마다 대상 종목을 따로 지정, Codex 검토). 종목코드 6자리 문자열의 목록.
 #   빈 목록 = 지금까지와 같음(그 매매법이 보던 범위 전체: 감시 종목, Edge AI 가상은 수집기 종목 포함).
 #   목록이 있으면 그 매매법은 목록의 종목만 "새로 산다"(좁히기만 한다). 이미 산 종목의 매도 / 청산, 미체결 주문 관리는 그대로.

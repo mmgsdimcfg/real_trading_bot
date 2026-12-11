@@ -111,6 +111,7 @@ export class DayEngine {
   private trades: Trade[] = [];
   private openTrade: Trade | null = null;
   /** [2026-11-27] method of the symbol's last buy block - a sell whose reason does not name a method takes it */
+  private lastRuleVariant = new Map<string, NonNullable<Trade['ruleVariant']>>();
   private lastBuyStrategy = new Map<string, 'rule' | 'edge' | 'vwap'>();
   /** [2026-11-27] side-strategy buy orders of the buy_sell log by order number, and the trade list with them merged in */
   private sideOrders = new Map<string, SideOrder>();
@@ -499,7 +500,16 @@ export class DayEngine {
         t.blockTs = p.ts; // [2026-12-01] when the block was written (after the fill); its 매수시각 below is the decision time
         t.strategy = buyStrategyOf(tail);
         this.lastBuyStrategy.set(code, t.strategy);
-      } else t.strategy = sellStrategyOf(reason) || this.lastBuyStrategy.get(code) || 'rule';
+        const variant = kv.rule_variant;
+        this.lastRuleVariant.delete(code);
+        if (t.strategy === 'rule' && (variant === 'normal' || variant === 'extended')) {
+          t.ruleVariant = variant;
+          this.lastRuleVariant.set(code, variant);
+        }
+      } else {
+        t.strategy = sellStrategyOf(reason) || this.lastBuyStrategy.get(code) || 'rule';
+        if (t.strategy === 'rule') t.ruleVariant = this.lastRuleVariant.get(code);
+      }
       if (t.side === 'SELL') {
         t.pnlKrw = num(kv['수익금액']);
         t.pnlPct = num(kv['수익율']);

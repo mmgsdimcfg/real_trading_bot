@@ -1,0 +1,890 @@
+"""Live virtual (paper) trading runner for the rule strategy (Normal / Extended).
+
+Overview
+- Mirrors real rule buy (`r005_buy_conditions`) and rule sell (`r006_sell_conditions`) decisions in
+  real time without placing broker orders or touching real `TradingAPI` state / `r003` funnel logs.
+- Writes `rule_<variant>_paper_<YYYYMMDD>.jsonl` (`BUY` / `SELL` records compatible with
+  `g066_rule_paper_replay.py` and the desktop apps' `shared/ruleReplay.ts`) and atomic status snapshots
+  `rule_<variant>_paper_status_<YYYYMMDD>.json`.
+- Supports both standalone paper (`RULE_BUY_ENABLED=False`, `RULE_PAPER_MODE="paper"`) and parallel
+  real+paper (`RULE_BUY_ENABLED=True`, `RULE_PAPER_MODE="paper"`).
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime, time as dt_time
+import json
+import math
+import os
+from pathlib import Path
+from typing import Any, Callable
+
+import pandas as pd
+
+import r001_define_config as r001
+from r002_strategy_core_shared import krx_tick_size, update_live_price_cross_state
+from r005_buy_conditions import BuyContext, BuyState, RiskState, check_buy_conditions, max_positions_full
+from r006_sell_conditions import (
+    BASIC_SELL_CONDITIONS,
+    FRAME_FREE_SELL_FUNCS,
+    MANUAL_SELL_CONDITIONS,
+    SELL_CONDITIONS,
+    STOP_ONLY_SELL_CONDITIONS,
+    SellContext,
+    SellState,
+    _with_common_exit,
+    auto_sell_mode,
+    evaluate_sell_conditions,
+)
+
+TAG = "  [RULE PAPER  ]"
+FILE_PREFIX = "rule"
+STATUS_EVERY_S = 5.0
+PRICE_FRESH_S = 180.0
+REGULAR_CLOSE = dt_time(15, 20)
+NXT_CLOSE = dt_time(19, 59, 50)
+
+
+def _num(series: pd.Series, col: str) -> float:
+    try:
+        v = float(series.get(col, float("nan")))
+        return v
+    except (TypeError, ValueError):
+        return float("nan")
+
+
+def marketable_buy_fill(price: float) -> float:
+    """Realistic paper buy fill price: live price + 1 KRX tick."""
+    p = float(price)
+    if not (math.isfinite(p) and p > 0):
+        return 0.0
+    return p + krx_tick_size(p)
+
+
+def marketable_sell_fill(price: float) -> float:
+    """Realistic paper sell fill price: live price - 1 KRX tick (respecting tick boundary)."""
+    p = float(price)
+    if not (math.isfinite(p) and p > 0):
+        return 0.0
+    tick = krx_tick_size(max(1.0, p - 1.0))
+    return float(max(tick, p - tick))
+
+
+def _norm_session(raw: object) -> str:
+    """Normalize r003.classify_buy_session ('morning_nxt' / 'afternoon_nxt' / 'regular') to paper session keys."""
+    s = str(raw or "").strip().lower()
+    if s in ("morning_nxt", "nxt_pre"):
+        return "nxt_pre"
+    if s in ("afternoon_nxt", "nxt_after"):
+        return "nxt_after"
+    return "regular"
+
+
+def _paper_sell_conditions():
+    """Rule sell condition chain for virtual positions (never invokes live exit_live ledger)."""
+    auto = auto_sell_mode()
+    if auto == "stop_only":
+        return STOP_ONLY_SELL_CONDITIONS
+    if auto == "off":
+        return MANUAL_SELL_CONDITIONS
+    mode = str(getattr(r001, "TRADING_STRATEGY_MODE", "normal")).strip().lower()
+    return _with_common_exit(BASIC_SELL_CONDITIONS if mode == "basic" else SELL_CONDITIONS)
+
+
+def open_codes_in(path: Path) -> set[str]:
+    """Return symbol codes with an unclosed BUY quantity in a rule paper ledger."""
+    if not path.is_file():
+        return set()
+    qty_by_code: dict[str, int] = {}
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            code = str(rec.get("code") or "").zfill(6)
+            if not code or not code.isdigit():
+                continue
+            action = str(rec.get("action") or "").upper()
+            try:
+                qty = int(rec.get("qty") or 0)
+            except (TypeError, ValueError):
+                qty = 0
+            if qty <= 0:
+                continue
+            if action == "BUY":
+                qty_by_code[code] = qty_by_code.get(code, 0) + qty
+            elif action == "SELL":
+                rem = qty_by_code.get(code, 0) - qty
+                if rem <= 0:
+                    qty_by_code.pop(code, None)
+                else:
+                    qty_by_code[code] = rem
+    except OSError:
+        return set()
+    return set(qty_by_code)
+
+
+class _RulePaperApi:
+    """Isolated duck-typed TradingAPI implementation for virtual rule trading."""
+
+    def __init__(self, runner: "RulePaperRunner", max_order_krw: float, cooldown_minutes: float) -> None:
+        self._runner = runner
+        self.max_order_krw = float(max_order_krw)
+        self.cooldown_minutes = float(cooldown_minutes)
+        self.positions: dict[str, dict[str, Any]] = {}
+        self.live_state: dict[str, Any] = {"realized_pnl_krw": 0.0, "traded_today": set()}
+        self.trade_lock_until: dict[str, datetime] = {}
+        self.last_sell_fill_price: dict[str, float] = {}
+        self.last_sell_confirm: dict[str, Any] = {}
+        self.buy_flow_waits: dict[str, Any] = {}
+        self.startup_position_codes: set[str] = set()
+
+    def sells_bot_quantity_only(self) -> bool:
+        return False
+
+    def bot_quantity(self, code: str) -> int:
+        pos = self.positions.get(str(code).zfill(6))
+        return int(pos.get("quantity", 0) or 0) if pos else 0
+
+    def get_open_positions(self) -> dict[str, dict[str, Any]]:
+        return self.positions
+
+    def get_pending_order(self, _code: str):
+        return None
+
+    def has_buy_exposure(self, code: str) -> bool:
+        norm = str(code).zfill(6)
+        pos = self.positions.get(norm)
+        return pos is not None and int(pos.get("quantity", 0) or 0) > 0
+
+    def _in_cooldown(self, code: str, now: datetime) -> bool:
+        until = self.trade_lock_until.get(str(code).zfill(6))
+        return until is not None and now < until
+
+    def _mark_trade_lock(self, code: str, now: datetime) -> None:
+        if self.cooldown_minutes > 0:
+            from datetime import timedelta
+
+            self.trade_lock_until[str(code).zfill(6)] = now + timedelta(minutes=self.cooldown_minutes)
+
+    def _record_position_meta(self, _code: str, _pos: dict) -> None:
+        return None
+
+    def persist_live_state(self, **_kwargs) -> None:
+        return None
+
+    def get_affordable_buy_qty(self, _code: str, price: float, _now: datetime, _nxt_tradeable: bool) -> int:
+        fill_px = marketable_buy_fill(price)
+        if fill_px <= 0 or self.max_order_krw <= 0:
+            return 0
+        return int(self.max_order_krw // fill_px)
+
+    def place_sell_order(
+        self,
+        code: str,
+        qty: int,
+        now: datetime,
+        reason: str,
+        nxt_tradeable: bool,
+        price: float | None = None,
+        code_name: str = "",
+        market_order: bool = False,
+    ) -> bool:
+        del market_order
+        return self._runner._sell_position(code, qty, now, reason, price=price, code_name=code_name, nxt_tradeable=nxt_tradeable)
+
+
+class RulePaperRunner:
+    """Real-time virtual trading engine for Normal/Extended rule strategies."""
+
+    def __init__(
+        self,
+        out_dir: Path,
+        date_str: str,
+        variant: str,
+        log: Callable[[str], None],
+        config: Any,
+        max_order_krw: float = 500_000.0,
+        cooldown_minutes: float = 0.0,
+        day_close: bool = True,
+        close_only: bool = False,
+        targets: frozenset[str] | None = None,
+        nxt: bool = False,
+    ) -> None:
+        self.out_dir = Path(out_dir)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.date_str = str(date_str)
+        self.variant = "extended" if str(variant).strip().lower() == "extended" else "normal"
+        self.log = log
+        self.config = config
+        self.day_close = bool(day_close)
+        self.close_only = bool(close_only)
+        self.targets = frozenset(targets) if targets else frozenset()
+        self.nxt = bool(nxt)
+        self.nxt_close = bool(nxt)
+        self.entry_sessions: set[str] = {"regular"}
+        self.tick_feed = None
+        self.nxt_feed = None
+        self.quote_source: Callable[[str], float | None] | None = None
+
+        self.out_path = self.out_dir / f"{FILE_PREFIX}_{self.variant}_paper_{self.date_str}.jsonl"
+        self.status_path = self.out_dir / f"{FILE_PREFIX}_{self.variant}_paper_status_{self.date_str}.json"
+
+        self.api = _RulePaperApi(self, max_order_krw=max_order_krw, cooldown_minutes=cooldown_minutes)
+        self.positions = self.api.positions  # alias matching r022/r029 interface (_paper_holds)
+        self.risk = RiskState()
+        self.hard_stop_today_codes: set[str] = set()
+        self.traded_today: set[str] = set()
+        self.api.live_state["traded_today"] = self.traded_today
+
+        self.buy_state = BuyState(
+            buy_confirm_state={},
+            buy_trigger_age_state={},
+            signal_buy_bar={},
+            hard_stop_today_codes=self.hard_stop_today_codes,
+            gap_blocked_codes=set(),
+            traded_today=self.traded_today,
+            tick_nofile_logged=set(),
+        )
+        self.sell_state = SellState(
+            recent_price_samples={},
+            trailing_sell_confirm_state={},
+            post_buy_bb_drop_state={},
+            breakeven_fail_state={},
+            no_trend_exit_state={},
+            atr_stop_confirm_state={},
+            hard_stop_confirm_state={},
+            signal_sell_bar={},
+            hard_stop_today_codes=self.hard_stop_today_codes,
+            basic_peak_protect_state={},
+        )
+        self.cross_state: dict[str, dict[str, object]] = {}
+        self.sym_state: dict[str, dict[str, Any]] = {}
+        self._last_seen: dict[str, tuple[float, datetime, bool]] = {}
+        self._last_status_at = 0.0
+        self._entries_count = 0
+        self._exits_count = 0
+        self._quote_next: dict[str, datetime] = {}
+
+        self._restore()
+
+    def _safe_log(self, msg: str) -> None:
+        try:
+            self.log(msg)
+        except Exception:
+            pass
+
+    def _emit(self, rec: dict[str, Any]) -> bool:
+        line = json.dumps(rec, ensure_ascii=False)
+        try:
+            need_nl = False
+            if self.out_path.is_file() and self.out_path.stat().st_size > 0:
+                with self.out_path.open("rb") as rb:
+                    rb.seek(-1, os.SEEK_END)
+                    need_nl = rb.read(1) != b"\n"
+            with self.out_path.open("a", encoding="utf-8") as fh:
+                if need_nl:
+                    fh.write("\n")
+                fh.write(line + "\n")
+                fh.flush()
+            return True
+        except OSError as exc:
+            self._safe_log(f"{TAG} write failed ({self.out_path}): {type(exc).__name__}: {exc}")
+            return False
+
+    def _restore(self) -> None:
+        if not self.out_path.is_file():
+            return
+        try:
+            lines = self.out_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as exc:
+            self._safe_log(f"{TAG} restore read failed: {type(exc).__name__}: {exc}")
+            return
+        restored = 0
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            code = str(rec.get("code") or "").zfill(6)
+            if not code or not code.isdigit():
+                continue
+            action = str(rec.get("action") or "").upper()
+            try:
+                price = float(rec.get("price") or 0.0)
+                qty = int(rec.get("qty") or 0)
+            except (TypeError, ValueError):
+                continue
+            if price <= 0 or qty <= 0:
+                continue
+            try:
+                ts_dt = datetime.fromisoformat(str(rec.get("ts") or ""))
+            except ValueError:
+                ts_dt = datetime.now()
+            if action == "BUY":
+                cur = self.positions.get(code)
+                if cur is None:
+                    self.positions[code] = {
+                        "name": str(rec.get("name") or code),
+                        "buy_price": price,
+                        "quantity": qty,
+                        "entry_quantity": qty,
+                        "buy_time": ts_dt,
+                        "highest_price": price,
+                        "current_price": price,
+                        "session": str(rec.get("session") or "regular"),
+                        "nxt_tradeable": bool(rec.get("nxt", False)),
+                    }
+                else:
+                    old_q = int(cur.get("quantity", 0) or 0)
+                    new_q = old_q + qty
+                    cur["buy_price"] = (float(cur["buy_price"]) * old_q + price * qty) / new_q
+                    cur["quantity"] = new_q
+                    cur["entry_quantity"] = int(cur.get("entry_quantity", 0) or 0) + qty
+                self.traded_today.add(code)
+                self._entries_count += 1
+                restored += 1
+            elif action == "SELL":
+                pos = self.positions.get(code)
+                if pos is not None:
+                    rem = int(pos.get("quantity", 0) or 0) - qty
+                    if rem <= 0:
+                        self.positions.pop(code, None)
+                        self.traded_today.discard(code)
+                    else:
+                        pos["quantity"] = rem
+                try:
+                    pnl = float(rec.get("pnl_krw") or 0.0)
+                except (TypeError, ValueError):
+                    pnl = 0.0
+                self.api.live_state["realized_pnl_krw"] = float(self.api.live_state.get("realized_pnl_krw", 0.0)) + pnl
+                self.api.last_sell_fill_price[code] = price
+                reason = str(rec.get("reason") or "")
+                if "HARD_STOP" in reason or "NET_STOP" in reason or "ADAPTIVE_STOP" in reason:
+                    self.hard_stop_today_codes.add(code)
+                self._exits_count += 1
+        if restored or self.positions:
+            self._safe_log(
+                f"{TAG} restored ({self.variant}) | entries={self._entries_count} exits={self._exits_count} "
+                f"open={len(self.positions)}"
+            )
+
+    def _stage(self, code: str, name: str, price: float | None, stage: str, now: datetime) -> None:
+        self.sym_state[code] = {
+            "code": code,
+            "name": name,
+            "price": float(price) if price is not None else None,
+            "stage": stage,
+            "position": code in self.positions,
+            "at": now.isoformat(timespec="seconds"),
+        }
+
+    def _open_position(self, buy_ctx: BuyContext, name: str) -> bool:
+        code = buy_ctx.norm_code
+        qty = int(buy_ctx.qty or 0)
+        fill_px = marketable_buy_fill(buy_ctx.price)
+        if fill_px <= 0:
+            self.traded_today.discard(code)
+            return False
+        if qty <= 0 or self.api.max_order_krw <= 0:
+            qty = self.api.get_affordable_buy_qty(code, buy_ctx.price, buy_ctx.current_dt, buy_ctx.nxt_tradeable)
+        else:
+            # Cap qty by fill_px using the same budget rule
+            qty = min(qty, int(self.api.max_order_krw // fill_px))
+        if qty <= 0:
+            self.traded_today.discard(code)
+            self.buy_state.signal_buy_bar.pop(code, None)
+            return False
+        full, _open_n, _limit = max_positions_full(self.api, self.traded_today, code)
+        if full:
+            self.traded_today.discard(code)
+            self.buy_state.signal_buy_bar.pop(code, None)
+            return False
+        session = _norm_session(buy_ctx.session or buy_ctx.services.classify_buy_session(buy_ctx.current_dt))
+        rec = {
+            "date": self.date_str,
+            "code": code,
+            "name": name,
+            "action": "BUY",
+            "ts": buy_ctx.current_dt.isoformat(timespec="seconds"),
+            "price": round(fill_px, 4) if fill_px % 1 else int(fill_px),
+            "qty": qty,
+            "reason": buy_ctx.buy_reason or "RULE_SIGNAL",
+            "variant": self.variant,
+            "source": "live_paper",
+            "session": session,
+            "nxt": bool(buy_ctx.nxt_tradeable),
+        }
+        if not self._emit(rec):
+            self.traded_today.discard(code)
+            self.buy_state.signal_buy_bar.pop(code, None)
+            return False
+        self.positions[code] = {
+            "name": name,
+            "buy_price": float(fill_px),
+            "quantity": qty,
+            "entry_quantity": qty,
+            "buy_time": buy_ctx.current_dt,
+            "highest_price": float(fill_px),
+            "current_price": float(fill_px),
+            "session": session,
+            "nxt_tradeable": bool(buy_ctx.nxt_tradeable),
+        }
+        self.traded_today.add(code)
+        self.buy_state.buy_confirm_state.pop(code, None)
+        self.buy_state.buy_trigger_age_state.pop(code, None)
+        self._entries_count += 1
+        self._stage(code, name, fill_px, "bought", buy_ctx.current_dt)
+        self._safe_log(
+            f"{TAG} {code}_{name} ({self.variant}) | PAPER BUY qty={qty} price={fill_px:,.0f} "
+            f"session={session} | {buy_ctx.buy_reason}"
+        )
+        return True
+
+    def _sell_position(
+        self,
+        code: str,
+        qty: int,
+        now: datetime,
+        reason: str,
+        price: float | None = None,
+        code_name: str = "",
+        nxt_tradeable: bool = False,
+        exact_price: bool = False,
+    ) -> bool:
+        norm = str(code).zfill(6)
+        pos = self.positions.get(norm)
+        if pos is None:
+            return False
+        held_qty = int(pos.get("quantity", 0) or 0)
+        sell_qty = min(max(0, int(qty or 0)), held_qty)
+        if sell_qty <= 0:
+            return False
+        raw_px = float(price if price is not None and price > 0 else pos.get("current_price") or pos["buy_price"])
+        fill_px = raw_px if exact_price else marketable_sell_fill(raw_px)
+        if fill_px <= 0:
+            return False
+        entry_px = float(pos["buy_price"])
+        gross_krw = round((fill_px - entry_px) * sell_qty, 2)
+        gross_pct = round(((fill_px / entry_px) - 1.0) * 100.0, 4) if entry_px > 0 else 0.0
+        buy_time = pos.get("buy_time")
+        buy_ts = buy_time.isoformat(timespec="seconds") if isinstance(buy_time, datetime) else ""
+        name = code_name or str(pos.get("name") or norm)
+        session = str(pos.get("session") or "regular")
+        rec = {
+            "date": self.date_str,
+            "code": norm,
+            "name": name,
+            "action": "SELL",
+            "ts": now.isoformat(timespec="seconds"),
+            "price": round(fill_px, 4) if fill_px % 1 else int(fill_px),
+            "qty": sell_qty,
+            "buy_price": round(entry_px, 4) if entry_px % 1 else int(entry_px),
+            "buy_ts": buy_ts,
+            "pnl_krw": int(round(gross_krw)),
+            "pnl_pct": gross_pct,
+            "reason": str(reason or "RULE_PAPER_EXIT"),
+            "variant": self.variant,
+            "source": "live_paper",
+            "session": session,
+            "nxt": bool(pos.get("nxt_tradeable", nxt_tradeable)),
+        }
+        if not self._emit(rec):
+            return False
+        rem = held_qty - sell_qty
+        self.api.last_sell_fill_price[norm] = float(fill_px)
+        self.api.live_state["realized_pnl_krw"] = float(self.api.live_state.get("realized_pnl_krw", 0.0)) + gross_krw
+        self._exits_count += 1
+        if rem <= 0:
+            self.positions.pop(norm, None)
+            self.traded_today.discard(norm)
+            self.buy_state.signal_buy_bar.pop(norm, None)
+            self.api._mark_trade_lock(norm, now)
+            self.sell_state.recent_price_samples.pop(norm, None)
+            self.sell_state.post_buy_bb_drop_state.pop(norm, None)
+            self.sell_state.breakeven_fail_state.pop(norm, None)
+            self.sell_state.no_trend_exit_state.pop(norm, None)
+            self.sell_state.atr_stop_confirm_state.pop(norm, None)
+            self.sell_state.hard_stop_confirm_state.pop(norm, None)
+            self.sell_state.trailing_sell_confirm_state.pop(norm, None)
+            self.sell_state.basic_peak_protect_state.pop(norm, None)
+            self._stage(norm, name, fill_px, "sold", now)
+        else:
+            pos["quantity"] = rem
+            self._stage(norm, name, fill_px, "held", now)
+        self._safe_log(
+            f"{TAG} {norm}_{name} ({self.variant}) | PAPER SELL qty={sell_qty} price={fill_px:,.0f} "
+            f"pnl={gross_krw:+,.0f}원 ({gross_pct:+.2f}%) | {reason}"
+        )
+        return True
+
+    def _paper_buy_services(self, buy_services):
+        return replace(buy_services, log=lambda _msg: None, record_gate_decision=None)
+
+    def _paper_sell_services(self, sell_services):
+        return replace(sell_services, log=lambda _msg: None, record_gate_decision=None, exit_live=None)
+
+    def _can_sell_now(self, now: datetime, session_checker) -> bool:
+        if session_checker is None:
+            return True
+        try:
+            if session_checker("rule", now):
+                return True
+        except Exception:
+            pass
+        # Allow if now is inside regular session when regular trading is in entry_sessions (or always for open regular holdings)
+        return "regular" in self.entry_sessions and dt_time(9, 0) <= now.time() <= dt_time(15, 30)
+
+    def on_symbol(
+        self,
+        code: str,
+        name: str,
+        now: datetime,
+        frame: pd.DataFrame,
+        buy_frame: pd.DataFrame,
+        cur: pd.Series,
+        bar_time: Any,
+        price: float,
+        price_source: str,
+        nxt_tradeable: bool,
+        buy_services,
+        sell_services,
+        allow_sell_now: bool = True,
+    ) -> None:
+        """Run one virtual rule evaluation cycle (sell if held, else buy if flat)."""
+        norm = str(code).zfill(6)
+        if price is None or not (math.isfinite(float(price)) and float(price) > 0):
+            return
+        px = float(price)
+        self._last_seen[norm] = (px, now, bool(nxt_tradeable))
+        buy_cur = buy_frame.iloc[-1] if buy_frame is not None and not buy_frame.empty else cur
+        cross_info = update_live_price_cross_state(
+            self.cross_state,
+            norm,
+            now,
+            px,
+            _num(buy_cur, "BB_MIDDLE"),
+            self.config,
+        )
+        symbol_label = f"{norm}_{name}"
+        pos = self.positions.get(norm)
+        if pos is not None and int(pos.get("quantity", 0) or 0) > 0:
+            self.buy_state.buy_confirm_state.pop(norm, None)
+            self.buy_state.buy_trigger_age_state.pop(norm, None)
+            if not allow_sell_now:
+                self._stage(norm, name, px, "held_session_off", now)
+                return
+            sell_ctx = SellContext(
+                code=norm,
+                name=name,
+                symbol_label=symbol_label,
+                current_dt=now,
+                nxt_tradeable=bool(nxt_tradeable),
+                pos=pos,
+                price=px,
+                price_source=price_source,
+                frame=frame,
+                cur=cur,
+                bar_time=bar_time,
+                cross_info=cross_info,
+                date_str=self.date_str,
+                api=self.api,
+                state=self.sell_state,
+                risk=self.risk,
+                services=self._paper_sell_services(sell_services),
+            )
+            evaluate_sell_conditions(sell_ctx, conditions=_paper_sell_conditions())
+            if norm in self.positions:
+                self._stage(norm, name, px, "held", now)
+            return
+
+        if self.close_only:
+            return
+        if self.targets and norm not in self.targets:
+            self._stage(norm, name, px, "not_target", now)
+            return
+        sess = _norm_session(buy_services.classify_buy_session(now))
+        if self.entry_sessions and sess not in self.entry_sessions:
+            self._stage(norm, name, px, "outside_session", now)
+            return
+        self.sell_state.trailing_sell_confirm_state.pop(norm, None)
+        buy_ctx = BuyContext(
+            code=norm,
+            symbol_label=symbol_label,
+            current_dt=now,
+            nxt_tradeable=bool(nxt_tradeable),
+            price=px,
+            price_source=price_source,
+            bar_time=bar_time,
+            buy_frame=buy_frame,
+            cross_info=cross_info,
+            config=self.config,
+            api=self.api,
+            state=self.buy_state,
+            risk=self.risk,
+            services=self._paper_buy_services(buy_services),
+        )
+        dec = check_buy_conditions(buy_ctx)
+        if dec.approved:
+            self._open_position(buy_ctx, name)
+        else:
+            stage = dec.failed.func_name if dec.failed is not None else "rejected"
+            self._stage(norm, name, px, stage, now)
+
+    def on_symbol_no_frame(
+        self,
+        code: str,
+        name: str,
+        now: datetime,
+        price: float,
+        price_source: str,
+        nxt_tradeable: bool,
+        sell_services,
+        allow_sell_now: bool = True,
+    ) -> None:
+        """Evaluate frame-free stops for a virtual position when 3-minute bars are missing."""
+        norm = str(code).zfill(6)
+        pos = self.positions.get(norm)
+        if pos is None or int(pos.get("quantity", 0) or 0) <= 0 or not allow_sell_now:
+            return
+        if price is None or not (math.isfinite(float(price)) and float(price) > 0):
+            return
+        px = float(price)
+        self._last_seen[norm] = (px, now, bool(nxt_tradeable))
+        entry_px = float(pos["buy_price"])
+        highest = max(float(pos.get("highest_price", 0.0) or 0.0), px)
+        sell_ctx = SellContext(
+            code=norm,
+            name=name,
+            symbol_label=f"{norm}_{name}",
+            current_dt=now,
+            nxt_tradeable=bool(nxt_tradeable),
+            pos=pos,
+            price=px,
+            price_source=price_source,
+            frame=None,
+            cur=None,
+            bar_time=None,
+            cross_info={},
+            date_str=self.date_str,
+            api=self.api,
+            state=self.sell_state,
+            risk=self.risk,
+            services=self._paper_sell_services(sell_services),
+            highest_price=highest,
+            peak_pnl_pct=(highest / entry_px - 1.0) if entry_px > 0 else 0.0,
+            profit_giveback=((highest / entry_px - 1.0) - (px / entry_px - 1.0)) if entry_px > 0 else 0.0,
+        )
+        conds = tuple(c for c in _paper_sell_conditions() if c.func_name in FRAME_FREE_SELL_FUNCS)
+        evaluate_sell_conditions(sell_ctx, conditions=conds)
+
+    def _feed_price(self, code: str, now: datetime, nxt_tradeable: bool) -> float | None:
+        is_nxt_now = now.time() < dt_time(9, 0) or now.time() >= dt_time(15, 30)
+        feed = self.nxt_feed if (is_nxt_now and nxt_tradeable) else self.tick_feed
+        if feed is not None:
+            last_print = getattr(feed, "last_print", None)
+            if callable(last_print):
+                try:
+                    lp = last_print(code)
+                    if lp and float(lp[0]) > 0:
+                        lp_ts = lp[1] if len(lp) > 1 else None
+                        if isinstance(lp_ts, datetime) and 0.0 <= (now - lp_ts).total_seconds() <= PRICE_FRESH_S:
+                            return float(lp[0])
+                except Exception:
+                    pass
+        last = self._last_seen.get(code)
+        if last and (now - last[1]).total_seconds() <= PRICE_FRESH_S and last[0] > 0:
+            return float(last[0])
+        return None
+
+    def poll_orphans(self, now: datetime, seen_at: datetime, sell_services, allow_sell_now: bool = True) -> None:
+        """Evaluate frame-free stops for open virtual positions skipped during this turn."""
+        if not allow_sell_now:
+            return
+        for code in list(self.positions):
+            st = self.sym_state.get(code)
+            at_str = st.get("at") if isinstance(st, dict) else None
+            try:
+                if at_str and datetime.fromisoformat(at_str) >= seen_at:
+                    continue
+            except ValueError:
+                pass
+            pos = self.positions.get(code)
+            if pos is None:
+                continue
+            nxt = bool(pos.get("nxt_tradeable", False))
+            px = self._feed_price(code, now, nxt)
+            if px is None:
+                continue
+            self.on_symbol_no_frame(
+                code,
+                str(pos.get("name") or code),
+                now,
+                px,
+                "tick_orphan",
+                nxt,
+                sell_services,
+                allow_sell_now=allow_sell_now,
+            )
+
+    def _quote_price(self, code: str, now: datetime) -> float | None:
+        src = self.quote_source
+        if not callable(src):
+            return None
+        nxt_try = self._quote_next.get(code)
+        if nxt_try is not None and now < nxt_try:
+            return None
+        try:
+            px = src(code)
+            if px is not None and float(px) > 0:
+                self._quote_next.pop(code, None)
+                return float(px)
+        except Exception:
+            pass
+        from datetime import timedelta
+
+        self._quote_next[code] = now + timedelta(seconds=60.0)
+        return None
+
+    def session_close(self, now: datetime, final: bool = False) -> int:
+        """Close open virtual positions at session close (15:20 regular / 19:59:50 NXT)."""
+        if not self.day_close:
+            return 0
+        closed = 0
+        t = now.time()
+        for code in list(self.positions):
+            pos = self.positions.get(code)
+            if pos is None:
+                continue
+            nxt_hold = bool(pos.get("nxt_tradeable", False)) and self.nxt_close
+            due_time = NXT_CLOSE if nxt_hold else REGULAR_CLOSE
+            if not final and t < due_time:
+                continue
+            reason = "RULE_PAPER_CLOSE_NXT" if nxt_hold else "RULE_PAPER_CLOSE_REGULAR"
+            if final and t < due_time:
+                reason = "RULE_PAPER_CLOSE_FINAL"
+            px = self._feed_price(code, now, nxt_hold)
+            if px is None and not nxt_hold:
+                px = self._quote_price(code, now)
+            if px is None:
+                last = self._last_seen.get(code)
+                px = float(last[0]) if last and last[0] > 0 else float(pos.get("current_price") or pos["buy_price"])
+            qty = int(pos.get("quantity", 0) or 0)
+            if self._sell_position(code, qty, now, reason, price=px, code_name=str(pos.get("name") or code), nxt_tradeable=nxt_hold):
+                closed += 1
+        return closed
+
+    def write_status(self, now: datetime, force: bool = False) -> None:
+        import time as _time
+
+        mono = _time.monotonic()
+        if not force and mono - self._last_status_at < STATUS_EVERY_S:
+            return
+        self._last_status_at = mono
+        payload = {
+            "asof": now.isoformat(timespec="seconds"),
+            "date": self.date_str,
+            "variant": self.variant,
+            "close_only": self.close_only,
+            "open": len(self.positions),
+            "entries": self._entries_count,
+            "exits": self._exits_count,
+            "realized_pnl_krw": round(float(self.api.live_state.get("realized_pnl_krw", 0.0)), 2),
+            "symbols": list(self.sym_state.values()),
+        }
+        tmp = self.status_path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, self.status_path)
+        except OSError:
+            pass
+
+
+def _strategy_config_from_cfg(cfg) -> Any:
+    """Build r002.StrategyConfig from config module/object when caller does not supply SHARED_STRATEGY_CONFIG."""
+    import r002_strategy_core_shared as r002
+
+    g = lambda name, default: getattr(cfg, name, default)  # noqa: E731
+    return r002.StrategyConfig(
+        live_price_bb_buffer_pct=float(g("LIVE_PRICE_BB_BUFFER_PCT", 0.0)),
+        live_price_cross_confirm_polls=int(g("LIVE_PRICE_CROSS_CONFIRM_POLLS", 2)),
+        live_price_cross_confirm_seconds=float(g("LIVE_PRICE_CROSS_CONFIRM_SECONDS", 10.0)),
+        live_price_down_cross_confirm_polls=int(g("LIVE_PRICE_DOWN_CROSS_CONFIRM_POLLS", 2)),
+        live_price_down_cross_confirm_seconds=float(g("LIVE_PRICE_DOWN_CROSS_CONFIRM_SECONDS", 10.0)),
+        stoch_overbought=float(g("STOCH_OVERBOUGHT", 80.0)),
+        stop_loss_percent=float(g("STOP_LOSS_PERCENT", -0.02)),
+        take_profit_percent=float(g("STAGED_TP1_PCT", 0.03)),
+        enable_box_range_hold_tech_sell=bool(g("ENABLE_BOX_RANGE_HOLD_TECH_SELL", True)),
+        box_range_hold_lookback_bars=int(g("BOX_RANGE_HOLD_LOOKBACK_BARS", 10)),
+        box_range_hold_max_range_pct=float(g("BOX_RANGE_HOLD_MAX_RANGE_PCT", 0.015)),
+        box_range_hold_max_bb_width_pct=float(g("BOX_RANGE_HOLD_MAX_BB_WIDTH_PCT", 0.03)),
+        ma5_bb_down_cross_min_pnl=float(g("MA5_BB_DOWN_CROSS_MIN_PNL", 0.005)),
+        ma5_bb_down_cross_immediate_pnl=float(g("MA5_BB_DOWN_CROSS_IMMEDIATE_PNL", -0.003)),
+        ma5_bb_down_cross_immediate_score=int(g("MA5_BB_DOWN_CROSS_IMMEDIATE_SCORE", 2)),
+        aux_sell_min_pnl_score2=float(g("AUX_SELL_MIN_PNL_SCORE2", 0.004)),
+        aux_sell_min_pnl_score3=float(g("AUX_SELL_MIN_PNL_SCORE3", 0.001)),
+        aux_sell_min_pnl_score4=float(g("AUX_SELL_MIN_PNL_SCORE4", -0.003)),
+        bb_buy_score_threshold=int(g("BB_BUY_SCORE_THRESHOLD", 8)),
+    )
+
+
+def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False, config: Any = None):
+    """Create live RulePaperRunner for r003, or None when disabled and no open positions remain."""
+    try:
+        strategy_mode = str(getattr(cfg, "TRADING_STRATEGY_MODE", "normal")).strip().lower()
+        if strategy_mode == "edge":
+            return None
+        out_dir = Path(out_dir)
+        variant = "extended" if str(getattr(cfg, "RULE_TRADE_VARIANT", "normal")).strip().lower() == "extended" else "normal"
+        mode = str(getattr(cfg, "RULE_PAPER_MODE", "off")).strip().lower()
+        day_close = bool(getattr(cfg, "DAY_CLOSE_ENABLED", True))
+        close_only = False
+        if mode != "paper":
+            ledger = out_dir / f"{FILE_PREFIX}_{variant}_paper_{date_str}.jsonl"
+            if not open_codes_in(ledger):
+                return None
+            if bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
+                log(f"{TAG} 규칙 가상 매매 꺼짐 ({variant}) - 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
+                return None
+            log(f"{TAG} rule paper off ({variant}) - closing today's open paper position(s) only")
+            close_only = True
+        import r022_edge_only as r022
+
+        runner = RulePaperRunner(
+            out_dir=out_dir,
+            date_str=date_str,
+            variant=variant,
+            log=log,
+            config=config if config is not None else _strategy_config_from_cfg(cfg),
+            max_order_krw=float(getattr(cfg, "MAX_ORDER_AMOUNT_KRW", 500_000.0) or 500_000.0),
+            cooldown_minutes=float(getattr(cfg, "TRADE_COOLDOWN_MINUTES", 0.0) or 0.0),
+            day_close=day_close,
+            close_only=close_only,
+            nxt=bool(nxt),
+        )
+        tick_dir = Path(getattr(cfg, "TICK_DATA_DIR", Path(out_dir).parent / "ticks")) / date_str
+        runner.tick_feed = r022.CollectorTickFeed(tick_dir, date_str, confirm_delay_s)
+        runner.nxt_feed = (
+            r022.CollectorTickFeed(tick_dir / "nxt", date_str, confirm_delay_s, sessions=("pre", "regular", "post"))
+            if runner.nxt
+            else None
+        )
+        if not close_only:
+            live_on = bool(getattr(cfg, "RULE_BUY_ENABLED", True))
+            log(
+                f"{TAG} paper mode enabled ({variant}, {'실전+가상 병행' if live_on else '가상 단독, 주문 없음'}) "
+                f"| out={runner.out_path}"
+            )
+        return runner
+    except Exception as exc:
+        log(f"{TAG} init failed, rule paper disabled: {type(exc).__name__}: {exc}")
+        return None
+
+
+__all__ = ["RulePaperRunner", "make_runner", "open_codes_in", "TAG", "FILE_PREFIX", "marketable_buy_fill", "marketable_sell_fill"]

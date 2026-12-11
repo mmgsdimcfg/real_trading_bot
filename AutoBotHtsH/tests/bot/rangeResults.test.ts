@@ -120,3 +120,23 @@ describe('[2026-11-30] paper results follow 제세금 포함', () => {
     expect(rangeCsv2([d], true).split(NL)[0]).toContain('Edge AI 가상 손익(가상, 제세금 포함)');
   });
 });
+
+import { completedTradeRows } from '../../src/bot/shared/rangeResults';
+
+describe('[2026-12-11] completedTradeRows (매매결과 청산 완료 필터)', () => {
+  it('excludes unclosed BUY rows and zero-qty fills while keeping completed SELL fills', () => {
+    const rows: Trade[] = [
+      { code: '021240', name: '코웨이', side: 'BUY', ts: 1, price: 107500, qty: 5, reason: 'VWAP_gap=+0.10%', raw: '', strategy: 'vwap', paper: true },
+      { code: '006120', name: 'SK디스커버리', side: 'BUY', ts: 2, price: 58100, qty: 10, reason: 'VWAP_gap=+0.04%', raw: '', strategy: 'vwap', paper: false },
+      { code: '005930', name: '삼성전자', side: 'SELL', ts: 3, price: 71000, qty: 0, reason: 'BAD', raw: '', strategy: 'rule' },
+      { code: '053300', name: '한국정보인증', side: 'SELL', ts: 4, price: 9520, qty: 1, buyPrice: 9860, pnlKrw: -340, reason: 'VWAP_SL_2.77PCT', raw: '', strategy: 'vwap' },
+      { code: '021240', name: '코웨이', side: 'SELL', ts: 5, price: 107400, qty: 5, buyPrice: 107500, pnlKrw: -500, reason: '시간 경과', raw: '', strategy: 'vwap', paper: true },
+    ];
+    const done = completedTradeRows(rows);
+    expect(done).toHaveLength(2);
+    expect(done.map((r) => [r.code, r.side, r.paper])).toEqual([
+      ['053300', 'SELL', undefined],
+      ['021240', 'SELL', true],
+    ]);
+  });
+});

@@ -390,6 +390,7 @@ def editable_keys() -> list[str]:
 # [2026-11-27] keys with a fixed list of values (`set` rejects anything else instead of letting r001 fall back silently)
 CHOICE_KEYS = {
     "RULE_TRADE_VARIANT": ("normal", "extended"),
+    "RULE_PAPER_MODE": ("off", "paper"),
     "VWAP_TRADE_MODE": ("off", "paper"),
 }
 
@@ -614,6 +615,25 @@ def validate_vwap_live(accepted: dict, overrides: dict) -> dict:
         for key in touched & {"VWAP_TRADE_LIVE_ORDERS", "TRADING_STRATEGY_MODE"}:
             rejected[key] = "VWAP_TRADE_LIVE_ORDERS runs beside the rule strategy - TRADING_STRATEGY_MODE=normal only"
     return rejected
+
+
+def validate_rule_paper(accepted: dict, overrides: dict) -> dict:
+    """{key: reason} of the accepted assignments that rule paper mode rules refuse"""
+    if not hasattr(r001, "RULE_PAPER_MODE"):
+        return {}
+
+    def eff(key: str):
+        return accepted[key] if key in accepted else overrides.get(key, base_value(key))
+
+    touched = {"RULE_PAPER_MODE", "TRADING_STRATEGY_MODE"} & set(accepted)
+    if not touched or str(eff("RULE_PAPER_MODE")).strip().lower() != "paper":
+        return {}
+    if str(eff("TRADING_STRATEGY_MODE")).strip().lower() == "edge":
+        return {
+            key: "RULE_PAPER_MODE=paper is not available in TRADING_STRATEGY_MODE=edge - switch RULE_PAPER_MODE off first"
+            for key in touched
+        }
+    return {}
 
 
 def parse_assignment(text: str) -> tuple[str, object]:
@@ -2311,6 +2331,9 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 for _k, _why in validate_vwap_live(accepted, overrides).items():          # [2026-11-27] VWAP trade live rules
+                    rejected[_k] = _why
+                    accepted.pop(_k, None)
+                for _k, _why in validate_rule_paper(accepted, overrides).items():         # [2026-12-11] rule paper rules
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 before = {k: overrides.get(k) for k in accepted}

@@ -68,6 +68,7 @@ import {
   PAPER_GROUP_KO,
   PAPER_SESSION_KO,
   PAPER_STAGE_KO,
+  paperAsOf,
   paperEval,
   paperSummary,
   paperTradesFor,
@@ -190,6 +191,7 @@ export function PaperView() {
   const select = useStore((s) => s.select);
   const setTab = useStore((s) => s.setTab);
   const day = snap?.date || status.date;
+  const cursor = snap?.replay?.cursor ?? null;
   const tick = status.live ? snap?.generatedAt : 0;
   const pKey = `paper:${book}:${day}`;
   const [res, setRes] = useState<PaperRes | null>(() => (day ? peek<PaperRes>(pKey) || null : null));
@@ -224,14 +226,15 @@ export function PaperView() {
       alive = false;
     };
   }, [day, tick, status.conn, book]); // eslint-disable-line react-hooks/exhaustive-deps
-  const pst = stRes && stRes.day === day ? stRes.status : null;
+  const pst = cursor === null && stRes && stRes.day === day ? stRes.status : null;
   const statusPrice = useMemo(() => new Map((pst?.symbols || []).map((x) => [x.code, x.price])), [pst]);
 
   const [grp, setGrp] = useState<'all' | PaperGroup>('all');
-  const [sec, setSecState] = useState<PaperSec>(() => {
+  const [savedSec, setSecState] = useState<PaperSec>(() => {
     const v = localStorage.getItem(PAPER_SEC_KEY);
     return v === 'open' || v === 'closed' ? v : 'targets';
   });
+  const sec = cursor !== null && savedSec === 'targets' ? 'open' : savedSec;
   const setSec = (v: PaperSec) => {
     setSecState(v);
     try {
@@ -243,7 +246,7 @@ export function PaperView() {
   // [2026-11-30] "제세금 포함": every figure below follows it
   const net = useStore((s) => s.feesIncluded);
   const setNet = useStore((s) => s.setFeesIncluded);
-  const allTrades = useMemo(() => paperTradesFor(res && res.day === day ? res.trades : [], net), [res, day, net]);
+  const allTrades = useMemo(() => paperTradesFor(paperAsOf(res && res.day === day ? res.trades : [], cursor), net), [res, day, cursor, net]);
   // [2026-12-08] (user 2026-12-08) VWAP book: the Edge AI probability r003 computed on the VWAP signal bar (VWAP trace edge_prob)
   // + the symbols waiting on a VWAP paper limit buy / held now (their 확률 cell shows the Edge AI probability of the signal bar)
   const vwapCodes = useMemo(
@@ -275,6 +278,11 @@ export function PaperView() {
     }
     return m;
   }, [allTrades]);
+  const priceOf = (code: string) => {
+    const q = quotes[code];
+    if (cursor !== null) return q && q.t <= cursor ? q.price : undefined;
+    return q?.price ?? statusPrice.get(code);
+  };
   const stale = !!pst && !!status.live && Date.now() - pst.asof > STATUS_STALE_MS;
   const sum = useMemo(() => paperSummary(trades), [trades]);
   // [2026-11-20] per-order budget from the host's settings (once per session)
@@ -411,6 +419,7 @@ export function PaperView() {
           </b>
         </div>
       </div>
+      {cursor !== null && <p className="muted">{fmtKstTime(cursor)} 기준 가상 보유 및 청산 내역</p>}
       {res && !res.ok && <p className="err">{res.error}</p>}
 
       <div className="toolbar paper-sec">
@@ -421,7 +430,7 @@ export function PaperView() {
               ['open', `가상 보유 (${open.length})`],
               ['closed', `청산 내역 (${closed.length})`],
             ] as const
-          ).map(([k, label]) => (
+          ).filter(([k]) => cursor === null || k !== 'targets').map(([k, label]) => (
             <button key={k} type="button" role="tab" aria-selected={sec === k} className={sec === k ? 'on' : ''} onClick={() => setSec(k)}>
               {label}
             </button>
@@ -510,7 +519,7 @@ export function PaperView() {
                 }
                 for (const t of open) {
                   const q = paperQty(t.entry, orderKrw);
-                  const ev = paperEval(t.entry, quotes[t.code]?.price ?? statusPrice.get(t.code), orderKrw, net);
+                  const ev = paperEval(t.entry, priceOf(t.code), orderKrw, net);
                   if (!q || !ev) continue;
                   cost += q * t.entry;
                   krw += ev.krw;
@@ -612,7 +621,7 @@ export function PaperView() {
         <>
       {(() => {
         // [2026-12-08] (user 2026-12-08) the held paper positions by buy probability band, at the current price
-        const evOf = (t: PaperTrade) => paperEval(t.entry, quotes[t.code]?.price ?? statusPrice.get(t.code), orderKrw, net);
+        const evOf = (t: PaperTrade) => paperEval(t.entry, priceOf(t.code), orderKrw, net);
         return (
           <ProbBandTable
             bands={probBuckets(open, 0.02, (t) => evOf(t)?.pct)}
@@ -656,7 +665,7 @@ export function PaperView() {
                 let down = 0;
                 for (const t of open) {
                   const q = paperQty(t.entry, orderKrw);
-                  const ev = paperEval(t.entry, quotes[t.code]?.price ?? statusPrice.get(t.code), orderKrw, net);
+                  const ev = paperEval(t.entry, priceOf(t.code), orderKrw, net);
                   if (!q || !ev) continue;
                   cost += q * t.entry;
                   krw += ev.krw;
@@ -685,7 +694,7 @@ export function PaperView() {
                 );
               })()}
             {open.map((t) => {
-              const price = quotes[t.code]?.price ?? statusPrice.get(t.code);
+              const price = priceOf(t.code);
               const ev = paperEval(t.entry, price, orderKrw, net);
               const pct = ev?.pct;
               return (

@@ -163,7 +163,7 @@ export function App() {
           ))}
         </nav>
         <div className="app-main">
-          {tab !== 'control' && tab !== 'settings' && tab !== 'jobs' && tab !== 'collector' && tab !== 'positions' && tab !== 'paper' && tab !== 'timeline' && <ReplayBar />}
+          {tab !== 'control' && tab !== 'settings' && tab !== 'jobs' && tab !== 'collector' && tab !== 'positions' && tab !== 'timeline' && <ReplayBar />}
           <main className="view">
             {tab === 'control' && <ControlView />}
             {tab === 'jobs' && <JobsView />}

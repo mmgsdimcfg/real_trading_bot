@@ -536,8 +536,13 @@ export function ControlView() {
   // [2026-11-25] 매매 방식 = any combination of 규칙 매매 (server RULE_BUY_ENABLED) / Edge AI 가상 매매 (EDGE_ONLY_MODE paper) /
   // 반등 알림 (AutoBotHtsH app setting; AutoBotH has no rebound watcher). TRADING_STRATEGY_MODE is not touched by the checkboxes
   const ruleBuy = control.ruleBuy;
+  const rulePaperMode = control.rulePaperMode;
   const normalMode = !strategy || tradeMode === 'rules' || tradeMode === 'rules+paper'; // not read yet: the (disabled) checkboxes
   const rulesOn = ruleBuy ? ruleBuy.effective === 'true' : true;
+  const rulePaperOn = rulePaperMode?.effective === 'paper';
+  const rulePaperRunning = rulePaperMode ? (rulePaperMode.running ?? rulePaperMode.effective) === 'paper' : false;
+  const rulePaperPending = !!rulePaperMode && rulePaperMode.running !== null && (rulePaperMode.pending || rulePaperRunning !== rulePaperOn);
+  const ruleAnyOn = rulesOn || rulePaperOn;
   // [2026-11-27] VWAP trade (server VWAP_TRADE_MODE off / paper, r029) - the fourth kind beside rules / Edge AI / rebound
   const vwapMode = control.vwapMode;
   const vwapOn = vwapMode?.effective === 'paper';
@@ -602,7 +607,7 @@ export function ControlView() {
     };
   }, [connected, isLocal]);
   // [2026-11-27] the method on / off handlers live in useMethodSwitch (shared with the method board, MethodView)
-  const { setServerKind, setVwap, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
+  const { has, setServerKind, setRuleMode, setVwap, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
   // [2026-11-29] the six units: what is stored (the switch) and what the running bot does (the state line)
   const units = useMemo(() => unitInfos(control, st ? !!st.running : null, { dryRun: !!st?.dry_run }), [control, st]);
   // [2026-12-02] (user 2026-12-02) every method on / off switch of this tab is usable only while r003 is stopped
@@ -1151,20 +1156,20 @@ export function ControlView() {
         {(normalMode || tradeMode === 'edge') && (
           <div className={normalMode ? 'tm-grid tm-details' : 'tm-grid'}>
             {normalMode && (
-              <div className={`tm-card tm-detail${rulesOn ? ' on' : ''}`}>
+              <div className={`tm-card tm-detail${ruleAnyOn ? ' on' : ''}`}>
                 <div className="tm-detail-body">
                   <div className="tm-top">
                     <Ico n="rules" />
                     <div className="tm-name">
                       <b>{TRADE_KIND_KO.rules}</b>
-                      <span>규칙 매수 조건으로 실제 매수 주문</span>
+                      <span>{has.rulePaper ? '규칙 매수 조건으로 실전 또는 가상 매수 / 매도' : '규칙 매수 조건으로 실제 매수 주문'}</span>
                     </div>
                     <span className="tm-apply">↻ 재시작 후 적용</span>
                     <Switch
-                      checked={rulesOn}
+                      checked={ruleAnyOn}
                       disabled={busy || !connected || modeBusy || methodLocked || !ruleBuy}
-                      title={ruleBuy ? '규칙 매수 조건(r005)으로 실제 매수 주문 (서버 RULE_BUY_ENABLED)' : '서버 코드 갱신 후 끌 수 있습니다'}
-                      onChange={(v) => void setServerKind('rules', v)}
+                      title={ruleBuy ? '규칙 매수 조건(r005)으로 매수 / 매도 (RULE_BUY_ENABLED / RULE_PAPER_MODE)' : '서버 코드 갱신 후 끌 수 있습니다'}
+                      onChange={(v) => void (has.rulePaper ? setRuleMode(variantNow, v ? 'paper' : 'off') : setServerKind('rules', v))}
                     />
                   </div>
                   {ruleVariant && (
@@ -1186,6 +1191,28 @@ export function ControlView() {
                         </div>
                       )}
                       {variantNow === 'extended' && <div className="muted small rule-variant-note">{RULE_VARIANT_NOTE.extended}</div>}
+                    </div>
+                  )}
+                  {ruleAnyOn && rulePaperMode && (
+                    <div className="tm-sec">
+                      <div className="tm-lab">
+                        실행 모드 <i>실제 매매를 켜도 가상 매매는 같은 조건으로 함께 기록</i>
+                      </div>
+                      <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 모드">
+                        <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
+                          <b>실제 매매 <span className="tag live">LIVE</span></b>
+                          <span>실제 계좌 매수 / 매도 · 같은 조건 가상 장부 병행 기록</span>
+                        </MethodOption>
+                        <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
+                          <b>가상 매매</b>
+                          <span>실제 주문 없이 실시간 가상 매수 / 매도만 기록</span>
+                        </MethodOption>
+                      </div>
+                      {(rulesPending || rulePaperPending) && (
+                        <div className="tm-notes">
+                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제+가상 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
+                        </div>
+                      )}
                     </div>
                   )}
                   <div className="tm-sec">
@@ -1228,7 +1255,7 @@ export function ControlView() {
                     <button type="button" className="chip link" title="규칙 매매의 감시 · 기록 종목, 종목별 지금 상태, 오늘 결과를 한 화면에서 봅니다" onClick={() => openMethod('rule')}>
                       대상 종목 · 현황 →
                     </button>
-                    <button type="button" className="chip link" title="매매 결과 탭에서 규칙 매매의 실제 매매 내역만 봅니다" onClick={() => openResults('rule', 'live')}>
+                    <button type="button" className="chip link" title="매매 결과 탭에서 규칙 매매의 내역을 봅니다" onClick={() => openResults('rule', !rulesOn && rulePaperOn ? 'paper' : 'live')}>
                       매매 결과 →
                     </button>
                   </div>

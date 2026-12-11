@@ -47,7 +47,7 @@ import { RULE_VARIANTS, rulePaperFees, type RulePaperBooks, type RuleVariant } f
 import { peek, put } from '../dataCache';
 import { paperKrw, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
 import { liveNotes, unitInfos } from '../../../shared/methodUnits';
-import { hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
+import { completedTradeRows, hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 
 /** how often a range that contains the live day is read again */
 const RANGE_REFRESH_MS = 15000;
@@ -133,6 +133,7 @@ function paperOrderRows(rows: PaperTrade[], strategy: PaperBook, budget: number,
     if (t.exitTs !== undefined) {
       fills.push({
         ...common, side: 'SELL', ts: t.exitTs, price: t.exit ?? NaN,
+        buyPrice: t.entry, buyTs: t.entryTs,
         reason: t.reason ? PAPER_EXIT_KO[t.reason] ?? t.reason : '',
         pnlPct: t.netPct, pnlKrw: paperKrw(t.entry, budget, { netPct: t.netPct }),
       });
@@ -196,7 +197,8 @@ export function TradesView() {
       if (alive) setRuleReplay(null);
     });
     return () => { alive = false; };
-  }, [day, status.conn, ruleRev]);
+  }, [day, tick, status.conn, ruleRev]);
+  const rulePaperLiveRunning = units.some((u) => (u.key === 'rule_normal_paper' || u.key === 'rule_ext_paper') && u.entryRunning === true);
   const dayRuleBooks = ruleReplay?.day === day ? ruleReplay?.books : null;
   const dayRuleFills = useMemo(() => [...(dayRuleBooks?.normal ?? []), ...(dayRuleBooks?.extended ?? [])]
     .filter((t) => replayAt === null || t.ts <= replayAt).map((t) => rulePaperFees(t, net)), [dayRuleBooks, replayAt, net]);
@@ -413,7 +415,8 @@ export function TradesView() {
       filter,
     ) : []).filter((t) => filter !== 'rule' || matchesRuleScope(t, ruleScope));
   }, [isDay, rangeDays, net, budget.krw, orderMode, filter, ruleScope]);
-  const orderRows = useMemo(() => [...(isDay ? trades : rangeFills)].sort((a, b) => a.ts - b.ts), [isDay, trades, rangeFills]);
+  const orderRows = useMemo(() => completedTradeRows(isDay ? trades : rangeFills).sort((a, b) => a.ts - b.ts), [isDay, trades, rangeFills]);
+  const liveCompletedCount = useMemo(() => completedTradeRows(allRows).length, [allRows]);
   const missingPaper = orderMode !== 'live' && (isDay
     ? ((filter === 'all' || filter === 'edge') && !paperEdge) || ((filter === 'all' || filter === 'vwap') && !paperVwap) || (filter === 'rule' && (!ruleScope ? !dayRuleBooks?.normal && !dayRuleBooks?.extended : ruleScope === 'unknown' || !dayRuleBooks?.[ruleScope]))
     : !!rangeDays?.some((d) => ((filter === 'all' || filter === 'edge') && !d.paper.edge) || ((filter === 'all' || filter === 'vwap') && !d.paper.vwap)));
@@ -507,10 +510,20 @@ export function TradesView() {
         <p className="comparison-subtitle">현재 매매 상태 · 선택 기간 거래 집계</p>
         {isDay && (
           <div className="strat-bar">
-            <button type="button" className="chip link" disabled={ruleRunning || !status.serverDate || !day || day > status.serverDate} onClick={() => void runRuleReplay()}>
+            <button
+              type="button"
+              className="chip link"
+              disabled={ruleRunning || !status.serverDate || !day || day > status.serverDate || (day === status.serverDate && rulePaperLiveRunning)}
+              title={day === status.serverDate && rulePaperLiveRunning ? '오늘 실시간 규칙 가상매매가 실행 중이어서 리플레이 덮어쓰기를 막았습니다.' : undefined}
+              onClick={() => void runRuleReplay()}
+            >
               {ruleRunning ? '규칙 가상 매매 계산 중…' : 'Normal·Extended 가상 리플레이 계산'}
             </button>
-            <span className="muted small">선택 날짜에 수집된 데이터로 가상 체결을 계산해 저장합니다.</span>
+            <span className="muted small">
+              {day === status.serverDate && rulePaperLiveRunning
+                ? '실시간 규칙 가상매매가 실행 중이라 장부 덮어쓰기가 잠겨 있습니다.'
+                : '선택 날짜에 수집된 데이터로 가상 체결을 계산해 저장합니다.'}
+            </span>
             {ruleError && <span className="err-text small" role="status">{ruleError}</span>}
           </div>
         )}
@@ -556,10 +569,18 @@ export function TradesView() {
                   <th scope="row"><button type="button" className="comparison-filter" aria-pressed={filter === strategy && orderMode === 'all' && ruleScope === scope} onClick={() => selectScope('all', strategy, scope)}>{scope ? RULE_LABEL[scope] : TRADE_STRATEGY_KO[strategy]}</button></th>
                   {MODES.map((mode) => {
                     const unit = scope
-                      ? mode === 'live' ? units.find((u) => u.key === (scope === 'extended' ? 'rule_ext' : 'rule_normal') && scope !== 'unknown') : undefined
+                      ? scope !== 'unknown'
+                        ? units.find((u) => u.key === (mode === 'paper'
+                          ? (scope === 'extended' ? 'rule_ext_paper' : 'rule_normal_paper')
+                          : (scope === 'extended' ? 'rule_ext' : 'rule_normal')))
+                        : undefined
                       : units.find((u) => u.method === strategy && u.mode === mode);
                     const state = scope && mode === 'paper'
-                      ? { label: scope === 'unknown' ? '—' : '날짜별 리플레이', tone: 'idle' }
+                      ? scope === 'unknown'
+                        ? { label: '—', tone: 'idle' }
+                        : unit && unit.state !== 'unknown'
+                          ? comparisonState(unit)
+                          : { label: '날짜별 리플레이', tone: 'idle' }
                       : comparisonState(unit);
                     const d = scope ? ruleSummary(scope, mode) : summary(strategy, mode);
                     const supported = scope !== 'unknown' || mode === 'live';
@@ -598,9 +619,9 @@ export function TradesView() {
               ))}
             </div>
             <div className="seg" role="group" aria-label="주문 내역 전략">
-              <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => selectScope(orderMode, 'all')}>전체{isDay && orderMode === 'live' && liveDataKnown ? ` ${allTrades.length}` : ''}</button>
+              <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'on' : ''} onClick={() => selectScope(orderMode, 'all')}>전체{isDay && orderMode === 'live' && liveDataKnown ? ` ${liveCompletedCount}` : ''}</button>
               {TRADE_STRATEGIES.map((strategy) => (
-                <button type="button" key={strategy} aria-pressed={filter === strategy} className={filter === strategy ? 'on' : ''} onClick={() => selectScope(orderMode, strategy)}>{TRADE_STRATEGY_SHORT[strategy]}{isDay && orderMode === 'live' && liveDataKnown ? ` ${byStrategy[strategy].buys + byStrategy[strategy].sells}` : ''}</button>
+                <button type="button" key={strategy} aria-pressed={filter === strategy} className={filter === strategy ? 'on' : ''} onClick={() => selectScope(orderMode, strategy)}>{TRADE_STRATEGY_SHORT[strategy]}{isDay && orderMode === 'live' && liveDataKnown ? ` ${byStrategy[strategy].sells}` : ''}</button>
               ))}
             </div>
             {orderMode !== 'live' && (filter === 'edge' || filter === 'vwap') && (
@@ -608,8 +629,8 @@ export function TradesView() {
             )}
           </div>
       </div>
-      <div className="table-wrap" aria-label={`주문 내역 · ${MODE_KO[orderMode]}`}>
-        <h4>체결 내역 · {MODE_KO[orderMode]}{filter === 'rule' && ruleScope ? ` · ${RULE_LABEL[ruleScope]}` : ''}</h4>
+      <div className="table-wrap" aria-label={`매매 결과 내역 (청산 완료) · ${MODE_KO[orderMode]}`}>
+        <h4>매매 결과 내역 (청산 완료) · {MODE_KO[orderMode]}{filter === 'rule' && ruleScope ? ` · ${RULE_LABEL[ruleScope]}` : ''}</h4>
         {missingPaper && <p className="muted small">선택한 전략의 가상 장부를 확인할 수 없습니다.</p>}
         <ColReset cols={tradeCols} />
         <table {...colTable(tradeCols, 'grid')}>
@@ -632,24 +653,21 @@ export function TradesView() {
           <tbody>
             {orderRows.length > 0 &&
               (() => {
-                // [2026-12-07] (user 2026-12-07) the sum of the fills below on top: buys with their amount, sells with winners / losers,
-                // the P/L sum and the mean rate per sell (sells without a known P/L are left out of those)
-                const buys = orderRows.filter((t) => t.side === 'BUY');
-                const sells = orderRows.filter((t) => t.side === 'SELL');
-                const buyAmt = buys.reduce((a, t) => a + (fillAmount(t) ?? 0), 0);
-                const sellAmt = sells.reduce((a, t) => a + (fillAmount(t) ?? 0), 0);
+                // [2026-12-11] 청산 완료된 매도 체결만 표시: 합계도 청산 기준(매도 금액 · 매수가 기준 매수 금액 · 승패 · 손익 · 평균 수익률)
+                const buyAmt = orderRows.reduce((a, t) => a + (Number.isFinite(t.buyPrice as number) && (t.buyPrice as number) > 0 && hasFilledQuantity(t) ? (t.buyPrice as number) * t.qty : 0), 0);
+                const sellAmt = orderRows.reduce((a, t) => a + (fillAmount(t) ?? 0), 0);
                 const missingAmount = orderRows.some((t) => fillAmount(t) === undefined);
-                const known = sells.filter((t) => Number.isFinite(t.pnlKrw as number));
+                const known = orderRows.filter((t) => Number.isFinite(t.pnlKrw as number));
                 const pnl = known.reduce((a, t) => a + (t.pnlKrw as number), 0);
-                const rated = sells.filter((t) => Number.isFinite(t.pnlPct as number));
+                const rated = orderRows.filter((t) => Number.isFinite(t.pnlPct as number));
                 const mean = rated.length ? rated.reduce((a, t) => a + (t.pnlPct as number), 0) / rated.length : undefined;
                 const win = known.filter((t) => (t.pnlKrw as number) > 0).length;
                 const lose = known.filter((t) => (t.pnlKrw as number) < 0).length;
                 return (
-                  <ColTr cols={tradeCols} className="row-total nohover" title={`아래 체결의 합계${net ? ' (제세금 포함)' : ''} - 손익 = 매도 실현 손익 합, 수익률 = 매도 거래당 평균`}>
+                  <ColTr cols={tradeCols} className="row-total nohover" title={`아래 청산 완료 내역의 합계${net ? ' (제세금 포함)' : ''} - 손익 = 실현 손익 합, 수익률 = 거래당 평균`}>
                     <td>합계</td>
                     <td>
-                      매수 {buys.length} · 매도 {sells.length}
+                      청산 {orderRows.length}건
                     </td>
                     <td />
                     <td>
@@ -657,14 +675,14 @@ export function TradesView() {
                     </td>
                     <td />
                     <td />
-                    <td className="num" title="체결금액 합계 · 매수 + 매도">
-                      {fmtInt(buyAmt + sellAmt)}{missingAmount ? ' (일부)' : ''}
-                      <br /><small><span className="gain">매수 {fmtInt(buyAmt)}</span> · <span className="loss">매도 {fmtInt(sellAmt)}</span></small>
+                    <td className="num" title="청산 체결금액 합계 (매수금액 · 매도금액)">
+                      {fmtInt(sellAmt)}{missingAmount ? ' (일부)' : ''}
+                      <br /><small>{buyAmt > 0 ? <><span className="gain">매수 {fmtInt(buyAmt)}</span> · </> : null}<span className="loss">매도 {fmtInt(sellAmt)}</span></small>
                     </td>
                     <td />
                     <td />
                     <td className={`num ${pnlClass(known.length ? pnl : undefined)}`}>{known.length ? fmtKrw(pnl) : '-'}</td>
-                    <td className={`num ${pnlClass(mean)}`} title="매도 거래당 평균 수익률">
+                    <td className={`num ${pnlClass(mean)}`} title="청산 거래당 평균 수익률">
                       {mean !== undefined ? `평균 ${fmtPct(mean)}` : '-'}
                     </td>
                   </ColTr>
@@ -687,10 +705,11 @@ export function TradesView() {
                 <td>
                   <span className={`tag strat-${strategyOfTrade(t)}`}>{t.ruleVariant === 'normal' ? 'Normal' : t.ruleVariant === 'extended' ? 'Extended' : TRADE_STRATEGY_SHORT[strategyOfTrade(t)]}</span>
                 </td>
-                <td>{orderMode === 'all' ? `${t.paper ? '가상' : '실전'} · ` : ''}{t.side === 'BUY' ? '매수' : '매도'}</td>
-                <td className="num" title={t.approx ? '이 주문은 그날 로그에 체결 기록 블록이 없어 주문 접수 / 체결 확인 줄로 만든 행입니다: 가격은 주문가(지정가), 수량은 마지막으로 확인된 체결 수량' : undefined}>
+                <td>{`${t.paper ? '가상' : '실전'} · 매도`}</td>
+                <td className="num" title={[t.approx ? '이 주문은 그날 로그에 체결 기록 블록이 없어 주문 접수 / 체결 확인 줄로 만든 행입니다' : '', Number.isFinite(t.buyPrice) && (t.buyPrice as number) > 0 ? `매수가 ${fmtInt(t.buyPrice)}${t.buyTs ? ` (${fmtKstTime(t.buyTs)})` : ''}` : ''].filter(Boolean).join(' · ') || undefined}>
                   {t.approx ? '≈ ' : ''}
                   {fmtInt(t.price)}
+                  {Number.isFinite(t.buyPrice) && (t.buyPrice as number) > 0 && <><br /><small className="muted">매수 {fmtInt(t.buyPrice)}</small></>}
                 </td>
                 <td className="num">{fmtInt(t.qty)}</td>
                 <td className={`num ${t.side === 'BUY' ? 'gain' : 'loss'}`}>{fmtInt(fillAmount(t))}</td>
@@ -703,7 +722,7 @@ export function TradesView() {
             {!orderRows.length && (
               <ColTr cols={tradeCols}>
                 <td colSpan={11} className="muted center">
-                  {!isDay && rangeBusy ? '읽는 중…' : missingPaper || (isDay ? orderMode !== 'paper' && !liveDataKnown : !rangeDays) ? '—' : '체결 내역이 없습니다.'}
+                  {!isDay && rangeBusy ? '읽는 중…' : missingPaper || (isDay ? orderMode !== 'paper' && !liveDataKnown : !rangeDays) ? '—' : '청산 완료된 매매 내역이 없습니다.'}
                 </td>
               </ColTr>
             )}

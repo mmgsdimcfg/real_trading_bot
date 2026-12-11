@@ -4,7 +4,7 @@
  *   (method switches only while r003 is stopped)
  */
 import { describe, expect, it } from 'vitest';
-import { methodLock, methodState } from '../../src/bot/renderer/src/components/MethodCards';
+import { methodLock, methodState, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
 import type { UnitInfo, UnitKey } from '../../src/bot/shared/methodUnits';
 
 const u = (key: UnitKey, switchOn: boolean | null): UnitInfo =>
@@ -22,5 +22,16 @@ describe('[2026-12-02] method cards', () => {
     expect(methodLock(false)).toBe('');
     expect(methodLock(true)).toMatch(/정지/);
     expect(methodLock(null)).not.toBe('');
+  });
+  it('detects rule paper-only and live(+paper) modes cleanly', () => {
+    const paperUnits = [u('rule_normal_paper', true), u('rule_normal', false), u('rule_ext_paper', false), u('rule_ext', false)];
+    expect(methodState(paperUnits, 'rule')).toEqual({ on: true, pick: 0 });
+    expect(ruleModeOf(paperUnits)).toBe('paper');
+    const liveUnits = [u('rule_normal_paper', false), u('rule_normal', false), u('rule_ext_paper', false), u('rule_ext', true)];
+    expect(methodState(liveUnits, 'rule')).toEqual({ on: true, pick: 1 });
+    expect(ruleModeOf(liveUnits)).toBe('live');
+    const offUnits = [u('rule_normal_paper', false), u('rule_normal', false), u('rule_ext_paper', false), u('rule_ext', false)];
+    expect(methodState(offUnits, 'rule')).toEqual({ on: false, pick: null });
+    expect(ruleModeOf(offUnits)).toBeNull();
   });
 });

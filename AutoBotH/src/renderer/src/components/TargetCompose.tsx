@@ -171,7 +171,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
     })();
   };
   const apply = async () => {
-    if (!enabled || busy) return;
+    if (!enabled || busy || comp?.mode_fallback) return;
     setBusy(true);
     setMsg('');
     try {
@@ -204,8 +204,8 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
       {comp?.mode_fallback && (
         <p className="badge-warn" title={comp.mode_fallback}>
           {comp.mode_fallback.includes('older picks')
-            ? '방식별 선별 파일(VWAP / EdgeAI)이 지금 선별(Select)과 다른 선별에서 만들어져 섞지 않고 선별 + 순위 추가 방식으로 구성했습니다 - 종목 선별(g002)을 다시 실행하세요'
-            : '방식별 분리 구성에 필요한 선별 파일(VWAP / EdgeAI)이 없어 선별 + 순위 추가 방식으로 구성했습니다 - 장 마감 작업의 종목 선별(g002)을 다시 실행하면 생깁니다'}
+            ? '방식별 선별 파일이 현재 Select와 일치하지 않습니다. 순위 목록은 참고용입니다. 종목 선별을 다시 실행해야 분리 구성을 적용할 수 있습니다.'
+            : 'VWAP 또는 EdgeAI 선별 파일이 없습니다. 순위 목록은 참고용입니다. 종목 선별을 다시 실행해야 분리 구성을 적용할 수 있습니다.'}
         </p>
       )}
       {!!comp?.split_warn?.length && (
@@ -291,7 +291,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
                 항상 포함
               </button>
             </span>
-            <button type="button" className="primary" disabled={busy || allApplied === true} onClick={() => void apply()} title="감시목록(r004)과 세 방식의 대상 종목을 이 구성으로 저장합니다 (확인 창, r003 재시작 후 적용)">
+            <button type="button" className="primary" disabled={busy || allApplied === true || !!comp.mode_fallback} onClick={() => void apply()} title="감시목록(r004)과 세 방식의 대상 종목을 이 구성으로 저장합니다 (확인 창, r003 재시작 후 적용)">
               {allApplied ? '구성 적용됨' : '구성 적용 (감시목록 + 대상)'}
             </button>
           </div>

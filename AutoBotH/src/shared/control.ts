@@ -61,6 +61,7 @@ import {
   PAPER_KEY,
   PAPER_LOG_ONLY_KEY,
   RULE_BUY_KEY,
+  RULE_PAPER_MODE_KEY,
   RULE_EXIT_KEYS,
   RULE_VARIANT_KEY,
   STRATEGY_KEY,
@@ -246,6 +247,7 @@ export interface SetResult {
   accepted: Record<string, unknown>;
   rejected: Record<string, string>;
   restart_required?: boolean;
+  paper_closed?: number;
   error?: string;
 }
 
@@ -323,6 +325,8 @@ export interface ControlState {
   paperLogOnly?: PaperModeState;
   /** [2026-11-25] server RULE_BUY_ENABLED ('true' = rule-based new buys on) - undefined until read / older server */
   ruleBuy?: PaperModeState;
+  /** [2026-12-11] server RULE_PAPER_MODE ('off' / 'paper') - undefined until read / older server */
+  rulePaperMode?: PaperModeState;
   /** [2026-11-27] server VWAP_TRADE_MODE ('off' / 'paper') and its exits - undefined until read / older server */
   vwapMode?: PaperModeState;
   vwapExit?: PaperExitState;
@@ -433,7 +437,7 @@ export const NXT_ALL_KEYS: string[] = [
 export function managedKeyNote(key: string): string | null {
   if (key === NXT_KEY) return '위 운용 시간에서 바꿉니다';
   if (NXT_ALL_KEYS.includes(key) || key === DAY_CLOSE_KEY) return '제어 탭 매매 시간에서 바꿉니다';
-  const method = [PAPER_KEY, STRATEGY_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_VARIANT_KEY, EDGE_LIVE_KEY, VWAP_MODE_KEY, VWAP_LIVE_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY];
+  const method = [PAPER_KEY, STRATEGY_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_PAPER_MODE_KEY, RULE_VARIANT_KEY, EDGE_LIVE_KEY, VWAP_MODE_KEY, VWAP_LIVE_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY];
   if (method.includes(key)) return '제어 탭 매매 방식에서 바꿉니다';
   if ([...Object.values(RULE_EXIT_KEYS), ...Object.values(VWAP_EXIT_KEYS)].includes(key)) return '제어 탭 청산 방식에서 바꿉니다';
   if ([...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(VWAP_LIVE_LIMIT_KEYS)].includes(key)) return '제어 탭 실제 주문 한도에서 바꿉니다';

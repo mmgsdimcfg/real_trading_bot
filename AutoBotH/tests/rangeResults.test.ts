@@ -16,21 +16,30 @@ describe('results of a day and of a range', () => {
     const d = dayResults('20261127', [buy('rule'), sell('rule', 1000), buy('vwap'), sell('vwap', -500), sell('vwap', 100)], { edge: [paper(10000, 2), paper(10000, -1), paper(5000)], vwap: null }, 100_000);
     expect(d.real.rule).toMatchObject({ buys: 1, sells: 1, wins: 1, pnlKrw: 1000 });
     expect(d.real.rule.pnlNet).toBeLessThan(1000);
-    expect(d.real.vwap).toMatchObject({ buys: 1, sells: 2, wins: 1, pnlKrw: -400 });
+    expect(d.real.vwap).toMatchObject({ buys: 1, sells: 2, wins: 1, pnlKrw: -400, turnover: 299600, unknownAmount: 0 });
     // +100 gross on a 100,000 trade is a loss after commission and sell tax
     expect(d.real.vwap.winsNet).toBe(0);
     expect(d.real.edge).toMatchObject({ buys: 0, sells: 0, pnlKrw: 0 });
     // 10 shares x 10,000: +2% and -1% of 100,000
     // [2026-11-30] no exit price in these rows: the gross figures are the net ones
-    expect(d.paper.edge).toEqual({ buys: 3, sells: 2, wins: 1, open: 1, pnlKrw: 1000, pnlGross: 1000, winsGross: 1 });
+    expect(d.paper.edge).toEqual({ buys: 3, sells: 2, wins: 1, open: 1, pnlKrw: 1000, pnlGross: 1000, winsGross: 1, turnover: 300000, unknownAmount: 2 });
     expect(d.paper.vwap).toBeNull();
+  });
+
+  it('excludes zero-share fills and counts a carried paper position only when it closes', () => {
+    const carried = { ...paper(10_000, 2), exit: 10_200, carriedFrom: '20261210' };
+    const d = dayResults('20261211', [{ ...buy('rule'), qty: 0 }, sell('rule', 1000)], {
+      edge: [paper(200_000, 2), carried], vwap: [],
+    }, 100_000);
+    expect(d.real.rule).toMatchObject({ buys: 0, sells: 1, turnover: 101_000 });
+    expect(d.paper.edge).toMatchObject({ buys: 0, sells: 1, turnover: 102_000, pnlKrw: 2000 });
   });
 
   it('sums days; a book that could not be read on a day adds nothing; open = the last day', () => {
     const a = dayResults('20261126', [sell('rule', 1000)], { edge: [paper(10000, 2), paper(10000)], vwap: [] }, 100_000);
     const b = dayResults('20261127', [sell('rule', -300), sell('edge', 50)], { edge: null, vwap: [paper(10000, 1), paper(10000)] }, 100_000);
     const s = sumResults([a, b]);
-    expect(s.real.rule).toMatchObject({ sells: 2, wins: 1, pnlKrw: 700 });
+    expect(s.real.rule).toMatchObject({ sells: 2, wins: 1, pnlKrw: 700, turnover: 200700, unknownAmount: 0 });
     expect(s.real.edge).toMatchObject({ sells: 1, pnlKrw: 50 });
     expect(s.paper.edge).toMatchObject({ buys: 2, sells: 1, pnlKrw: 2000, open: 0 });
     expect(s.paper.vwap).toMatchObject({ buys: 2, sells: 1, pnlKrw: 1000, open: 1 });
@@ -99,15 +108,35 @@ describe('[2026-11-30] paper results follow 제세금 포함', () => {
     const t = (entry: number, exit: number, netPct: number): PaperTrade => ({ code: '000001', group: 'watch', session: 'regular', name: 'X', entryTs: 0, entry, exitTs: 1, exit, netPct });
     const s = paperDaySum([t(10000, 10050, 0.27), t(10000, 10000, -0.23)], 100_000);
     expect(s).toMatchObject({ pnlKrw: 40, wins: 1, pnlGross: 500, winsGross: 1 });
-    expect(paperOf(s, true)).toMatchObject({ pnlKrw: 40, wins: 1 });
+    expect(paperOf(s, true)).toMatchObject({ pnlKrw: 40, wins: 1, turnover: 400500, unknownAmount: 0 });
     expect(paperOf(s, false)).toMatchObject({ pnlKrw: 500, wins: 1 });
     expect(paperOf(null, true)).toBeNull();
     // a sum stored before the gross fields: net figures either way
     expect(paperOf({ buys: 1, sells: 1, wins: 1, open: 0, pnlKrw: 7 } as unknown as typeof s, false)).toMatchObject({ pnlKrw: 7 });
-    const d = { date: '20261130', real: { rule: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 }, edge: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 }, vwap: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0 } }, paper: { edge: s, vwap: null } };
+    const d = { date: '20261130', real: { rule: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0, turnover: 0, unknownAmount: 0 }, edge: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0, turnover: 0, unknownAmount: 0 }, vwap: { buys: 0, sells: 0, wins: 0, pnlKrw: 0, pnlNet: 0, winsNet: 0, unknown: 0, turnover: 0, unknownAmount: 0 } }, paper: { edge: s, vwap: null } };
     const NL = String.fromCharCode(13, 10);
     expect(rangeCsv2([d], false).split(NL)[1]).toContain(',2,2,1,500,');
     expect(rangeCsv2([d], true).split(NL)[1]).toContain(',2,2,1,40,');
     expect(rangeCsv2([d], true).split(NL)[0]).toContain('Edge AI 가상 손익(가상, 제세금 포함)');
+  });
+});
+
+import { completedTradeRows } from '../src/shared/rangeResults';
+
+describe('[2026-12-11] completedTradeRows (매매결과 청산 완료 필터)', () => {
+  it('excludes unclosed BUY rows and zero-qty fills while keeping completed SELL fills', () => {
+    const rows: Trade[] = [
+      { code: '021240', name: '코웨이', side: 'BUY', ts: 1, price: 107500, qty: 5, reason: 'VWAP_gap=+0.10%', raw: '', strategy: 'vwap', paper: true },
+      { code: '006120', name: 'SK디스커버리', side: 'BUY', ts: 2, price: 58100, qty: 10, reason: 'VWAP_gap=+0.04%', raw: '', strategy: 'vwap', paper: false },
+      { code: '005930', name: '삼성전자', side: 'SELL', ts: 3, price: 71000, qty: 0, reason: 'BAD', raw: '', strategy: 'rule' },
+      { code: '053300', name: '한국정보인증', side: 'SELL', ts: 4, price: 9520, qty: 1, buyPrice: 9860, pnlKrw: -340, reason: 'VWAP_SL_2.77PCT', raw: '', strategy: 'vwap' },
+      { code: '021240', name: '코웨이', side: 'SELL', ts: 5, price: 107400, qty: 5, buyPrice: 107500, pnlKrw: -500, reason: '시간 경과', raw: '', strategy: 'vwap', paper: true },
+    ];
+    const done = completedTradeRows(rows);
+    expect(done).toHaveLength(2);
+    expect(done.map((r) => [r.code, r.side, r.paper])).toEqual([
+      ['053300', 'SELL', undefined],
+      ['021240', 'SELL', true],
+    ]);
   });
 });

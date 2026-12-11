@@ -1,0 +1,208 @@
+"""Tests for r033_rule_paper live rule virtual (paper) trading runner and r016 validation."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import pandas as pd
+
+TESTS_DIR = Path(__file__).resolve().parent
+LIVE_DIR = TESTS_DIR.parent / "live_trading"
+for _p in (str(TESTS_DIR), str(LIVE_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _test_env  # noqa: F401
+import r001_define_config as r001
+import r002_strategy_core_shared as r002
+import r005_buy_conditions as r005
+import r006_sell_conditions as r006
+import r016_control as r016
+import r033_rule_paper as r033
+
+
+def _sample_frames(ts: datetime, price: float = 10_000.0):
+    idx = pd.date_range(end=ts.replace(second=0, microsecond=0), periods=30, freq="3min")
+    df = pd.DataFrame(
+        {
+            "open": [price] * len(idx),
+            "high": [price * 1.01] * len(idx),
+            "low": [price * 0.99] * len(idx),
+            "close": [price] * len(idx),
+            "volume": [1_000.0] * len(idx),
+            "BB_MIDDLE": [price * 0.99] * len(idx),
+            "ATR": [100.0] * len(idx),
+            "VOL_MA20": [500.0] * len(idx),
+            "MA_5": [price * 0.995] * len(idx),
+        },
+        index=idx,
+    )
+    return df, df.iloc[-1], idx[-1]
+
+
+def _services(session_name: str = "regular", ask_total: float = 10_000.0, bid_total: float = 10_000.0):
+    logs: list[str] = []
+    bs = r005.BuyServices(
+        log=logs.append,
+        is_new_entry_allowed=lambda _dt, _nxt: True,
+        get_session_open_datetime=lambda dt, _nxt: dt.replace(hour=9, minute=0, second=0, microsecond=0),
+        get_frame_1min=lambda _c, _dt, _nxt: None,
+        fetch_prev_close=lambda _c, _dt, _nxt: 9_800.0,
+        rise_from_prev_close=lambda px, pc: (px / pc - 1.0) if pc else None,
+        fetch_day_ref_prices=lambda _c, _dt, _nxt: (9_900.0, 9_950.0),
+        is_stale_live_price_source=lambda src: "stale" in src,
+        classify_buy_session=lambda _dt: session_name,
+        get_order_spec=lambda _dt, nxt: {"exchange": "NXT" if nxt else "KRX"},
+        fetch_orderbook_totals=lambda _c, _m: (ask_total, bid_total),
+        format_reject_detail=lambda reason, **_kw: reason,
+    )
+    ss = r006.SellServices(
+        log=logs.append,
+        is_stale_live_price_source=lambda src: "stale" in src,
+        sanitize_surge_ladder=lambda x: x,
+        extract_aux_score_from_reason=lambda _r: None,
+        aux_min_pnl_for_score=lambda _s: None,
+        check_sell_condition=lambda _f, _p, _px, _ci: (False, ""),
+        classify_buy_session=lambda _dt: session_name,
+        get_frame_1min=lambda _c, _dt, _nxt: None,
+        is_regular_session=lambda dt: dt.hour >= 9 and (dt.hour < 15 or (dt.hour == 15 and dt.minute < 30)),
+    )
+    return bs, ss, logs
+
+
+class TestR033RulePaper(unittest.TestCase):
+    def test_buy_sell_lifecycle_and_restore(self):
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            bs, ss, parent_logs = _services("morning_nxt")
+            now_buy = datetime(2026, 12, 11, 9, 15, 0)
+            frame, cur, bar_time = _sample_frames(now_buy, 10_000.0)
+
+            runner = r033.RulePaperRunner(
+                out_dir=out_dir,
+                date_str="20261211",
+                variant="extended",
+                log=lambda _m: None,
+                config=r033._strategy_config_from_cfg(r001),
+                max_order_krw=500_000.0,
+            )
+            runner.entry_sessions = {"regular", "nxt_pre"}
+
+            buy_ctx = r005.BuyContext(
+                code="005930",
+                symbol_label="005930_삼성전자",
+                current_dt=now_buy,
+                nxt_tradeable=True,
+                price=10_000.0,
+                price_source="live",
+                bar_time=bar_time,
+                buy_frame=frame,
+                cross_info={},
+                config=r033._strategy_config_from_cfg(r001),
+                api=runner.api,
+                state=runner.buy_state,
+                risk=runner.risk,
+                services=runner._paper_buy_services(bs),
+                buy_reason="TRIPLE_CROSS",
+                session="morning_nxt",
+                qty=50,
+            )
+            self.assertTrue(runner._open_position(buy_ctx, "삼성전자"))
+            self.assertIn("005930", runner.positions)
+            self.assertEqual(runner.positions["005930"]["buy_price"], 10_010.0)
+            self.assertEqual(runner.positions["005930"]["quantity"], 49)
+            self.assertEqual(runner.positions["005930"]["session"], "nxt_pre")
+
+            restored = r033.RulePaperRunner(
+                out_dir=out_dir,
+                date_str="20261211",
+                variant="extended",
+                log=lambda _m: None,
+                config=r033._strategy_config_from_cfg(r001),
+                max_order_krw=500_000.0,
+            )
+            self.assertIn("005930", restored.positions)
+            self.assertEqual(restored.positions["005930"]["quantity"], 49)
+            self.assertEqual(restored.positions["005930"]["session"], "nxt_pre")
+
+            now_close = datetime(2026, 12, 11, 15, 21, 0)
+            self.assertEqual(restored.session_close(now_close), 1)
+            self.assertNotIn("005930", restored.positions)
+            self.assertEqual(parent_logs, [])
+
+            records = [json.loads(line) for line in restored.out_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertEqual([r["action"] for r in records], ["BUY", "SELL"])
+            self.assertEqual(records[0]["variant"], "extended")
+            self.assertEqual(records[0]["session"], "nxt_pre")
+            self.assertEqual(records[1]["buy_price"], 10_010)
+            self.assertEqual(records[1]["reason"], "RULE_PAPER_CLOSE_REGULAR")
+            self.assertEqual(records[1]["qty"], 49)
+
+    def test_skips_over_budget_and_isolates_silent_logs(self):
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            bs, ss, parent_logs = _services("afternoon_nxt")
+            runner = r033.RulePaperRunner(
+                out_dir=out_dir,
+                date_str="20261211",
+                variant="normal",
+                log=lambda _m: None,
+                config=r033._strategy_config_from_cfg(r001),
+                max_order_krw=100_000.0,
+            )
+            now = datetime(2026, 12, 11, 16, 0, 0)
+            frame, cur, bar_time = _sample_frames(now, 200_000.0)
+            runner.on_symbol("005930", "삼성전자", now, frame, frame, cur, bar_time, 200_000.0, "live", True, bs, ss)
+            self.assertEqual(parent_logs, [])
+
+            buy_ctx = r005.BuyContext(
+                code="005930", symbol_label="005930_삼성전자", current_dt=now, nxt_tradeable=True,
+                price=200_000.0, price_source="live", bar_time=bar_time, buy_frame=frame,
+                cross_info={}, config=r033._strategy_config_from_cfg(r001), api=runner.api, state=runner.buy_state,
+                risk=runner.risk, services=runner._paper_buy_services(bs),
+                buy_reason="TRIPLE_CROSS", session="afternoon_nxt", qty=0,
+            )
+            self.assertFalse(runner._open_position(buy_ctx, "삼성전자"))
+            self.assertFalse(runner.out_path.exists())
+
+    def test_r016_rule_paper_mode_validation(self):
+        self.assertEqual(r016.CHOICE_KEYS.get("RULE_PAPER_MODE"), ("off", "paper"))
+        self.assertEqual(r016.validate_rule_paper({"RULE_PAPER_MODE": "paper"}, {"TRADING_STRATEGY_MODE": "normal"}), {})
+        rej = r016.validate_rule_paper({"RULE_PAPER_MODE": "paper"}, {"TRADING_STRATEGY_MODE": "edge"})
+        self.assertIn("RULE_PAPER_MODE", rej)
+        self.assertEqual(r016.validate_rule_paper({"RULE_PAPER_MODE": "off"}, {"TRADING_STRATEGY_MODE": "edge"}), {})
+
+    def test_make_runner_respects_mode_and_open_positions(self):
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = type(
+                "Cfg",
+                (),
+                {
+                    "TRADING_STRATEGY_MODE": "normal",
+                    "RULE_TRADE_VARIANT": "normal",
+                    "RULE_PAPER_MODE": "off",
+                    "RULE_BUY_ENABLED": False,
+                    "DAY_CLOSE_ENABLED": True,
+                    "METHOD_OFF_HOLDS": False,
+                    "MAX_ORDER_AMOUNT_KRW": 500_000,
+                    "TRADE_COOLDOWN_MINUTES": 0,
+                    "TICK_DATA_DIR": tmp,
+                },
+            )()
+            self.assertIsNone(r033.make_runner(cfg, out_dir, "20261211", lambda _m: None))
+            cfg.RULE_PAPER_MODE = "paper"
+            active = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None)
+            self.assertIsNotNone(active)
+            self.assertFalse(active.close_only)
+            cfg.TRADING_STRATEGY_MODE = "edge"
+            self.assertIsNone(r033.make_runner(cfg, out_dir, "20261211", lambda _m: None))
+
+
+if __name__ == "__main__":
+    unittest.main()

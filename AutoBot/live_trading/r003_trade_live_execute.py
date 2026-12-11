@@ -1316,6 +1316,7 @@ from r001_define_config import (
     SELL_UNKNOWN_RECONCILE_SECONDS,
     TRADING_STRATEGY_MODE,
     RULE_BUY_ENABLED,
+    RULE_PAPER_MODE,
     RULE_BUY_FLOW_WAIT_SECONDS,
     RULE_BUY_FLOW_OFI10_MIN,
     RULE_BUY_FLOW_L1IMB_MIN,
@@ -3447,6 +3448,24 @@ def _krx_quote_for_paper(code: str) -> float | None:
         v = float(df.iloc[-1].get("stck_prpr"))
         return v if v > 0 else None
     except Exception:
+        return None
+
+
+def _make_rule_paper_runner(date_str: str):
+    """[2026-12-11] Rule trade paper runner (r033) - None unless r001 RULE_PAPER_MODE == "paper" (or today's open positions remain)."""
+    try:
+        import r001_define_config as _cfg_rp
+        from r033_rule_paper import make_runner
+        _rr = make_runner(_cfg_rp, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
+                          nxt=bool(nxt_trading_for("rule") or nxt_pre_trading_for("rule")),
+                          config=SHARED_STRATEGY_CONFIG)
+        if _rr is not None:
+            _paper_trade_sessions(_rr, "rule")
+            _rr.targets = _METHOD_TARGETS["rule"]
+            _rr.quote_source = _krx_quote_for_paper
+        return _rr
+    except Exception as exc:
+        log(f"  [RULE PAPER  ] init failed: {exc}")
         return None
 
 
@@ -7698,10 +7717,10 @@ def _split_watchlist_by_candidate(ordered: list, active_set: set, backup_pool, f
     return len(rest)
 
 
-def _paper_holds(code, edge_only, vwap_paper) -> bool:
+def _paper_holds(code, edge_only, vwap_paper, rule_paper=None) -> bool:
     """True when a paper runner has an open position of the symbol (read only; never raises)"""
     norm = str(code).zfill(6)
-    for _runner in (edge_only, vwap_paper):
+    for _runner in (edge_only, vwap_paper, rule_paper):
         try:
             if _runner is not None and norm in (getattr(_runner, "positions", None) or {}):
                 return True
@@ -7710,7 +7729,7 @@ def _paper_holds(code, edge_only, vwap_paper) -> bool:
     return False
 
 
-def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, edge_only, vwap_paper) -> bool:
+def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, edge_only, vwap_paper, rule_paper=None) -> bool:
     """[2026-11-27] True when at least one trading method that can open a position may newly buy `code`: the main method (rule,
     or Edge AI when TRADING_STRATEGY_MODE=edge), the Edge AI / VWAP real-order paths that are enabled, the paper runners that
     still take new entries. Reads the per-method target lists only - no price, no condition. Used to keep symbols nobody may buy
@@ -7719,12 +7738,14 @@ def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, 
     # [Codex review] an open paper position keeps its slot: in the active loop its exits are judged on live quotes (outside it
     # only on the tick files, poll_orphans)
     # (with the real VWAP orders on, the start-up split puts a VWAP-paper-only holding behind the real-buy candidates: last=)
-    if _paper_holds(norm, edge_only, vwap_paper):
+    if _paper_holds(norm, edge_only, vwap_paper, rule_paper):
         return True
     main = "edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule"
     # [Codex review] the rule trade counts only while it can order (RULE_BUY_ENABLED; the Edge AI alone mode always can) -
     # with rule buys off its (empty) list must not make every symbol a candidate
     if (main == "edge" or RULE_BUY_ENABLED) and method_is_target(main, norm, _METHOD_TARGETS[main]):
+        return True
+    if rule_paper is not None and not getattr(rule_paper, "close_only", False) and method_is_target("rule", norm, _METHOD_TARGETS["rule"]):
         return True
     if (edge_live or {}).get("enabled") and method_is_target("edge", norm, _METHOD_TARGETS["edge"]):
         return True
@@ -8835,6 +8856,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     except Exception as exc:
         log(f"  [WARN        ] BUY_CONDITION_OFF 상태 확인 실패: {exc}")
     log(f"  [R003 MODE   ] RULE_BUY_ENABLED={RULE_BUY_ENABLED}" + ("" if RULE_BUY_ENABLED else " (규칙 매매 꺼짐 - 신규 매수 주문 없음)"))
+    log(f"  [R003 MODE   ] RULE_PAPER_MODE={RULE_PAPER_MODE} ({'규칙 실시간 가상매매 켜짐' if str(RULE_PAPER_MODE).lower() == 'paper' else '규칙 가상매매 꺼짐'})")
     for _m in ("rule", "edge", "vwap"):               # [2026-11-27] per-method target lists (new buys only)
         _t = _METHOD_TARGETS[_m]
         if _t:
@@ -9069,6 +9091,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     edge_only = _make_edge_only_runner(date_str)
     global _EDGE_SCORER_RUNNER
     _EDGE_SCORER_RUNNER = edge_only           # [2026-12-08] VWAP signal bars: Edge AI probability for the trace
+    rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule trade live paper runner (r033)
     vwap_paper = _make_vwap_paper_runner(date_str)   # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper"
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
@@ -9111,14 +9134,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
         try:
             _n_rest = _split_watchlist_by_candidate(
                 watch_codes_ordered, active_set, backup_pool, first_active_at,
-                lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper), now, ACTIVE_WATCHLIST_SIZE,
+                lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper), now, ACTIVE_WATCHLIST_SIZE,
                 # [2026-12-07] (Codex review) with the real VWAP orders on, a VWAP paper holding does not go ahead of the real-buy
                 # candidates (its exits still run on the tick files, poll_orphans, or in the active loop when it has a slot)
-                first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper),
+                first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper, None if RULE_BUY_ENABLED else rule_paper),
                 # [2026-12-07 Codex round 3] a VWAP-paper-only holding (no method may buy it) still gets a free slot - its exits on live
                 # quotes - but only behind every real-buy candidate (was: left out of the candidates, exits on tick files only)
                 last=lambda _c: (bool((vwap_live or {}).get("enabled")) and _paper_holds(_c, None, vwap_paper)
-                                 and not _method_buy_candidate(_c, edge_live, vwap_live, edge_only, None)))
+                                 and not _method_buy_candidate(_c, edge_live, vwap_live, edge_only, None, rule_paper)))
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 | active={len(active_set)} backup={len(backup_pool)} "
                 f"(어느 방식의 대상도 아님 {_n_rest} - 대기열 뒤) | backup_codes={','.join(backup_pool)}")
         except Exception as exc:
@@ -9317,6 +9340,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             v2_shadow = _make_v2_shadow_runner(date_str)  # [2026-10-23] V2 shadow state is per day
             edge_only = _make_edge_only_runner(date_str)  # [2026-11-12] Edge-AI-only paper state is per day
             _EDGE_SCORER_RUNNER = edge_only
+            rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule paper state is per day
             vwap_paper = _make_vwap_paper_runner(date_str)   # [2026-11-27] VWAP paper state is per day
             if exit_shadow is not None:  # [2026-11-15] previous day's open virtual copies end as INCOMPLETE
                 try:
@@ -9380,6 +9404,12 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     vwap_paper.write_status(datetime.now(), force=True)
                 except Exception as exc:
                     log(f"  [VWAP PAPER  ] final session close error: {exc}")
+            if rule_paper is not None:               # [2026-12-11] close open rule paper positions on day end
+                try:
+                    rule_paper.session_close(datetime.now(), final=True)
+                    rule_paper.write_status(datetime.now(), force=True)
+                except Exception as exc:
+                    log(f"  [RULE PAPER  ] final session close error: {exc}")
             log(f"{market_end_time:%H:%M} reached. Stopping.")
             break
 
@@ -9424,6 +9454,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     vwap_paper.session_close(datetime.now())
                 except Exception as exc:
                     log(f"  [VWAP PAPER  ] session close error: {exc}")
+            if rule_paper is not None:
+                try:
+                    rule_paper.session_close(datetime.now())
+                except Exception as exc:
+                    log(f"  [RULE PAPER  ] session close error: {exc}")
             # [2026-11-25] Edge AI live: from 15:20 on the symbol loop below is skipped (closing auction) - what the edge
             # strategy still holds is closed here, every turn until nothing is left; after 15:30 a rest is reported
             if current_dt.time() >= REGULAR_FORCE_EXIT:
@@ -9867,6 +9902,22 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     float(price),
                     _num(buy_cur, "BB_MIDDLE"),
                 )
+                # [2026-12-11] Rule strategy live virtual (paper) trading (r033, no real orders)
+                if (
+                    rule_paper is not None
+                    and not _is_recheck
+                    and price is not None and price > 0
+                    and not (is_nxt_session(current_dt) and _LAST_QUOTE_MKT.get(str(code).zfill(6)) == "J")
+                ):
+                    try:
+                        _rp_allow_sell = is_regular_session(current_dt) or nxt_session_trading_for("rule", current_dt)
+                        rule_paper.on_symbol(
+                            code, name, current_dt, frame, buy_frame, cur, bar_time,
+                            float(price), price_source, nxt_tradeable,
+                            buy_services, sell_services, allow_sell_now=_rp_allow_sell,
+                        )
+                    except Exception as exc:
+                        log(f"  [RULE PAPER  ] {symbol_label} error: {exc}")
                 pending = api.get_pending_order(code)
 
                 if pending is not None:
@@ -10112,6 +10163,16 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     log(f"  [VWAP PAPER  ] orphan poll error: {exc}")
                 vwap_paper.write_status(datetime.now())
 
+            # [2026-12-11] Rule paper: orphan stops + status file
+            if rule_paper is not None and (is_regular_session(current_dt)
+                                           or (getattr(rule_paper, "nxt", False) and is_nxt_session(current_dt))):
+                try:
+                    _rp_allow_sell = is_regular_session(current_dt) or nxt_session_trading_for("rule", current_dt)
+                    rule_paper.poll_orphans(datetime.now(), eo_turn_at, sell_services, allow_sell_now=_rp_allow_sell)
+                except Exception as exc:
+                    log(f"  [RULE PAPER  ] orphan poll error: {exc}")
+                rule_paper.write_status(datetime.now())
+
             # [2026-09-02] 정규장 시작(REGULAR_START) 도달 시 active_set의 TIME_LIMIT
             # 카운트다운을 리셋 - 리셋 전에는 first_active_at이 장전 NXT 세션(08:00~08:50)
             # 편입 시각이라, NXT=False 종목은 그 구간 내내 can_trade_code_now가 False라
@@ -10140,7 +10201,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     hard_stop_today_codes, gap_blocked_codes, active_watchlist_warn_state,
                     frame_cache, reentry_state,
                     # [2026-11-27] only when a target list is set: symbols no method may newly buy leave the active slots
-                    is_candidate=((lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper))
+                    is_candidate=((lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper))
                                   if any(_METHOD_TARGETS.values()) else None),
                 )
             _write_active_watchlist_state(

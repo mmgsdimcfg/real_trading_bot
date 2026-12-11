@@ -530,6 +530,9 @@ export function parseRuleBuy(data: unknown): PaperModeState | null {
   if (!v || typeof v.effective !== 'boolean') return null;
   return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
 }
+/** [2026-12-11] r001 RULE_PAPER_MODE: 규칙 매매 실시간 가상 매매 ('off' | 'paper') - a server without it: null */
+export const RULE_PAPER_MODE_KEY = 'RULE_PAPER_MODE';
+export const parseRulePaperMode = (data: unknown): PaperModeState | null => modeOf(data, RULE_PAPER_MODE_KEY);
 
 /** [2026-11-27] VWAP trade (server r029): r001 VWAP_TRADE_MODE 'off' | 'paper' and its exits VWAP_TRADE_TP_PCT / SL_PCT (%) /
  *  HORIZON_MIN (minutes, all > 0). A server without the keys: null (the card is not shown) */
