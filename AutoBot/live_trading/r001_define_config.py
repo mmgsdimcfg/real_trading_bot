@@ -2,6 +2,13 @@
 
 # Update log
 # - [2026-12-12] type=change owner=claude
+#     summary: (사용자 결정) EDGE_PAPER_EXIT_TP_PCT = 6.0 / EDGE_PAPER_EXIT_SL_PCT = 3.5 신설 - Edge AI 가상매매 익절 +6% / 손절
+#       -3.5% (모델 라벨 대신, 보유 시간은 라벨). VWAP 실제 + 가상 익절 / 손절도 같은 값 (런타임 오버라이드 VWAP_TRADE_TP_PCT /
+#       _SL_PCT = 6 / 3.5, r016 set). 근거: 11거래일 396건 재현 격자 - 라벨 5 / 2.5 +183,721원 -> 6 / 3.5 +610,349원 (1회 60만원),
+#       다만 날짜 부트스트랩 95% 구간이 0 을 포함하고 NXT 추정 142건을 빼면 차이 +15,192원 (사용자가 보고 결정).
+#     impact: r003 재시작 뒤 새 Edge AI 가상 매수부터 (이미 보유 중인 가상 포지션은 매수 때 값). 실제 Edge AI 주문은 그대로
+#     compatibility: 롤백 r016 set EDGE_PAPER_EXIT_TP_PCT=0 EDGE_PAPER_EXIT_SL_PCT=0 (= 모델 라벨) 후 r003 재시작
+# - [2026-12-12] type=change owner=claude
 #     summary: (사용자 결정) EDGE_PAPER_TRAIL_EXIT 기본 True -> False - Edge AI 가상매매 청산을 모델 라벨 익절 / 손절로 되돌림.
 #       11거래일 396건 재현(g068 방식, 1회 60만원)에서 트레일링 -461,661원 vs 라벨 +59,104원 (승률 44.4% vs 42.7%).
 #     impact: r003 재시작 뒤 새 가상 매수부터 (트레일링으로 산 가상 보유는 매수 때 규칙 그대로 청산). 코드 / 키는 남김
@@ -2509,6 +2516,11 @@ EDGE_PAPER_TRAIL_START_PCT = 2.0
 EDGE_PAPER_TRAIL_PCT = 1.0
 EDGE_PAPER_TRAIL_FIRST_FRAC = 0.5
 EDGE_PAPER_TRAIL_STEP2_PCT = 0.8
+# [2026-12-12 밤] 사용자 결정: Edge AI 가상매매(r022)의 고정 익절 / 손절 % - 0 보다 크면 모델 라벨의 tp / sl 대신 이 값 (보유 시간은
+#   라벨, 시간 청산은 EDGE_TIME_EXIT). 0 = 모델 라벨. 트레일링(EDGE_PAPER_TRAIL_EXIT)이 켜져 있으면 트레일링이 우선. 실제 Edge AI
+#   주문(r006)은 읽지 않는다. 11거래일 396건 재현: 라벨 5 / 2.5 +183,721원 vs 6 / 3.5 +610,349원 (95% 구간 0 포함). r003 재시작 후 적용.
+EDGE_PAPER_EXIT_TP_PCT = 6.0
+EDGE_PAPER_EXIT_SL_PCT = 3.5
 EDGE_ONLY_MAX_POSITIONS = 3         # 동시 가상 보유 종목 수
 EDGE_ONLY_MAX_ENTRIES_PER_DAY = 100  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
 # [2026-11-19] 틱 수집기 종목도 가상 매매(사용자 요청). 감시목록 밖의 수집 종목(g011 선별 채움 scan / extra)은 r003 이 KIS 분봉을

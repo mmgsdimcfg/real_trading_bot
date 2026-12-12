@@ -33,6 +33,13 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-12] type=feat owner=claude
+    summary: (사용자 결정) Edge AI 가상매매 고정 익절 / 손절 - 생성자 fixed_exits({"tp": %, "sl": %}, r003 이 r001
+      EDGE_PAPER_EXIT_TP_PCT / _SL_PCT 로 전달): 0 보다 큰 값이 모델 라벨의 tp / sl 대신 새 가상 매수의 목표 / 손절이 된다
+      (보유 시간 horizon 은 라벨 그대로). 없거나 0 = 종전 모델 라벨. 트레일링(trail)이 켜져 있으면 트레일링이 우선.
+      상태 파일 label = 실제 쓰는 값, model_label / CANDIDATE label = 모델 값. VWAP 가상(r029)은 자기 _label 을 써서 무관.
+    impact: paper (Edge AI 가상 새 매수부터, r003 재시작 후)
+    compatibility: 새 인자 기본 None = 종전
 - [2026-12-12] type=fix owner=claude
     summary: Codex 검토 / Antigravity 검증 반영 - (1) 재시작 / CARRY 복원 때 잔량 고점(peak2)을 선매도 전 고점으로 채워 잔량을
       바로 팔던 문제: PARTIAL 에 peak2(= 매도가) 를 따로 기록, 복원은 그것만 씀. (2) 추적 중 새 고점이 메모리에만 있어 재시작 / 이월
@@ -281,6 +288,15 @@ TRIGGER_CACHE_BARS = 200      # the live trigger never sees more history (r003 1
 FEE_RATE = 0.00015
 SELL_TAX_RATE = 0.0020
 DEFAULT_LABEL = {"tp": 2.0, "sl": 1.7, "horizon": 60}
+
+
+def _pos_pct(v) -> float:
+    """[2026-12-12] a positive finite % or 0.0 (missing / not a number / <= 0)"""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if f > 0 and f == f and f != float("inf") else 0.0
 TAG = "  [EDGE ONLY   ]"
 GROUPS = ("watch", "collector")
 STATUS_EVERY_S = 5.0          # edge_only_status_<date>.json at most this often
@@ -695,7 +711,9 @@ class EdgeOnlyRunner:
                  collector_max_positions: int = 0, collector_max_entries: int = 0,
                  exclude_funds: bool = True, no_reentry_after_sl: bool = True, log_only: bool = False, nxt: bool = False,
                  close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0, time_exit: bool = True,
-                 trail: dict | None = None):
+                 trail: dict | None = None, fixed_exits: dict | None = None):
+        # [2026-12-12] (user) fixed tp / sl % of NEW paper buys instead of the model label's (a value <= 0 / missing = the label)
+        self.fixed_exits = {k: v for k, v in ((k, _pos_pct((fixed_exits or {}).get(k))) for k in ("tp", "sl")) if v > 0}
         # [2026-12-08] (user) the time exit (label horizon) on / off - r001 EDGE_TIME_EXIT (default off there); VWAP paper keeps it
         self.time_exit = bool(time_exit)
         # [2026-12-12] (user) trailing exits of NEW paper buys (trail_rule(); None = the label tp / sl as before, VWAP paper)
@@ -867,8 +885,10 @@ class EdgeOnlyRunner:
         return {k: float(lab.get(k) or DEFAULT_LABEL[k]) for k in DEFAULT_LABEL}
 
     def _label(self) -> dict:
-        """the exits of a new paper buy: the model's label ([2026-12-06] no user-set values - g062 chose them, g014 trained on them)"""
-        return self._model_label()
+        """the exits of a new paper buy: the model's label ([2026-12-06] g062 chose them, g014 trained on them); [2026-12-12] (user)
+        fixed_exits replace its tp / sl (horizon stays the label's)"""
+        lab = self._model_label()
+        return {**lab, **(getattr(self, "fixed_exits", None) or {})}
 
     def _threshold(self) -> float | None:
         if self.min_prob > 0:

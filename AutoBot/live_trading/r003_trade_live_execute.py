@@ -3524,6 +3524,12 @@ def _edge_paper_trail():
                       getattr(_cfg_mod, "EDGE_PAPER_TRAIL_STEP2_PCT", None))
 
 
+def _edge_paper_exits() -> dict:
+    """[2026-12-12] (user) r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT -> r022 fixed_exits (a value <= 0 = the model label's)"""
+    import r001_define_config as _cfg_mod
+    return {"tp": getattr(_cfg_mod, "EDGE_PAPER_EXIT_TP_PCT", 0.0), "sl": getattr(_cfg_mod, "EDGE_PAPER_EXIT_SL_PCT", 0.0)}
+
+
 def _make_edge_only_runner(date_str: str):
     """[2026-11-12] Edge-AI-only paper runner (r022) or None. Lazy import: EDGE_ONLY_MODE="off" adds nothing."""
     # [2026-11-25] paper positions left open on earlier days (r003 stopped before that day's close): closed in their day's file
@@ -3579,7 +3585,9 @@ def _make_edge_only_runner(date_str: str):
                                 # [2026-12-08] (user) time exit on / off, default off
                                 time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)),
                                 # [2026-12-12] (user) trailing exits of the paper buys (r001 EDGE_PAPER_TRAIL_*; None = label tp / sl)
-                                trail=_edge_paper_trail())
+                                trail=_edge_paper_trail(),
+                                # [2026-12-12] (user) fixed tp / sl of the paper buys (r001 EDGE_PAPER_EXIT_*; 0 = model label)
+                                fixed_exits=_edge_paper_exits())
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         runner.day_close = day_close_on()       # [2026-12-07] (user) 당일 청산 off: no paper session close either
         _paper_trade_sessions(runner, r023.EDGE)   # [2026-12-09] 프리 / 정규장 / 애프터 of Edge AI
