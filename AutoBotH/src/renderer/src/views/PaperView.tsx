@@ -73,6 +73,7 @@ import {
   PAPER_STAGE_KO,
   paperAsOf,
   paperEval,
+  paperOpenPx,
   paperSummary,
   paperTradesFor,
   probBuckets,
@@ -959,7 +960,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
                 }
                 for (const t of open) {
                   const q = paperQty(t.entry, orderKrw);
-                  const ev = paperEval(t.entry, priceOf(t.code), orderKrw, net);
+                  const ev = paperEval(t.entry, paperOpenPx(t, priceOf(t.code)), orderKrw, net);
                   if (!q || !ev) continue;
                   cost += q * t.entry;
                   krw += ev.krw;
@@ -999,7 +1000,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
               const price = quotes[x.code]?.price ?? x.price;
               const buy = x.position?.entry ?? tr?.open?.entry ?? tr?.last?.entry;
               const held = !!(x.position || tr?.open);
-              const ev = held ? paperEval(buy, price, orderKrw, net) : null;
+              const ev = held ? paperEval(buy, paperOpenPx(tr?.open, price), orderKrw, net) : null;   // [2026-12-12 Codex] a half sold
               const pct = held ? ev?.pct : tr?.last?.netPct;
               return (
               <ColTr cols={paperSymCols} key={x.code} onClick={() => go(x.code)} onDoubleClick={() => showCode(x.code)} title={DBL_TIP} className={x.position ? 'row-held' : undefined}>
@@ -1061,7 +1062,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
         <>
       {(() => {
         // [2026-12-08] (user 2026-12-08) the held paper positions by buy probability band, at the current price
-        const evOf = (t: PaperTrade) => paperEval(t.entry, priceOf(t.code), orderKrw, net);
+        const evOf = (t: PaperTrade) => paperEval(t.entry, paperOpenPx(t, priceOf(t.code)), orderKrw, net);
         return (
           <ProbBandTable
             bands={probBuckets(open, 0.02, (t) => evOf(t)?.pct)}
@@ -1105,7 +1106,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
                 let down = 0;
                 for (const t of open) {
                   const q = paperQty(t.entry, orderKrw);
-                  const ev = paperEval(t.entry, priceOf(t.code), orderKrw, net);
+                  const ev = paperEval(t.entry, paperOpenPx(t, priceOf(t.code)), orderKrw, net);
                   if (!q || !ev) continue;
                   cost += q * t.entry;
                   krw += ev.krw;
@@ -1135,7 +1136,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
               })()}
             {open.map((t) => {
               const price = priceOf(t.code);
-              const ev = paperEval(t.entry, price, orderKrw, net);
+              const ev = paperEval(t.entry, paperOpenPx(t, price), orderKrw, net);   // [2026-12-12 Codex] a half sold before
               const pct = ev?.pct;
               return (
                 <ColTr cols={paperOpenCols} key={`${t.code}-${t.entryTs}`} onClick={() => go(t.code)} onDoubleClick={() => showCode(t.code)} title={DBL_TIP}>
@@ -1144,6 +1145,11 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
                     {t.code} {t.name} <NxtTag code={t.code} />
                     {t.group === 'collector' && <span className="code-tag">수집기</span>}
                     {t.session !== 'regular' && <span className="code-tag">{PAPER_SESSION_KO[t.session]}</span>}
+                    {t.partial && (
+                      <span className="code-tag" title={`트레일링: ${Math.round(t.partial.frac * 100)}%를 ${fmtInt(t.partial.px)}원에 먼저 팔았습니다. 평가 수익률·손익은 그 매도와 남은 수량의 현재가를 합친 값입니다.`}>
+                        {Math.round(t.partial.frac * 100)}% 매도 {fmtInt(t.partial.px)}
+                      </span>
+                    )}
                   </td>
                   <td className="num">{fmtInt(t.entry)}</td>
                   {BuySize({ entry: t.entry, budget: orderKrw })}
@@ -1151,7 +1157,10 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
                   <td className="num">{fmtInt(price)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtPct(pct)}</td>
                   <td className={`num ${pnlClass(pct)}`}>{fmtKrw(ev?.krw)}</td>
-                  <td className="num">{fmtInt(t.tpPx)}</td>
+                  <td className="num" title={t.trailing ? '트레일링: 이 가격부터 고점을 따라갑니다 (이 가격에 팔지 않음)' : undefined}>
+                    {fmtInt(t.tpPx)}
+                    {t.trailing ? ' 추적' : ''}
+                  </td>
                   <td className="num">{fmtInt(t.slPx)}</td>
                   <td className="reason">{t.trigger}</td>
                 </ColTr>

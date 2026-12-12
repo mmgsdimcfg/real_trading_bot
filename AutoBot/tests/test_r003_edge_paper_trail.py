@@ -32,7 +32,8 @@ class EdgePaperTrailTest(unittest.TestCase):
         self.assertIs(cfg.EDGE_PAPER_TRAIL_EXIT, True)
         self.assertEqual((cfg.EDGE_PAPER_SL_PCT, cfg.EDGE_PAPER_TRAIL_START_PCT, cfg.EDGE_PAPER_TRAIL_PCT,
                           cfg.EDGE_PAPER_TRAIL_FIRST_FRAC, cfg.EDGE_PAPER_TRAIL_STEP2_PCT), (1.7, 2.0, 1.0, 0.5, 0.8))
-        for k in ("EDGE_PAPER_TRAIL_EXIT", "EDGE_PAPER_SL_PCT", "EDGE_PAPER_TRAIL_PCT"):
+        for k in ("EDGE_PAPER_TRAIL_EXIT", "EDGE_PAPER_SL_PCT", "EDGE_PAPER_TRAIL_START_PCT", "EDGE_PAPER_TRAIL_PCT",
+                  "EDGE_PAPER_TRAIL_FIRST_FRAC", "EDGE_PAPER_TRAIL_STEP2_PCT"):   # [2026-12-12 Antigravity] all six
             self.assertTrue(cfg.live_override_key_allowed(k, getattr(cfg, k)), k)
 
 

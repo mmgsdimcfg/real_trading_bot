@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.62_002: 가상 매매 트레일링 검토 반영 - 50% 선매도한 보유의 평가 수익률·손익을 선매도가와 현재가의 비중 평균으로 계산(서버 최종 청산과 같은 식), 종목 칸 '50% 매도 가격' 표시, 목표가 칸 '추적'(추적 시작가), 다시 보기에서 선매도 시각 반영 (연결된 AutoBot 업데이트 필요)",
     "type=feat - v1.1.62_001: Edge AI 가상매매 트레일링 청산 표시 - 가상 매매 탭 규칙 문구, 청산 사유 '트레일링 익절', 50% 선매도 표시, 매매 방식 화면에 가상 / 실주문 청산 기준 구분 (연결된 AutoBot 업데이트 필요)",
     "type=fix - v1.1.61_003: 지수 창 분할 차트에도 이동평균선 기간 설정 반영, 기간 설정 버튼 안내 문구 수정, 이동평균선 설정 기본값 복원 안정화",
     "type=fix - v1.1.61_002: 차트 이동평균선 설정에 잘못 저장된 값이 있으면 오류 없이 기본값(5·20·60·200)으로 복원",
@@ -395,7 +396,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

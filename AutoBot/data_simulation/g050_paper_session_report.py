@@ -21,6 +21,12 @@ Run:
 Output: <runtime>/research/paper_session/paper_session_<from>_<to>.md (+ the same text on stdout).
 
 Update log:
+- [2026-12-12] type=fix owner=claude
+    summary: (Codex 검토) 당일 청산 off 이월 거래 - CARRY 를 그날 파일의 열린 거래로 읽고 CARRIED 는 그 날에서 빼므로, 이월된
+      거래가 청산되는 날 한 번 집계되고 이전 날 미청산 건수에 남지 않는다. 트레일링 청산(PARTIAL / TRAIL_* 는 건너뜀, 최종 EXIT 의
+      net_pct = 두 매도의 가중 수익률)도 한 건.
+    impact: research only
+    compatibility: 이월이 없는 날은 종전과 같음
 - [2026-11-25] type=feat owner=claude
     summary: 신규 - 가상 매매 세션별 성과 보고서(진입 세션 / NXT 보유 / 청산 사유 / 추정 체결 / 15:15 대조군), 표본 30건 미만 판단 보류.
     impact: research only
@@ -76,8 +82,10 @@ def load_trades(live_dir: Path, d_from: str, d_to: str) -> tuple[list[Trade], in
             except ValueError:
                 continue
             code = str(rec.get("code") or "")
-            if rec.get("event") == "ENTRY":
+            if rec.get("event") in ("ENTRY", "CARRY"):   # [2026-12-12 Codex] CARRY = carried in from an earlier day
                 open_[code] = rec
+            elif rec.get("event") == "CARRIED":            # [2026-12-12 Codex] moved on to a later day's file
+                open_.pop(code, None)
             elif rec.get("event") == "EXIT" and code in open_:
                 e = open_.pop(code)
                 try:

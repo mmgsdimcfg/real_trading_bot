@@ -390,13 +390,45 @@ describe('paper trailing exits', () => {
     const t = parse(lines);
     expect(t).toHaveLength(1);
     expect(t[0].exit).toBe(10630);
-    expect(t[0].partial).toEqual({ px: 10680, frac: 0.5 });
+    expect(t[0].partial).toEqual({ px: 10680, frac: 0.5, ts: NaN });
     expect(PAPER_EXIT_KO[t[0].reason!]).toBe('트레일링 익절');
     expect(trailRuleText({ sl_pct: 1.7, start_pct: 2, trail_pct: 1, frac: 0.5, step2_pct: 0.8 })).toBe(
       '손절 -1.7% · +2% 넘으면 고점 -1%에 50% 익절, 잔량 -0.8% / 새 고점 -1%',
     );
     expect(trailRuleText(null)).toBeNull();
     expect(trailRuleText({ sl_pct: 1.7 } as never)).toBeNull();
+  });
+
+  // [2026-12-12 Codex] an open position with its half sold is valued at the average of that sell and the current price
+  it('values an open trade with its half sold, also when carried', async () => {
+    const { parsePaperLines: parse, paperOpenPx, paperOpenPct: openPct, paperAsOf } = await import('../src/shared/paper');
+    const rows = [
+      { event: 'ENTRY', ts: '2026-12-14T09:30:05', code: '010060', name: 'x', entry: 10310, tp_px: 10516.2, sl_px: 10134.7, trail: { sl_pct: 1.7 } },
+      { event: 'TRAIL_START', ts: '2026-12-14T09:40:05', code: '010060', price: 10600 },
+      { event: 'TRAIL_PEAK', ts: '2026-12-14T09:40:20', code: '010060', stage: 1, peak: 10800 },
+      { event: 'PARTIAL', ts: '2026-12-14T09:40:50', code: '010060', px: 10680, frac: 0.5, net_pct: 3.3 },
+    ];
+    const [t] = parse(rows.map((r) => JSON.stringify(r)).join('\n'));
+    expect(t.exitTs).toBeUndefined();
+    expect(t.trailing).toBe(true);
+    expect(t.partial?.px).toBe(10680);
+    expect(paperOpenPx(t, 10500)).toBe(10590);
+    expect(openPct(t, 10500)).toBeCloseTo((10590 / 10310 - 1) * 100);
+    // before the half was sold the replay values the whole position at the price
+    const before = paperAsOf([t], Date.UTC(2026, 11, 14, 0, 40, 30));
+    expect(before[0].partial).toBeUndefined();
+    expect(paperOpenPx(before[0], 10500)).toBe(10500);
+    // a carried position brings its half along
+    const carry = { ...rows[0], event: 'CARRY', carried_from: '20261211', partial: { px: 10680, ts: '2026-12-11T09:40:50', frac: 0.5 } };
+    const [c] = parse(JSON.stringify(carry));
+    expect(c.partial?.px).toBe(10680);
+    expect(c.carriedFrom).toBe('20261211');
+    // a closed trade is valued by its EXIT, never re-blended
+    expect(paperOpenPx({ partial: { px: 10680, frac: 0.5 }, exitTs: 1 }, 10500)).toBe(10500);
+    // replay before the EXIT: open again, the half kept only if sold by then
+    const closed = parse([...rows, { event: 'EXIT', ts: '2026-12-14T09:41:20', code: '010060', reason: 'trail', entry: 10310, exit: 10630, net_pct: 2.85, partial: { px: 10680, ts: '2026-12-14T09:40:50', frac: 0.5 } }].map((r) => JSON.stringify(r)).join('\n'));
+    expect(paperAsOf(closed, Date.UTC(2026, 11, 14, 0, 41, 0))[0].partial?.px).toBe(10680);
+    expect(paperAsOf(closed, Date.UTC(2026, 11, 14, 0, 40, 30))[0].partial).toBeUndefined();
   });
 
   it('status trail is the rule or null', async () => {

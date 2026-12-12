@@ -1017,7 +1017,8 @@ class TrailExitTest(Base):
         self.assertEqual(self.events("PARTIAL")[0]["px"], 10480.0)
         r3 = self.trail_runner()                                  # restart after the half
         pos = r3.positions["010060"]
-        self.assertEqual((pos["part"]["px"], pos["peak2"]), (10480.0, 10600.0))
+        # [2026-12-12 Codex] the rest's high starts at the sell price (not the high before the sell)
+        self.assertEqual((pos["part"]["px"], pos["peak"], pos["peak2"]), (10480.0, 10600.0, 10480.0))
         self.px(r3, 10600, "09:41")                               # stop = max(10,396.2, 10,494)
         self.assertIn("010060", r3.positions)
         self.px(r3, 10490, "09:41", 20)
@@ -1042,7 +1043,8 @@ class TrailExitTest(Base):
             self.px(r, p, sec=sec)
         path = self.out / f"edge_only_{DAY}.jsonl"
         rec = r022._open_entries(path)["010060"]
-        self.assertEqual((rec["partial"]["px"], rec["trail_peak"]), (10680.0, 10600.0))
+        # [2026-12-12 Codex] trail_peak = the high reached (TRAIL_PEAK), the rest's own high starts at the sell price
+        self.assertEqual((rec["partial"]["px"], rec["trail_peak"], rec["partial"]["peak2"]), (10680.0, 10800.0, 10680.0))
         # carried to the next day: the CARRY has the half, the next day's runner restores it
         self.assertEqual(r022.carry_open_days(self.out, "20261113", self.logs.append, now=datetime(2026, 11, 13, 7, 0)), 1)
         carry = json.loads((self.out / "edge_only_20261113.jsonl").read_text(encoding="utf-8").splitlines()[-1])
@@ -1059,6 +1061,106 @@ class TrailExitTest(Base):
         last = self.records()[-1]
         self.assertEqual(last["reason"], "close_missed")
         self.assertAlmostEqual(last["exit"], (10680.0 + last["exit_last"]) / 2)
+
+    # ---- [2026-12-12 Codex] restart / carry go on from the same highs, failed records decide nothing --------------------------
+    SEQ = [("09:40", 5, 10600), ("09:40", 20, 10800), ("09:40", 35, 10690), ("09:40", 50, 10690), ("09:41", 5, 11000),
+           ("09:41", 20, 10900), ("09:41", 35, 10890)]
+
+    def run_seq(self, restart_each: bool) -> dict:
+        r = self.opened()
+        for hhmm, sec, p in self.SEQ:
+            if restart_each:
+                r = self.trail_runner()
+            self.px(r, p, hhmm, sec)
+        exits = self.events("EXIT")
+        self.assertEqual(len(exits), 1)
+        return exits[0]
+
+    def test_restart_after_every_price_ends_as_the_continuous_run(self):
+        cont = self.run_seq(False)
+        (self.out / f"edge_only_{DAY}.jsonl").unlink()
+        rest = self.run_seq(True)
+        for k in ("reason", "exit", "exit_last", "net_pct", "ts"):
+            self.assertEqual(rest[k], cont[k], k)
+        self.assertEqual((cont["reason"], cont["exit_last"]), ("trail", 10880.0))
+
+    def test_restart_keeps_the_high_reached_after_the_start(self):
+        # Codex case: start 10,600, high 10,800, restart, 10,690 sells the half (10,800 x 0.99 = 10,692)
+        r = self.opened()
+        self.px(r, 10600, sec=5)
+        self.px(r, 10800, sec=20)
+        self.assertEqual([(x["stage"], x["peak"]) for x in self.events("TRAIL_PEAK")], [(1, 10800.0)])
+        r2 = self.trail_runner()
+        self.assertEqual(r2.positions["010060"]["peak"], 10800.0)
+        self.px(r2, 10690, sec=35)
+        self.assertEqual(self.events("PARTIAL")[0]["px"], 10680.0)
+        # Codex case: after the half the same 10,690 again - kept (the rest's stop is 10,594.6), with or without a restart
+        r3 = self.trail_runner()
+        self.px(r3, 10690, sec=50)
+        self.assertIn("010060", r3.positions)
+        self.assertEqual(self.events("EXIT"), [])
+
+    def test_carry_keeps_both_highs(self):
+        r = self.opened()
+        for hhmm, sec, p in self.SEQ[:5]:                         # half at 10,680, then the rest's high 11,000
+            self.px(r, p, hhmm, sec)
+        self.assertEqual([(x["stage"], x["peak"]) for x in self.events("TRAIL_PEAK")], [(1, 10800.0), (2, 10690.0), (2, 11000.0)])
+        self.assertEqual(r022.carry_open_days(self.out, "20261113", self.logs.append, now=datetime(2026, 11, 13, 7, 0)), 1)
+        nxt = r022.EdgeOnlyRunner(self.out, self.out, self.out, "20261113", self.logs.append, None, model=FakeModel(0.6),
+                                  min_prob=0.45, trail=dict(self.RULE))
+        pos = nxt.positions["010060"]
+        self.assertEqual((pos["peak"], pos["part"]["px"], pos["peak2"]), (10800.0, 10680.0, 11000.0))
+
+    def test_a_failed_partial_write_decides_nothing_on_that_price(self):
+        r = self.opened(self.trail_runner(time_exit=True))
+        self.px(r, 10600, sec=5)
+        self.px(r, 10800, sec=20)
+        pos = r.positions["010060"]
+        late = pos["ts"] + pd.Timedelta(minutes=float(pos["horizon"]) + 1)   # the time limit has passed as well
+        with mock.patch.object(r, "_emit", return_value=False):
+            r.on_symbol("010060", "x", late.to_pydatetime(), None, 10690.0)
+        self.assertIn("010060", r.positions)                       # no time exit on the price the half was not written for
+        self.assertNotIn("part", pos)
+        r.on_symbol("010060", "x", (late + pd.Timedelta(seconds=15)).to_pydatetime(), None, 10690.0)
+        self.assertEqual(self.events("PARTIAL")[0]["px"], 10680.0)  # written now; the rest then goes by the time limit
+        self.assertEqual(self.events("EXIT")[0]["reason"], "time")
+        self.assertAlmostEqual(self.events("EXIT")[0]["exit"], (10680.0 + 10680.0) / 2)
+
+    def test_a_failed_start_write_decides_nothing_on_that_price(self):
+        r = self.opened(self.trail_runner(time_exit=True))
+        pos = r.positions["010060"]
+        late = pos["ts"] + pd.Timedelta(minutes=float(pos["horizon"]) + 1)
+        with mock.patch.object(r, "_emit", return_value=False):
+            r.on_symbol("010060", "x", late.to_pydatetime(), None, 10600.0)
+        self.assertIn("010060", r.positions)
+        self.assertFalse(pos["active"])
+
+    def test_the_stop_holds_for_the_rest_after_a_gap(self):
+        # [2026-12-12 Antigravity] tracking from 10,600, a gap to 10,140 sells the half at 10,130; 10,130 x 0.992 = 10,048.96
+        # would keep the rest below the -1.7 % stop (10,134.73) - the stop sells it
+        r = self.opened()
+        self.px(r, 10600, sec=5)
+        self.px(r, 10140, sec=20)
+        self.assertEqual(self.events("PARTIAL")[0]["px"], 10130.0)
+        self.px(r, 10130, sec=35)
+        rec = self.records()[-1]
+        self.assertEqual((rec["event"], rec["reason"], rec["exit_last"]), ("EXIT", "sl", 10120.0))
+        self.assertAlmostEqual(rec["exit"], (10130.0 + 10120.0) / 2)
+
+    def test_daily_close_settle_blends_the_half(self):
+        r = self.opened()
+        for sec, p in ((5, 10600), (20, 10800), (35, 10690)):    # half at 10,680
+            self.px(r, p, sec=sec)
+        root = self.out / "root"
+        (root / "live_runtime").mkdir(parents=True)
+        src = self.out / f"edge_only_{DAY}.jsonl"
+        (root / "live_runtime" / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        with mock.patch.object(r022, "_paper_daily_close", return_value=10750.0):
+            self.assertEqual(r022.settle_at_daily_close(root, datetime(2026, 11, 12, 20, 5)), 1)
+        last = json.loads((root / "live_runtime" / src.name).read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((last["reason"], last["exit_last"], last["partial"]["px"]), ("close_regular", 10750.0, 10680.0))
+        self.assertAlmostEqual(last["exit"], (10680.0 + 10750.0) / 2)
+        self.assertAlmostEqual(last["net_pct"], (r022.net_pct(10310.0, 10680.0) + r022.net_pct(10310.0, 10750.0)) / 2)
 
     def test_without_a_rule_the_label_exits_stay(self):
         r = self.opened(self.runner())                            # trail None (VWAP paper / switched off)

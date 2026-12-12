@@ -76,5 +76,28 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(g050.control_1515(trades, self.d / "ticks"), ([], 1))
 
 
+    def test_carried_and_trailing_trades_count_once(self):
+        # [2026-12-12 Codex] 당일 청산 off: the 12-11 buy moves to 12-14 (CARRIED / CARRY) and closes there after a half sold
+        rows11 = [
+            {"event": "ENTRY", "ts": "2026-12-11T10:00:05", "code": "000001", "entry": 10310, "trail": {"sl_pct": 1.7}},
+            {"event": "TRAIL_START", "ts": "2026-12-11T10:30:05", "code": "000001", "price": 10600},
+            {"event": "PARTIAL", "ts": "2026-12-11T10:40:05", "code": "000001", "px": 10680, "frac": 0.5, "net_pct": 3.3},
+            {"event": "CARRIED", "ts": "2026-12-14T07:00:00", "code": "000001", "to": "20261214"},
+        ]
+        rows14 = [
+            {"event": "CARRY", "ts": "2026-12-11T10:00:05", "code": "000001", "entry": 10310, "carried_from": "20261211",
+             "partial": {"px": 10680, "frac": 0.5}},
+            {"event": "TRAIL_PEAK", "ts": "2026-12-14T09:10:05", "code": "000001", "stage": 2, "peak": 10900},
+            {"event": "EXIT", "ts": "2026-12-14T09:20:05", "code": "000001", "reason": "trail", "net_pct": 3.0, "held_min": 4280,
+             "partial": {"px": 10680, "frac": 0.5}},
+        ]
+        for day, rows in (("20261211", rows11), ("20261214", rows14)):
+            (self.d / f"edge_only_{day}.jsonl").write_text("".join(json.dumps(x) + "\n" for x in rows), encoding="utf-8")
+        trades, open_n = g050.load_trades(self.d, "00000000", "99999999")
+        self.assertEqual((len(trades), open_n), (1, 0))
+        t = trades[0]
+        self.assertEqual((t.day, t.reason, t.net, t.entry_ts.day), ("20261214", "trail", 3.0, 11))
+
+
 if __name__ == "__main__":
     unittest.main()

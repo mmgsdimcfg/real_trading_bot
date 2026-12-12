@@ -80,8 +80,11 @@ export interface PaperTrade {
   /** net % after commission and sell tax */
   netPct?: number;
   heldMin?: number;
-  /** [2026-12-12] trailing exits: a part sold before the exit (px, fraction); exit / netPct are then the average of both sells */
-  partial?: { px: number; frac: number };
+  /** [2026-12-12] trailing exits: a part sold before the exit (px, fraction); exit / netPct are then the average of both sells
+   *  [2026-12-12 Codex] also set on an open trade from its PARTIAL record (ts = when it was sold, for paperAsOf) */
+  partial?: { px: number; frac: number; ts?: number };
+  /** [2026-12-12 Antigravity] bought under the trailing rule (ENTRY "trail"): tpPx is where the tracking starts, not a sell */
+  trailing?: boolean;
 }
 
 export const PAPER_EXIT_KO: Record<string, string> = {
@@ -165,9 +168,19 @@ export function parsePaperLines(text: string): PaperTrade[] {
         tpPx: num(r.tp_px),
         slPx: num(r.sl_px),
         horizon: num(r.horizon),
+        trailing: (typeof r.trail === 'object' && r.trail !== null) || undefined,
       };
+      const cp = r.partial as Record<string, unknown> | undefined;   // [2026-12-12 Codex] a CARRY of a position with its half sold
+      if (r.event === 'CARRY' && num(cp?.px) !== undefined && num(cp?.frac) !== undefined)
+        t.partial = { px: num(cp?.px) as number, frac: num(cp?.frac) as number, ts: tsToEpoch(cp?.ts) };
       out.push(t);
       open.set(code, t);
+    } else if (r.event === 'PARTIAL') {
+      // [2026-12-12 Codex] the half sold of an open trailing position (server r022): the open trade is valued with it
+      const t = open.get(code);
+      const ppx = num(r.px);
+      const pfr = num(r.frac);
+      if (t && ppx !== undefined && pfr !== undefined) t.partial = { px: ppx, frac: pfr, ts };
     } else if (r.event === 'EXIT') {
       const t = open.get(code);
       if (!t) continue;
@@ -180,7 +193,7 @@ export function parsePaperLines(text: string): PaperTrade[] {
       const part = r.partial as Record<string, unknown> | undefined;   // [2026-12-12]
       const ppx = num(part?.px);
       const pfr = num(part?.frac);
-      if (ppx !== undefined && pfr !== undefined) t.partial = { px: ppx, frac: pfr };
+      if (ppx !== undefined && pfr !== undefined) t.partial = { px: ppx, frac: pfr, ts: tsToEpoch(part?.ts) };
       open.delete(code);
     }
   }
@@ -372,8 +385,12 @@ export function paperAsOf(trades: PaperTrade[], cursor: number | null | undefine
   for (const t of trades) {
     if (t.entryTs > cursor) continue;
     if (t.exitTs !== undefined && t.exitTs > cursor) {
-      const { exitTs: _x, exit: _e, reason: _r, netPct: _n, ...open } = t as PaperTrade & { netPct?: number };
-      out.push(open as PaperTrade);
+      const { exitTs: _x, exit: _e, reason: _r, netPct: _n, partial: p, ...open } = t as PaperTrade & { netPct?: number };
+      // [2026-12-12 Antigravity] the half sold stays only if it was sold by the cursor
+      out.push((p && p.ts !== undefined && Number.isFinite(p.ts) && p.ts <= cursor ? { ...open, partial: p } : open) as PaperTrade);
+    } else if (t.exitTs === undefined && t.partial?.ts !== undefined && t.partial.ts > cursor) {
+      const { partial: _p, ...open } = t;
+      out.push(open);
     } else out.push(t);
   }
   return out;
@@ -397,9 +414,19 @@ export function paperSummary(trades: PaperTrade[]): PaperSummary {
   };
 }
 
-/** unrealized % of an open trade at `price` (no costs - the trade is not closed) */
-export const paperOpenPct = (t: PaperTrade, price: number | undefined): number | undefined =>
-  price && price > 0 && t.entry > 0 ? (price / t.entry - 1) * 100 : undefined;
+/** [2026-12-12 Codex] the price an open trade is valued at: with a part sold before (PARTIAL) the weighted average of that sell
+ *  and the current price - the server's final EXIT uses the same average, so the open value matches what it will record */
+export function paperOpenPx(t: Pick<PaperTrade, 'partial' | 'exitTs'> | undefined, price: number | undefined): number | undefined {
+  if (price === undefined || !t?.partial || t.exitTs !== undefined) return price;
+  const { px, frac } = t.partial;
+  return frac > 0 && frac < 1 && px > 0 ? frac * px + (1 - frac) * price : price;
+}
+
+/** unrealized % of an open trade at `price` (no costs - the trade is not closed; [2026-12-12 Codex] a half sold counts at its price) */
+export const paperOpenPct = (t: PaperTrade, price: number | undefined): number | undefined => {
+  const p = price && price > 0 ? paperOpenPx(t, price) : undefined;
+  return p && p > 0 && t.entry > 0 ? (p / t.entry - 1) * 100 : undefined;
+};
 
 /** [2026-11-30] the trades as the 가상 매매 tab shows them under "제세금 포함": on = as logged (netPct is net of costs), off = each
  *  closed trade with an exit price gets its before-costs return in netPct (a trade without an exit price keeps its net figure) */
