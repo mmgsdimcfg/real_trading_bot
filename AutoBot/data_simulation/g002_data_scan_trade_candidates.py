@@ -4345,6 +4345,11 @@ if __name__ == "__main__":
             if d.is_dir() and d.name.isdigit() and len(d.name) == 8
         )
         out_dir = date_dirs[-1] if date_dirs else data_root
+        # [2026-12-12] (Codex review) no --date = the newest date folder, the same as --date <that day>: without a date the server
+        # daily csv is never read (_load_daily_csv), so every symbol would fail the 200-day MA rule as ma200_unknown
+        if out_dir is not data_root:
+            effective_target_date = datetime.strptime(out_dir.name, "%Y%m%d")
+            print(f"[INFO] --date 없음 -> 최신 데이터 폴더 {out_dir.name} 를 대상일로 사용")
 
     output_prefix = ""
     if effective_target_date:

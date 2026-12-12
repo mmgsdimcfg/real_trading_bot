@@ -167,8 +167,14 @@ export function normalizeParams(p: Partial<Record<keyof IndicatorParams, unknown
       const min = FRACTION_PARAMS[k];
       w[k] = min !== undefined ? Math.max(min, n) : k === 'warmupMinutes' ? Math.max(0, Math.round(n)) : Math.max(1, Math.round(n));
     } else if (Array.isArray(def)) {
-      // [2026-12-12] maPeriods: known periods only, no repeats, ascending (an empty choice stays empty - no MA line)
-      if (Array.isArray(v)) w[k] = [...new Set(v.map(Number).filter((n) => MA_PERIODS.includes(n)))].sort((a, b) => a - b);
+      // [2026-12-12] maPeriods: known periods only (numbers or digit strings), no repeats, ascending. A saved empty choice stays
+      // empty (no MA line); a non-empty list without one known period (corrupt value) keeps the default. (Codex review)
+      if (Array.isArray(v)) {
+        const ok = v
+          .map((x) => (typeof x === 'number' ? x : typeof x === 'string' && /^\d+$/.test(x) ? Number(x) : NaN))
+          .filter((n) => MA_PERIODS.includes(n));
+        if (ok.length || !v.length) w[k] = [...new Set(ok)].sort((a, b) => a - b);
+      }
     } else if (v === 'mts' || v === 'wilder') w[k] = v;
     else if (v === 'simple') w[k] = 'mts'; // 0.1.0_004 name
   }

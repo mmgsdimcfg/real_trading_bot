@@ -268,6 +268,10 @@ describe('[2026-12-12] moving-average periods', () => {
     expect(normalizeParams({ maPeriods: [400, 5, 7, 5, '120'] as unknown as number[] }).maPeriods).toEqual([5, 120, 400]);
     expect(normalizeParams({ maPeriods: [] }).maPeriods).toEqual([]);
     expect(normalizeParams({ maPeriods: 'x' as unknown as number[] }).maPeriods).toEqual([5, 20, 60, 200]);
+    // corrupt saved values (Codex review): never throw, nested arrays are not periods, all-invalid -> default
+    const bad = [{ toString: null }, [200], 7, 'x', null] as unknown as number[];
+    expect(normalizeParams({ maPeriods: bad }).maPeriods).toEqual([5, 20, 60, 200]);
+    expect(normalizeParams({ maPeriods: [[200], 60] as unknown as number[] }).maPeriods).toEqual([60]);
   });
 
   it('computes only the chosen periods', () => {
