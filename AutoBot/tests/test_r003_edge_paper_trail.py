@@ -29,7 +29,7 @@ class EdgePaperTrailTest(unittest.TestCase):
             self.assertIsNone(r003._edge_paper_trail())
 
     def test_r001_defaults(self):
-        self.assertIs(cfg.EDGE_PAPER_TRAIL_EXIT, True)
+        self.assertIs(cfg.EDGE_PAPER_TRAIL_EXIT, False)   # [2026-12-12 밤] (user) back to the label exits
         self.assertEqual((cfg.EDGE_PAPER_SL_PCT, cfg.EDGE_PAPER_TRAIL_START_PCT, cfg.EDGE_PAPER_TRAIL_PCT,
                           cfg.EDGE_PAPER_TRAIL_FIRST_FRAC, cfg.EDGE_PAPER_TRAIL_STEP2_PCT), (1.7, 2.0, 1.0, 0.5, 0.8))
         for k in ("EDGE_PAPER_TRAIL_EXIT", "EDGE_PAPER_SL_PCT", "EDGE_PAPER_TRAIL_START_PCT", "EDGE_PAPER_TRAIL_PCT",

@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-12] type=change owner=claude
+#     summary: (사용자 결정) EDGE_PAPER_TRAIL_EXIT 기본 True -> False - Edge AI 가상매매 청산을 모델 라벨 익절 / 손절로 되돌림.
+#       11거래일 396건 재현(g068 방식, 1회 60만원)에서 트레일링 -461,661원 vs 라벨 +59,104원 (승률 44.4% vs 42.7%).
+#     impact: r003 재시작 뒤 새 가상 매수부터 (트레일링으로 산 가상 보유는 매수 때 규칙 그대로 청산). 코드 / 키는 남김
+#     compatibility: 다시 켜려면 r016 set EDGE_PAPER_TRAIL_EXIT=true 후 r003 재시작
 # - [2026-12-12] type=feat owner=claude
 #     summary: (사용자 요청) Edge AI 가상매매 트레일링 청산 EDGE_PAPER_TRAIL_* 신설 (기본 켬): 손절 -1.7% 전량, +2% 도달 뒤 고점 대비
 #       -1% 에서 50% 매도, 잔량은 max(50% 매도가 -0.8%, 그 뒤 최고가 -1%) 에서 매도. 가상(r022)만 - 실전 Edge / VWAP 가상 무변경.
@@ -2497,7 +2502,8 @@ EDGE_TIME_EXIT = False
 #   시간 청산(EDGE_TIME_EXIT) / 장 마감 청산(DAY_CLOSE_ENABLED)은 그대로. 규칙은 매수 때 포지션에 저장 (바꾸면 r003 재시작 뒤 새 매수부터).
 #   재현(11/20~12/11 288건, 10초봉): 모델 라벨(+5 / -2.5) 대비 건당 -0.25 %p (12/09~12/11 98건은 +0.30 %p) - 사용자가 보고 켜기로 결정.
 #   False = 예전처럼 모델 라벨의 익절 / 손절. 값이 0 이하 / 비정상이면 꺼진 것으로 본다.
-EDGE_PAPER_TRAIL_EXIT = True
+#   [2026-12-12 밤] 사용자 결정으로 기본 False (라벨 청산으로 되돌림): 11거래일 396건 재현에서 트레일링 -461,661원 vs 라벨 +59,104원.
+EDGE_PAPER_TRAIL_EXIT = False
 EDGE_PAPER_SL_PCT = 1.7
 EDGE_PAPER_TRAIL_START_PCT = 2.0
 EDGE_PAPER_TRAIL_PCT = 1.0
