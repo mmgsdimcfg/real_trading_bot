@@ -1111,6 +1111,30 @@ class TrailExitTest(Base):
         pos = nxt.positions["010060"]
         self.assertEqual((pos["peak"], pos["part"]["px"], pos["peak2"]), (10800.0, 10680.0, 11000.0))
 
+    def test_a_failed_high_record_is_written_on_a_later_price(self):
+        # [2026-12-12 Codex 재검토] 10,600 start, the 10,800 high not written, then 10,690 (no new high): the high is written
+        # before the half, so a restart after it sells at the same place as the continuous run
+        r = self.opened()
+        self.px(r, 10600, sec=5)
+        with mock.patch.object(r, "_emit", return_value=False):
+            self.px(r, 10800, sec=20)
+        self.assertEqual(self.events("TRAIL_PEAK"), [])
+        self.assertEqual(r.positions["010060"]["peak"], 10800.0)       # the tracking goes on in memory
+        self.px(r, 10750, sec=35)                                        # no new high - the 10,800 is written now
+        self.assertEqual([(x["stage"], x["peak"]) for x in self.events("TRAIL_PEAK")], [(1, 10800.0)])
+        self.px(r, 10760, sec=50)                                        # nothing new to write
+        self.assertEqual(len(self.events("TRAIL_PEAK")), 1)
+        r2 = self.trail_runner()
+        self.assertEqual(r2.positions["010060"]["peak"], 10800.0)
+        self.px(r2, 10690, "09:41")
+        self.assertEqual(self.events("PARTIAL")[0]["px"], 10680.0)
+        # after the half: a failed stage-2 high is written on the next price too
+        with mock.patch.object(r2, "_emit", return_value=False):
+            self.px(r2, 10900, "09:41", 20)
+        self.px(r2, 10880, "09:41", 35)
+        self.assertEqual([(x["stage"], x["peak"]) for x in self.events("TRAIL_PEAK")], [(1, 10800.0), (2, 10900.0)])
+        self.assertEqual(self.trail_runner().positions["010060"]["peak2"], 10900.0)
+
     def test_a_failed_partial_write_decides_nothing_on_that_price(self):
         r = self.opened(self.trail_runner(time_exit=True))
         self.px(r, 10600, sec=5)

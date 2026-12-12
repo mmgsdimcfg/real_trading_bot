@@ -38,7 +38,8 @@ Update log:
       바로 팔던 문제: PARTIAL 에 peak2(= 매도가) 를 따로 기록, 복원은 그것만 씀. (2) 추적 중 새 고점이 메모리에만 있어 재시작 / 이월
       뒤 고점이 내려가던 문제: 새 고점마다 TRAIL_PEAK(stage 1 = 선매도 전, 2 = 후) 기록, _open_entries / _restore / CARRY 가 반영.
       (3) TRAIL_START / PARTIAL 기록 실패 때 같은 가격으로 시간 청산하던 문제: TRAIL_RETRY 로 그 가격에선 아무것도 정하지 않음.
-      (4) 선매도 뒤 잔량에도 -1.7% 손절선 적용 (갭 하락).
+      (4) 선매도 뒤 잔량에도 -1.7% 손절선 적용 (갭 하락). (5) Codex 재검토: TRAIL_PEAK 기록 실패 뒤 같은 / 낮은 가격이면 다시
+      쓰지 않던 문제 - 기록된 고점(peak_saved / peak2_saved)을 따로 두고 그보다 높은 고점이 남아 있으면 다음 가격마다 다시 기록.
     impact: paper (Edge AI 가상 청산만)
     compatibility: 기록 이벤트 TRAIL_PEAK 추가 (앱 / g050 은 모르는 이벤트를 건너뜀). PARTIAL 에 peak2 추가 (없으면 매도가)
 - [2026-12-12] type=feat owner=claude
@@ -849,6 +850,11 @@ class EdgeOnlyRunner:
                 pos["peak2"] = max(float(rec["peak2"]), float(pos.get("peak2") or 0))
             except (TypeError, ValueError):
                 pass
+        # [2026-12-12 Codex 재검토] what the records hold = what is written (no TRAIL_PEAK again for it)
+        if pos.get("active") and pos.get("peak") is not None:
+            pos["peak_saved"] = pos["peak"]
+        if pos.get("part") and pos.get("peak2") is not None:
+            pos["peak2_saved"] = pos["peak2"]
 
     # ---- helpers ----------------------------------------------------------------------------
     def _model_label(self) -> dict:
@@ -1682,17 +1688,16 @@ class EdgeOnlyRunner:
         if part is None:
             if price <= pos["sl"]:
                 return "sl", tick_down(price)
-            started = False
             if not pos.get("active") and price >= pos["tp"]:
                 if not self._emit({"event": "TRAIL_START", "ts": now.isoformat(timespec="seconds"), "code": code,
                                    "name": pos.get("name"), "price": price}):
                     return TRAIL_RETRY, None
-                pos["active"] = started = True
+                pos["active"] = True
+                pos["peak_saved"] = price      # [2026-12-12 Codex] the high a restart would come back to
                 self._safe_log(f"{TAG} {code}_{pos.get('name')} | PAPER TRAIL start {price:,.0f} (+{r['start_pct']:g}%)")
-            old = float(pos.get("peak") or pos["entry"])
-            pos["peak"] = max(old, price)
-            if pos.get("active") and not started and pos["peak"] > old:
-                self._trail_peak(code, pos, now, 1, pos["peak"])
+            pos["peak"] = max(float(pos.get("peak") or pos["entry"]), price)
+            if pos.get("active"):
+                self._trail_peak(code, pos, now, 1)
             if pos.get("active") and price <= pos["peak"] * (1 - r["trail_pct"] / 100.0):
                 px = tick_down(price)
                 net1 = net_pct(pos["entry"], px)
@@ -1703,14 +1708,12 @@ class EdgeOnlyRunner:
                     self._safe_log(f"{TAG} {code} PARTIAL record could not be written - retried next turn")
                     return TRAIL_RETRY, None
                 pos["part"] = {"px": px, "ts": now.isoformat(timespec="seconds"), "frac": r["frac"]}
-                pos["peak2"] = px
+                pos["peak2"] = pos["peak2_saved"] = px
                 self._safe_log(f"{TAG} {code}_{pos.get('name')} | PAPER SELL {r['frac'] * 100:g}% {px:,.0f} trail "
                                f"(high {pos['peak']:,.0f} -{r['trail_pct']:g}%) net={net1:+.2f}%")
             return None, None
-        old = float(pos.get("peak2") or part["px"])
-        pos["peak2"] = max(old, price)
-        if pos["peak2"] > old:
-            self._trail_peak(code, pos, now, 2, pos["peak2"])
+        pos["peak2"] = max(float(pos.get("peak2") or part["px"]), price)
+        self._trail_peak(code, pos, now, 2)
         if price <= pos["sl"]:      # [2026-12-12 Antigravity] the -1.7 % stop holds for the rest too (a gap after the half)
             return "sl", tick_down(price)
         stop = max(part["px"] * (1 - r["step2_pct"] / 100.0), pos["peak2"] * (1 - r["trail_pct"] / 100.0))
@@ -1718,12 +1721,19 @@ class EdgeOnlyRunner:
             return "trail", tick_down(price)
         return None, None
 
-    def _trail_peak(self, code: str, pos: dict, now: datetime, stage: int, peak: float) -> None:
-        """[2026-12-12 Codex] a new high of a tracking position -> TRAIL_PEAK record (restart / CARRY use it). The tracking goes
-        on in memory when the write fails (a restart then starts from the last high written)"""
-        if not self._emit({"event": "TRAIL_PEAK", "ts": now.isoformat(timespec="seconds"), "code": code, "stage": stage,
-                           "peak": peak}):
-            self._safe_log(f"{TAG} {code} TRAIL_PEAK record could not be written (high {peak:,.0f})")
+    def _trail_peak(self, code: str, pos: dict, now: datetime, stage: int) -> None:
+        """[2026-12-12 Codex] the high of a tracking position (stage 1 "peak", 2 "peak2") above the last one written -> TRAIL_PEAK
+        record (restart / CARRY use it). [2026-12-12 Codex 재검토] the written high is kept apart ("peak_saved" / "peak2_saved"):
+        a failed write is tried again on every later price, also one that is no new high, until it is written. The tracking
+        itself goes on with the high in memory."""
+        key = "peak" if stage == 1 else "peak2"
+        peak = float(pos.get(key) or 0)
+        if peak <= float(pos.get(key + "_saved") or 0):
+            return
+        if self._emit({"event": "TRAIL_PEAK", "ts": now.isoformat(timespec="seconds"), "code": code, "stage": stage, "peak": peak}):
+            pos[key + "_saved"] = peak
+        else:
+            self._safe_log(f"{TAG} {code} TRAIL_PEAK record could not be written (high {peak:,.0f}) - retried next price")
 
     def _close(self, code: str, now: datetime, reason: str, exit_px: float, fill: str | None = None,
                estimated: bool = False) -> bool:
