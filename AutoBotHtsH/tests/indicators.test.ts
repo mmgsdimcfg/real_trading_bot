@@ -263,9 +263,9 @@ describe('signals', () => {
 describe('[2026-12-12] moving-average periods', () => {
   it('defaults to 5/20/60/200 and keeps only known periods', () => {
     expect(HTS_PARAMS.maPeriods).toEqual([5, 20, 60, 200]);
-    expect(MA_PERIODS).toEqual([5, 20, 60, 120, 200, 300, 400]);
+    expect(MA_PERIODS).toEqual([5, 20, 60, 120, 200, 300]);
     expect(normalizeParams({}).maPeriods).toEqual([5, 20, 60, 200]);
-    expect(normalizeParams({ maPeriods: [400, 5, 7, 5, '120'] as unknown as number[] }).maPeriods).toEqual([5, 120, 400]);
+    expect(normalizeParams({ maPeriods: [300, 5, 7, 5, '120', 400] as unknown as number[] }).maPeriods).toEqual([5, 120, 300]);
     expect(normalizeParams({ maPeriods: [] }).maPeriods).toEqual([]);
     expect(normalizeParams({ maPeriods: 'x' as unknown as number[] }).maPeriods).toEqual([5, 20, 60, 200]);
     // corrupt saved values (Codex review): never throw, nested arrays are not periods, all-invalid -> default
@@ -276,6 +276,17 @@ describe('[2026-12-12] moving-average periods', () => {
     const copy = normalizeParams({});
     copy.maPeriods.push(400);
     expect(HTS_PARAMS.maPeriods).toEqual([5, 20, 60, 200]);
+  });
+
+  it('[2026-12-12] line thickness per period: default 1, whole numbers 1..5, unknown keys dropped', () => {
+    expect(HTS_PARAMS.maWidths).toEqual({ 5: 1, 20: 1, 60: 1, 120: 1, 200: 1, 300: 1 });
+    expect(normalizeParams({}).maWidths).toEqual({ 5: 1, 20: 1, 60: 1, 120: 1, 200: 1, 300: 1 });
+    const w = normalizeParams({ maWidths: { 200: 3, 5: 9, 20: 0, 60: 2.6, 120: 'x', 400: 4 } as unknown as Record<string, number> }).maWidths;
+    expect(w).toEqual({ 5: 5, 20: 1, 60: 3, 120: 1, 200: 3, 300: 1 });
+    expect(normalizeParams({ maWidths: 'x' as unknown as Record<string, number> }).maWidths['200']).toBe(1);
+    const copy = normalizeParams({});
+    copy.maWidths['5'] = 4;
+    expect(HTS_PARAMS.maWidths['5']).toBe(1);
   });
 
   it('computes only the chosen periods', () => {

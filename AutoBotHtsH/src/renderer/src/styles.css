@@ -366,6 +366,8 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .params-grid input { width: 70px; }
 .params-ma { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 8px; } /* [2026-12-12] */
 .params-ma label { display: inline-flex; align-items: center; gap: 3px; }
+.params-ma select { width: auto; padding: 0 2px; } /* [2026-12-12] (user) MA line thickness */
+.params-ma .ma-item { display: inline-flex; align-items: center; gap: 3px; }
 
 /* chart window */
 .chart-win { display: flex; flex-direction: column; height: 100%; }
@@ -452,7 +454,6 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .tip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: var(--fs); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3); }
 .pc-tip { position: absolute; pointer-events: none; z-index: 3; min-width: 200px; }
 .ind-line { fill: none; stroke-width: 1.2; }
-.ind-ma-thick { stroke-width: 3.6; } /* [2026-12-12] (user) the MA200 line 3x as thick */
 .ind-bb-band { fill: #9ca3af; fill-opacity: 0.07; stroke: #9ca3af; stroke-opacity: 0.28; stroke-width: 0.5; }
 .ind-bb-mid { stroke: #9ca3af; stroke-dasharray: 4 3; stroke-width: 1; }
 .ind-tenkan { stroke: #f59e0b; stroke-width: 1.5; }

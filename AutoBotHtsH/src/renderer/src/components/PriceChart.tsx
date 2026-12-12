@@ -14,8 +14,8 @@
  *   when it would fall into that block (the two overlapped); an alert note box wraps its lines to about 42 % of the pane width
  *   instead of one line as wide as the longest reason; the hovered bar's value box of the price pane sits next to that bar (above
  *   its high, else below its low) and every value box has a solid leader line to the point it describes
- * - [2026-12-12] type=feat - (user) MA lines = the periods computed (params.maPeriods, default 5/20/60/200, up to 400), the 200 line
- *   3x as thick (.ind-ma-thick); colors --ma-5..7 for 200 / 300 / 400
+ * - [2026-12-12] type=feat - (user) MA lines = the periods computed (params.maPeriods, default 5/20/60/200, up to 300), each line
+ *   as thick as params.maWidths (1..5 x the normal width, default 1 - replaces the fixed 3x MA200); colors --ma-5..6 for 200 / 300
  * - [2026-11-24] type=feat - line name tags also show the line's latest visible value (e.g. "MA5 70,450")
  * - [2026-11-24] type=feat - props.lineLabels: name tags (MA5 / VWAP / 볼린저 중 / 엔벨 / 채널 / 전환 / 기준) on the price-pane lines,
  *   placed by lineLabels.ts where they cover no candle, other line, legend or tag
@@ -91,7 +91,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
 import { placeLineLabels, placeNoteBox, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
-import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_THICK, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
+import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
@@ -118,7 +118,7 @@ const KST = 9 * 3600000;
 const MIN_BARS = 10;
 
 /** [2026-11-19] grey ramp (theme tokens): the short average is the brightest; red / blue belong to the candles */
-export const MA_COLORS: Record<number, string> = { 5: 'var(--ma-1)', 20: 'var(--ma-2)', 60: 'var(--ma-3)', 120: 'var(--ma-4)', 200: 'var(--ma-5)', 300: 'var(--ma-6)', 400: 'var(--ma-7)' };
+export const MA_COLORS: Record<number, string> = { 5: 'var(--ma-1)', 20: 'var(--ma-2)', 60: 'var(--ma-3)', 120: 'var(--ma-4)', 200: 'var(--ma-5)', 300: 'var(--ma-6)' };
 /** [2026-12-12] the MA periods computed for this chart (params.maPeriods), ascending */
 const maKeys = (S: IndicatorSet): number[] => (S.ma ? Object.keys(S.ma).map(Number).sort((a, b) => a - b) : []);
 /** colours of the price-pane overlays (legend chips) - the lines themselves are styled by the .ind-* classes */
@@ -355,6 +355,8 @@ export function chartHeight(indicators: IndicatorKey[], oscH = OSC_PANE_H): numb
 interface PaneLine {
   cls?: string;
   color?: string;
+  /** [2026-12-12] (user) line thickness (x the normal .ind-line width), MA lines only */
+  w?: number;
   d: string;
 }
 interface Legend {
@@ -729,7 +731,8 @@ export function PriceChart(props: Props) {
     const pts = (s: Series | undefined) => slots.map((sl) => [sl.x, s?.[sl.i]] as [number, number | undefined]);
     const overlay: PaneLine[] = [];
     let cloudPaths: { up: string; dn: string } | null = null;
-    for (const p of maKeys(S)) overlay.push({ color: MA_COLORS[p], cls: p === MA_THICK ? 'ind-ma-thick' : undefined, d: line(pts(S.ma![p]), sy) });
+    // [2026-12-12] (user) each MA line as thick as its setting (params.maWidths, default 1)
+    for (const p of maKeys(S)) overlay.push({ color: MA_COLORS[p], w: P.maWidths?.[String(p)] ?? 1, d: line(pts(S.ma![p]), sy) });
     // [2026-11-19] Bollinger: a faint band between upper and lower instead of two more curves, the mid line stays
     let bandPath = '';
     if (S.bb) {
@@ -1220,7 +1223,7 @@ export function PriceChart(props: Props) {
               </>
             )}
             {model.overlay.map((o, i) => (
-              <path key={i} d={o.d} className={`ind-line ${o.cls || ''}`} style={o.color ? { stroke: o.color } : undefined} />
+              <path key={i} d={o.d} className={`ind-line ${o.cls || ''}`} style={o.color || o.w ? { stroke: o.color, strokeWidth: o.w && o.w !== 1 ? 1.2 * o.w : undefined } : undefined} />
             ))}
             {lineTags.map((t) => (
               <g key={t.name} className="pc-line-tag" pointerEvents="none">

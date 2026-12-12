@@ -73,6 +73,8 @@ export interface IndicatorParams {
   psyPeriod: number;
   /** [2026-12-12] the moving-average lines drawn (periods out of MA_PERIODS, ascending) */
   maPeriods: number[];
+  /** [2026-12-12] (user) line thickness of each MA period (1..MA_WIDTH_MAX, 1 = the normal line), keys = the periods as text */
+  maWidths: Record<string, number>;
 }
 
 /** HtsH-only indicator defaults shared by both parameter sets */
@@ -91,6 +93,7 @@ const EXTRA_PARAMS = {
   disparity: 20,
   psyPeriod: 10,
   maPeriods: [5, 20, 60, 200],
+  maWidths: { 5: 1, 20: 1, 60: 1, 120: 1, 200: 1, 300: 1 },
 };
 
 /** r001_define_config.py values (BB_PERIOD, BB_STD_MULTIPLIER, RSI_PERIOD, RSI_SIGNAL_PERIOD, MACD_*, ADX_PERIOD) */
@@ -156,7 +159,7 @@ export const FRACTION_PARAMS: Partial<Record<keyof IndicatorParams, number>> = {
  */
 export function normalizeParams(p: Partial<Record<keyof IndicatorParams, unknown>> | undefined, base: IndicatorParams = HTS_PARAMS): IndicatorParams {
   // [2026-12-12] (Antigravity) own copy of the list: a caller changing it in place must not change HTS_PARAMS / BOT_PARAMS
-  const out = { ...base, maPeriods: [...(base.maPeriods ?? MA_DEFAULT)] } as IndicatorParams;
+  const out = { ...base, maPeriods: [...(base.maPeriods ?? MA_DEFAULT)], maWidths: maWidthsOf(base.maWidths) } as IndicatorParams;
   const w = out as unknown as Record<string, unknown>;
   for (const k of Object.keys(base) as (keyof IndicatorParams)[]) {
     const v = p?.[k];
@@ -176,6 +179,8 @@ export function normalizeParams(p: Partial<Record<keyof IndicatorParams, unknown
           .filter((n) => MA_PERIODS.includes(n));
         if (ok.length || !v.length) w[k] = [...new Set(ok)].sort((a, b) => a - b);
       }
+    } else if (k === 'maWidths') {
+      w[k] = maWidthsOf(v, out.maWidths); // [2026-12-12] (user) per-line thickness
     } else if (v === 'mts' || v === 'wilder') w[k] = v;
     else if (v === 'simple') w[k] = 'mts'; // 0.1.0_004 name
   }
@@ -615,12 +620,28 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   funds: '증시자금',
   amount: '거래대금',
 };
-/** moving-average periods one can pick for the 'ma' overlay ([2026-12-12] + 200 / 300 / 400; IndicatorParams.maPeriods = drawn) */
-export const MA_PERIODS = [5, 20, 60, 120, 200, 300, 400];
+/** moving-average periods one can pick for the 'ma' overlay ([2026-12-12] (user) 5 / 20 / 60 / 120 / 200 / 300;
+ *  IndicatorParams.maPeriods = drawn) */
+export const MA_PERIODS = [5, 20, 60, 120, 200, 300];
 /** [2026-12-12] (user) the lines drawn by default */
 export const MA_DEFAULT = [5, 20, 60, 200];
-/** [2026-12-12] (user) this line is drawn 3x as thick as the others */
-export const MA_THICK = 200;
+/** [2026-12-12] (user) each line's thickness is picked out of 1..MA_WIDTH_MAX (default 1 = the normal line, replaces the fixed
+ *  3x MA200 line) */
+export const MA_WIDTH_MAX = 5;
+
+/** [2026-12-12] a saved / typed thickness map made safe: every MA_PERIODS key gets a whole number in 1..MA_WIDTH_MAX (from `v`,
+ *  else from `base`, else 1); unknown keys are dropped */
+export function maWidthsOf(v: unknown, base?: Record<string, number>): Record<string, number> {
+  const src = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const out: Record<string, number> = {};
+  for (const n of MA_PERIODS) {
+    const raw = Number(src[String(n)]);
+    const def = Number(base?.[String(n)]);
+    const x = Number.isFinite(raw) ? raw : Number.isFinite(def) ? def : 1;
+    out[String(n)] = Math.min(MA_WIDTH_MAX, Math.max(1, Math.round(x)));
+  }
+  return out;
+}
 
 // ---- [2026-11-20] investor net buying, cumulative ----
 

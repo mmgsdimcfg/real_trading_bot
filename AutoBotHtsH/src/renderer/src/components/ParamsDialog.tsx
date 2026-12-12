@@ -4,7 +4,7 @@
 // - [2026-12-12] type=feat (user) moving-average lines to draw: 5/20/60/120/200/300/400 check boxes (default 5/20/60/200)
 import { useState } from 'react';
 import { FloatPop } from './FloatPop';
-import { FRACTION_PARAMS, HTS_PARAMS, MA_PERIODS, normalizeParams, type CalcMethod, type IndicatorParams } from '../../../shared/indicators';
+import { FRACTION_PARAMS, HTS_PARAMS, MA_PERIODS, MA_WIDTH_MAX, normalizeParams, type CalcMethod, type IndicatorParams } from '../../../shared/indicators';
 
 type NumParam = { [K in keyof IndicatorParams]: IndicatorParams[K] extends number ? K : never }[keyof IndicatorParams];
 type MethodParam = { [K in keyof IndicatorParams]: IndicatorParams[K] extends CalcMethod ? K : never }[keyof IndicatorParams];
@@ -56,14 +56,29 @@ export function ParamsDialog({ value, onSave, onClose }: { value: IndicatorParam
       <div className="params-ma">
         <span>이동평균선</span>
         {MA_PERIODS.map((n) => (
-          <label key={n}>
-            <input
-              type="checkbox"
-              checked={p.maPeriods.includes(n)}
-              onChange={(e) => setP({ ...p, maPeriods: e.target.checked ? [...p.maPeriods, n].sort((a, b) => a - b) : p.maPeriods.filter((x) => x !== n) })}
-            />
-            {n}
-          </label>
+          <span key={n} className="ma-item">
+            <label>
+              <input
+                type="checkbox"
+                checked={p.maPeriods.includes(n)}
+                onChange={(e) => setP({ ...p, maPeriods: e.target.checked ? [...p.maPeriods, n].sort((a, b) => a - b) : p.maPeriods.filter((x) => x !== n) })}
+              />
+              {n}
+            </label>
+            {/* [2026-12-12] (user) the line's thickness, 1 = the normal line */}
+            <select
+              title={`MA${n} 선 두께`}
+              value={p.maWidths[String(n)] ?? 1}
+              disabled={!p.maPeriods.includes(n)}
+              onChange={(e) => setP({ ...p, maWidths: { ...p.maWidths, [String(n)]: Number(e.target.value) } })}
+            >
+              {Array.from({ length: MA_WIDTH_MAX }, (_, i) => i + 1).map((w) => (
+                <option key={w} value={w}>
+                  {w}
+                </option>
+              ))}
+            </select>
+          </span>
         ))}
       </div>
       <div className="params-grid">
