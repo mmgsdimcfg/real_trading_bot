@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.82_003: 가상 보유 평가에서 시세가 0 / 없음일 때 선매도가 절반 가격으로 계산되어 허위 손실이 보이던 경우를 '-' 로 표시",
     "type=fix - v2.3.82_002: 가상 매매 트레일링 검토 반영 - 50% 선매도한 보유의 평가 수익률·손익을 선매도가와 현재가의 비중 평균으로 계산(서버 최종 청산과 같은 식), 종목 칸 '50% 매도 가격' 표시, 목표가 칸 '추적'(추적 시작가), 다시 보기에서 선매도 시각 반영 (연결된 AutoBot 업데이트 필요)",
     "type=feat - v2.3.82_001: Edge AI 가상매매 트레일링 청산 표시 - 가상 매매 탭 규칙 문구, 청산 사유 '트레일링 익절', 50% 선매도 표시, 매매 방식 화면에 가상 / 실주문 청산 기준 구분 (연결된 AutoBot 업데이트 필요)",
     "type=style - v2.3.81_002: 제어 창 규칙 매매 카드에서 실제 매매/가상 매매를 상단 '실행 대상'으로 올리고 Normal/Extended '조건값'을 아래로 배치해 Edge AI·VWAP 매매 카드와 정렬 통일",
@@ -350,7 +351,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

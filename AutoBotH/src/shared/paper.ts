@@ -417,7 +417,8 @@ export function paperSummary(trades: PaperTrade[]): PaperSummary {
 /** [2026-12-12 Codex] the price an open trade is valued at: with a part sold before (PARTIAL) the weighted average of that sell
  *  and the current price - the server's final EXIT uses the same average, so the open value matches what it will record */
 export function paperOpenPx(t: Pick<PaperTrade, 'partial' | 'exitTs'> | undefined, price: number | undefined): number | undefined {
-  if (price === undefined || !t?.partial || t.exitTs !== undefined) return price;
+  // [2026-12-12 Antigravity] no price (0 / NaN) stays no price - paperEval then shows '-', not half the sell price
+  if (price === undefined || !(price > 0) || !t?.partial || t.exitTs !== undefined) return price;
   const { px, frac } = t.partial;
   return frac > 0 && frac < 1 && px > 0 ? frac * px + (1 - frac) * price : price;
 }

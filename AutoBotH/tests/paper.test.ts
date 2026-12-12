@@ -413,6 +413,7 @@ describe('paper trailing exits', () => {
     expect(t.trailing).toBe(true);
     expect(t.partial?.px).toBe(10680);
     expect(paperOpenPx(t, 10500)).toBe(10590);
+    expect(paperOpenPx(t, 0)).toBe(0);
     expect(openPct(t, 10500)).toBeCloseTo((10590 / 10310 - 1) * 100);
     // before the half was sold the replay values the whole position at the price
     const before = paperAsOf([t], Date.UTC(2026, 11, 14, 0, 40, 30));
