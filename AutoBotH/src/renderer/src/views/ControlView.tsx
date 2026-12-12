@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-12] type=change - (user "가상 or 실전 하나만") rule / VWAP 실행 대상 notes: 실전 중에는 가상 신규 매수 없음
  * - [2026-12-12] type=docs - Edge AI learned-exit tooltip: paper buys use r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT (+6 / -3.5), the
  *   trailing rule is switched off
  * - [2026-12-12] type=docs - Edge AI learned-exit tooltip: paper buys use the trailing rule by default (r001 EDGE_PAPER_TRAIL_EXIT)
@@ -1397,12 +1398,12 @@ export function ControlView() {
                   {ruleAnyOn && rulePaperMode && (
                     <div className="tm-sec">
                       <div className="tm-lab">
-                        실행 대상 <i>실제 매매를 켜도 가상 매매는 같은 조건으로 함께 기록</i>
+                        실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
                       </div>
                       <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 대상">
                         <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
                           <b>실제 매매 <span className="tag live">LIVE</span></b>
-                          <span>실제 계좌로 주문 · 같은 조건 가상 장부 병행 기록</span>
+                          <span>실제 계좌로 주문 · 가상 장부는 열린 보유만 청산</span>
                         </MethodOption>
                         <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
                           <b>가상 매매</b>
@@ -1411,7 +1412,7 @@ export function ControlView() {
                       </div>
                       {(rulesPending || rulePaperPending) && (
                         <div className="tm-notes">
-                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제+가상 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
+                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
                         </div>
                       )}
                     </div>
@@ -1626,7 +1627,7 @@ export function ControlView() {
                   {vwapOn && (
                     <div className="tm-sec">
                       <div className="tm-lab">
-                        실행 대상 <i>실제 매매를 켜도 가상 매매는 같은 신호로 함께 기록</i>
+                        실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
                       </div>
                       <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 실행 대상">
                         <MethodOption name="vwap-mode" {...modeOption('vwap_live')}>

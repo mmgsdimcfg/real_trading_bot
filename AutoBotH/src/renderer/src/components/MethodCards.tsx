@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-12] type=change - (user "가상 or 실전 하나만", as the Edge AI trade) rule / VWAP 실전 = real orders only (the server's
+ *   paper book buys nothing new then): '실전+가상' -> '실전', headline 실전 매매; the rule card shows 매매 above 조건값
  * - [2026-12-11] type=style - B안 카드 상단 모드 배너(실전 주황 · 가상 파랑 · 꺼짐 회색 빗금) + 자동매매 필 스위치 + 2열 라디오 선택 버튼으로 개편
  * - [2026-12-02] type=feat - (user 2026-12-02) 매매 방식 = three method cards (규칙 매매 / Edge AI 매매 / VWAP 매매), the same for all
  *   three: an ON | OFF switch; when ON the rule trade picks Normal / Extended and Edge AI / VWAP pick 가상 / 실전. OFF = no buy and no
@@ -16,8 +18,8 @@ import type { TradeStrategy } from '../../../shared/strategy';
 
 const METHOD_KO: Record<TradeStrategy, string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 const PAIR: Record<TradeStrategy, [UnitKey, UnitKey]> = { rule: ['rule_normal', 'rule_ext'], edge: ['edge_paper', 'edge_live'], vwap: ['vwap_paper', 'vwap_live'] };
-// [2026-12-07] VWAP 실전 = real orders + the paper book on the same signals (r029 make_runner)
-const PAIR_KO: Record<TradeStrategy, [string, string]> = { rule: ['Normal', 'Extended'], edge: ['가상', '실전'], vwap: ['가상', '실전+가상'] };
+// [2026-12-12] (user "가상 or 실전 하나만") 실전 = real orders only, the paper book buys nothing new (r029 / r033 make_runner live_on)
+const PAIR_KO: Record<TradeStrategy, [string, string]> = { rule: ['Normal', 'Extended'], edge: ['가상', '실전'], vwap: ['가상', '실전'] };
 const PAIR_LABEL: Record<TradeStrategy, string> = { rule: '조건값', edge: '매매', vwap: '매매' };
 
 export type MethodBannerTone = 'live' | 'paper' | 'off';
@@ -41,7 +43,7 @@ export function methodCardBanner(params: {
   state: UnitInfo | null;
   unitLock: string;
 }): MethodCardBanner {
-  const { method, on, isLive, isExt, rulePaperOn, paperLogOnly, state, unitLock } = params;
+  const { method, on, isLive, isExt, paperLogOnly, state, unitLock } = params;
   const tone: MethodBannerTone = !on ? 'off' : isLive ? 'live' : 'paper';
   const pending = state?.state === 'pending';
   const statusText =
@@ -64,11 +66,8 @@ export function methodCardBanner(params: {
   }
 
   const runningSuffix = !state || state.state === 'run' ? ' 중' : '';
-  const headline = isLive
-    ? method === 'vwap' || (method === 'rule' && rulePaperOn)
-      ? `실전+가상 매매${runningSuffix}`
-      : `실전 매매${runningSuffix}`
-    : `가상 매매${runningSuffix}`;
+  // [2026-12-12] (user) one of the two: 실전 runs no paper buys beside it (rulePaperOn kept in the params for callers)
+  const headline = isLive ? `실전 매매${runningSuffix}` : `가상 매매${runningSuffix}`;
 
   const variantSuffix = method === 'rule' ? ` · 조건값 ${isExt ? 'Extended' : 'Normal'}` : '';
   const sub = isLive
@@ -164,7 +163,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
       } else setUnit(ua, true);
     };
     const turnOff = () => setUnit(m === 'rule' ? active : ua, false);
-    // When 실전+가상 turns back to 가상, show pending state of the live unit if it is still shutting down until restart
+    // When 실전 turns back to 가상, show pending state of the live unit if it is still shutting down until restart
     const state = on
       ? m === 'rule'
         ? ruleMode === 'paper' && rlCur.state === 'pending'
@@ -218,6 +217,38 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
               <span className="mc-pill-knob" aria-hidden="true" />
             </button>
           </div>
+          {/* [2026-12-12] (user) rule card order: 매매 (가상 / 실전) first, then 조건값 (Normal / Extended) */}
+          {on && m === 'rule' && rpCur && (
+            <div className="mc-row mc-opt-row">
+              <span className="mc-lbl">매매</span>
+              <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label="규칙 매매 실행 모드">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={ruleMode === 'paper'}
+                  className={`mc-opt paper${ruleMode === 'paper' ? ' on' : ''}`}
+                  disabled={off || ruleMode === 'paper' || !!modeLock(rpCur)}
+                  title={lock || modeLock(rpCur) || '실제 주문 없이 실시간 가상 매수 / 매도'}
+                  onClick={() => setUnit(rpCur, true)}
+                >
+                  <span className="mc-dot" aria-hidden="true" />
+                  <span>가상</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={ruleMode === 'live'}
+                  className={`mc-opt live${ruleMode === 'live' ? ' on' : ''}`}
+                  disabled={off || ruleMode === 'live' || !!modeLock(rlCur)}
+                  title={lock || modeLock(rlCur) || '실제 계좌로 매수 주문 · 실전 중에는 가상 신규 매수 없음 (확인 창 2회)'}
+                  onClick={() => setUnit(rlCur, true)}
+                >
+                  <span className="mc-dot" aria-hidden="true" />
+                  <span>실전</span>
+                </button>
+              </div>
+            </div>
+          )}
           {on && (
             <div className="mc-row mc-opt-row">
               <span className="mc-lbl">{PAIR_LABEL[m]}</span>
@@ -241,37 +272,6 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
                     </button>
                   );
                 })}
-              </div>
-            </div>
-          )}
-          {on && m === 'rule' && rpCur && (
-            <div className="mc-row mc-opt-row">
-              <span className="mc-lbl">매매</span>
-              <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label="규칙 매매 실행 모드">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={ruleMode === 'paper'}
-                  className={`mc-opt paper${ruleMode === 'paper' ? ' on' : ''}`}
-                  disabled={off || ruleMode === 'paper' || !!modeLock(rpCur)}
-                  title={lock || modeLock(rpCur) || '실제 주문 없이 실시간 가상 매수 / 매도'}
-                  onClick={() => setUnit(rpCur, true)}
-                >
-                  <span className="mc-dot" aria-hidden="true" />
-                  <span>가상</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={ruleMode === 'live'}
-                  className={`mc-opt live${ruleMode === 'live' ? ' on' : ''}`}
-                  disabled={off || ruleMode === 'live' || !!modeLock(rlCur)}
-                  title={lock || modeLock(rlCur) || '실제 계좌로 매수 주문 · 같은 조건 가상 장부 병행 기록 (확인 창 2회)'}
-                  onClick={() => setUnit(rlCur, true)}
-                >
-                  <span className="mc-dot" aria-hidden="true" />
-                  <span>{hasRulePaper ? '실전+가상' : '실전'}</span>
-                </button>
               </div>
             </div>
           )}

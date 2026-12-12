@@ -52,10 +52,14 @@ describe('mode of each method', () => {
     expect([m.rule.live, m.edge.live, m.edge.paper, m.vwap.live, m.vwap.paper]).toEqual([true, false, true, false, false]);
     expect([strategyModeKo(m.rule), strategyModeKo(m.edge), strategyModeKo(m.vwap)]).toEqual(['실제 매매', '가상 매매', 'OFF']);
   });
-  it('VWAP real orders need the VWAP trade on; the paper book runs beside them (2026-12-07)', () => {
+  it('VWAP real orders need the VWAP trade on; with them on the paper book buys nothing new (2026-12-12, user: 가상 or 실전)', () => {
     const on = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true') });
-    expect([on.vwap.live, on.vwap.paper]).toEqual([true, true]);
-    expect(strategyModeKo(on.vwap)).toBe('실제+가상 매매');
+    expect([on.vwap.live, on.vwap.paper]).toEqual([true, false]);
+    expect(strategyModeKo(on.vwap)).toBe('실제 매매');
+    const rule = strategyModes({ strategy: mode('normal'), ruleBuy: mode('true'), rulePaperMode: mode('paper') });
+    expect([rule.rule.live, rule.rule.paper]).toEqual([true, false]);
+    const rulePaper = strategyModes({ strategy: mode('normal'), ruleBuy: mode('false'), rulePaperMode: mode('paper') });
+    expect([rulePaper.rule.live, rulePaper.rule.paper]).toEqual([false, true]);
     const off = strategyModes({ strategy: mode('normal'), vwapMode: mode('off'), vwapLive: mode('true') });
     expect([off.vwap.live, off.vwap.paper]).toEqual([false, false]);
     const paper = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('false') });

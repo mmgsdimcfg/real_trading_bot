@@ -5,6 +5,8 @@
  *   "각 매매방식의 모드에 따른 매매 결과를 쉽게 확인"). Display only: read from what r003 already logs
  *   (buy block "VWAP_LIVE ..." / "EDGE_LIVE ...", sell reasons VWAP_* / EDGE_*), no server change
  * - [2026-12-01] type=fix - sideExitKo names a method's hand sale '직접 매도' (매매 결과: 매도 조건 "-", 조건별 손익 "알 수 없음")
+ * - [2026-12-12] type=change - (user "가상 or 실전 하나만") rule / VWAP paper = off while their real orders are on (the server's paper
+ *   books buy nothing new then, as Edge AI): rule.paper needs RULE_BUY_ENABLED off, vwap.paper needs the VWAP real orders off
  * - [2026-12-07] type=feat - (user "실매수와 가상 병행") VWAP real orders on no longer turn the VWAP paper mode off (r029 runs
  *   the paper book beside them): vwap.paper = VWAP trade on; strategyModeKo says '실제+가상 매매' when both run
  */
@@ -122,10 +124,12 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
   // paper; r003 _edge_live_config_ok): a real-orders flag left stored while the method is off places no order
   const edgeLiveOn = edgeOnly ? true : edgeLive === null ? null : edgeLive === 'true' && normal !== false && paper !== 'off';
   const vwapLiveOn = vwapLive === null || vwapMode === null ? null : vwapLive === 'true' && vwapMode === 'paper' && normal !== false;
+  const ruleLive = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
   return {
     rule: {
-      live: edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true',
-      paper: edgeOnly ? false : rulePaper === null ? false : rulePaper === 'paper',
+      live: ruleLive,
+      // [2026-12-12] (user) one of the two: with the real rule buys on the paper book buys nothing new (r033 make_runner live_on)
+      paper: edgeOnly ? false : rulePaper === null ? false : rulePaper === 'paper' && ruleLive !== true,
       pending: pend(c.strategy, c.ruleBuy, c.rulePaperMode),
       fromRunning: run(c.strategy, c.ruleBuy, c.rulePaperMode),
     },
@@ -138,8 +142,8 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
     },
     vwap: {
       live: vwapLiveOn,
-      // [2026-12-07] (user "실매수와 가상 병행") the VWAP paper book runs beside the real VWAP orders (r029 make_runner)
-      paper: vwapMode === null ? null : vwapMode === 'paper',
+      // [2026-12-12] (user "가상 or 실전 하나만") real VWAP orders on -> no new paper buys (r029 make_runner live_on; was 12-07 병행)
+      paper: vwapMode === null ? null : vwapMode === 'paper' && vwapLiveOn !== true,
       pending: pend(c.vwapMode, c.vwapLive),
       fromRunning: run(c.vwapMode, c.vwapLive),
     },

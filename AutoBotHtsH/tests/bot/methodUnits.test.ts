@@ -14,9 +14,9 @@ describe('unitInfos', () => {
     expect(u.rule_normal).toMatchObject({ switchOn: false, state: 'stop', entryRunning: false });
     expect(u.edge_paper).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
     expect(u.edge_live).toMatchObject({ switchOn: false, state: 'stop', locked: '' });
-    expect(u.vwap_paper).toMatchObject({ switchOn: false, state: 'run', entryRunning: true }); // [2026-12-07] paper runs beside the real VWAP orders
+    expect(u.vwap_paper).toMatchObject({ switchOn: false, state: 'closing', entryRunning: false }); // [2026-12-12] real orders run: no new paper buys
     expect(u.vwap_live).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
-    expect(runningUnits(Object.values(u))).toBe(3);
+    expect(runningUnits(Object.values(u))).toBe(2);
   });
 
   it('a stored switch is not a running state: bot off / no status / an unreported value never read "실행 중"', () => {
@@ -28,7 +28,7 @@ describe('unitInfos', () => {
     expect(none.vwap_live.state).toBe('unknown');
     const unreported = by(unitInfos({ ...today, vwapLive: m('true', null) }, true)); // the bot runs but did not report the key
     expect(unreported.vwap_live).toMatchObject({ state: 'unknown', entryRunning: null });
-    expect(unreported.vwap_paper).toMatchObject({ state: 'run', entryRunning: true });
+    expect(unreported.vwap_paper).toMatchObject({ state: 'unknown', entryRunning: null }); // [2026-12-12] buys only with real orders off
     expect(unreported.edge_paper.state).toBe('run'); // the other methods are not affected
   });
 
@@ -183,7 +183,7 @@ describe('[2026-11-30] methodMembership (타임라인 매매 방식 탭)', () =>
   });
 });
 
-describe('[2026-12-11] rule paper units (가상 / 실전+가상)', () => {
+describe('[2026-12-11] rule paper units (가상 / 실전 - 2026-12-12 one of the two)', () => {
   it('handles standalone rule paper, parallel live+paper, and legacy servers', () => {
     const paperOnly = by(unitInfos({ ...today, ruleBuy: m('false'), rulePaperMode: m('paper'), ruleVariant: m('extended') }, true));
     expect(paperOnly.rule_ext_paper).toMatchObject({ switchOn: true, state: 'run', entryRunning: true, locked: '' });
@@ -192,7 +192,8 @@ describe('[2026-12-11] rule paper units (가상 / 실전+가상)', () => {
 
     const parallel = by(unitInfos({ ...today, ruleBuy: m('true'), rulePaperMode: m('paper'), ruleVariant: m('normal') }, true));
     expect(parallel.rule_normal).toMatchObject({ switchOn: true, state: 'run', entryRunning: true });
-    expect(parallel.rule_normal_paper).toMatchObject({ switchOn: false, state: 'run', entryRunning: true });
+    // [2026-12-12] (user) with the real rule buys on the paper book buys nothing new: its unit is closing, not running
+    expect(parallel.rule_normal_paper).toMatchObject({ switchOn: false, state: 'closing', entryRunning: false });
 
     const legacy = by(unitInfos({ ...today, ruleBuy: m('true'), ruleVariant: m('normal') }, true));
     expect(legacy.rule_normal).toMatchObject({ switchOn: true, state: 'run', locked: '' });

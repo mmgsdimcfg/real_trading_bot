@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-12] type=change - (user "가상 or 실전 하나만") a paper unit's running state also needs its method's real-order switch
+ *   reported (vwap_paper: vwapMode + vwapLive, rule paper: + ruleBuy) - the paper book buys only while the real orders are off
  * - [2026-11-30] type=feat - (user 2026-11-30) target composition mode 'split' (server r031 / g060): TargetsConfig mode /
  *   split_sizes, TargetsComposition mode / mode_fallback / tabs / vwap_extra / split_sizes, source 'vwap', targetSrcKo()
  * - [2026-11-27] type=feat - 매매 방식 현황 dashboard (user 2026-11-27 mock-up + guide, Codex review): the five run units (규칙 /
@@ -121,11 +123,8 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     const variant = UNIT_VARIANT[key];
     let entryStored = mode === 'live' ? s.live : s.paper;
     if (variant && entryStored !== null) entryStored = entryStored && variantStored === variant;
-    const keys = key === 'vwap_paper'
-      ? (['vwapMode'] as const)
-      : variant && mode === 'paper'
-        ? (['strategy', 'rulePaperMode', 'ruleVariant'] as const)
-        : methodKeys[method];
+    // [2026-12-12] a paper unit runs only while its method's real orders are off: their switch must be reported too
+    const keys = variant && mode === 'paper' ? (['strategy', 'rulePaperMode', 'ruleVariant', 'ruleBuy'] as const) : methodKeys[method];
     const known = botRunning === true && runningKnown(c, keys);
     let entryRunning = known ? (mode === 'live' ? r.live : r.paper) : null;
     if (variant && entryRunning !== null) entryRunning = entryRunning && variantRunning === variant;

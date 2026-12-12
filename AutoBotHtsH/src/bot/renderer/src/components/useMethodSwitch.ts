@@ -107,7 +107,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
         '주문: 정규장 14:30 까지, 매도1호가 지정가 1회 (재주문 없음). 청산: 위 청산 기준 / 15:20.\n' +
         '제어 매매 시간의 NXT 매매(ENABLE_NXT_TRADING)가 켜져 있고 VWAP 매매 시간이 프리 / 애프터이면 NXT 종목은 장후 15:35~19:30 에도 매수하고, 당일 청산 켜짐이면 19:59:50 에 청산합니다.\n' +
         'VWAP 매매가 산 수량은 VWAP 매매 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다. 실전을 끄면(가상 / OFF) 그 보유분은 직접 관리합니다.\n' +
-        '켜져 있는 동안 VWAP 가상 매매도 같은 신호로 함께 기록합니다 (가상 장부 · 주문 없음).'
+        '켜져 있는 동안 VWAP 가상 매매는 새로 사지 않습니다 (가상 or 실전 하나만 · 이미 열린 가상 보유만 청산).'
       : 'VWAP 매매 실제 매매를 끄고 가상 매매로 돌아갑니다 - 실제 주문 없이 가상 매수 / 매도만 하고 기록합니다.\n이미 실전으로 산 VWAP 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).';
     const restart = 'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요.';
     if (!window.confirm(`VWAP 매매 실제 매매: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;
@@ -224,7 +224,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     }
     return false;
   };
-  // [2026-12-11] 규칙 Normal / Extended: off | paper (가상 단독) | live (실전+가상 병행)
+  // [2026-12-11] 규칙 Normal / Extended: off | paper (가상 단독) | live ([2026-12-12] 실전만 - 서버 가상 장부는 새로 사지 않음)
   const setRuleMode = async (variant: RuleVariant, mode: 'off' | 'paper' | 'live'): Promise<boolean> => {
     const rv = control.ruleVariant;
     const variantNow = ruleVariantOf(rv?.effective);
@@ -272,7 +272,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
           rulesOn
             ? `규칙 매매 실제 매매를 ${RULE_VARIANT_KO[variant]} 조건값으로 바꿉니다.`
             : `규칙 매매를 ${RULE_VARIANT_KO[variant]} 실제 매매로 켭니다. 규칙 매수 조건을 통과하면 실제 계좌로 매수 주문을 냅니다.` +
-              (rulePaperMode ? '\n켜져 있는 동안 같은 조건으로 규칙 가상 매매도 함께 기록합니다 (가상 장부 · 주문 없음).' : ''),
+              (rulePaperMode ? '\n켜져 있는 동안 규칙 가상 매매는 새로 사지 않습니다 (가상 or 실전 하나만 · 이미 열린 가상 보유만 청산).' : ''),
           `${RULE_VARIANT_KO[variant]}: ${RULE_VARIANT_NOTE[variant]}`,
           ...(variant === 'extended' ? ['Extended 는 백테스트 초기값이며 수익성이 검증된 값이 아닙니다.'] : []),
           'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요 - 재시작하면 미체결 주문 추적이 끊깁니다.',

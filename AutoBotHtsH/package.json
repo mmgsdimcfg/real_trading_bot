@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=change - v1.1.64_001: 규칙 / VWAP 매매도 가상 또는 실전 중 하나만 (Edge AI 와 같은 구성) - '실전+가상' 표시를 '실전' 으로, 실전 중에는 가상 카드가 '신규 진입 중지 · 실전 우선', 제어 창 규칙 매매 카드 순서 매매 -> 조건값, 실전 켜기 확인 문구 갱신 (연결된 AutoBot 업데이트 필요)",
     "type=feat - v1.1.63_002: Edge AI 가상매매 익절 / 손절 직접 설정 표시 - 설정에 가상 매매 익절 % / 손절 % 추가(서버 기본 +6 / -3.5, 0 = 모델 라벨), 매매 방식 화면 청산 칸에 '가상 매매: 익절 +6% · 손절 -3.5% (직접 설정) · 실주문: 학습 값' 표시, 제어 창 툴팁의 트레일링 안내 정정 (연결된 AutoBot 업데이트 필요)",
     "type=feat - v1.1.63_001: 차트 이동평균선 설정 - 5/20/60/120/200/300 중 체크한 선만 표시(기본 5/20/60/200), 선마다 두께 1~5 선택(기본 1, 200일선 고정 3배 굵기 대신)",
     "type=fix - v1.1.62_003: 가상 보유 평가에서 시세가 0 / 없음일 때 선매도가 절반 가격으로 계산되어 허위 손실이 보이던 경우를 '-' 로 표시",
@@ -345,7 +346,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.63",
+  "version": "1.1.64",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -399,7 +400,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

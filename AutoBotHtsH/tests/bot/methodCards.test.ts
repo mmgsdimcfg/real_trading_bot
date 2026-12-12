@@ -48,7 +48,7 @@ describe('[2026-12-02] method cards', () => {
     })).toEqual({
       tone: 'live',
       eyebrow: '규칙 매매 · 실행 중',
-      headline: '실전+가상 매매 중',
+      headline: '실전 매매 중',   // [2026-12-12] (user) 가상 or 실전 one of the two
       sub: '실제 계좌로 주문합니다 · 조건값 Extended',
       pending: false,
     });
@@ -118,7 +118,7 @@ describe('[2026-12-02] method cards', () => {
     })).toMatchObject({
       tone: 'live',
       eyebrow: '규칙 매매 · 봇 꺼짐',
-      headline: '실전+가상 매매',
+      headline: '실전 매매',
     });
 
     const vwapBotOff = { ...u('vwap_paper', true), state: 'botoff', stateKo: '봇 꺼짐' } as UnitInfo;
