@@ -53,6 +53,10 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-12] type=fix owner=claude
+    summary: (Codex 검토) set 의 범위 검사에 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT (0..30, 0 = 모델 라벨) 추가 - 음수 / 100 이상 손절 거부.
+    impact: set 검증만
+    compatibility: backward-compatible
 - [2026-12-05] type=feat owner=claude
     summary: targets history --date D (읽기 전용) - 그날 매매에 쓰인 방식별 대상 종목(RULE_ / EDGE_ / VWAP_TARGET_CODES)을 설정 변경
       이력(live_overrides_history.jsonl 의 changes from/to)으로 되살린다: D 09:00 전의 마지막 변경 값, 없으면 그 뒤 첫 변경의 from,
@@ -485,6 +489,9 @@ EDGE_LIVE_RANGES = {
     "EDGE_LIVE_MAX_ENTRIES_PER_DAY": (1, 20),
     "EDGE_LIVE_DAILY_LOSS_KRW": (1_000, 1_000_000),
     "EDGE_LIVE_UNFILLED_CANCEL_SECONDS": (5, 300),
+    # [2026-12-12] (Codex review) the fixed exits of the Edge AI paper buys (0 = the model label): a stop of 100 % or more never fires
+    "EDGE_PAPER_EXIT_TP_PCT": (0.0, 30.0),
+    "EDGE_PAPER_EXIT_SL_PCT": (0.0, 30.0),
 }
 
 

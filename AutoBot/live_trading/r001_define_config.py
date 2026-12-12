@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-12] type=fix owner=claude
+#     summary: (Codex 검토) float 상수에 float 로 바꿀 수 없는 아주 큰 정수(10**309 등) 오버라이드를 거부 - 예전엔 형식 검사를
+#       통과한 뒤 _live_override_coerce 의 float() 에서 OverflowError 로 r001 import 가 실패할 수 있었다.
+#     impact: 오버라이드 검증만 (정상 값은 그대로)
+#     compatibility: backward-compatible
 # - [2026-12-12] type=change owner=claude
 #     summary: (사용자 결정) EDGE_PAPER_EXIT_TP_PCT = 6.0 / EDGE_PAPER_EXIT_SL_PCT = 3.5 신설 - Edge AI 가상매매 익절 +6% / 손절
 #       -3.5% (모델 라벨 대신, 보유 시간은 라벨). VWAP 실제 + 가상 익절 / 손절도 같은 값 (런타임 오버라이드 VWAP_TRADE_TP_PCT /
@@ -2786,7 +2791,13 @@ def _live_override_same_kind(current, new) -> bool:
 	if isinstance(current, int):
 		return isinstance(new, int) and not isinstance(new, bool)
 	if isinstance(current, float):
-		return isinstance(new, (int, float)) and not isinstance(new, bool) and _live_override_scalar_ok(new)
+		if isinstance(new, int) and not isinstance(new, bool):
+			# [2026-12-12] (Codex review) an int too large for a float (e.g. 10**309) would raise in _live_override_coerce at import
+			try:
+				return math.isfinite(float(new))
+			except OverflowError:
+				return False
+		return isinstance(new, float) and _live_override_scalar_ok(new)
 	if isinstance(current, str):
 		return isinstance(new, str)
 	if current is None:

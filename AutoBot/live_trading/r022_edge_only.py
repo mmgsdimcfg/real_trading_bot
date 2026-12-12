@@ -40,6 +40,7 @@ Update log:
       상태 파일 label = 실제 쓰는 값, model_label / CANDIDATE label = 모델 값. VWAP 가상(r029)은 자기 _label 을 써서 무관.
     impact: paper (Edge AI 가상 새 매수부터, r003 재시작 후)
     compatibility: 새 인자 기본 None = 종전
+    Codex 검토 반영: _pos_pct 는 0 < 값 < 100 만 (100 이상 손절 = 0 이하 가격이라 발동 안 함), 아주 큰 정수(OverflowError) = 0.
 - [2026-12-12] type=fix owner=claude
     summary: Codex 검토 / Antigravity 검증 반영 - (1) 재시작 / CARRY 복원 때 잔량 고점(peak2)을 선매도 전 고점으로 채워 잔량을
       바로 팔던 문제: PARTIAL 에 peak2(= 매도가) 를 따로 기록, 복원은 그것만 씀. (2) 추적 중 새 고점이 메모리에만 있어 재시작 / 이월
@@ -291,12 +292,13 @@ DEFAULT_LABEL = {"tp": 2.0, "sl": 1.7, "horizon": 60}
 
 
 def _pos_pct(v) -> float:
-    """[2026-12-12] a positive finite % or 0.0 (missing / not a number / <= 0)"""
+    """[2026-12-12] a positive finite % below 100 or 0.0 (missing / not a number / <= 0 / >= 100: a stop of 100 % or more would be a
+    price <= 0 that never triggers - Codex review)"""
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
-    return f if f > 0 and f == f and f != float("inf") else 0.0
+    return f if 0 < f < 100 else 0.0
 TAG = "  [EDGE ONLY   ]"
 GROUPS = ("watch", "collector")
 STATUS_EVERY_S = 5.0          # edge_only_status_<date>.json at most this often
