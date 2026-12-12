@@ -9,12 +9,14 @@
  * - [2026-11-09] type=test - HTS RSI (simple average, flat window = 50), RSI marks = crossing its signal line, MFI zone rule
  * - [2026-11-09] type=test - MTS method: RSI signal = EMA, ADX/DMI with EMA alpha 2/(n+1) (Wilder kept for the bot params);
  *   normalizeParams (whole periods, method names, 'simple' -> 'mts', bad values -> defaults)
+ * - [2026-12-12] type=test - MA periods: maPeriods default 5/20/60/200, normalizeParams keeps known periods (sorted, unique),
+ *   computeIndicators computes only the chosen MA periods
  */
 
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { adx, atr, bollinger, BOT_PARAMS, cci, computeIndicators, disparity, donchian, envelope, ewm, HTS_PARAMS, normalizeParams, ichimoku, macd, mfi, obv, parabolicSar, psychological, roc, rollingMean, rsi, signalLine, signals, stochastic, vwap, williams } from '../src/shared/indicators';
+import { adx, atr, bollinger, BOT_PARAMS, cci, computeIndicators, disparity, donchian, envelope, ewm, HTS_PARAMS, normalizeParams, ichimoku, MA_PERIODS, macd, mfi, obv, parabolicSar, psychological, roc, rollingMean, rsi, signalLine, signals, stochastic, vwap, williams } from '../src/shared/indicators';
 import type { Bar } from '../src/shared/price';
 
 const ref = JSON.parse(readFileSync(join(__dirname, 'indicators_ref.json'), 'utf8')) as Record<string, (number | null)[]> & {
@@ -254,5 +256,25 @@ describe('signals', () => {
     expect(signals('disparity', { disparity: [NaN, 99, NaN, 101] })).toEqual([]);
     expect(signals('atr', { atr: [1, 2, 3] })).toEqual([]);
     expect(signalLine('macd', { macd: { macd: [1], signal: [1], hist: [0] } })).toEqual([1]);
+  });
+});
+
+
+describe('[2026-12-12] moving-average periods', () => {
+  it('defaults to 5/20/60/200 and keeps only known periods', () => {
+    expect(HTS_PARAMS.maPeriods).toEqual([5, 20, 60, 200]);
+    expect(MA_PERIODS).toEqual([5, 20, 60, 120, 200, 300, 400]);
+    expect(normalizeParams({}).maPeriods).toEqual([5, 20, 60, 200]);
+    expect(normalizeParams({ maPeriods: [400, 5, 7, 5, '120'] as unknown as number[] }).maPeriods).toEqual([5, 120, 400]);
+    expect(normalizeParams({ maPeriods: [] }).maPeriods).toEqual([]);
+    expect(normalizeParams({ maPeriods: 'x' as unknown as number[] }).maPeriods).toEqual([5, 20, 60, 200]);
+  });
+
+  it('computes only the chosen periods', () => {
+    const bars = Array.from({ length: 250 }, (_, i) => ({ t: i * 60000, o: 100 + i, h: 101 + i, l: 99 + i, c: 100 + i, v: 10 }));
+    const S = computeIndicators(bars as Bar[], ['ma'], {}, { ...HTS_PARAMS, maPeriods: [5, 200] });
+    expect(Object.keys(S.ma!).map(Number).sort((a, b) => a - b)).toEqual([5, 200]);
+    expect(S.ma![200][198]).toBeNaN();
+    expect(S.ma![200][199]).toBeCloseTo(100 + 99.5, 6);
   });
 });

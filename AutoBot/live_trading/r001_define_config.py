@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-12] type=feat owner=claude
+#     summary: (사용자 요청) SELECT_ABOVE_MA200 = True 신설 - 종목선별(g002 Select + g060 VWAP / Edge AI 선별)의 기본 조건:
+#       대상일 종가 > 200일 단순이동평균. 일봉 200개 미만(신규 상장 등)은 판단 불가로 제외 (사용자 결정).
+#     impact: 다음 종목선별부터 (r003 재시작 불필요, 선별 결과를 적용할 때 반영)
+#     compatibility: 선별 종목 수 감소. 롤백: SELECT_ABOVE_MA200=False (r016 set)
 # - [2026-12-09] type=feat owner=claude
 #     summary: (사용자 요청) 매매 시간 = 프리 | 정규장 | 애프터 각각 켜기 / 끄기 (방식별). *_NXT_TRADING 은 이제 애프터(NXT 장후)만 정하고,
 #       *_NXT_PRE_TRADING(프리, 기본 False) / *_REGULAR_TRADING(정규장 신규 매수, 기본 True) 신설. 기본값 = 정규장 + 애프터 (사용자 결정):
@@ -954,6 +959,9 @@ FEATURE_WATCHLIST_RESOLVE_SCAN_PICKS = True
 
 R004_WATCHLIST_FILENAME = DEFINE_TODAY_CODE_PATH
 SCAN_PICKS_LEGACY_FILENAME = "picks.txt"
+# [2026-12-12] (user) stock selection keeps only symbols whose close is above their 200-day simple moving average (g002 Select and
+# g060 VWAP / Edge AI lists); fewer than 200 daily bars = excluded (cannot be judged). False = the selection as before
+SELECT_ABOVE_MA200 = True
 SCAN_PICKS_PREFIX_TEMPLATE = "_{date}_picks.txt"
 
 # [2026-09-13] R004_EXPORT_TOP_N 삭제 ("dead config 정리" 중 발견) - g002가 실제로

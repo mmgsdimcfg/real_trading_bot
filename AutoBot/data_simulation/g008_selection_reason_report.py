@@ -111,6 +111,9 @@ FAIL_REASON_DESC = {
     "preferred_or_spac_excluded": ("우선주 또는 스팩", "Preferred share or SPAC"),
     "derivative_etf_excluded": ("인버스/레버리지/선물 ETF", "Inverse / leveraged / futures ETF"),
     "admin_issue_or_halt_excluded": ("관리종목 또는 거래정지", "Administrative issue or trading halt"),
+    # [2026-12-12] 종목선별 기본 조건 (r001 SELECT_ABOVE_MA200)
+    "below_ma200": ("종가가 200일선 이하", "Close at or below the 200-day MA"),
+    "ma200_unknown": ("일봉 200개 미만 (200일선 판단 불가)", "Fewer than 200 daily bars (200-day MA unknown)"),
     "low_score": ("점수 15점 미만", "Score below 15"),
     # [2026-11-28] g002 단순 프로파일 s1
     "s1_low_turnover": ("20일 평균 거래대금 50억원 미만", "20-day average turnover below 5bn KRW"),

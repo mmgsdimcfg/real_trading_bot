@@ -23,6 +23,11 @@ Usage:
     (g002 calls run() after it wrote the picks)
 
 Update log:
+- [2026-12-12] type=feat owner=claude
+    summary: (사용자) 종가 > 200일선 필수 - VWAP / Edge AI 후보에서 대상일 종가가 200일 단순이동평균 이하이거나 일봉 200개 미만(또는
+      일봉 마지막 행이 대상일이 아님)인 종목 제외. r001 SELECT_ABOVE_MA200 (기본 True, g002 와 같은 키). 제외 수는 로그와 보고서에.
+    impact: scanner (후보 수 감소, 주문 없음)
+    compatibility: backward-compatible (SELECT_ABOVE_MA200=False 면 이전과 같음)
 - [2026-12-01] type=fix owner=claude
     summary: 검토 - 관리종목 / 거래정지(g001 _stock_basic_info_cache.json) 제외, 목록 첫 줄 `# picks=<picks 파일 sha1 16자> status=..`
       (r016 이 다른 picks 로 만든 목록을 섞지 않게, 빈 목록의 이유), 목록은 임시 파일 -> 교체. assign: 소유 방식이 잘라낸 공유
@@ -143,6 +148,26 @@ def prev_close_of(daily_file: Path | None, date: str) -> float | None:
         return None
     v = pd.to_numeric(d["close"], errors="coerce").iloc[-1]
     return float(v) if v and math.isfinite(v) and v > 0 else None
+
+
+MA200_PERIOD = 200   # [2026-12-12] (user) 종가 > 200일선 (g002 MA200_PERIOD 와 같은 값)
+
+
+def ma200_state(daily_file: Path | None, date: str) -> str:
+    """[2026-12-12] "ok" = 일봉 마지막 행이 `date` 이고 그 종가 > 마지막 200개 종가 평균. "below_ma200" = 종가 <= 200일선.
+    "ma200_unknown" = 파일 없음 / 읽기 실패 / 마지막 행이 대상일 아님 / 종가 200개 미만 또는 빈 값 (판단 불가 -> 제외)."""
+    if daily_file is None:
+        return "ma200_unknown"
+    try:
+        d = pd.read_csv(daily_file, encoding="utf-8-sig", usecols=["date", "close"], dtype={"date": str})
+    except Exception:
+        return "ma200_unknown"
+    if len(d) < MA200_PERIOD or str(d["date"].iloc[-1])[:8] != date:
+        return "ma200_unknown"
+    c = pd.to_numeric(d["close"], errors="coerce").iloc[-MA200_PERIOD:]
+    if c.isna().any():
+        return "ma200_unknown"
+    return "ok" if float(c.iloc[-1]) > float(c.mean()) else "below_ma200"
 
 
 # ---------------------------------------------------------------------------
@@ -410,9 +435,16 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     metrics: dict[str, dict] = {}
     vwap_metrics_by_code: dict[str, dict] = {}
     rejects: Counter[str] = Counter()
+    ma200_on = bool(getattr(cfg, "SELECT_ABOVE_MA200", True))   # [2026-12-12] (user) r001, default True
+    ma200_out: Counter[str] = Counter()                          # [2026-12-12] symbols dropped by the 200-day MA rule
     for code, f in minute.items():
         if not usable(code):
             continue
+        if ma200_on:   # [2026-12-12] both pools: close above the 200-day MA (else no VWAP metrics, no Edge AI pool)
+            st = ma200_state(dailies.get(code), date)
+            if st != "ok":
+                ma200_out[st] += 1
+                continue
         prev_close = None
         try:
             prev_close = prev_close_of(dailies.get(code), date)
@@ -434,6 +466,8 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
         if m is not None:
             vwap_metrics_by_code[code] = m
     vwap_ranked = rank_vwap(vwap_metrics_by_code)
+    if ma200_on:   # [2026-12-12]
+        log(f"[G060] MA200: dropped {sum(ma200_out.values())} ({dict(ma200_out)})")
     log(f"[G060] VWAP: {len(vwap_metrics_by_code)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%}), "
         f"rejected {dict(rejects)}")
 
@@ -465,13 +499,16 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     write_picks(day / f"_{date}_edgeai_picks.txt", [(c, names.get(c, c)) for c in edge],
                 f"picks={key} status={e_status} model={model.get('model_id') or '-'} threshold={model.get('threshold')}")
     (day / f"_{date}_method_selection.md").write_text(
-        render_report(date, select, vwap, edge, vwap_metrics_by_code, scores, names, len(pool), model, window, rejects), encoding="utf-8")
+        render_report(date, select, vwap, edge, vwap_metrics_by_code, scores, names, len(pool), model, window, rejects,
+                      ma200_out if ma200_on else None), encoding="utf-8")   # [2026-12-12] ma200_out
     log(f"[G060] Select {len(select)} / VWAP {len(vwap)} / Edge AI {len(edge)} - {time.time() - started:.0f}s")
     return {"select": select, "vwap": vwap, "edge": edge, "vwap_pass": len(vwap_ranked), "edge_scored": len(edge_ranked),
-            "model": model.get("model_id"), "threshold": model.get("threshold")}
+            "model": model.get("model_id"), "threshold": model.get("threshold"),
+            "ma200_dropped": dict(ma200_out)}   # [2026-12-12]
 
 
-def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model, window=STANDARD_VWAP_WINDOW, rejects=None) -> str:
+def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model, window=STANDARD_VWAP_WINDOW, rejects=None,
+                  ma200_out=None) -> str:   # [2026-12-12] ma200_out: None = rule off
     f = lambda x, d=2: "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f"{x:,.{d}f}"
     lines = [f"# {date} 매매 방식별 선별 (g060)", "",
              f"- Select (규칙, g002 선별): {len(select)}종목",
@@ -480,6 +517,9 @@ def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, mode
              f"거래대금 상위 {pool_n}종목의 진입 트리거 지점 확률 (기준 통과 횟수 -> 상위 {EDGE_TOP_K}개 평균)",
              "- 겹치는 종목: Select 우선, VWAP / Edge AI 는 순위(순위 / 목록 길이)가 더 높은 쪽", "",
              "## VWAP", ""]
+    if ma200_out is not None:   # [2026-12-12] (user) both pools
+        lines[-2:-2] = [f"- 200일선: VWAP / Edge AI 후보는 종가 > 200일선만 - 종가 200일선 이하 {ma200_out.get('below_ma200', 0)}, "
+                        f"일봉 200개 미만 등 판단 불가 {ma200_out.get('ma200_unknown', 0)} 종목 제외", ""]
     if window:
         lines += [f"- {window.eval_from:%H:%M} 직후~{window.end:%H:%M} 및 마지막 1시간 완료 봉 수집률 각각 {VWAP_MIN_COVERAGE:.0%} 이상",
                   f"- {window.anchor:%H:%M}·{window.end:%H:%M} 완료 봉 필수, VWAP 위 마감 비율 {VWAP_ABOVE_MIN:.0%} 이상, "

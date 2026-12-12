@@ -16,12 +16,12 @@
  * - [2026-11-30] type=feat - 프로그램 (the index window's program trading net buying: day..year cumulative, minute charts today's running total)
  */
 
-import { DAY_ONLY_PANES, HTS_PARAMS, INDICATOR_LABEL, MA_PERIODS, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
+import { DAY_ONLY_PANES, HTS_PARAMS, INDICATOR_LABEL, OSCILLATORS, OVERLAYS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import type { ChartKind } from '../../../shared/price';
 
 export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS): string {
   switch (k) {
-    case 'ma': return `이동평균선 ${MA_PERIODS.join('/')} (단순)`;
+    case 'ma': return `이동평균선 ${P.maPeriods.length ? P.maPeriods.join('/') : '(선택 없음)'} (단순, 지표 설정에서 기간 선택)`; // [2026-12-12]
     case 'bb': return `볼린저 밴드 ${P.bbPeriod}, ${P.bbMult}σ`;
     case 'ichimoku': return `일목균형표 전환 ${P.ichiTenkan} / 기준 ${P.ichiKijun} / 선행B ${P.ichiSenkouB}, 선행 ${P.ichiShift}봉`;
     case 'vwap': return 'VWAP - 당일 누적 (종가×거래량) / 거래량 (분봉·틱봉만)';

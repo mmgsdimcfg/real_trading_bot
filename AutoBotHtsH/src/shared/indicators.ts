@@ -6,6 +6,8 @@
  *   (Wilder). ewm() follows pandas' adjust=False, ignore_na=False loop exactly (NaN gaps decay the old weight), so values match
  *   the bot's columns. Default periods = r001 (BB 20/2, RSI 14/6, MACD 5/12/4, ADX 7). Ichimoku (not used by the bot): standard
  *   9/26/52 with full windows, senkou spans shifted 26 bars forward, chikou 26 back. Pure functions (tests/indicators.test.ts)
+ * - [2026-12-12] type=feat - (user) moving-average lines: MA_PERIODS = the periods one can pick (5/20/60/120/200/300/400),
+ *   IndicatorParams.maPeriods = the ones drawn (default MA_DEFAULT 5/20/60/200); computeIndicators computes only those
  * - [2026-11-06] type=feat - (HtsH copy) HTS_PARAMS: HTS default periods; every function still takes the params as an argument
  * - [2026-11-06] type=feat - Stochastic (10/5), Williams %R (10/9), MFI (14, bot's 50/100/0 overrides), OBV + OBV_MA (10), VWAP
  *   (close-weighted, session) and MA lines 5/20/60/120 for the chart tab. computeIndicators() now takes the warm-up bars and returns
@@ -69,6 +71,8 @@ export interface IndicatorParams {
   trixSignal: number;
   disparity: number;
   psyPeriod: number;
+  /** [2026-12-12] the moving-average lines drawn (periods out of MA_PERIODS, ascending) */
+  maPeriods: number[];
 }
 
 /** HtsH-only indicator defaults shared by both parameter sets */
@@ -86,6 +90,7 @@ const EXTRA_PARAMS = {
   trixSignal: 9,
   disparity: 20,
   psyPeriod: 10,
+  maPeriods: [5, 20, 60, 200],
 };
 
 /** r001_define_config.py values (BB_PERIOD, BB_STD_MULTIPLIER, RSI_PERIOD, RSI_SIGNAL_PERIOD, MACD_*, ADX_PERIOD) */
@@ -161,6 +166,9 @@ export function normalizeParams(p: Partial<Record<keyof IndicatorParams, unknown
       if (!Number.isFinite(n)) continue;
       const min = FRACTION_PARAMS[k];
       w[k] = min !== undefined ? Math.max(min, n) : k === 'warmupMinutes' ? Math.max(0, Math.round(n)) : Math.max(1, Math.round(n));
+    } else if (Array.isArray(def)) {
+      // [2026-12-12] maPeriods: known periods only, no repeats, ascending (an empty choice stays empty - no MA line)
+      if (Array.isArray(v)) w[k] = [...new Set(v.map(Number).filter((n) => MA_PERIODS.includes(n)))].sort((a, b) => a - b);
     } else if (v === 'mts' || v === 'wilder') w[k] = v;
     else if (v === 'simple') w[k] = 'mts'; // 0.1.0_004 name
   }
@@ -600,8 +608,12 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   funds: '증시자금',
   amount: '거래대금',
 };
-/** moving-average lines of the 'ma' overlay */
-export const MA_PERIODS = [5, 20, 60, 120];
+/** moving-average periods one can pick for the 'ma' overlay ([2026-12-12] + 200 / 300 / 400; IndicatorParams.maPeriods = drawn) */
+export const MA_PERIODS = [5, 20, 60, 120, 200, 300, 400];
+/** [2026-12-12] (user) the lines drawn by default */
+export const MA_DEFAULT = [5, 20, 60, 200];
+/** [2026-12-12] (user) this line is drawn 3x as thick as the others */
+export const MA_THICK = 200;
 
 // ---- [2026-11-20] investor net buying, cumulative ----
 
@@ -888,7 +900,7 @@ export function computeIndicators(bars: Bar[], on: IndicatorKey[], w: WarmupBars
   const botClose = bot.map((b) => b.c);
   if (has('ma')) {
     const c = ext.map((b) => b.c);
-    out.ma = Object.fromEntries(MA_PERIODS.map((n) => [n, cutExt(sma(c, n))]));
+    out.ma = Object.fromEntries((p.maPeriods ?? MA_DEFAULT).map((n) => [n, cutExt(sma(c, n))]));
   }
   if (has('bb')) {
     const b = bollinger(botClose, p);

@@ -1299,6 +1299,29 @@ def _compute_daily_indicators(df: "pd.DataFrame") -> "pd.DataFrame":
     return out
 
 
+MA200_PERIOD = 200   # [2026-12-12] (user) 종목선별 기본 조건: 대상일 종가 > 200일 단순이동평균 (r001 SELECT_ABOVE_MA200)
+MA200_FAILS = ("below_ma200", "ma200_unknown")
+
+
+def _select_above_ma200() -> bool:
+    """[2026-12-12] r001 SELECT_ABOVE_MA200 (live_overrides 반영, 기본 True). 읽을 수 없으면 True (기본 조건 유지)."""
+    try:
+        import r001_define_config as _cfg_ma200
+        return bool(getattr(_cfg_ma200, "SELECT_ABOVE_MA200", True))
+    except Exception:
+        return True
+
+
+def _ma200_of(df) -> "float | None":
+    """[2026-12-12] 마지막 200개 종가의 단순평균. 일봉이 200개 미만이거나 그 안에 빈 종가가 있으면 None (판단 불가)."""
+    if df is None or "close" not in getattr(df, "columns", ()) or len(df) < MA200_PERIOD:
+        return None
+    c = pd.to_numeric(df["close"], errors="coerce").iloc[-MA200_PERIOD:]
+    if c.isna().any():
+        return None
+    return float(c.mean())
+
+
 def _load_daily_csv(code: str, data_root: Path, target_date_str) -> "pd.DataFrame | None":
     """Load {code}_*_daily.csv saved by r001 from the target date directory.
     Returns None if file not found or unreadable.
@@ -1697,11 +1720,12 @@ S1_MAX_PICKS = 20               # 하루 선정 상한
 # 30개 목록이 20개보다 일별 -0.066%p (selection_rebuild_brief_20261206.md 10장). 확장은 전진 검증 후 별도 결정.
 S1_RESERVE_PICKS = 10
 S1_KEEP_FAILS = ("price_floor", "price_ceiling", "preferred_or_spac_excluded", "derivative_etf_excluded",
-                 "admin_issue_or_halt_excluded", "pattern_unknown")
+                 "admin_issue_or_halt_excluded", "pattern_unknown") + MA200_FAILS   # [2026-12-12] 200일선 조건도 유지
 # [2026-12-06] 단계 퍼널(표시용): 종목마다 처음 걸린 단계 하나로 센다. 판정은 apply_simple_profile 그대로이고, 아래는 그 결과
 # (fail_reasons / skip_reason)를 단계로 묶기만 한다. S0 = 구조·입력 (S1_KEEP_FAILS + s1_fund_excluded).
 S1_STAGES = (
-    ("S0 구조/입력", tuple(S1_KEEP_FAILS) + ("s1_fund_excluded",)),
+    ("S0 구조/입력", tuple(f for f in S1_KEEP_FAILS if f not in MA200_FAILS) + ("s1_fund_excluded",)),
+    ("S0b 200일선(종가 > MA200)", MA200_FAILS),   # [2026-12-12]
     ("S1 유동성(20일 평균 거래대금)", ("s1_low_turnover",)),
     ("S2 추세(종가 > MA20)", ("s1_below_ma20",)),
     ("S3 과열(MA20 이격 / RSI14)", ("s1_overheated",)),
@@ -2435,6 +2459,17 @@ def evaluate_candidate(code, name, daily_df, config, recent_pick_count=0, daily_
     # [2026-11-13] 인버스/레버리지/선물 ETF 구조적 배제 - 예외 없음(보충으로도 구제되지 않는다).
     if _is_derivative_etf_name(name):
         candidate["fail_reasons"].append("derivative_etf_excluded")
+
+    # [2026-12-12] (user) 종가 > 200일선 필수 (r001 SELECT_ABOVE_MA200, 기본 True). 서버 일봉이 대상일까지 있어야 하고(hist_is_current)
+    # 일봉 200개 미만이면 판단 불가로 제외 (사용자 결정). 보충(fallback)으로 구제되지 않고 s1 에서도 유지된다 (S1_KEEP_FAILS).
+    ma200 = _ma200_of(daily_hist) if hist_is_current else None
+    candidate["ma200"] = ma200
+    candidate["close_ma200_ratio"] = (price / ma200 - 1.0) if ma200 else None
+    if _select_above_ma200():
+        if ma200 is None:
+            candidate["fail_reasons"].append("ma200_unknown")
+        elif not price > ma200:
+            candidate["fail_reasons"].append("below_ma200")
 
     # [2026-08-29] 관리종목/거래정지 구조적 배제 - KIS 주식기본조회(basic_info, g001이
     # search_stock_info로 스냅샷) 기반. basic_info가 없으면(g001을 이 기능 추가 전 버전으로

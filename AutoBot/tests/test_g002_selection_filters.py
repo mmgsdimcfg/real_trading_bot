@@ -241,6 +241,65 @@ class TestSelectionFix20261113(unittest.TestCase):
         self.assertNotIn("derivative_etf_excluded", plain["fail_reasons"])
 
 
+class TestMa200Select20261212(unittest.TestCase):
+    """2026-12-12 (user): close > 200-day MA is a base selection rule (r001 SELECT_ABOVE_MA200, default True)."""
+
+    @staticmethod
+    def _run(closes, name="테스트"):
+        import pandas as pd
+        dates = pd.bdate_range(end="2026-12-11", periods=len(closes))
+        hist = pd.DataFrame({"date": dates, "open": closes, "high": [c * 1.01 for c in closes],
+                             "low": [c * 0.99 for c in closes], "close": closes, "volume": [1e6] * len(closes)})
+        hist["amount"] = hist["close"] * hist["volume"]
+        last = closes[-1]
+        daily = pd.DataFrame({"open": [last], "high": [last * 1.01], "low": [last * 0.99], "close": [last], "volume": [1e6]},
+                             index=[dates[-1]])
+        daily["amount"] = daily["close"] * daily["volume"]
+        cfg = g002.BALANCED_CONFIG.__class__(**{**g002.BALANCED_CONFIG.__dict__, "min_listing_days": 1})
+        return g002.evaluate_candidate("000001", name, daily, cfg, daily_hist=hist)
+
+    def test_ma200_of(self):
+        import pandas as pd
+        self.assertIsNone(g002._ma200_of(pd.DataFrame({"close": [1.0] * 199})))
+        self.assertAlmostEqual(g002._ma200_of(pd.DataFrame({"close": [1.0] * 50 + [2.0] * 200})), 2.0)
+        self.assertIsNone(g002._ma200_of(pd.DataFrame({"close": [1.0] * 199 + [None]})))
+        self.assertIsNone(g002._ma200_of(None))
+
+    def test_evaluate_candidate_fails(self):
+        above = self._run([10000.0] * 199 + [10500.0])
+        self.assertNotIn("below_ma200", above["fail_reasons"])
+        self.assertNotIn("ma200_unknown", above["fail_reasons"])
+        self.assertAlmostEqual(above["close_ma200_ratio"], 10500.0 / above["ma200"] - 1)
+        self.assertIn("below_ma200", self._run([10000.0] * 199 + [9500.0])["fail_reasons"])
+        self.assertIn("below_ma200", self._run([10000.0] * 200)["fail_reasons"])        # equal = not above
+        self.assertIn("ma200_unknown", self._run([10000.0] * 150)["fail_reasons"])      # fewer than 200 bars
+
+    def test_switch_off(self):
+        import r001_define_config as cfg
+        old = getattr(cfg, "SELECT_ABOVE_MA200", True)
+        try:
+            cfg.SELECT_ABOVE_MA200 = False
+            row = self._run([10000.0] * 150)
+            self.assertNotIn("ma200_unknown", row["fail_reasons"])
+            self.assertNotIn("below_ma200", self._run([10000.0] * 199 + [9500.0])["fail_reasons"])
+        finally:
+            cfg.SELECT_ABOVE_MA200 = old
+
+    def test_kept_by_s1_and_not_rescued(self):
+        for reason in g002.MA200_FAILS:
+            self.assertIn(reason, g002.S1_KEEP_FAILS)
+            self.assertIn(reason, g008.FAIL_REASON_DESC)
+            self.assertNotIn(reason, g002.FALLBACK_RELAXABLE_FAIL_REASONS)
+            row = {"fail_reasons": [reason], "close_ma20_ratio": 0.02, "amount_ma20": 5e10}
+            self.assertFalse(g002._fallback_relaxable_row(row))
+            self.assertFalse(g002._fallback_near_miss_row(row))
+        row = {"code": "000001", "name": "테스트", "fail_reasons": ["below_ma200"], "price": 10000.0, "amount_ma20": 5e10,
+               "close_ma20_ratio": 0.02, "rsi14": 55.0, "ind": {"vol_ratio": 1.5}, "soft_flags": []}
+        g002.apply_simple_profile([row])
+        self.assertIn("below_ma200", row["fail_reasons"])
+        self.assertFalse(row.get("eligible"))
+
+
 class TestWeakClose20261119(unittest.TestCase):
     """2026-11-19: the pattern's day-close condition - only a long bearish candle (lower tail < body) or close == low fails."""
 

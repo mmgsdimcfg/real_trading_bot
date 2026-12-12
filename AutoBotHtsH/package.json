@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v1.1.61_001: 차트 이동평균선 기간 설정 (5·20·60·120·200·300·400일 중 선택, 기본 5·20·60·200, 200일선은 3배 굵게) - 지표 설정 창 '이동평균선'",
     "type=style - v1.1.60_003: 제어 창 규칙 매매 카드에서 실제 매매/가상 매매를 상단 '실행 대상'으로 올리고 Normal/Extended '조건값'을 아래로 배치해 Edge AI·VWAP 매매 카드와 정렬 통일",
     "type=fix - v1.1.60_002: (1) 메인 프로세스 시작 시 ord:cancelAll IPC 중복 등록으로 앱 실행이 중단되던 오류 수정 (2) KRX 추가 주문유형(조건부·최유리·IOC·FOK)이 메인 프로세스에서 지정가로 변환되던 문제 수정",
     "type=feat - v1.1.60_001: (1) KIS REST/WS 연결 진단 및 제어창 'API · 연결 진단' 카드 (2) 가상 매매 '규칙 매매' 탭 및 제어창 일일 손실 게이지 · 2중 확인 비상 정지 (3) 주문창 미체결 페이지네이션·전체 취소, 봇 보유 충돌 경고, KRX 추가 주문유형(조건부·최유리·IOC·FOK) 및 지정가 체결 알림 (4) 봇·주문 실시간 알림(팝업·카카오, 기본 꺼짐) 및 목표가 알림(알림 전용) (5) 차트 보유 평단·체결 오버레이, 보유현황 [매도] 프리필, 안전 단축키(Ctrl+K / Alt+1~8), CSV 내보내기, 작업공간 레이아웃 프리셋 (연결된 AutoBot 업데이트 필요)",
@@ -337,7 +338,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.60",
+  "version": "1.1.61",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -391,7 +392,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

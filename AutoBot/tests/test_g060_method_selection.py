@@ -133,6 +133,35 @@ def test_picks_file_roundtrip():
     assert g.name_of(Path("005930_삼성전자_10s.txt"), "_10s.txt") == "삼성전자"
 
 
+def _daily_file(tmp, closes, last_date="20261211"):
+    # [2026-12-12] g001 daily csv: one row per day, the last row = last_date
+    end = pd.Timestamp(last_date)
+    dates = pd.bdate_range(end=end, periods=len(closes)).strftime("%Y%m%d")
+    p = Path(tmp) / "000001_t_daily.csv"
+    pd.DataFrame({"date": dates, "close": closes}).to_csv(p, index=False, encoding="utf-8-sig")
+    return p
+
+
+def test_ma200_state_20261212():
+    # [2026-12-12] (user) VWAP / Edge AI pools keep only close > 200-day MA; < 200 bars / stale file = unknown (dropped)
+    with tempfile.TemporaryDirectory() as tmp:
+        assert g.ma200_state(_daily_file(tmp, [100.0] * 199 + [101.0]), "20261211") == "ok"
+        assert g.ma200_state(_daily_file(tmp, [100.0] * 200), "20261211") == "below_ma200"      # equal = not above
+        assert g.ma200_state(_daily_file(tmp, [100.0] * 199 + [99.0]), "20261211") == "below_ma200"
+        assert g.ma200_state(_daily_file(tmp, [100.0] * 198 + [101.0]), "20261211") == "ma200_unknown"   # 199 bars
+        assert g.ma200_state(_daily_file(tmp, [100.0] * 199 + [101.0], "20261210"), "20261211") == "ma200_unknown"
+        # only the last 200 closes count: an old low price does not lower the average
+        assert g.ma200_state(_daily_file(tmp, [1.0] * 50 + [100.0] * 199 + [99.0]), "20261211") == "below_ma200"
+        assert g.ma200_state(None, "20261211") == "ma200_unknown"
+        assert g.ma200_state(Path(tmp) / "missing.csv", "20261211") == "ma200_unknown"
+
+
+def test_report_lists_ma200_drops_20261212():
+    text = g.render_report("20261211", [], [], [], {}, {}, {}, 0, {}, None, None, {"below_ma200": 7, "ma200_unknown": 2})
+    assert "종가 200일선 이하 7" in text and "판단 불가 2" in text
+    assert "200일선" not in g.render_report("20261211", [], [], [], {}, {}, {}, 0, {}, None, None, None)
+
+
 class G060Test(unittest.TestCase):
     pass
 

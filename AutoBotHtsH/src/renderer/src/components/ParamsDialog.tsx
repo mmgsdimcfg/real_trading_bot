@@ -1,11 +1,13 @@
 // Update log
 // - [2026-11-30] type=refactor (The indicator period dialog moved here from windows/ChartWindow.tsx unchanged - the index window
 //   uses it too)
+// - [2026-12-12] type=feat (user) moving-average lines to draw: 5/20/60/120/200/300/400 check boxes (default 5/20/60/200)
 import { useState } from 'react';
 import { FloatPop } from './FloatPop';
-import { FRACTION_PARAMS, HTS_PARAMS, normalizeParams, type CalcMethod, type IndicatorParams } from '../../../shared/indicators';
+import { FRACTION_PARAMS, HTS_PARAMS, MA_PERIODS, normalizeParams, type CalcMethod, type IndicatorParams } from '../../../shared/indicators';
 
 type NumParam = { [K in keyof IndicatorParams]: IndicatorParams[K] extends number ? K : never }[keyof IndicatorParams];
+type MethodParam = { [K in keyof IndicatorParams]: IndicatorParams[K] extends CalcMethod ? K : never }[keyof IndicatorParams];
 const PARAM_FIELDS: [NumParam, string][] = [
   ['bbPeriod', '볼린저 기간'],
   ['bbMult', '볼린저 배수(σ)'],
@@ -41,16 +43,29 @@ const PARAM_FIELDS: [NumParam, string][] = [
 ];
 /** fractional parameters (step / minimum) */
 const FRACTION: Partial<Record<NumParam, number>> = FRACTION_PARAMS;
-const METHOD_FIELDS: ['rsiMethod' | 'adxMethod', string][] = [
+const METHOD_FIELDS: [MethodParam, string][] = [
   ['rsiMethod', 'RSI 계산'],
   ['adxMethod', 'ADX 계산'],
 ];
 
 export function ParamsDialog({ value, onSave, onClose }: { value: IndicatorParams; onSave: (p: IndicatorParams) => void; onClose: () => void }) {
-  const [p, setP] = useState<IndicatorParams>(value);
+  const [p, setP] = useState<IndicatorParams>(() => normalizeParams(value)); // [2026-12-12] a saved set without maPeriods gets the default
   return (
     <FloatPop tag="div" className="popover params" onMouseDown={(e) => e.stopPropagation()}>
       <h4>지표 기간 설정</h4>
+      <div className="params-ma">
+        <span>이동평균선</span>
+        {MA_PERIODS.map((n) => (
+          <label key={n}>
+            <input
+              type="checkbox"
+              checked={p.maPeriods.includes(n)}
+              onChange={(e) => setP({ ...p, maPeriods: e.target.checked ? [...p.maPeriods, n].sort((a, b) => a - b) : p.maPeriods.filter((x) => x !== n) })}
+            />
+            {n}
+          </label>
+        ))}
+      </div>
       <div className="params-grid">
         {PARAM_FIELDS.map(([k, label]) => (
           <label key={k}>

@@ -14,6 +14,8 @@
  *   when it would fall into that block (the two overlapped); an alert note box wraps its lines to about 42 % of the pane width
  *   instead of one line as wide as the longest reason; the hovered bar's value box of the price pane sits next to that bar (above
  *   its high, else below its low) and every value box has a solid leader line to the point it describes
+ * - [2026-12-12] type=feat - (user) MA lines = the periods computed (params.maPeriods, default 5/20/60/200, up to 400), the 200 line
+ *   3x as thick (.ind-ma-thick); colors --ma-5..7 for 200 / 300 / 400
  * - [2026-11-24] type=feat - line name tags also show the line's latest visible value (e.g. "MA5 70,450")
  * - [2026-11-24] type=feat - props.lineLabels: name tags (MA5 / VWAP / 볼린저 중 / 엔벨 / 채널 / 전환 / 기준) on the price-pane lines,
  *   placed by lineLabels.ts where they cover no candle, other line, legend or tag
@@ -89,7 +91,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
 import { placeLineLabels, placeNoteBox, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
-import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_PERIODS, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
+import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, MA_THICK, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
@@ -116,7 +118,9 @@ const KST = 9 * 3600000;
 const MIN_BARS = 10;
 
 /** [2026-11-19] grey ramp (theme tokens): the short average is the brightest; red / blue belong to the candles */
-export const MA_COLORS: Record<number, string> = { 5: 'var(--ma-1)', 20: 'var(--ma-2)', 60: 'var(--ma-3)', 120: 'var(--ma-4)' };
+export const MA_COLORS: Record<number, string> = { 5: 'var(--ma-1)', 20: 'var(--ma-2)', 60: 'var(--ma-3)', 120: 'var(--ma-4)', 200: 'var(--ma-5)', 300: 'var(--ma-6)', 400: 'var(--ma-7)' };
+/** [2026-12-12] the MA periods computed for this chart (params.maPeriods), ascending */
+const maKeys = (S: IndicatorSet): number[] => (S.ma ? Object.keys(S.ma).map(Number).sort((a, b) => a - b) : []);
 /** colours of the price-pane overlays (legend chips) - the lines themselves are styled by the .ind-* classes */
 export const OVERLAY_COLOR = { bb: '#9ca3af', vwap: '#a78bfa', tenkan: '#f59e0b', kijun: '#10b981', env: '#2aa1c9', donchian: '#b07cf2' } as const;
 
@@ -650,7 +654,7 @@ export function PriceChart(props: Props) {
       vMax = Math.max(vMax, s.b.v);
       if (S.bb) (take(S.bb.upper[s.i]), take(S.bb.lower[s.i]));
       if (S.ichimoku) (take(S.ichimoku.senkouA[s.i]), take(S.ichimoku.senkouB[s.i]), take(S.ichimoku.kijun[s.i]));
-      if (S.ma) for (const p of MA_PERIODS) take(S.ma[p][s.i]);
+      for (const p of maKeys(S)) take(S.ma![p][s.i]);
       if (S.vwap) take(S.vwap[s.i]);
       if (S.env) (take(S.env.upper[s.i]), take(S.env.lower[s.i]));
       if (S.donchian) (take(S.donchian.upper[s.i]), take(S.donchian.lower[s.i]));
@@ -724,7 +728,7 @@ export function PriceChart(props: Props) {
     const pts = (s: Series | undefined) => slots.map((sl) => [sl.x, s?.[sl.i]] as [number, number | undefined]);
     const overlay: PaneLine[] = [];
     let cloudPaths: { up: string; dn: string } | null = null;
-    if (S.ma) for (const p of MA_PERIODS) overlay.push({ color: MA_COLORS[p], d: line(pts(S.ma[p]), sy) });
+    for (const p of maKeys(S)) overlay.push({ color: MA_COLORS[p], cls: p === MA_THICK ? 'ind-ma-thick' : undefined, d: line(pts(S.ma![p]), sy) });
     // [2026-11-19] Bollinger: a faint band between upper and lower instead of two more curves, the mid line stays
     let bandPath = '';
     if (S.bb) {
@@ -750,7 +754,7 @@ export function PriceChart(props: Props) {
     }
     // [2026-11-24] the named lines for the name tags (props.lineLabels)
     const named: { name: string; s: Series; color?: string; cls?: string }[] = [];
-    if (S.ma) for (const p of MA_PERIODS) named.push({ name: `MA${p}`, s: S.ma[p], color: MA_COLORS[p] });
+    for (const p of maKeys(S)) named.push({ name: `MA${p}`, s: S.ma![p], color: MA_COLORS[p] });
     if (S.bb) named.push({ name: '볼린저 중', s: S.bb.mid, color: OVERLAY_COLOR.bb });
     if (S.vwap) named.push({ name: 'VWAP', s: S.vwap, color: OVERLAY_COLOR.vwap });
     if (S.env) named.push({ name: '엔벨 상', s: S.env.upper, color: OVERLAY_COLOR.env }, { name: '엔벨 하', s: S.env.lower, color: OVERLAY_COLOR.env });
@@ -1678,7 +1682,7 @@ function PriceTag({ x, y, text, cls, sub }: { x: number; y: number; text: string
 /** price-pane overlay values at bar i, one row per group: MAs / Bollinger + VWAP / envelope + channel + SAR / Ichimoku */
 function legendRows(S: IndicatorSet, P: IndicatorParams, i: number): Legend[][] {
   const rows: Legend[][] = [];
-  if (S.ma) rows.push(MA_PERIODS.map((p) => ({ label: `MA${p}`, color: MA_COLORS[p], value: S.ma![p][i], digits: 0 })));
+  if (S.ma && maKeys(S).length) rows.push(maKeys(S).map((p) => ({ label: `MA${p}`, color: MA_COLORS[p], value: S.ma![p][i], digits: 0 })));
   const C = OVERLAY_COLOR;
   const r2: Legend[] = [];
   if (S.bb) r2.push({ label: `볼린저(${P.bbPeriod},${P.bbMult}) 상`, color: C.bb, value: S.bb.upper[i], digits: 0 }, { label: '중', value: S.bb.mid[i], digits: 0 }, { label: '하', value: S.bb.lower[i], digits: 0 });
@@ -1765,7 +1769,7 @@ export function IndicatorLines({ S, i }: { S: IndicatorSet; i: number }) {
   const v = (s: Series | undefined, d = 1) => fmtNum(s?.[i], d);
   return (
     <>
-      {S.ma && <div className="pc-ind">{MA_PERIODS.map((p) => `MA${p} ${v(S.ma![p], 0)}`).join(' · ')}</div>}
+      {S.ma && maKeys(S).length > 0 && <div className="pc-ind">{maKeys(S).map((p) => `MA${p} ${v(S.ma![p], 0)}`).join(' · ')}</div>}
       {S.bb && (
         <div className="pc-ind">
           BB 상 {v(S.bb.upper, 0)} · 중 {v(S.bb.mid, 0)} · 하 {v(S.bb.lower, 0)}
