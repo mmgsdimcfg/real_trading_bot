@@ -771,3 +771,109 @@ class HistorySourceTest(Base):
         r.history_source = lambda code, now: None
         r.on_symbol("005930", "삼성전자", self.at("11:01"), full.iloc[-29:], float(full["close"].iloc[-1]))
         self.assertEqual(r.sym_state["005930"]["stage"], "no_history")
+
+
+class HeldPollTest(Base):
+    """[2026-12-12] (user, paper review 12/09-12/11) poll_held: the watched paper positions' tp / sl from the KRX quote between two
+    r003 turns (the stops filled 0.49 %p past the stop when only the 1.5-2.5 min turn looked at them); Codex review fixes"""
+
+    def opened(self, *codes):
+        r = self.runner()
+        for c in codes:
+            r.on_symbol(c, "x", self.at("09:30"), frame(30), 10300.0)
+        self.assertEqual(set(codes), set(r.positions))
+        return r
+
+    def test_stale_position_is_quoted_and_stopped_without_a_new_entry(self):
+        r = self.opened("010060")
+        r.held_quote_source = mock.Mock(return_value=10000.0)
+        self.assertEqual(r.poll_held(self.at("09:30", 15)), 0)          # looked at 10 s ago
+        r.held_quote_source.assert_not_called()
+        self.assertEqual(r.poll_held(self.at("09:30", 25)), 1)
+        last = self.records()[-1]
+        self.assertEqual((last["event"], last["reason"]), ("EXIT", "sl"))
+        self.assertNotIn("010060", r.positions)
+        self.assertEqual(sum(1 for x in self.records() if x["event"] == "ENTRY"), 1)
+
+    def test_stop_from_the_poll_blocks_a_same_day_re_entry(self):
+        r = self.opened("010060")
+        r.held_quote_source = mock.Mock(return_value=10000.0)
+        self.assertEqual(r.poll_held(self.at("09:31")), 1)
+        self.assertIn("010060", r.sl_today)
+        r.on_symbol("010060", "x", self.at("09:45"), frame(45), 10450.0)  # a new trigger bar on the turn
+        self.assertNotIn("010060", r.positions)
+        self.assertEqual(r.sym_state["010060"]["stage"], "sl_today")
+
+    def test_price_inside_the_band_keeps_the_position_and_resets_the_clock(self):
+        r = self.opened("010060")
+        r.held_quote_source = mock.Mock(return_value=10300.0)
+        self.assertEqual(r.poll_held(self.at("09:31")), 1)
+        self.assertIn("010060", r.positions)
+        self.assertEqual(r.poll_held(self.at("09:31", 10)), 0)          # looked at 5 s ago
+        self.assertEqual(r.held_quote_source.call_count, 1)
+
+    def test_turn_mark_is_left_for_poll_orphans(self):
+        r = self.opened("010060", "010061")
+        r._eval_at.pop("010061")                                         # not looked at by this turn yet
+        mark = r._eval_at["010060"]
+        r.held_quote_source = mock.Mock(return_value=10300.0)
+        r.held_poll_max = 2
+        self.assertEqual(r.poll_held(self.at("09:31")), 2)
+        self.assertEqual(r._eval_at["010060"], mark)
+        self.assertNotIn("010061", r._eval_at)
+
+    def test_oldest_first_and_at_most_max_quotes_per_call(self):
+        r = self.opened("010060", "010061", "010062")
+        r.sym_state["010061"]["at"] = self.at("09:20").isoformat()
+        r.held_quote_source = mock.Mock(return_value=10300.0)
+        self.assertEqual(r.poll_held(self.at("09:31")), 1)               # HELD_POLL_MAX = 1
+        r.held_quote_source.assert_called_once_with("010061")
+
+    def test_failed_request_counts_then_waits_quote_retry(self):
+        r = self.opened("010060", "010061")
+        r.sym_state["010060"]["at"] = self.at("09:20").isoformat()
+        r.held_quote_source = mock.Mock(side_effect=lambda c: None if c == "010060" else 10300.0)
+        self.assertEqual(r.poll_held(self.at("09:31")), 0)              # the one request of this call failed
+        self.assertEqual(r.poll_held(self.at("09:31", 10)), 1)          # 010060 waits QUOTE_RETRY_S: 010061 is picked
+        self.assertEqual(r.held_quote_source.call_args_list[-1], mock.call("010061"))
+        r.held_quote_source.side_effect = lambda c: 10300.0
+        self.assertEqual(r.poll_held(self.at("09:32", 10)), 1)          # 65 s later: 010060 is asked again
+        self.assertEqual(r.held_quote_source.call_args_list[-1], mock.call("010060"))
+
+    def test_window_source_and_collector_positions(self):
+        r = self.opened("010060")
+        r.quote_source = mock.Mock(return_value=10000.0)                 # the close quote is not used intraday
+        self.assertEqual(r.poll_held(self.at("09:40")), 0)
+        r.held_quote_source = mock.Mock(return_value=10000.0)
+        self.assertEqual(r.poll_held(self.at("08:55")), 0)
+        self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 30)), 0)   # HELD_POLL_END
+        r.positions["010060"]["group"] = "collector"                     # poll_collector reads its tick file
+        self.assertEqual(r.poll_held(self.at("09:40")), 0)
+        r.held_quote_source.assert_not_called()
+        r.quote_source.assert_not_called()
+        r.positions["010060"]["group"] = "watch"
+        self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 29)), 1)
+
+    def test_answer_after_the_poll_end_is_not_used(self):
+        # [2026-12-12 Codex re-review] a request started at 15:19:29 whose answer comes 5 s later is not judged
+        r = self.opened("010060")
+        clock = iter([100.0, 105.0])
+        r.held_quote_source = mock.Mock(return_value=10000.0)
+        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 29)), 0)
+        self.assertIn("010060", r.positions)
+        r.held_quote_source.assert_called_once()
+
+    def test_exit_is_stamped_with_the_answer_time(self):
+        r = self.opened("010060")
+        clock = iter([100.0, 102.0])
+        r.held_quote_source = mock.Mock(return_value=10000.0)
+        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: next(clock)):
+            self.assertEqual(r.poll_held(self.at("09:40", 0)), 1)
+        self.assertEqual(self.records()[-1]["ts"], "2026-11-12T09:40:02")
+
+    def test_quote_error_never_raises(self):
+        r = self.opened("010060")
+        r.held_quote_source = mock.Mock(side_effect=RuntimeError("net"))
+        self.assertEqual(r.poll_held(self.at("09:40")), 0)
+        self.assertIn("010060", r.positions)

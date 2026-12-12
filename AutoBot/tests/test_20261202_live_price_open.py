@@ -64,5 +64,32 @@ class LivePriceAtOpen(unittest.TestCase):
         self.assertEqual(calls, ["J"])
 
 
+
+@unittest.skipIf(r003 is None, "r003 needs the broker SDK")
+class HeldPaperQuote(unittest.TestCase):
+    """[2026-12-12] (Codex review) r022 poll_held's KRX quote: None before the day's first KRX print (the previous close)"""
+
+    def _q(self, df):
+        with mock.patch.object(r003.dsf, "inquire_price", return_value=df) as m:
+            px = r003._krx_live_quote_for_paper("500")
+        self.assertEqual(m.call_args.kwargs["fid_cond_mrkt_div_code"], "J")
+        self.assertEqual(m.call_args.kwargs["fid_input_iscd"], "000500")
+        return px
+
+    def test_no_print_yet_is_none(self):
+        self.assertIsNone(self._q(quote(244000, 0)))
+
+    def test_traded_quote_is_used(self):
+        self.assertEqual(self._q(quote(255500, 120)), 255500)
+
+    def test_prpr_only_answer_is_used_like_fetch_live_price(self):
+        self.assertEqual(self._q(pd.DataFrame([{"prpr": "255000", "acml_vol": "10"}])), 255000)
+
+    def test_empty_or_error_is_none(self):
+        self.assertIsNone(self._q(pd.DataFrame()))
+        with mock.patch.object(r003.dsf, "inquire_price", side_effect=RuntimeError("net")):
+            self.assertIsNone(r003._krx_live_quote_for_paper("000500"))
+
+
 if __name__ == "__main__":
     unittest.main()

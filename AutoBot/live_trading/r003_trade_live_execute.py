@@ -3451,6 +3451,28 @@ def _krx_quote_for_paper(code: str) -> float | None:
         return None
 
 
+def _krx_live_quote_for_paper(code: str) -> float | None:
+    """[2026-12-12] r022 poll_held (Edge AI paper tp / sl between two turns): the KRX quote only once the day has a KRX print
+    (Codex review: before it KIS answers the previous close with volume 0, see fetch_live_price). J market only; None otherwise"""
+    try:
+        df = dsf.inquire_price(env_dv=KIS_ENV_DV, fid_cond_mrkt_div_code="J", fid_input_iscd=str(code).zfill(6))
+        if df is None or df.empty:
+            return None
+        row = df.iloc[-1]
+        if _quote_has_no_trade(row):
+            return None
+        for key in ("stck_prpr", "prpr"):   # [2026-12-12 Codex re-review] the same price keys as fetch_live_price
+            try:
+                v = float(row.get(key))
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                return v
+        return None
+    except Exception:
+        return None
+
+
 def _make_rule_paper_runner(date_str: str):
     """[2026-12-11] Rule trade paper runner (r033) - None unless r001 RULE_PAPER_MODE == "paper" (or today's open positions remain)."""
     try:
@@ -3559,7 +3581,8 @@ def _make_edge_only_runner(date_str: str):
         runner.history_source = _MINUTE_HISTORY.get
         # [2026-12-08] (review 20261208) the regular close of a symbol without a tick file: the KRX quote (= the close from 15:30 on)
         runner.quote_source = _krx_quote_for_paper
-        runner.collector_poll_s = float(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_POLL_SECONDS", 5) or 0)
+        runner.held_quote_source = _krx_live_quote_for_paper   # [2026-12-12] poll_held: tp / sl between two turns
+        runner.collector_poll_s =float(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_POLL_SECONDS", 5) or 0)
         log(f"  [EDGE ONLY   ] paper mode enabled (no orders) | min_prob={EDGE_ONLY_MIN_PROB} "
             f"max_positions={EDGE_ONLY_MAX_POSITIONS} max_entries={EDGE_ONLY_MAX_ENTRIES_PER_DAY} | "
             f"collector={'on' if collector else 'off'}"
@@ -9637,6 +9660,16 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 # [2026-12-08 Codex] right after a yield the due re-check is taken first (the flow waits come in the next step)
                 if api.buy_flow_waits and not _fl_yield:   # [2026-12-06] rule buys waiting for trade flow: every symbol step
                     _poll_flow_waits()
+                # [2026-12-12] (user, Edge AI paper review 12/09-12/11) the watched paper positions' tp / sl between two symbol
+                # steps (KRX quote at most every r022 HELD_POLL_S per symbol, HELD_POLL_MAX per step) - before, only once a turn.
+                # [2026-12-12 Codex review] never while a rule re-check waits (a slow paper quote must not push it past its deadline)
+                if edge_only is not None and not _fl_yield and not _scan.pending and is_regular_session(datetime.now()):
+                    _eo_held = getattr(edge_only, "poll_held", None)
+                    if callable(_eo_held):
+                        try:
+                            _eo_held(datetime.now())
+                        except Exception as exc:
+                            log(f"  [EDGE ONLY   ] held poll error: {exc}")
                 _next = _scan.next()
                 for _dc, _dr in _scan.dropped:
                     log(f"  [BUY RECHECK ] {_sym_label(_dc)} | 재확인 안 함 | {_dr}")

@@ -192,6 +192,7 @@ import csv
 import json
 import math
 import re
+import time  # [2026-12-12] poll_held: the elapsed time of a quote request
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -921,6 +922,72 @@ class EdgeOnlyRunner:
                            group=pos.get("group", "watch"))
         return n
 
+    HELD_POLL_S = 15.0   # [2026-12-12] a held watched paper position is looked at least this often between two r003 turns
+    HELD_POLL_MAX = 1    # [2026-12-12] KIS quote requests per poll_held call (r003 calls it between two symbol steps; Codex review: 2 -> 1)
+    HELD_POLL_END = dt_time(15, 19, 30)   # [2026-12-12 Codex review] a slow quote (GET timeout 3 + 10 s) must not end after 15:20
+
+    def poll_held(self, now: datetime) -> int:
+        """[2026-12-12] (user, paper review 12/09-12/11) a watched paper position was looked at only when r003's 1.5-2.5 min turn
+        reached it, and those symbols have no tick file: 48 stops filled 0.49 %p past the stop on average (first breach -> exit
+        median 143 s). r003 calls this between two symbol steps: the watched positions not looked at for HELD_POLL_S (the last
+        on_symbol time, sym_state "at") get the KRX quote (held_quote_source = r003 KIS inquire-price J, None while the day has no
+        KRX print - Codex review: the 09:00 quote can be the previous close) and the same exit check (tp / sl / time) through
+        on_symbol without bars - no entries. Regular session 09:00 - HELD_POLL_END only: the quote is the KRX price; the NXT
+        sessions keep the turn / NXT tick files. Oldest first, at most HELD_POLL_MAX quote requests per call (a failed request
+        counts too); a symbol whose quote failed waits QUOTE_RETRY_S (_quote_price) and is not picked meanwhile. _eval_at (the
+        turn's "looked at" mark that poll_orphans skips on) is left as it was (Codex review: a newer tick-file print must still
+        be read at the turn's end). Collector positions are left to poll_collector (tick files). Returns how many positions were
+        checked. Never raises."""
+        try:
+            src = getattr(self, "held_quote_source", None)
+            if not self.positions or not callable(src):
+                return 0
+            if not (dt_time(9, 0) <= now.time() < self.HELD_POLL_END):
+                return 0
+            every = float(getattr(self, "held_poll_s", self.HELD_POLL_S) or 0.0)
+            cap = int(getattr(self, "held_poll_max", self.HELD_POLL_MAX) or 0)
+            if every <= 0 or cap <= 0:
+                return 0
+            wait = self.__dict__.get("_quote_next") or {}
+            due = []
+            for code, pos in list(self.positions.items()):
+                if pos.get("group", "watch") != "watch":
+                    continue
+                if wait.get(code) is not None and now < wait[code]:
+                    continue
+                at = (self.sym_state.get(code) or {}).get("at")
+                try:
+                    age = (pd.Timestamp(now) - pd.Timestamp(at)).total_seconds() if at else float("inf")
+                except Exception:
+                    age = float("inf")
+                if age >= every:
+                    due.append((-age, code))
+            n = 0
+            for _, code in sorted(due)[:cap]:
+                pos = self.positions.get(code)
+                if pos is None:
+                    continue
+                t0 = time.monotonic()
+                px = self._quote_price(code, now, src)
+                if px is None:
+                    continue
+                # [2026-12-12 Codex re-review] judged at the answer's time: an answer that came after HELD_POLL_END is not used
+                # (the GET timeouts do not bound the whole request; the session close is session_close()'s job)
+                at = now + timedelta(seconds=max(0.0, time.monotonic() - t0))
+                if at.time() >= self.HELD_POLL_END:
+                    return n
+                n += 1
+                had, seen = code in self._eval_at, self._eval_at.get(code)
+                self.on_symbol(code, pos.get("name") or self.name_of(code), at, None, px, group="watch")
+                if had:
+                    self._eval_at[code] = seen
+                else:
+                    self._eval_at.pop(code, None)
+            return n
+        except Exception as exc:  # never break r003's symbol loop
+            self._safe_log(f"{TAG} held poll error: {type(exc).__name__}: {exc}")
+            return 0
+
     def _fresh_price(self, code: str, now: datetime, max_age_s: float = PRICE_FRESH_S) -> float | None:
         """[2026-11-25] the last price seen for the symbol when it is at most max_age_s old (None otherwise)"""
         st = self.sym_state.get(code) or {}
@@ -963,10 +1030,10 @@ class EdgeOnlyRunner:
 
     QUOTE_RETRY_S = 60.0   # [2026-12-08 Codex] a failed quote of a symbol is not asked again within this (KIS rate limit)
 
-    def _quote_price(self, code: str, now: datetime) -> float | None:
+    def _quote_price(self, code: str, now: datetime, src=None) -> float | None:
         """[2026-12-08] the KRX quote from quote_source (r003: KIS inquire-price), None without it / on any failure / while a
-        failed quote of the symbol is less than QUOTE_RETRY_S old"""
-        src = getattr(self, "quote_source", None)
+        failed quote of the symbol is less than QUOTE_RETRY_S old. [2026-12-12] src: another source (poll_held: held_quote_source)"""
+        src = src if src is not None else getattr(self, "quote_source", None)
         if not callable(src):
             return None
         wait = self.__dict__.setdefault("_quote_next", {})
