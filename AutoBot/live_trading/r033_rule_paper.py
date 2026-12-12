@@ -902,8 +902,12 @@ def _strategy_config_from_cfg(cfg) -> Any:
     )
 
 
-def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False, config: Any = None):
-    """Create live RulePaperRunner for r003, or None when disabled and no open positions remain."""
+def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False, config: Any = None,
+                live_on: bool | None = None):
+    """Create live RulePaperRunner for r003, or None when disabled and no open positions remain.
+    [2026-12-12] (user: 가상 or 실전, one of the two as the Edge AI trade) live_on (r003: rule buys on, RULE_BUY_ENABLED; None = r001
+    RULE_BUY_ENABLED): RULE_PAPER_MODE "paper" with live rule orders on -> no new paper buys, today's open paper positions are
+    only closed (close_only); none open -> None. Was (2026-12-11): 실전+가상 병행."""
     try:
         strategy_mode = str(getattr(cfg, "TRADING_STRATEGY_MODE", "normal")).strip().lower()
         if strategy_mode == "edge":
@@ -917,11 +921,16 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         mode = str(getattr(cfg, "RULE_PAPER_MODE", "off")).strip().lower()
         day_close = bool(getattr(cfg, "DAY_CLOSE_ENABLED", True))
         close_only = False
+        if live_on is None:
+            live_on = bool(getattr(cfg, "RULE_BUY_ENABLED", True))
+        if mode == "paper" and live_on:
+            mode = "live"       # [2026-12-12] the real rule trade runs: the paper book only closes what it holds (not METHOD_OFF_HOLDS)
+            log(f"{TAG} 규칙 실전 매매 켜짐 ({variant}) - 가상 신규 매수 없음 (가상 or 실전), 오늘 열린 가상 보유만 청산")
         if mode != "paper":
             ledger = out_dir / f"{FILE_PREFIX}_{variant}_paper_{date_str}.jsonl"
             if not open_codes_in(ledger):
                 return None
-            if bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
+            if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
                 log(f"{TAG} 규칙 가상 매매 꺼짐 ({variant}) - 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
                 return None
             log(f"{TAG} rule paper off ({variant}) - closing today's open paper position(s) only")
@@ -948,9 +957,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             else None
         )
         if not close_only:
-            live_on = bool(getattr(cfg, "RULE_BUY_ENABLED", True))
             log(
-                f"{TAG} paper mode enabled ({variant}, {'실전+가상 병행' if live_on else '가상 단독, 주문 없음'}) "
+                f"{TAG} paper mode enabled ({variant}, 가상 단독, 주문 없음) "
                 f"| out={runner.out_path}"
             )
         return runner

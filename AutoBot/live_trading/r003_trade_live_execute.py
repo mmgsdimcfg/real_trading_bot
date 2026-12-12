@@ -3480,7 +3480,9 @@ def _make_rule_paper_runner(date_str: str):
         from r033_rule_paper import make_runner
         _rr = make_runner(_cfg_rp, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
                           nxt=bool(nxt_trading_for("rule") or nxt_pre_trading_for("rule")),
-                          config=SHARED_STRATEGY_CONFIG)
+                          config=SHARED_STRATEGY_CONFIG,
+                          # [2026-12-12] (user: 가상 or 실전) real rule buys on -> the rule paper book buys nothing new
+                          live_on=bool(RULE_BUY_ENABLED) and str(TRADING_STRATEGY_MODE).lower() != "edge")
         if _rr is not None:
             _paper_trade_sessions(_rr, "rule")
             _rr.targets = _METHOD_TARGETS["rule"]
@@ -3499,7 +3501,9 @@ def _make_vwap_paper_runner(date_str: str):
         from r029_vwap_trade import make_runner
         # [2026-12-07] (user 2026-12-07) paper NXT follows the VWAP 매매 시간 (as the live VWAP buys / the Edge AI paper runner)
         _vr = make_runner(_cfg_vw, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
-                          nxt=bool(nxt_trading_for(r023.VWAP) or nxt_pre_trading_for(r023.VWAP)))
+                          nxt=bool(nxt_trading_for(r023.VWAP) or nxt_pre_trading_for(r023.VWAP)),
+                          # [2026-12-12] (user: 가상 or 실전) real VWAP orders on -> the paper book buys nothing new
+                          live_on=_vwap_live_config_ok()[0])
         if _vr is not None:
             _paper_trade_sessions(_vr, r023.VWAP)   # [2026-12-09] 프리 / 정규장 / 애프터 of VWAP
             _vr.targets = _METHOD_TARGETS["vwap"]  # [2026-11-27] VWAP_TARGET_CODES: new paper entries only on listed codes

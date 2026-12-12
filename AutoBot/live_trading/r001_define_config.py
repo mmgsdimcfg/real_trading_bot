@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-12] type=change owner=claude
+#     summary: (사용자 결정 "가상 or 실전 하나만") 규칙 / VWAP 매매도 Edge AI 처럼 실전이 켜지면 가상은 새로 사지 않음 (r029 / r033
+#       make_runner live_on, r003 전달) - RULE_PAPER_MODE / VWAP_TRADE_LIVE_ORDERS 설명 갱신. VWAP_TRADE_MAX_POSITIONS 는 r016 set 5.
+#     impact: r003 재시작 후. 실주문 경로 무변경
+#     compatibility: breaking (실전 켜짐이면 규칙 / VWAP 가상 장부에 새 매수 없음)
 # - [2026-12-12] type=docs owner=claude
 #     summary: (사용자 요청) VWAP_TRADE_LIVE_ORDERS 설명 정정 - 실주문이 켜져 있어도 VWAP 가상 매매는 같은 신호 / 대상 종목으로 나란히 산다
 #       (2026-12-07 부터의 실제 동작, r029 make_runner). 예전 문구 "켜져 있는 동안 가상 매매는 새로 사지 않는다" 는 틀린 설명이었음.
@@ -1679,7 +1684,8 @@ RULE_BUY_ENABLED = True
 # [2026-12-11] 규칙 매매 실시간 가상 매매 모드 ("off" | "paper", r033_rule_paper.py).
 # "paper" = 실제 주문 없이 현재 RULE_TRADE_VARIANT(normal/extended) 조건값으로 실시간 가상 매수·매도를 수행하고
 # runtime/data/live_runtime/rule_<variant>_paper_<날짜>.jsonl 에 기록한다.
-# RULE_BUY_ENABLED=True 와 함께 켜면 실전+가상 병행, False 와 함께 켜면 규칙 가상 단독으로 동작한다. r003 재시작 후 적용.
+# RULE_BUY_ENABLED=False 와 함께 켜면 규칙 가상 단독으로 동작한다. [2026-12-12 사용자 "가상 or 실전 하나만"] RULE_BUY_ENABLED=True
+# (실전)면 가상은 새로 사지 않고 오늘 열린 가상 보유만 청산한다 (2026-12-11~12-12 는 실전+가상 병행). r003 재시작 후 적용.
 RULE_PAPER_MODE = "off"               # "off" | "paper"
 # [2026-11-27] 매매법별 대상 종목 (사용자 요청: 매매법마다 대상 종목을 따로 지정, Codex 검토). 종목코드 6자리 문자열의 목록.
 #   빈 목록 = 지금까지와 같음(그 매매법이 보던 범위 전체: 감시 종목, Edge AI 가상은 수집기 종목 포함).
@@ -1811,9 +1817,9 @@ VWAP_TRADE_NO_REENTRY_AFTER_SL = True         # 당일 손절된 종목은 그�
 VWAP_TRADE_MIN_OPEN_GAP_PCT = 1.0
 VWAP_TRADE_TICK_TRIGGER = False
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
-#   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-07 사용자
-#   "실매수와 가상 병행"] 켜져 있어도 VWAP 가상 매매(r029)는 같은 신호 / 같은 대상 종목(VWAP_TARGET_CODES)으로 나란히 산다 (비교용,
-#   한도는 따로: 가상 VWAP_TRADE_MAX_* / 실제 VWAP_LIVE_*). (예전 2026-11-27~12-06: 켜져 있는 동안 가상은 새로 사지 않음)
+#   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-12 사용자
+#   "가상 or 실전 하나만" (Edge AI 와 같은 구성)] 실주문이 켜져 있는 동안 VWAP 가상 매매(r029)는 새로 사지 않는다 - 오늘 열린 가상
+#   보유만 청산. (2026-12-07~12-12 에는 "실매수와 가상 병행" 으로 같은 신호 / 대상 종목(VWAP_TARGET_CODES)으로 나란히 샀음)
 #   매수: 정규장(KRX) 매도1호가 지정가 1건(분할·재주문 없음),
 #   VWAP_LIVE_UNFILLED_CANCEL_SECONDS 안에 다 체결되지 않으면 잔량 취소. 매도: VWAP_TRADE_TP_PCT / SL_PCT / HORIZON_MIN / 15:20.
 #   한도에 닿으면 그날 VWAP 신규 매수 중단(이미 산 수량의 청산은 계속). 규칙 매매와 동시 보유 종목 수(MAX_OPEN_POSITIONS)는 함께 센다.

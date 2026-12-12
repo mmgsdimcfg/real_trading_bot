@@ -27,6 +27,12 @@ app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-12] type=change owner=claude
+    summary: 사용자 결정(가상 or 실전 하나만, Edge AI 와 같은 구성) - make_runner(live_on): VWAP 실주문이 실제로 켜져 있으면
+      (r003 _vwap_live_config_ok, None = r001 VWAP_TRADE_LIVE_ORDERS) 가상 매매는 새로 사지 않는다 - 오늘 열린 가상 보유만 청산
+      (close_only), 없으면 러너 없음. 2026-12-07 의 "실매수와 가상 병행" 을 되돌림 (그 전 2026-11-27 동작).
+    impact: live paper (r003 재시작 후). 실주문 경로 무변경
+    compatibility: breaking (실매수 켜짐이면 vwap_paper_<날짜>.jsonl 에 새 ENTRY 없음)
 - [2026-12-08] type=feat owner=claude
     summary: edge_scorer (r003 이 넣음): VWAP 신호가 통과한 봉에서 Edge AI 확률을 계산해 트레이스 행에 edge_prob / edge_thr /
       edge_trig / edge_bar / edge_model 로 같이 기록 (사용자 요청: VWAP 매매 매수 확률 구간별). 판정에는 쓰지 않음
@@ -566,7 +572,8 @@ def nxt_windows_from_config(cfg) -> dict:
             "nxt_after": {"entry_start": g("VWAP_NXT_AFTER_ENTRY_START", _t(15, 35)), "entry_end": g("VWAP_NXT_AFTER_ENTRY_END", _t(19, 30))}}
 
 
-def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False):
+def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False,
+                live_on: bool | None = None):
     """The runner r003 uses, or None. VWAP_TRADE_MODE "paper" -> trading; "off" with today's paper positions still open -> a
     close-only runner (they still get their exits); otherwise None. Earlier days' open positions are closed first. Never raises.
     [2026-12-07] nxt: the VWAP 매매 시간 = 프리 / 애프터 (r003 nxt_trading_for("vwap")) - paper buys / exits in the NXT sessions too,
@@ -579,10 +586,14 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         r022.settle_earlier_days(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
                                  day_close, prefix=FILE_PREFIX)
         close_only = False
-        # [2026-12-07] (user 2026-12-07 "실매수와 가상 병행") live orders on no longer stop the paper buys: the paper book runs beside
-        # the real VWAP orders (regular / NXT pre / after), so the two can be compared. Was: live on -> no new paper buys (2026-11-27)
-        if mode == "paper" and bool(getattr(cfg, "VWAP_TRADE_LIVE_ORDERS", False)):
-            log(f"{TAG} VWAP live orders on - paper trading runs beside them (same signal, no orders)")
+        # [2026-12-12] (user: 가상 or 실전, one of the two as the Edge AI trade) live orders on -> no new paper buys, today's open paper
+        # positions are only closed. live_on = r003's own check (_vwap_live_config_ok); None = the r001 switch alone.
+        # (2026-12-07..12-12 the paper book bought beside the real orders; before that, 2026-11-27, as now)
+        if live_on is None:
+            live_on = bool(getattr(cfg, "VWAP_TRADE_LIVE_ORDERS", False))
+        if mode == "paper" and live_on:
+            mode = "live"
+            log(f"{TAG} VWAP live orders on - no new paper buys (가상 or 실전), today's open paper positions are closed only")
         if mode != "paper":
             if not r022.open_codes_in(out_dir / f"{FILE_PREFIX}_{date_str}.jsonl"):
                 return None

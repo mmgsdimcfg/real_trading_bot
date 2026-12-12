@@ -273,16 +273,28 @@ class FactoryTest(unittest.TestCase):
             self.assertFalse(run.close_only)
             self.assertTrue(any("paper mode enabled" in m for m in logs))
 
-    def test_live_orders_on_the_paper_book_runs_beside_them(self):
-        # [2026-12-07] (user) was: live orders on -> no paper runner
+    def test_live_orders_on_no_new_paper_buys(self):
+        # [2026-12-12] (user: 가상 or 실전 one of the two) live orders on -> no paper runner, or close-only with open paper positions
+        # (2026-12-07..12-12 the paper book bought beside them)
         with tempfile.TemporaryDirectory() as tmp:
             out, ticks = Path(tmp) / "live", Path(tmp) / "ticks"
             out.mkdir()
             ticks.mkdir()
-            cfg = SimpleNamespace(VWAP_TRADE_MODE="paper", VWAP_TRADE_LIVE_ORDERS=True, TICK_DATA_DIR=ticks)
-            run = r029.make_runner(cfg, out, "20261127", lambda m: None)
+            cfg = SimpleNamespace(VWAP_TRADE_MODE="paper", VWAP_TRADE_LIVE_ORDERS=True, TICK_DATA_DIR=ticks, METHOD_OFF_HOLDS=True)
+            logs: list[str] = []
+            self.assertIsNone(r029.make_runner(cfg, out, "20261127", logs.append))
+            self.assertTrue(any("no new paper buys" in m for m in logs))
+            # r003's own check wins over the r001 switch: live orders not really on (e.g. AUTO_SELL_MODE) -> paper trades
+            run = r029.make_runner(cfg, out, "20261127", lambda m: None, live_on=False)
             self.assertIsInstance(run, r029.VwapPaperRunner)
             self.assertFalse(run.close_only)
+            (out / "vwap_paper_20261127.jsonl").write_text(
+                '{"event": "ENTRY", "ts": "2026-11-27T09:30:05", "code": "010060", "name": "x", "entry": 10310.0, "price": 10300.0, '
+                '"tp_px": 10928.6, "sl_px": 9949.2, "horizon": 120, "group": "watch", "session": "regular", "nxt": false}\n',
+                encoding="utf-8")
+            run = r029.make_runner(cfg, out, "20261127", lambda m: None, live_on=True)
+            self.assertIsInstance(run, r029.VwapPaperRunner)
+            self.assertTrue(run.close_only)                        # METHOD_OFF_HOLDS is for OFF only: the open position is closed
 
     def test_the_live_path_passes_the_days_vwap(self):
         late = bars(RISING, start="2026-11-27 12:31")                       # r003's cache no longer starts at the open

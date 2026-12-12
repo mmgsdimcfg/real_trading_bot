@@ -532,8 +532,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 
 ## VWAP 매매 실제 주문 (2026-11-27)
 - r001 `VWAP_TRADE_LIVE_ORDERS`(bool, 기본 false). true 이고 `VWAP_TRADE_MODE=paper`, `TRADING_STRATEGY_MODE=normal`, `AUTO_SELL_MODE=all` 일 때만
-  새로 산다(r003 로그 `[VWAP LIVE   ] 신규 매수 켜짐/꺼짐 (사유)`). 2026-12-07 부터(사용자 "실매수와 가상 병행") 켜져 있어도 VWAP 가상 매매는
-  같은 신호 / 같은 대상 종목(`VWAP_TARGET_CODES`)으로 나란히 산다 - 한도는 따로(가상 `VWAP_TRADE_MAX_*`, 실제 `VWAP_LIVE_*`). (그 전에는 켜져 있는 동안 가상은 새로 사지 않았다)
+  새로 산다(r003 로그 `[VWAP LIVE   ] 신규 매수 켜짐/꺼짐 (사유)`). 2026-12-12 부터(사용자 "가상 or 실전 하나만") 켜져 있는 동안 VWAP 가상 매매는
+  새로 사지 않고 오늘 열린 가상 보유만 청산한다 (2026-12-07~12-12 는 같은 신호로 병행). 규칙 매매도 같다: `RULE_BUY_ENABLED=true` 면 `RULE_PAPER_MODE=paper`
+  여도 가상 신규 매수 없음 (r029 / r033 make_runner `live_on`, r003 이 전달). 앱 표시: 실전 = "실전 매매" (예전 "실전+가상").
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

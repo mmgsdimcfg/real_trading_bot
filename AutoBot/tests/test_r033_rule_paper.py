@@ -283,6 +283,26 @@ class TestR033RulePaper(unittest.TestCase):
             cfg.TRADING_STRATEGY_MODE = "edge"
             self.assertIsNone(r033.make_runner(cfg, out_dir, "20261211", lambda _m: None))
 
+    def test_live_rule_buys_on_no_new_paper_buys(self):
+        """[2026-12-12] (user: 가상 or 실전 one of the two) RULE_BUY_ENABLED on -> no paper runner, or close-only with open positions"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = type("Cfg", (), {"TRADING_STRATEGY_MODE": "normal", "RULE_TRADE_VARIANT": "normal", "RULE_PAPER_MODE": "paper",
+                                   "RULE_BUY_ENABLED": True, "DAY_CLOSE_ENABLED": True, "METHOD_OFF_HOLDS": True,
+                                   "MAX_ORDER_AMOUNT_KRW": 500_000, "TRADE_COOLDOWN_MINUTES": 0, "TICK_DATA_DIR": tmp})()
+            logs: list[str] = []
+            self.assertIsNone(r033.make_runner(cfg, out_dir, "20261211", logs.append))
+            self.assertTrue(any("가상 신규 매수 없음" in m for m in logs))
+            paper_only = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+            self.assertIsNotNone(paper_only)
+            self.assertFalse(paper_only.close_only)
+            (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").write_text(
+                '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "010060", "name": "x", "price": 10310.0, "qty": 10, '
+                '"session": "regular", "nxt": false}\n', encoding="utf-8")
+            closing = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None)
+            self.assertIsNotNone(closing)
+            self.assertTrue(closing.close_only)                  # METHOD_OFF_HOLDS is for OFF only: the open position is closed
+
 
 if __name__ == "__main__":
     unittest.main()
