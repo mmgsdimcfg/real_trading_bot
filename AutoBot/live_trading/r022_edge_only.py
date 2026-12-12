@@ -934,7 +934,8 @@ class EdgeOnlyRunner:
         KRX print - Codex review: the 09:00 quote can be the previous close) and the same exit check (tp / sl / time) through
         on_symbol without bars - no entries. Regular session 09:00 - HELD_POLL_END only: the quote is the KRX price; the NXT
         sessions keep the turn / NXT tick files. Oldest first, at most HELD_POLL_MAX quote requests per call (a failed request
-        counts too); a symbol whose quote failed waits QUOTE_RETRY_S (_quote_price) and is not picked meanwhile. _eval_at (the
+        counts too); a symbol whose quote failed / had no KRX print yet waits HELD_POLL_S (_quote_price retry_s, 2026-12-12) and is not picked
+        meanwhile. _eval_at (the
         turn's "looked at" mark that poll_orphans skips on) is left as it was (Codex review: a newer tick-file print must still
         be read at the turn's end). Collector positions are left to poll_collector (tick files). Returns how many positions were
         checked. Never raises."""
@@ -963,17 +964,25 @@ class EdgeOnlyRunner:
                 if age >= every:
                     due.append((-age, code))
             n = 0
+            t0 = time.monotonic()   # [2026-12-12 Antigravity review] one clock for the whole call (held_poll_max > 1)
+
+            def clock() -> datetime:
+                return now + timedelta(seconds=max(0.0, time.monotonic() - t0))
+
             for _, code in sorted(due)[:cap]:
                 pos = self.positions.get(code)
                 if pos is None:
                     continue
-                t0 = time.monotonic()
-                px = self._quote_price(code, now, src)
+                if clock().time() >= self.HELD_POLL_END:
+                    return n
+                # [2026-12-12 Antigravity review] a failed / no-print-yet quote is asked again after HELD_POLL_S, not
+                # QUOTE_RETRY_S (09:00:01 volume 0 must not hide a carried position's opening gap for a minute)
+                px = self._quote_price(code, clock(), src, retry_s=every)
                 if px is None:
                     continue
                 # [2026-12-12 Codex re-review] judged at the answer's time: an answer that came after HELD_POLL_END is not used
                 # (the GET timeouts do not bound the whole request; the session close is session_close()'s job)
-                at = now + timedelta(seconds=max(0.0, time.monotonic() - t0))
+                at = clock()
                 if at.time() >= self.HELD_POLL_END:
                     return n
                 n += 1
@@ -983,6 +992,9 @@ class EdgeOnlyRunner:
                     self._eval_at[code] = seen
                 else:
                     self._eval_at.pop(code, None)
+                if code in self.positions and (self.sym_state.get(code) or {}).get("stage") == "wait_bars":
+                    # [2026-12-12 Antigravity review] a restored position first seen here: shown as held, not wait_bars
+                    self._stage(code, "held", self.positions[code].get("prob"))
             return n
         except Exception as exc:  # never break r003's symbol loop
             self._safe_log(f"{TAG} held poll error: {type(exc).__name__}: {exc}")
@@ -1030,7 +1042,7 @@ class EdgeOnlyRunner:
 
     QUOTE_RETRY_S = 60.0   # [2026-12-08 Codex] a failed quote of a symbol is not asked again within this (KIS rate limit)
 
-    def _quote_price(self, code: str, now: datetime, src=None) -> float | None:
+    def _quote_price(self, code: str, now: datetime, src=None, retry_s: float | None = None) -> float | None:
         """[2026-12-08] the KRX quote from quote_source (r003: KIS inquire-price), None without it / on any failure / while a
         failed quote of the symbol is less than QUOTE_RETRY_S old. [2026-12-12] src: another source (poll_held: held_quote_source)"""
         src = src if src is not None else getattr(self, "quote_source", None)
@@ -1048,7 +1060,7 @@ class EdgeOnlyRunner:
             self._safe_log(f"{TAG} {code} quote error: {type(exc).__name__}: {exc}")
             px = None
         if px is None:
-            wait[code] = now + timedelta(seconds=self.QUOTE_RETRY_S)
+            wait[code] = now + timedelta(seconds=self.QUOTE_RETRY_S if retry_s is None else float(retry_s))   # [2026-12-12] retry_s
         else:
             wait.pop(code, None)
         return px

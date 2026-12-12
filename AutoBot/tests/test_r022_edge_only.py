@@ -834,7 +834,7 @@ class HeldPollTest(Base):
         r.sym_state["010060"]["at"] = self.at("09:20").isoformat()
         r.held_quote_source = mock.Mock(side_effect=lambda c: None if c == "010060" else 10300.0)
         self.assertEqual(r.poll_held(self.at("09:31")), 0)              # the one request of this call failed
-        self.assertEqual(r.poll_held(self.at("09:31", 10)), 1)          # 010060 waits QUOTE_RETRY_S: 010061 is picked
+        self.assertEqual(r.poll_held(self.at("09:31", 10)), 1)          # 010060 waits HELD_POLL_S (2026-12-12): 010061 is picked
         self.assertEqual(r.held_quote_source.call_args_list[-1], mock.call("010061"))
         r.held_quote_source.side_effect = lambda c: 10300.0
         self.assertEqual(r.poll_held(self.at("09:32", 10)), 1)          # 65 s later: 010060 is asked again
@@ -852,25 +852,71 @@ class HeldPollTest(Base):
         r.held_quote_source.assert_not_called()
         r.quote_source.assert_not_called()
         r.positions["010060"]["group"] = "watch"
-        self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 29)), 1)
+        with mock.patch.object(r022.time, "monotonic", return_value=1.0):    # no time passes (no flaky boundary)
+            self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 29)), 1)
+
+    @staticmethod
+    def slow_source(fake, step, price=10000.0):
+        """a quote that takes `step` seconds on the fake monotonic clock `fake` ([now])"""
+        def q(code):
+            fake[0] += step
+            return price
+        return mock.Mock(side_effect=q)
 
     def test_answer_after_the_poll_end_is_not_used(self):
         # [2026-12-12 Codex re-review] a request started at 15:19:29 whose answer comes 5 s later is not judged
         r = self.opened("010060")
-        clock = iter([100.0, 105.0])
-        r.held_quote_source = mock.Mock(return_value=10000.0)
-        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: next(clock)):
+        fake = [100.0]
+        r.held_quote_source = self.slow_source(fake, 5.0)
+        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: fake[0]):
             self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 29)), 0)
         self.assertIn("010060", r.positions)
         r.held_quote_source.assert_called_once()
 
     def test_exit_is_stamped_with_the_answer_time(self):
         r = self.opened("010060")
-        clock = iter([100.0, 102.0])
-        r.held_quote_source = mock.Mock(return_value=10000.0)
-        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: next(clock)):
+        fake = [100.0]
+        r.held_quote_source = self.slow_source(fake, 2.0)
+        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: fake[0]):
             self.assertEqual(r.poll_held(self.at("09:40", 0)), 1)
         self.assertEqual(self.records()[-1]["ts"], "2026-11-12T09:40:02")
+
+    def test_one_clock_for_the_whole_call(self):
+        # [2026-12-12 Antigravity review] held_poll_max 2: a slow first quote moves the second one past HELD_POLL_END
+        r = self.opened("010060", "010061")
+        r.held_poll_max = 2
+        fake = [100.0]
+        r.held_quote_source = self.slow_source(fake, 8.0, price=10300.0)
+        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: fake[0]):
+            self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 20)), 1)   # 2nd would start at 15:19:28 + 8 s
+        self.assertEqual(r.held_quote_source.call_count, 2)
+        self.assertEqual(r.sym_state[r.held_quote_source.call_args_list[0].args[0]]["at"], "2026-11-12T15:19:28")
+
+    def test_no_print_yet_is_asked_again_after_held_poll_s(self):
+        # [2026-12-12 Antigravity review] 09:00:01 volume 0 (None) must not hide the opening for QUOTE_RETRY_S (60 s)
+        r = self.opened("010060")
+        r.held_quote_source = mock.Mock(side_effect=[None, 10000.0])
+        t = datetime(2026, 11, 13, 9, 0, 1)
+        self.assertEqual(r.poll_held(t), 0)
+        self.assertEqual(r.poll_held(t.replace(second=10)), 0)                    # waiting HELD_POLL_S
+        self.assertEqual(r.poll_held(t.replace(second=17)), 1)
+        self.assertEqual(self.records()[-1]["reason"], "sl")
+
+    def test_restored_position_is_polled_at_once_and_shown_held(self):
+        self.opened("010060")
+        r2 = self.runner()                                                         # restart: no sym_state yet
+        self.assertNotIn("010060", r2.sym_state)
+        r2.held_quote_source = mock.Mock(return_value=10300.0)
+        self.assertEqual(r2.poll_held(self.at("09:31")), 1)
+        self.assertEqual(r2.sym_state["010060"]["stage"], "held")
+
+    def test_target_is_filled_at_the_target(self):
+        r = self.opened("010060")
+        tp = r.positions["010060"]["tp"]
+        r.held_quote_source = mock.Mock(return_value=tp + 50)
+        self.assertEqual(r.poll_held(self.at("09:31")), 1)
+        last = self.records()[-1]
+        self.assertEqual((last["reason"], last["exit"]), ("tp", tp))
 
     def test_quote_error_never_raises(self):
         r = self.opened("010060")

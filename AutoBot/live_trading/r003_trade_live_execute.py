@@ -9663,7 +9663,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 # [2026-12-12] (user, Edge AI paper review 12/09-12/11) the watched paper positions' tp / sl between two symbol
                 # steps (KRX quote at most every r022 HELD_POLL_S per symbol, HELD_POLL_MAX per step) - before, only once a turn.
                 # [2026-12-12 Codex review] never while a rule re-check waits (a slow paper quote must not push it past its deadline)
-                if edge_only is not None and not _fl_yield and not _scan.pending and is_regular_session(datetime.now()):
+                # [2026-12-12 Antigravity review] nor while a rule buy waits for trade flow (api.buy_flow_waits, up to 60 s)
+                if (edge_only is not None and not _fl_yield and not _scan.pending and not api.buy_flow_waits
+                        and is_regular_session(datetime.now())):
                     _eo_held = getattr(edge_only, "poll_held", None)
                     if callable(_eo_held):
                         try:

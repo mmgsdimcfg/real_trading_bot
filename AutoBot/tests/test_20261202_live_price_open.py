@@ -85,6 +85,10 @@ class HeldPaperQuote(unittest.TestCase):
     def test_prpr_only_answer_is_used_like_fetch_live_price(self):
         self.assertEqual(self._q(pd.DataFrame([{"prpr": "255000", "acml_vol": "10"}])), 255000)
 
+    def test_zero_stck_prpr_falls_back_to_prpr(self):   # [2026-12-12 Antigravity review]
+        self.assertEqual(self._q(pd.DataFrame([{"stck_prpr": "0", "prpr": "255000", "acml_vol": "10"}])), 255000)
+        self.assertIsNone(self._q(pd.DataFrame([{"stck_prpr": "x", "acml_vol": "10"}])))
+
     def test_empty_or_error_is_none(self):
         self.assertIsNone(self._q(pd.DataFrame()))
         with mock.patch.object(r003.dsf, "inquire_price", side_effect=RuntimeError("net")):
