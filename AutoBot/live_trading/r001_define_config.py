@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-12] type=docs owner=claude
+#     summary: (사용자 요청) VWAP_TRADE_LIVE_ORDERS 설명 정정 - 실주문이 켜져 있어도 VWAP 가상 매매는 같은 신호 / 대상 종목으로 나란히 산다
+#       (2026-12-07 부터의 실제 동작, r029 make_runner). 예전 문구 "켜져 있는 동안 가상 매매는 새로 사지 않는다" 는 틀린 설명이었음.
+#     impact: 없음 (주석만)
+#     compatibility: backward-compatible
 # - [2026-12-12] type=fix owner=claude
 #     summary: (Codex 검토) float 상수에 float 로 바꿀 수 없는 아주 큰 정수(10**309 등) 오버라이드를 거부 - 예전엔 형식 검사를
 #       통과한 뒤 _live_override_coerce 의 float() 에서 OverflowError 로 r001 import 가 실패할 수 있었다.
@@ -1806,8 +1811,10 @@ VWAP_TRADE_NO_REENTRY_AFTER_SL = True         # 당일 손절된 종목은 그�
 VWAP_TRADE_MIN_OPEN_GAP_PCT = 1.0
 VWAP_TRADE_TICK_TRIGGER = False
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
-#   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. 켜져 있는 동안 가상
-#   매매는 새로 사지 않는다(같은 신호를 두 번 세지 않음). 매수: 정규장(KRX) 매도1호가 지정가 1건(분할·재주문 없음),
+#   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-07 사용자
+#   "실매수와 가상 병행"] 켜져 있어도 VWAP 가상 매매(r029)는 같은 신호 / 같은 대상 종목(VWAP_TARGET_CODES)으로 나란히 산다 (비교용,
+#   한도는 따로: 가상 VWAP_TRADE_MAX_* / 실제 VWAP_LIVE_*). (예전 2026-11-27~12-06: 켜져 있는 동안 가상은 새로 사지 않음)
+#   매수: 정규장(KRX) 매도1호가 지정가 1건(분할·재주문 없음),
 #   VWAP_LIVE_UNFILLED_CANCEL_SECONDS 안에 다 체결되지 않으면 잔량 취소. 매도: VWAP_TRADE_TP_PCT / SL_PCT / HORIZON_MIN / 15:20.
 #   한도에 닿으면 그날 VWAP 신규 매수 중단(이미 산 수량의 청산은 계속). 규칙 매매와 동시 보유 종목 수(MAX_OPEN_POSITIONS)는 함께 센다.
 #   앞선 검증에서 VWAP 위치의 예측력은 확인되지 않았다. r003 재시작 후 적용. 롤백: False.
