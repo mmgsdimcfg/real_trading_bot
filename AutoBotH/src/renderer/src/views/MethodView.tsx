@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-12] type=feat - (user) Edge AI exits: the paper buys' fixed tp / sl (status label, server EDGE_PAPER_EXIT_*) next to the
+ *   live orders' learned label
  * - [2026-12-12] type=feat - (user) Edge AI exits: the paper trailing rule (status trail) next to the live orders' learned label
  * - [2026-12-06] type=feat - Edge AI 청산 = 모델 라벨(서버 g062 선택, 학습 값) 표시 - 앱의 수동 값 삭제 (user 2026-12-06)
  * - [2026-12-01] type=perf - storing a method target list = ctlSet { quick } (user 2026-12-01)
@@ -47,6 +49,7 @@ import {
   EDGE_LIVE_LIMIT_KO,
   EDGE_LIVE_LIMIT_UNIT,
   edgeExitLearnedText,
+  paperFixedExitText,
   trailRuleText,
   edgeLiveSummaryText,
   parseEdgeLiveSummary,
@@ -683,7 +686,7 @@ function MethodDetail(props: {
   // [2026-12-06] Edge AI: the model's label (chosen by the server's g062, trained by g014) - not set in the app any more
   const edgeLearned = method === 'edge' ? edgeExitLearnedText(peek<EdgeModelInfo | null>('control:edge')) : null;
   // [2026-12-12] (user) the Edge AI paper buys use the trailing rule (server status trail); live Edge orders keep the learned label
-  const edgeTrail = method === 'edge' ? trailRuleText(props.side?.pst?.trail) : null;
+  const edgeTrail = method === 'edge' ? trailRuleText(props.side?.pst?.trail) ?? paperFixedExitText(props.side?.pst) : null;
   const exits =
     method === 'edge'
       ? {

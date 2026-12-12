@@ -439,3 +439,16 @@ describe('paper trailing exits', () => {
     expect(ps(JSON.stringify({ asof: '2026-12-14T09:00:00', date: '20261214', symbols: [], groups: {} }))?.trail).toBeNull();
   });
 });
+
+// [2026-12-12] (user) Edge AI paper fixed tp / sl (server EDGE_PAPER_EXIT_*): shown when the status label differs from the model label
+describe('paper fixed exits', () => {
+  it('names the fixed tp / sl only when they differ from the model label and no trailing is on', async () => {
+    const { paperFixedExitText } = await import('../src/shared/paper');
+    const model = { tp: 5, sl: 2.5, horizon: 60 };
+    expect(paperFixedExitText({ label: { tp: 6, sl: 3.5, horizon: 60 }, modelLabel: model })).toBe('익절 +6% · 손절 -3.5% (직접 설정)');
+    expect(paperFixedExitText({ label: model, modelLabel: model })).toBeNull();
+    expect(paperFixedExitText({ label: { tp: 6, sl: 3.5, horizon: 60 }, modelLabel: model, trail: { sl_pct: 1.7, start_pct: 2, trail_pct: 1, frac: 0.5, step2_pct: 0.8 } })).toBeNull();
+    expect(paperFixedExitText({ label: { tp: 6, sl: 3.5 } })).toBeNull();
+    expect(paperFixedExitText(null)).toBeNull();
+  });
+});

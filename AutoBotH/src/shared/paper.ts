@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-12] type=feat - (user) Edge AI paper fixed tp / sl (server r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT, default +6 / -3.5):
+ *   both keys in the Edge AI settings, paperFixedExitText (status label differs from the model label, no trailing)
  * - [2026-12-12] type=feat - (user) Edge AI paper trailing exits (server r022 / r001 EDGE_PAPER_TRAIL_*): exit reason trail, EXIT
  *   partial (the half sold before - PaperTrade.partial, exit = the average of both sells), status trail -> PaperStatus.trail,
  *   trailRuleText()
@@ -111,6 +113,16 @@ export interface PaperTrailRule {
 }
 
 /** [2026-12-12] one line for the rule, e.g. "손절 -1.7% · +2% 넘으면 고점 -1%에 50% 익절, 잔량 -0.8% / 새 고점 -1%" */
+/** [2026-12-12] (user) the fixed tp / sl of the Edge AI paper buys (server EDGE_PAPER_EXIT_*) when the status label differs from the
+ *  model's and no trailing rule is on - "익절 +6% · 손절 -3.5% (직접 설정)"; null = the model label (or trailing, or an older server) */
+export function paperFixedExitText(pst: Pick<PaperStatus, 'label' | 'modelLabel' | 'trail'> | null | undefined): string | null {
+  const a = pst?.label;
+  const m = pst?.modelLabel;
+  if (!a || !m || pst?.trail || typeof a.tp !== 'number' || typeof a.sl !== 'number') return null;
+  if (a.tp === m.tp && a.sl === m.sl) return null;
+  return `익절 +${a.tp}% · 손절 -${a.sl}% (직접 설정)`;
+}
+
 export function trailRuleText(r: PaperTrailRule | null | undefined): string | null {
   if (!r || ![r.sl_pct, r.start_pct, r.trail_pct, r.frac, r.step2_pct].every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
   const pct = Math.round(r.frac * 100);
@@ -648,6 +660,9 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['EDGE_MAX_TICK_PCT', '호가 단위 비용 필터: 1틱이 가격의 N% 이상인 종목은 매수 안 함 (가상 · 실제, 0 = 끔, 권장 0.16)'],
         // [2026-12-08] (user) time exit on / off, default off - r001 EDGE_TIME_EXIT
         ['EDGE_TIME_EXIT', '시간 경과 청산: 모델 라벨의 보유 시간(분)이 지나면 매도 (가상 · 실제, 기본 꺼짐 = 익절 / 손절 / 장 마감만)'],
+        // [2026-12-12] (user) fixed tp / sl of the paper buys - r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT (0 = the model label)
+        ['EDGE_PAPER_EXIT_TP_PCT', '가상 매매 익절 % (0 = 모델 라벨, 기본 6 - 실주문은 학습 값 그대로, r003 재시작 후 새 매수부터)'],
+        ['EDGE_PAPER_EXIT_SL_PCT', '가상 매매 손절 % (0 = 모델 라벨, 기본 3.5 - 실주문은 학습 값 그대로, r003 재시작 후 새 매수부터)'],
         ['EDGE_ONLY_MAX_POSITIONS', '감시 종목 동시 가상 보유 수'],
         ['EDGE_ONLY_MAX_ENTRIES_PER_DAY', '감시 종목 하루 가상 매수 횟수'],
         ['EDGE_ONLY_EXCLUDE_FUNDS', 'ETF · ETN 제외'],
