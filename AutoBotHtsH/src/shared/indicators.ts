@@ -155,7 +155,8 @@ export const FRACTION_PARAMS: Partial<Record<keyof IndicatorParams, number>> = {
  * 14.5 indexed between bars and every value came out NaN), fractional ones stay >= their minimum, methods are 'mts' | 'wilder'
  */
 export function normalizeParams(p: Partial<Record<keyof IndicatorParams, unknown>> | undefined, base: IndicatorParams = HTS_PARAMS): IndicatorParams {
-  const out = { ...base } as IndicatorParams;
+  // [2026-12-12] (Antigravity) own copy of the list: a caller changing it in place must not change HTS_PARAMS / BOT_PARAMS
+  const out = { ...base, maPeriods: [...(base.maPeriods ?? MA_DEFAULT)] } as IndicatorParams;
   const w = out as unknown as Record<string, unknown>;
   for (const k of Object.keys(base) as (keyof IndicatorParams)[]) {
     const v = p?.[k];

@@ -648,13 +648,14 @@ export function PriceChart(props: Props) {
         if (v > hi) hi = v;
       }
     };
+    const maP = maKeys(S); // [2026-12-12] (Antigravity) once, not per bar
     for (const s of slots) {
       take(s.b.l);
       take(s.b.h);
       vMax = Math.max(vMax, s.b.v);
       if (S.bb) (take(S.bb.upper[s.i]), take(S.bb.lower[s.i]));
       if (S.ichimoku) (take(S.ichimoku.senkouA[s.i]), take(S.ichimoku.senkouB[s.i]), take(S.ichimoku.kijun[s.i]));
-      for (const p of maKeys(S)) take(S.ma![p][s.i]);
+      for (const p of maP) take(S.ma![p][s.i]);
       if (S.vwap) take(S.vwap[s.i]);
       if (S.env) (take(S.env.upper[s.i]), take(S.env.lower[s.i]));
       if (S.donchian) (take(S.donchian.upper[s.i]), take(S.donchian.lower[s.i]));

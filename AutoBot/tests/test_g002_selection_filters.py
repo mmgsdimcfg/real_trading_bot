@@ -264,6 +264,17 @@ class TestMa200Select20261212(unittest.TestCase):
         self.assertAlmostEqual(g002._ma200_of(pd.DataFrame({"close": [1.0] * 50 + [2.0] * 200})), 2.0)
         self.assertIsNone(g002._ma200_of(pd.DataFrame({"close": [1.0] * 199 + [None]})))
         self.assertIsNone(g002._ma200_of(None))
+        # [2026-12-12] (Antigravity) a 0 / inf close cannot be averaged
+        self.assertIsNone(g002._ma200_of(pd.DataFrame({"close": [1.0] * 199 + [0.0]})))
+        self.assertIsNone(g002._ma200_of(pd.DataFrame({"close": [float("inf")] + [1.0] * 199})))
+
+    def test_report_lists_s0b_when_on(self):
+        rules = {**g008.S1_DEFAULT_RULES, "above_ma200": True}
+        row = {"code": "000001", "name": "테스트", "price": 10000.0, "close_ma200_ratio": 0.123, "close_ma20_ratio": 0.02,
+               "amount_ma20": 5e10, "rsi14": 55.0, "ind": {"vol_ratio": 1.5}, "soft_flags": [], "score": 80.0}
+        text = g008._render_stock_s1(1, row, {"candles": "", "bear_count": 0, "box_net": 0.0, "box_range": 0.0, "last_vol_x": 1.0, "reversals": 0}, rules, 10, "ko")
+        self.assertIn("S0b 200일선: 종가가 200일선 위 (+12.3%)", text)
+        self.assertNotIn("S0b", g008._render_stock_s1(1, row, {"candles": "", "bear_count": 0, "box_net": 0.0, "box_range": 0.0, "last_vol_x": 1.0, "reversals": 0}, g008.S1_DEFAULT_RULES, 10, "ko"))
 
     def test_evaluate_candidate_fails(self):
         above = self._run([10000.0] * 199 + [10500.0])

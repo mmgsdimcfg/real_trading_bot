@@ -1317,7 +1317,7 @@ def _ma200_of(df) -> "float | None":
     if df is None or "close" not in getattr(df, "columns", ()) or len(df) < MA200_PERIOD:
         return None
     c = pd.to_numeric(df["close"], errors="coerce").iloc[-MA200_PERIOD:]
-    if c.isna().any():
+    if c.isna().any() or not (np.isfinite(c) & (c > 0)).all():   # [2026-12-12] (Antigravity) inf / 0 close = unknown
         return None
     return float(c.mean())
 
@@ -1840,7 +1840,8 @@ def s1_stage_funnel(candidates: list[dict], total: int, n_selected: int, n_reser
         "max_picks": S1_MAX_PICKS,
         "max_reserve": S1_RESERVE_PICKS,
         # [2026-12-06] g008 리포트가 실제 s1 기준을 적도록 (v0 패턴 / 채점 설명 대신)
-        "rules": {"min_amount": S1_MIN_AMOUNT, "max_vs_ma20": S1_MAX_VS_MA20, "max_rsi": S1_MAX_RSI},
+        "rules": {"min_amount": S1_MIN_AMOUNT, "max_vs_ma20": S1_MAX_VS_MA20, "max_rsi": S1_MAX_RSI,
+                  "above_ma200": _select_above_ma200()},   # [2026-12-12] (Antigravity) the report lists the S0b rule when on
     }
 
 
@@ -4346,10 +4347,20 @@ if __name__ == "__main__":
         )
         out_dir = date_dirs[-1] if date_dirs else data_root
         # [2026-12-12] (Codex review) no --date = the newest date folder, the same as --date <that day>: without a date the server
-        # daily csv is never read (_load_daily_csv), so every symbol would fail the 200-day MA rule as ma200_unknown
-        if out_dir is not data_root:
-            effective_target_date = datetime.strptime(out_dir.name, "%Y%m%d")
-            print(f"[INFO] --date 없음 -> 최신 데이터 폴더 {out_dir.name} 를 대상일로 사용")
+        # daily csv is never read (_load_daily_csv), so every symbol would fail the 200-day MA rule as ma200_unknown.
+        # (Codex / Antigravity re-review) only a real date with symbol data counts (a "20261301" / empty folder is skipped),
+        # and it is checked like --date before the log file is opened
+        for d in reversed(date_dirs):
+            try:
+                day = datetime.strptime(d.name, "%Y%m%d")
+            except ValueError:
+                continue
+            if _date_dir_has_symbol_data(d):
+                out_dir, effective_target_date = d, day
+                print(f"[INFO] --date 없음 -> 최신 데이터 폴더 {d.name} 를 대상일로 사용")
+                break
+        else:
+            raise SystemExit(f"[ERROR] --date 없음: {data_root} 에 종목 데이터가 있는 날짜 폴더가 없습니다.")
 
     output_prefix = ""
     if effective_target_date:

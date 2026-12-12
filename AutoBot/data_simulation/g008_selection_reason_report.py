@@ -567,7 +567,8 @@ def _render_stock(rank: int, row: dict, feat: dict, config, lang: str = "ko") ->
     return "\n".join(lines)
 
 
-S1_DEFAULT_RULES = {"min_amount": 5_000_000_000, "max_vs_ma20": 0.15, "max_rsi": 70.0}
+S1_DEFAULT_RULES = {"min_amount": 5_000_000_000, "max_vs_ma20": 0.15, "max_rsi": 70.0,
+                    "above_ma200": False}   # [2026-12-12] older summaries: no 200-day MA rule
 
 
 def _is_s1(selected_rows: list[dict], summary: dict) -> bool:
@@ -611,6 +612,7 @@ def _render_stock_s1(rank: int, row: dict, feat: dict, rules: dict, n_eligible, 
              f"(적격 {n_eligible}종목 안의 백분위 순위)"),
             "", "**✅ 통과한 선정 조건**", "",
             "- S0 구조/입력: 가격 범위, 우선주·스팩·파생 ETF·ETF/ETN 제외, 관리/정지 아님, 일봉 지표 있음",
+            *([f"- S0b 200일선: 종가가 200일선 위 ({_pct(_num(row.get('close_ma200_ratio')))})"] if rules.get("above_ma200") else []),
             f"- S1 유동성: 20일 평균 거래대금 {amt_txt} (기준 {min_amt_eok:,.0f}억 이상)",
             f"- S2 추세: 종가가 20일선 위 ({_pct(cm)})",
             f"- S3 과열 아님: 20일선 이격 {_pct(cm)} (기준 +{rules['max_vs_ma20'] * 100:.0f}% 이하), RSI(14) {rsi_txt} (기준 {rules['max_rsi']:.0f} 이하)",
@@ -626,6 +628,7 @@ def _render_stock_s1(rank: int, row: dict, feat: dict, rules: dict, n_eligible, 
              f"(percentile rank within {n_eligible} eligible stocks)"),
             "", "**✅ Selection conditions passed**", "",
             "- S0 structure/input: price range, no preferred / SPAC / derivative ETF / ETF-ETN, not administrative or halted, daily indicators present",
+            *([f"- S0b 200-day MA: close above the 200-day MA ({_pct(_num(row.get('close_ma200_ratio')))})"] if rules.get("above_ma200") else []),
             f"- S1 liquidity: 20-day average traded value {amt_txt} (minimum {min_amt_eok / 10:,.1f}bn KRW)",
             f"- S2 trend: close above MA20 ({_pct(cm)})",
             f"- S3 not overheated: {_pct(cm)} vs MA20 (max +{rules['max_vs_ma20'] * 100:.0f}%), RSI(14) {rsi_txt} (max {rules['max_rsi']:.0f})",
@@ -649,6 +652,7 @@ def _render_s1_head(selected_rows: list[dict], target_label: str, summary: dict,
             "## 읽는 법 — 선정 방식 (s1)", "",
             "**1) 조건** (차례로 모두 통과해야 적격)", "",
             "- S0 구조/입력: 가격 범위, 우선주·스팩·파생 ETF·ETF/ETN 제외, 관리/정지 아님, 일봉 지표(거래량 배수, 20일선 이격 등) 있음",
+            *(["- S0b 200일선: 대상일 종가가 200일 단순이동평균 위 (일봉 200개 미만이면 제외)"] if rules.get("above_ma200") else []),
             f"- S1 유동성: 20일 평균 거래대금 {min_amt_eok:,.0f}억 이상",
             "- S2 추세: 종가가 20일선 위",
             f"- S3 과열 아님: 20일선 대비 +{rules['max_vs_ma20'] * 100:.0f}% 이하, RSI(14) {rules['max_rsi']:.0f} 이하 (RSI 없으면 통과)", "",
@@ -674,6 +678,7 @@ def _render_s1_head(selected_rows: list[dict], target_label: str, summary: dict,
             "## How to read — selection method (s1)", "",
             "**1) Conditions** (all, in order)", "",
             "- S0 structure/input: price range, no preferred / SPAC / derivative ETF / ETF-ETN, not administrative or halted, daily indicators present",
+            *(["- S0b 200-day MA: close above the 200-day simple MA (fewer than 200 daily bars: excluded)"] if rules.get("above_ma200") else []),
             f"- S1 liquidity: 20-day average traded value at least {min_amt_eok / 10:,.1f}bn KRW",
             "- S2 trend: close above MA20",
             f"- S3 not overheated: at most +{rules['max_vs_ma20'] * 100:.0f}% above MA20, RSI(14) at most {rules['max_rsi']:.0f} (passes when RSI is missing)", "",

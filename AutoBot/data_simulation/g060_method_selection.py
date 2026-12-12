@@ -162,10 +162,13 @@ def ma200_state(daily_file: Path | None, date: str) -> str:
         d = pd.read_csv(daily_file, encoding="utf-8-sig", usecols=["date", "close"], dtype={"date": str})
     except Exception:
         return "ma200_unknown"
-    if len(d) < MA200_PERIOD or str(d["date"].iloc[-1])[:8] != date:
+    # [2026-12-12] (Antigravity) the same rows as g002 _load_daily_csv: sorted, up to `date`, the last one must be `date`
+    d = d.assign(day=d["date"].astype(str).str.slice(0, 8)).sort_values("day")
+    d = d[d["day"] <= date]
+    if len(d) < MA200_PERIOD or d["day"].iloc[-1] != date:
         return "ma200_unknown"
     c = pd.to_numeric(d["close"], errors="coerce").iloc[-MA200_PERIOD:]
-    if c.isna().any():
+    if c.isna().any() or not (np.isfinite(c) & (c > 0)).all():   # inf / 0 close = unknown (as g002 _ma200_of)
         return "ma200_unknown"
     return "ok" if float(c.iloc[-1]) > float(c.mean()) else "below_ma200"
 

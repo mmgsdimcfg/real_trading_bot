@@ -272,6 +272,10 @@ describe('[2026-12-12] moving-average periods', () => {
     const bad = [{ toString: null }, [200], 7, 'x', null] as unknown as number[];
     expect(normalizeParams({ maPeriods: bad }).maPeriods).toEqual([5, 20, 60, 200]);
     expect(normalizeParams({ maPeriods: [[200], 60] as unknown as number[] }).maPeriods).toEqual([60]);
+    // (Antigravity) the returned list is a copy - changing it in place leaves the defaults alone
+    const copy = normalizeParams({});
+    copy.maPeriods.push(400);
+    expect(HTS_PARAMS.maPeriods).toEqual([5, 20, 60, 200]);
   });
 
   it('computes only the chosen periods', () => {

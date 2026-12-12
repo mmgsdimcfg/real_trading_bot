@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.61_003: 지수 창 분할 차트에도 이동평균선 기간 설정 반영, 기간 설정 버튼 안내 문구 수정, 이동평균선 설정 기본값 복원 안정화",
     "type=fix - v1.1.61_002: 차트 이동평균선 설정에 잘못 저장된 값이 있으면 오류 없이 기본값(5·20·60·200)으로 복원",
     "type=feat - v1.1.61_001: 차트 이동평균선 기간 설정 (5·20·60·120·200·300·400일 중 선택, 기본 5·20·60·200, 200일선은 3배 굵게) - 지표 설정 창 '이동평균선'",
     "type=style - v1.1.60_003: 제어 창 규칙 매매 카드에서 실제 매매/가상 매매를 상단 '실행 대상'으로 올리고 Normal/Extended '조건값'을 아래로 배치해 Edge AI·VWAP 매매 카드와 정렬 통일",
@@ -393,7 +394,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

@@ -87,7 +87,7 @@ export function ParamsDialog({ value, onSave, onClose }: { value: IndicatorParam
         <button className="primary" onClick={() => (onSave(normalizeParams(p)), onClose())}>
           적용
         </button>
-        <button onClick={() => setP(HTS_PARAMS)}>기본값</button>
+        <button onClick={() => setP(normalizeParams(undefined))}>기본값</button>
         <button onClick={onClose}>닫기</button>
       </div>
     </FloatPop>

@@ -154,6 +154,10 @@ def test_ma200_state_20261212():
         assert g.ma200_state(_daily_file(tmp, [1.0] * 50 + [100.0] * 199 + [99.0]), "20261211") == "below_ma200"
         assert g.ma200_state(None, "20261211") == "ma200_unknown"
         assert g.ma200_state(Path(tmp) / "missing.csv", "20261211") == "ma200_unknown"
+        # [2026-12-12] (Antigravity) rows after the date are not used (as g002), a 0 close = unknown
+        p = _daily_file(tmp, [100.0] * 199 + [101.0, 50.0], "20261214")   # last row 20261214, 20261211 = the 101 row
+        assert g.ma200_state(p, "20261211") == "ok"
+        assert g.ma200_state(_daily_file(tmp, [0.0] + [100.0] * 198 + [101.0]), "20261211") == "ma200_unknown"
 
 
 def test_report_lists_ma200_drops_20261212():

@@ -932,7 +932,8 @@ function AlertPanel({ alerts, sel, onChange }: { alerts: IdxAlert[]; sel: string
 }
 
 /** [2026-11-30] 2분할 (round 4): a second card's chart under the main one, same bar size, candles + MA + volume */
-function SplitChart({ s, kind, n, style, height, onClose }: { s: string; kind: ChartKind; n: number; style: (typeof IDX_STYLES)[number]; height: number; onClose: () => void }) {
+// [2026-12-12] (Antigravity) params: the index window's 기간 설정 (moving-average periods) reach the split chart too
+function SplitChart({ s, kind, n, style, height, params, onClose }: { s: string; kind: ChartKind; n: number; style: (typeof IDX_STYLES)[number]; height: number; params: IndicatorParams; onClose: () => void }) {
   const c = useCall<ChartRes>('chart', [idxReqOf(s, kind, n)], kind === 'min' ? 30000 : 60000);
   return (
     <div className="idx-split">
@@ -944,7 +945,7 @@ function SplitChart({ s, kind, n, style, height, onClose }: { s: string; kind: C
         </button>
       </div>
       {c.data?.bars.length ? (
-        <PriceChart bars={c.data.bars} kind={kind} n={n} indicators={['ma']} style={style} priceDigits={s === PROXY_SEL ? 0 : 2} volume trades={[]} date="" mode="index" axis="right" left={4} right={64} height={height} interactive tooltip />
+        <PriceChart bars={c.data.bars} kind={kind} n={n} indicators={['ma']} style={style} priceDigits={s === PROXY_SEL ? 0 : 2} volume trades={[]} date="" mode="index" axis="right" left={4} right={64} height={height} params={params} interactive tooltip />
       ) : (
         <div className="empty small">{c.error || (c.data ? c.data.note || '데이터 없음' : '불러오는 중…')}</div>
       )}
@@ -1199,7 +1200,7 @@ export function IndexWindow({ win }: { win: Win }) {
             </FloatPop>
           )}
           {/* inside the same outside-click box as the menu, so a click on it is not taken as a click outside the open dialog */}
-          <button style={{ marginLeft: 5 }} className={panel === 'params' ? 'on' : ''} onClick={() => setPanel(panel === 'params' ? '' : 'params')} title="이동평균을 뺀 지표들의 기간 (볼린저, RSI, MACD, 일목 등) - 이 지수 창에만 적용">
+          <button style={{ marginLeft: 5 }} className={panel === 'params' ? 'on' : ''} onClick={() => setPanel(panel === 'params' ? '' : 'params')} title="지표 기간 (이동평균선 선택, 볼린저, RSI, MACD, 일목 등) - 이 지수 창에만 적용">
             기간 설정
           </button>
           {panel === 'params' && <ParamsDialog value={params} onSave={(p) => setOpts(win.id, { idxParams: p })} onClose={() => setPanel('')} />}
@@ -1460,7 +1461,7 @@ export function IndexWindow({ win }: { win: Win }) {
         ) : (
           <div className="empty small">{c.error || '지수 차트 불러오는 중…'}</div>
         )}
-        {split && <SplitChart s={split} kind={kind} n={n} style={style} height={Math.max(100, ch - mainH - 24)} onClose={() => setOpts(win.id, { idxSplit: null })} />}
+        {split && <SplitChart s={split} kind={kind} n={n} style={style} height={Math.max(100, ch - mainH - 24)} params={params} onClose={() => setOpts(win.id, { idxSplit: null })} />}
       </div>
       {domestic && secOn && (
         <SectorPanel
