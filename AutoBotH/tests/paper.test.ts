@@ -376,3 +376,33 @@ describe('edgeProbAt', () => {
     expect(edgeProbAt([], 5)).toBeUndefined();
   });
 });
+
+// [2026-12-12] (user) Edge AI paper trailing exits: TRAIL_START / PARTIAL are skipped, the EXIT carries the half sold before
+describe('paper trailing exits', () => {
+  it('reads the partial sell from the EXIT and ignores the trail records', async () => {
+    const { parsePaperLines: parse, trailRuleText, PAPER_EXIT_KO } = await import('../src/shared/paper');
+    const lines = [
+      { event: 'ENTRY', ts: '2026-12-14T09:30:05', code: '010060', name: 'x', entry: 10310, tp_px: 10516.2, sl_px: 10134.7, trail: { sl_pct: 1.7 } },
+      { event: 'TRAIL_START', ts: '2026-12-14T09:40:05', code: '010060', price: 10600 },
+      { event: 'PARTIAL', ts: '2026-12-14T09:40:50', code: '010060', px: 10680, frac: 0.5, net_pct: 3.3 },
+      { event: 'EXIT', ts: '2026-12-14T09:41:20', code: '010060', reason: 'trail', entry: 10310, exit: 10630, exit_last: 10580, net_pct: 2.85, partial: { px: 10680, frac: 0.5 } },
+    ].map((r) => JSON.stringify(r)).join('\n');
+    const t = parse(lines);
+    expect(t).toHaveLength(1);
+    expect(t[0].exit).toBe(10630);
+    expect(t[0].partial).toEqual({ px: 10680, frac: 0.5 });
+    expect(PAPER_EXIT_KO[t[0].reason!]).toBe('트레일링 익절');
+    expect(trailRuleText({ sl_pct: 1.7, start_pct: 2, trail_pct: 1, frac: 0.5, step2_pct: 0.8 })).toBe(
+      '손절 -1.7% · +2% 넘으면 고점 -1%에 50% 익절, 잔량 -0.8% / 새 고점 -1%',
+    );
+    expect(trailRuleText(null)).toBeNull();
+    expect(trailRuleText({ sl_pct: 1.7 } as never)).toBeNull();
+  });
+
+  it('status trail is the rule or null', async () => {
+    const { parsePaperStatus: ps } = await import('../src/shared/paper');
+    const rule = { sl_pct: 1.7, start_pct: 2, trail_pct: 1, frac: 0.5, step2_pct: 0.8 };
+    expect(ps(JSON.stringify({ asof: '2026-12-14T09:00:00', date: '20261214', trail: rule, symbols: [], groups: {} }))?.trail).toEqual(rule);
+    expect(ps(JSON.stringify({ asof: '2026-12-14T09:00:00', date: '20261214', symbols: [], groups: {} }))?.trail).toBeNull();
+  });
+});

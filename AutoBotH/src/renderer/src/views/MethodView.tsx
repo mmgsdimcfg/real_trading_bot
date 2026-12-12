@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-12] type=feat - (user) Edge AI exits: the paper trailing rule (status trail) next to the live orders' learned label
  * - [2026-12-06] type=feat - Edge AI 청산 = 모델 라벨(서버 g062 선택, 학습 값) 표시 - 앱의 수동 값 삭제 (user 2026-12-06)
  * - [2026-12-01] type=perf - storing a method target list = ctlSet { quick } (user 2026-12-01)
  * - [2026-11-27] type=feat - "매매 방식 현황" (user 2026-11-27: which symbols does the VWAP trade look at; one place per trading method
@@ -46,6 +47,7 @@ import {
   EDGE_LIVE_LIMIT_KO,
   EDGE_LIVE_LIMIT_UNIT,
   edgeExitLearnedText,
+  trailRuleText,
   edgeLiveSummaryText,
   parseEdgeLiveSummary,
   parseVwapLiveSummary,
@@ -680,9 +682,16 @@ function MethodDetail(props: {
   const maxEntries = limits ? limits.entries.running ?? limits.entries.effective : null;
   // [2026-12-06] Edge AI: the model's label (chosen by the server's g062, trained by g014) - not set in the app any more
   const edgeLearned = method === 'edge' ? edgeExitLearnedText(peek<EdgeModelInfo | null>('control:edge')) : null;
+  // [2026-12-12] (user) the Edge AI paper buys use the trailing rule (server status trail); live Edge orders keep the learned label
+  const edgeTrail = method === 'edge' ? trailRuleText(props.side?.pst?.trail) : null;
   const exits =
     method === 'edge'
-      ? { text: edgeLearned ? `${edgeLearned} (학습 값)` : '학습 값 (모델 정보 없음)', pending: false }
+      ? {
+          text: edgeTrail
+            ? `가상 매매: ${edgeTrail} · 실주문: ${edgeLearned ? `${edgeLearned} (학습 값)` : '학습 값 (모델 정보 없음)'}`
+            : edgeLearned ? `${edgeLearned} (학습 값)` : '학습 값 (모델 정보 없음)',
+          pending: false,
+        }
       : exitText(method === 'rule' ? control.ruleExit : control.vwapExit, method === 'rule' ? '적용 안 함' : '-');
   const traceNote =
     side && liveNow && (mode.live || mode.paper) && props.side?.evals && props.side.evals.total === 0

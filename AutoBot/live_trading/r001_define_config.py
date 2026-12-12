@@ -2,6 +2,11 @@
 
 # Update log
 # - [2026-12-12] type=feat owner=claude
+#     summary: (사용자 요청) Edge AI 가상매매 트레일링 청산 EDGE_PAPER_TRAIL_* 신설 (기본 켬): 손절 -1.7% 전량, +2% 도달 뒤 고점 대비
+#       -1% 에서 50% 매도, 잔량은 max(50% 매도가 -0.8%, 그 뒤 최고가 -1%) 에서 매도. 가상(r022)만 - 실전 Edge / VWAP 가상 무변경.
+#     impact: r003 재시작 뒤 새 가상 매수부터 (이미 보유 중인 가상 포지션은 매수 때 규칙 그대로)
+#     compatibility: 롤백 EDGE_PAPER_TRAIL_EXIT=False (r016 set) -> 모델 라벨 익절 / 손절
+# - [2026-12-12] type=feat owner=claude
 #     summary: (사용자 요청) SELECT_ABOVE_MA200 = True 신설 - 종목선별(g002 Select + g060 VWAP / Edge AI 선별)의 기본 조건:
 #       대상일 종가 > 200일 단순이동평균. 일봉 200개 미만(신규 상장 등)은 판단 불가로 제외 (사용자 결정).
 #     impact: 다음 종목선별부터 (r003 재시작 불필요, 선별 결과를 적용할 때 반영)
@@ -2484,6 +2489,20 @@ EDGE_MAX_TICK_PCT = 0.0
 # 장 마감 청산(당일 청산이 켜져 있으면)으로만 판다. 가상 r022 + 실전 r006 _e12 모두. 모델은 라벨의 horizon 으로 학습됐으므로 끄면 학습
 # 조건과 실제 보유가 달라진다(사용자 확인). 켜려면 r016 set EDGE_TIME_EXIT=true 후 r003 재시작.
 EDGE_TIME_EXIT = False
+# [2026-12-12] 사용자 요청: Edge AI 가상매매(r022)의 청산 - 트레일링. 실전 Edge AI 주문(r006 _e10 / _e11)과 VWAP 가상(r029)은 그대로.
+#   손절: 매수가 대비 -EDGE_PAPER_SL_PCT % 이하 -> 전량 매도.
+#   익절: +EDGE_PAPER_TRAIL_START_PCT % 에 닿으면 고점 추적 시작 (그 자리에서 팔지 않음). 고점 대비 -EDGE_PAPER_TRAIL_PCT % -> 보유량의
+#         EDGE_PAPER_TRAIL_FIRST_FRAC 매도. 잔량은 그 매도가 대비 -EDGE_PAPER_TRAIL_STEP2_PCT % 또는 그 뒤 새 고점 대비
+#         -EDGE_PAPER_TRAIL_PCT % 중 먼저 닿는 쪽에서 전량 매도 (사용자 확인).
+#   시간 청산(EDGE_TIME_EXIT) / 장 마감 청산(DAY_CLOSE_ENABLED)은 그대로. 규칙은 매수 때 포지션에 저장 (바꾸면 r003 재시작 뒤 새 매수부터).
+#   재현(11/20~12/11 288건, 10초봉): 모델 라벨(+5 / -2.5) 대비 건당 -0.25 %p (12/09~12/11 98건은 +0.30 %p) - 사용자가 보고 켜기로 결정.
+#   False = 예전처럼 모델 라벨의 익절 / 손절. 값이 0 이하 / 비정상이면 꺼진 것으로 본다.
+EDGE_PAPER_TRAIL_EXIT = True
+EDGE_PAPER_SL_PCT = 1.7
+EDGE_PAPER_TRAIL_START_PCT = 2.0
+EDGE_PAPER_TRAIL_PCT = 1.0
+EDGE_PAPER_TRAIL_FIRST_FRAC = 0.5
+EDGE_PAPER_TRAIL_STEP2_PCT = 0.8
 EDGE_ONLY_MAX_POSITIONS = 3         # 동시 가상 보유 종목 수
 EDGE_ONLY_MAX_ENTRIES_PER_DAY = 100  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
 # [2026-11-19] 틱 수집기 종목도 가상 매매(사용자 요청). 감시목록 밖의 수집 종목(g011 선별 채움 scan / extra)은 r003 이 KIS 분봉을

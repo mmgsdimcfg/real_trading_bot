@@ -923,3 +923,155 @@ class HeldPollTest(Base):
         r.held_quote_source = mock.Mock(side_effect=RuntimeError("net"))
         self.assertEqual(r.poll_held(self.at("09:40")), 0)
         self.assertIn("010060", r.positions)
+
+
+class TrailExitTest(Base):
+    """[2026-12-12] (user) Edge AI paper trailing exits: stop -1.7 % all; from +2 % track the high, -1 % from it sells half, the rest
+    at max(half price -0.8 %, high since the half -1 %). Entry 10,300 + 1 tick = 10,310 (start 10,516.2, stop 10,134.7)."""
+    RULE = {"sl_pct": 1.7, "start_pct": 2.0, "trail_pct": 1.0, "frac": 0.5, "step2_pct": 0.8}
+
+    def trail_runner(self, **kw):
+        return self.runner(trail=dict(self.RULE), **kw)
+
+    def opened(self, r=None):
+        r = r or self.trail_runner()
+        r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
+        self.assertIn("010060", r.positions)
+        return r
+
+    def px(self, r, price, hhmm="09:40", sec=5):
+        r.on_symbol("010060", "x", self.at(hhmm, sec), None, float(price))
+
+    def events(self, name):
+        return [x for x in self.records() if x["event"] == name]
+
+    def test_rule_validation(self):
+        self.assertEqual(r022.trail_rule(1.7, 2, 1, 0.5, 0.8), self.RULE)
+        for bad in ((0, 2, 1, 0.5, 0.8), (1.7, 2, 1, 1.0, 0.8), (1.7, None, 1, 0.5, 0.8), (1.7, 2, float("nan"), 0.5, 0.8)):
+            self.assertIsNone(r022.trail_rule(*bad), bad)
+
+    def test_entry_record_keeps_the_rule_and_the_stop(self):
+        r = self.opened()
+        pos = r.positions["010060"]
+        self.assertAlmostEqual(pos["sl"], 10310.0 * (1 - 0.017))
+        self.assertAlmostEqual(pos["tp"], 10310.0 * 1.02)       # tracking starts here - no sell at it
+        entry = self.events("ENTRY")[0]
+        self.assertEqual(entry["trail"], self.RULE)
+
+    def test_stop_sells_everything(self):
+        r = self.opened()
+        self.px(r, 10130)
+        rec = self.records()[-1]
+        self.assertEqual((rec["event"], rec["reason"], rec["exit"]), ("EXIT", "sl", 10120.0))
+        self.assertNotIn("partial", rec)
+        self.assertEqual(r.positions, {})
+        self.assertIn("010060", r.sl_today)
+
+    def test_no_sell_at_a_fixed_target(self):
+        r = self.opened()
+        self.px(r, 10830)                                         # +5 %: the old label target, now only tracked
+        self.assertIn("010060", r.positions)
+        self.assertEqual(len(self.events("TRAIL_START")), 1)
+        self.assertEqual(self.events("EXIT"), [])
+
+    def test_half_on_a_one_percent_drop_then_rest_on_step2(self):
+        r = self.opened()
+        self.px(r, 10600, sec=5)                                  # active
+        self.px(r, 10800, sec=20)                                 # high
+        self.px(r, 10700, sec=35)                                 # 10,800 x 0.99 = 10,692: not yet
+        self.assertEqual(self.events("PARTIAL"), [])
+        self.px(r, 10690, sec=50)                                 # half sold at 10,690 - 1 tick
+        part = self.events("PARTIAL")[0]
+        self.assertEqual((part["px"], part["frac"], part["peak"]), (10680.0, 0.5, 10800.0))
+        self.assertIn("010060", r.positions)
+        self.px(r, 10600, "09:41")                                # 10,680 x 0.992 = 10,594.6: not yet
+        self.assertIn("010060", r.positions)
+        self.px(r, 10590, "09:41", 20)                            # the rest at 10,580
+        rec = self.records()[-1]
+        self.assertEqual((rec["event"], rec["reason"], rec["exit_last"]), ("EXIT", "trail", 10580.0))
+        self.assertAlmostEqual(rec["exit"], (10680.0 + 10580.0) / 2)
+        self.assertAlmostEqual(rec["net_pct"], (r022.net_pct(10310.0, 10680.0) + r022.net_pct(10310.0, 10580.0)) / 2)
+        self.assertEqual(rec["partial"]["px"], 10680.0)
+        self.assertEqual(r.positions, {})
+        self.assertEqual(len(r.closed), 1)                        # one trade
+
+    def test_rest_follows_a_new_high_after_the_half(self):
+        r = self.opened()
+        for sec, p in ((5, 10600), (20, 10800), (35, 10690)):    # half at 10,680
+            self.px(r, p, sec=sec)
+        self.px(r, 11000, "09:41")                                # new high: stop = 11,000 x 0.99 = 10,890
+        self.px(r, 10900, "09:41", 20)
+        self.assertIn("010060", r.positions)
+        self.px(r, 10890, "09:41", 35)
+        rec = self.records()[-1]
+        self.assertEqual((rec["reason"], rec["exit_last"]), ("trail", 10880.0))
+        self.assertAlmostEqual(rec["exit"], (10680.0 + 10880.0) / 2)
+
+    def test_restart_keeps_the_tracking_and_the_half(self):
+        r = self.opened()
+        self.px(r, 10600, sec=5)
+        r2 = self.trail_runner()                                  # restart after the tracking started
+        pos = r2.positions["010060"]
+        self.assertEqual((pos["trail"], pos["active"], pos["peak"]), (self.RULE, True, 10600.0))
+        self.px(r2, 10490, sec=20)                                # 10,600 x 0.99 = 10,494: half
+        self.assertEqual(self.events("PARTIAL")[0]["px"], 10480.0)
+        r3 = self.trail_runner()                                  # restart after the half
+        pos = r3.positions["010060"]
+        self.assertEqual((pos["part"]["px"], pos["peak2"]), (10480.0, 10600.0))
+        self.px(r3, 10600, "09:41")                               # stop = max(10,396.2, 10,494)
+        self.assertIn("010060", r3.positions)
+        self.px(r3, 10490, "09:41", 20)
+        rec = self.records()[-1]
+        self.assertEqual((rec["reason"], rec["exit_last"]), ("trail", 10480.0))
+        self.assertAlmostEqual(rec["exit"], 10480.0)
+
+    def test_session_close_blends_the_half(self):
+        r = self.opened()
+        for sec, p in ((5, 10600), (20, 10800), (35, 10690)):
+            self.px(r, p, sec=sec)
+        self.px(r, 10700, "15:20")                                # the close has come: waits for the auction print
+        self.assertIn("010060", r.positions)
+        self.assertEqual(r.session_close(self.at("15:32")), 1)     # no auction print: last price - 1 tick, estimated
+        rec = self.records()[-1]
+        self.assertEqual((rec["reason"], rec["exit_last"]), ("close_regular", 10690.0))
+        self.assertAlmostEqual(rec["exit"], (10680.0 + 10690.0) / 2)
+
+    def test_file_level_closes_and_carry_keep_the_half(self):
+        r = self.opened()
+        for sec, p in ((5, 10600), (20, 10800), (35, 10690)):
+            self.px(r, p, sec=sec)
+        path = self.out / f"edge_only_{DAY}.jsonl"
+        rec = r022._open_entries(path)["010060"]
+        self.assertEqual((rec["partial"]["px"], rec["trail_peak"]), (10680.0, 10600.0))
+        # carried to the next day: the CARRY has the half, the next day's runner restores it
+        self.assertEqual(r022.carry_open_days(self.out, "20261113", self.logs.append, now=datetime(2026, 11, 13, 7, 0)), 1)
+        carry = json.loads((self.out / "edge_only_20261113.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual((carry["event"], carry["partial"]["px"]), ("CARRY", 10680.0))
+        nxt = r022.EdgeOnlyRunner(self.out, self.out, self.out, "20261113", self.logs.append, None, model=FakeModel(0.6),
+                                  min_prob=0.45, trail=dict(self.RULE))
+        self.assertEqual(nxt.positions["010060"]["part"]["px"], 10680.0)
+        # closed at a missed day's close instead: the EXIT blends the half too
+        (self.out / "edge_only_20261113.jsonl").unlink()
+        lines = [x for x in path.read_text(encoding="utf-8").splitlines() if json.loads(x)["event"] != "CARRIED"]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self.assertEqual(r022.close_missed_days(self.out, self.out / "ticks", "20261113", self.logs.append,
+                                                now=datetime(2026, 11, 13, 7, 0)), 1)
+        last = self.records()[-1]
+        self.assertEqual(last["reason"], "close_missed")
+        self.assertAlmostEqual(last["exit"], (10680.0 + last["exit_last"]) / 2)
+
+    def test_without_a_rule_the_label_exits_stay(self):
+        r = self.opened(self.runner())                            # trail None (VWAP paper / switched off)
+        self.px(r, 10600)                                         # label tp 2 % = 10,516.2: sold at the target
+        rec = self.records()[-1]
+        self.assertEqual((rec["reason"], rec["exit"]), ("tp", 10310.0 * 1.02))
+        self.assertNotIn("trail", self.events("ENTRY")[0])
+
+    def test_status_shows_the_rule_and_the_state(self):
+        r = self.opened()
+        self.px(r, 10600)
+        r022._write_status_file(r, self.at("09:40", 10))
+        st = json.loads(r.status_path.read_text(encoding="utf-8"))
+        self.assertEqual(st["trail"], self.RULE)
+        row = next(x for x in st["symbols"] if x["code"] == "010060")
+        self.assertEqual((row["position"]["trail"]["active"], row["position"]["trail"]["peak"]), (True, 10600.0))

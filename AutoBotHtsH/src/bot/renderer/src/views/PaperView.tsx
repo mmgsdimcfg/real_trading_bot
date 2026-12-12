@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-12] type=feat - (user) Edge AI paper trailing exits: the status line shows the rule (server status trail), a trade
+ *   with a part sold before shows "(50% <price> 선매도)" next to the exit reason
  * - [2026-12-09] type=fix - (user 2026-12-09) 가상 매매 대상 합계 = 오늘 전체 (청산 내역 합계 + 가상 보유 합계): it summed only
  *   the rows below (a closed symbol by its last trade, the symbols that left the list not at all) and showed +28,554원 next to
  *   청산 -48,857원 / 보유 -1,772원
@@ -65,6 +67,7 @@ import { feeLabel, pnlKrw as calcPnlKrw, pnlPct as calcPnlPct } from '../../../s
 import { fmtKstTime } from '../../../shared/time';
 import {
   PAPER_EXIT_KO,
+  trailRuleText,
   PAPER_GROUP_KO,
   PAPER_SESSION_KO,
   PAPER_STAGE_KO,
@@ -896,8 +899,10 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
             {paperExploring(pst)
               ? `확률 기준 ${pst.threshold!.toFixed(3)} (탐색: 상위 ${pst.exploreTopPct}% - 모델 기준 없음, 가상 매매만)`
               : `확률 기준 ${edgeCutText(pst.threshold)}`}
-            {pst.label?.tp !== undefined ? ` · 목표 +${pst.label.tp}% / 손절 -${pst.label.sl}% / ${pst.timeExit === false ? '시간 청산 꺼짐' : `${pst.label.horizon}분`}` : ''}
-            {exitDiffers(pst) ? ` (직접 설정 - 모델 +${pst.modelLabel!.tp}% / -${pst.modelLabel!.sl}% / ${pst.modelLabel!.horizon}분)` : ''}
+            {trailRuleText(pst.trail)
+              ? ` · ${trailRuleText(pst.trail)}${pst.timeExit === false || pst.label?.horizon === undefined ? '' : ` / ${pst.label.horizon}분`}` // [2026-12-12]
+              : pst.label?.tp !== undefined ? ` · 목표 +${pst.label.tp}% / 손절 -${pst.label.sl}% / ${pst.timeExit === false ? '시간 청산 꺼짐' : `${pst.label.horizon}분`}` : ''}
+            {!pst.trail && exitDiffers(pst) ? ` (직접 설정 - 모델 +${pst.modelLabel!.tp}% / -${pst.modelLabel!.sl}% / ${pst.modelLabel!.horizon}분)` : ''}
             {pst.entryWindow ? ` · 매수 ${pst.entryWindow[0]}~${pst.entryWindow[1]}` : ''}
             {pst.nxt && pst.nxtSessions?.nxt_pre ? ` · NXT 장전 ${pst.nxtSessions.nxt_pre.entryWindow.join('~')}` : ''}
             {pst.nxt && pst.nxtSessions?.nxt_after ? ` · NXT 장후 ${pst.nxtSessions.nxt_after.entryWindow.join('~')}` : ''}
@@ -1300,6 +1305,12 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
                 <td className={`num ${pnlClass(t.netPct)}`}>{fmtKrw(paperKrw(t.entry, orderKrw, { netPct: t.netPct ?? 0 }))}</td>
                 <td>
                   {PAPER_EXIT_KO[t.reason || ''] || t.reason}
+                  {t.partial && (
+                    <span className="muted small" title={`먼저 ${Math.round(t.partial.frac * 100)}%를 ${fmtInt(t.partial.px)}에 매도 - 매도가 / 수익률은 두 번 매도의 평균`}>
+                      {' '}
+                      ({Math.round(t.partial.frac * 100)}% {fmtInt(t.partial.px)} 선매도)
+                    </span>
+                  )}
                   {t.estimated && (
                     <span className="muted small" title="마감 시각에 새 체결가가 없어 마지막으로 본 가격으로 계산했습니다">
                       {' '}

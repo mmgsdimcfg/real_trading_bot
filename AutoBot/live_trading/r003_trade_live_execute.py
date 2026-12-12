@@ -3513,6 +3513,17 @@ def _make_vwap_paper_runner(date_str: str):
         return None
 
 
+def _edge_paper_trail():
+    """[2026-12-12] (user) r001 EDGE_PAPER_TRAIL_* -> r022 trail rule, None when switched off or a value is not valid"""
+    import r001_define_config as _cfg_mod
+    from r022_edge_only import trail_rule
+    if not bool(getattr(_cfg_mod, "EDGE_PAPER_TRAIL_EXIT", False)):
+        return None
+    return trail_rule(getattr(_cfg_mod, "EDGE_PAPER_SL_PCT", None), getattr(_cfg_mod, "EDGE_PAPER_TRAIL_START_PCT", None),
+                      getattr(_cfg_mod, "EDGE_PAPER_TRAIL_PCT", None), getattr(_cfg_mod, "EDGE_PAPER_TRAIL_FIRST_FRAC", None),
+                      getattr(_cfg_mod, "EDGE_PAPER_TRAIL_STEP2_PCT", None))
+
+
 def _make_edge_only_runner(date_str: str):
     """[2026-11-12] Edge-AI-only paper runner (r022) or None. Lazy import: EDGE_ONLY_MODE="off" adds nothing."""
     # [2026-11-25] paper positions left open on earlier days (r003 stopped before that day's close): closed in their day's file
@@ -3566,7 +3577,9 @@ def _make_edge_only_runner(date_str: str):
                                 # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off)
                                 max_tick_pct=float(getattr(_cfg_mod, "EDGE_MAX_TICK_PCT", 0.0) or 0.0),
                                 # [2026-12-08] (user) time exit on / off, default off
-                                time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)))
+                                time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)),
+                                # [2026-12-12] (user) trailing exits of the paper buys (r001 EDGE_PAPER_TRAIL_*; None = label tp / sl)
+                                trail=_edge_paper_trail())
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         runner.day_close = day_close_on()       # [2026-12-07] (user) 당일 청산 off: no paper session close either
         _paper_trade_sessions(runner, r023.EDGE)   # [2026-12-09] 프리 / 정규장 / 애프터 of Edge AI

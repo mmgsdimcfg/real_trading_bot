@@ -33,6 +33,15 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-12] type=feat owner=claude
+    summary: (사용자 요청) Edge AI 가상매매 청산 = 손절 -1.7% 전량 + 트레일링 익절: +2% 도달 뒤 고점 추적, 고점 대비 -1% 에서 50%
+      매도, 잔량은 max(50% 매도가 -0.8%, 그 뒤 최고가 -1%) 에서 매도. 고정 익절가 일괄 매도 없음 (시간 / 장 마감 청산은 그대로).
+      생성자 trail(dict, r003 이 r001 EDGE_PAPER_TRAIL_* 로 전달, None = 이전 라벨 tp / sl). 규칙은 ENTRY 의 "trail" 로 포지션마다
+      저장 (재시작 / 이월에도 같은 규칙). 새 기록 TRAIL_START(추적 시작가) / PARTIAL(50% 매도), 최종 EXIT 는 두 매도의 평균가 /
+      가중 수익률 + partial (거래 1건으로 집계). _open_entries 가 partial / trail_peak 를 붙여 close_missed / settle / carry 도 반영.
+      VWAP 가상(r029)은 trail 을 넘기지 않아 그대로.
+    impact: paper (Edge AI 가상 청산만, 주문 경로 무변경)
+    compatibility: 기록에 이벤트 2종 추가 (앱 / g050 은 모르는 이벤트를 건너뜀), EXIT exit = 평균 매도가
 - [2026-12-08] type=fix owner=claude
     summary: (사용자 승인, 매매 검토 20261208) 정규장 마감 청산(close_regular)의 가격 - 틱 파일이 없는 종목은 단일가 / 마지막 정규장
       체결이 없어 _known_price 로 갔고, 15:32 재시작 뒤에는 복원된 매수 기록가(아침 가격) - 1틱으로 청산됐다 (12/08 7건, 합계 약 15%p
@@ -352,6 +361,34 @@ def last_print_until(path: Path, date_str: str, until_hhmmss: str, sessions: tup
     return best
 
 
+# [2026-12-12] (user) Edge AI paper trailing exits: the r001 keys and the rule stored with each position (ENTRY "trail")
+TRAIL_KEYS = ("sl_pct", "start_pct", "trail_pct", "frac", "step2_pct")
+TRAIL_EVENTS = ("TRAIL_START", "PARTIAL")
+
+
+def trail_rule(sl_pct, start_pct, trail_pct, frac, step2_pct) -> dict | None:
+    """[2026-12-12] a valid trailing rule (all > 0, 0 < frac < 1) or None (-> the label tp / sl as before)"""
+    try:
+        r = {"sl_pct": float(sl_pct), "start_pct": float(start_pct), "trail_pct": float(trail_pct), "frac": float(frac),
+             "step2_pct": float(step2_pct)}
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) and v > 0 for v in r.values()) or not r["frac"] < 1:
+        return None
+    return r
+
+
+def blended_exit(entry: float, part: dict | None, last_px: float) -> tuple[float, dict]:
+    """[2026-12-12] the EXIT price / extra fields of a position that sold part of it before (PARTIAL): the average of the two
+    sells weighted by the fraction - net_pct is linear in the price, so net_pct(entry, average) = the weighted net of both sells"""
+    if not part:
+        return float(last_px), {}
+    frac = float(part["frac"])
+    avg = frac * float(part["px"]) + (1 - frac) * float(last_px)
+    return avg, {"exit_last": float(last_px), "partial": {"px": float(part["px"]), "ts": part.get("ts"), "frac": frac,
+                                                           "net_pct": net_pct(entry, float(part["px"]))}}
+
+
 def close_missed_days(out_dir: Path, ticks_root: Path, today: str, log: Callable[[str], None], lookback_days: int = 7,
                       now: datetime | None = None, prefix: str = "edge_only") -> int:
     """[2026-11-25] Paper positions still open in an earlier day's edge_only_<date>.jsonl (r003 stopped before that day's session
@@ -404,8 +441,9 @@ def close_missed_days(out_dir: Path, ticks_root: Path, today: str, log: Callable
                     at = base.replace(hour=close_t.hour, minute=close_t.minute, second=close_t.second)
                     entry = float(rec["entry"])
                     held = (pd.Timestamp(at) - pd.Timestamp(rec["ts"])).total_seconds() / 60.0
+                    px, extra = blended_exit(entry, rec.get("partial"), px)   # [2026-12-12] a half sold before (PARTIAL)
                     out = {"event": "EXIT", "ts": at.isoformat(timespec="seconds"), "code": code, "name": rec.get("name"),
-                           "reason": "close_missed", "entry": entry, "exit": px, "net_pct": net_pct(entry, px),
+                           "reason": "close_missed", "entry": entry, "exit": px, "net_pct": net_pct(entry, px), **extra,
                            "held_min": round(held, 1), "prob": rec.get("prob"), "group": rec.get("group") or "watch",
                            "session": rec.get("session") or "regular", "nxt": nxt, "fill": fill,
                            "recorded_at": now.isoformat(timespec="seconds")}
@@ -441,12 +479,13 @@ def settle_at_daily_close(data_root: Path, now: datetime) -> int:
         for code, rec in _open_entries(path).items():
             if code not in prices:
                 prices[code] = _paper_daily_close(data_root, day, code)
-            entry, price = float(rec["entry"]), prices[code]
+            entry = float(rec["entry"])
+            price, extra = blended_exit(entry, rec.get("partial"), prices[code])   # [2026-12-12] a half sold before
             held = (pd.Timestamp(now) - pd.Timestamp(rec["ts"])).total_seconds() / 60
             out = {key: rec[key] for key in ("code", "name", "prob", "group", "session", "nxt") if key in rec}
             out.update(event="EXIT", ts=now.isoformat(timespec="seconds"), reason="close_regular",
                        entry=entry, exit=price, net_pct=net_pct(entry, price), held_min=round(held, 1),
-                       fill="daily_close")
+                       fill="daily_close", **extra)
             pending.append((path, json.dumps(out, ensure_ascii=False, default=str)))
     for path, line in pending:
         _append_line(path, line)
@@ -492,7 +531,9 @@ def _append_line(path: Path, line: str) -> None:
 
 
 def _open_entries(path: Path) -> dict[str, dict]:
-    """code -> the ENTRY record still without an EXIT in a day's file (torn lines skipped)"""
+    """code -> the ENTRY record still without an EXIT in a day's file (torn lines skipped). [2026-12-12] a trailing position's
+    later records are folded into it: TRAIL_START -> "trail_peak" (the price the tracking started at), PARTIAL -> "partial"
+    ({px, ts, frac, peak}) - a CARRY copies them, close_missed / settle blend the half sold before"""
     open_: dict[str, dict] = {}
     for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         try:
@@ -504,6 +545,15 @@ def _open_entries(path: Path) -> dict[str, dict]:
             open_[code] = rec
         elif rec.get("event") in CLOSE_EVENTS:
             open_.pop(code, None)
+        elif rec.get("event") in TRAIL_EVENTS and code in open_:   # [2026-12-12]
+            try:
+                if rec["event"] == "TRAIL_START":
+                    open_[code]["trail_peak"] = max(float(rec["price"]), float(open_[code].get("trail_peak") or 0))
+                else:
+                    open_[code]["partial"] = {"px": float(rec["px"]), "ts": rec.get("ts"), "frac": float(rec["frac"]),
+                                              "peak": float(rec.get("peak") or rec["px"])}
+            except (KeyError, TypeError, ValueError):
+                pass
     return open_
 
 
@@ -625,9 +675,12 @@ class EdgeOnlyRunner:
                  min_prob: float = 0.0, max_positions: int = 3, max_entries: int = 10, model=None,
                  collector_max_positions: int = 0, collector_max_entries: int = 0,
                  exclude_funds: bool = True, no_reentry_after_sl: bool = True, log_only: bool = False, nxt: bool = False,
-                 close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0, time_exit: bool = True):
+                 close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0, time_exit: bool = True,
+                 trail: dict | None = None):
         # [2026-12-08] (user) the time exit (label horizon) on / off - r001 EDGE_TIME_EXIT (default off there); VWAP paper keeps it
         self.time_exit = bool(time_exit)
+        # [2026-12-12] (user) trailing exits of NEW paper buys (trail_rule(); None = the label tp / sl as before, VWAP paper)
+        self.trail = dict(trail) if trail else None
         # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off; r001 EDGE_MAX_TICK_PCT)
         self.max_tick_pct = max(0.0, float(max_tick_pct or 0.0))
         # [2026-12-07] paper exploration when the model has no cut: buy the top N % of the model's probabilities (0 = off)
@@ -729,6 +782,11 @@ class EdgeOnlyRunner:
                                             "nxt": rec.get("nxt") is True,   # [2026-11-25] older records: regular only
                                             # [2026-11-25] the last known price after a restart (session close fallback)
                                             "last_px": float(rec.get("price") or rec["entry"])}
+                    self._restore_trail(self.positions[code], rec)   # [2026-12-12] a CARRY brings its trail state along
+                elif rec.get("event") in TRAIL_EVENTS and code in self.positions:   # [2026-12-12]
+                    self._restore_trail(self.positions[code], {"trail_peak": rec.get("price")} if rec["event"] == "TRAIL_START"
+                                        else {"partial": {"px": rec.get("px"), "ts": rec.get("ts"), "frac": rec.get("frac"),
+                                                          "peak": rec.get("peak")}})
                 elif rec.get("event") == "EXIT":
                     self.positions.pop(code, None)
                     self.closed.append(float(rec.get("net_pct") or 0.0))
@@ -740,6 +798,28 @@ class EdgeOnlyRunner:
             self.log(f"{TAG} restore failed ({type(exc).__name__}: {exc}) - starting the day empty")
             self.positions, self.entries, self.closed = {}, {g: 0 for g in GROUPS}, []
             self.sl_today = set()
+
+    @staticmethod
+    def _restore_trail(pos: dict, rec: dict) -> None:
+        """[2026-12-12] a trailing position's state from its records: the rule (ENTRY / CARRY "trail"), the tracking (TRAIL_START
+        price -> active, peak = that price: the higher prices seen before the restart are not known, so the next stop is lower
+        at worst) and the half sold (PARTIAL -> part, peak2 = the high after it as recorded, else the sell price)"""
+        if isinstance(rec.get("trail"), dict):
+            pos["trail"] = trail_rule(*(rec["trail"].get(k) for k in TRAIL_KEYS))
+        if rec.get("trail_peak") is not None:
+            try:
+                pos["active"] = True
+                pos["peak"] = max(float(rec["trail_peak"]), float(pos.get("peak") or 0))
+            except (TypeError, ValueError):
+                pass
+        part = rec.get("partial")
+        if isinstance(part, dict):
+            try:
+                pos["part"] = {"px": float(part["px"]), "ts": part.get("ts"), "frac": float(part["frac"])}
+                pos["peak2"] = max(float(part.get("peak") or part["px"]), float(part["px"]))
+                pos["active"] = True
+            except (KeyError, TypeError, ValueError):
+                pass
 
     # ---- helpers ----------------------------------------------------------------------------
     def _model_label(self) -> dict:
@@ -1507,22 +1587,28 @@ class EdgeOnlyRunner:
         self._stage(code, "bought", prob)
         label = self._label()
         entry = float(entry_px) if entry_px is not None and entry_px > 0 else price + krx_tick_size(price)
-        pos = {"name": name, "entry": entry, "ts": pd.Timestamp(now), "tp": entry * (1 + label["tp"] / 100.0),
-               "sl": entry * (1 - label["sl"] / 100.0), "horizon": label["horizon"], "prob": prob, "group": group,
+        trail = getattr(self, "trail", None)
+        # [2026-12-12] (user) trailing exits: tp = the price the tracking starts at (no sell there), sl = the stop of the rule
+        tp_pct, sl_pct = (trail["start_pct"], trail["sl_pct"]) if trail else (label["tp"], label["sl"])
+        pos = {"name": name, "entry": entry, "ts": pd.Timestamp(now), "tp": entry * (1 + tp_pct / 100.0),
+               "sl": entry * (1 - sl_pct / 100.0), "horizon": label["horizon"], "prob": prob, "group": group,
                "session": session,
                # [2026-11-25] an NXT holding (kept until NXT_CLOSE): the runner trades NXT and r003 says the symbol is NXT-tradable
                "nxt": bool(self.nxt_closes() and (session != "regular" or (group == "watch" and self.nxt_ok.get(code, False))))}
         self.positions[code] = pos
         self.entries[group] += 1
+        if trail:
+            pos.update(trail=dict(trail), active=False, peak=entry)   # [2026-12-12]
         explore = bool(getattr(self, "exploring", False)) and prob is not None
         pos["explore"] = explore
         self._emit({"event": "ENTRY", "ts": now.isoformat(timespec="seconds"), "code": code, "name": name, "entry": entry,
                     "price": price, "prob": prob, "threshold": threshold, "trigger": reason, "tp_px": pos["tp"],
                     "sl_px": pos["sl"], "horizon": label["horizon"], "model_id": model_id, "group": group,
                     "session": session, "nxt": pos["nxt"],
+                    **({"trail": dict(trail)} if trail else {}),   # [2026-12-12] the position's own trailing rule
                     **({"explore": True, "explore_top_pct": self.explore_top_pct} if explore else {})})
         self.log(f"{TAG} {code}_{name}{GROUP_KO[group]}{'' if session == 'regular' else f' [{session}]'} | PAPER BUY {entry:,.0f} {f'p={prob:.3f} thr={threshold:.3f} ' if prob is not None and threshold is not None else ''}{f'탐색 상위 {self.explore_top_pct:g}% ' if explore else ''}{reason} "
-                 f"| tp {pos['tp']:,.0f} sl {pos['sl']:,.0f} {label['horizon']:.0f}min | open={self._open_count(group)} "
+                 f"| {'trail from' if trail else 'tp'} {pos['tp']:,.0f} sl {pos['sl']:,.0f} {label['horizon']:.0f}min | open={self._open_count(group)} "
                  f"entries={self.entries[group]}/{self.limits[group][1]}")
 
     def _check_exit(self, code: str, now: datetime, price: float) -> None:
@@ -1534,6 +1620,13 @@ class EdgeOnlyRunner:
             return
         held_min = (pd.Timestamp(now) - pos["ts"]).total_seconds() / 60.0
         reason, exit_px = None, None
+        if pos.get("trail"):
+            reason, exit_px = self._trail_exit(code, pos, now, price)   # [2026-12-12] (user) trailing exits
+            if reason is None and self.time_exit and held_min >= pos["horizon"]:
+                reason, exit_px = "time", tick_down(price)
+            if reason is not None:
+                self._close(code, now, reason, exit_px)
+            return
         if price >= pos["tp"]:
             reason, exit_px = "tp", pos["tp"]                      # a resting sell at the target
         elif price <= pos["sl"]:
@@ -1544,17 +1637,58 @@ class EdgeOnlyRunner:
             return
         self._close(code, now, reason, exit_px)
 
+    def _trail_exit(self, code: str, pos: dict, now: datetime, price: float) -> tuple[str | None, float | None]:
+        """[2026-12-12] (user 2026-12-12) one observed price of a trailing position -> (reason, exit price) of a full sell, or
+        (None, None). Before the half sell: price <= sl -> "sl" (all); price >= tp (= entry + start_pct) starts the tracking
+        (TRAIL_START record); while tracking, peak = the highest price seen, price <= peak x (1 - trail_pct) sells `frac` of it
+        (PARTIAL record, position kept). After it: peak2 = the highest price since, price <= max(sell price x (1 - step2_pct),
+        peak2 x (1 - trail_pct)) -> "trail" (the rest). Sells are at the observed price - 1 tick (as sl). Prices come from the
+        turns / poll_held (what a live poll sees), not from bar highs. A failed record write keeps the state unchanged."""
+        r = pos["trail"]
+        part = pos.get("part")
+        if part is None:
+            if price <= pos["sl"]:
+                return "sl", tick_down(price)
+            if not pos.get("active") and price >= pos["tp"]:
+                if not self._emit({"event": "TRAIL_START", "ts": now.isoformat(timespec="seconds"), "code": code,
+                                   "name": pos.get("name"), "price": price}):
+                    return None, None
+                pos["active"] = True
+                self._safe_log(f"{TAG} {code}_{pos.get('name')} | PAPER TRAIL start {price:,.0f} (+{r['start_pct']:g}%)")
+            pos["peak"] = max(float(pos.get("peak") or pos["entry"]), price)
+            if pos.get("active") and price <= pos["peak"] * (1 - r["trail_pct"] / 100.0):
+                px = tick_down(price)
+                net1 = net_pct(pos["entry"], px)
+                if not self._emit({"event": "PARTIAL", "ts": now.isoformat(timespec="seconds"), "code": code,
+                                   "name": pos.get("name"), "reason": "trail_part", "px": px, "frac": r["frac"],
+                                   "peak": pos["peak"], "net_pct": net1, "entry": pos["entry"],
+                                   "group": pos.get("group", "watch")}):
+                    self._safe_log(f"{TAG} {code} PARTIAL record could not be written - retried next turn")
+                    return None, None
+                pos["part"] = {"px": px, "ts": now.isoformat(timespec="seconds"), "frac": r["frac"]}
+                pos["peak2"] = px
+                self._safe_log(f"{TAG} {code}_{pos.get('name')} | PAPER SELL {r['frac'] * 100:g}% {px:,.0f} trail "
+                               f"(high {pos['peak']:,.0f} -{r['trail_pct']:g}%) net={net1:+.2f}%")
+            return None, None
+        pos["peak2"] = max(float(pos.get("peak2") or part["px"]), price)
+        stop = max(part["px"] * (1 - r["step2_pct"] / 100.0), pos["peak2"] * (1 - r["trail_pct"] / 100.0))
+        if price <= stop:
+            return "trail", tick_down(price)
+        return None, None
+
     def _close(self, code: str, now: datetime, reason: str, exit_px: float, fill: str | None = None,
                estimated: bool = False) -> bool:
         """EXIT record + log line. [2026-11-25] fill = how a session close was priced (auction / last), estimated = no fresh
         price. The position is dropped only after the record was written (a failed write is retried next turn)."""
         pos = self.positions[code]
         held_min = (pd.Timestamp(now) - pos["ts"]).total_seconds() / 60.0
+        exit_px, extra = blended_exit(pos["entry"], pos.get("part"), exit_px)   # [2026-12-12] a half sold before (PARTIAL)
         net = net_pct(pos["entry"], exit_px)
         group = pos.get("group", "watch")
         rec = {"event": "EXIT", "ts": now.isoformat(timespec="seconds"), "code": code, "name": pos.get("name"),
                "reason": reason, "entry": pos["entry"], "exit": exit_px, "net_pct": net, "held_min": round(held_min, 1),
-               "prob": pos.get("prob"), "group": group, "session": pos.get("session", "regular"), "nxt": bool(pos.get("nxt"))}
+               "prob": pos.get("prob"), "group": group, "session": pos.get("session", "regular"), "nxt": bool(pos.get("nxt")),
+               **extra}
         if fill:
             rec["fill"] = fill
         if estimated:
@@ -1740,6 +1874,9 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
             row["position"] = {"entry": pos["entry"], "tp": pos["tp"], "sl": pos["sl"], "ts": pd.Timestamp(pos["ts"]).isoformat(),
                                "prob": pos.get("prob"), "session": pos.get("session", "regular"), "nxt": bool(pos.get("nxt")),
                                "close": close_time_of(pos, runner.nxt_closes()).strftime("%H:%M:%S")}
+            if pos.get("trail"):   # [2026-12-12] trailing state for the app
+                row["position"]["trail"] = {"active": bool(pos.get("active")), "peak": pos.get("peak"),
+                                            "part_px": (pos.get("part") or {}).get("px"), "peak2": pos.get("peak2")}
         symbols.append(row)
     meta = {}
     try:
@@ -1755,6 +1892,7 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         "model_threshold": meta.get("threshold"),
         "model_label": runner._model_label(),
         "time_exit": bool(getattr(runner, "time_exit", True)),   # [2026-12-08] r001 EDGE_TIME_EXIT
+        "trail": getattr(runner, "trail", None),   # [2026-12-12] trailing exits of new buys (null = label tp / sl)
         "entry_window": [ENTRY_START.strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")], "force_exit": FORCE_EXIT.strftime("%H:%M"),
         # [2026-11-25] session closes: regular-only holdings / NXT holdings (null when the runner does not trade NXT)
         "close_regular": REGULAR_CLOSE.strftime("%H:%M"),

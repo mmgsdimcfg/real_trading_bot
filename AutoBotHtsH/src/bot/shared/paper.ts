@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-12] type=feat - (user) Edge AI paper trailing exits (server r022 / r001 EDGE_PAPER_TRAIL_*): exit reason trail, EXIT
+ *   partial (the half sold before - PaperTrade.partial, exit = the average of both sells), status trail -> PaperStatus.trail,
+ *   trailRuleText()
  * - [2026-12-08] type=feat - (user) edgeProbAt: the Edge AI probability of a symbol just before a time, from the day's Edge trace (VWAP
  *   book trades have no probability of their own)
  * - [2026-12-08] type=feat - (user) probBuckets generic over any row with a prob (AutoBotHtsH 반등감시 history: alert -> now)
@@ -77,6 +80,8 @@ export interface PaperTrade {
   /** net % after commission and sell tax */
   netPct?: number;
   heldMin?: number;
+  /** [2026-12-12] trailing exits: a part sold before the exit (px, fraction); exit / netPct are then the average of both sells */
+  partial?: { px: number; frac: number };
 }
 
 export const PAPER_EXIT_KO: Record<string, string> = {
@@ -89,7 +94,25 @@ export const PAPER_EXIT_KO: Record<string, string> = {
   close_nxt: 'NXT 마감 청산',
   // [2026-11-25] r003 stopped before that day's close: closed at its next start, at that day's close (server r022 close_missed_days)
   close_missed: '미청산 정리',
+  // [2026-12-12] (user) Edge AI paper trailing exits (server r022): the rest after the half, or everything on the first drop
+  trail: '트레일링 익절',
 };
+
+/** [2026-12-12] the trailing rule of the Edge AI paper buys (server status "trail", r001 EDGE_PAPER_TRAIL_*) */
+export interface PaperTrailRule {
+  sl_pct: number;
+  start_pct: number;
+  trail_pct: number;
+  frac: number;
+  step2_pct: number;
+}
+
+/** [2026-12-12] one line for the rule, e.g. "손절 -1.7% · +2% 넘으면 고점 -1%에 50% 익절, 잔량 -0.8% / 새 고점 -1%" */
+export function trailRuleText(r: PaperTrailRule | null | undefined): string | null {
+  if (!r || ![r.sl_pct, r.start_pct, r.trail_pct, r.frac, r.step2_pct].every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+  const pct = Math.round(r.frac * 100);
+  return `손절 -${r.sl_pct}% · +${r.start_pct}% 넘으면 고점 -${r.trail_pct}%에 ${pct}% 익절, 잔량 -${r.step2_pct}% / 새 고점 -${r.trail_pct}%`;
+}
 
 const tsToEpoch = (s: unknown): number => {
   // "2026-11-12T09:30:05" is KST wall time
@@ -154,6 +177,10 @@ export function parsePaperLines(text: string): PaperTrade[] {
       if (r.estimated === true) t.estimated = true;
       t.netPct = num(r.net_pct);
       t.heldMin = num(r.held_min);
+      const part = r.partial as Record<string, unknown> | undefined;   // [2026-12-12]
+      const ppx = num(part?.px);
+      const pfr = num(part?.frac);
+      if (ppx !== undefined && pfr !== undefined) t.partial = { px: ppx, frac: pfr };
       open.delete(code);
     }
   }
@@ -228,6 +255,8 @@ export interface PaperStatus {
   modelLabel?: { tp?: number; sl?: number; horizon?: number };
   /** [2026-12-08] r001 EDGE_TIME_EXIT as the runner uses it (false = no time exit; absent on an older server = on) */
   timeExit?: boolean;
+  /** [2026-12-12] the trailing rule of new paper buys (null / absent = the label tp / sl) */
+  trail?: PaperTrailRule | null;
   /** [2026-12-07] r001 EDGE_PAPER_EXPLORE_TOP_PCT (0 = off); set together with exploring = the paper cut is the top N % of the model's
    *  probabilities because the model has no cut of its own (threshold >= 1). Live orders never use it. */
   exploreTopPct?: number;
@@ -305,6 +334,7 @@ export function parsePaperStatus(text: string): PaperStatus | null {
     label: (j.label as PaperStatus['label']) || undefined,
     modelLabel: (j.model_label as PaperStatus['modelLabel']) || undefined,
     timeExit: typeof j.time_exit === 'boolean' ? j.time_exit : undefined,
+    trail: j.trail && typeof j.trail === 'object' ? (j.trail as PaperTrailRule) : null,
     exploreTopPct: num(j.explore_top_pct),
     modelThreshold: num(j.model_threshold),
     entryWindow: win,

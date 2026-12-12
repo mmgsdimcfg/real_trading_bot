@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v2.3.82_001: Edge AI 가상매매 트레일링 청산 표시 - 가상 매매 탭 규칙 문구, 청산 사유 '트레일링 익절', 50% 선매도 표시, 매매 방식 화면에 가상 / 실주문 청산 기준 구분 (연결된 AutoBot 업데이트 필요)",
     "type=style - v2.3.81_002: 제어 창 규칙 매매 카드에서 실제 매매/가상 매매를 상단 '실행 대상'으로 올리고 Normal/Extended '조건값'을 아래로 배치해 Edge AI·VWAP 매매 카드와 정렬 통일",
     "type=feat - v2.3.81_001: (1) 제어창 'API · 연결 진단' 카드, 일일 손실 한도 게이지, 2중 확인 비상 정지 추가 (2) 가상 매매 '규칙 매매' 탭(실시간 상태·보유·청산) 추가 (3) 매매 결과 당일 체결·보유 현황 CSV 내보내기 추가 (4) 규칙 가상 매매(r033/r003/r016) 독립 검토 결함 수정 반영 (연결된 AutoBot 업데이트 필요)",
     "type=style - v2.3.80_003: 제어 창 하단 매매 방식 상세 카드의 중복 ON/OFF 스위치와 재시작 안내 문구 제거",
@@ -300,7 +301,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.81",
+  "version": "2.3.82",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -348,7 +349,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

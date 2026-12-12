@@ -25,7 +25,8 @@ describe('[2026-11-30] 매도 평가 by method', () => {
     expect(['tp', 'sl', 'time', 'eod', 'close_regular', 'close_nxt', 'trail'].map(exitRowOf)).toEqual(['tp', 'sl', 'close', 'close', 'close', 'close', 'exit']);
     expect(exitReasonKo('close_regular')).toBe('정규장 종가 청산');
     expect(exitReasonKo('SL')).toBe('손절');
-    expect(exitReasonKo('trail')).toBe('trail');
+    expect(exitReasonKo('trail')).toBe('트레일링 익절'); // [2026-12-12] Edge AI paper trailing exit (PAPER_EXIT_KO)
+    expect(exitReasonKo('ladder_x')).toBe('ladder_x');
     for (const k of ['tp', 'sl', 'close', 'exit', 'hand', 'hold']) expect(SIDE_SELL_ROWS.some((r) => r.key === `S:${k}`)).toBe(true);
   });
   it('tp / sl prices and the gap to them', () => {

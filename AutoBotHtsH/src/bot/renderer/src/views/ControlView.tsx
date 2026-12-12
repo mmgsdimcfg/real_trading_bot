@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-12] type=docs - Edge AI learned-exit tooltip: paper buys use the trailing rule by default (r001 EDGE_PAPER_TRAIL_EXIT)
  * - [2026-12-09] type=feat - (user 2026-12-09) 매매 시간 = 프리 | 정규장 | 애프터 each on / off (top row: all three methods, 일괄;
  *   cards: per method, 개별). 개별 / 일괄, the sessions and 당일 청산 are a draft now: the 적용 button (disabled while nothing changed,
  *   enabled with a red frame otherwise) stores them in one r016 set (confirm dialog lists the changes); 취소 drops the draft
@@ -2115,7 +2116,9 @@ function EdgeExitLearned({ model }: { model: EdgeModelInfo | null | undefined })
     <div
       className="tm-notes"
       title={
-        'Edge AI 청산 기준 - 학습으로 정한 값 (가상 매매와 Edge AI 실주문 공통).\n' +
+        'Edge AI 청산 기준 - 학습으로 정한 값 (Edge AI 실주문. 가상 매매도 서버 EDGE_PAPER_TRAIL_EXIT 가 꺼져 있으면 이 값).\n' +
+        // [2026-12-12] (user) the paper buys use the trailing rule by default
+        '가상 매매는 기본으로 트레일링 규칙 (손절 -1.7%, +2% 넘으면 고점 -1%에 50% 익절, 잔량 -0.8% / 새 고점 -1%) - 가상 매매 탭 상단에 표시.\n' +
         '서버 g062 가 익절 / 손절 / 보유 시간 후보를 walk-forward 로 검증해 고르고, g014 가 그 값으로 모델을 학습합니다. 앱에서 바꾸지 않습니다.\n' +
         '새 모델은 Edge AI 재학습 후 r003 이 1분 안에 다시 읽습니다 (새 가상 매수부터, 이미 있는 가상 보유는 매수 때 값 그대로).'
       }

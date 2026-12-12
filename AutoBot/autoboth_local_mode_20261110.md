@@ -814,3 +814,19 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   실시간 가상 장부를 덮어쓰지 않는다(앱 `rulePaper:get` 은 실시간 가상 장부를 우선 읽고 없을 때 리플레이를 읽는다).
 - r016 `validate_rule_paper`: `TRADING_STRATEGY_MODE=edge` 상태에서 `RULE_PAPER_MODE=paper` 를 켜려 하면 같은 배치의 규칙 모드 관련 키
   (`RULE_PAPER_MODE`, `RULE_BUY_ENABLED`, `RULE_TRADE_VARIANT`, `TRADING_STRATEGY_MODE`) 를 함께 거부한다.
+
+## Edge AI 가상 매매 트레일링 청산 (2026-12-12, 사용자 "익절은 상승이 이어지면 더 크게 가져가려는 의도")
+
+- r001 `EDGE_PAPER_TRAIL_EXIT`(bool, 기본 true), `EDGE_PAPER_SL_PCT`(1.7), `EDGE_PAPER_TRAIL_START_PCT`(2.0), `EDGE_PAPER_TRAIL_PCT`(1.0),
+  `EDGE_PAPER_TRAIL_FIRST_FRAC`(0.5), `EDGE_PAPER_TRAIL_STEP2_PCT`(0.8). Edge AI 가상 매매(r022)만 - 실전 Edge AI 주문과 VWAP 가상(r029)은
+  그대로 모델 라벨 / VWAP_TRADE_* 청산. 바꾸면 r003 재시작 뒤 새 가상 매수부터 (규칙은 매수 때 포지션에 저장).
+- 규칙: 매수가 -SL% 이하 -> 전량. +START% 도달 -> 고점 추적 시작 (팔지 않음), 고점 대비 -TRAIL% -> FRAC 매도. 잔량은
+  max(그 매도가 x (1 - STEP2%), 그 뒤 최고가 x (1 - TRAIL%)) 이하 -> 전량. 시간 청산 / 장 마감 청산은 그대로.
+- `edge_only_<D>.jsonl` 새 기록: `ENTRY.trail` (포지션 규칙 {sl_pct, start_pct, trail_pct, frac, step2_pct}), `TRAIL_START`
+  {ts, code, price}, `PARTIAL` {ts, code, reason "trail_part", px, frac, peak, net_pct}. 최종 `EXIT` 는 거래 1건: `exit` = 두 매도의
+  비중 평균가, `net_pct` = 그 가중 수익률, `exit_last` (마지막 매도가), `partial` {px, ts, frac, net_pct}, reason `trail` (잔량 트레일링) /
+  `sl` / `close_regular` 등. `CARRY` 는 `partial` / `trail_peak` 를 함께 넘긴다. 모르는 이벤트는 앱 / g050 이 건너뛴다.
+- 상태 `edge_only_status_<D>.json`: `trail` (새 매수 규칙, null = 라벨 tp / sl), 보유 종목 `position.trail` {active, peak, part_px, peak2}.
+  `position.tp` 는 트레일링 포지션에서 추적 시작가.
+- 앱 (AutoBotH 2.3.82_001 / AutoBotHtsH 1.1.62_001): 가상 매매 탭 상단 규칙 문구, 청산 사유 `트레일링 익절`, "(50% 가격 선매도)" 표시,
+  매매 방식 화면 Edge AI 청산 = 가상 / 실주문 구분.
