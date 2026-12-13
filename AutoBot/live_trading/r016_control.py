@@ -468,6 +468,11 @@ def validate_assignments(assignments: dict, strict: bool = True) -> tuple[dict, 
         if not r001.live_override_value_compatible(current, value):
             rejected[key] = f"type mismatch (expected {_type_name(current)}, got {_type_name(value)}; elements must match, no NaN/inf)"
             continue
+        if key == "RULE_TRAIL_CONFIG":
+            from r034_trailing_exit import load_config
+            if load_config(value) is None:
+                rejected[key] = "invalid armed trailing configuration"
+                continue
         if strict and key == "BUY_CONDITION_OFF":       # [2026-11-27] only known, switchable condition numbers
             why = _buy_condition_off_error(value)
             if why:
@@ -1391,6 +1396,32 @@ def host_info(paths: ControlPaths) -> dict:
             "runtime_root": str(paths.runtime_root)}
 
 
+def _read_live_trailing_status(paths: ControlPaths, running: bool, snapshot: dict | None, started: float | None) -> dict | None:
+    if not running:
+        return None
+    from r034_trailing_exit import load_config, read_status
+
+    if isinstance(snapshot, dict):
+        applied = snapshot.get("overrides_applied") or {}
+        raw_cfg = applied["RULE_TRAIL_CONFIG"] if "RULE_TRAIL_CONFIG" in applied else getattr(r001, "RULE_TRAIL_CONFIG", "{}")
+        cfg = load_config(raw_cfg)
+        if not (cfg and cfg.get("enabled")):
+            return None
+    data = read_status(paths.runtime_root / "data" / "live_runtime", datetime.now().strftime("%Y%m%d"))
+    if data is None:
+        return None
+    try:
+        updated_at = datetime.fromisoformat(str(data.get("updated_at") or ""))
+    except ValueError:
+        return None
+    if started is not None and updated_at.timestamp() < float(started) - 5.0:
+        return None
+    now = datetime.now(updated_at.tzinfo) if updated_at.tzinfo is not None else datetime.now()
+    if (now - updated_at).total_seconds() > 300.0:
+        return None
+    return data
+
+
 def status(paths: ControlPaths, runner: Runner = _run) -> dict:
     svc = service_state(runner, paths)
     procs = find_r003_processes(paths=paths)
@@ -1403,7 +1434,9 @@ def status(paths: ControlPaths, runner: Runner = _run) -> dict:
     overrides = read_overrides(paths)
     wl = read_watchlist(paths)
     running = bool(svc.get("active_state") == "active" or procs)
+    trailing = _read_live_trailing_status(paths, running, snapshot, started)
     return {
+        "rule_trailing": trailing,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "service": {k: v for k, v in svc.items() if k != "started_epoch"},
         "running": running,

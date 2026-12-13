@@ -22,6 +22,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
+import { TrailingSettings } from './TrailingSettings';
 import { editItemsFor, isEnableItem, sortedConds, STAGE_LABEL, unionEditItems } from '../lib';
 import { EditorActions, ValuesEditor, useValueEditing } from './ValuesEditor';
 import type { Condition } from '../../../shared/types';
@@ -71,6 +72,7 @@ export function RuleSettingsPanel() {
 
   return (
     <div className="rule-set">
+      {side === 'sell' && <TrailingSettings />}
       <div className="rule-set-head">
         <div className="seg">
           {(['buy', 'sell'] as Side[]).map((s) => (

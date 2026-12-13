@@ -125,6 +125,11 @@ export interface HostInfo {
 export type RoleInfo = HostRole & { ok: boolean; host?: HostInfo; error?: string };
 
 export interface R016Status {
+  rule_trailing?: { updated_at: string; mode: string; rows: Record<string, {
+    code: string; name: string; book: string; phase: 'HOLDING' | 'ARMED' | 'EXIT_TRIGGERED';
+    peak: number | null; line: number | null; observed_at: string;
+  }> } | null;
+
   generated_at: string;
   service: ServiceState;
   running: boolean;

@@ -274,6 +274,8 @@ class SellServices:
     exit_live: Any = None
     is_regular_session: Callable[[datetime], bool] | None = None
     get_quote_status: Callable[[str], dict | None] | None = None
+    trailing: Any = None
+    trailing_scope: str = "live"
 
 
 @dataclass
@@ -327,7 +329,7 @@ class SellContext:
 
     def __post_init__(self) -> None:
         self.entry_price = float(self.pos["buy_price"])
-        self.pnl_pct = (self.price / self.entry_price) - 1.0
+        self.pnl_pct = (self.price / self.entry_price) - 1.0 if self.entry_price > 0 else _NAN
         self.is_startup_position = str(self.code).zfill(6) in self.api.startup_position_codes
 
     def log(self, msg: str) -> None:
@@ -1080,7 +1082,13 @@ def active_sell_conditions() -> tuple[SellCondition, ...]:
 
 def evaluate_sell_conditions(ctx: SellContext, conditions: tuple[SellCondition, ...] | None = None) -> SellDecision:
     """보유 종목 메인 판정: 조건을 번호 순서대로 평가하고 STOP_SYMBOL(True)을 반환한 첫 조건에서 멈춘다."""
-    for cond in (active_sell_conditions() if conditions is None else conditions):
+    if not (0 < ctx.entry_price < float("inf") and 0 < ctx.price < float("inf")):
+        return SellDecision()
+    selected = active_sell_conditions() if conditions is None else conditions
+    if (conditions is None and getattr(ctx.services, "trailing", None) is not None
+            and auto_sell_mode() == "all" and str(TRADING_STRATEGY_MODE).lower() != "edge"):
+        return _evaluate_armed_trailing(ctx)
+    for cond in selected:
         if cond.run(ctx):
             return SellDecision(stopped_by=cond)
     return SellDecision(stopped_by=None)
@@ -1341,7 +1349,7 @@ def common_exit_values() -> tuple[float, float, float]:
     return _pos_num(RULE_EXIT_TP_PCT) / 100.0, _pos_num(RULE_EXIT_SL_PCT) / 100.0, _pos_num(RULE_EXIT_HORIZON_MIN)
 
 
-def _c03_common_exit_bounds(ctx: SellContext) -> bool:
+def _c03_common_exit_bounds(ctx: SellContext, *, include_tp: bool = True) -> bool:
     tp, sl, hold = common_exit_values()
     if not (tp or sl or hold) or ctx.services.is_stale_live_price_source(ctx.price_source):
         return False
@@ -1354,7 +1362,7 @@ def _c03_common_exit_bounds(ctx: SellContext) -> bool:
     reason, detail = "", ""
     if sl and ctx.pnl_pct <= -sl + _BASIC_EPS:
         reason = f"COMMON_SL_{_pct_txt(sl)}PCT"
-    elif tp and ctx.pnl_pct >= tp - _BASIC_EPS:
+    elif include_tp and tp and ctx.pnl_pct >= tp - _BASIC_EPS:
         reason = f"COMMON_TP_{_pct_txt(tp)}PCT"
     elif hold:
         held = _hold_info(ctx)[2]
@@ -1539,6 +1547,33 @@ def sell_conditions_without_frame() -> tuple[SellCondition, ...]:
     return tuple(c for c in active_sell_conditions() if c.func_name in FRAME_FREE_SELL_FUNCS)
 
 
+_COND_ARMED_TRAIL = SellCondition(
+    98, "_evaluate_armed_trailing", "EXIT", "과열 확인 트레일링 매도",
+    "과열 확인(STATE_ARMED) 후 추세/모멘텀 이탈 또는 방어선 도달 시 시장가 전량 청산",
+    ("RULE_TRAIL_CONFIG",), lambda _ctx: False,
+)
+
+
+def _evaluate_armed_trailing(ctx: SellContext) -> SellDecision:
+    if _001_stale_live_price_guard(ctx):
+        return SellDecision(_NORMAL_SELL_BY_NO[1])
+    has_frame = ctx.frame is not None and ctx.cur is not None
+    if has_frame:
+        _002_update_position_tracking(ctx)
+    if _004_hard_stop_loss(ctx):
+        return SellDecision(_NORMAL_SELL_BY_NO[4])
+    if _c03_common_exit_bounds(ctx, include_tp=False):
+        return SellDecision(_COND_COMMON_EXIT)
+    if has_frame and _012_atr_stop_loss(ctx):
+        return SellDecision(_NORMAL_SELL_BY_NO[12])
+    acted = False
+    try:
+        acted = bool(ctx.services.trailing.step(ctx))
+    except Exception as exc:
+        ctx.log(f"  [RULE TRAIL  ] {ctx.symbol_label} | evaluation error: {exc}")
+    return SellDecision(_COND_ARMED_TRAIL) if acted else SellDecision()
+
+
 def evaluate_sell_without_frame(ctx: SellContext) -> SellDecision:
     """sell evaluation for a holding without a 3-minute frame (ctx.frame / ctx.cur / ctx.bar_time may be None)"""
     # [Codex re-review] _002 does not run here: the peak values the sell logs show come from the stored highest price (read only -
@@ -1547,4 +1582,8 @@ def evaluate_sell_without_frame(ctx: SellContext) -> SellDecision:
         ctx.highest_price = max(float(ctx.pos.get("highest_price", 0.0) or 0.0), float(ctx.price))
         ctx.peak_pnl_pct = ctx.highest_price / ctx.entry_price - 1.0
         ctx.profit_giveback = ctx.peak_pnl_pct - ctx.pnl_pct
+    if (0 < ctx.entry_price < float("inf") and 0 < ctx.price < float("inf")
+            and getattr(ctx.services, "trailing", None) is not None
+            and auto_sell_mode() == "all" and str(TRADING_STRATEGY_MODE).lower() != "edge"):
+        return _evaluate_armed_trailing(ctx)
     return evaluate_sell_conditions(ctx, sell_conditions_without_frame())

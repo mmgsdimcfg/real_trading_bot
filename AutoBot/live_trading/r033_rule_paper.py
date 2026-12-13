@@ -592,7 +592,8 @@ class RulePaperRunner:
         )
 
     def _paper_sell_services(self, sell_services):
-        return replace(sell_services, log=lambda _msg: None, record_gate_decision=None, exit_live=None)
+        return replace(sell_services, log=lambda _msg: None, record_gate_decision=None, exit_live=None,
+                       trailing_scope=f"paper-{self.variant}")
 
     def _can_sell_now(self, now: datetime, session_checker) -> bool:
         if session_checker is None:

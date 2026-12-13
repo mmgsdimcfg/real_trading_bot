@@ -9162,7 +9162,21 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
         signal_sell_bar=signal_sell_bar,
         hard_stop_today_codes=hard_stop_today_codes,
     )
+    from r001_define_config import RULE_TRAIL_CONFIG
+    from r035_trailing_runtime import TrailingRuntime, load_config
+
+    trail_cfg = load_config(RULE_TRAIL_CONFIG)
+    if trail_cfg is None:
+        log("  [RULE TRAIL  ] invalid RULE_TRAIL_CONFIG; trailing disabled")
+
+    def make_trailing(day):
+        if trail_cfg and trail_cfg["enabled"]:
+            return TrailingRuntime(trail_cfg, LIVE_RUNTIME_DIR, DATA_DIR, day,
+                                   lambda code, dt: _load_prior_day_warmup(code, dt)[0], log)
+        return None
+
     sell_services = SellServices(
+        trailing=make_trailing(date_str),
         log=log,
         is_stale_live_price_source=_is_stale_live_price_source,
         sanitize_surge_ladder=_sanitize_surge_ladder,
@@ -9499,6 +9513,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 except Exception as exc:
                     log(f"  [ENTRY ENGINE] close error: {exc}")
             _ENTRY_SHADOW = _make_entry_shadow(date_str)
+            sell_services.trailing = make_trailing(date_str)
             sell_services.exit_live = _make_exit_live_manager(date_str)  # [2026-11-15] live engine state is per day
             _wire_force_off(sell_services.exit_live, lambda c: nxt_map.get(str(c).zfill(6), False))   # [2026-12-03]
             risk.reset()
@@ -10403,6 +10418,13 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             )
             _write_active_watchlist_txt(current_dt, watch_map, active_set, first_active_at)
 
+            if sell_services.trailing is not None:
+                paper_scopes = (
+                    {f"paper-{r.variant}": set(r.positions) for r in rule_paper.runners}
+                    if hasattr(rule_paper, "runners")
+                    else {f"paper-{rule_paper.variant}": set(rule_paper.positions)}
+                ) if rule_paper else {}
+                sell_services.trailing.retain(api.positions, paper_scopes, current_dt)
             api.maybe_persist_live_state_interval(current_dt, current_dt.strftime("%Y%m%d"))
             api.save_order_holds_if_changed(current_dt.strftime("%Y%m%d"), turn_end=True)   # [2026-11-25] A2 crash cover
             loop_consecutive_errors = 0

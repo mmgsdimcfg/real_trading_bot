@@ -761,3 +761,67 @@ class TestTargetsOnDay(unittest.TestCase):
         self.assertEqual(v(d0, "RULE_TARGET_CODES"), [])                     # before the first change: its from (none = whole scope)
         self.assertEqual(v(d7, "RULE_TARGET_CODES"), ["000004"])
         self.assertFalse(bad["ok"])
+
+
+class TrailingControlTests(unittest.TestCase):
+    def test_validate_and_status_do_not_import_pandas_or_numpy(self):
+        script = "\n".join([
+            "import json, sys, tempfile",
+            "from datetime import datetime",
+            "from pathlib import Path",
+            "from unittest import mock",
+            "sys.path.insert(0, sys.argv[1])",
+            "import r016_control as r016",
+            "acc, rej = r016.validate_assignments({'RULE_TRAIL_CONFIG': json.dumps({'enabled': True})})",
+            "assert 'RULE_TRAIL_CONFIG' in acc and not rej",
+            "with tempfile.TemporaryDirectory() as tmp:",
+            "    rt = Path(tmp)",
+            "    lr = rt / 'data' / 'live_runtime'",
+            "    lr.mkdir(parents=True)",
+            "    day = datetime.now().strftime('%Y%m%d')",
+            "    (lr / f'rule_trailing_{day}.json').write_text(json.dumps({'updated_at': datetime.now().isoformat(), 'mode': 'standard', 'rows': {}}), encoding='utf-8')",
+            "    paths = r016.ControlPaths(rt, Path(sys.argv[1]))",
+            "    with mock.patch.object(r016, 'service_state', return_value={'active_state': 'active', 'main_pid': 0, 'started_epoch': None}), \\",
+            "            mock.patch.object(r016, 'find_r003_processes', return_value=[]), \\",
+            "            mock.patch.object(r016, 'read_running_snapshot', return_value={'overrides_applied': {'RULE_TRAIL_CONFIG': json.dumps({'enabled': True})}}), \\",
+            "            mock.patch.object(r016, 'collector_status', return_value={}):",
+            "        st = r016.status(paths)",
+            "        assert st['rule_trailing'] is not None",
+            "assert 'pandas' not in sys.modules and 'numpy' not in sys.modules",
+        ])
+        proc = subprocess.run(
+            [sys.executable, "-c", script, str(ROOT / "live_trading")],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+    def test_status_filters_disabled_or_stale_trailing_snapshot(self):
+        from datetime import timedelta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = Path(tmp)
+            lr = rt / "data" / "live_runtime"
+            lr.mkdir(parents=True)
+            day = datetime.now().strftime("%Y%m%d")
+            now = datetime.now()
+            snap_file = lr / f"rule_trailing_{day}.json"
+            paths = r016.ControlPaths(rt, ROOT / "live_trading")
+
+            snap_file.write_text(json.dumps({"updated_at": now.isoformat(), "mode": "standard", "rows": {"live:005930": {}}}), encoding="utf-8")
+            with mock.patch.object(r016, "service_state", return_value={"active_state": "active", "main_pid": 0, "started_epoch": now.timestamp() - 30}), \
+                    mock.patch.object(r016, "find_r003_processes", return_value=[]), \
+                    mock.patch.object(r016, "collector_status", return_value={}):
+                with mock.patch.object(r016, "read_running_snapshot", return_value={"overrides_applied": {"RULE_TRAIL_CONFIG": json.dumps({"enabled": False})}}):
+                    self.assertIsNone(r016.status(paths)["rule_trailing"])
+                with mock.patch.object(r016, "read_running_snapshot", return_value={"overrides_applied": {"RULE_TRAIL_CONFIG": json.dumps({"enabled": True})}}):
+                    self.assertIsNotNone(r016.status(paths)["rule_trailing"])
+
+                # Snapshot written before r003 started_epoch -> ignored
+                snap_file.write_text(json.dumps({"updated_at": (now - timedelta(seconds=60)).isoformat(), "mode": "standard", "rows": {}}), encoding="utf-8")
+                with mock.patch.object(r016, "read_running_snapshot", return_value={"overrides_applied": {"RULE_TRAIL_CONFIG": json.dumps({"enabled": True})}}):
+                    self.assertIsNone(r016.status(paths)["rule_trailing"])
+
+                # Snapshot > 5 minutes stale -> ignored
+                snap_file.write_text(json.dumps({"updated_at": (now - timedelta(minutes=6)).isoformat(), "mode": "standard", "rows": {}}), encoding="utf-8")
+                with mock.patch.object(r016, "read_running_snapshot", return_value=None):
+                    self.assertIsNone(r016.status(paths)["rule_trailing"])

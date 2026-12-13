@@ -2572,6 +2572,7 @@ EDGE_ONLY_NXT = True
 # 0 보다 크게 정한 항목만 규칙 매매 보유분에 쓴다: 기존 규칙 청산(분할 익절 / 트레일링 / 적응형 엔진 / 15:20)은 그대로 두고,
 # 익절 % 도달 / 손절 % 도달 / 보유 시간 경과 중 먼저 닿으면 잔량 전부 매도. 정규장에서만, AUTO_SELL_MODE=all 일 때만.
 # 0(기본, 빈칸) = 그 항목은 적용하지 않는다. 단위: % (2.0 = +2.0%), 분. r003 재시작 후 적용.
+RULE_TRAIL_CONFIG = "{}"           # JSON; opt-in overheat trailing for rule trading
 RULE_EXIT_TP_PCT = 0.0
 RULE_EXIT_SL_PCT = 0.0
 RULE_EXIT_HORIZON_MIN = 0
