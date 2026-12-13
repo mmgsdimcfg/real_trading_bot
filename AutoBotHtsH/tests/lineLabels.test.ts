@@ -1,6 +1,6 @@
 // [2026-11-24] line name tags: placed on their line, away from candles / other lines / tags
 import { describe, expect, it } from 'vitest';
-import { placeLineLabels, type Box, type LabelLine } from '../src/renderer/src/components/lineLabels';
+import { placeLineLabels, stackLabelsRight, type Box, type LabelLine } from '../src/renderer/src/components/lineLabels';
 
 const area: Box = { x: 0, y: 0, w: 400, h: 200 };
 const flat = (name: string, y: number): LabelLine => ({ name, pts: Array.from({ length: 81 }, (_, i) => [i * 5, y] as [number, number]) });
@@ -69,5 +69,30 @@ describe('placeNoteBox', () => {
     const wall: Box[] = Array.from({ length: 60 }, (_, k) => ({ x: 150 + k * 5, y: 0, w: 3, h: 300 }));
     const p = placeNoteBox({ x: 300, y: 150 }, 100, 40, wall, [], [], pane);
     expect(p.x + 100 <= 150 || p.x >= 448).toBe(true);
+  });
+});
+
+describe('[2026-12-14] stackLabelsRight (user 2026-12-14: the tags in the empty strip right of the newest bar)', () => {
+  const area = { x: 0, y: 0, w: 600, h: 300 };
+  const ln = (name: string, yEnd: number, value = '5,000'): LabelLine => ({ name, value, pts: [[100, yEnd + 5], [400, yEnd]] });
+  it('one column, highest value (smallest y) on top, none overlapping, each near its height', () => {
+    const lines = [ln('MA60', 150), ln('전환', 100), ln('MA20', 152), ln('기준', 120), ln('MA5', 151)];
+    const p = stackLabelsRight(lines, 450, area)!;
+    expect(p.map((t) => t.name)).toEqual(['전환', '기준', 'MA60', 'MA5', 'MA20']);
+    expect(new Set(p.map((t) => t.x))).toEqual(new Set([450]));
+    for (let k = 1; k < p.length; k++) expect(p[k].y).toBeGreaterThanOrEqual(p[k - 1].y + p[k - 1].h);
+    expect(p[0].y).toBe(100 - 7);
+    expect(p[1].y).toBe(120 - 7);
+  });
+  it('pushed up at the bottom edge, all inside the area', () => {
+    const p = stackLabelsRight([ln('A', 296), ln('B', 297), ln('C', 298)], 450, area)!;
+    expect(p[2].y + p[2].h).toBeLessThanOrEqual(300);
+    expect(p[1].y + p[1].h).toBeLessThanOrEqual(p[2].y);
+    expect(p[0].y + p[0].h).toBeLessThanOrEqual(p[1].y);
+  });
+  it('null when the strip is too narrow; a line ending outside the area gets no tag', () => {
+    expect(stackLabelsRight([ln('볼린저 중', 100)], 560, area)).toBeNull();
+    expect(stackLabelsRight([ln('MA200', -20), ln('MA5', 100)], 450, area)!.map((t) => t.name)).toEqual(['MA5']);
+    expect(stackLabelsRight([], 450, area)).toEqual([]);
   });
 });

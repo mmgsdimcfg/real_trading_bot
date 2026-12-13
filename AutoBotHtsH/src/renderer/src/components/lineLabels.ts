@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-14] type=feat (user 2026-12-14) stackLabelsRight: with an empty strip right of the newest bar (the ichimoku cloud's
+//   slots) the tags stand there in one column, highest value on top, each as near its value's height as the column allows and none
+//   overlapping; null when the strip is too narrow (placeLineLabels then places them on the lines as before)
 // - [2026-11-28] type=fix (Codex review): placeNoteBox searches the whole width of the pane and counts line segments passing through
 //   the box (not only sample points inside it)
 // - [2026-11-24] type=feat (user 2026-11-24): LabelLine.value - the line's latest value shown after the name, counted in the tag width
@@ -111,6 +114,31 @@ export function placeLineLabels(lines: LabelLine[], candles: Box[], blocked: Box
     avoid.push(p);
   }
   return placed;
+}
+
+/**
+ * [2026-12-14] (user 2026-12-14) The tags in one column starting at `x` (right of the newest bar): ordered by the height of each
+ * line's newest point = by value, highest on top; each tag centred on that height when it can be, else pushed down (then up at the
+ * bottom edge) so that no two overlap. Lines whose newest point is outside `area` get no tag (as in placeLineLabels).
+ * null when the widest tag does not fit between `x` and the right edge of `area`.
+ */
+export function stackLabelsRight(lines: LabelLine[], x: number, area: Box, charW = 6.4, h = 14, gap = 2): PlacedLabel[] | null {
+  const items = lines
+    .map((l) => ({ l, y: l.pts.length ? l.pts[l.pts.length - 1][1] : NaN, w: tagWidth(l.name, l.value, charW) }))
+    .filter((it) => Number.isFinite(it.y) && it.y >= area.y && it.y <= area.y + area.h);
+  if (!items.length) return [];
+  if (x + Math.max(...items.map((it) => it.w)) > area.x + area.w - 2) return null;
+  items.sort((a, b) => a.y - b.y || a.l.name.localeCompare(b.l.name));
+  const top = area.y;
+  const bottom = area.y + area.h;
+  const ys = items.map((it) => Math.min(Math.max(it.y - h / 2, top), bottom - h));
+  for (let k = 1; k < ys.length; k++) ys[k] = Math.max(ys[k], ys[k - 1] + h + gap);
+  const n = ys.length;
+  if (ys[n - 1] + h > bottom) {
+    ys[n - 1] = bottom - h;
+    for (let k = n - 2; k >= 0; k--) ys[k] = Math.min(ys[k], ys[k + 1] - h - gap);
+  }
+  return items.map((it, k) => ({ x, y: ys[k], w: it.w, h, name: it.l.name, value: it.l.value, color: it.l.color, cls: it.l.cls }));
 }
 
 /**

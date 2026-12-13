@@ -59,7 +59,8 @@ export function VwapTrailDetails({ result }: { result?: VwapTrailResponse }) {
         {checks.map(({ label, ok, note }) => <li className={ok ? 'ok' : 'no'} key={label}>
           <b>{ok ? '✓' : '·'}</b> {label} <span className="muted">{note}</span>
         </li>)}
-        <li><b>최종 판단</b> {check?.ready ? `${checks.filter((c) => c.ok).length}/3` : '—'}
+        {/* [2026-12-14] (user) the label is not in the 14px ✓ column (it wrapped one letter per line) */}
+        <li className="final"><span className="final-label">최종 판단</span> {check?.ready ? `${checks.filter((c) => c.ok).length}/3` : '—'}
           {exit ? ` · ${exit.reason ? (PAPER_EXIT_KO[exit.reason] ?? exit.reason) : '청산'} · 신호 ${time(check?.signalAt)} · 가상 체결 ${time(exit.at)} / ${fmt(exit.price)}원`
             : check?.signalAt ? ` · 신호 ${time(check.signalAt)} · 가상 체결 대기`
             : state === '대기' ? ' · +2% 도달 대기'

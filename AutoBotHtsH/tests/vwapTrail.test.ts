@@ -19,6 +19,9 @@ describe('rebound VWAP trailing details', () => {
     const html = renderToStaticMarkup(createElement(VwapTrailDetails, { result: { ok: true, position } }));
     for (const value of ['트레일링 청산 판단', '청산 완료', '3/3', '09:35:02', '09:35:03', '10,200', '5 → 4 → 3', '현재 90 · 직전 5봉 최저 100'])
       expect(html).toContain(value);
+    // [2026-12-14] (user) the 최종 판단 label is not in the 14px ✓ column (it wrapped one letter per line)
+    expect(html).toContain('<li class="final"><span class="final-label">최종 판단</span>');
+    expect(html).not.toContain('<b>최종 판단</b>');
   });
 
   it('distinguishes absent data, pre-activation, active and confirmed states', () => {

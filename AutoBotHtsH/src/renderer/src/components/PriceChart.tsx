@@ -17,6 +17,8 @@
  * - [2026-12-12] type=feat - (user) MA lines = the periods computed (params.maPeriods, default 5/20/60/200, up to 300), each line
  *   as thick as params.maWidths (1..5 x the normal width, default 1 - replaces the fixed 3x MA200); colors --ma-5..6 for 200 / 300
  * - [2026-11-24] type=feat - line name tags also show the line's latest visible value (e.g. "MA5 70,450")
+ * - [2026-12-14] type=feat - (user 2026-12-14) the name tags stand in one column in the empty strip right of the newest bar (value
+ *   order, highest on top, no overlap) when it is wide enough (lineLabels.stackLabelsRight), else on the lines as before
  * - [2026-11-24] type=feat - props.lineLabels: name tags (MA5 / VWAP / 볼린저 중 / 엔벨 / 채널 / 전환 / 기준) on the price-pane lines,
  *   placed by lineLabels.ts where they cover no candle, other line, legend or tag
  * - [2026-11-05] type=feat - Candlestick price chart for the timeline tab (custom SVG, one <path> per color so thousands of 1-tick
@@ -90,7 +92,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
-import { placeLineLabels, placeNoteBox, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
+import { placeLineLabels, placeNoteBox, stackLabelsRight, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
 import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
@@ -1121,8 +1123,12 @@ export function PriceChart(props: Props) {
   const tagCache = useRef<{ key: string; placed: PlacedLabel[] } | null>(null);
   const lineTags = useMemo(() => {
     if (!props.lineLabels || !model || model.empty || !model.labelLines.length) return [];
-    // [2026-11-30] same layout -> same places, fresh values (placing costs tens of ms on a long chart and ran for every trade)
     const sl = model.slots;
+    // [2026-12-14] (user 2026-12-14) an empty strip right of the newest bar (the cloud's slots): the tags in one column there, highest
+    // value on top, not overlapping (cheap - laid out again with every value)
+    const right = stackLabelsRight(model.labelLines, sl[sl.length - 1].x + model.step / 2 + 6, { x: L, y: TOP, w: W, h: priceH });
+    if (right) return right;
+    // [2026-11-30] same layout -> same places, fresh values (placing costs tens of ms on a long chart and ran for every trade)
     const key = [sl.length, sl[0].i, sl[sl.length - 1].i, L, W, TOP, priceH, model.lo.toPrecision(6), model.hi.toPrecision(6), showLegend, legendRowsN, infoY, model.labelLines.map((l) => l.name).join(',')].join('|');
     const hit = tagCache.current;
     if (hit && hit.key === key) {

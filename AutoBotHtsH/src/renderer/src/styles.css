@@ -251,6 +251,8 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-hist-detail ul { list-style: none; margin: 0; padding: 0; }
 .rb-hist-detail li b { display: inline-block; width: 14px; }
 .rb-hist-detail li.ok b { color: var(--st-pass); }
+/* [2026-12-14] (user) the 최종 판단 row: its label is bold text, not the 14px ✓ / · column */
+.rb-hist-detail li.final .final-label { font-weight: 600; white-space: nowrap; }
 .rb-hist-detail li.no { color: var(--text-3); }
 /* [2026-11-24] rebound history: lower highs (downtrend) warning */
 .rb-hist-detail li.warn, .rb-hist-detail li.warn b { color: var(--st-warn, #d98a00); }
