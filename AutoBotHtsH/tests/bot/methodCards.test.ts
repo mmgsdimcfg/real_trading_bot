@@ -4,7 +4,7 @@
  *   (method switches only while r003 is stopped)
  */
 import { describe, expect, it } from 'vitest';
-import { methodCardBanner, methodCardMode, methodLock, methodState, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
+import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldings, offHoldingsKo, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
 import { runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../../src/bot/shared/methodUnits';
 import { strategyModeKo, strategyModes } from '../../src/bot/shared/strategy';
 
@@ -73,18 +73,15 @@ describe('[2026-12-02] method cards', () => {
 const m = (effective: string, running: string | null = effective) => ({ effective, running, pending: running !== null && running !== effective });
 /** VWAP real orders on, rule off, Edge AI paper; the bot runs with a known snapshot */
 const vwapLiveDay = { strategy: m('normal'), ruleBuy: m('false'), rulePaperMode: m('off'), ruleVariant: m('normal'), paper: m('paper'), paperLogOnly: m('false'), edgeLive: m('false'), vwapMode: m('paper'), vwapLive: m('true'), autoSell: m('all') };
-type Ctl = Parameters<typeof unitInfos>[0];
+type Ctl = Parameters<typeof unitInfos>[0] & Partial<Pick<import('../../src/bot/shared/control').ControlState, 'offHolds' | 'exitWhenOff'>>;
 const runSt = (extra: Record<string, unknown> = {}, lo: Record<string, unknown> | null = { edge: false, vwap: true, vwap_refused: '' }) =>
   ({ running: true, applied_state_known: true, dry_run: false, desired: { dry_run: false }, snapshot: { live_orders: lo }, ...extra }) as never;
 const card = (c: Ctl, method: 'rule' | 'edge' | 'vwap', running: boolean | null = c.status ? (c.status as { running?: boolean }).running ?? null : null) => {
   const units = unitInfos(c, running, { dryRun: !!(c.status as { dry_run?: boolean } | undefined)?.dry_run });
   const cm = methodCardMode({ method, units, botRunning: running });
-  const pair = method === 'rule' ? ['rule_normal', 'rule_ext'] : [`${method}_paper`, `${method}_live`];
-  const ua = units.find((x) => x.key === pair[0])!;
-  const ub = units.find((x) => x.key === pair[1])!;
-  const all = units.filter((x) => x.method === method);
-  const state = all.find((x) => x.state === 'pending' && x.entryRunning === true) || all.find((x) => x.state === 'pending') || (method === 'rule' ? all.find((x) => x.mode === 'live' && (x.switchRunning ?? x.switchOn)) || ua : cm.mode === 'live' || cm.mode === 'live_idle' ? ub : ua);
-  return { cm, units, banner: methodCardBanner({ method, mode: cm.mode, running: cm.running, isExt: false, paperLogOnly: false, state, unitLock: '', liveBlocked: cm.liveBlocked, afterRestart: cm.afterRestart, lastRun: cm.lastRun, idleWhy: cm.idleWhy }) };
+  // (review 4) the card's own path: units + control state -> methodBannerArgs -> methodCardBanner
+  const args = methodBannerArgs({ method, units, botRunning: running, control: c as never })!;
+  return { cm, units, args, banner: methodCardBanner(args) };
 };
 
 describe('[2026-12-13] method card chain: what runs now, what the restart changes', () => {
@@ -174,5 +171,91 @@ describe('[2026-12-13] method card chain: what runs now, what the restart change
   it('rule: live rule buys running, paper stored -> live now, paper after the restart', () => {
     const c = { ...vwapLiveDay, ruleBuy: m('false', 'true'), rulePaperMode: m('paper', 'off'), status: runSt() };
     expect(card(c, 'rule').cm).toMatchObject({ mode: 'live', afterRestart: '가상 매매' });
+  });
+});
+
+// ---- [2026-12-13] Codex / Antigravity review 4 ----
+const num = (effective: number, running: number | null = effective) => ({ effective, running, pending: running !== null && running !== effective });
+const edgeLim = (o = 50_000, r: number | null = o) => ({ order: num(o, r), positions: num(2), entries: num(3), loss: num(30_000) });
+const vwapLim = (o = 50_000, r: number | null = o) => ({ order: num(o, r), positions: num(2), entries: num(3), loss: num(30_000) });
+const vwapEx = { tp: num(6), sl: num(3.5), horizon: num(300) };
+const holds = (offHolds: string, edge: string, vwap: string) => ({ offHolds: m(offHolds), exitWhenOff: { edge: m(edge), vwap: m(vwap) } });
+
+describe('[2026-12-13] review 4: holdings, limits, running values', () => {
+  it('(Codex high 1) the OFF card says what happens to the holdings from METHOD_OFF_HOLDS / *_LIVE_EXIT_WHEN_OFF', () => {
+    const off = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    expect(card({ ...off, ...holds('true', 'false', 'false') }, 'vwap').banner.sub).toBe('신규 매수도, 보유분 매도도 하지 않음');
+    expect(card({ ...off, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분은 실제 주문으로 청산 · 가상 보유분은 그대로');
+    expect(card({ ...off, ...holds('false', 'false', 'false') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분 매도 안 함 · 가상 보유분은 청산 기준으로 정리');
+    // rule: its real holdings follow METHOD_OFF_HOLDS (r003 rule_off_holds)
+    const ruleOff = { ...off, ruleBuy: m('false'), rulePaperMode: m('off') };
+    expect(card({ ...ruleOff, ...holds('false', 'false', 'false') }, 'rule').banner.sub).toBe('신규 매수 안 함 · 실전 보유분은 실제 주문으로 청산 · 가상 보유분은 청산 기준으로 정리');
+    // the running bot's values while it runs (a stored change waits for the restart)
+    expect(card({ ...off, offHolds: m('true'), exitWhenOff: { edge: m('false'), vwap: m('false', 'true') } }, 'vwap').banner.sub).toMatch(/^신규 매수 안 함 · 실전 보유분은 실제 주문으로 청산/);
+    // a dry-run sends no exit order; not read = nothing claimed
+    expect(offHoldingsKo(offHoldings({ ...holds('true', 'true', 'true'), status: runSt({ dry_run: true }) }, 'edge', true))).toBe('신규 매수 안 함 · 실전 보유분 청산 주문 없음 (dry-run) · 가상 보유분은 그대로');
+    expect(card(off, 'vwap').banner.sub).toBe('신규 매수 안 함 · 보유분 처리는 확인 안 됨');
+    // paper mode: the real holdings' exits go on with real orders when the setting says so
+    const paperV = { ...vwapLiveDay, vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    expect(card({ ...paperV, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('실제 주문 없이 기록만 합니다 · 실전 보유분은 실제 주문으로 청산');
+    expect(card({ ...paperV, ...holds('true', 'false', 'false') }, 'vwap').banner.sub).toBe('실제 주문 없이 기록만 합니다');
+  });
+  it('(Codex medium 2) live_orders.vwap true with the switch keys not reported: live, not unknown', () => {
+    const { cm } = card({ ...vwapLiveDay, vwapLive: undefined, status: runSt() } as never, 'vwap');
+    expect(cm.mode).toBe('live');
+  });
+  it('(Codex medium 3) Edge AI real orders also need AUTO_SELL_MODE=all and limits > 0', () => {
+    const edgeDay = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), edgeLive: m('true'), edgeLiveLimits: edgeLim() };
+    const st = { running: false, desired: { dry_run: false } } as never;
+    expect(strategyModes({ ...edgeDay, status: st }).edge).toMatchObject({ live: true, paper: false });
+    expect(strategyModes({ ...edgeDay, autoSell: m('stop_only'), status: st }).edge).toMatchObject({ live: false, paper: true });
+    expect(strategyModes({ ...edgeDay, edgeLiveLimits: edgeLim(0), status: st }).edge).toMatchObject({ live: false, paper: true });
+    const blocked = card({ ...edgeDay, autoSell: m('stop_only', null), status: st }, 'edge', false);
+    expect(blocked.cm.mode).toBe('paper');
+    expect(blocked.banner.sub).toBe('실전 스위치 켜짐 · 자동 매도 방식이 all 이 아님 · 신규 매수는 가상 (실전 보유분은 실제 주문으로 청산)');
+    // running: the limit of the run is 0, the stored one fixed -> paper now, live after the restart
+    const run = card({ ...edgeDay, edgeLiveLimits: edgeLim(50_000, 0), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) }, 'edge');
+    expect(run.cm).toMatchObject({ mode: 'paper', afterRestart: '실전 매매', liveBlocked: '실전 한도가 0 이하 (실행 중) · 신규 매수는 가상 (실전 보유분은 실제 주문으로 청산)' });
+    // the run refused them though its settings allowed them (fills ledger): no paper buy either (r003 Edge paper = log only)
+    const refused = card({ ...edgeDay, status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) }, 'edge');
+    expect(refused.cm).toMatchObject({ mode: 'live_idle', idleWhy: '봇이 실전 주문을 켜지 않음 (dry-run / 체결 장부 / 설정)' });
+  });
+  it('(Codex medium 4) a VWAP "config" refusal does not outlive limits the app can read', () => {
+    const c = { ...vwapLiveDay, vwapLiveLimits: vwapLim(50_000, 0), vwapExit: vwapEx, status: runSt({}, { edge: false, vwap: false, vwap_refused: 'config' }) };
+    const r = card(c, 'vwap');
+    expect(r.cm).toMatchObject({ mode: 'paper', afterRestart: '실전 매매' });
+    expect(r.cm.liveBlocked).toMatch(/^실전 한도 \/ 청산값이 0 이하 \(실행 중\)/);
+    // stopped: the stored limits are fine -> no "last run refused" note; stored limit 0 -> said as the reason
+    const stopped = (lim: ReturnType<typeof vwapLim>) => ({ ...vwapLiveDay, vwapLiveLimits: lim, vwapExit: vwapEx,
+      status: { running: false, desired: { dry_run: false }, last_run: { live_orders: { vwap: false, vwap_refused: 'config' } } } as never });
+    expect(card(stopped(vwapLim(50_000, null)), 'vwap', false).cm).toEqual({ mode: 'live', running: false });
+    expect(card(stopped(vwapLim(0, null)), 'vwap', false).banner.sub).toMatch(/^실전 스위치 켜짐 · 실전 한도 \/ 청산값이 0 이하 · 신규 매수는 가상/);
+  });
+  it('(Codex medium 5) the bot runs with no snapshot and no applied_state_known: nothing is claimed from the stored values', () => {
+    const nulls = Object.fromEntries(Object.entries(vwapLiveDay).map(([k, v]) => [k, { ...v, running: null }]));
+    const sm = strategyModes({ ...nulls, status: { running: true, dry_run: false } as never } as never);
+    expect([sm.rule.live, sm.edge.live, sm.vwap.live]).toEqual([null, null, null]);
+    expect(strategyModeKo(sm.vwap)).toBe('확인 안 됨');
+  });
+  it('(Antigravity 1) the running bot\u2019s 조건값 / 후보 기록만, and a 조건값 change waits for the restart', () => {
+    const c = { ...vwapLiveDay, ruleBuy: m('true'), ruleVariant: m('normal', 'extended'), status: runSt() };
+    const r = card(c, 'rule');
+    expect(r.cm).toMatchObject({ mode: 'live', afterRestart: '실전 매매 · 조건값 Normal' });
+    expect(r.banner.sub).toBe('실제 계좌로 주문합니다 · 조건값 Extended · 재시작 후 실전 매매 · 조건값 Normal');
+    const lo = card({ ...vwapLiveDay, paperLogOnly: m('false', 'true'), status: runSt() }, 'edge');
+    expect(lo.args.paperLogOnly).toBe(true);
+    expect(lo.banner.sub).toMatch(/^신호 후보만 기록합니다/);
+  });
+  it('(Antigravity 2) a dry-run run, the next start real: the idle reason and "신규 진입 없음 · 재시작 대기"', () => {
+    const c = { ...vwapLiveDay, ruleBuy: m('true'), status: runSt({ dry_run: true }, { edge: false, vwap: false, vwap_refused: 'dry_run' }) };
+    const r = card(c, 'rule');
+    expect(r.cm).toMatchObject({ mode: 'live_idle', afterRestart: '실전 매매', idleWhy: '주문 안 함 (dry-run)' });
+    expect(r.banner.eyebrow).toBe('규칙 매매 · 신규 진입 없음 · 재시작 대기');
+  });
+  it('(Antigravity 3) a dry-run before the settings are read: unknown, not "주문 안 함"', () => {
+    const sm = strategyModes({ status: { running: false, desired: { dry_run: true } } as never });
+    expect(sm.rule).toMatchObject({ live: null });
+    expect(sm.rule.dryRun).toBeUndefined();
+    expect(sm.vwap.dryRun).toBeUndefined();
   });
 });

@@ -11,6 +11,10 @@
  *   the next start's r003.env): no real order (live=false, dryRun) - the paper side keeps what the server's paper books do (they
  *   follow the real-order settings, not the dry-run); the running r003's own live_orders.vwap / .edge (both values) win over
  *   the settings; strategyModeKo says '주문 안 함 (dry-run)'
+ * - [2026-12-13] type=fix - (Codex / Antigravity review 4) the running bot's values only while it runs (an unreported one =
+ *   unknown, not the stored one); Edge AI real orders also need AUTO_SELL_MODE=all and limits > 0, VWAP limits / exit values > 0
+ *   (r003 _edge_live_config_ok / _vwap_live_config_ok); a dry-run blocks only real orders the settings would place (unknown
+ *   settings stay unknown, not '주문 안 함')
  * - [2026-12-07] type=feat - (user "실매수와 가상 병행") VWAP real orders on no longer turn the VWAP paper mode off (r029 runs
  *   the paper book beside them): vwap.paper = VWAP trade on; strategyModeKo says '실제+가상 매매' when both run
  */
@@ -110,11 +114,25 @@ export interface StrategyModeInfo {
   dryRun?: boolean;
 }
 type Mode = { effective: string; running: string | null; pending: boolean } | undefined;
-const val = (m: Mode): string | null => (m ? m.running ?? m.effective : null);
+type NumMode = { effective: number; running: number | null; pending: boolean };
+/** [2026-12-13] numbers all > 0 (r003: limits / exit values), null = not known (no record = an older server: not blocking) */
+function allPositive(recs: (Record<string, NumMode> | undefined)[], pick: (v: NumMode) => number | null): boolean | null {
+  let known = true;
+  for (const rec of recs) {
+    if (!rec) continue;
+    for (const v of Object.values(rec)) {
+      const n = pick(v);
+      if (n === null || !Number.isFinite(n)) known = false;
+      else if (n <= 0) return false;
+    }
+  }
+  return known ? true : null;
+}
 
 /** the mode of each method from the control state (r016 settings: running value when the bot runs, else the stored one) */
 export function strategyModes(
-  c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'> & { status?: ControlState['status'] },
+  c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>
+    & Partial<Pick<ControlState, 'edgeLiveLimits' | 'vwapLiveLimits' | 'vwapExit'>> & { status?: ControlState['status'] },
   /** vwapOff: the caller knows the real VWAP orders will not run (methodUnits: a refusal by the run that a restart keeps) */
   opts: { vwapOff?: boolean } = {},
 ): Record<TradeStrategy, StrategyModeInfo> {
@@ -126,6 +144,10 @@ export function strategyModes(
     const none = (): StrategyModeInfo => ({ live: null, paper: null, pending: false, fromRunning: false });
     return { rule: none(), edge: none(), vwap: none() };
   }
+  // [2026-12-13, Codex review 4] the running bot's own values while it runs (one it did not report = unknown), the stored ones
+  // while it is stopped, else (no status) the running one when there is one
+  const val = (m: Mode): string | null => (!m ? null : botRun ? m.running : st?.running === false ? m.effective : m.running ?? m.effective);
+  const num = (v: NumMode): number | null => (botRun ? v.running : st?.running === false ? v.effective : v.running ?? v.effective);
   const sm = val(c.strategy);
   const edgeOnly = sm === 'edge'; // TRADING_STRATEGY_MODE=edge: the Edge AI strategy places the real orders, no rule trade
   const normal = sm === null ? null : sm === 'normal';
@@ -145,21 +167,29 @@ export function strategyModes(
   const lo = botRun ? st?.snapshot?.live_orders : undefined;
   // [2026-11-28, Codex review] Edge AI real orders beside the rule trade need the Edge AI trade itself on (EDGE_ONLY_MODE
   // paper; r003 _edge_live_config_ok): a real-orders flag left stored while the method is off places no order
-  const edgeLiveCfg = edgeOnly ? true : edgeLive === null ? null : edgeLive === 'true' && normal !== false && paper !== 'off';
-  const edgeLiveOn = dry ? false : !edgeOnly && typeof lo?.edge === 'boolean' ? lo.edge : edgeLiveCfg;
   // [2026-12-13, Codex review] new VWAP real buys also need AUTO_SELL_MODE=all (r003 _vwap_live_config_ok; `r016 unset` can leave
   // the switch on with the mode back at its default): otherwise the server buys on paper (unknown key = as before)
   const autoSell = val(c.autoSell);
-  // [2026-12-13, Codex re-review] the running bot reported the other VWAP keys but not AUTO_SELL_MODE: not known (not the stored one)
+  // [2026-12-13, Codex re-review] the running bot reported the other keys but not AUTO_SELL_MODE: not known (not the stored one)
   // (re-review 3) only while the bot may run (a stopped bot's running values say nothing)
-  const autoSellUnknown = st?.running !== false && !!c.autoSell && c.autoSell.running === null && run(c.strategy, c.vwapMode, c.vwapLive);
+  const autoSellUnknown = st?.running !== false && !!c.autoSell && c.autoSell.running === null && run(c.strategy, c.vwapMode, c.vwapLive, c.paper, c.edgeLive);
+  const autoSellOk = autoSellUnknown ? null : autoSell === null || autoSell === 'all';
+  // [2026-12-13, Codex review 4] the limits (and the VWAP exit values) must be > 0 too (r003 *_live_config_ok)
+  const edgeLimitsOk = allPositive([c.edgeLiveLimits], num);
+  const vwapLimitsOk = allPositive([c.vwapLiveLimits, c.vwapExit], num);
+  const and3 = (on: boolean, ...gates: (boolean | null)[]): boolean | null => (!on || gates.includes(false) ? false : gates.includes(null) ? null : true);
+  const edgeLiveCfg = edgeOnly ? true : edgeLive === null ? null
+    : and3(edgeLive === 'true' && normal !== false && paper !== 'off', autoSellOk, edgeLimitsOk);
+  // [2026-12-13, Antigravity review 4] a dry-run blocks only real orders the settings (or the run) would place - not known stays null
+  const edgeLiveRaw = !edgeOnly && typeof lo?.edge === 'boolean' ? lo.edge : edgeLiveCfg;
+  const edgeLiveOn = dry && edgeLiveRaw !== null ? false : edgeLiveRaw;
   const vwapLiveCfg = vwapLive === null || vwapMode === null ? null
-    : autoSellUnknown ? null
-      : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all');
+    : and3(vwapLive === 'true' && vwapMode === 'paper' && normal !== false, autoSellOk, vwapLimitsOk);
   // (re-review) a refusal the caller knows a restart keeps (methodUnits: fills ledger / settings limits of the run) - vwapOff
-  const vwapLiveOn = dry ? false : typeof lo?.vwap === 'boolean' ? lo.vwap : vwapLiveCfg !== null && opts.vwapOff ? false : vwapLiveCfg;
+  const vwapLiveRaw = typeof lo?.vwap === 'boolean' ? lo.vwap : vwapLiveCfg !== null && opts.vwapOff ? false : vwapLiveCfg;
+  const vwapLiveOn = dry && vwapLiveRaw !== null ? false : vwapLiveRaw;
   const ruleLiveCfg = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
-  const ruleLive = dry && ruleLiveCfg !== false ? false : ruleLiveCfg;
+  const ruleLive = dry && ruleLiveCfg === true ? false : ruleLiveCfg;
   return {
     rule: {
       live: ruleLive,
@@ -168,7 +198,7 @@ export function strategyModes(
       paper: edgeOnly ? false : rulePaper === null ? false : rulePaper === 'paper' && ruleLiveCfg !== true,
       pending: pend(c.strategy, c.ruleBuy, c.rulePaperMode),
       fromRunning: run(c.strategy, c.ruleBuy, c.rulePaperMode),
-      ...(dry && ruleLiveCfg !== false ? { dryRun: true } : {}),
+      ...(dry && ruleLiveCfg === true ? { dryRun: true } : {}),
     },
     edge: {
       live: edgeLiveOn,
@@ -177,16 +207,16 @@ export function strategyModes(
       paper: paper === null ? null : paper === 'paper' && !edgeOnly && edgeLiveCfg !== true && !logOnly,
       pending: pend(c.strategy, c.edgeLive, c.paper),
       fromRunning: run(c.strategy, c.edgeLive, c.paper),
-      ...(dry && edgeLiveCfg !== false ? { dryRun: true } : {}),
+      ...(dry && edgeLiveCfg === true ? { dryRun: true } : {}),
     },
     vwap: {
       live: vwapLiveOn,
       // [2026-12-12] (user "가상 or 실전 하나만") real VWAP orders on -> no new paper buys (r029 make_runner live_on = what the run
       // really started: a dry-run / refused run buys on paper)
-      paper: vwapLiveOn === true ? false : vwapMode === null || (vwapLiveOn === null && autoSellUnknown) ? null : vwapMode === 'paper',
+      paper: vwapLiveOn === true ? false : vwapMode === null || (vwapLiveOn === null && !!c.vwapLive) ? null : vwapMode === 'paper',
       pending: pend(c.vwapMode, c.vwapLive, c.autoSell),
       fromRunning: run(c.vwapMode, c.vwapLive, c.autoSell),
-      ...(dry && vwapLiveCfg !== false ? { dryRun: true } : {}),
+      ...(dry && vwapLiveCfg === true ? { dryRun: true } : {}),
     },
   };
 }

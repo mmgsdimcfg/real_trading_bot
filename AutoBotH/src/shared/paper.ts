@@ -1061,6 +1061,14 @@ export function parseDayClose(data: unknown): PaperModeState | null {
   if (!v || typeof v.effective !== 'boolean') return null;
   return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
 }
+/** [2026-12-13] server METHOD_OFF_HOLDS (r001, default true): a method switched off keeps what it holds - the rule's real holdings
+ *  and every paper book are not sold (true) / are closed by their exits (false). VWAP / Edge AI real holdings follow EXIT_WHEN_OFF */
+export const OFF_HOLDS_KEY = 'METHOD_OFF_HOLDS';
+export function parseOffHolds(data: unknown): PaperModeState | null {
+  const v = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values?.[OFF_HOLDS_KEY];
+  if (!v || typeof v.effective !== 'boolean') return null;
+  return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
+}
 /** how a holding ends its day, for the notes: `hoursAll` = 매매 시간 프리 / 애프터 + 정규장, `dayClose` = 당일 청산 on */
 export function closeTextOf(hoursAll: boolean, dayClose: boolean): string {
   if (!dayClose) return '당일 청산 없이 다음 날에도 청산 기준으로 관리합니다';

@@ -69,7 +69,7 @@
 
 import { METHOD_TARGET_KEYS, parseMethodTargets, type TargetsDoc } from '../shared/methodUnits';
 import { dialog, ipcMain, type BrowserWindow } from 'electron';
-import { RULE_VARIANT_KEY, parseRuleVariant, RULE_PAPER_MODE_KEY, parseRulePaperMode, VWAP_MODE_KEY, VWAP_EXIT_KEYS, parseVwapMode, parseVwapExit, VWAP_LIVE_KEY, VWAP_LIVE_LIMIT_KEYS, parseVwapLive, parseVwapLiveLimits, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_KEY, STRATEGY_KEY, parseAutoSell, parseAutoSellScope, parseModes, parsePaperLogOnly, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, parseRuleBuy, EDGE_LIVE_KEY, EDGE_LIVE_LIMIT_KEYS, parseEdgeLive, parseEdgeLiveLimits, RULE_EXIT_KEYS, parseRuleExit, EXIT_WHEN_OFF_KEYS, parseExitWhenOff, DAY_CLOSE_KEY, parseDayClose } from '../shared/paper';
+import { RULE_VARIANT_KEY, parseRuleVariant, RULE_PAPER_MODE_KEY, parseRulePaperMode, VWAP_MODE_KEY, VWAP_EXIT_KEYS, parseVwapMode, parseVwapExit, VWAP_LIVE_KEY, VWAP_LIVE_LIMIT_KEYS, parseVwapLive, parseVwapLiveLimits, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_KEY, STRATEGY_KEY, parseAutoSell, parseAutoSellScope, parseModes, parsePaperLogOnly, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, parseRuleBuy, EDGE_LIVE_KEY, EDGE_LIVE_LIMIT_KEYS, parseEdgeLive, parseEdgeLiveLimits, RULE_EXIT_KEYS, parseRuleExit, EXIT_WHEN_OFF_KEYS, parseExitWhenOff, DAY_CLOSE_KEY, parseDayClose, OFF_HOLDS_KEY, parseOffHolds } from '../shared/paper';
 import type { ArgvRunner } from './localRunner';
 import type { ConfirmRequest, ConfirmRow, ConfirmSpec } from '../shared/types';
 import {
@@ -572,7 +572,7 @@ export function createControl(deps: ControlDeps) {
       // [2026-11-25] + Edge AI live orders (EDGE_LIVE_ORDERS and its limits)
       // [2026-12-01] + the NXT switches (user 2026-12-01: the NXT section's change / reset): one get for every switch of the
       // control / settings tabs, so a quick change shows them all after this one read
-      const r = await cl().run(['get', ...NXT_ALL_KEYS, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_PAPER_MODE_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY]);
+      const r = await cl().run(['get', ...NXT_ALL_KEYS, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_PAPER_MODE_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY, OFF_HOLDS_KEY]);
       if (myGen !== gen) return;
       const m = parseModes(r.data);
       push({
@@ -594,6 +594,7 @@ export function createControl(deps: ControlDeps) {
         targets: parseMethodTargets(r.data),
         exitWhenOff: parseExitWhenOff(r.data),
         dayClose: parseDayClose(r.data) || undefined,
+        offHolds: parseOffHolds(r.data) || undefined,
       });
       applyNxt(nxtRead, parseNxt(r.data));
     } catch {
@@ -1038,7 +1039,7 @@ export function createControl(deps: ControlDeps) {
     clear: () => {
       gen++;
       statusInFlight = null;
-      push({ status: null, statusAt: undefined, error: undefined, nxt: undefined, paper: undefined, strategy: undefined, autoSell: undefined, autoSellScope: undefined, paperLogOnly: undefined, ruleBuy: undefined, rulePaperMode: undefined, ruleVariant: undefined, vwapMode: undefined, vwapExit: undefined, vwapLive: undefined, vwapLiveLimits: undefined, edgeLive: undefined, edgeLiveLimits: undefined, ruleExit: undefined, targets: undefined, exitWhenOff: undefined, dayClose: undefined, lastAction: undefined });
+      push({ status: null, statusAt: undefined, error: undefined, nxt: undefined, paper: undefined, strategy: undefined, autoSell: undefined, autoSellScope: undefined, paperLogOnly: undefined, ruleBuy: undefined, rulePaperMode: undefined, ruleVariant: undefined, vwapMode: undefined, vwapExit: undefined, vwapLive: undefined, vwapLiveLimits: undefined, edgeLive: undefined, edgeLiveLimits: undefined, ruleExit: undefined, targets: undefined, exitWhenOff: undefined, dayClose: undefined, offHolds: undefined, lastAction: undefined });
     },
   };
 }

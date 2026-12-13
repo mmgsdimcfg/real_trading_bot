@@ -354,6 +354,8 @@ export interface ControlState {
   exitWhenOff?: import('./paper').ExitWhenOff;
   /** [2026-12-03] server DAY_CLOSE_ENABLED (당일 청산) - undefined until read / older server */
   dayClose?: PaperModeState;
+  /** [2026-12-13] server METHOD_OFF_HOLDS (an off method keeps its rule real / paper holdings) - undefined until read / older server */
+  offHolds?: PaperModeState;
   /** [2026-11-27] server RULE_TRADE_VARIANT ('normal' / 'extended') - undefined until read / older server */
   ruleVariant?: PaperModeState;
   /** [2026-11-25] server RULE_EXIT_TP_PCT / SL_PCT / HORIZON_MIN (the rule strategy's own exit bounds, 0 = not applied) - older server: undefined */

@@ -69,5 +69,6 @@ describe('[2026-12-13] rule paper stages', () => {
   it('names a symbol another paper book holds (r033 held_other_book) apart from a holding of this book', () => {
     expect(RULE_PAPER_STAGE_KO.held_other_book).toBe('다른 가상 장부 보유 중');
     expect(RULE_PAPER_STAGE_KO.held_other_book).not.toBe(RULE_PAPER_STAGE_KO.held);
+    expect(RULE_PAPER_STAGE_KO.entry_hold).toBe('장부 확인 전 신규 매수 보류');
   });
 });

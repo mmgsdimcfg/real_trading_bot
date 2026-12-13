@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex / Antigravity review 4) the limits / VWAP exit values are part of the view (a 0 blocks the real
+ *   orders: '실전 한도 (/ 청산값)이 0 이하'); edge_live gets the same liveBlocked / liveBlockedNext as vwap_live (AUTO_SELL_MODE,
+ *   limits) and says a refusal by the run ('봇이 실전 주문을 켜지 않음'); a VWAP 'config' refusal no longer outlives settings the
+ *   app can read (the next start follows them)
  * - [2026-12-13] type=fix - (Codex / Antigravity re-review) UnitInfo.switchRunning (the running bot's switches, for the card's
  *   current mode), liveBlockedNext (why the next start buys VWAP on paper), lastRunNote (bot stopped: the last run refused the
  *   real VWAP orders - status.last_run); dry-run live units say '주문 안 함 (dry-run)' (strategyModes blocks the orders); the
@@ -22,7 +26,7 @@
  */
 
 import type { ControlState } from './control';
-import { ruleVariantOf, type PaperModeState, type RuleVariant } from './paper';
+import { ruleVariantOf, type PaperExitValue, type PaperModeState, type RuleVariant } from './paper';
 import { strategyModes, type TradeStrategy } from './strategy';
 
 export type UnitKey = 'rule_normal_paper' | 'rule_normal' | 'rule_ext_paper' | 'rule_ext' | 'edge_paper' | 'edge_live' | 'vwap_paper' | 'vwap_live';
@@ -57,18 +61,21 @@ export interface UnitInfo {
   entryRunning: boolean | null;
   state: UnitState;
   stateKo: string;
-  /** [2026-12-13] vwap_live only: its switch is on but the VWAP trade buys on paper, and why (AUTO_SELL_MODE / the bot refused) -
+  /** [2026-12-13] vwap_live / edge_live: its switch is on but the method buys on paper, and why (AUTO_SELL_MODE / limits / refused) -
    *  the running bot's when it runs, else the next start's */
   liveBlocked?: string;
   /** [2026-12-13] what the switch is in the RUNNING bot (null = not running / not reported) - the card's current mode */
   switchRunning?: boolean | null;
-  /** [2026-12-13] vwap_live, bot running: why the NEXT start buys VWAP on paper though its switch is on (short reason) */
+  /** [2026-12-13] vwap_live / edge_live, bot running: why the NEXT start buys on paper though its switch is on (short reason) */
   liveBlockedNext?: string;
   /** [2026-12-13] vwap_live, bot stopped: the last run refused the real VWAP orders (fills ledger / settings) - may again */
   lastRunNote?: string;
 }
 
-type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'> & { status?: ControlState['status'] };
+type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>
+  & Partial<Pick<ControlState, 'edgeLiveLimits' | 'vwapLiveLimits' | 'vwapExit'>> & { status?: ControlState['status'] };
+/** [2026-12-13] the number records (limits / exit values) */
+const NUM_KEYS = ['edgeLiveLimits', 'vwapLiveLimits', 'vwapExit'] as const;
 type ModeKey = Exclude<keyof Modes, 'status'>;
 const KEYS: ModeKey[] = ['strategy', 'ruleBuy', 'rulePaperMode', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive', 'autoSell'];
 /** the same state with every running value dropped (what the next start would do) / required (what the running bot does) */
@@ -77,7 +84,14 @@ function view(c: Modes, which: 'stored' | 'running'): Modes {
   for (const k of KEYS) {
     const m = c[k] as PaperModeState | undefined;
     if (!m) continue;
-    out[k] = which === 'stored' ? { ...m, running: null } : { ...m, effective: m.running ?? '' };
+    (out as Record<string, unknown>)[k] = which === 'stored' ? { ...m, running: null } : { ...m, effective: m.running ?? '' };
+  }
+  for (const k of NUM_KEYS) {
+    const rec = c[k] as Record<string, PaperExitValue> | undefined;
+    if (!rec) continue;
+    const o: Record<string, PaperExitValue> = {};
+    for (const [kk, v] of Object.entries(rec)) o[kk] = which === 'stored' ? { ...v, running: null } : { ...v, effective: v.running ?? NaN };
+    (out as Record<string, unknown>)[k] = o;
   }
   return out;
 }
@@ -166,8 +180,11 @@ const refusedKo = (why: string): string =>
   why === 'dry_run' ? 'dry-run 실행' : why === 'fills_ledger' ? '체결 장부 없음 / 손상' : why === 'config' ? '자동 매도 방식 / 실전 한도 / 청산값 설정' : 'dry-run / 체결 장부';
 /** [2026-12-13, Codex re-review] what the VWAP trade does with its live switch on but new buys on paper: new buys and the exits of
  *  real holdings told apart (r003 _edge_live_manage closes them with real orders - none at all in a dry-run) */
-const blockedKo = (reason: string, dry: boolean): string =>
-  `${reason} · 신규 매수는 가상${dry ? ' (주문 없음)' : ' (실전 보유분은 실제 주문으로 청산)'}`;
+const blockedKo = (reason: string, dry: boolean, paperBuys = true): string =>
+  `${reason} · ${paperBuys ? '신규 매수는 가상' : '신규 매수 없음 (후보 기록만)'}${dry ? ' (주문 없음)' : ' (실전 보유분은 실제 주문으로 청산)'}`;
+/** [2026-12-13] the run refused real Edge AI orders its settings allowed (r003 _edge_live_setup: dry-run / fills ledger - it does not
+ *  say which) */
+const EDGE_REFUSED_KO = '봇이 실전 주문을 켜지 않음 (dry-run / 체결 장부 / 설정)';
 
 /** `botRunning`: r016 status.running (null = no status yet / unreachable) */
 export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints = {}): UnitInfo[] {
@@ -185,7 +202,13 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
   const refusedWhy = !vwapRefused ? '' : lo?.vwap_refused || (st?.dry_run === true ? 'dry_run' : '');
   // a dry-run refusal: the next start's own dry_run decides (r003.env, status.desired - both directions); fills ledger / settings
   // limits: a restart refuses them again
-  const refusalStays = vwapRefused && refusedWhy !== 'dry_run';
+  // (review 4) a 'config' refusal (AUTO_SELL_MODE / limits / exit values): the app reads those settings itself - the next start
+  // follows them, the old refusal does not stay
+  const vwapCfgKnown = !!c.autoSell && !!c.vwapLiveLimits && !!c.vwapExit;
+  const refusalStays = vwapRefused && refusedWhy !== 'dry_run' && !(refusedWhy === 'config' && vwapCfgKnown);
+  // (review 4) the run refused real Edge AI orders its own settings allowed (not a dry-run: that one says itself)
+  const edgeRefused = botRunning === true && lo?.edge === false && (c.strategy?.running ?? null) !== 'edge'
+    && st?.dry_run !== true && !hints.dryRun && strategyModes(view(c, 'running')).edge.live === true;
   const stored = strategyModes({ ...view(c, 'stored'), ...(st ? { status: { ...st, running: false } } : {}) }, { vwapOff: refusalStays });
   // dry-run now (running: the run's own, else the next start's)
   const dryNow = botRunning === true ? st?.dry_run === true || !!hints.dryRun : st?.desired?.dry_run === true;
@@ -250,6 +273,7 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
       else if (state === 'pending' && !entryRunning && runDry) stateKo = '주문 안 함 (dry-run) · 재시작 후 실제 주문';
     }
     if (state === 'pending' && mode === 'live' && entryRunning && s.dryRun && method !== 'vwap') stateKo = '실행 중 · 재시작 후 주문 안 함 (dry-run)';
+    if (key === 'edge_live' && edgeRefused && switchRunning === true) stateKo = state === 'pending' ? `${EDGE_REFUSED_KO} · 재시작 후 다시 시도` : EDGE_REFUSED_KO;
     if (state === 'run' && mode === 'live') {
       const note = method === 'rule' ? undefined : hints.liveNote?.[method];
       if (hints.dryRun) {
@@ -280,31 +304,49 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     let liveBlocked: string | undefined;
     let liveBlockedNext: string | undefined;
     let lastRunNote: string | undefined;
+    // (review 4) the same for the Edge AI live unit: AUTO_SELL_MODE / limits (r003 _edge_live_config_ok)
+    const side = key === 'vwap_live' ? 'vwap' : key === 'edge_live' ? 'edge' : null;
+    const limitsBad = (which: 'stored' | 'running'): boolean => {
+      const recs = side === 'edge' ? [c.edgeLiveLimits] : side === 'vwap' ? [c.vwapLiveLimits, c.vwapExit] : [];
+      return recs.some((rec) => !!rec && Object.values(rec as Record<string, PaperExitValue>).some((v) => {
+        const n = which === 'stored' ? v.effective : v.running;
+        return n !== null && Number.isFinite(n) && n <= 0;
+      }));
+    };
+    const limitsKo = side === 'vwap' ? '실전 한도 / 청산값이 0 이하' : '실전 한도가 0 이하';
+    // the Edge AI paper book buys while the real orders are blocked by the settings - not with 후보 기록만 (EDGE_ONLY_LOG_ONLY)
+    const paperBuys = (which: 'stored' | 'running'): boolean =>
+      side !== 'edge' || (which === 'stored' ? c.paperLogOnly?.effective : c.paperLogOnly?.running) !== 'true';
     const nextReason = (): string => {
-      if (!switchOn || entryStored !== false || !stored.vwap.paper) return '';
+      if (!side || !switchOn || entryStored !== false || (side === 'vwap' && !stored.vwap.paper)) return '';
       if (c.autoSell && c.autoSell.effective !== 'all') return '자동 매도 방식이 all 이 아님';
+      if (limitsBad('stored')) return limitsKo;
+      if (side === 'edge') return '';   // dry-run / a refusal: the unit's state says it (the paper book buys nothing then)
       if (dryNext) return '다음 시작이 dry-run';
       if (refusalStays) return `봇이 실전 주문을 켜지 않음 (${refusedKo(refusedWhy)})`;
       return '';
     };
-    if (key === 'vwap_live') {
+    if (side) {
       if (botRunning === true) {
         // (re-review) the running bot: its own values - real orders going out are never shown as paper (a stored change waits
         // for the restart: 'pending'); an unreported AUTO_SELL_MODE says nothing (absent key = an older server without the gate)
         const asRun = c.autoSell ? c.autoSell.running : 'all';
+        // (Antigravity re-review) only while the running bot really trades the method: not one that is off
+        const methodRun = side === 'vwap' ? c.vwapMode?.running === 'paper' : c.paper?.running === 'paper' && !edgeOnlyRunning;
         if (entryRunning === true || switchRunning !== true) liveBlocked = undefined;
-        // (Antigravity re-review) only while the running bot really trades VWAP (on paper): not a VWAP trade that is off
-        else if (c.vwapMode?.running === 'paper' && asRun !== null && asRun !== 'all')
-          liveBlocked = blockedKo('자동 매도 방식이 all 이 아님 (실행 중)', dryNow);
-        else if (vwapRefused) liveBlocked = blockedKo(`봇이 실전 주문을 켜지 않음 (${refusedKo(refusedWhy)})`, refusedWhy === 'dry_run' || dryNow);
+        else if (methodRun && asRun !== null && asRun !== 'all')
+          liveBlocked = blockedKo('자동 매도 방식이 all 이 아님 (실행 중)', dryNow, paperBuys('running'));
+        else if (methodRun && limitsBad('running')) liveBlocked = blockedKo(`${limitsKo} (실행 중)`, dryNow, paperBuys('running'));
+        else if (side === 'vwap' && vwapRefused) liveBlocked = blockedKo(`봇이 실전 주문을 켜지 않음 (${refusedKo(refusedWhy)})`, refusedWhy === 'dry_run' || dryNow);
         liveBlockedNext = nextReason() || undefined;
       } else if (switchOn) {
         const why = nextReason();
-        if (why) liveBlocked = blockedKo(why, dryNext);
+        if (why) liveBlocked = blockedKo(why, dryNext, paperBuys('stored'));
         // (Codex re-review) the bot is stopped: the last run refused them though its settings allowed them (fills ledger /
-        // settings) - nothing proves the next start does better, so the card says it (status.last_run)
-        const last = botRunning === false ? st?.last_run?.live_orders : undefined;
-        if (!why && entryStored === true && last?.vwap === false && (last.vwap_refused === 'fills_ledger' || last.vwap_refused === 'config'))
+        // settings) - nothing proves the next start does better, so the card says it (status.last_run). (review 4) a settings
+        // refusal only while the app cannot read those settings itself
+        const last = botRunning === false && side === 'vwap' ? st?.last_run?.live_orders : undefined;
+        if (!why && entryStored === true && last?.vwap === false && (last.vwap_refused === 'fills_ledger' || (last.vwap_refused === 'config' && !vwapCfgKnown)))
           lastRunNote = `지난 실행에서 실전 주문이 켜지지 않음 (${refusedKo(last.vwap_refused)}) - 다음 시작도 같을 수 있음`;
       }
       if (liveBlocked && state === 'stop') stateKo = liveBlocked;

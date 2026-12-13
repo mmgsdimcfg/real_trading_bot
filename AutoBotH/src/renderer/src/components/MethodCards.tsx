@@ -1,5 +1,10 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex / Antigravity review 4) the OFF / paper banner says what happens to the holdings from the server
+ *   settings (METHOD_OFF_HOLDS: rule real / paper books, *_LIVE_EXIT_WHEN_OFF: Edge AI / VWAP real - exits with real orders, or
+ *   none); a unit that enters decides the mode before an unknown switch; the running bot's 조건값 / 후보 기록만 while it runs (a
+ *   조건값 change waits for the restart too); idle reasons of a unit waiting for the restart; methodBannerArgs = the card's and the
+ *   tests' one path from the units + control state to the banner
  * - [2026-12-13] type=fix - (Codex / Antigravity re-review) the banner = methodCardMode: the RUNNING bot's mode (its switches and
  *   the units entering now: 실전 / 가상 / 실전·가상 without new entries / 꺼짐 / 확인 안 됨 - no order note before it is known),
  *   the restart note = the STORED mode when it differs ('재시작 후 꺼짐 / 가상 매매 (why) / 실전 매매 ...'); the bot stopped: the
@@ -16,7 +21,8 @@
  */
 import type { ReactNode } from 'react';
 import { useStore } from '../store';
-import { ruleVariantOf } from '../../../shared/paper';
+import { ruleVariantOf, type PaperModeState } from '../../../shared/paper';
+import type { ControlState } from '../../../shared/control';
 import type { UnitInfo, UnitKey } from '../../../shared/methodUnits';
 import type { TradeStrategy } from '../../../shared/strategy';
 
@@ -59,19 +65,24 @@ export function methodCardBanner(params: {
   lastRun?: string;
   /** [2026-12-13] live_idle / paper_idle: why no new entries (the unit's state: '주문 안 함 (dry-run)' ...) */
   idleWhy?: string;
+  /** [2026-12-13] OFF: what happens to the holdings (offHoldingsKo) - missing = '신규 매수도, 보유분 매도도 하지 않음' */
+  offSub?: string;
+  /** [2026-12-13] paper: the real holdings' exits go on with real orders (' · 실전 보유분은 실제 주문으로 청산') */
+  paperNote?: string;
 }): MethodCardBanner {
-  const { method, mode, running, isExt, paperLogOnly, state, unitLock, liveBlocked, afterRestart, lastRun, idleWhy } = params;
+  const { method, mode, running, isExt, paperLogOnly, state, unitLock, liveBlocked, afterRestart, lastRun, idleWhy, offSub, paperNote } = params;
   const tone: MethodBannerTone = mode === 'live' || mode === 'live_idle' ? 'live' : mode === 'paper' || mode === 'paper_idle' ? 'paper' : 'off';
   const pending = state?.state === 'pending' || !!afterRestart;
   // a restart change: the eyebrow says it waits (the sub says to what) - not one unit's own "재시작 후 꺼짐" beside it
   const statusText = mode === 'loading' ? '확인 중' : mode === 'unknown' ? '확인 안 됨'
-    : afterRestart ? `${mode === 'off' ? '정지' : '실행 중'} · 재시작 대기` : state ? state.stateKo : mode === 'off' ? '정지' : '실행 중';
+    : afterRestart ? `${mode === 'off' ? '정지' : mode === 'live_idle' || mode === 'paper_idle' ? '신규 진입 없음' : '실행 중'} · 재시작 대기`
+      : state ? state.stateKo : mode === 'off' ? '정지' : '실행 중';
   const eyebrow = `${METHOD_KO[method]} · ${statusText}${unitLock ? ` · ${unitLock}` : ''}`;
   const after = afterRestart ? ` · 재시작 후 ${afterRestart}` : '';
   if (mode === 'loading') return { tone, eyebrow, headline: '확인 중', sub: '서버 상태를 불러오는 중입니다', pending };
   // [2026-12-13, Codex re-review] the bot runs but did not report its settings: nothing is claimed, no order note
   if (mode === 'unknown') return { tone, eyebrow, headline: '확인 안 됨', sub: '실행 중인 봇의 설정을 아직 확인하지 못했습니다 (주문 여부 확인 전)', pending };
-  if (mode === 'off') return { tone, eyebrow, headline: '꺼짐', sub: `신규 매수도, 보유분 매도도 하지 않음${after}`, pending };
+  if (mode === 'off') return { tone, eyebrow, headline: '꺼짐', sub: `${offSub || '신규 매수도, 보유분 매도도 하지 않음'}${after}`, pending };
   const variantSuffix = method === 'rule' ? ` · 조건값 ${isExt ? 'Extended' : 'Normal'}` : '';
   const suffix = running && (mode === 'live' || mode === 'paper') ? ' 중' : '';
   // [2026-12-12] (user) one of the two: 실전 runs no paper buys beside it
@@ -88,7 +99,8 @@ export function methodCardBanner(params: {
           : mode === 'paper_idle'
             ? `${idleWhy || '가상 신규 매수 없음'}${variantSuffix}`
             : `실제 주문 없이 기록만 합니다${variantSuffix}`;
-  return { tone, eyebrow, headline, sub: `${sub}${lastRun ? ` · ${lastRun}` : ''}${after}`, pending };
+  const note = (mode === 'paper' || mode === 'paper_idle') && !liveBlocked && paperNote ? paperNote : '';
+  return { tone, eyebrow, headline, sub: `${sub}${note}${lastRun ? ` · ${lastRun}` : ''}${after}`, pending };
 }
 
 const LIVE_KEYS: Record<TradeStrategy, UnitKey[]> = { rule: ['rule_normal', 'rule_ext'], edge: ['edge_live'], vwap: ['vwap_live'] };
@@ -98,13 +110,14 @@ const PAPER_KEYS: Record<TradeStrategy, UnitKey[]> = { rule: ['rule_normal_paper
  *  the next start does) or 'running' (switchRunning / entryRunning - what the running bot does) */
 export function methodRunMode(units: UnitInfo[], m: TradeStrategy, which: 'stored' | 'running'): MethodRunMode {
   const { on, pick } = methodState(units, m, which);
-  if (on === null) return which === 'running' ? 'unknown' : 'loading';
   const pickU = (keys: UnitKey[]) => keys.map((k) => units.find((u) => u.key === k)).filter((u): u is UnitInfo => !!u);
   const L = pickU(LIVE_KEYS[m]);
   const P = pickU(PAPER_KEYS[m]);
   const ent = (u: UnitInfo) => (which === 'stored' ? u.entryStored : u.entryRunning);
+  // (Codex review 4) a unit that enters says the mode even when a switch key was not reported (live_orders.vwap: the run's word)
   if (L.some((u) => ent(u) === true)) return 'live';
   if (P.some((u) => ent(u) === true)) return 'paper';
+  if (on === null) return which === 'running' ? 'unknown' : 'loading';
   if (!on) return 'off';
   const liveSide = m === 'rule' ? ruleModeOf(units, which) === 'live' : pick === 1;
   const side = liveSide ? L : P;
@@ -128,8 +141,15 @@ export function methodCardMode(p: { method: TradeStrategy; units: UnitInfo[]; bo
   const stored = methodRunMode(units, m, 'stored');
   const running = botRunning === true;
   const mode = running ? methodRunMode(units, m, 'running') : stored;
-  const changes = running && mode !== 'unknown' && stored !== 'loading' && mode !== stored;
-  const afterRestart = changes ? `${AFTER_KO[stored]}${stored === 'paper' && lu?.liveBlockedNext ? ` (${lu.liveBlockedNext})` : ''}` : undefined;
+  // (review 4) the stored switches not known (a key the server did not report): no restart claim
+  const changes = running && mode !== 'unknown' && stored !== 'loading' && mode !== stored && methodState(units, m).on !== null;
+  // (Antigravity review 4) the rule trade's 조건값 (Normal / Extended) changes with the restart too
+  const runPick = running && m === 'rule' ? methodState(units, m, 'running').pick : null;
+  const storedPick = m === 'rule' ? methodState(units, m).pick : null;
+  const variantChange = runPick !== null && storedPick !== null && runPick !== storedPick && mode !== 'unknown' && stored !== 'loading' && stored !== 'off';
+  const afterRestart = changes || variantChange
+    ? `${AFTER_KO[stored]}${stored === 'paper' && lu?.liveBlockedNext ? ` (${lu.liveBlockedNext})` : ''}${variantChange ? ` · 조건값 ${storedPick === 1 ? 'Extended' : 'Normal'}` : ''}`
+    : undefined;
   const liveBlocked = mode === 'paper' ? lu?.liveBlocked : undefined;
   const lastRun = !running && mode === 'live' ? lu?.lastRunNote : undefined;
   // live_idle / paper_idle: the switch side's unit says why it enters nothing (dry-run, the bot's own block line ...)
@@ -138,9 +158,80 @@ export function methodCardMode(p: { method: TradeStrategy; units: UnitInfo[]; bo
     const which = running ? 'running' : 'stored';
     const side = (mode === 'live_idle' ? LIVE_KEYS : PAPER_KEYS)[m].map((k) => units.find((u) => u.key === k)).filter((u): u is UnitInfo => !!u);
     const u = side.find((x) => (which === 'running' ? x.switchRunning : x.switchOn) === true) || side[0];
-    if (u && u.state !== 'run' && u.state !== 'pending') idleWhy = u.stateKo;
+    // (Antigravity review 4) a unit waiting for the restart that enters nothing now says why too (its own reason, not the restart)
+    if (u && ((u.state !== 'run' && u.state !== 'pending') || (u.state === 'pending' && u.entryRunning !== true))) {
+      const why = u.stateKo.replace(/ · 재시작.*$/, '');
+      if (why && why !== '적용 대기') idleWhy = why;
+    }
   }
   return { mode, running, ...(afterRestart ? { afterRestart } : {}), ...(liveBlocked ? { liveBlocked } : {}), ...(lastRun ? { lastRun } : {}), ...(idleWhy ? { idleWhy } : {}) };
+}
+
+/** [2026-12-13, Codex review 4] what a method whose real orders are off does with what it holds: realExit = its real holdings get
+ *  exit orders (rule: METHOD_OFF_HOLDS false - r003 rule_off_holds; Edge AI / VWAP: *_LIVE_EXIT_WHEN_OFF true - side_live_exits_off),
+ *  paperExit = its paper book closes its holdings (METHOD_OFF_HOLDS false). The running bot's values while it runs (`running`),
+ *  else the stored ones; null = not read / not reported / an older server (nothing is claimed) */
+export function offHoldings(
+  c: Pick<ControlState, 'offHolds' | 'exitWhenOff' | 'status'>, m: TradeStrategy, running: boolean,
+): { realExit: boolean | null; paperExit: boolean | null; dry: boolean } {
+  const v = (s: PaperModeState | undefined): string | null => (!s ? null : running ? s.running : s.effective);
+  const oh = v(c.offHolds);
+  const keep = oh === null ? null : oh !== 'false';
+  const ex = m === 'rule' ? null : v(c.exitWhenOff?.[m]);
+  const realExit = m === 'rule' ? (keep === null ? null : !keep) : ex === null ? null : ex === 'true';
+  const dry = running ? c.status?.dry_run === true : c.status?.desired?.dry_run === true;
+  return { realExit, paperExit: keep === null ? null : !keep, dry };
+}
+
+/** the OFF banner's line from offHoldings */
+export function offHoldingsKo(h: ReturnType<typeof offHoldings>): string {
+  const { realExit, paperExit, dry } = h;
+  if (realExit === null || paperExit === null) return '신규 매수 안 함 · 보유분 처리는 확인 안 됨';
+  if (!realExit && !paperExit) return '신규 매수도, 보유분 매도도 하지 않음';
+  const real = !realExit ? '실전 보유분 매도 안 함' : dry ? '실전 보유분 청산 주문 없음 (dry-run)' : '실전 보유분은 실제 주문으로 청산';
+  return `신규 매수 안 함 · ${real} · ${paperExit ? '가상 보유분은 청산 기준으로 정리' : '가상 보유분은 그대로'}`;
+}
+
+/** [2026-12-13, Codex review 4] the card's banner input from the units and the control state - the card and the tests use this one
+ *  path (the running bot's 조건값 / 후보 기록만 / holdings settings while it runs, else the stored ones) */
+export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; botRunning: boolean | null; control: Pick<ControlState, 'paperLogOnly' | 'offHolds' | 'exitWhenOff' | 'status'> }): Parameters<typeof methodCardBanner>[0] | null {
+  const { method: m, units, botRunning, control } = p;
+  const [ka, kb] = PAIR[m];
+  const ua = units.find((u) => u.key === ka);
+  const ub = units.find((u) => u.key === kb);
+  if (!ua || !ub) return null;
+  const running = botRunning === true;
+  const cm = methodCardMode({ method: m, units, botRunning });
+  const { on, pick } = methodState(units, m);
+  const runPick = running ? methodState(units, m, 'running').pick : null;
+  // (Antigravity review 4) the running bot's 조건값 / 후보 기록만 while it runs
+  const isExt = (runPick ?? pick) === 1;
+  const logOnly = running ? control.paperLogOnly?.running : control.paperLogOnly?.effective;
+  const rpNormal = m === 'rule' ? units.find((u) => u.key === 'rule_normal_paper') : undefined;
+  const rpExt = m === 'rule' ? units.find((u) => u.key === 'rule_ext_paper') : undefined;
+  const ruleMode = m === 'rule' ? ruleModeOf(units) : null;
+  const rlCur = pick === 1 ? ub : ua;
+  const rpCur = m === 'rule' ? (pick === 1 ? rpExt : rpNormal) : undefined;
+  const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : pick === 1 && !cm.liveBlocked ? ub : ua;
+  // the eyebrow: a unit waiting for the restart first (the one still running, then the one to start), else the active unit
+  const all = [ua, ub, rpNormal, rpExt].filter((x): x is UnitInfo => !!x);
+  const waiting = all.find((x) => x.state === 'pending' && x.entryRunning === true) || all.find((x) => x.state === 'pending');
+  const h = offHoldings(control, m, running);
+  return {
+    method: m,
+    mode: cm.mode,
+    running: cm.running,
+    isExt,
+    paperLogOnly: logOnly === 'true',
+    state: waiting || (on ? active : null),
+    unitLock: ua.locked || ub.locked,
+    liveBlocked: cm.liveBlocked,
+    afterRestart: cm.afterRestart,
+    lastRun: cm.lastRun,
+    idleWhy: cm.idleWhy,
+    offSub: offHoldingsKo(h),
+    ...(h.realExit === true && !h.dry ? { paperNote: ' · 실전 보유분은 실제 주문으로 청산' } : {}),
+  };
 }
 
 const sw = (u: UnitInfo | undefined, which: 'stored' | 'running'): boolean | null | undefined =>
@@ -221,9 +312,11 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
     const unitLock = ua.locked || ub.locked;
     const off = disabled || !!lock || on === null;
     // [2026-12-13, Codex / Antigravity re-review] the banner: the running bot's mode, the restart note from the stored one
-    const cm = methodCardMode({ method: m, units, botRunning });
-    const { liveBlocked } = cm;
-    const isLiveCard = cm.mode === 'live' || cm.mode === 'live_idle';
+    // (review 4) built by methodBannerArgs (the same path as the tests)
+    const args = methodBannerArgs({ method: m, units, botRunning, control });
+    if (!args) return null;
+    const { liveBlocked } = args;
+    const isLiveCard = args.mode === 'live' || args.mode === 'live_idle';
     const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : isExt && !liveBlocked ? ub : ua;
     // ON from OFF: rule starts safely in paper when supported (else live fallback); Edge AI / VWAP in paper first
     const turnOn = () => {
@@ -234,23 +327,11 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
       } else setUnit(ua, true);
     };
     const turnOff = () => setUnit(m === 'rule' ? active : ua, false);
-    // the eyebrow: a unit waiting for the restart first (the one still running, then the one to start), else the active unit
-    const all = [ua, ub, rpNormal, rpExt].filter((x): x is UnitInfo => !!x);
-    const waiting = all.find((x) => x.state === 'pending' && x.entryRunning === true) || all.find((x) => x.state === 'pending');
-    const state = waiting || (on ? active : null);
-    const banner = methodCardBanner({
-      method: m,
-      mode: cm.mode,
-      running: cm.running,
-      isExt,
-      paperLogOnly: control.paperLogOnly?.effective === 'true',
-      state,
-      unitLock,
-      liveBlocked,
-      afterRestart: cm.afterRestart,
-      lastRun: cm.lastRun,
-      idleWhy: cm.idleWhy,
-    });
+    const banner = methodCardBanner(args);
+    // (Codex review 4) the note under an OFF switch: what the bot does with the real holdings (the stored settings - the switch
+    // changes only while the bot is stopped)
+    const hn = offHoldings(control, m, false);
+    const holdNote = hn.realExit === null ? '보유분 처리는 서버 설정을 확인하지 못했습니다.' : hn.realExit ? '실전 보유분은 봇이 청산 기준으로 매도합니다.' : '실전 보유분은 직접 관리하세요.';
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
     return (
       <div key={m} className={`unit-card m-${m} method-card mc-tone-${banner.tone}${on ? ' on' : ''}${isLiveCard ? ' live' : ''}${banner.pending ? ' pending' : ''}`}>
@@ -336,7 +417,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
           )}
           {on === false && (
             <p className="mc-off-note">
-              보유분은 직접 관리하세요. 켜면 {m === 'rule' && !hasRulePaper ? '실전' : '가상'} 모드로 다시 시작합니다.
+              {holdNote} 켜면 {m === 'rule' && !hasRulePaper ? '실전' : '가상'} 모드로 다시 시작합니다.
             </p>
           )}
         </div>

@@ -121,6 +121,8 @@ export const RULE_PAPER_STAGE_KO: Record<string, string> = {
   held: '가상 보유 중',
   // [2026-12-13, Codex re-review] r033: another paper book (an earlier 조건값) holds it - this book buys it no more
   held_other_book: '다른 가상 장부 보유 중',
+  // [2026-12-13] (Codex review 4) a paper book could not be read (r033 make_runner): no new paper buy until it is read
+  entry_hold: '장부 확인 전 신규 매수 보류',
   held_session_off: '보유 중 (세션 외)',
   sold: '가상 청산 완료',
   not_target: '대상 종목 아님',
