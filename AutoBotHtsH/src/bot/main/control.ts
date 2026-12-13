@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 27th re-review) a start / restart is refused when it leaves the queue on another connection than
+ *   its checks (R016RunOpts.guard + hostId); ownRead(): the read before a verb and the restart re-check take a newer status
+ *   shown meanwhile over their own older answer, and report their own failure (a forced read keeps its error by its number)
  * - [2026-12-13] type=fix - (Codex 26th re-review) a restart that requires a running bot reads it again right before the command
  *   (after the confirmations / the cross-host guard); the reads after a verb count only on the same connection (hostId: a
  *   reconnect in between = not confirmed, start and stop); the read before a verb reports its own failure (a timeout is not
@@ -390,6 +393,12 @@ export function createControl(deps: ControlDeps) {
   let statusShown = 0;
   /** [2026-12-13] the read whose error is shown last (service() tells its own read's failure from an older one) */
   let errSeq = 0;
+  /** [2026-12-13] (Codex 27th re-review) a forced read's own failure, by its number (ownRead takes it; the newest 20 kept) */
+  const readErrors = new Map<number, string>();
+  const keepReadError = (seq: number, msg: string) => {
+    readErrors.set(seq, msg);
+    if (readErrors.size > 20) readErrors.delete(readErrors.keys().next().value as number);
+  };
   /** connection generation: bumped by clear() (disconnect / run-mode switch) - answers of an older generation are dropped */
   let gen = 0;
 
@@ -419,6 +428,7 @@ export function createControl(deps: ControlDeps) {
           // (Codex 21st re-review) a read that ran out of its caller's time is the caller's to report; a shown error counts in the
           // read order (an older success arriving later does not clear it)
           if (deadline !== undefined && Date.now() >= deadline) return null;
+          if (force) keepReadError(mySeq, r.error || 'status 실패');
           if (mySeq >= statusShown) {
             statusShown = mySeq;
             errSeq = mySeq;
@@ -453,6 +463,7 @@ export function createControl(deps: ControlDeps) {
         }
         return s;
       } catch (e) {
+        if (force && !(deadline !== undefined && Date.now() >= deadline)) keepReadError(mySeq, errMsg(e));
         if (myGen === gen && mySeq >= statusShown && !(deadline !== undefined && Date.now() >= deadline)) {
           statusShown = mySeq;
           errSeq = mySeq;
@@ -542,6 +553,27 @@ export function createControl(deps: ControlDeps) {
     });
   }
 
+  /** [2026-12-13] (Codex 26th / 27th re-review) a read of its own for a decision before a verb: a newer status shown meanwhile is the
+   *  latest word (an older answer of this read is not proof alone); a failure is this read's own (its error, or no answer in ms -
+   *  shown when nothing newer is) */
+  async function ownRead(ms: number): Promise<{ s: R016Status | null; err?: string }> {
+    const seq = statusSeq + 1; // the number refreshStatus gives the read freshStatus starts now
+    const g = gen;
+    const s = await freshStatus(ms);
+    const own = readErrors.get(seq);
+    readErrors.delete(seq);
+    if (g !== gen) return { s: null, err: '연결이 바뀌었습니다.' };
+    if (statusShown > seq && errSeq !== statusShown) return { s: state.status ?? null };
+    if (s) return { s };
+    const err = own ?? `상태 조회 응답이 없습니다 (${ms / 1000}초).`;
+    if (!own && statusShown < seq) {
+      statusShown = seq;
+      errSeq = seq;
+      push({ error: err });
+    }
+    return { s: null, err };
+  }
+
   async function settle(verb: ServiceVerb): Promise<R016Status | null> {
     const limit = Date.now() + (verb === 'stop' ? 100000 : 40000);
     let s = await freshStatus(limit - Date.now());
@@ -571,14 +603,8 @@ export function createControl(deps: ControlDeps) {
     try {
       // (Codex 25th re-review) a read of its own, never one started before (a poll / background read from before the dialog of the
       // watch-list restart could say running for a bot stopped since)
-      const seq0 = statusSeq;
-      const cur = await freshStatus(R016_TIMEOUT);
-      // (Codex 26th re-review) this read's own failure: its error, or no answer in time (an older error on screen is not the reason)
-      let readErr: string | undefined;
-      if (!cur) {
-        readErr = errSeq > seq0 ? state.error : `상태 조회 응답이 없습니다 (${R016_TIMEOUT / 1000}초).`;
-        if (errSeq <= seq0 && statusShown <= seq0 && myGen === gen) push({ error: readErr });
-      }
+      // (Codex 26th / 27th re-review) this read's own failure is the reason (not an older error on screen, not a later read's)
+      const { s: cur, err: readErr } = await ownRead(R016_TIMEOUT);
       // (Codex 17th re-review) a restart that needs a running bot and cannot read the status: not known (not "not running")
       if (requireRunning && !cur) return { ok: false, notKnown: true, error: readErr || '현재 상태를 읽지 못해 재시작하지 않았습니다.' };
       // (Codex 16th re-review) a stop is still sent when the status cannot be read (the emergency stop must not stop at a read error)
@@ -648,7 +674,8 @@ export function createControl(deps: ControlDeps) {
       // (Codex 26th re-review) the confirmations / the cross-host guard took time: a restart that requires a running bot reads it
       // once more right before the command (r003 stopped meanwhile is not started again)
       if (requireRunning) {
-        const again = await freshStatus(R016_TIMEOUT);
+        // (Codex 27th re-review) a newer status shown while this read answered late is the latest word
+        const { s: again } = await ownRead(R016_TIMEOUT);
         const run = again ? botRunningOf({ status: again }) : null;
         if (run === false) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
         if (run === null) return { ok: false, notKnown: true, error: 'r003 실행 여부를 확인하지 못해 재시작하지 않았습니다.' };
@@ -657,7 +684,9 @@ export function createControl(deps: ControlDeps) {
       let r: R016Result<ServiceResult> | null = null;
       let unknown: string | undefined;
       try {
-        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT });
+        // (Codex 27th re-review) a start / restart leaves the queue only on the connection its checks ran on (a reconnect in between
+        // refuses it - nothing sent); a stop is still sent (the emergency stop must not end at a reconnect)
+        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT, ...(verb !== 'stop' ? { guard: () => (same() ? null : '연결이 바뀌어 취소했습니다 (명령 안 보냄).') } : {}) });
       } catch (e) {
         unknown = errMsg(e);
       }

@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 27th re-review) a reconnect during the cross-host guard -> the restart is not sent; the restart
+ *   re-check answering running late after a newer read showed stopped -> notRunning; the read before a start timing out while a
+ *   later read fails -> its own timeout reason; the re-check getting no answer -> watch-list unknown, no restart sent
  * - [2026-12-13] type=test - (Codex 26th re-review) r003 stopped during the cross-host guard -> the restart that requires a running
  *   bot reads again and sends nothing; a reconnect (hostId) after the command -> start / stop unconfirmed; the read before a
  *   start timing out reports its own reason (not an older error); slow reads never show an error, the last read at the end
@@ -406,6 +409,65 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     );
     const r = await h.control.service('restart', {}, true, true);
     expect(r.notRunning).toBe(true);
+    expect(h.sent('restart')).toBe(false);
+  });
+  it('a reconnect during the cross-host guard: the restart is not sent (Codex 27th)', async () => {
+    let sid = 1;
+    const h = host({ status: () => running, restart: () => ({ ok: true }) }, { hostId: () => `ssh#${sid}`, beforeStart: async () => ((sid = 2), { ok: true }) });
+    const r = await h.control.service('restart', {}, true, true);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어');
+    expect(h.sent('restart')).toBe(false);
+  });
+  it('the restart re-check answers running late, a newer read showed stopped meanwhile -> notRunning, nothing sent (Codex 27th)', async () => {
+    let k = 0;
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host({
+      status: () => {
+        k++;
+        if (k === 1) return running;                                // the read before the verb
+        if (k === 2) {
+          void hRef.h!.control.refreshStatus(true);                 // a newer background read, answered first
+          return new Promise((res) => setTimeout(() => res(running), 50)); // the re-check: running, late
+        }
+        return stopped;
+      },
+      restart: () => ({ ok: true }),
+    }));
+    const r = await h.control.service('restart', {}, true, true);
+    expect(r.notRunning).toBe(true);
+    expect(h.sent('restart')).toBe(false);
+  });
+  it('the read before a start gets no answer while a later read fails: the reason is its own timeout (Codex 27th)', async () => {
+    vi.useFakeTimers();
+    let k = 0;
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host({
+      status: () => {
+        if (k++ === 0) {
+          void hRef.h!.control.refreshStatus(true);                 // a later read that fails at once
+          return new Promise(() => undefined);
+        }
+        return { ok: false, error: 'later error' };
+      },
+      start: () => ({ ok: true }),
+    }));
+    const p = h.control.service('start', {}, true);
+    await vi.advanceTimersByTimeAsync(31_000);
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('응답이 없습니다');
+    expect(h.sent('start')).toBe(false);
+  });
+  it('watch-list save -> restart -> the re-check right before it gets no answer -> unknown, no restart sent (Codex 27th)', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const h = host({ status: () => (n++ < 2 ? running : new Promise(() => undefined)), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    ui.answers.push(0, 0); // 저장, 재시작
+    const p = ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }]) as Promise<{ ok: boolean; r003Restart?: string }>;
+    await vi.advanceTimersByTimeAsync(40_000);
+    const r = await p;
+    expect(r.r003Restart).toBe('unknown');
     expect(h.sent('restart')).toBe(false);
   });
   it('a reconnect (another SSH session) after the command -> start and stop unconfirmed (Codex 26th)', async () => {
