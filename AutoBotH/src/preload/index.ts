@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 18th re-review) ctlService answers stopUnconfirmed (a stop sent, the status after it not read);
+ *   watchlistSet answers r003Restart / r003RestartError (what happened to r003 after the save)
  * - [2026-12-06] type=feat - ctlJobMissing edgeOnly (r016 job missing --edge-only)
  * - [2026-11-04] type=feat - v2 bridge: window.api (settings, connection, day selection, conditions, snapshots, timelines) and
  *   window.updater for the shared update dialog. Read-only by design - no channel writes to the server
@@ -115,7 +117,7 @@ const api = {
   // r003 remote control (r016_control.py)
   ctlState: (): Promise<ControlState> => ipcRenderer.invoke('ctl:state'),
   ctlStatus: (): Promise<ControlState> => ipcRenderer.invoke('ctl:status'),
-  ctlService: (verb: 'start' | 'stop' | 'restart', opts: { dryRun?: boolean; profile?: RiskProfile }): Promise<CtlResult<ServiceResult>> =>
+  ctlService: (verb: 'start' | 'stop' | 'restart', opts: { dryRun?: boolean; profile?: RiskProfile }): Promise<CtlResult<ServiceResult> & { stopUnconfirmed?: boolean }> =>
     ipcRenderer.invoke('ctl:service', verb, opts),
   ctlSchema: (all: boolean): Promise<CtlResult<SchemaDoc>> => ipcRenderer.invoke('ctl:schema', all),
   /** quick [2026-12-01]: answer after the mode states are read again (switches); the rest is re-read in the background */
@@ -125,7 +127,8 @@ const api = {
   ctlHistory: (n: number): Promise<CtlResult<{ rows: HistoryRow[] }>> => ipcRenderer.invoke('ctl:history', n),
   ctlHoldings: (): Promise<CtlResult<HoldingsDoc>> => ipcRenderer.invoke('ctl:holdings'),
   watchlistGet: (): Promise<CtlResult<WatchlistDoc>> => ipcRenderer.invoke('ctl:watchlistGet'),
-  watchlistSet: (rows: WatchEntry[]): Promise<CtlResult<WatchlistSetResult>> => ipcRenderer.invoke('ctl:watchlistSet', rows),
+  watchlistSet: (rows: WatchEntry[]): Promise<CtlResult<WatchlistSetResult> & { r003Restart?: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed'; r003RestartError?: string }> =>
+    ipcRenderer.invoke('ctl:watchlistSet', rows),
   /** [2026-11-27] per-method target symbols composed from the scan: read / change the stored config / apply (confirmed in a native dialog) */
   targetsGet: (date?: string): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc>> => ipcRenderer.invoke('ctl:targetsGet', date),
   /** [2026-12-05] the per-method lists the bot traded with on `date` (YYYYMMDD), from the change history */

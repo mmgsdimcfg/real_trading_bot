@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 18th re-review) a stop is judged by the status after it (stopOutcome): an r003 outside the service or
+ *   a unit still up -> not ok "아직 실행 중"; no status -> ok with stopUnconfirmed ("정지 확인 불가"); a bot known stopped before the
+ *   stop skips the market-hours confirmation (the stop is still sent) and its lastAction says it was stopped already
  * - [2026-12-13] type=fix - (Codex 17th re-review) requireRunning tells "not running" (status.running false) from "not known" (no
  *   status / no running field): notKnown -> the watch-list result says r003Restart 'unknown' (was not_running)
  * - [2026-12-13] type=fix - (Codex 16th re-review) right after a service verb the stored running values may be the previous run's, so
@@ -90,6 +93,8 @@ import {
   buildR016Command,
   isMarketHours,
   kstNowIso,
+  knownStopped,
+  stopOutcome,
   NXT_KEY,
   NXT_ALL_KEYS,
   parseNxt,
@@ -476,7 +481,7 @@ export function createControl(deps: ControlDeps) {
   }
 
   /** requireRunning [2026-12-01]: a restart only of an r003 that runs right now (read inside the busy section) - never a start */
-  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean }> {
+  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean }> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     if (!deps.isConnected()) return { ok: false, error: notConnected() };
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
@@ -513,7 +518,9 @@ export function createControl(deps: ControlDeps) {
       const dryRun = opts.dryRun ?? cur?.dry_run;
       const live = verb !== 'stop' && !dryRun; // real orders
       const market = verb !== 'start' && isMarketHours(cur?.generated_at ?? kstNowIso()); // sell evaluation pauses while stopped
-      if ((live || market) && !skipConfirm) {
+      // (Codex 18th re-review) a bot known stopped: no market-hours question (nothing pauses), the stop is still sent
+      const alreadyStopped = verb === 'stop' && knownStopped(cur);
+      if ((live || market) && !skipConfirm && !alreadyStopped) {
         const label = verb === 'start' ? '실행' : verb === 'stop' ? '정지' : '재시작';
         const prof = opts.profile || cur?.risk_profile;
         const where = `${deps.hostLabel()}${cur?.host?.hostname ? ` · ${cur.host.hostname}` : ''}`;
@@ -576,10 +583,24 @@ export function createControl(deps: ControlDeps) {
       if (unknown) res = { ok: false, error: `결과를 받지 못했습니다 (${unknown}). 상태를 다시 읽었습니다: ${st}` };
       else if (!r!.ok) res = { ok: false, error: r!.error, data: r!.data };
       else res = { ok: true, data: r!.data };
+      // (Codex 18th re-review) the stop command succeeding is not the bot stopping: judge it by the status read after it
+      const left = verb === 'stop' && res.ok ? stopOutcome(after) : null;
+      if (left === 'still_running') {
+        const ext = after?.external_r003?.length || 0;
+        res = { ok: false, error: `정지 요청은 보냈지만 r003 이 아직 실행 중입니다${ext ? ` (서비스 밖 r003 ${ext}개 - 직접 종료해야 합니다)` : ` (현재 ${st})`}.`, data: res.data };
+      }
       if (verb !== 'stop' && (!res.ok || ended)) deps.forgetGuard?.(); // [2026-12-01] check the other host again next time
-      const message = !res.ok ? res.error || '실패' : ended ? `${verb} 했지만 봇이 바로 종료했습니다 - ${lastExitText(ended)}` : `${verb} 완료 - 현재 ${st}`;
+      const message = !res.ok
+        ? res.error || '실패'
+        : ended
+          ? `${verb} 했지만 봇이 바로 종료했습니다 - ${lastExitText(ended)}`
+          : left === 'unknown'
+            ? 'stop 요청 완료 - 상태를 읽지 못해 정지 확인 불가'
+            : alreadyStopped
+              ? `stop 완료 - 요청 때 이미 정지 상태 (현재 ${st})`
+              : `${verb} 완료 - 현재 ${st}`;
       push({ lastAction: { verb, ok: res.ok && !ended, message, at: Date.now() } });
-      return res;
+      return left === 'unknown' ? { ...res, stopUnconfirmed: true } : res;
     } finally {
       push({ busy: null });
     }

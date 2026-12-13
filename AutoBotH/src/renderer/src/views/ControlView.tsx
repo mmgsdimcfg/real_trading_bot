@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 18th re-review) 비상 정지 runs shared emergencyLockChanges / runEmergencyStop (tested there); the stop line
+ *   says 정지 확인 / 아직 실행 중 / 확인 불가 from the status after the stop
  * - [2026-12-13] type=fix - (Codex 17th re-review) 비상 정지 always sends the stop (the last status may be old: a bot started since
  *   then with a failed status read was left running); the lock result per key (emergencyLockText: locked / refused / failed)
  * - [2026-12-13] type=fix - (Codex 16th re-review) 비상 정지: a live switch not read yet is switched off too (marked 확인 안 됨), a failed
@@ -117,7 +119,8 @@ import {
 import { fmtInt, fmtKrw, pnlClass } from '../lib';
 import type { RunMode } from '../../../shared/types';
 import {
-  emergencyLockText,
+  emergencyLockChanges,
+  runEmergencyStop,
   collectorReasonKo,
   dailyLossGauge,
   botSummary,
@@ -1057,16 +1060,11 @@ export function ControlView() {
   const emergencyStop = async () => {
     // (Codex 16th re-review) a live switch not read yet (no value from the server) is switched off too - writing off only locks new
     // live buys; a failed lock does not skip the stop, and the result says what really happened to each part
-    const liveChanges: Record<string, boolean> = {};
-    const unread: string[] = [];
-    const lock = (key: string, on: boolean, read: boolean) => {
-      if (!read) unread.push(key);
-      if (on || !read) liveChanges[key] = false;
-    };
-    lock(RULE_BUY_KEY, rulesOn, !!ruleBuy);
-    lock(EDGE_LIVE_KEY, liveOn, !!edgeLive);
-    lock(VWAP_LIVE_KEY, vwapLiveOn, !!vwapLive);
-    const changeNames = Object.keys(liveChanges).map((k) => (unread.includes(k) ? `${k}(확인 안 됨)` : k));
+    const { changes: liveChanges, names: changeNames } = emergencyLockChanges([
+      { key: RULE_BUY_KEY, on: rulesOn, read: !!ruleBuy },
+      { key: EDGE_LIVE_KEY, on: liveOn, read: !!edgeLive },
+      { key: VWAP_LIVE_KEY, on: vwapLiveOn, read: !!vwapLive },
+    ]);
     if (
       !window.confirm(
         '비상 정지를 실행합니다.\n\n' +
@@ -1079,22 +1077,24 @@ export function ControlView() {
       return;
     if (!window.confirm('한 번 더 확인합니다.\n\n지금 비상 정지를 실행할까요?')) return;
     setMsg('');
-    let lockText = '신규 실전 매수 스위치는 이미 모두 꺼짐';
-    if (changeNames.length) {
-      setModeBusy(true);
-      try {
-        lockText = emergencyLockText(await window.api.ctlSet(liveChanges, { quick: true }));
-      } catch (e) {
-        lockText = `신규 실전 매수 잠금 실패 (${e instanceof Error ? e.message : String(e)})`;
-      } finally {
-        setModeBusy(false);
-      }
-    }
-    // (Codex 17th re-review) always sent: the last status may be old (a start since then + a failed read); the main process reads the
-    // status again, and a stop of a stopped bot changes nothing
-    const stopRes = await window.api.ctlService('stop', {});
-    const stopText = stopRes.cancelled ? 'r003 정지는 취소됨' : !stopRes.ok ? `r003 정지 실패: ${stopRes.error}` : 'r003 정지 요청 완료';
-    setMsg(`비상 정지: ${lockText} · ${stopText}. 미체결 주문은 주문 창에서 확인하세요.`);
+    // (Codex 17th / 18th re-review) runEmergencyStop: the lock (a failure does not skip the stop), then always the stop - the last
+    // status may be old; the main process reads it again and judges the stop by the status after it
+    setMsg(
+      await runEmergencyStop(
+        {
+          set: async (c) => {
+            setModeBusy(true);
+            try {
+              return await window.api.ctlSet(c, { quick: true });
+            } finally {
+              setModeBusy(false);
+            }
+          },
+          stop: () => window.api.ctlService('stop', {}),
+        },
+        liveChanges,
+      ),
+    );
     bumpHistory();
   };
 

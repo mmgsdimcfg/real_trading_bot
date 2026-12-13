@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 18th re-review) the save toast says what happened to r003 (watchlistRestartNote: restarted / failed /
+ *   status not read / not running / busy) instead of always "r003 재시작 후 반영됩니다"
  * - [2026-11-05] type=feat - r004 watchlist editor (guide 2.3): `watchlist get` fills the table; rows can be added, deleted and
  *   reordered (drag handle or ↑/↓ - order = r003's activation priority). Code must be 6 digits, the name must not hold a comma /
  *   semicolon / quote; duplicates and more than 100 rows block the save. 저장 -> main asks for confirmation -> `watchlist set
@@ -7,7 +9,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { checkWatchRows, WATCH_MAX, type WatchEntry, type WatchlistDoc } from '../../../shared/control';
+import { checkWatchRows, watchlistRestartNote, WATCH_MAX, type WatchEntry, type WatchlistDoc } from '../../../shared/control';
 import { useStore } from '../store';
 import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from './useColWidths';
 
@@ -66,7 +68,7 @@ export function WatchlistEditor({ onClose }: { onClose: () => void }) {
       const r = await window.api.watchlistSet(plain);
       if (r.cancelled) return setMsg('');
       if (r.ok && r.data) {
-        setToast(`저장했습니다 (${r.data.count ?? plain.length}종목). 백업: ${r.data.backup || '없음 (기존 파일 없음)'} - r003 재시작 후 반영됩니다.`);
+        setToast(`저장했습니다 (${r.data.count ?? plain.length}종목). 백업: ${r.data.backup || '없음 (기존 파일 없음)'} - ${watchlistRestartNote(r.r003Restart, r.r003RestartError)}`);
         setMsg('');
         bumpHistory();
         await load();

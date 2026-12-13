@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 18th re-review) a stop judged by the status after it: an r003 outside the service left -> not ok;
+ *   reads failing -> stopUnconfirmed + lastAction 정지 확인 불가; a bot known stopped in market hours -> no question, stop still sent
  * - [2026-12-13] type=test - (Codex 17th re-review) the market-hours confirmation of a stop without a status (this PC's KST clock:
  *   cancel sends nothing, OK sends the stop), a stop whose status reads keep failing afterwards, requireRunning: running false =
  *   notRunning / no status or no running field = notKnown, and the watch-list save -> restart offer -> the status loses its running
@@ -28,6 +30,7 @@ type Handler = (args: string[]) => unknown;
 
 function host(h: Record<string, Handler>) {
   const calls: string[][] = [];
+  let last: { lastAction?: { message: string } } = {};
   const client = R016Client.local(async (args) => {
     calls.push(args);
     const fn = h[args.slice(0, 2).join(' ')] || h[args[0]];
@@ -40,11 +43,13 @@ function host(h: Record<string, Handler>) {
     isConnected: () => true,
     pollMs: () => 1e9,
     hostLabel: () => '이 PC',
-    send: () => undefined,
+    send: (ch: string, d: unknown) => {
+      if (ch === 'control') last = d as typeof last;
+    },
     win: () => null,
     reloadConditions: async () => undefined,
   });
-  return { calls, control, sent: (verb: string) => calls.some((c) => c[0] === verb) };
+  return { calls, control, last: () => last, sent: (verb: string) => calls.some((c) => c[0] === verb) };
 }
 
 const stopped = { generated_at: '2026-12-13T20:00:00', service: { available: true, active_state: 'inactive' }, running: false, external_r003: [] };
@@ -96,6 +101,26 @@ describe('[2026-12-13] main service() and the bot status read', () => {
     const r = await p;
     expect(h.sent('stop')).toBe(true);
     expect(r.ok).toBe(true);
+    expect(r.stopUnconfirmed).toBe(true);                             // (Codex 18th) sent, but not confirmed stopped
+    expect(h.last().lastAction?.message).toContain('정지 확인 불가');
+  });
+  it('stop: an r003 outside the service is left after the stop -> not ok, "아직 실행 중"', async () => {
+    const ext = { ...stopped, external_r003: [{ pid: 9, cmdline: 'python r003' }] };
+    const h = host({ status: () => ext, stop: () => ({ ok: true }) });
+    const r = await h.control.service('stop', {}, true);
+    expect(h.sent('stop')).toBe(true);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('서비스 밖 r003 1개');
+  });
+  it('stop of a bot known stopped during market hours: no market-hours question, the stop is still sent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T01:00:00Z')); // Mon 10:00 KST
+    const h = host({ status: () => ({ ...stopped, generated_at: '2026-12-14T10:00:00' }), stop: () => ({ ok: true }) });
+    const r = await h.control.service('stop', {});
+    expect(ui.asked).toEqual([]);
+    expect(h.sent('stop')).toBe(true);
+    expect(r.ok).toBe(true);
+    expect(h.last().lastAction?.message).toContain('이미 정지 상태');
   });
   it('start: the status read fails -> nothing is sent', async () => {
     const h = host({ status: () => fail, start: () => ({ ok: true }) });

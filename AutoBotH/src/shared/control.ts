@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=feat - (Codex 18th re-review) stopOutcome(after) / knownStopped(s): what a stop left (stopped / still running -
+ *   the unit or an r003 outside it / not known); emergencyLockChanges + runEmergencyStop: the 비상 정지 flow (lock every live switch
+ *   on or not read, then always the stop; result per part); watchlistRestartNote: what happened to r003 after a watch-list save
  * - [2026-12-13] type=feat - (Codex 17th re-review) emergencyLockText(res): the 비상 정지 lock result per key - locked (accepted) /
  *   refused (rejected with the reason) / failed - instead of one ok / failed for the whole write
  * - [2026-12-13] type=fix - (Codex 16th re-review) serviceButtons: stop / restart without a service state only for a running bot of an
@@ -693,6 +696,71 @@ export function emergencyLockText(res: { ok: boolean; error?: string; data?: Par
   if (!res.ok && !rej.length) parts.push(`잠금 실패 (${res.error || '알 수 없는 오류'})`);
   if (res.ok && !acc.length && !rej.length) parts.push('잠금 완료');
   return `신규 실전 매수 ${parts.join(' · ')}`;
+}
+
+/** [2026-12-13] (Codex 18th re-review) what a stop left behind, from the status read after it: an r003 outside the service (a
+ *  systemd stop does not end it) or a unit still up is still running; no status = not known */
+export type StopOutcome = 'stopped' | 'still_running' | 'unknown';
+const UP_STATES = ['active', 'activating', 'deactivating'];
+export function stopOutcome(after: R016Status | null | undefined): StopOutcome {
+  if (!after) return 'unknown';
+  const up = after.running === true || (after.external_r003?.length || 0) > 0 || UP_STATES.includes(after.service?.active_state || ''); // bot-running-read: a stop check of the fresh status
+  return up ? 'still_running' : 'stopped';
+}
+/** the status says the bot is stopped for sure (running false, the unit down, nothing outside it) */
+export function knownStopped(s: R016Status | null | undefined): boolean {
+  return !!s && s.running === false && !(s.external_r003?.length) && !UP_STATES.includes(s.service?.active_state || '');
+}
+
+/** [2026-12-13] (Codex 16th / 18th re-review) the 비상 정지 lock: every live switch that is on, or not read yet (writing off only locks
+ *  new live buys); names marks the unread ones */
+export function emergencyLockChanges(items: { key: string; on: boolean; read: boolean }[]): { changes: Record<string, boolean>; names: string[] } {
+  const changes: Record<string, boolean> = {};
+  const names: string[] = [];
+  for (const it of items) {
+    if (!it.on && it.read) continue;
+    changes[it.key] = false;
+    names.push(it.read ? it.key : `${it.key}(확인 안 됨)`);
+  }
+  return { changes, names };
+}
+
+export interface EmergencyApi {
+  set: (changes: Record<string, boolean>) => Promise<{ ok: boolean; error?: string; data?: Partial<SetResult> | null }>;
+  stop: () => Promise<{ ok: boolean; error?: string; cancelled?: boolean; stopUnconfirmed?: boolean }>;
+}
+/** [2026-12-13] (Codex 17th / 18th re-review) the 비상 정지 after its confirmations: the lock (a failure does not skip the stop), then
+ *  always the stop (the last status may be old); the line says what each part really did */
+export async function runEmergencyStop(api: EmergencyApi, changes: Record<string, boolean>): Promise<string> {
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  let lockText = '신규 실전 매수 스위치는 이미 모두 꺼짐';
+  if (Object.keys(changes).length) {
+    try {
+      lockText = emergencyLockText(await api.set(changes));
+    } catch (e) {
+      lockText = `신규 실전 매수 잠금 실패 (${why(e)})`;
+    }
+  }
+  let stopText: string;
+  try {
+    const s = await api.stop();
+    stopText = s.cancelled ? 'r003 정지는 취소됨' : !s.ok ? `r003 정지 실패: ${s.error || '알 수 없는 오류'}` : s.stopUnconfirmed ? 'r003 정지 요청은 보냄 - 상태를 읽지 못해 정지 확인 안 됨' : 'r003 정지 확인';
+  } catch (e) {
+    stopText = `r003 정지 실패: ${why(e)}`;
+  }
+  return `비상 정지: ${lockText} · ${stopText}. 미체결 주문은 주문 창에서 확인하세요.`;
+}
+
+/** [2026-12-13] (Codex 18th re-review) what happened to r003 after a watch-list save (main afterWatchlistWrite r003Restart) */
+export function watchlistRestartNote(rr: string | undefined, err?: string): string {
+  switch (rr) {
+    case 'started': return 'r003 을 재시작해 새 감시목록으로 실행 중입니다.';
+    case 'failed': return `r003 재시작에 실패했습니다: ${err || '알 수 없는 오류'} - 봇 제어 탭에서 재시작하세요.`;
+    case 'unknown': return 'r003 상태를 읽지 못해 재시작하지 않았습니다 - 봇 제어 탭에서 확인하세요.';
+    case 'not_running': return 'r003 이 실행 중이 아니라 다음 실행 때 반영됩니다.';
+    case 'busy': return '다른 봇 작업이 진행 중이라 재시작을 묻지 않았습니다 - r003 재시작 후 반영됩니다.';
+    default: return 'r003 재시작 후 반영됩니다.';
+  }
 }
 
 // ---- service buttons / time ------------------------------------------------------------------

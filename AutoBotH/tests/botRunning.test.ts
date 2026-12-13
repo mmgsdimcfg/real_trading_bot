@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 18th re-review) runEmergencyStop always stops (nothing to lock / lock failure / lock throws) and
+ *   says each part; emergencyLockChanges; emergencyLockText with only rejected keys; stopOutcome / knownStopped; watchlistRestartNote
  * - [2026-12-13] type=test - (Codex 17th re-review) emergencyLockText: locked / refused / failed per key
  * - [2026-12-13] type=test - (Codex 15th re-review) serviceButtons / exitAfterStart with the caller's reading, peerDecision with a
  *   status without its running field, botAlertBase over a status-less gap (same host / another host / unknown host); the source
@@ -12,7 +14,19 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { botAlertBase, detectBotStatusAlerts } from '../src/shared/botAlerts';
-import { botSummary, emergencyLockText, exitAfterStart, peerDecision, serviceButtons, type ControlState } from '../src/shared/control';
+import {
+  botSummary,
+  emergencyLockChanges,
+  emergencyLockText,
+  exitAfterStart,
+  knownStopped,
+  peerDecision,
+  runEmergencyStop,
+  serviceButtons,
+  stopOutcome,
+  watchlistRestartNote,
+  type ControlState,
+} from '../src/shared/control';
 import { runStartMs } from '../src/shared/methodUnits';
 import { botRunningOf } from '../src/shared/strategy';
 
@@ -110,6 +124,64 @@ describe('[2026-12-13] Codex 17th re-review: the emergency stop lock result per 
     expect(partial).toBe('신규 실전 매수 잠금 완료 RULE_LIVE_BUY · 거부 VWAP_LIVE_ORDERS (unknown key)');
     expect(emergencyLockText({ ok: false, error: '연결 끊김' })).toBe('신규 실전 매수 잠금 실패 (연결 끊김)');
     expect(emergencyLockText({ ok: true })).toBe('신규 실전 매수 잠금 완료');
+  });
+});
+
+describe('[2026-12-13] Codex 18th re-review: the emergency stop flow / the stop outcome / the watch-list restart note', () => {
+  const api = (o: { set?: () => Promise<unknown>; stop?: () => Promise<unknown> } = {}) => {
+    const calls: string[] = [];
+    return {
+      calls,
+      api: {
+        set: async () => (calls.push('set'), (o.set ? o.set() : { ok: true, data: { accepted: { RULE_LIVE_BUY: false }, rejected: {} } })) as never,
+        stop: async () => (calls.push('stop'), (o.stop ? o.stop() : { ok: true })) as never,
+      },
+    };
+  };
+  it('runEmergencyStop: the stop is always sent - nothing to lock, a lock failure, a lock that throws', async () => {
+    const a = api();
+    expect(await runEmergencyStop(a.api, {})).toBe('비상 정지: 신규 실전 매수 스위치는 이미 모두 꺼짐 · r003 정지 확인. 미체결 주문은 주문 창에서 확인하세요.');
+    expect(a.calls).toEqual(['stop']);
+    const b = api({ set: async () => ({ ok: false, error: '쓰기 실패' }) });
+    expect(await runEmergencyStop(b.api, { RULE_LIVE_BUY: false })).toContain('잠금 실패 (쓰기 실패) · r003 정지 확인');
+    expect(b.calls).toEqual(['set', 'stop']);
+    const c = api({ set: async () => Promise.reject(new Error('IPC 끊김')) });
+    expect(await runEmergencyStop(c.api, { RULE_LIVE_BUY: false })).toContain('잠금 실패 (IPC 끊김) · r003 정지 확인');
+    expect(c.calls).toEqual(['set', 'stop']);
+  });
+  it('runEmergencyStop: a cancelled / failed / unconfirmed stop is said next to the lock result', async () => {
+    expect(await runEmergencyStop(api({ stop: async () => ({ ok: false, cancelled: true }) }).api, { X: false })).toContain('잠금 완료 RULE_LIVE_BUY · r003 정지는 취소됨');
+    expect(await runEmergencyStop(api({ stop: async () => ({ ok: false, error: '아직 실행 중' }) }).api, { X: false })).toContain('잠금 완료 RULE_LIVE_BUY · r003 정지 실패: 아직 실행 중');
+    expect(await runEmergencyStop(api({ stop: async () => ({ ok: true, stopUnconfirmed: true }) }).api, {})).toContain('정지 요청은 보냄 - 상태를 읽지 못해 정지 확인 안 됨');
+    expect(await runEmergencyStop(api({ stop: async () => Promise.reject(new Error('timeout')) }).api, {})).toContain('r003 정지 실패: timeout');
+  });
+  it('emergencyLockChanges: on or not read -> off (unread marked); off and read -> left alone', () => {
+    expect(emergencyLockChanges([{ key: 'A', on: true, read: true }, { key: 'B', on: false, read: false }, { key: 'C', on: false, read: true }])).toEqual({
+      changes: { A: false, B: false },
+      names: ['A', 'B(확인 안 됨)'],
+    });
+  });
+  it('emergencyLockText: ok true with only rejected keys says the refusal', () => {
+    expect(emergencyLockText({ ok: true, data: { accepted: {}, rejected: { VWAP_LIVE_ORDERS: 'unknown key' } } })).toBe('신규 실전 매수 거부 VWAP_LIVE_ORDERS (unknown key)');
+  });
+  it('stopOutcome / knownStopped: an r003 outside the service or a unit still up is still running; no status is not known', () => {
+    const down = { running: false, service: { active_state: 'inactive' }, external_r003: [] };
+    expect(stopOutcome(down as never)).toBe('stopped');
+    expect(stopOutcome({ ...down, external_r003: [{ pid: 9 }] } as never)).toBe('still_running');
+    expect(stopOutcome({ ...down, service: { active_state: 'deactivating' } } as never)).toBe('still_running');
+    expect(stopOutcome({ ...down, running: true } as never)).toBe('still_running');
+    expect(stopOutcome(null)).toBe('unknown');
+    expect(knownStopped(down as never)).toBe(true);
+    expect(knownStopped({ ...down, external_r003: [{ pid: 9 }] } as never)).toBe(false);
+    expect(knownStopped({ service: { active_state: 'inactive' }, external_r003: [] } as never)).toBe(false);   // no running field
+    expect(knownStopped(null)).toBe(false);
+  });
+  it('watchlistRestartNote: each r003Restart result has its own line', () => {
+    expect(watchlistRestartNote('unknown')).toContain('상태를 읽지 못해 재시작하지 않았습니다');
+    expect(watchlistRestartNote('failed', 'guard')).toContain('재시작에 실패했습니다: guard');
+    expect(watchlistRestartNote('started')).toContain('재시작해');
+    expect(watchlistRestartNote('not_running')).toContain('실행 중이 아니라');
+    expect(watchlistRestartNote(undefined)).toBe('r003 재시작 후 반영됩니다.');
   });
 });
 
