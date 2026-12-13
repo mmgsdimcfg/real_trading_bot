@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Antigravity 6th re-review) methodRunMode: the running bot with nothing entering on the switch side and
+ *   the other side not known = 'unknown' (was live_idle / paper_idle)
  * - [2026-12-13] type=fix - (Codex / Antigravity review 4) the OFF / paper banner says what happens to the holdings from the server
  *   settings (METHOD_OFF_HOLDS: rule real / paper books, *_LIVE_EXIT_WHEN_OFF: Edge AI / VWAP real - exits with real orders, or
  *   none); a unit that enters decides the mode before an unknown switch; the running bot's 조건값 / 후보 기록만 while it runs (a
@@ -124,6 +126,9 @@ export function methodRunMode(units: UnitInfo[], m: TradeStrategy, which: 'store
   const side = liveSide ? L : P;
   // the switch side did not say whether it enters: the running bot = unknown, the stored one = the switch (as before)
   if (side.some((u) => ent(u) === null)) return which === 'running' ? 'unknown' : liveSide ? 'live' : 'paper';
+  // (Antigravity 6th re-review) nothing enters on the switch side and the other side is not known (e.g. real Edge AI orders off
+  // by the run, its paper book's settings not reported): the running bot may buy there - not "idle"
+  if (which === 'running' && (liveSide ? P : L).some((u) => ent(u) === null)) return 'unknown';
   return liveSide ? 'live_idle' : 'paper_idle';
 }
 

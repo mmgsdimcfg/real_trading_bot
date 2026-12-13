@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 6th re-review) the run's own fills-ledger refusal is the VWAP live unit's block reason even when
+ *   VWAP_LIVE_ORDERS was not reported; a paper unit whose method's real orders the run confirmed (live_orders) buys nothing new
+ *   (false, not unknown); runNotes: the running r003's log lines only (method detail, timeline badges, the trades board)
  * - [2026-12-13] type=fix - (Codex / Antigravity review 4) the limits / VWAP exit values are part of the view (a 0 blocks the real
  *   orders: '실전 한도 (/ 청산값)이 0 이하'); edge_live gets the same liveBlocked / liveBlockedNext as vwap_live (AUTO_SELL_MODE,
  *   limits) and says a refusal by the run ('봇이 실전 주문을 켜지 않음'); a VWAP 'config' refusal no longer outlives settings the
@@ -118,6 +121,13 @@ export function runStartMs(st: ControlState['status'] | undefined): number {
   if (!st?.running) return 0;
   const t = kstDateTimeToEpoch(st.snapshot?.started_at ?? '');
   return Number.isFinite(t) ? t : 0;
+}
+
+/** [2026-12-13, Codex 6th re-review] the lines of the running r003 only (`since` = runStartMs; 0 = all, e.g. a past day): what the
+ *  board, the method detail and the timeline badges say about "now" must not come from an earlier run of the same day */
+export function runNotes<T extends { lastTs: number }>(notes: readonly T[] | undefined, since: number): T[] {
+  const all = notes ? [...notes] : [];
+  return Number.isFinite(since) && since > 0 ? all.filter((n) => n.lastTs >= since) : all;
 }
 
 /** a block line older than this no longer says "stopped now" */
@@ -262,6 +272,9 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     const lk = mode === 'paper' && !loVwap && !loEdge ? liveKey[method] : undefined;
     const known = botRunning === true && runningKnown(c, keys) && (!lk || !!c[lk]);
     let entryRunning = known ? (mode === 'live' ? r.live : r.paper) : null;
+    // (Codex 6th re-review) the run said its real orders of the method are on (live_orders): its paper book buys nothing new
+    // (one of the two) - known without the paper keys
+    if (mode === 'paper' && entryRunning === null && botRunning === true && (loEdge || loVwap) && r.live === true && r.paper === false) entryRunning = false;
     if (variant && entryRunning !== null) entryRunning = entryRunning && variantRunning === variant;
     // Edge AI real orders beside the rule trade need the Edge AI trade itself on in the running bot (r003 _edge_live_config_ok)
     // (review 5) not when the run itself said its real Edge AI orders are on (live_orders.edge)
@@ -360,7 +373,11 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
         const asRun = c.autoSell ? c.autoSell.running : 'all';
         // (Antigravity re-review) only while the running bot really trades the method: not one that is off
         const methodRun = side === 'vwap' ? c.vwapMode?.running === 'paper' : c.paper?.running === 'paper' && !edgeOnlyRunning;
-        if (entryRunning === true || switchRunning !== true) liveBlocked = undefined;
+        // (Codex 6th re-review) the run's own fills-ledger refusal first, whether or not its live switch key was reported: the
+        // ledger warning is not replaced by the plain exit line
+        const ledgerNow = side === 'vwap' && vwapRefused && refusedWhy === 'fills_ledger';
+        if (entryRunning === true || (switchRunning !== true && !ledgerNow)) liveBlocked = undefined;
+        else if (ledgerNow) liveBlocked = blockedKo(`봇이 실전 주문을 켜지 않음 (${refusedKo(refusedWhy)})`, dryNow, true, true);
         else if (methodRun && asRun !== null && asRun !== 'all')
           liveBlocked = blockedKo('자동 매도 방식이 all 이 아님 (실행 중)', dryNow, paperBuys('running'));
         else if (methodRun && limitsBad('running')) liveBlocked = blockedKo(`${limitsKo} (실행 중)`, dryNow, paperBuys('running'));

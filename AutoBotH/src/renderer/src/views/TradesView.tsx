@@ -46,7 +46,7 @@ import type { Trade } from '../../../shared/types';
 import { RULE_VARIANTS, rulePaperFees, type RulePaperBooks, type RuleVariant } from '../../../shared/ruleReplay';
 import { peek, put } from '../dataCache';
 import { paperKrw, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
-import { liveNotes, runStartMs, unitInfos } from '../../../shared/methodUnits';
+import { liveNotes, runNotes, runStartMs, unitInfos } from '../../../shared/methodUnits';
 import { completedTradeRows, hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 import { tradesRowsCsv } from '../../../shared/csvExport';
 
@@ -175,9 +175,8 @@ export function TradesView() {
   const liveNote = useMemo(() => {
     if (status.live) return liveNotes(daySnap?.strategyNotes, daySnap?.lastLineTs || 0, runStartMs(control.status));   // [2026-12-13] this run's lines
     if (currentNotes?.date !== status.serverDate || !currentNotes) return {};
-    const started = Date.parse(control.status?.snapshot?.started_at ?? '');
-    const notes = currentNotes.strategyNotes?.filter((note) => !Number.isFinite(started) || note.lastTs >= started);
-    return liveNotes(notes, Date.now());
+    // (Codex / Antigravity 6th re-review) the same KST start as the live branch (Date.parse read the KST text as local time)
+    return liveNotes(runNotes(currentNotes.strategyNotes, runStartMs(control.status)), Date.now());
   }, [currentNotes, status.live, status.serverDate, daySnap, control.status]);
   const units = useMemo(
     () => unitInfos(control, status.conn === 'connected' ? control.status?.running ?? null : null, { dryRun: !!control.status?.dry_run, liveNote }),

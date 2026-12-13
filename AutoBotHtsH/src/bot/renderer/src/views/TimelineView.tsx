@@ -135,7 +135,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
 import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, entryClosedAt, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
-import { methodMembership, parseDayTargets, type MethodTargets } from '../../../shared/methodUnits';
+import { methodMembership, parseDayTargets, runNotes, runStartMs, type MethodTargets } from '../../../shared/methodUnits';
 import { defaultTimelineMethod, evalRowFields, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
 import { PriceTag } from '../components/PriceTag';
@@ -1010,10 +1010,12 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     return e ? (e.reason as string).slice('RULE_BUY_CLOSED '.length) : null;
   }, [events]);
   /** [2026-12-07] (user 2026-12-07) a side tab: the method's new-buy close time once the bot said it today (kept after the 11-minute note) */
-  const sideClosedAt = sideKind ? entryClosedAt(snap?.strategyNotes, sideKind) : null;
+  // [2026-12-13] (Codex 6th re-review) the live day: the running r003's lines only - an earlier run's close / block is not this run's
+  const runLines = runNotes(snap?.strategyNotes, status.live ? runStartMs(control.status) : 0);
+  const sideClosedAt = sideKind ? entryClosedAt(runLines, sideKind) : null;
   const blockNote = (() => {
     if (!sideKind) return null;
-    const notes = (snap?.strategyNotes || []).filter((n) => n.strategy === sideKind && n.mode === 'live');
+    const notes = runLines.filter((n) => n.strategy === sideKind && n.mode === 'live');
     const last = notes[notes.length - 1];
     const ref = snap?.lastLineTs || 0;
     return last && last.kind === 'blocked' && ref - last.lastTs <= BLOCK_NOTE_FRESH_MS ? last : null;

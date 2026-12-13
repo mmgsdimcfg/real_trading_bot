@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, offHoldings, offHoldingsKo, ruleModeOf } from '../src/renderer/src/components/MethodCards';
-import { liveNotes, runStartMs, runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../src/shared/methodUnits';
+import { liveNotes, runNotes, runStartMs, runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../src/shared/methodUnits';
 import { strategyModeKo, strategyModes } from '../src/shared/strategy';
 
 const u = (key: UnitKey, switchOn: boolean | null): UnitInfo =>
@@ -331,5 +331,46 @@ describe('[2026-12-13] review 5: card and summary agree', () => {
     const r = card(c, 'edge');
     expect(r.cm.mode).toBe('live_idle');
     expect(r.cm.idleWhy).toMatch(/^자동 매도 방식이 all 이 아님 \(실행 중\) · 신규 매수 없음 \(후보 기록만\)/);
+  });
+});
+
+describe('[2026-12-13] review 6: the run’s own word first', () => {
+  it('(Codex 3) VWAP fills-ledger refusal with VWAP_LIVE_ORDERS not reported: the ledger warning, no plain exit line', () => {
+    const c = { ...vwapLiveDay, vwapLive: m('true', null), ...holds('true', 'false', 'true'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'fills_ledger' }) };
+    const r = card(c, 'vwap');
+    expect(r.cm.mode).toBe('paper');
+    expect(r.cm.liveBlocked).toMatch(/체결 장부 이상 - 실전 보유분은 봇이 청산하지 못할 수 있음/);
+    expect(r.banner.sub).not.toMatch(/실제 주문으로 청산/);
+  });
+  it('(Codex 5) live_orders.edge=true with EDGE_ONLY_MODE / TRADING_STRATEGY_MODE not reported: paper settled off, summary live', () => {
+    for (const miss of [{ paper: m('paper', null) }, { strategy: m('normal', null) }]) {
+      const c = { ...vwapLiveDay, edgeLive: m('true'), ...miss, status: runSt({}, { edge: true, vwap: true, vwap_refused: '' }) };
+      const units = unitInfos(c, true);
+      expect(units.find((x) => x.key === 'edge_paper')!.entryRunning).toBe(false);
+      expect(card(c, 'edge').cm.mode).toBe('live');
+      expect(strategyModes(c).edge).toMatchObject({ live: true, paper: false });
+      expect(strategyModeKo(strategyModes(c).edge)).toBe('실제 매매');
+    }
+    // one side still not known: the summary says so, also beside a known real side / a dry-run
+    expect(strategyModeKo({ live: true, paper: null, pending: false, fromRunning: true })).toBe('확인 안 됨');
+    expect(strategyModeKo({ live: false, paper: null, pending: false, fromRunning: true, dryRun: true })).toBe('확인 안 됨');
+    // the real rule buys on: no paper buy whatever RULE_PAPER_MODE (not reported) says
+    expect(strategyModes({ strategy: m('normal'), ruleBuy: m('true'), rulePaperMode: m('paper', null), status: runSt() }).rule).toMatchObject({ live: true, paper: false });
+  });
+  it('(Antigravity 1) real Edge AI orders off by the run, the paper side not known: unknown, not live_idle', () => {
+    const c = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), edgeLive: m('true'), autoSell: m('all', null),
+      status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    const units = unitInfos(c, true);
+    expect(units.find((x) => x.key === 'edge_live')!.entryRunning).toBe(false);
+    expect(units.find((x) => x.key === 'edge_paper')!.entryRunning).toBeNull();
+    expect(card(c, 'edge').cm.mode).toBe('unknown');
+    expect(strategyModeKo(strategyModes(c).edge)).toBe('확인 안 됨');
+  });
+  it('(Codex 4 / Antigravity 3) the views keep this run’s lines only (KST start)', () => {
+    const since = runStartMs({ running: true, snapshot: { started_at: '2026-12-14T09:00:00' } } as never);
+    const lines = [{ lastTs: since - 1, text: 'old' }, { lastTs: since, text: 'new' }];
+    expect(runNotes(lines, since).map((x) => x.text)).toEqual(['new']);
+    expect(runNotes(lines, 0).map((x) => x.text)).toEqual(['old', 'new']);
+    expect(runNotes(undefined, since)).toEqual([]);
   });
 });

@@ -60,7 +60,7 @@ import {
   type PaperTrade,
 } from '../../../shared/paper';
 import { METHOD_FILTER_KO, METHOD_SRC_KO, filterMethodRows, methodRows, methodTotals, type MethodRow, type MethodRowFilter, type MethodTotals } from '../../../shared/methodBoard';
-import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnitsKo, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes, runStartMs } from '../../../shared/methodUnits';
+import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnitsKo, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes, runNotes, runStartMs } from '../../../shared/methodUnits';
 
 const REFRESH_MS = 15000;
 const FILTERS: MethodRowFilter[] = ['all', 'target', 'recorded', 'active', 'holding'];
@@ -676,7 +676,8 @@ function MethodDetail(props: {
 
   const blockNote = (() => {
     if (!side) return null;
-    const notes = (snap?.strategyNotes || []).filter((n) => n.strategy === side && n.mode === 'live');
+    // (Codex 6th re-review) the live day: this run's lines only (an earlier run's block line is not "now")
+    const notes = runNotes(snap?.strategyNotes, liveNow ? runStartMs(control.status) : 0).filter((n) => n.strategy === side && n.mode === 'live');
     const last = notes[notes.length - 1];
     const ref = snap?.lastLineTs || 0;
     return last && last.kind === 'blocked' && ref - last.lastTs <= BLOCK_NOTE_FRESH_MS ? last : null;

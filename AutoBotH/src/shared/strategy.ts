@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 6th re-review) the paper side is settled first where the real side settles it (live_orders.edge
+ *   true / the real rule buys on -> paper false); strategyModeKo: one side not known = '확인 안 됨' before any other wording
  * - [2026-11-27] type=feat - Which trading method a real trade of the daily buy_sell log belongs to (rule / Edge AI / VWAP), the
  *   mode each method runs in (real orders / paper / off) and the per-method day summary - for the 매매 결과 tab (user 2026-11-27:
  *   "각 매매방식의 모드에 따른 매매 결과를 쉽게 확인"). Display only: read from what r003 already logs
@@ -210,8 +212,9 @@ export function strategyModes(
       // [2026-12-12] (user) one of the two: with the real rule buys on the paper book buys nothing new (r033 make_runner live_on -
       // the setting, also in a dry-run)
       // (Antigravity review 5) not known while the rule real orders are not known (an older server without RULE_PAPER_MODE: none)
-      paper: edgeOnly ? false : unk(c.rulePaperMode) || smUnknown ? null : c.rulePaperMode && rulePaper !== 'paper' ? false
-        : ruleLiveCfg === null ? null : rulePaper !== 'paper' ? false : ruleLiveCfg !== true,
+      // (Codex 6th re-review) the real rule buys on: no paper buy whatever RULE_PAPER_MODE says (r033 make_runner live_on)
+      paper: edgeOnly || ruleLiveCfg === true ? false : unk(c.rulePaperMode) || smUnknown ? null : c.rulePaperMode && rulePaper !== 'paper' ? false
+        : ruleLiveCfg === null ? null : rulePaper === 'paper',
       pending: pend(c.strategy, c.ruleBuy, c.rulePaperMode),
       fromRunning: run(c.strategy, c.ruleBuy, c.rulePaperMode),
       ...(dry && ruleLiveCfg === true ? { dryRun: true } : {}),
@@ -221,8 +224,9 @@ export function strategyModes(
       // with real orders on (or log-only) the paper runner records candidates only: no new paper buys (r003: the setting
       // _edge_live_config_ok, also in a dry-run)
       // (Codex review 5) off while the real Edge AI orders run (the run's word or the settings); not known while they are not known
-      paper: paper === null || smUnknown ? null : paper !== 'paper' || edgeOnly ? false
-        : edgeLiveCfg === true || edgeLiveOn === true ? false : edgeLiveCfg === null && !!c.edgeLive ? null
+      // (Codex 6th re-review) the run said its real Edge AI orders are on: no paper buy - known before the paper keys
+      paper: edgeLiveOn === true && !edgeOnly ? false : paper === null || smUnknown ? null : paper !== 'paper' || edgeOnly ? false
+        : edgeLiveCfg === true ? false : edgeLiveCfg === null && !!c.edgeLive ? null
           : unk(c.paperLogOnly) ? null : !logOnly,
       pending: pend(c.strategy, c.edgeLive, c.paper),
       fromRunning: run(c.strategy, c.edgeLive, c.paper),
@@ -240,7 +244,8 @@ export function strategyModes(
   };
 }
 
-export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null && m.paper === null ? '확인 안 됨'
+// (Codex review 5) one side not known: not "OFF" / "가상 매매" from the other side alone; (6th re-review) checked first - not
+// "실제 매매" from the real side alone either (strategyModes decides the paper side first where the real side settles it)
+export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null || m.paper === null ? '확인 안 됨'
   : m.dryRun && !m.live ? (m.paper ? '가상 매매 (dry-run)' : '주문 안 함 (dry-run)') : m.live && m.paper ? '실제+가상 매매' : m.live ? '실제 매매'
-    // (Codex review 5) one side not known: not "OFF" / "가상 매매" from the other side alone
-    : m.live === null || m.paper === null ? '확인 안 됨' : m.paper ? '가상 매매' : 'OFF');
+    : m.paper ? '가상 매매' : 'OFF');
