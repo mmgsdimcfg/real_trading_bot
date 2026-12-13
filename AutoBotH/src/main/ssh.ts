@@ -1,7 +1,9 @@
 /*
  * Update log
- * - [2026-12-13] type=fix - (Codex 22nd re-review) exec: the time limit starts at the call (the wait for the channel included); a
- *   channel opened after it is closed at once
+ * - [2026-12-13] type=fix - (Codex 22nd / 23rd re-review) exec(..., fromCall): a read bounded by its caller's deadline counts the wait
+ *   for the channel too (a channel opened after it is closed at once); any other command keeps the limit from its channel (a
+ *   timeout before the channel opens would report a start / stop failed that is still sent); a synchronous throw of
+ *   client.exec clears the timer
  * - [2026-11-04] type=feat - Read-only SSH access for the viewer: SFTP readdir / ranged read (byte offsets) and exec of fixed
  *   commands (date, r015_export_conditions.py). There is deliberately no write/delete/kill method in this class
  * - [2026-11-05] type=feat - SSH proxy option (same as TermH): when SshParams.proxy is set ('command' ProxyCommand / 'socks5' / 'http'),
@@ -15,7 +17,7 @@
  * - [2026-11-25] type=fix - key login: a key path that names the public key (…​.pub) uses the private key beside it (privateKeyPath)
  */
 
-import { Client, type SFTPWrapper, type ConnectConfig } from 'ssh2';
+import { Client, type ClientChannel, type SFTPWrapper, type ConnectConfig } from 'ssh2';
 import { existsSync, readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import type { Duplex } from 'node:stream';
@@ -214,15 +216,17 @@ export class SshConnection extends EventEmitter implements FileHost {
     return h;
   }
 
-  exec(cmd: string, timeoutMs = 60000, stdin?: string): Promise<{ out: string; err: string; code: number | null }> {
+  exec(cmd: string, timeoutMs = 60000, stdin?: string, fromCall = false): Promise<{ out: string; err: string; code: number | null }> {
     const client = this.client;
     if (!client || !this.connected) return Promise.reject(new Error('SSH가 연결되어 있지 않습니다.'));
     return new Promise((resolve, reject) => {
-      // [2026-12-13] (Codex 22nd re-review) the time limit starts at the call, not when the channel opens: a channel that opens
-      // after it is closed at once (a read past its caller's deadline must not hold the control lane)
+      // [2026-12-13] (Codex 22nd / 23rd re-review) fromCall: the limit starts at the call (a read past its caller's deadline must
+      // not hold the control lane; one whose channel opens after it is closed at once). Otherwise from the channel: ssh2 sends
+      // the command as soon as the channel opens, so a timeout before that would call a start / stop failed that still runs
       let done = false;
       let open: { close: () => void } | null = null;
-      const timer = setTimeout(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const expire = () => {
         done = true;
         try {
           open?.close();
@@ -230,11 +234,13 @@ export class SshConnection extends EventEmitter implements FileHost {
           /* ignore */
         }
         reject(new Error(`원격 명령 시간 초과 (${timeoutMs / 1000}s)`));
-      }, timeoutMs);
-      client.exec(cmd, (err, stream) => {
+      };
+      if (fromCall) timer = setTimeout(expire, timeoutMs);
+      const onChannel = (err: Error | undefined, stream: ClientChannel) => {
         if (err) {
           clearTimeout(timer);
-          return reject(err);
+          if (!done) reject(err);
+          return;
         }
         if (done) {
           try {
@@ -245,6 +251,7 @@ export class SshConnection extends EventEmitter implements FileHost {
           return;
         }
         open = stream;
+        if (!fromCall) timer = setTimeout(expire, timeoutMs);
         let out = '';
         let errOut = '';
         stream.on('data', (d: Buffer) => (out += d.toString('utf8')));
@@ -254,7 +261,14 @@ export class SshConnection extends EventEmitter implements FileHost {
           resolve({ out, err: errOut, code });
         });
         if (stdin !== undefined) stream.end(stdin, 'utf8');
-      });
+      };
+      try {
+        client.exec(cmd, onChannel);
+      } catch (e) {
+        clearTimeout(timer); // the socket not writable: ssh2 throws instead of calling back
+        done = true;
+        reject(e);
+      }
     });
   }
 }

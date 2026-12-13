@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 23rd re-review) ExecFn fromCall (a deadline read counts the SSH channel wait; any other command
+ *   keeps its limit from the channel); the start check observes to the end of its window (last read at the window end, bounded
+ *   by SETTLE_POLL_MS more) and a disconnect / host switch at its last read leaves it unconfirmed
  * - [2026-12-13] type=fix - (Codex 22nd re-review) a forced read (after a verb) is never shared - later callers start their own;
  *   its answer arriving past its deadline is not applied; the start check plans its reads inside the window (the last one gets
  *   what is left, none after it), a disconnect during it leaves the start unconfirmed
@@ -147,7 +150,8 @@ import {
   lastExitText,
 } from '../shared/control';
 
-export type ExecFn = (cmd: string, timeoutMs: number, stdin?: string) => Promise<{ out: string; err: string; code: number | null }>;
+/** fromCall [2026-12-13]: the limit counts from the call (reads with a deadline only - see SshConnection.exec) */
+export type ExecFn = (cmd: string, timeoutMs: number, stdin?: string, fromCall?: boolean) => Promise<{ out: string; err: string; code: number | null }>;
 
 export const R016_TIMEOUT = 30000;
 export const R016_SERVICE_TIMEOUT = 120000;
@@ -227,7 +231,7 @@ export class R016Client {
    *  process, i.e. after it waited in the queue: a returned text refuses the call (nothing is run) - a confirmed write is thus
    *  bound to the connection it was confirmed on */
   run<T = unknown>(args: string[], opts: R016RunOpts = {}): Promise<R016Result<T>> {
-    let call: (timeoutMs: number, stdin?: string) => Promise<{ out: string; err: string; code: number | null }>;
+    let call: (timeoutMs: number, stdin?: string, fromCall?: boolean) => Promise<{ out: string; err: string; code: number | null }>;
     try {
       if (this.argv) {
         for (const a of args) {
@@ -239,7 +243,7 @@ export class R016Client {
       } else {
         const cmd = this.command(args);
         const exec = this.exec!;
-        call = (t, s) => exec(cmd, t, s);
+        call = (t, s, fc) => exec(cmd, t, s, fc);
       }
     } catch (e) {
       return Promise.resolve({ ok: false, rc: null, data: null, stderr: '', error: (e as Error).message });
@@ -254,7 +258,7 @@ export class R016Client {
         if (rest <= 0) return { ok: false, rc: null, data: null, stderr: '', error: '기한이 지나 실행하지 않았습니다.' } as R016Result<T>;
         timeout = Math.min(timeout, rest);
       }
-      const r = await call(timeout, opts.stdin);
+      const r = await call(timeout, opts.stdin, opts.deadline !== undefined);
       if (r.err.trim()) {
         this.stderrLog.push(`[${new Date().toISOString()}] ${args[0]}: ${r.err.trim().slice(0, 2000)}`);
         if (this.stderrLog.length > 50) this.stderrLog.shift();
@@ -631,20 +635,24 @@ export function createControl(deps: ControlDeps) {
       if (verb !== 'stop' && !unknown && r?.ok && startOutcome(after) === 'running' && deps.isConnected()) {
         // (Codex 22nd re-review) every read inside the window: a poll every SETTLE_POLL_MS, the last one gets what is left and
         // nothing is read after the window; a disconnect during it = not confirmed
+        // (Codex 23rd re-review) the window is observed to its end: the last read starts at it (bounded by SETTLE_POLL_MS more,
+        // the hard deadline); no read starts after it; a disconnect / host switch at any read = not confirmed
         const end = Date.now() + START_CONFIRM_MS;
+        const hard = end + SETTLE_POLL_MS;
         for (;;) {
-          await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, end - Date.now() - SETTLE_POLL_MS)));
-          const rest = end - Date.now();
-          if (!deps.isConnected()) {
+          await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, end - Date.now())));
+          const last = Date.now() >= end;
+          const rest = hard - Date.now();
+          if (!deps.isConnected() || myGen !== gen || rest <= 0) {
             lost = true;
             break;
           }
-          if (rest <= 0) break;
           const s = await freshStatus(rest);
-          lost = !s;
           if (s) after = s;
+          lost = !s || !deps.isConnected() || myGen !== gen;
+          if (!deps.isConnected() || myGen !== gen) break;
           if (startOutcome(after) === 'stopped' || exitAfterStart(cur, after, botRunningOf({ status: after }))) break;
-          if (rest <= SETTLE_POLL_MS) break; // that was the last read of the window
+          if (last) break;
         }
       }
       void refreshPaper(); // a (re)start applies a stored mode change: running / pending change with it

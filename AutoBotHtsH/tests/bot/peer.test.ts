@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 23rd re-review) peer:stop: an answer processed past the deadline (before the deadline timer ran)
+ *   is not the stop's proof
  * - [2026-12-13] type=test - (Codex 22nd re-review) peer:stop: a status read still queued at the deadline is never run
  * - [2026-12-13] type=test - (Codex 20th re-review) peer:stop: a status read that never answers ends at the settle time (stopUnconfirmed)
  * - [2026-12-13] type=test - (Codex 19th re-review) peer:stop judged by the other host's status after it: an r003 outside its service
@@ -412,6 +414,25 @@ describe('[2026-12-13] peer:stop judges the stop by the other host status after 
       expect(done).toEqual(expect.objectContaining({ ok: true }));
       expect((done as { stopUnconfirmed?: boolean }).stopUnconfirmed).toBeUndefined();
       expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('a status answer processed past the deadline, before its timer ran, is not used (Codex 23rd)', async () => {
+    vi.useFakeTimers();
+    try {
+      setup({
+        peer: {
+          stop: () => ({ ok: true }),
+          status: () => {
+            vi.setSystemTime(Date.now() + 31_000); // the answer comes back after the deadline; no timer has fired yet
+            return down;
+          },
+        },
+      });
+      dialogAnswer.response = 0;
+      const r = (await peerStop()({})) as { ok: boolean; stopUnconfirmed?: boolean };
+      expect(r).toMatchObject({ ok: true, stopUnconfirmed: true });
     } finally {
       vi.useRealTimers();
     }

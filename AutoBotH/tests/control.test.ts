@@ -355,6 +355,7 @@ describe('R016Client (mocked SSH exec)', () => {
       `cd '/data/srv/autobot/real_trading_bot/AutoBot' && R016_BY='autoboth@hjcho' ~/'venv/bin/python' live_trading/r016_control.py 'watchlist' 'set' '--stdin'`,
       30000,
       '005930,삼성전자\n000660\n',
+      false, // [2026-12-13] fromCall: only reads with a deadline time the SSH channel wait
     );
   });
 

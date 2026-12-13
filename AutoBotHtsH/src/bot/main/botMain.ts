@@ -107,7 +107,7 @@ let wantConnected = false;
 
 const by = writerName(userInfo().username);
 const remoteClient = new R016Client(
-  (cmd, timeoutMs, stdin) => ssh.exec(cmd, timeoutMs, stdin),
+  (cmd, timeoutMs, stdin, fromCall) => ssh.exec(cmd, timeoutMs, stdin, fromCall), // [2026-12-13] fromCall: a read with a deadline
   () => ({ ...getSettings(), by }),
 );
 const localClient = R016Client.local(

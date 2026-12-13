@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 23rd re-review) peer:stop: an answer processed past the deadline is not used
  * - [2026-12-13] type=fix - (Codex 22nd re-review) peer:stop: the reads after the stop carry the absolute deadline (not run past it)
  * - [2026-12-13] type=fix - (Codex 20th re-review) peer:stop: each status read after the stop is bounded by the settle time left
  * - [2026-12-13] type=fix - (Codex 19th re-review) peer:stop judges the stop by the other host's status after it (stopOutcome): an r003
@@ -297,7 +298,8 @@ export function createPeer(deps: PeerDeps) {
         try {
           // (Codex 22nd re-review) the absolute deadline: a read still queued past it is not run at all
           const s = await Promise.race([pc.client.run<R016Status>(['status'], { deadline: until }), sleep(rest).then(() => null)]);
-          after = s && s.ok && s.data ? s.data : null;
+          // (Codex 23rd re-review) an answer processed past the deadline is not the stop's proof
+          after = s && s.ok && s.data && Date.now() < until ? s.data : null;
         } catch {
           after = null;
         }

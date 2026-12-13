@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 23rd re-review) the start check observes to the end of its window: an exit at 4.5 s is caught, a
+ *   normal start ends by the hard deadline (window + 1 s), a disconnect at the last read -> unconfirmed
  * - [2026-12-13] type=test - (Codex 22nd re-review) a forced read is not joined (the next read gets its own answer); a forced read
  *   answering past its deadline is not applied; the start check ends inside its window; a disconnect during it -> unconfirmed
  * - [2026-12-13] type=test - (Codex 21st re-review) the fake host ends a call at its timeout (as the real exec); a read past the settle
@@ -318,14 +320,50 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     expect(await p).toBeNull();
     expect(h.last().status).toBeUndefined();
   });
-  it('the start check ends inside its window (no read after it)', async () => {
+  it('the start check ends by its hard deadline (window 5 s + 1 s), no read after it', async () => {
     vi.useFakeTimers();
     const h = restartHost([() => running]);
     let done = false;
     const p = h.control.service('restart', {}, true).then((r) => ((done = true), r));
-    await vi.advanceTimersByTimeAsync(4_500);
+    await vi.advanceTimersByTimeAsync(6_100);
     expect(done).toBe(true);
-    expect((await p).startUnconfirmed).toBeUndefined();
+    const r = await p;
+    expect(r.startUnconfirmed).toBeUndefined();
+    expect(r.exitedAfterStart).toBeUndefined();
+  });
+  it('the bot exits 4.5 s after the start: the read at the window end sees it (Codex 23rd)', async () => {
+    vi.useFakeTimers();
+    let t0 = 0;
+    const down = { ...stopped, service: { available: true, active_state: 'failed' } };
+    const h = host({
+      status: () => (!t0 || Date.now() - t0 < 4_500 ? running : down),
+      restart: () => ((t0 = Date.now()), { ok: true }),
+    });
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.exitedAfterStart).toContain('실행 중 아님');
+  });
+  it('the connection drops at the last read of the window -> startUnconfirmed (Codex 23rd)', async () => {
+    vi.useFakeTimers();
+    let t0 = 0;
+    let up = true;
+    const h = host(
+      {
+        status: () => {
+          if (t0 && Date.now() - t0 >= 5_000) up = false; // drops while the last read answers
+          return running;
+        },
+        restart: () => ((t0 = Date.now()), { ok: true }),
+      },
+      { connected: () => up },
+    );
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
   });
   it('a disconnect during the start check -> startUnconfirmed', async () => {
     vi.useFakeTimers();
