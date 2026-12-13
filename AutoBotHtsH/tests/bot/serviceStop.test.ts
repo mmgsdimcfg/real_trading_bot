@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 26th re-review) r003 stopped during the cross-host guard -> the restart that requires a running
+ *   bot reads again and sends nothing; a reconnect (hostId) after the command -> start / stop unconfirmed; the read before a
+ *   start timing out reports its own reason (not an older error); slow reads never show an error, the last read at the end
  * - [2026-12-13] type=test - (Codex 25th re-review) a restart that requires a running bot does not take an older read in flight
  *   (running then, stopped now -> notRunning, nothing sent); an exit shown as the connection drops -> unconfirmed (not failed);
  *   a host switch while the settle answer is applied -> unconfirmed without the 1 s wait; slow reads: no screen error, the last
@@ -47,7 +50,10 @@ import { createControl, R016Client } from '../../src/bot/main/control';
 
 type Handler = (args: string[]) => unknown;
 
-function host(h: Record<string, Handler>, opt: { honorTimeout?: boolean; connected?: () => boolean; onSend?: (d: Record<string, unknown>) => void } = {}) {
+function host(
+  h: Record<string, Handler>,
+  opt: { honorTimeout?: boolean; connected?: () => boolean; onSend?: (d: Record<string, unknown>) => void; hostId?: () => string; beforeStart?: () => Promise<{ ok: boolean }> } = {},
+) {
   const calls: string[][] = [];
   let last: { lastAction?: { message: string }; status?: { external_r003?: unknown[] }; error?: string } = {};
   const client = R016Client.local(async (args, t) => {
@@ -63,6 +69,8 @@ function host(h: Record<string, Handler>, opt: { honorTimeout?: boolean; connect
   const control = createControl({
     client: () => client,
     isConnected: () => (opt.connected ? opt.connected() : true),
+    hostId: opt.hostId,
+    beforeStart: opt.beforeStart,
     pollMs: () => 1e9,
     hostLabel: () => '이 PC',
     send: (ch: string, d: unknown) => {
@@ -196,7 +204,7 @@ describe('[2026-12-13] main service() and the bot status read', () => {
   it('watch-list save -> restart -> the bot ends right away -> r003Restart failed with the reason (not "started")', async () => {
     let n = 0;
     const ended = { ...stopped, generated_at: '2026-12-13T20:00:40', last_exit: { at: '2026-12-13T20:00:30', reason: 'closed_day' } };
-    const h = host({ status: () => (n++ < 2 ? running : ended), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    const h = host({ status: () => (n++ < 3 ? running : ended), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
     ui.answers.push(0, 0); // 저장, 재시작
     const r = (await ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }])) as { ok: boolean; r003Restart?: string; r003RestartError?: string };
     expect(h.sent('restart')).toBe(true);
@@ -230,7 +238,7 @@ describe('[2026-12-13] main service() and the bot status read', () => {
   it('watch-list save -> restart -> the status shows failed without a new last_exit -> r003Restart failed (not "started")', async () => {
     let n = 0;
     const down = { ...stopped, service: { available: true, active_state: 'failed' } };
-    const h = host({ status: () => (n++ < 2 ? running : down), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    const h = host({ status: () => (n++ < 3 ? running : down), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
     ui.answers.push(0, 0); // 저장, 재시작
     const r = (await ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }])) as { ok: boolean; r003Restart?: string; r003RestartError?: string };
     expect(h.sent('restart')).toBe(true);
@@ -240,7 +248,7 @@ describe('[2026-12-13] main service() and the bot status read', () => {
   it('watch-list save -> restart -> the status cannot be read after it -> r003Restart unconfirmed (not "started")', async () => {
     vi.useFakeTimers();
     let n = 0;
-    const h = host({ status: () => (n++ < 2 ? running : fail), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    const h = host({ status: () => (n++ < 3 ? running : fail), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
     ui.answers.push(0, 0); // 저장, 재시작
     const p = ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }]) as Promise<{ ok: boolean; r003Restart?: string }>;
     await vi.advanceTimersByTimeAsync(60_000);
@@ -358,21 +366,26 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     vi.useFakeTimers();
     let sent = false;
     const times: number[] = [];
-    const h = host({
-      status: () => {
-        if (sent) times.push(Date.now());
-        return new Promise((res) => setTimeout(() => res(running), 900));
+    const errors: unknown[] = [];
+    const h = host(
+      {
+        status: () => {
+          if (sent) times.push(Date.now());
+          return new Promise((res) => setTimeout(() => res(running), 900));
+        },
+        restart: () => ((sent = true), { ok: true }),
       },
-      restart: () => ((sent = true), { ok: true }),
-    });
+      { onSend: (d) => d.error && errors.push(d.error) },
+    );
     const p = h.control.service('restart', {}, true);
     await vi.advanceTimersByTimeAsync(15_000);
     const r = await p;
     expect(r.ok).toBe(true);
     expect(r.startUnconfirmed).toBeUndefined();
     expect(r.exitedAfterStart).toBeUndefined();
-    expect(h.last().error).toBeUndefined();                         // a read cut at the window end shows no error (Codex 25th)
-    expect(times.some((t) => t - times[0] >= 5_900 && t - times[0] < 5_950)).toBe(true); // the last read starts at the window end
+    expect(errors).toEqual([]);                                     // a read cut at the window end never shows an error (Codex 26th)
+    const lastAt = times[times.length - 1] - times[0];
+    expect(lastAt >= 5_900 && lastAt < 5_950).toBe(true);           // the last read is the one at the window end
   });
   it('a restart that requires a running bot does not take an older read in flight: running then, stopped now -> notRunning (Codex 25th)', async () => {
     let k = 0;
@@ -384,6 +397,46 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     const r = await h.control.service('restart', {}, true, true);
     expect(r.notRunning).toBe(true);
     expect(h.sent('restart')).toBe(false);
+  });
+  it('r003 stopped during the cross-host guard: the restart that requires a running bot reads again and sends nothing (Codex 26th)', async () => {
+    let stoppedNow = false;
+    const h = host(
+      { status: () => (stoppedNow ? stopped : running), restart: () => ({ ok: true }) },
+      { beforeStart: async () => ((stoppedNow = true), { ok: true }) },
+    );
+    const r = await h.control.service('restart', {}, true, true);
+    expect(r.notRunning).toBe(true);
+    expect(h.sent('restart')).toBe(false);
+  });
+  it('a reconnect (another SSH session) after the command -> start and stop unconfirmed (Codex 26th)', async () => {
+    vi.useFakeTimers();
+    for (const verb of ['restart', 'stop'] as const) {
+      let sid = 1;
+      let sent = false;
+      const h = host(
+        { status: () => (sent ? ((sid = 2), verb === 'stop' ? stopped : running) : running), restart: () => ((sent = true), { ok: true }), stop: () => ((sent = true), { ok: true }) },
+        { hostId: () => `ssh#${sid}` },
+      );
+      const p = h.control.service(verb, {}, true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      const r = await p;
+      expect(r.ok).toBe(true);
+      expect(verb === 'stop' ? r.stopUnconfirmed : r.startUnconfirmed).toBe(true);
+    }
+  });
+  it('the read before a start gets no answer in time: its own reason, not an older error (Codex 26th)', async () => {
+    vi.useFakeTimers();
+    let k = 0;
+    const h = host({ status: () => (k++ === 0 ? { ok: false, error: 'old error' } : new Promise(() => undefined)), start: () => ({ ok: true }) });
+    await h.control.refreshStatus();
+    expect(h.last().error).toBe('old error');
+    const p = h.control.service('start', {}, true);
+    await vi.advanceTimersByTimeAsync(31_000);
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('응답이 없습니다');
+    expect(h.last().error).toContain('응답이 없습니다');
+    expect(h.sent('start')).toBe(false);
   });
   it('an exit shown as the connection drops -> startUnconfirmed, not failed (Codex 25th)', async () => {
     vi.useFakeTimers();
@@ -407,6 +460,7 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     expect(r.ok).toBe(true);
     expect(r.startUnconfirmed).toBe(true);
     expect(r.exitedAfterStart).toBeUndefined();
+    expect(h.last().lastAction?.message).toContain('실행 확인 불가');
   });
   it('the last read of the window takes more than 1 s -> startUnconfirmed (Codex 24th)', async () => {
     vi.useFakeTimers();

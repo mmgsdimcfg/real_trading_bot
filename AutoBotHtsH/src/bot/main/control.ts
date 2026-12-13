@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 26th re-review) a restart that requires a running bot reads it again right before the command
+ *   (after the confirmations / the cross-host guard); the reads after a verb count only on the same connection (hostId: a
+ *   reconnect in between = not confirmed, start and stop); the read before a verb reports its own failure (a timeout is not
+ *   shown as an older error)
  * - [2026-12-13] type=fix - (Codex 25th re-review) service() reads the bot before the verb with a read of its own (never one started
  *   earlier: the watch-list restart behind its dialog must not restart a bot stopped meanwhile on an older running true); a
  *   start whose reads lost the connection / host is unconfirmed even when the status shows an exit; the start check takes one
@@ -384,6 +388,8 @@ export function createControl(deps: ControlDeps) {
   /** [2026-12-13] status reads in the order they started: an answer older than the one shown is not applied (Codex 20th re-review) */
   let statusSeq = 0;
   let statusShown = 0;
+  /** [2026-12-13] the read whose error is shown last (service() tells its own read's failure from an older one) */
+  let errSeq = 0;
   /** connection generation: bumped by clear() (disconnect / run-mode switch) - answers of an older generation are dropped */
   let gen = 0;
 
@@ -415,6 +421,7 @@ export function createControl(deps: ControlDeps) {
           if (deadline !== undefined && Date.now() >= deadline) return null;
           if (mySeq >= statusShown) {
             statusShown = mySeq;
+            errSeq = mySeq;
             push({ error: r.error || 'status 실패' });
           }
           return null;
@@ -448,6 +455,7 @@ export function createControl(deps: ControlDeps) {
       } catch (e) {
         if (myGen === gen && mySeq >= statusShown && !(deadline !== undefined && Date.now() >= deadline)) {
           statusShown = mySeq;
+          errSeq = mySeq;
           push({ error: errMsg(e) });
         }
         return null;
@@ -555,15 +563,26 @@ export function createControl(deps: ControlDeps) {
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
     const client = cl();
     const myGen = gen;
+    // (Codex 26th re-review) the same connection throughout: a reconnect (hostId counts SSH sessions) or a host switch in between
+    // makes the reads after the verb no proof of what it did
+    const myHost = deps.hostId?.() ?? '';
+    const same = () => myGen === gen && deps.isConnected() && (deps.hostId?.() ?? '') === myHost;
     push({ busy: verb });
     try {
       // (Codex 25th re-review) a read of its own, never one started before (a poll / background read from before the dialog of the
       // watch-list restart could say running for a bot stopped since)
+      const seq0 = statusSeq;
       const cur = await freshStatus(R016_TIMEOUT);
+      // (Codex 26th re-review) this read's own failure: its error, or no answer in time (an older error on screen is not the reason)
+      let readErr: string | undefined;
+      if (!cur) {
+        readErr = errSeq > seq0 ? state.error : `상태 조회 응답이 없습니다 (${R016_TIMEOUT / 1000}초).`;
+        if (errSeq <= seq0 && statusShown <= seq0 && myGen === gen) push({ error: readErr });
+      }
       // (Codex 17th re-review) a restart that needs a running bot and cannot read the status: not known (not "not running")
-      if (requireRunning && !cur) return { ok: false, notKnown: true, error: state.error || '현재 상태를 읽지 못해 재시작하지 않았습니다.' };
+      if (requireRunning && !cur) return { ok: false, notKnown: true, error: readErr || '현재 상태를 읽지 못해 재시작하지 않았습니다.' };
       // (Codex 16th re-review) a stop is still sent when the status cannot be read (the emergency stop must not stop at a read error)
-      if (!cur && verb !== 'stop') return { ok: false, error: state.error || '현재 상태를 읽지 못했습니다.' };
+      if (!cur && verb !== 'stop') return { ok: false, error: readErr || '현재 상태를 읽지 못했습니다.' };
       // (Codex 16th re-review) only the fresh status proves a run here: the stored running values may be a stopped run's
       if (requireRunning) {
         const run = botRunningOf({ status: cur });
@@ -626,6 +645,15 @@ export function createControl(deps: ControlDeps) {
         if (!g.ok) return { ok: false, error: g.error, cancelled: g.cancelled };
       }
       if (myGen !== gen || client !== cl()) return { ok: false, error: '연결이 바뀌어 취소했습니다.' };
+      // (Codex 26th re-review) the confirmations / the cross-host guard took time: a restart that requires a running bot reads it
+      // once more right before the command (r003 stopped meanwhile is not started again)
+      if (requireRunning) {
+        const again = await freshStatus(R016_TIMEOUT);
+        const run = again ? botRunningOf({ status: again }) : null;
+        if (run === false) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
+        if (run === null) return { ok: false, notKnown: true, error: 'r003 실행 여부를 확인하지 못해 재시작하지 않았습니다.' };
+        if (myGen !== gen || client !== cl()) return { ok: false, error: '연결이 바뀌어 취소했습니다.' };
+      }
       let r: R016Result<ServiceResult> | null = null;
       let unknown: string | undefined;
       try {
@@ -640,7 +668,7 @@ export function createControl(deps: ControlDeps) {
       // [2026-12-13] (Codex 21st re-review) startOutcome decides (active, not auto-restart; a transitional state is read again);
       // the last read of this check failing leaves the start unconfirmed (not the earlier "active")
       // (Codex 24th re-review) the settle read answered as the connection dropped / the host switched: not confirmed either
-      let lost = verb !== 'stop' && (!deps.isConnected() || myGen !== gen);
+      let lost = verb !== 'stop' && !same();
       if (verb !== 'stop' && !lost && !unknown && r?.ok && startOutcome(after) === 'running') {
         // (Codex 22nd re-review) every read inside the window: a poll every SETTLE_POLL_MS, the last one gets what is left and
         // nothing is read after the window; a disconnect during it = not confirmed
@@ -654,14 +682,14 @@ export function createControl(deps: ControlDeps) {
           const last = now >= end;
           // (Codex 24th re-review) a read before the window end ends at it, so a slow read never takes the last read's time
           const rest = (last ? hard : end) - now;
-          if (!deps.isConnected() || myGen !== gen || rest <= 0) {
+          if (!same() || rest <= 0) {
             lost = true;
             break;
           }
           const s = await freshStatus(rest);
           if (s) after = s;
-          lost = !s || !deps.isConnected() || myGen !== gen;
-          if (!deps.isConnected() || myGen !== gen) break;
+          lost = !s || !same();
+          if (!same()) break;
           if (startOutcome(after) === 'stopped' || exitAfterStart(cur, after, botRunningOf({ status: after }))) break;
           if (last) break;
         }
@@ -676,7 +704,8 @@ export function createControl(deps: ControlDeps) {
       else if (!r!.ok) res = { ok: false, error: r!.error, data: r!.data };
       else res = { ok: true, data: r!.data };
       // (Codex 18th re-review) the stop command succeeding is not the bot stopping: judge it by the status read after it
-      const left = verb === 'stop' && res.ok ? stopOutcome(after) : null;
+      // (Codex 26th re-review) reads on another connection than the stop's are no proof: not known
+      const left = verb === 'stop' && res.ok ? (same() ? stopOutcome(after) : 'unknown') : null;
       if (left === 'still_running') {
         const ext = after?.external_r003?.length || 0;
         res = { ok: false, error: `정지 요청은 보냈지만 r003 이 아직 실행 중입니다${ext ? ` (서비스 밖 r003 ${ext}개 - 직접 종료해야 합니다)` : ` (현재 ${st})`}.`, data: res.data };
