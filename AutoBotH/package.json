@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.85_017: (Codex 19th re-review) stopped only with proof (partial status = not confirmed, auto-restart = up); the stop check never uses a read started before the verb; peer:stop judged by the other host's status after it; a restart the bot ended right away is reported as failed after a watch-list save",
     "type=fix - v2.3.85_016: (Codex 18th re-review) a stop is judged by the status after it (outside r003 / unit up -> still running; no status -> not confirmed); known-stopped bot: no market-hours question; emergency stop flow in shared runEmergencyStop; watch-list save says what happened to r003",
     "type=fix - v2.3.85_015: (Codex 17th re-review) emergency stop always sends the stop (the last status may be old); lock result per key (accepted / rejected); watch-list restart: no status / no running field -> r003Restart unknown (not not_running)",
     "type=fix - v2.3.85_014: (Codex 16th re-review) right after a service verb only the fresh status proves a run (watch-list restart / start check); a stop is sent when the status read fails; emergency stop locks unread live switches and keeps going after a lock failure; service buttons without a service state need an available service and no outside r003; stop alert host = platform/hostname/runtime_root/backend; keep-awake follows every control state",
@@ -377,7 +378,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "016",
+    "buildNumber": "017",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

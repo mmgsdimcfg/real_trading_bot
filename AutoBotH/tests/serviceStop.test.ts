@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 19th re-review) a status read started before the stop and answered after it is not the stop's
+ *   result (Windows: the stop ended the outside r003); a restart the bot ended right away -> watch-list r003Restart failed + reason
  * - [2026-12-13] type=test - (Codex 18th re-review) a stop judged by the status after it: an r003 outside the service left -> not ok;
  *   reads failing -> stopUnconfirmed + lastAction 정지 확인 불가; a bot known stopped in market hours -> no question, stop still sent
  * - [2026-12-13] type=test - (Codex 17th re-review) the market-hours confirmation of a stop without a status (this PC's KST clock:
@@ -35,7 +37,7 @@ function host(h: Record<string, Handler>) {
     calls.push(args);
     const fn = h[args.slice(0, 2).join(' ')] || h[args[0]];
     if (!fn) return { out: JSON.stringify({ ok: false, error: `invalid choice: ${args[0]}` }), err: '', code: 2 };
-    const v = fn(args) as { ok?: boolean };
+    const v = (await fn(args)) as { ok?: boolean };
     return { out: JSON.stringify(v), err: '', code: v.ok === false ? 3 : 0 };
   });
   const control = createControl({
@@ -146,5 +148,36 @@ describe('[2026-12-13] main service() and the bot status read', () => {
     expect(r.r003Restart).toBe('unknown');
     expect(r.r003RestartError).toBeUndefined();
     expect(h.sent('restart')).toBe(false);
+  });
+  it('a status read started before the stop and answered after it is not the stop result (Windows: the outside r003 was ended)', async () => {
+    const ext = { ...stopped, service: { available: true, active_state: 'inactive', backend: 'process' }, external_r003: [{ pid: 9 }] };
+    let stopping = false;
+    const late: (() => void)[] = [];
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host({
+      // a read that starts while the stop runs describes the bot before it, and answers only after the stop returned
+      status: () => (stopping ? new Promise((res) => late.push(() => res(ext))) : stopped),
+      stop: async () => {
+        stopping = true;
+        void hRef.h!.control.refreshStatus(true);                   // a background-lane read (quickReload after the lock) in flight
+        await new Promise((r) => setTimeout(r, 5));
+        stopping = false;
+        setTimeout(() => late.splice(0).forEach((f) => f()), 20);   // its answer comes after the stop returned
+        return { ok: true };
+      },
+    }));
+    const r = await h.control.service('stop', {}, true);
+    expect(r.ok).toBe(true);
+    expect(r.error).toBeUndefined();
+  });
+  it('watch-list save -> restart -> the bot ends right away -> r003Restart failed with the reason (not "started")', async () => {
+    let n = 0;
+    const ended = { ...stopped, generated_at: '2026-12-13T20:00:40', last_exit: { at: '2026-12-13T20:00:30', reason: 'closed_day' } };
+    const h = host({ status: () => (n++ < 2 ? running : ended), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    ui.answers.push(0, 0); // 저장, 재시작
+    const r = (await ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }])) as { ok: boolean; r003Restart?: string; r003RestartError?: string };
+    expect(h.sent('restart')).toBe(true);
+    expect(r.r003Restart).toBe('failed');
+    expect(r.r003RestartError).toContain('바로 종료');
   });
 });

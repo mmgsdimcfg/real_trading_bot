@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 19th re-review) stopOutcome: stopped only with proof (running false, the service readable and
+ *   inactive / failed, nothing outside it, no auto-restart); a status without that proof is not known; auto-restart counts as up;
+ *   knownStopped = that proof
  * - [2026-12-13] type=feat - (Codex 18th re-review) stopOutcome(after) / knownStopped(s): what a stop left (stopped / still running -
  *   the unit or an r003 outside it / not known); emergencyLockChanges + runEmergencyStop: the 비상 정지 flow (lock every live switch
  *   on or not read, then always the stop; result per part); watchlistRestartNote: what happened to r003 after a watch-list save
@@ -704,12 +707,19 @@ export type StopOutcome = 'stopped' | 'still_running' | 'unknown';
 const UP_STATES = ['active', 'activating', 'deactivating'];
 export function stopOutcome(after: R016Status | null | undefined): StopOutcome {
   if (!after) return 'unknown';
-  const up = after.running === true || (after.external_r003?.length || 0) > 0 || UP_STATES.includes(after.service?.active_state || ''); // bot-running-read: a stop check of the fresh status
-  return up ? 'still_running' : 'stopped';
+  const svc = after.service;
+  const st = svc?.active_state || '';
+  // (Codex 19th re-review) systemd waiting to restart the unit (sub_state auto-restart) is up too, as settle() reads it
+  const up = after.running === true || (after.external_r003?.length || 0) > 0 || UP_STATES.includes(st) || svc?.sub_state === 'auto-restart'; // bot-running-read: a stop check of the fresh status
+  if (up) return 'still_running';
+  // stopped needs proof: running false and a readable service that is down (inactive / failed, both backends); a partial status
+  // (no running field / the service not readable / an unknown state) is not known
+  const down = after.running === false && !!svc && svc.available !== false && (st === 'inactive' || st === 'failed');
+  return down ? 'stopped' : 'unknown';
 }
-/** the status says the bot is stopped for sure (running false, the unit down, nothing outside it) */
+/** the status proves the bot stopped (stopOutcome 'stopped') */
 export function knownStopped(s: R016Status | null | undefined): boolean {
-  return !!s && s.running === false && !(s.external_r003?.length) && !UP_STATES.includes(s.service?.active_state || '');
+  return stopOutcome(s) === 'stopped';
 }
 
 /** [2026-12-13] (Codex 16th / 18th re-review) the 비상 정지 lock: every live switch that is on, or not read yet (writing off only locks
@@ -744,7 +754,7 @@ export async function runEmergencyStop(api: EmergencyApi, changes: Record<string
   let stopText: string;
   try {
     const s = await api.stop();
-    stopText = s.cancelled ? 'r003 정지는 취소됨' : !s.ok ? `r003 정지 실패: ${s.error || '알 수 없는 오류'}` : s.stopUnconfirmed ? 'r003 정지 요청은 보냄 - 상태를 읽지 못해 정지 확인 안 됨' : 'r003 정지 확인';
+    stopText = s.cancelled ? 'r003 정지는 취소됨' : !s.ok ? `r003 정지 실패: ${s.error || '알 수 없는 오류'}` : s.stopUnconfirmed ? 'r003 정지 요청은 보냄 - 상태로 정지를 확인하지 못함' : 'r003 정지 확인';
   } catch (e) {
     stopText = `r003 정지 실패: ${why(e)}`;
   }

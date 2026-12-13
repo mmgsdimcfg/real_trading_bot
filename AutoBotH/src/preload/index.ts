@@ -1,7 +1,7 @@
 /*
  * Update log
  * - [2026-12-13] type=fix - (Codex 18th re-review) ctlService answers stopUnconfirmed (a stop sent, the status after it not read);
- *   watchlistSet answers r003Restart / r003RestartError (what happened to r003 after the save)
+ *   watchlistSet answers r003Restart / r003RestartError (what happened to r003 after the save); peerStop answers stopUnconfirmed
  * - [2026-12-06] type=feat - ctlJobMissing edgeOnly (r016 job missing --edge-only)
  * - [2026-11-04] type=feat - v2 bridge: window.api (settings, connection, day selection, conditions, snapshots, timelines) and
  *   window.updater for the shared update dialog. Read-only by design - no channel writes to the server
@@ -173,7 +173,7 @@ const api = {
   peerInfo: (): Promise<{ kind: 'remote' | 'local'; label: string }> => ipcRenderer.invoke('peer:info'),
   peerStatus: (): Promise<CtlResult<R016Status> & { notConfigured?: boolean }> => ipcRenderer.invoke('peer:status'),
   peerRole: (role?: 'primary' | 'standby'): Promise<CtlResult<RoleInfo>> => ipcRenderer.invoke('peer:role', role),
-  peerStop: (): Promise<CtlResult<unknown>> => ipcRenderer.invoke('peer:stop'),
+  peerStop: (): Promise<CtlResult<unknown> & { stopUnconfirmed?: boolean }> => ipcRenderer.invoke('peer:stop'),
   peerDoctor: (): Promise<CtlResult<DoctorReport>> => ipcRenderer.invoke('peer:doctor'),
   peerSyncWatchlist: (): Promise<CtlResult<WatchlistSetResult> & { count?: number }> => ipcRenderer.invoke('peer:syncWatchlist'),
   peerImportKis: (): Promise<{ ok: boolean; error?: string; cancelled?: boolean; path?: string }> => ipcRenderer.invoke('peer:importKis'),

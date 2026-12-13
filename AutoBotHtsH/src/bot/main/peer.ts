@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 19th re-review) peer:stop judges the stop by the other host's status after it (stopOutcome): an r003
+ *   outside its service / the unit still up -> not ok "아직 실행 중"; the status not read or without proof -> ok + stopUnconfirmed
  * - [2026-11-10] type=feat - The other host (one KIS account, two places that can run r003): in local mode the Raspberry Pi over SSH
  *   (connected on demand), in remote mode this PC (when the local mode is set up). peer:* IPC - status, role get/set, stop its
  *   r003, doctor, copy this host's watchlist there, one-time KIS config import (Pi ~/KIS/config/kis_devlp.yaml -> this PC's
@@ -25,6 +27,7 @@ import {
   watchlistStdin,
   type DoctorReport,
   type R016Status,
+  stopOutcome,
   type RoleInfo,
   type WatchlistDoc,
   type WatchlistSetResult,
@@ -49,6 +52,9 @@ export interface PeerDeps {
 }
 
 const errMsg = (e: unknown) => String((e as Error)?.message || e).split('\n')[0];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** [2026-12-13] how long peer:stop waits for the other host's unit to leave a transitional state */
+export const PEER_STOP_SETTLE_MS = 30000;
 /** [2026-12-01] how long a passed other-host check is used again (collector / r003 buttons pressed one after another) */
 export const GUARD_REUSE_MS = 60000;
 const isOldServer = (s: string | undefined) => /invalid choice/.test(s || '');
@@ -276,7 +282,29 @@ export function createPeer(deps: PeerDeps) {
         return { ok: false, cancelled: true };
       }
       const r = await pc.client.run(['stop'], { timeoutMs: R016_SERVICE_TIMEOUT });
-      return { ok: r.ok, error: r.error, data: r.data };
+      if (!r.ok) return { ok: false, error: r.error, data: r.data };
+      // (Codex 19th re-review) the command working is not the bot stopping: read the other host's status after it (a transitional
+      // unit is read again for a while); an r003 outside its service is left by a systemd stop
+      const until = Date.now() + PEER_STOP_SETTLE_MS;
+      let after: R016Status | null = null;
+      for (;;) {
+        try {
+          const s = await pc.client.run<R016Status>(['status']);
+          after = s.ok && s.data ? s.data : null;
+        } catch {
+          after = null;
+        }
+        const st = after?.service?.active_state;
+        const moving = st === 'activating' || st === 'deactivating' || after?.service?.sub_state === 'auto-restart';
+        if (!moving || Date.now() >= until) break;
+        await sleep(1000);
+      }
+      const left = stopOutcome(after);
+      if (left === 'still_running') {
+        const ext = after?.external_r003?.length || 0;
+        return { ok: false, error: `${peerLabel()} r003 정지 요청은 보냈지만 아직 실행 중입니다${ext ? ` (서비스 밖 r003 ${ext}개 - 그쪽에서 직접 종료해야 합니다)` : ''}.`, data: r.data };
+      }
+      return { ok: true, data: r.data, ...(left === 'unknown' ? { stopUnconfirmed: true } : {}) };
     }),
   );
   ipcMain.handle(

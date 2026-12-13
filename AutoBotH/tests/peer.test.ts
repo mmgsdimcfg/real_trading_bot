@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 19th re-review) peer:stop judged by the other host's status after it: an r003 outside its service
+ *   left -> not ok; the status not read -> ok + stopUnconfirmed; stopped for sure -> ok
  * - [2026-12-13] type=test - (Codex 15th re-review) the post-close wait reads deps.botRunning (a status without its running field
  *   beside running values waits); without the dep botRunningOf(status)
  * - [2026-12-13] type=test - (Codex 16th re-review) guardStart: the other host's status without its running field asks (cancel stops,
@@ -18,6 +20,7 @@ vi.mock('electron', () => ({
   dialog: { showMessageBox: vi.fn(async () => dialogAnswer) },
 }));
 
+import { ipcMain } from 'electron';
 import { R016Client } from '../src/main/control';
 import { createPeer } from '../src/main/peer';
 import { createScheduler } from '../src/main/scheduler';
@@ -369,5 +372,30 @@ describe('[2026-12-13] guardStart: the other host status without its running fie
     expect(s.peer.calls.some((c) => c[0] === 'role')).toBe(false);
     dialogAnswer.response = 1;
     expect((await s.p.guardStart(s.self.client)).cancelled).toBe(true);   // an answer to a question is not kept
+  });
+});
+
+describe('[2026-12-13] peer:stop judges the stop by the other host status after it (Codex 19th re-review)', () => {
+  const peerStop = () => {
+    const calls = (ipcMain.handle as unknown as { mock: { calls: [string, (...a: unknown[]) => Promise<unknown>][] } }).mock.calls;
+    return calls.filter((c) => c[0] === 'peer:stop').at(-1)![1];
+  };
+  const down = { ...st(false, 'primary'), service: { available: true, active_state: 'inactive' } } as R016Status;
+  it('an r003 outside its service is left -> not ok, "아직 실행 중"', async () => {
+    setup({ peer: { stop: () => ({ ok: true }), status: () => ({ ...down, external_r003: [{ pid: 9 }] }) } });
+    dialogAnswer.response = 0;
+    const r = (await peerStop()({})) as { ok: boolean; error?: string };
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('서비스 밖 r003 1개');
+  });
+  it('the status after the stop is not read -> ok with stopUnconfirmed; stopped for sure -> ok', async () => {
+    setup({ peer: { stop: () => ({ ok: true }), status: () => new Error('timeout') } });
+    dialogAnswer.response = 0;
+    expect(await peerStop()({})).toMatchObject({ ok: true, stopUnconfirmed: true });
+    setup({ peer: { stop: () => ({ ok: true }), status: () => down } });
+    dialogAnswer.response = 0;
+    const r = (await peerStop()({})) as { ok: boolean; stopUnconfirmed?: boolean };
+    expect(r.ok).toBe(true);
+    expect(r.stopUnconfirmed).toBeUndefined();
   });
 });

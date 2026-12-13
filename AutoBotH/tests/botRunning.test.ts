@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 19th re-review) stopOutcome needs proof for stopped (partial status / unit not readable / unknown
+ *   state = not known), auto-restart = up
  * - [2026-12-13] type=test - (Codex 18th re-review) runEmergencyStop always stops (nothing to lock / lock failure / lock throws) and
  *   says each part; emergencyLockChanges; emergencyLockText with only rejected keys; stopOutcome / knownStopped; watchlistRestartNote
  * - [2026-12-13] type=test - (Codex 17th re-review) emergencyLockText: locked / refused / failed per key
@@ -152,7 +154,7 @@ describe('[2026-12-13] Codex 18th re-review: the emergency stop flow / the stop 
   it('runEmergencyStop: a cancelled / failed / unconfirmed stop is said next to the lock result', async () => {
     expect(await runEmergencyStop(api({ stop: async () => ({ ok: false, cancelled: true }) }).api, { X: false })).toContain('잠금 완료 RULE_LIVE_BUY · r003 정지는 취소됨');
     expect(await runEmergencyStop(api({ stop: async () => ({ ok: false, error: '아직 실행 중' }) }).api, { X: false })).toContain('잠금 완료 RULE_LIVE_BUY · r003 정지 실패: 아직 실행 중');
-    expect(await runEmergencyStop(api({ stop: async () => ({ ok: true, stopUnconfirmed: true }) }).api, {})).toContain('정지 요청은 보냄 - 상태를 읽지 못해 정지 확인 안 됨');
+    expect(await runEmergencyStop(api({ stop: async () => ({ ok: true, stopUnconfirmed: true }) }).api, {})).toContain('정지 요청은 보냄 - 상태로 정지를 확인하지 못함');
     expect(await runEmergencyStop(api({ stop: async () => Promise.reject(new Error('timeout')) }).api, {})).toContain('r003 정지 실패: timeout');
   });
   it('emergencyLockChanges: on or not read -> off (unread marked); off and read -> left alone', () => {
@@ -175,6 +177,14 @@ describe('[2026-12-13] Codex 18th re-review: the emergency stop flow / the stop 
     expect(knownStopped({ ...down, external_r003: [{ pid: 9 }] } as never)).toBe(false);
     expect(knownStopped({ service: { active_state: 'inactive' }, external_r003: [] } as never)).toBe(false);   // no running field
     expect(knownStopped(null)).toBe(false);
+    // (Codex 19th re-review) stopped needs proof; auto-restart is up
+    expect(stopOutcome({ ...down, service: { active_state: 'failed' } } as never)).toBe('stopped');
+    expect(stopOutcome({ ...down, service: { active_state: 'inactive', sub_state: 'auto-restart' } } as never)).toBe('still_running');
+    expect(stopOutcome({ service: { active_state: 'inactive' }, external_r003: [] } as never)).toBe('unknown');      // no running field
+    expect(stopOutcome({ ...down, service: { available: false } } as never)).toBe('unknown');                      // the unit not readable
+    expect(stopOutcome({ running: false, external_r003: [] } as never)).toBe('unknown');                            // no service state
+    expect(stopOutcome({ ...down, service: { active_state: 'reloading' } } as never)).toBe('unknown');            // an unknown state
+    expect(knownStopped({ running: false, external_r003: [] } as never)).toBe(false);
   });
   it('watchlistRestartNote: each r003Restart result has its own line', () => {
     expect(watchlistRestartNote('unknown')).toContain('상태를 읽지 못해 재시작하지 않았습니다');

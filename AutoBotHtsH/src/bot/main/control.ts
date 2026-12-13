@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 19th re-review) settle() first waits out a status read already in flight (started before the verb,
+ *   it would describe the bot before it) and reads again; a start / restart the bot ended right away answers exitedAfterStart, and the
+ *   watch-list restart reports it as failed (was "started")
  * - [2026-12-13] type=fix - (Codex 18th re-review) a stop is judged by the status after it (stopOutcome): an r003 outside the service or
  *   a unit still up -> not ok "아직 실행 중"; no status -> ok with stopUnconfirmed ("정지 확인 불가"); a bot known stopped before the
  *   stop skips the market-hours confirmation (the stop is still sent) and its lastAction says it was stopped already
@@ -466,9 +469,17 @@ export function createControl(deps: ControlDeps) {
   /** [2026-12-01] (user 2026-12-01: every button's wait) was 2 s - a settled unit is seen up to a second sooner */
   const SETTLE_POLL_MS = 1000;
 
+  /** [2026-12-13] (Codex 19th re-review) a status read started after now: one already in flight (a poll / a background reload
+   *  started before the verb) is waited out and not used - it would describe the bot before the verb */
+  async function freshStatus(): Promise<R016Status | null> {
+    const old = statusInFlight;
+    if (old) await old.catch(() => null);
+    return refreshStatus();
+  }
+
   async function settle(verb: ServiceVerb): Promise<R016Status | null> {
     const limit = Date.now() + (verb === 'stop' ? 100000 : 40000);
-    let s = await refreshStatus();
+    let s = await freshStatus();
     while (Date.now() < limit) {
       const st = s?.service?.active_state;
       const transitional = st === 'activating' || st === 'deactivating' || s?.service?.sub_state === 'auto-restart';
@@ -481,7 +492,7 @@ export function createControl(deps: ControlDeps) {
   }
 
   /** requireRunning [2026-12-01]: a restart only of an r003 that runs right now (read inside the busy section) - never a start */
-  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean }> {
+  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean; exitedAfterStart?: string }> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     if (!deps.isConnected()) return { ok: false, error: notConnected() };
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
@@ -595,12 +606,14 @@ export function createControl(deps: ControlDeps) {
         : ended
           ? `${verb} 했지만 봇이 바로 종료했습니다 - ${lastExitText(ended)}`
           : left === 'unknown'
-            ? 'stop 요청 완료 - 상태를 읽지 못해 정지 확인 불가'
+            ? 'stop 요청 완료 - 상태로 정지를 확인하지 못함 (정지 확인 불가)'
             : alreadyStopped
               ? `stop 완료 - 요청 때 이미 정지 상태 (현재 ${st})`
               : `${verb} 완료 - 현재 ${st}`;
       push({ lastAction: { verb, ok: res.ok && !ended, message, at: Date.now() } });
-      return left === 'unknown' ? { ...res, stopUnconfirmed: true } : res;
+      if (left === 'unknown') return { ...res, stopUnconfirmed: true };
+      // (Codex 19th re-review) the command worked but the bot ended right away: the caller must not report it as running
+      return res.ok && ended ? { ...res, exitedAfterStart: lastExitText(ended) } : res;
     } finally {
       push({ busy: null });
     }
@@ -761,8 +774,9 @@ export function createControl(deps: ControlDeps) {
         if (state.busy) r003Restart = 'busy';
         else {
           const s = await service('restart', {}, true, true);
-          r003Restart = s.ok ? 'started' : s.notRunning ? 'not_running' : s.notKnown ? 'unknown' : s.cancelled ? 'declined' : 'failed';
-          if (!s.ok && !s.cancelled && !s.notRunning && !s.notKnown) r003RestartError = s.error;
+          r003Restart = s.ok && !s.exitedAfterStart ? 'started' : s.ok ? 'failed' : s.notRunning ? 'not_running' : s.notKnown ? 'unknown' : s.cancelled ? 'declined' : 'failed';
+          if (s.ok && s.exitedAfterStart) r003RestartError = `재시작했지만 봇이 바로 종료했습니다 - ${s.exitedAfterStart}`;
+          else if (!s.ok && !s.cancelled && !s.notRunning && !s.notKnown) r003RestartError = s.error;
         }
       }
     }

@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 19th re-review) HostPanel: the other host's r003 stop says 정지 확인 / 정지 확인 불가 from peer:stop
  * - [2026-12-13] type=fix - (Codex 18th re-review) 비상 정지 runs shared emergencyLockChanges / runEmergencyStop (tested there); the stop line
  *   says 정지 확인 / 아직 실행 중 / 확인 불가 from the status after the stop
  * - [2026-12-13] type=fix - (Codex 17th re-review) 비상 정지 always sends the stop (the last status may be old: a bot started since
@@ -344,13 +345,13 @@ function HostPanel() {
     setMsg(r.ok ? `이제 [실행]은 ${HOST_NAME[kind]}에서 r003을 시작합니다.` : `${HOST_NAME[kind]} 연결 실패: ${r.error} - 설정/연결 탭에서 ${HOST_NAME[kind]} 연결 정보를 확인하세요.`);
   };
 
-  const act = async (fn: () => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>, okMsg: string, reloadPeer = true) => {
+  const act = async <R extends { ok: boolean; error?: string; cancelled?: boolean }>(fn: () => Promise<R>, okMsg: string | ((r: R) => string), reloadPeer = true) => {
     setBusy(true);
     setMsg('');
     const r = await fn();
     setBusy(false);
     if (r.cancelled) return;
-    setMsg(r.ok ? okMsg : `실패: ${r.error}`);
+    setMsg(r.ok ? (typeof okMsg === 'function' ? okMsg(r) : okMsg) : `실패: ${r.error}`);
     bumpHistory();
     if (reloadPeer) await loadPeer();
   };
@@ -485,7 +486,7 @@ function HostPanel() {
             </button>
           )}
           <span className="muted small">{peerName}:</span>
-          <button className="mini" disabled={anyBusy || !peer || peer.running === false} onClick={() => void act(() => window.api.peerStop(), `${peerName} r003 을 정지했습니다.`)}>
+          <button className="mini" disabled={anyBusy || !peer || peer.running === false} onClick={() => void act(() => window.api.peerStop(), (r) => (r.stopUnconfirmed ? `${peerName} r003 정지 요청은 보냈지만 상태로 정지를 확인하지 못했습니다 - 상태를 다시 확인하세요.` : `${peerName} r003 을 정지했습니다 (정지 확인).`))}>
             r003 정지
           </button>
           <button className="mini" disabled={anyBusy || !peer?.host || peerRole === 'standby' || peer.running !== false} onClick={() => void act(() => window.api.peerRole('standby'), `${peerName}를 standby 로 바꿨습니다.`)}>

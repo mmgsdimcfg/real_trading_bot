@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.67_004: (AutoBotH 2.3.85_017) stopped only with proof; no stale read for the stop check; peer stop judged by the status after it; watch-list restart that ended right away = failed",
     "type=fix - v1.1.67_003: (AutoBotH 2.3.85_016) stop judged by the status after it; known-stopped: no market-hours question; emergency stop flow shared; watch-list save restart note",
     "type=fix - v1.1.67_002: (AutoBotH 2.3.85_015) emergency stop always sends the stop; lock result per key; watch-list restart unknown vs not_running",
     "type=feat - v1.1.67_001: 반등 분석 이력에 KRX VWAP 가상매매 트레일링 청산 판단 표시 (새 판정 상세는 AutoBot 업데이트 필요)",
@@ -425,7 +426,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "004",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
