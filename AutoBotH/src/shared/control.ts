@@ -156,6 +156,8 @@ export interface R016Status {
   /** [2026-12-01] the running r003's settings are known (its snapshot is there) */
   applied_state_known?: boolean;
   dry_run: boolean;
+  /** what the next r003 start uses (r003.env): its dry_run decides whether a running dry-run refusal stays after a restart */
+  desired?: { dry_run?: boolean; risk_profile?: string } | null;
   risk_profile: string;
   override_count: number;
   override_errors: string[];

@@ -131,8 +131,11 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
   // [2026-12-13, Codex re-review] the running r003 said it did not start the real VWAP orders (dry-run / fills ledger:
   // status.snapshot.live_orders.vwap=false) - the VWAP paper book buys then (r029 make_runner live_on)
   const vwapRunRefused = !!c.status?.running && c.status?.snapshot?.live_orders?.vwap === false;
-  const vwapLiveOn = vwapLive === null || vwapMode === null || autoSellUnknown ? null
-    : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all') && !vwapRunRefused;
+  // (re-review) the bot's own word wins over an unreported AUTO_SELL_MODE; that unknown also leaves the paper side unknown
+  const vwapLiveOn = vwapLive === null || vwapMode === null ? null
+    : vwapRunRefused ? false
+      : autoSellUnknown ? null
+        : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all');
   const ruleLive = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
   return {
     rule: {
@@ -152,7 +155,7 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
     vwap: {
       live: vwapLiveOn,
       // [2026-12-12] (user "가상 or 실전 하나만") real VWAP orders on -> no new paper buys (r029 make_runner live_on; was 12-07 병행)
-      paper: vwapMode === null ? null : vwapMode === 'paper' && vwapLiveOn !== true,
+      paper: vwapMode === null || (vwapLiveOn === null && autoSellUnknown) ? null : vwapMode === 'paper' && vwapLiveOn !== true,
       pending: pend(c.vwapMode, c.vwapLive, c.autoSell),
       fromRunning: run(c.vwapMode, c.vwapLive, c.autoSell),
     },

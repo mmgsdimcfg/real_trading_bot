@@ -51,6 +51,27 @@ describe('unitInfos', () => {
     const started = by(unitInfos({ ...today, status: { running: true, snapshot: { live_orders: { vwap: true } } } as never }, true));
     expect(started.vwap_live.state).toBe('run');
     expect(started.vwap_live.liveBlocked).toBeUndefined();
+    // [2026-12-13, Codex / Antigravity re-review]
+    const snapOff = { status: { running: true, snapshot: { live_orders: { vwap: false } } } as never };
+    // (A) real VWAP orders going out, AUTO_SELL_MODE changed only in the stored settings: still live until the restart
+    const liveRun = by(unitInfos({ ...today, autoSell: m('stop_only', 'all'), status: { running: true, snapshot: { live_orders: { vwap: true } } } as never }, true));
+    expect(liveRun.vwap_live).toMatchObject({ state: 'pending', entryRunning: true });
+    expect(liveRun.vwap_live.liveBlocked).toBeUndefined();
+    // (B) the bot runs VWAP on paper by its settings (live off), the live switch was just stored on: waits for the restart
+    const toLive = by(unitInfos({ ...today, vwapLive: m('true', 'false'), ...snapOff }, true));
+    expect(toLive.vwap_live).toMatchObject({ state: 'pending', entryStored: true, entryRunning: false });
+    expect(toLive.vwap_live.liveBlocked).toBeUndefined();
+    expect(toLive.vwap_paper.state).toBe('pending');
+    // running AUTO_SELL_MODE stop_only, stored all: running paper by the setting (not "dry-run"), the restart turns live on
+    const asFix = by(unitInfos({ ...today, autoSell: m('all', 'stop_only'), ...snapOff }, true));
+    expect(asFix.vwap_live).toMatchObject({ state: 'pending', entryStored: true, entryRunning: false });
+    expect(asFix.vwap_live.liveBlocked).toMatch(/자동 매도.*실행 중/);
+    // a dry-run run that the next start drops (r003.env dry_run off): the restart turns the real orders on
+    const dryOff = by(unitInfos({ ...today, status: { running: true, dry_run: true, desired: { dry_run: false }, snapshot: { live_orders: { vwap: false } } } as never }, true));
+    expect(dryOff.vwap_live).toMatchObject({ state: 'pending', entryStored: true, entryRunning: false });
+    expect(dryOff.vwap_live.liveBlocked).toMatch(/dry-run/);
+    // the bot is stopped: the stored AUTO_SELL_MODE decides
+    expect(by(unitInfos({ ...today, autoSell: m('stop_only', null) }, false)).vwap_live.liveBlocked).toMatch(/자동 매도/);
   });
 
   it('stored differs from running: pending, both ways', () => {

@@ -74,6 +74,11 @@ describe('mode of each method', () => {
     expect([asPending.vwap.live, asPending.vwap.pending]).toEqual([true, true]);
     const asUnknown = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'), autoSell: mode('all', null) });
     expect(asUnknown.vwap.live).toBeNull();
+    expect(asUnknown.vwap.paper).toBeNull();                       // [2026-12-13 re-review] not "paper" either
+    expect(strategyModeKo(asUnknown.vwap)).toBe('확인 안 됨');
+    const asUnknownRefused = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'), autoSell: mode('all', null),
+      status: { running: true, snapshot: { live_orders: { vwap: false } } } as never });
+    expect([asUnknownRefused.vwap.live, asUnknownRefused.vwap.paper]).toEqual([false, true]);   // the bot's own word wins
     // the running r003 said it did not start the real VWAP orders (status.snapshot.live_orders.vwap=false): paper
     const refused = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'),
       status: { running: true, snapshot: { live_orders: { vwap: false } } } as never });

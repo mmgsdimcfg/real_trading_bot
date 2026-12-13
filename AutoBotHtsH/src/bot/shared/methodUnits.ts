@@ -102,10 +102,14 @@ export function liveNotes(
 
 /** `botRunning`: r016 status.running (null = no status yet / unreachable) */
 export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints = {}): UnitInfo[] {
-  // [2026-12-13] status: the running r003's own word on its real VWAP orders (snapshot.live_orders) - both views (a restart with the
-  // same dry-run / ledger would refuse them again)
-  const stored = strategyModes({ ...view(c, 'stored'), status: c.status });
+  // [2026-12-13] status: the running r003's own word on its real VWAP orders (snapshot.live_orders) - the running view.
+  // (Codex / Antigravity re-review) the stored view takes it only for a refusal by the run itself (its settings allowed the real
+  // orders: dry-run / fills ledger) that a restart keeps (not a dry-run the next start drops) - a stopped-by-settings run
+  // (VWAP live off, AUTO_SELL_MODE) leaves the stored view to the stored settings, so the restart badge stays
   const running = strategyModes({ ...view(c, 'running'), status: c.status });
+  const vwapRefused = botRunning === true && strategyModes(view(c, 'running')).vwap.live === true && running.vwap.live === false;
+  const refusalStays = vwapRefused && !(c.status?.dry_run === true && c.status?.desired?.dry_run === false);
+  const stored = strategyModes({ ...view(c, 'stored'), ...(refusalStays ? { status: c.status } : {}) });
   const sm = c.strategy?.effective ?? null;
   const edgeOnly = sm === 'edge';
   const edgeOnlyRunning = (c.strategy?.running ?? null) === 'edge';
@@ -210,9 +214,14 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     // [2026-12-13, Codex re-review] the VWAP real-order switch is on but the VWAP trade buys on paper: say why on the live unit
     let liveBlocked: string | undefined;
     if (key === 'vwap_live' && switchOn) {
-      if (c.autoSell && c.autoSell.effective !== 'all') liveBlocked = '자동 매도 방식이 all 이 아님 · 가상 매매로 동작';
-      else if (botRunning && c.vwapLive?.running === 'true' && c.status?.snapshot?.live_orders?.vwap === false)
-        liveBlocked = '봇이 실전 주문을 켜지 않음 (dry-run / 체결 장부) · 가상 매매로 동작';
+      if (botRunning === true) {
+        // (re-review) the running bot: its own values - real orders going out are never shown as paper (a stored change waits
+        // for the restart: 'pending'); an unreported AUTO_SELL_MODE says nothing (absent key = an older server without the gate)
+        const asRun = c.autoSell ? c.autoSell.running : 'all';
+        if (entryRunning === true) liveBlocked = undefined;
+        else if (c.vwapLive?.running === 'true' && asRun !== null && asRun !== 'all') liveBlocked = '자동 매도 방식이 all 이 아님 (실행 중) · 가상 매매로 동작';
+        else if (vwapRefused) liveBlocked = '봇이 실전 주문을 켜지 않음 (dry-run / 체결 장부) · 가상 매매로 동작';
+      } else if (c.autoSell && c.autoSell.effective !== 'all') liveBlocked = '자동 매도 방식이 all 이 아님 · 가상 매매로 동작';
       if (liveBlocked && state === 'stop') stateKo = liveBlocked;
     }
     return { key, method, mode, switchOn, locked, entryStored, entryRunning, state, stateKo, ...(liveBlocked ? { liveBlocked } : {}) };
