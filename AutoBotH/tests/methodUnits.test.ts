@@ -70,6 +70,25 @@ describe('unitInfos', () => {
     const dryOff = by(unitInfos({ ...today, status: { running: true, dry_run: true, desired: { dry_run: false }, snapshot: { live_orders: { vwap: false } } } as never }, true));
     expect(dryOff.vwap_live).toMatchObject({ state: 'pending', entryStored: true, entryRunning: false });
     expect(dryOff.vwap_live.liveBlocked).toMatch(/dry-run/);
+    // [2026-12-13, re-review 2] (Antigravity) the running VWAP trade is off: an AUTO_SELL_MODE reason is not put on it
+    const vwapOffRun = by(unitInfos({ ...today, vwapMode: m('paper', 'off'), autoSell: m('all', 'stop_only'), ...snapOff }, true));
+    expect(vwapOffRun.vwap_live.state).toBe('pending');
+    expect(vwapOffRun.vwap_live.liveBlocked).toBeUndefined();
+    // the refusal reason from r003 (live_orders.vwap_refused): fills ledger / settings stay after a restart, dry-run follows r003.env
+    const ledger = by(unitInfos({ ...today, status: { running: true, snapshot: { live_orders: { vwap: false, vwap_refused: 'fills_ledger' } } } as never }, true));
+    expect(ledger.vwap_live).toMatchObject({ state: 'stop', entryStored: false });
+    expect(ledger.vwap_live.liveBlocked).toMatch(/체결 장부/);
+    const limits = by(unitInfos({ ...today, status: { running: true, snapshot: { live_orders: { vwap: false, vwap_refused: 'config' } } } as never }, true));
+    expect(limits.vwap_live.liveBlocked).toMatch(/한도/);
+    const dryStays = by(unitInfos({ ...today, status: { running: true, dry_run: true, desired: { dry_run: true }, snapshot: { live_orders: { vwap: false, vwap_refused: 'dry_run' } } } as never }, true));
+    expect(dryStays.vwap_live).toMatchObject({ state: 'stop', entryStored: false });
+    expect(dryStays.vwap_live.liveBlocked).toMatch(/dry-run 실행/);
+    // the other direction: real orders now, the next start is a dry-run -> they stop after the restart
+    const toDry = by(unitInfos({ ...today, status: { running: true, dry_run: false, desired: { dry_run: true }, snapshot: { live_orders: { vwap: true } } } as never }, true));
+    expect(toDry.vwap_live).toMatchObject({ state: 'pending', entryRunning: true, entryStored: false });
+    const stoppedDry = by(unitInfos({ ...today, status: { running: false, desired: { dry_run: true } } as never }, false));
+    expect(stoppedDry.vwap_live.liveBlocked).toMatch(/다음 시작이 dry-run/);
+    expect(stoppedDry.vwap_paper.state).toBe('botoff');
     // the bot is stopped: the stored AUTO_SELL_MODE decides
     expect(by(unitInfos({ ...today, autoSell: m('stop_only', null) }, false)).vwap_live.liveBlocked).toMatch(/자동 매도/);
   });

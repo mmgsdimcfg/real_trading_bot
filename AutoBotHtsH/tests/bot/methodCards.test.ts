@@ -4,7 +4,7 @@
  *   (method switches only while r003 is stopped)
  */
 import { describe, expect, it } from 'vitest';
-import { methodCardBanner, methodLock, methodState, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
+import { methodCardBanner, methodCardMode, methodLock, methodState, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
 import type { UnitInfo, UnitKey } from '../../src/bot/shared/methodUnits';
 
 const u = (key: UnitKey, switchOn: boolean | null): UnitInfo =>
@@ -172,5 +172,29 @@ describe('[2026-12-02] method cards', () => {
       sub: '실전 스위치 켜짐 · 자동 매도 방식이 all 이 아님 · 가상 매매로 동작',
       pending: false,
     });
+  });
+
+  it('[2026-12-13, Codex re-review] the banner mode follows the running bot, the stored switch only adds the restart note', () => {
+    const unit = (key: UnitKey, switchOn: boolean, entryRunning: boolean | null, extra: Partial<UnitInfo> = {}): UnitInfo =>
+      ({ ...u(key, switchOn), entryRunning, ...extra }) as UnitInfo;
+    // real VWAP orders going out, the live switch stored off: live until the restart, then paper
+    expect(methodCardMode({ method: 'vwap', on: true, pick: 0, ruleMode: null, botRunning: true,
+      ua: unit('vwap_paper', true, false), ub: unit('vwap_live', false, true) })).toEqual({ isLive: true, afterRestart: '가상' });
+    // paper running, the live switch stored on: paper until the restart, then live
+    expect(methodCardMode({ method: 'vwap', on: true, pick: 1, ruleMode: null, botRunning: true,
+      ua: unit('vwap_paper', false, true), ub: unit('vwap_live', true, false) })).toEqual({ isLive: false, afterRestart: '실전' });
+    // live switch on, but the bot buys on paper (AUTO_SELL_MODE / refused): paper, no restart note
+    expect(methodCardMode({ method: 'vwap', on: true, pick: 1, ruleMode: null, botRunning: true,
+      ua: unit('vwap_paper', false, true), ub: unit('vwap_live', true, false, { liveBlocked: 'x' }) })).toEqual({ isLive: false, liveBlocked: 'x' });
+    // the bot is stopped: the stored switch
+    expect(methodCardMode({ method: 'vwap', on: true, pick: 1, ruleMode: null, botRunning: false,
+      ua: unit('vwap_paper', false, null), ub: unit('vwap_live', true, null) })).toEqual({ isLive: true });
+    // rule: live rule buys running, the paper mode stored
+    expect(methodCardMode({ method: 'rule', on: true, pick: 0, ruleMode: 'paper', botRunning: true,
+      ua: unit('rule_normal', false, true), ub: unit('rule_ext', false, false),
+      rpNormal: unit('rule_normal_paper', true, false), rpExt: unit('rule_ext_paper', false, false) })).toEqual({ isLive: true, afterRestart: '가상' });
+    expect(methodCardBanner({ method: 'vwap', on: true, isLive: true, isExt: false, rulePaperOn: false, paperLogOnly: false,
+      state: { ...u('vwap_live', false), state: 'pending', stateKo: '실행 중 · 재시작 후 꺼짐' } as UnitInfo, unitLock: '', afterRestart: '가상' }))
+      .toMatchObject({ tone: 'live', headline: '실전 매매', sub: '실제 계좌로 주문합니다 · 재시작 후 가상 매매' });
   });
 });

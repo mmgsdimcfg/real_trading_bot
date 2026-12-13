@@ -151,7 +151,7 @@ export interface R016Status {
     started_at?: string | null;
     /** [2026-12-13] the real-order side strategies this run really started (settings + dry-run + fills ledger); {} before they are
      *  set up, absent on an older r003 */
-    live_orders?: { edge?: boolean; vwap?: boolean } | null;
+    live_orders?: { edge?: boolean; vwap?: boolean; vwap_refused?: '' | 'config' | 'dry_run' | 'fills_ledger' } | null;
   } | null;
   /** [2026-12-01] the running r003's settings are known (its snapshot is there) */
   applied_state_known?: boolean;

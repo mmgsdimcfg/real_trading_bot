@@ -86,6 +86,19 @@ describe('mode of each method', () => {
     const stopped = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'),
       status: { running: false, snapshot: { live_orders: { vwap: false } } } as never });
     expect(stopped.vwap.live).toBe(true);                          // a stopped bot's last snapshot says nothing now
+    // [2026-12-13, re-review 2] the bot runs without its own snapshot (an older r003 / the first seconds): nothing claimed
+    const noSnap = strategyModes({ strategy: mode('normal', null), vwapMode: mode('paper', null), vwapLive: mode('true', null), ruleBuy: mode('true', null),
+      status: { running: true, applied_state_known: false } as never });
+    expect([noSnap.vwap.live, noSnap.vwap.paper, noSnap.rule.live, noSnap.edge.paper]).toEqual([null, null, null, null]);
+    expect(strategyModeKo(noSnap.vwap)).toBe('확인 안 됨');
+    // a snapshot without live_orders (an older r003) of a dry-run run: no real order
+    const oldDry = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'),
+      status: { running: true, dry_run: true, snapshot: { pid: 1 } } as never });
+    expect([oldDry.vwap.live, oldDry.vwap.paper]).toEqual([false, true]);
+    // the bot is stopped and its next start is a dry-run (r003.env): VWAP buys on paper
+    const nextDry = strategyModes({ strategy: mode('normal', null), vwapMode: mode('paper', null), vwapLive: mode('true', null),
+      status: { running: false, desired: { dry_run: true } } as never });
+    expect([nextDry.vwap.live, nextDry.vwap.paper]).toEqual([false, true]);
   });
   it('the running bot wins over the stored setting, and the difference is "pending"', () => {
     const m = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true', 'false') });

@@ -106,10 +106,15 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
   // (Codex / Antigravity re-review) the stored view takes it only for a refusal by the run itself (its settings allowed the real
   // orders: dry-run / fills ledger) that a restart keeps (not a dry-run the next start drops) - a stopped-by-settings run
   // (VWAP live off, AUTO_SELL_MODE) leaves the stored view to the stored settings, so the restart badge stays
-  const running = strategyModes({ ...view(c, 'running'), status: c.status });
+  const st = c.status;
+  const running = strategyModes({ ...view(c, 'running'), status: st });
   const vwapRefused = botRunning === true && strategyModes(view(c, 'running')).vwap.live === true && running.vwap.live === false;
-  const refusalStays = vwapRefused && !(c.status?.dry_run === true && c.status?.desired?.dry_run === false);
-  const stored = strategyModes({ ...view(c, 'stored'), ...(refusalStays ? { status: c.status } : {}) });
+  // (re-review) why the run refused them: r003 live_orders.vwap_refused (an older r003: a dry-run run = dry_run)
+  const refusedWhy = !vwapRefused ? '' : st?.snapshot?.live_orders?.vwap_refused || (st?.dry_run === true ? 'dry_run' : '');
+  // a dry-run refusal: the next start's own dry_run decides (r003.env, status.desired - both directions); fills ledger / settings
+  // limits: a restart refuses them again
+  const refusalStays = vwapRefused && refusedWhy !== 'dry_run';
+  const stored = strategyModes({ ...view(c, 'stored'), ...(st ? { status: { ...st, running: false } } : {}) }, { vwapOff: refusalStays });
   const sm = c.strategy?.effective ?? null;
   const edgeOnly = sm === 'edge';
   const edgeOnlyRunning = (c.strategy?.running ?? null) === 'edge';
@@ -218,10 +223,15 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
         // (re-review) the running bot: its own values - real orders going out are never shown as paper (a stored change waits
         // for the restart: 'pending'); an unreported AUTO_SELL_MODE says nothing (absent key = an older server without the gate)
         const asRun = c.autoSell ? c.autoSell.running : 'all';
+        const whyKo = refusedWhy === 'dry_run' ? 'dry-run 실행 · 주문 안 함' : refusedWhy === 'fills_ledger' ? '체결 장부 없음 / 손상'
+          : refusedWhy === 'config' ? '실전 한도 / 청산값 설정' : 'dry-run / 체결 장부';
         if (entryRunning === true) liveBlocked = undefined;
-        else if (c.vwapLive?.running === 'true' && asRun !== null && asRun !== 'all') liveBlocked = '자동 매도 방식이 all 이 아님 (실행 중) · 가상 매매로 동작';
-        else if (vwapRefused) liveBlocked = '봇이 실전 주문을 켜지 않음 (dry-run / 체결 장부) · 가상 매매로 동작';
+        // (Antigravity re-review) only while the running bot really trades VWAP (on paper): not a VWAP trade that is off
+        else if (c.vwapLive?.running === 'true' && c.vwapMode?.running === 'paper' && asRun !== null && asRun !== 'all')
+          liveBlocked = '자동 매도 방식이 all 이 아님 (실행 중) · 가상 매매로 동작';
+        else if (vwapRefused) liveBlocked = `봇이 실전 주문을 켜지 않음 (${whyKo}) · 가상 매매로 동작`;
       } else if (c.autoSell && c.autoSell.effective !== 'all') liveBlocked = '자동 매도 방식이 all 이 아님 · 가상 매매로 동작';
+      else if (st?.desired?.dry_run === true) liveBlocked = '다음 시작이 dry-run (주문 안 함) · 가상 매매로 동작';
       if (liveBlocked && state === 'stop') stateKo = liveBlocked;
     }
     return { key, method, mode, switchOn, locked, entryStored, entryRunning, state, stateKo, ...(liveBlocked ? { liveBlocked } : {}) };

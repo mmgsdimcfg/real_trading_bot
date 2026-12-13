@@ -107,7 +107,19 @@ type Mode = { effective: string; running: string | null; pending: boolean } | un
 const val = (m: Mode): string | null => (m ? m.running ?? m.effective : null);
 
 /** the mode of each method from the control state (r016 settings: running value when the bot runs, else the stored one) */
-export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'> & { status?: ControlState['status'] }): Record<TradeStrategy, StrategyModeInfo> {
+export function strategyModes(
+  c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'> & { status?: ControlState['status'] },
+  /** vwapOff: the caller knows the real VWAP orders will not run (methodUnits: a refusal by the run that a restart keeps) */
+  opts: { vwapOff?: boolean } = {},
+): Record<TradeStrategy, StrategyModeInfo> {
+  const st = c.status;
+  const botRun = st?.running === true;
+  // [2026-12-13, Codex re-review] the bot runs but its own snapshot is not there (an older r003 / the first seconds after a start):
+  // the running values are not known - nothing is claimed (not the stored settings in their place)
+  if (botRun && st?.applied_state_known === false) {
+    const none = (): StrategyModeInfo => ({ live: null, paper: null, pending: false, fromRunning: false });
+    return { rule: none(), edge: none(), vwap: none() };
+  }
   const sm = val(c.strategy);
   const edgeOnly = sm === 'edge'; // TRADING_STRATEGY_MODE=edge: the Edge AI strategy places the real orders, no rule trade
   const normal = sm === null ? null : sm === 'normal';
@@ -130,10 +142,14 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
   const autoSellUnknown = !!c.autoSell && c.autoSell.running === null && run(c.strategy, c.vwapMode, c.vwapLive);
   // [2026-12-13, Codex re-review] the running r003 said it did not start the real VWAP orders (dry-run / fills ledger:
   // status.snapshot.live_orders.vwap=false) - the VWAP paper book buys then (r029 make_runner live_on)
-  const vwapRunRefused = !!c.status?.running && c.status?.snapshot?.live_orders?.vwap === false;
+  // (re-review) a snapshot without live_orders (an older r003) of a dry-run run: no real order either
+  const lo = st?.snapshot?.live_orders;
+  const vwapRunRefused = botRun && (lo?.vwap === false || (typeof lo?.vwap !== 'boolean' && st?.dry_run === true));
+  // (re-review) the bot is stopped and its next start is a dry-run (r003.env R003_DRY_RUN): the real VWAP orders will not run
+  const nextDry = !botRun && st?.desired?.dry_run === true;
   // (re-review) the bot's own word wins over an unreported AUTO_SELL_MODE; that unknown also leaves the paper side unknown
   const vwapLiveOn = vwapLive === null || vwapMode === null ? null
-    : vwapRunRefused ? false
+    : vwapRunRefused || nextDry || opts.vwapOff ? false
       : autoSellUnknown ? null
         : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all');
   const ruleLive = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';

@@ -44,8 +44,10 @@ export function methodCardBanner(params: {
   unitLock: string;
   /** [2026-12-13] the real-order switch is on but the method buys on paper (why) */
   liveBlocked?: string;
+  /** [2026-12-13] the running bot trades the other mode than the stored switches: what the restart turns it to ('실전' / '가상') */
+  afterRestart?: string;
 }): MethodCardBanner {
-  const { method, on, isLive, isExt, paperLogOnly, state, unitLock, liveBlocked } = params;
+  const { method, on, isLive, isExt, paperLogOnly, state, unitLock, liveBlocked, afterRestart } = params;
   const tone: MethodBannerTone = !on ? 'off' : isLive ? 'live' : 'paper';
   const pending = state?.state === 'pending';
   const statusText =
@@ -80,7 +82,31 @@ export function methodCardBanner(params: {
       ? '신호 후보만 기록합니다'
       : `실제 주문 없이 기록만 합니다${variantSuffix}`;
 
-  return { tone, eyebrow, headline, sub, pending };
+  return { tone, eyebrow, headline, sub: afterRestart ? `${sub} · 재시작 후 ${afterRestart} 매매` : sub, pending };
+}
+
+/** [2026-12-13, Codex re-review] the banner's mode: what the RUNNING bot does (a unit entering new positions now), else the stored
+ *  switches; afterRestart = the stored mode when it differs ('실전' / '가상'); liveBlocked = VWAP / Edge live switch on but paper */
+export function methodCardMode(p: {
+  method: TradeStrategy;
+  on: boolean | null;
+  pick: 0 | 1 | null;
+  ruleMode: 'live' | 'paper' | null;
+  botRunning: boolean | null;
+  ua: UnitInfo;
+  ub: UnitInfo;
+  rpNormal?: UnitInfo;
+  rpExt?: UnitInfo;
+}): { isLive: boolean; afterRestart?: string; liveBlocked?: string } {
+  const { method: m, on, pick, ruleMode, botRunning, ua, ub, rpNormal, rpExt } = p;
+  const liveBlocked = m !== 'rule' && pick === 1 ? ub.liveBlocked : undefined;
+  const runLive = (m === 'rule' ? [ua, ub] : [ub]).some((u) => u.entryRunning === true);
+  const runPaper = (m === 'rule' ? [rpNormal, rpExt] : [ua]).some((u) => u?.entryRunning === true);
+  const storedLive = m === 'rule' ? ruleMode === 'live' : pick === 1 && !liveBlocked;
+  const runKnown = botRunning === true && (runLive || runPaper);
+  const isLive = runKnown ? runLive : storedLive;
+  const afterRestart = on && runKnown && isLive !== storedLive ? (storedLive ? '실전' : '가상') : undefined;
+  return { isLive, ...(afterRestart ? { afterRestart } : {}), ...(liveBlocked ? { liveBlocked } : {}) };
 }
 
 /** the method's on state and which of its two units is on (null = not known) */
@@ -158,7 +184,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
     const unitLock = ua.locked || ub.locked;
     const off = disabled || !!lock || on === null;
     // [2026-12-13] VWAP real-order switch on, but the VWAP trade buys on paper (AUTO_SELL_MODE / the bot refused): the paper unit
-    const liveBlocked = m !== 'rule' && isExt ? ub.liveBlocked : undefined;
+    const { isLive: isLiveCard, afterRestart, liveBlocked } = methodCardMode({ method: m, on, pick, ruleMode, botRunning, ua, ub, rpNormal, rpExt });
     const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : isExt && !liveBlocked ? ub : ua;
     // ON from OFF: rule starts safely in paper when supported (else live fallback); Edge AI / VWAP in paper first
     const turnOn = () => {
@@ -187,7 +213,8 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
             : rpExt?.state === 'pending'
               ? rpExt
               : null;
-    const isLiveCard = m === 'rule' ? ruleMode === 'live' : pick === 1 && !liveBlocked;
+    // [2026-12-13, Codex re-review] the banner (live / paper, "실제 계좌로 주문합니다") says what the RUNNING bot does (isLiveCard
+    // above); the switches and the restart note what is stored - real orders going out never look like paper (or the other way)
     const banner = methodCardBanner({
       method: m,
       on,
@@ -198,6 +225,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
       state,
       unitLock,
       liveBlocked,
+      afterRestart,
     });
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
     return (
