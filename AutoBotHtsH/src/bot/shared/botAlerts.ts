@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 15th re-review) botAlertBase(prev, next): a state without a status (disconnect / run-mode switch)
+ *   keeps the last status of a known host as the base, so running -> (no status) -> stopped still alerts; the stop alert needs the
+ *   same host (hostname) when both are known, so a switch to another host that is stopped does not
  * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
  *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-12] type=feat - Pure bot/order alert config, transition detection, secret scrubbing, and Kakao formatting (#3)
@@ -90,10 +93,22 @@ export function formatBotAlertKakao(ev: BotAlertEvent): string {
 
 const tradeKey = (t: Trade): string => `${t.ts}|${t.code}|${t.side}|${t.price}|${t.qty}|${t.orderNo || ''}`;
 
+/** [2026-12-13] (Codex 15th re-review) the base the next stop alert compares with: a state without a status (the control's clear on
+ *  disconnect / run-mode switch) keeps the last status when its host is known - a reconnect to the same host that finds the bot
+ *  stopped still alerts; with an unknown host the gap resets the base as before */
+export function botAlertBase(prev: ControlState | null, next: ControlState): ControlState | null {
+  if (next.status) return next;
+  return prev?.status?.host?.hostname ? prev : next;
+}
+
 export function detectBotStatusAlerts(prev: ControlState | null, next: ControlState, now = Date.now()): BotAlertEvent[] {
   const out: BotAlertEvent[] = [];
+  // (Codex 15th re-review) the same host only: a base carried over a gap and a status of another host (run-mode switch) never alert
+  const prevHost = prev?.status?.host?.hostname;
+  const nextHost = next.status?.host?.hostname;
+  const sameHost = !prevHost || !nextHost || prevHost === nextHost;
   // [2026-12-13] (Codex 14th re-review) the previous state read as the cards do (a status without its running field = running)
-  if (prev && botRunningOf(prev) === true && next.status?.running === false) {
+  if (prev && sameHost && botRunningOf(prev) === true && next.status?.running === false) {
     const manualStop = next.lastAction?.verb === 'stop' && Math.abs(now - next.lastAction.at) < 45_000;
     const detail = manualStop ? '사용자 정지 요청으로 r003이 중지되었습니다.' : '실행 중이던 r003 프로세스가 중지되었습니다.';
     const bucket = Math.floor(now / 15_000);

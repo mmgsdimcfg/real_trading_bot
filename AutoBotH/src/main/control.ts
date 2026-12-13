@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 15th re-review) the restart after a watch-list change and its result read the bot through
+ *   botRunningOf (state's running values + the fresh status): a status without its running field beside reported running values is
+ *   running (was not_running); a status that says nothing is 'unknown'. botRunning() for the scheduler / keep-awake; the start check
+ *   (exitAfterStart) reads it the same way
  * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
  *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-09] type=feat - refreshNxt / refreshPaper read NXT_ALL_KEYS (+ *_NXT_PRE_TRADING / *_REGULAR_TRADING, user 2026-12-09)
@@ -475,7 +479,7 @@ export function createControl(deps: ControlDeps) {
     try {
       const cur = await refreshStatus();
       if (!cur) return { ok: false, error: state.error || '현재 상태를 읽지 못했습니다.' };
-      if (requireRunning && !cur.running) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
+      if (requireRunning && botRunningOf({ ...state, status: cur }) !== true) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
       if (verb === 'start' && cur.external_r003?.length) {
         return {
           ok: false,
@@ -546,12 +550,12 @@ export function createControl(deps: ControlDeps) {
         while (Date.now() < until && deps.isConnected()) {
           await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, until - Date.now())));
           after = (await refreshStatus()) || after;
-          if (after?.service?.active_state !== 'active' || exitAfterStart(cur, after)) break;
+          if (after?.service?.active_state !== 'active' || exitAfterStart(cur, after, botRunningOf({ ...state, status: after }))) break;
         }
       }
       void refreshPaper(); // a (re)start applies a stored mode change: running / pending change with it
       const st = after?.service?.active_state || '?';
-      const ended = verb !== 'stop' ? exitAfterStart(cur, after) : null;
+      const ended = verb !== 'stop' ? exitAfterStart(cur, after, after ? botRunningOf({ ...state, status: after }) : null) : null;
       let res: OpResult<ServiceResult>;
       if (unknown) res = { ok: false, error: `결과를 받지 못했습니다 (${unknown}). 상태를 다시 읽었습니다: ${st}` };
       else if (!r!.ok) res = { ok: false, error: r!.error, data: r!.data };
@@ -709,8 +713,10 @@ export function createControl(deps: ControlDeps) {
     // restart path raced this one and could start a bot that was stopped on purpose)
     let r003Restart: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed' | undefined;
     let r003RestartError: string | undefined;
-    if (r.ok) r003Restart = !cur ? 'unknown' : !cur.running ? 'not_running' : state.busy ? 'busy' : 'declined';
-    if (r.ok && cur?.running && !state.busy) {
+    // (Codex 15th re-review) the same reading as the screens (state's running values beside the fresh status)
+    const curRun = cur ? botRunningOf({ ...state, status: cur }) : null;
+    if (r.ok) r003Restart = !cur || curRun === null ? 'unknown' : curRun === false ? 'not_running' : state.busy ? 'busy' : 'declined';
+    if (r.ok && curRun === true && !state.busy) {
       if (await confirm('감시 다시 시작', '새 감시목록을 바로 감시하려면 r003을 재시작해야 합니다.', '지금 재시작할까요? (보유 종목은 재시작 후에도 계속 매도 평가합니다)', '재시작')) {
         // [2026-12-01 Codex review] r003 may have been stopped while the dialog was open: look again, never start a stopped bot;
         // the restart is awaited so the caller reports what really happened (a refused cross-host guard / failure included)
@@ -1036,6 +1042,8 @@ export function createControl(deps: ControlDeps) {
     /** start / stop / restart without the renderer (scheduler) - confirmations still apply unless skipConfirm */
     service,
     status: () => state.status,
+    /** [2026-12-13] the bot running / stopped / not known, read as the screens do (botRunningOf) */
+    botRunning: () => botRunningOf(state),
     nxt: () => state.nxt,
     /** a service verb is running (the run mode must not change under it) */
     busy: () => !!state.busy,

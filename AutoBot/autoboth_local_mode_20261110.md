@@ -616,6 +616,11 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (`botSummary(status, running)`: 서비스 상태가 없으면 이 판단) / 미적용 변경 수 / dry-run 표시 / 정지 확인 / 작업 탭 / NXT 설정 /
   매매 내역 단위 / 정지 알림(직전 `status` 가 running 필드 없는 실행 중일 때도) / 실행 시작 시각(`runStartMs`: running 필드 없음은
   스냅샷 시작 시각). 서버 변경 없음.
+  (2026-12-13 재검토 15) 앱(2.3.85_013 / 1.1.66_013): 비상 정지는 봇이 정지로 확인된 때만 정지 요청을 건너뛴다(모름이면 요청). 서비스 버튼
+  (`serviceButtons(status, busy, running)`) / 시작 직후 종료 확인(`exitAfterStart(before, after, running)`) / 감시목록 반영 뒤 재시작 /
+  예약 장 마감 작업 대기 / 절전 방지도 `botRunningOf` 로 읽는다. 다른 호스트 `status` 에 running 필드가 없으면 시작 전 확인을 묻는다
+  (`peerDecision` ask). 정지 알림은 status 없는 사이(연결 끊김 / 실행 위치 전환)를 넘어 같은 호스트(hostname)의 마지막 status 와
+  비교한다(`botAlertBase`). 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

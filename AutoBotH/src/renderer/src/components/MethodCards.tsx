@@ -200,7 +200,7 @@ export function methodCardMode(p: { method: TradeStrategy; units: UnitInfo[]; bo
 export function offHoldings(
   c: Pick<ControlState, 'offHolds' | 'exitWhenOff' | 'status'>, m: TradeStrategy, running: boolean,
 ): { realExit: boolean | null; paperExit: boolean | null; dry: boolean } {
-  const v = (s: PaperModeState | undefined): string | null => (!s ? null : running ? s.running : s.effective);
+  const v = (s: PaperModeState | undefined): string | null => (!s ? null : running ? s.running : s.effective); // bot-running-read: a mode value, not the status
   const oh = v(c.offHolds);
   const keep = oh === null ? null : oh !== 'false';
   const ex = m === 'rule' ? null : v(c.exitWhenOff?.[m]);

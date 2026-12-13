@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 15th re-review) onControl keeps the base over a state without a status (botAlertBase): running ->
+ *   (no status) -> stopped on the same host still alerts
  * - [2026-12-12] type=feat - Bot & order event notifier: opt-in desktop popups + optional KakaoTalk alerts with dedup & secret scrubbing (#3)
  */
 
@@ -10,6 +12,7 @@ import type { ControlState } from '../bot/shared/control';
 import type { Snapshot } from '../bot/shared/types';
 import {
   DEFAULT_BOT_ALERT_CONFIG,
+  botAlertBase,
   detectBotStatusAlerts,
   detectSnapshotAlerts,
   formatBotAlertKakao,
@@ -89,7 +92,7 @@ export class BotNotifier {
 
   onControl(next: ControlState): void {
     const prev = this.prevControl;
-    this.prevControl = next;
+    this.prevControl = botAlertBase(prev, next);
     if (!this.cfg.enabled) return;
     const events = detectBotStatusAlerts(prev, next);
     for (const ev of events) void this.dispatch(ev);

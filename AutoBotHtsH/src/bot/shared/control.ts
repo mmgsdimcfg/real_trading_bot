@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 15th re-review) serviceButtons(s, busy, running): start / stop / restart from the caller's
+ *   botRunningOf reading (a running bot without its running field: no start; without a service state: stop / restart allowed);
+ *   exitAfterStart(before, after, running) the same; peerDecision asks when the other host's status has no running field
  * - [2026-12-13] type=fix - (Codex 14th re-review) botSummary(s, running): without a service state the caller's botRunningOf reading
  * - [2026-12-09] type=feat - (user 2026-12-09: 설정 창과 제어 창의 중복 정리) managedKeyNote(): the keys the control tab (and 설정 > 운용
  *   시간) store with their own confirmations / r003-running locks are read-only in 설정 > 고급: 전체 설정값, with where to change them
@@ -236,9 +239,11 @@ export function lastExitText(e: LastExit): string {
 }
 
 /** [2026-11-28] the last_exit of `after` when it was written after `before` was read and r003 is not running (else null) */
-export function exitAfterStart(before: R016Status | null | undefined, after: R016Status | null | undefined): LastExit | null {
+export function exitAfterStart(before: R016Status | null | undefined, after: R016Status | null | undefined, running?: boolean | null): LastExit | null {
   const e = after?.last_exit;
-  if (!e || !after || after.running) return null;
+  // [2026-12-13] (Codex 15th re-review) running: the caller's botRunningOf reading of `after`; without it status.running as before
+  const run = running === undefined ? !!after?.running : running === true; // bot-running-read: no reading given - as before
+  if (!e || !after || run) return null;
   if (before?.generated_at && e.at < before.generated_at.slice(0, 19)) return null;
   return e;
 }
@@ -687,23 +692,27 @@ export interface ButtonState {
  * start = !running && no external r003 (guide 2.1); stop/restart = service active. Stop is also allowed while systemd is
  * activating / waiting in auto-restart, so a crash loop can be ended from the app.
  */
-export function serviceButtons(s: R016Status | null, busy: boolean): ButtonState {
+export function serviceButtons(s: R016Status | null, busy: boolean, running?: boolean | null): ButtonState {
   if (!s || busy) return { start: false, stop: false, restart: false, startReason: busy ? '작업 진행 중' : '상태 없음' };
   const st = s.service?.active_state || '';
+  // [2026-12-13] (Codex 15th re-review) running: the caller's reading (botRunningOf - a status without its running field beside
+  // reported running values is the running bot's); without it, status.running as before
+  const run = running === undefined ? !!s.running : running === true; // bot-running-read: no reading given - as before
   const ext = (s.external_r003?.length || 0) > 0;
   const avail = s.service?.available !== false;
   let startReason: string | undefined;
   const standby = s.host?.role?.role === 'standby';
   if (!avail) startReason = 'systemd 서비스가 없습니다 (autobot-r003.service 설치 필요)';
   else if (ext) startReason = '서비스 밖에서 r003이 실행 중입니다';
-  else if (s.running) startReason = '이미 실행 중입니다';
+  else if (run) startReason = '이미 실행 중입니다';
   else if (standby) startReason = '이 호스트는 standby 입니다 - 실행하면 primary 로 바꾼 뒤 시작합니다';
   const processBackend = s.service?.backend === 'process';
   return {
-    start: avail && !ext && !s.running,
-    // Windows (process backend): stop also ends an r003 started outside the supervisor (there is no other manager there)
-    stop: st === 'active' || st === 'activating' || (processBackend && ext),
-    restart: st === 'active',
+    start: avail && !ext && !run,
+    // Windows (process backend): stop also ends an r003 started outside the supervisor (there is no other manager there);
+    // a running bot without its service state (an older server) can still be stopped / restarted
+    stop: st === 'active' || st === 'activating' || (processBackend && ext) || (!st && run),
+    restart: st === 'active' || (!st && run),
     startReason,
   };
 }
@@ -1191,9 +1200,11 @@ export type PeerDecision = { action: 'refuse'; reason: string } | { action: 'ask
 
 export function peerDecision(peer: R016Status | null, peerError: string | undefined, peerLabel: string): PeerDecision {
   if (!peer) return { action: 'ask', reason: `${peerLabel} 상태를 확인하지 못했습니다${peerError ? ` (${peerError})` : ''}.` };
-  if (peer.running || (peer.external_r003?.length || 0) > 0) {
+  if (peer.running || (peer.external_r003?.length || 0) > 0) { // bot-running-read: the other host (no running values) - true refuses, no field asks below
     return { action: 'refuse', reason: `${peerLabel}에서 r003이 실행 중입니다. 같은 계좌를 두 곳에서 동시에 매매할 수 없으니 ${peerLabel}의 r003을 먼저 정지하세요.` };
   }
+  // [2026-12-13] (Codex 15th re-review) a status without its running field does not say the other host is stopped: ask
+  if (typeof peer.running !== 'boolean') return { action: 'ask', reason: `${peerLabel} r003 실행 여부를 확인하지 못했습니다 (상태에 실행 여부 없음).` };
   if (peer.host && peer.host.role.role === 'standby') return { action: 'ok' };
   return { action: 'standby' };
 }

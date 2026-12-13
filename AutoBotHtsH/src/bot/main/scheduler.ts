@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 15th re-review) the post-close wait reads the bot through deps.botRunning (botRunningOf, as the
+ *   screens): a status without its running field beside reported running values waits too (was started under the running bot)
  * - [2026-11-10] type=feat - Local-mode scheduler (replaces the Raspberry Pi cron while this PC is the main host; runs only while the
  *   app runs - the jobs it starts are detached and finish even if the app is closed):
  *   - tick collector: Mon-Fri 07:55-19:55 (KRX + NXT sessions, [2026-11-12] was 08:40-15:35) every 5 min r016 `collector start` (g022 rules on the PC: calendar window, standby refusal,
@@ -29,6 +31,7 @@
  */
 
 import { collectorWindow, localYmd, postcloseAt, postcloseDue, type JobList, type R016Status } from '../shared/control';
+import { botRunningOf } from '../shared/strategy';
 import type { Settings } from '../shared/types';
 import type { R016Client } from './control';
 
@@ -45,6 +48,8 @@ export interface SchedDeps {
   settings: () => Settings;
   client: () => R016Client;
   status: () => R016Status | null;
+  /** [2026-12-13] the bot running / stopped / not known as the screens read it (control.botRunning); without it botRunningOf(status) */
+  botRunning?: () => boolean | null;
   meta: () => { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string };
   setMeta: (p: { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string }) => void;
   syncToPeer: () => Promise<{ ok: boolean; error?: string; count?: number }>;
@@ -131,7 +136,7 @@ export function createScheduler(deps: SchedDeps) {
       const meta = deps.meta();
       const today = localYmd(now);
       if (s.autoPostclose && deps.active() && postcloseDue(now, postcloseAt(s, nxtOn), meta.lastPostcloseYmd)) {
-        if (deps.status()?.running) {
+        if ((deps.botRunning ? deps.botRunning() : botRunningOf({ status: deps.status() })) === true) {
           push({ lastPostcloseMsg: `${hm()} 장 마감 작업 대기 - r003 실행 중 (종료 후 시작)` });
         } else {
           const args = ['job', 'start', 'postclose', '--date', today, '--trading-day-only', '--scheduled', ...(s.postcloseEdgeAi ? ['--edge-ai'] : []), ...(s.postcloseEmail ? ['--email'] : [])];

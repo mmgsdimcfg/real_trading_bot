@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 15th re-review) the post-close wait reads deps.botRunning (a status without its running field
+ *   beside running values waits); without the dep botRunningOf(status)
  * - [2026-11-10] type=feat - The cross-host start guard (peer.ts guardStart) and the local-mode scheduler with fake r016 hosts:
  *   unreachable / failing other host -> confirmation, other host trading -> refused, primary -> standby before the start, broken
  *   local settings after the local mode was used -> confirmation (not "no local bot"), exclusive role switch, collector only on an
@@ -302,6 +304,54 @@ describe('local-mode scheduler', () => {
     await sc.tick();
     expect(sync).toHaveBeenCalledTimes(2);
     expect(meta.lastPostcloseSyncYmd).toBe('20261110');
+    vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] scheduler post-close wait (Codex 15th re-review)', () => {
+  it('waits while the bot runs as the screens read it (deps.botRunning), not status.running alone', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 20, 15)); // Tue, after 20:10
+    const h = fakeHost({ 'job start': () => ({ ok: true }) });
+    let run: boolean | null = true;
+    const noField = { ...st(true, 'primary') } as Partial<R016Status>;
+    delete noField.running; // a status without its running field (the running values say the bot runs)
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: false, autoPostclose: true, postcloseTime: '20:10', postcloseEdgeAi: false, syncWatchlistToPeer: false }) as Settings,
+      client: () => h.client,
+      status: () => noField as R016Status,
+      botRunning: () => run,
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(h.calls.filter((c) => c[0] === 'job' && c[1] === 'start')).toEqual([]);
+    expect(sc.state().lastPostcloseMsg).toContain('r003 실행 중');
+    run = false;
+    vi.setSystemTime(new Date(2026, 10, 10, 20, 16));
+    await sc.tick();
+    expect(h.calls.filter((c) => c[0] === 'job' && c[1] === 'start').length).toBe(1);
+    vi.useRealTimers();
+  });
+  it('without deps.botRunning: botRunningOf(status) - status.running true waits as before', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 20, 15));
+    const h = fakeHost({ 'job start': () => ({ ok: true }) });
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: false, autoPostclose: true, postcloseTime: '20:10', postcloseEdgeAi: false, syncWatchlistToPeer: false }) as Settings,
+      client: () => h.client,
+      status: () => st(true, 'primary'),
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(h.calls.filter((c) => c[0] === 'job' && c[1] === 'start')).toEqual([]);
     vi.useRealTimers();
   });
 });

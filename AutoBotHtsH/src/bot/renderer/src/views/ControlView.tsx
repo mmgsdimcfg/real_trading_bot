@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 15th re-review) 비상 정지 sends the stop unless the bot is known stopped (a status that says
+ *   nothing was "현재 정지 상태" and the stop was skipped); the mode cell tooltip says 확인 안 됨 then; serviceButtons gets botRun;
+ *   HostPanel: this host's standby button reads botRunningOf, the other host's buttons treat a status without running as not known
  * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) bot running / stopped / not known from botRunningOf (shared/strategy),
  *   the same reading as the summary: a status without its running field is the running bot's (was: !!status.running = stopped)
  * - [2026-12-12] type=change - (user "가상 or 실전 하나만") rule / VWAP 실행 대상 notes: 실전 중에는 가상 신규 매수 없음
@@ -287,6 +290,8 @@ function HostPanel() {
   const mode: RunMode = (connected && status.mode) || settings?.runMode || 'remote';
   const peerKind: RunMode = mode === 'local' ? 'remote' : 'local';
   const self = connected ? control.status : null;
+  // (Codex 15th re-review) this host's bot as the other screens read it
+  const selfRun = connected ? botRunningOf(control) : null;
   // [2026-11-18] last answers (dataCache) shown at once when the tab is opened again, then refreshed
   const [peer, setPeer] = useState<R016Status | null>(() => peek<R016Status>('control:peer') || null);
   const [peerErr, setPeerErr] = useState('');
@@ -459,8 +464,8 @@ function HostPanel() {
           ) : (
             <button
               className="mini"
-              disabled={anyBusy || !connected || !self?.host || !!self?.running}
-              title={self?.running ? 'r003 실행 중에는 standby 로 바꿀 수 없습니다' : ''}
+              disabled={anyBusy || !connected || !self?.host || selfRun === true}
+              title={selfRun === true ? 'r003 실행 중에는 standby 로 바꿀 수 없습니다' : ''}
               onClick={() => void act(() => window.api.ctlRole('standby'), `${HOST_NAME[mode]}를 standby 로 바꿨습니다.`, false)}
             >
               standby 로
@@ -472,10 +477,10 @@ function HostPanel() {
             </button>
           )}
           <span className="muted small">{peerName}:</span>
-          <button className="mini" disabled={anyBusy || !peer?.running} onClick={() => void act(() => window.api.peerStop(), `${peerName} r003 을 정지했습니다.`)}>
+          <button className="mini" disabled={anyBusy || !peer || peer.running === false} onClick={() => void act(() => window.api.peerStop(), `${peerName} r003 을 정지했습니다.`)}>
             r003 정지
           </button>
-          <button className="mini" disabled={anyBusy || !peer?.host || peerRole === 'standby' || !!peer?.running} onClick={() => void act(() => window.api.peerRole('standby'), `${peerName}를 standby 로 바꿨습니다.`)}>
+          <button className="mini" disabled={anyBusy || !peer?.host || peerRole === 'standby' || peer.running !== false} onClick={() => void act(() => window.api.peerRole('standby'), `${peerName}를 standby 로 바꿨습니다.`)}>
             standby 로
           </button>
           <button className="mini" disabled={anyBusy || !peer?.host || peerRole !== 'standby'} onClick={() => void act(() => window.api.peerRole('primary'), `${peerName}를 primary 로 바꿨습니다.`)}>
@@ -937,7 +942,7 @@ export function ControlView() {
     }
   };
   const profile = mode?.profile ?? ((st?.risk_profile as RiskProfile) || 'neutral');
-  const btn = serviceButtons(st, busy || !connected);
+  const btn = serviceButtons(st, busy || !connected, botRun);
   const summary = botSummary(st, botRun);
   const svc = st?.service;
   const nPending = pendingCount(st);
@@ -1054,7 +1059,7 @@ export function ControlView() {
       !window.confirm(
         '비상 정지를 실행합니다.\n\n' +
           `- 신규 실전 매수 잠금: ${changeNames.length ? changeNames.join(', ') : '이미 모두 꺼짐'}\n` +
-          `- r003 봇: ${botRun === true ? '즉시 정지 요청' : '현재 정지 상태'}\n` +
+          `- r003 봇: ${botRun === true ? '즉시 정지 요청' : botRun === null ? '실행 상태 확인 안 됨 - 정지 요청' : '현재 정지 상태'}\n` +
           '- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 주문 창에서 직접 정리).\n\n' +
           '계속할까요?',
       )
@@ -1074,7 +1079,8 @@ export function ControlView() {
         setModeBusy(false);
       }
     }
-    if (botRun === true) {
+    // (Codex 15th re-review) not known is not stopped: the stop is sent unless the bot is known stopped
+    if (botRun !== false) {
       const stopRes = await window.api.ctlService('stop', {});
       if (stopRes.cancelled) {
         setMsg('실전 매수 스위치는 껐으나 r003 정지는 취소되었습니다.');
@@ -1087,7 +1093,7 @@ export function ControlView() {
         return;
       }
     }
-    setMsg('비상 정지 완료: 신규 실전 매수 잠금 + 봇 정지 요청. 미체결 주문은 주문 창에서 확인하세요.');
+    setMsg(`비상 정지 완료: 신규 실전 매수 잠금${botRun !== false ? ' + 봇 정지 요청' : ' (봇은 이미 정지)'}. 미체결 주문은 주문 창에서 확인하세요.`);
     bumpHistory();
   };
 
@@ -1146,7 +1152,7 @@ export function ControlView() {
     ) : st?.dry_run === false ? (
       <span className="live-mode">실주문</span>
     ) : (
-      <span className="muted" title={botRun === true ? '실행 스냅샷이 없어 실행 모드를 확인할 수 없습니다 (재시작 후 정확)' : '정지 중 - 다음 실행 모드는 아래 dry-run 체크'}>
+      <span className="muted" title={botRun === true ? '실행 스냅샷이 없어 실행 모드를 확인할 수 없습니다 (재시작 후 정확)' : botRun === null ? '봇 실행 상태를 아직 확인하지 못했습니다' : '정지 중 - 다음 실행 모드는 아래 dry-run 체크'}>
         {botRun === true ? '확인 불가' : '-'}
       </span>
     );

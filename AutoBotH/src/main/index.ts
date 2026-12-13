@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 15th re-review) keep-awake and the scheduler read the bot through control.botRunning()
+ *   (botRunningOf, as the screens): a status without its running field beside reported running values is the running bot
  * - [2026-11-04] type=feat - v2 main process: r003 condition pipeline viewer (read-only). Start: settings -> SSH -> server date
  *   (`date +%Y%m%d`) -> condition JSON -> today's runtime/log/YYYYMMDD full parse -> incremental poll every pollSec.
  *   Reconnect with exponential back-off (5s -> 60s) keeping the offsets; switches to the new folder at the server's midnight;
@@ -139,7 +141,7 @@ const control = createControl({
   win: () => win,
   reloadConditions: (bg?: boolean) => refreshConditions(bg),
   onNxt: () => void applyFunnelOpen(),
-  onStatus: (s) => updateKeepAwake(s),
+  onStatus: () => updateKeepAwake(control.botRunning()),
   beforeStart: (_verb, client) => peer.guardStart(client),
   forgetGuard: () => peer.forgetGuard(),
 });
@@ -171,6 +173,7 @@ const scheduler = createScheduler({
   settings: () => getSettings(),
   client: () => localClient,
   status: () => control.status(),
+  botRunning: () => control.botRunning(),
   meta: () => sharedSched.meta(getMeta()),
   setMeta: (p) => {
     setMeta(p);
@@ -183,8 +186,8 @@ const scheduler = createScheduler({
 
 // ---- keep the PC awake while the local r003 trades ----
 let awakeId: number | null = null;
-function updateKeepAwake(s: R016Status | null): void {
-  const want = mode === 'local' && localHost.connected && getSettings().keepAwake && !!s?.running;
+function updateKeepAwake(run: boolean | null): void {
+  const want = mode === 'local' && localHost.connected && getSettings().keepAwake && run === true;
   if (want && awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension');
   else if (!want && awakeId !== null) {
     powerSaveBlocker.stop(awakeId);
