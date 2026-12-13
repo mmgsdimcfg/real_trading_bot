@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 29th re-review, user A: connection pinning) a start refused at the queue (a call ahead of it
+ *   changes the connection); a re-check answered over a changed connection is not used (reason given); the watch-list write not
+ *   sent after a reconnect during its dialog; no collector restart / r003 unknown after a reconnect during the read after the
+ *   write; that read's failure reason
  * - [2026-12-13] type=test - (Codex 28th re-review) a late running re-check after a newer stopped and a later failed read ->
  *   notRunning; a late active at the end of the start check after a newer inactive -> not started; a start refused at the queue
  *   returns at once (lastAction, busy cleared, nothing sent); the watch-list restart pinned to the written connection
@@ -52,7 +56,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: (ch: string, fn: (...a: unknown[]) => unknown) => ui.handlers.set(ch, fn), on: vi.fn() },
 }));
 
-import { createControl, R016Client } from '../../src/bot/main/control';
+import { createControl, R016Client, SESSION_CHANGED } from '../../src/bot/main/control';
 
 type Handler = (args: string[]) => unknown;
 
@@ -72,6 +76,8 @@ function host(
     clearTimeout(timer);
     return { out: JSON.stringify(v), err: '', code: v.ok === false ? 3 : 0 };
   });
+  // (connection pinning) the app's hostId is the active client's sessionId()
+  if (opt.hostId) client.session = opt.hostId;
   const control = createControl({
     client: () => client,
     isConnected: () => (opt.connected ? opt.connected() : true),
@@ -88,7 +94,7 @@ function host(
     win: () => null,
     reloadConditions: async () => undefined,
   });
-  return { calls, control, last: () => last, sent: (verb: string) => calls.some((c) => c[0] === verb) };
+  return { client, calls, control, last: () => last, sent: (verb: string) => calls.some((c) => c[0] === verb) };
 }
 
 const stopped = { generated_at: '2026-12-13T20:00:00', service: { available: true, active_state: 'inactive' }, running: false, external_r003: [] };
@@ -487,14 +493,29 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
   it('a start refused at the queue (connection changed after the checks) returns at once: lastAction, busy cleared (Codex 28th)', async () => {
     let sid = 1;
     let k = 0;
-    const h = host({ status: () => (++k === 2 ? ((sid = 2), running) : running), restart: () => ({ ok: true }) }, { hostId: () => `ssh#${sid}` });
-    const r = await h.control.service('restart', {}, true, true);       // reads: before, re-check (the session changes), then the send
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host(
+      { status: () => (++k, running), history: () => ((sid = 2), { ok: true }), restart: () => ({ ok: true }) },
+      // a call queued ahead of the restart runs after the checks and the connection changes there
+      { hostId: () => `ssh#${sid}`, beforeStart: async () => (void hRef.h!.client.run(['history']), { ok: true }) },
+    ));
+    const r = await h.control.service('restart', {}, true, true);
     expect(r.ok).toBe(false);
     expect(r.error).toContain('명령 안 보냄');
     expect(h.sent('restart')).toBe(false);
     expect(h.last().lastAction?.message).toContain('명령 안 보냄');
     expect((h.last() as { busy?: unknown }).busy).toBeNull();
     expect(k).toBe(2);                                              // no settle reads after the refusal
+  });
+  it('(connection pinning) the connection changes during the re-check read: its answer is not used, nothing sent, the reason given', async () => {
+    let sid = 1;
+    let k = 0;
+    const h = host({ status: () => (++k === 2 ? ((sid = 2), running) : running), restart: () => ({ ok: true }) }, { hostId: () => `ssh#${sid}` });
+    const r = await h.control.service('restart', {}, true, true);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어 상태 응답을 쓰지 않았습니다');
+    expect(h.sent('restart')).toBe(false);
+    expect((h.last() as { busy?: unknown }).busy).toBeNull();
   });
   it('watch-list save on one connection, the connection changes while the restart dialog is open -> unknown, nothing sent (Codex 28th)', async () => {
     const h = host(
@@ -701,5 +722,43 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     release(running);
     await new Promise((res) => setTimeout(res, 20));
     expect(h.last().error).toBe('status 실패');
+  });
+});
+
+describe('[2026-12-13] (Codex 29th re-review, user A) connection pinning of the watch-list save', () => {
+  const wl = [{ code: '005930', name: '삼성전자' }];
+  type WR = { ok: boolean; error?: string; r003Restart?: string; r003RestartError?: string };
+  it('the connection changes while the save dialog is open -> the write is not sent', async () => {
+    const h = host({ status: () => running, 'watchlist set': () => ({ ok: true, count: 1 }) }, { hostId: () => (ui.asked.length >= 1 ? 'ssh#2' : 'ssh#1') });
+    ui.answers.push(0);
+    const r = (await ui.handlers.get('ctl:watchlistSet')!({}, wl)) as WR;
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe(SESSION_CHANGED);
+    expect(h.calls.some((c) => c[0] === 'watchlist')).toBe(false);
+  });
+  it('the connection changes during the read after the write -> no collector restart, r003 unknown with the reason', async () => {
+    let sid = 1;
+    const withCollector = { ...running, collector: { running: true, missing: ['000660'] } };
+    const h = host(
+      { status: () => ((sid = 2), withCollector), 'watchlist set': () => ({ ok: true, count: 1 }), 'collector restart': () => ({ ok: true }), restart: () => ({ ok: true }) },
+      { hostId: () => `ssh#${sid}` },
+    );
+    ui.answers.push(0);
+    const r = (await ui.handlers.get('ctl:watchlistSet')!({}, wl)) as WR;
+    expect(r.ok).toBe(true);
+    expect(r.r003Restart).toBe('unknown');
+    expect(r.r003RestartError).toContain('연결이 바뀌어');
+    expect(h.calls.some((c) => c[0] === 'collector')).toBe(false);
+    expect(h.sent('restart')).toBe(false);
+    expect(ui.asked.length).toBe(1); // no restart offer
+  });
+  it('the read after the write fails -> r003 unknown with that read reason', async () => {
+    const h = host({ status: () => fail, 'watchlist set': () => ({ ok: true, count: 1 }) });
+    ui.answers.push(0);
+    const r = (await ui.handlers.get('ctl:watchlistSet')!({}, wl)) as WR;
+    expect(r.ok).toBe(true);
+    expect(r.r003Restart).toBe('unknown');
+    expect(r.r003RestartError).toContain('status 실패');
+    expect(h.sent('restart')).toBe(false);
   });
 });

@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 29th re-review, user A: connection pinning) guardStart not reused on another connection of the
+ *   other host; its standby write pinned to the connection its status was read on; peer:role: this host's standby write pinned to
+ *   the connection the dialog was about
  * - [2026-12-13] type=test - (Codex 28th re-review) guardStart with a send guard that refuses: this host's role write is not sent
  * - [2026-12-13] type=test - (Codex 23rd re-review) peer:stop: an answer processed past the deadline (before the deadline timer ran)
  *   is not the stop's proof
@@ -487,5 +490,50 @@ describe('[2026-12-13] peer:stop judges the stop by the other host status after 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('[2026-12-13] connection pinning (Codex 29th re-review, user A)', () => {
+  it('a passed check is not reused on another connection of the other host', async () => {
+    const s = setup({ peer: { status: () => st(false, 'standby') } });
+    let n = 1;
+    s.peer.client.session = () => `pi#${n}`;
+    const statusCalls = () => s.peer.calls.filter((c) => c[0] === 'status').length;
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect(statusCalls()).toBe(1); // reused on the same connection
+    n = 2; // reconnected
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect(statusCalls()).toBe(2);
+  });
+  it('the other host reconnects during its status read: the standby write is not sent there, the start is refused', async () => {
+    let n = 1;
+    let roleSets = 0;
+    const s = setup({
+      peer: {
+        status: () => ((n = 2), st(false, 'primary')), // read on pi#1, answered as pi#2 took over
+        'role set': () => (roleSets++, { ok: true, role: 'standby', set: true }),
+      },
+    });
+    s.peer.client.session = () => `pi#${n}`;
+    const r = await s.p.guardStart(s.self.client);
+    expect(r.ok).toBe(false);
+    expect(roleSets).toBe(0);
+    expect(s.self.calls.filter((c) => c[0] === 'role' && c[1] === 'set').length).toBe(0); // this host not made primary either
+  });
+  it('peer:role primary: this host reconnects while the dialog is open -> its standby write is not sent, nothing switched', async () => {
+    const { ipcMain, dialog } = await import('electron');
+    let n = 1;
+    let piRole = 'standby';
+    const s = setup({ peer: { 'role set': (a) => ((piRole = a[2]), { ok: true, role: a[2], set: true }), 'role get': () => ({ ok: true, role: piRole, set: true }) } });
+    s.self.client.session = () => `pc#${n}`;
+    (dialog.showMessageBox as unknown as { mockImplementationOnce: (f: () => Promise<unknown>) => void }).mockImplementationOnce(async () => ((n = 2), { response: 0 }));
+    const calls = (ipcMain.handle as unknown as { mock: { calls: [string, (...a: unknown[]) => Promise<unknown>][] } }).mock.calls;
+    const h = calls.filter((c) => c[0] === 'peer:role').pop()![1];
+    const r = (await h({}, 'primary')) as { ok: boolean; error?: string };
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어');
+    expect(s.selfRole().set).toBe(false); // this host's role file untouched
+    expect(piRole).toBe('standby');       // the other host not made primary
   });
 });

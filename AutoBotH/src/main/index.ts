@@ -119,6 +119,16 @@ const localClient = R016Client.local(
     return { python: p.python, script: p.r016, cwd: p.codeDir, by };
   }),
 );
+// [2026-12-13] (connection pinning) each client's connection identity: the SSH session itself (counted per connect) besides the
+// stored target, or this PC's paths - JSON of the parts, no two different targets can spell the same text [Codex review]
+remoteClient.session = () => {
+  const s = getSettings();
+  return JSON.stringify(['ssh', ssh.sessionSeq, s.host, s.port, s.username, s.remoteRoot]);
+};
+localClient.session = () => {
+  const s = getSettings();
+  return JSON.stringify(['local', s.localRoot, s.localPython]);
+};
 const activeClient = () => (mode === 'local' ? localClient : remoteClient);
 const hostLabel = () => (mode === 'local' ? '이 PC' : '라즈베리파이');
 
@@ -134,12 +144,8 @@ const control = createControl({
   },
   hostLabel,
   // [2026-11-27] identity of the connection target (a confirmed write is refused when it changed during the confirmation)
-  hostId: () => {
-    const s = getSettings();
-    // the SSH session itself (counted per connect) besides the stored settings: a reconnect in between changes it
-    // JSON of the parts: no two different targets can spell the same text [Codex review]
-    return JSON.stringify(mode === 'local' ? ['local', s.localRoot, s.localPython] : ['ssh', ssh.sessionSeq, s.host, s.port, s.username, s.remoteRoot]);
-  },
+  // [2026-12-13] the active client's connection identity (the same text its pinned calls compare)
+  hostId: () => activeClient().sessionId(),
   send: (ch, data) => {
     send(ch, data);
     // (Codex 16th re-review) the running values come after the status (refreshPaper): follow every control state

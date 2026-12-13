@@ -44,7 +44,7 @@ import {
   fmtBytes,
   parseTickCodes,
 } from '../src/shared/control';
-import { R016Client } from '../src/main/control';
+import { R016Client, SESSION_CHANGED, isR016Read } from '../src/main/control';
 import { shellQuote } from '../src/shared/shell';
 
 // ---- fixtures (guide 1.1 - 1.6) ----
@@ -380,6 +380,39 @@ describe('R016Client (mocked SSH exec)', () => {
     moved = false;
     expect((await c.run(['targets', 'get'], { guard: () => null })).ok).toBe(true);
     expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it('(connection pinning) a write queued across a session change is not sent; a read is; an explicit pin; the stop is always sent', async () => {
+    let release: (() => void) | null = null;
+    let sess = 's1';
+    const exec = vi.fn(async (cmd: string) => {
+      if (cmd.includes("'history'")) await new Promise<void>((res) => (release = res));
+      return { out: j({ ok: true }), err: '', code: 0 };
+    });
+    const c = new R016Client(exec, cfg);
+    c.session = () => sess;
+    const first = c.run(['history']);
+    const write = c.run(['set', 'X', '1']);           // pinned to s1 at the call
+    const read = c.run(['get', 'X']);                 // a read: not pinned
+    const stop = c.run(['stop']);                     // the r003 stop: not pinned
+    await Promise.resolve();
+    sess = 's2';                                      // reconnect while the write waits in the queue
+    release!();
+    await first;
+    const w = await write;
+    expect(w.ok).toBe(false);
+    expect(w.error).toBe(SESSION_CHANGED);
+    expect((await read).ok).toBe(true);
+    expect((await stop).ok).toBe(true);
+    const sent = exec.mock.calls.map((a) => String(a[0]));
+    expect(sent.some((x) => x.includes("'set'"))).toBe(false);
+    expect(sent.some((x) => x.includes("'stop'"))).toBe(true);
+    // an explicit pin: the connection decided on before (a dialog), not the one at the call
+    expect((await c.run(['reset'], { pin: 's1' })).error).toBe(SESSION_CHANGED);
+    expect((await c.run(['reset'], { pin: 's2' })).ok).toBe(true);
+    expect(isR016Read(['watchlist', 'get'])).toBe(true);
+    expect(isR016Read(['watchlist', 'set', '--stdin'])).toBe(false);
+    expect(isR016Read(['collector', 'restart'])).toBe(false);
   });
 
   it('runs calls one at a time (serial queue)', async () => {

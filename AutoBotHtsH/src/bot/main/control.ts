@@ -1,5 +1,11 @@
 /*
  * Update log
+ * - [2026-12-13] type=feat - (Codex 29th re-review, user 2026-12-13 A: connection pinning) R016Client.sessionId(): the connection a
+ *   call goes over (SSH session number + target / local paths, set by the app). Every call that is not a read (isR016Read) is
+ *   pinned to the connection at the call - not sent when it leaves the queue on another one (SESSION_CHANGED); opts.pin = the
+ *   connection a caller decided on earlier (before its confirmation). Status answers of another connection than their read
+ *   started on are not applied; a watch-list write is pinned from before its confirmation through its collector / r003
+ *   follow-ups
  * - [2026-12-13] type=fix - (Codex 28th re-review) every decision read (freshStatus: before a verb, settle, the start check) takes a
  *   newer successful status applied meanwhile over its own older answer (lastOkSeq - an error shown after it does not hide it);
  *   a start / restart refused at the queue returns at once (no settle); the restart re-check passes its failure on; the
@@ -191,6 +197,22 @@ export interface R016Config {
  *  call each (1.5 ~ 10 s; the charts ask every 10 s in market hours) - run in a queue of their own, so a setting change and the
  *  reads after it never wait behind them */
 const DATA_LANE_CMDS = new Set(['bars', 'quote']);
+/** [2026-12-13] (connection pinning) r016 calls that change nothing on the host - every other call is pinned to its connection */
+const READ_CMDS = new Set(['status', 'schema', 'get', 'history', 'conditions', 'doctor', 'holdings', 'indicators', 'bars', 'quote']);
+const READ_ACTIONS: Record<string, Set<string>> = {
+  watchlist: new Set(['get']),
+  targets: new Set(['get', 'history']),
+  collector: new Set(['status', 'detail']),
+  role: new Set(['get']),
+  job: new Set(['list', 'log', 'data', 'dates', 'missing']),
+};
+export function isR016Read(args: string[]): boolean {
+  if (READ_CMDS.has(args[0])) return true;
+  const acts = READ_ACTIONS[args[0]];
+  return !!acts && acts.has(args[1]);
+}
+/** [2026-12-13] the refusal of a call whose connection changed while it waited (nothing was sent) */
+export const SESSION_CHANGED = '연결이 바뀌어 보내지 않았습니다.';
 /** [2026-12-01] the only commands the background lane takes (read-only); any other stays in the control lane */
 const BG_LANE_CMDS = new Set(['conditions', 'status', 'get']);
 
@@ -202,6 +224,10 @@ export interface R016RunOpts {
   lane?: 'bg';
   /** [2026-12-13] (Codex 21st re-review) epoch ms: past it when the call leaves the queue -> not run; the timeout ends at it */
   deadline?: number;
+  /** [2026-12-13] (connection pinning) the connection (sessionId()) the caller decided on - another one when the call leaves the
+   *  queue = not sent. Default for a non-read call except the r003 stop: the connection at the call (the stop is always sent -
+   *  the emergency stop must not end at a reconnect) */
+  pin?: string;
 }
 /** a client whose calls all go to one lane (fetchConditions takes this or the client itself) */
 export interface R016Runner {
@@ -218,6 +244,14 @@ export class R016Client {
   private bgTail: Promise<unknown> = Promise.resolve();
   /** stderr lines of every call (kept for diagnostics, never parsed) */
   readonly stderrLog: string[] = [];
+  /** [2026-12-13] (connection pinning) the connection identity, set by the app (SSH session number + target / local paths);
+   *  unset = one fixed connection (tests) */
+  session: (() => string) | null = null;
+
+  /** [2026-12-13] the connection a call made now goes over ('' when no identity is set) */
+  sessionId(): string {
+    return this.session ? this.session() : '';
+  }
 
   constructor(
     private exec: ExecFn | null,
@@ -267,7 +301,10 @@ export class R016Client {
       return Promise.resolve({ ok: false, rc: null, data: null, stderr: '', error: (e as Error).message });
     }
     const data = DATA_LANE_CMDS.has(args[0]);
+    // (connection pinning) a call that changes something goes only over the connection it was decided on
+    const pin = opts.pin ?? (isR016Read(args) || args[0] === 'stop' ? undefined : this.sessionId());
     const work = async () => {
+      if (pin !== undefined && this.sessionId() !== pin) return { ok: false, rc: null, data: null, stderr: '', error: SESSION_CHANGED } as R016Result<T>;
       const refused = opts.guard ? opts.guard() : null;
       if (refused) return { ok: false, rc: null, data: null, stderr: '', error: refused } as R016Result<T>;
       let timeout = opts.timeoutMs ?? R016_TIMEOUT;
@@ -399,8 +436,9 @@ export function createControl(deps: ControlDeps) {
   let statusShown = 0;
   /** [2026-12-13] the read whose error is shown last (service() tells its own read's failure from an older one) */
   let errSeq = 0;
-  /** [2026-12-13] (Codex 28th re-review) the read whose successful status is applied last */
+  /** [2026-12-13] (Codex 28th re-review) the read whose successful status is applied last, and its connection */
   let lastOkSeq = 0;
+  let lastOkHost = '';
   /** [2026-12-13] (Codex 27th re-review) a forced read's own failure, by its number (ownRead takes it; the newest 20 kept) */
   const readErrors = new Map<number, string>();
   const keepReadError = (seq: number, msg: string) => {
@@ -424,6 +462,8 @@ export function createControl(deps: ControlDeps) {
     if (statusInFlight && !force) return statusInFlight;
     const myGen = gen;
     const mySeq = ++statusSeq;
+    // (connection pinning) an answer is applied only on the connection its read started on (a reconnect in between = not applied)
+    const myHost = deps.hostId?.() ?? '';
     const p: Promise<R016Status | null> = (async () => {
       if (!deps.isConnected()) {
         push({ error: notConnected() });
@@ -432,6 +472,11 @@ export function createControl(deps: ControlDeps) {
       try {
         const r = await (bg ? cl().bg() : cl()).run<R016Status>(['status'], deadline !== undefined ? { deadline } : {});
         if (myGen !== gen) return null; // asked before a disconnect / host switch: the answer is about the old host
+        if ((deps.hostId?.() ?? '') !== myHost) {
+          // (connection pinning) answered over a connection that is gone: not applied; a forced read gives that as its reason
+          if (force && !(deadline !== undefined && Date.now() >= deadline)) keepReadError(mySeq, '연결이 바뀌어 상태 응답을 쓰지 않았습니다.');
+          return null;
+        }
         if (!r.ok || !r.data) {
           // (Codex 21st re-review) a read that ran out of its caller's time is the caller's to report; a shown error counts in the
           // read order (an older success arriving later does not clear it)
@@ -451,6 +496,7 @@ export function createControl(deps: ControlDeps) {
         if (mySeq < statusShown) return s; // a newer read was shown already: this older answer is not applied
         statusShown = mySeq;
         lastOkSeq = mySeq;
+        lastOkHost = myHost;
         push({ status: s, statusAt: Date.now(), error: undefined });
         deps.onStatus?.(s);
         // service (re)started or stopped since the last status -> pending marks in the condition JSON changed
@@ -553,9 +599,11 @@ export function createControl(deps: ControlDeps) {
     const wait = Math.max(0, ms);
     // (Codex 21st re-review) the read itself ends at the deadline too (R016RunOpts.deadline), and past it no later caller joins it
     const mySeq = statusSeq + 1; // the number refreshStatus gives the read started on the next line
+    const myHost = deps.hostId?.() ?? '';
     const p = refreshStatus(false, true, Date.now() + wait);
-    // (Codex 28th re-review) a newer successful status applied meanwhile is the latest word over this read's own (older) answer
-    const latest = (s: R016Status | null) => (lastOkSeq > mySeq && state.status ? state.status : s);
+    // (Codex 28th re-review) a newer successful status applied meanwhile is the latest word over this read's own (older) answer -
+    // (connection pinning) only one of the same connection
+    const latest = (s: R016Status | null) => (lastOkSeq > mySeq && lastOkHost === myHost && (deps.hostId?.() ?? '') === myHost && state.status ? state.status : s);
     return new Promise((resolve) => {
       const t = setTimeout(() => resolve(latest(null)), wait);
       void p.then((s) => {
@@ -602,7 +650,7 @@ export function createControl(deps: ControlDeps) {
   /** requireRunning [2026-12-01]: a restart only of an r003 that runs right now (read inside the busy section) - never a start */
   /** pin [2026-12-13] (Codex 28th re-review): the connection the caller decided on (the watch-list restart: where the list was
    *  written) - another one now = notKnown, nothing sent */
-  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false, pin?: { gen: number; host: string }): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean; exitedAfterStart?: string }> {
+  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false, pin?: { gen: number; host: string; sid?: string }): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean; exitedAfterStart?: string }> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     if (!deps.isConnected()) return { ok: false, error: notConnected() };
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
@@ -614,6 +662,8 @@ export function createControl(deps: ControlDeps) {
     const same = () => myGen === gen && deps.isConnected() && (deps.hostId?.() ?? '') === myHost;
     if (pin && (pin.gen !== myGen || pin.host !== myHost)) return { ok: false, notKnown: true, error: '연결이 바뀌어 재시작하지 않았습니다.' };
     const sendGuard = () => (same() ? null : '연결이 바뀌어 취소했습니다 (명령 안 보냄).');
+    // (connection pinning) a start / restart goes only over the connection decided on (the caller's, else the one at this call)
+    const sid = pin?.sid ?? client.sessionId();
     push({ busy: verb });
     try {
       // (Codex 25th re-review) a read of its own, never one started before (a poll / background read from before the dialog of the
@@ -702,11 +752,12 @@ export function createControl(deps: ControlDeps) {
       try {
         // (Codex 27th re-review) a start / restart leaves the queue only on the connection its checks ran on (a reconnect in between
         // refuses it - nothing sent); a stop is still sent (the emergency stop must not end at a reconnect)
-        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT, ...(verb !== 'stop' ? { guard: () => (refused = sendGuard()) } : {}) });
+        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT, ...(verb !== 'stop' ? { guard: () => (refused = sendGuard()), pin: sid } : {}) });
       } catch (e) {
         unknown = errMsg(e);
       }
       // (Codex 28th re-review) refused at the queue (another connection): nothing was sent - say so at once, no settle
+      if (!refused && r && !r.ok && r.error === SESSION_CHANGED) refused = `${SESSION_CHANGED} (명령 안 보냄)`;
       if (refused) {
         deps.forgetGuard?.();
         push({ lastAction: { verb, ok: false, message: refused, at: Date.now() } });
@@ -893,10 +944,11 @@ export function createControl(deps: ControlDeps) {
     return { ok: r.ok, error: r.error, data: r.data };
   });
   handle('ctl:reset', async (opts?: { quick?: boolean }) => {
+    const pin = cl().sessionId(); // (connection pinning) the connection the confirmation is about
     if (!(await confirm('설정값 전체 되돌리기', '저장된 오버라이드를 모두 지우고 기본값으로 되돌립니다.', '재시작 후 봇에 반영됩니다.', '전부 되돌리기'))) {
       return { ok: false, cancelled: true };
     }
-    const r = await cl().run(['reset']);
+    const r = await cl().run(['reset'], { pin });
     if (r.ok) await (opts?.quick ? quickReload() : afterOverrideChange());
     return { ok: r.ok, error: r.error, data: r.data };
   });
@@ -920,19 +972,27 @@ export function createControl(deps: ControlDeps) {
    *  it right away with the current r004; then offer an r003 restart so the new list is watched now (held positions keep their
    *  sell evaluation - r003 restores today's positions from live_state and the account) */
   /** [2026-12-13] (Codex 28th re-review) the connection a watch-list write goes to - its restart offer is pinned to it */
-  const here = () => ({ gen, host: deps.hostId?.() ?? '' });
-  const afterWatchlistWrite = async (r: { ok: boolean; error?: string; data?: WatchlistSetResult | null }, at?: { gen: number; host: string }) => {
+  const here = () => ({ gen, host: deps.hostId?.() ?? '', sid: cl().sessionId() });
+  const afterWatchlistWrite = async (r: { ok: boolean; error?: string; data?: WatchlistSetResult | null }, at?: { gen: number; host: string; sid?: string }) => {
     const moved = () => !!at && (at.gen !== gen || at.host !== (deps.hostId?.() ?? ''));
-    let cur = await refreshStatus();
+    const MOVED = '감시목록을 저장한 연결이 바뀌어 재시작하지 않았습니다.';
+    // (connection pinning) nothing follows on another connection than the list was written on: the write's result, r003 unknown
+    const leftEarly = () => ({ ok: r.ok, error: r.error, r003Restart: r.ok ? ('unknown' as const) : undefined, r003RestartError: r.ok ? MOVED : undefined, data: r.data });
+    if (moved()) return leftEarly();
+    // (Codex 29th re-review) a read of its own: its failure is the reason given with r003 'unknown'
+    let { s: cur, err: curErr } = await ownRead(R016_TIMEOUT);
+    if (moved()) return leftEarly();
     let collectorRestart: unknown = undefined;
     if (r.ok && cur?.collector?.running && (cur.collector.missing?.length || 0) > 0) {
       try {
-        const x = await cl().run(['collector', 'restart'], { timeoutMs: R016_SERVICE_TIMEOUT });
+        // (connection pinning) only on the connection the list was written on
+        const x = await cl().run(['collector', 'restart'], { timeoutMs: R016_SERVICE_TIMEOUT, ...(at?.sid !== undefined ? { pin: at.sid } : {}) });
         collectorRestart = x.ok ? x.data : { ok: false, error: x.error };
       } catch (e) {
         collectorRestart = { ok: false, error: errMsg(e) };
       }
-      cur = await refreshStatus();
+      ({ s: cur, err: curErr } = await ownRead(R016_TIMEOUT));
+      if (moved()) return { ...leftEarly(), data: r.data && collectorRestart !== undefined ? { ...r.data, collector_restart: collectorRestart } : r.data };
     }
     // [2026-12-01] what happened to r003 - the caller reports it and never restarts again by itself (Codex review: a second
     // restart path raced this one and could start a bot that was stopped on purpose)
@@ -942,6 +1002,8 @@ export function createControl(deps: ControlDeps) {
     // running true -> offer the restart, false -> not_running, a status that does not say -> unknown (no restart)
     const curRun = cur ? botRunningOf({ status: cur }) : null;
     if (r.ok) r003Restart = !cur || curRun === null ? 'unknown' : curRun === false ? 'not_running' : state.busy ? 'busy' : 'declined';
+    // (Codex 29th re-review) the reason of an 'unknown' from this first read
+    if (r003Restart === 'unknown') r003RestartError = cur ? 'r003 실행 여부를 알 수 없습니다 (상태에 실행 여부 없음).' : curErr;
     if (r.ok && curRun === true && !state.busy) {
       if (await confirm('감시 다시 시작', '새 감시목록을 바로 감시하려면 r003을 재시작해야 합니다.', '지금 재시작할까요? (보유 종목은 재시작 후에도 계속 매도 평가합니다)', '재시작')) {
         // [2026-12-01 Codex review] r003 may have been stopped while the dialog was open: look again, never start a stopped bot;
@@ -973,6 +1035,7 @@ export function createControl(deps: ControlDeps) {
     const chk = checkWatchRows(list);
     const bad = Object.entries(chk.rows)[0];
     if (chk.list || bad) return { ok: false, error: chk.list || `${Number(bad[0]) + 1}행: ${bad[1]}` };
+    const at = here(); // (connection pinning) before the confirmation: the connection it is about
     if (
       !(await confirm(
         '감시목록 저장',
@@ -983,8 +1046,8 @@ export function createControl(deps: ControlDeps) {
     ) {
       return { ok: false, cancelled: true };
     }
-    const at = here();
-    const r = await cl().run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], { stdin: watchlistStdin(list) });
+    // (connection pinning) the write goes only over the connection the confirmation was about
+    const r = await cl().run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], { stdin: watchlistStdin(list), pin: at.sid });
     return afterWatchlistWrite(r, at);
   });
   // [2026-11-27] per-method target symbols composed from the scan (server r031 / r016 `targets`): read the composition, change
@@ -1021,6 +1084,7 @@ export function createControl(deps: ControlDeps) {
     const host = deps.hostLabel();
     const myGen = gen; // bumped on every disconnect / run-mode switch
     const hostId = deps.hostId?.() ?? '';
+    const sid = client.sessionId(); // (connection pinning) the connection the composition is read / confirmed on
     const moved = (): string | null =>
       myGen !== gen || client !== cl() || deps.hostLabel() !== host || (deps.hostId?.() ?? '') !== hostId || !deps.isConnected()
         ? '확인한 뒤 연결이 바뀌어 적용하지 않았습니다. 다시 시도하세요.'
@@ -1060,10 +1124,11 @@ export function createControl(deps: ControlDeps) {
     const why = moved();
     if (why) return { ok: false, error: why };
     // the server checks the digest again inside its write lock: nothing changes between this check and the writes
-    const at = here();
+    const at = { gen: myGen, host: hostId, sid }; // (connection pinning) the connection the composition was read / confirmed on
     const r = await client.run<TargetsDoc & { watchlist?: WatchlistSetResult }>(['targets', 'apply', ...d, '--expect', c.digest], {
       timeoutMs: R016_SERVICE_TIMEOUT,
       guard: moved, // again at the moment the command is started (it may have waited in the queue)
+      pin: sid,
     });
     let after: { r003Restart?: string; r003RestartError?: string } = {};
     if (r.ok && r.data?.ok) {
@@ -1232,6 +1297,7 @@ export function createControl(deps: ControlDeps) {
     // [2026-11-11] the scan step mails its picks (g002 --notify-email) - nothing to send without the scan step
     if (o.email && stepOn('scan') && (name === 'postclose' || name === 'scan')) args.push('--email');
     // [2026-12-13] (Codex 14th re-review) the same reading of the bot as the app (a status without its running field = running)
+    const pin = cl().sessionId(); // (connection pinning) the connection the job was asked for (and its confirmation is about)
     if (!o.noConfirm && botRunningOf(state) === true) {
       const notes: string[] = [];
       if (name === 'backfill') notes.push('미수집일 수집(g001)은 날짜마다 KIS API를 많이 호출해 r003의 시세 조회와 호출 한도를 나눠 씁니다.');
@@ -1243,7 +1309,7 @@ export function createControl(deps: ControlDeps) {
         return { ok: false, cancelled: true };
       }
     }
-    const r = await cl().run(args, { timeoutMs: R016_JOB_TIMEOUT });
+    const r = await cl().run(args, { timeoutMs: R016_JOB_TIMEOUT, pin });
     return { ok: r.ok, error: r.error, data: r.data };
   });
   handle('ctl:jobStop', async (name: string) => {

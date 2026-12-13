@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.86_001: (Codex 29th re-review, user A) connection pinning: every r016 write goes only over the connection it was decided on (reads and the r003 stop excepted); status answers from another connection not applied; guardStart reuse / standby write / role switch pinned",
     "type=fix - v2.3.85_026: (Codex 28th re-review) decision reads take a newer successful status; queue refusal returns at once; watch-list restart pinned to the written connection; role write guarded; unknown carries its reason",
     "type=fix - v2.3.85_025: (Codex 27th re-review) start / restart not sent on another connection than its checks; the pre-read / re-check take a newer shown status and report their own failure",
     "type=fix - v2.3.85_024: (Codex 26th re-review) running-only restart reads again right before the command; reads after a command count only on the same SSH session; the pre-read timeout reports its own reason",
@@ -339,7 +340,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.85",
+  "version": "2.3.86",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -387,7 +388,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "026",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
