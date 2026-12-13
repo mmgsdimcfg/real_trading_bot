@@ -285,6 +285,8 @@ export function WatchWindow({ win }: { win: Win }) {
             ? `구성은 적용했지만 r003 재시작에 실패했습니다: ${res.r003RestartError || '알 수 없는 오류'}\n봇 제어 탭에서 재시작하세요.`
           : rr === 'unknown'
             ? '구성을 적용했습니다. r003 상태를 읽지 못해 재시작하지 않았습니다 - 봇 제어 탭에서 확인하세요.'
+          : rr === 'unconfirmed' // [2026-12-13] (Codex 20th re-review) the restart sent, the status after it not read
+            ? '구성을 적용하고 r003 재시작 요청을 보냈지만 상태로 실행을 확인하지 못했습니다 - 봇 제어 탭에서 확인하세요.'
           : rr === 'not_running'
             ? '구성을 적용했습니다 - 봇 감시목록과 매매 방식별 대상을 저장했습니다.\nr003 이 실행 중이 아니라 재시작하지 않았습니다 (다음 실행 때 반영).'
             : rr === 'busy'

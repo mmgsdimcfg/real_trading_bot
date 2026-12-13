@@ -190,6 +190,7 @@ describe('[2026-12-13] Codex 18th re-review: the emergency stop flow / the stop 
     expect(watchlistRestartNote('unknown')).toContain('상태를 읽지 못해 재시작하지 않았습니다');
     expect(watchlistRestartNote('failed', 'guard')).toContain('재시작에 실패했습니다: guard');
     expect(watchlistRestartNote('started')).toContain('재시작해');
+    expect(watchlistRestartNote('unconfirmed')).toContain('실행을 확인하지 못했습니다'); // (Codex 20th)
     expect(watchlistRestartNote('not_running')).toContain('실행 중이 아니라');
     expect(watchlistRestartNote(undefined)).toBe('r003 재시작 후 반영됩니다.');
   });

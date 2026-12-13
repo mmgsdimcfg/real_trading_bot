@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 20th re-review) a background read that never answers does not hold the stop's result and its
+ *   late answer is not shown over the newer one; a restart the status then shows failed (no new last_exit) -> r003Restart failed;
+ *   the status not read after the restart -> unconfirmed (not started)
  * - [2026-12-13] type=test - (Codex 19th re-review) a status read started before the stop and answered after it is not the stop's
  *   result (Windows: the stop ended the outside r003); a restart the bot ended right away -> watch-list r003Restart failed + reason
  * - [2026-12-13] type=test - (Codex 18th re-review) a stop judged by the status after it: an r003 outside the service left -> not ok;
@@ -32,7 +35,7 @@ type Handler = (args: string[]) => unknown;
 
 function host(h: Record<string, Handler>) {
   const calls: string[][] = [];
-  let last: { lastAction?: { message: string } } = {};
+  let last: { lastAction?: { message: string }; status?: { external_r003?: unknown[] } } = {};
   const client = R016Client.local(async (args) => {
     calls.push(args);
     const fn = h[args.slice(0, 2).join(' ')] || h[args[0]];
@@ -179,5 +182,51 @@ describe('[2026-12-13] main service() and the bot status read', () => {
     expect(h.sent('restart')).toBe(true);
     expect(r.r003Restart).toBe('failed');
     expect(r.r003RestartError).toContain('바로 종료');
+  });
+  it('a background read queued before the stop never answers in time: the stop result does not wait for it, its late answer is not shown (Codex 20th)', async () => {
+    const ext = { ...stopped, service: { available: true, active_state: 'inactive', backend: 'process' }, external_r003: [{ pid: 9 }] };
+    let stopping = false;
+    const late: (() => void)[] = [];
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host({
+      status: () => (stopping ? new Promise((res) => late.push(() => res(ext))) : stopped),
+      stop: async () => {
+        stopping = true;
+        void hRef.h!.control.refreshStatus(true);                   // a background read in flight, answered only much later
+        await new Promise((r) => setTimeout(r, 5));
+        stopping = false;
+        return { ok: true };
+      },
+    }));
+    const t0 = Date.now();
+    const r = await h.control.service('stop', {}, true);
+    expect(Date.now() - t0).toBeLessThan(3000);                    // the stop result did not wait for the old read
+    expect(r.ok).toBe(true);
+    expect(r.stopUnconfirmed).toBeUndefined();
+    late.splice(0).forEach((f) => f());                             // the old read answers now (before the stop: outside r003)
+    await new Promise((res) => setTimeout(res, 20));
+    expect(h.last().status?.external_r003).toEqual([]);           // the newer status stays shown
+  });
+  it('watch-list save -> restart -> the status shows failed without a new last_exit -> r003Restart failed (not "started")', async () => {
+    let n = 0;
+    const down = { ...stopped, service: { available: true, active_state: 'failed' } };
+    const h = host({ status: () => (n++ < 2 ? running : down), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    ui.answers.push(0, 0); // 저장, 재시작
+    const r = (await ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }])) as { ok: boolean; r003Restart?: string; r003RestartError?: string };
+    expect(h.sent('restart')).toBe(true);
+    expect(r.r003Restart).toBe('failed');
+    expect(r.r003RestartError).toContain('실행 중 아님');
+  });
+  it('watch-list save -> restart -> the status cannot be read after it -> r003Restart unconfirmed (not "started")', async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    const h = host({ status: () => (n++ < 2 ? running : fail), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    ui.answers.push(0, 0); // 저장, 재시작
+    const p = ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }]) as Promise<{ ok: boolean; r003Restart?: string }>;
+    await vi.advanceTimersByTimeAsync(60_000);
+    const r = await p;
+    expect(h.sent('restart')).toBe(true);
+    expect(r.r003Restart).toBe('unconfirmed');
+    expect(h.last().lastAction?.message).toContain('실행 확인 불가');
   });
 });

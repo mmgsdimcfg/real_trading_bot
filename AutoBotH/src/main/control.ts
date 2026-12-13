@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 20th re-review) the reads after a verb start their own status call (refreshStatus force) instead of
+ *   waiting behind one queued in the background lane, each bounded by the settle deadline; an answer older than one already shown is
+ *   not applied. A start / restart is judged by the status after it: up -> started, proven stopped -> exitedAfterStart, not known ->
+ *   startUnconfirmed (watch-list r003Restart 'unconfirmed')
  * - [2026-12-13] type=fix - (Codex 19th re-review) settle() first waits out a status read already in flight (started before the verb,
  *   it would describe the bot before it) and reads again; a start / restart the bot ended right away answers exitedAfterStart, and the
  *   watch-list restart reports it as failed (was "started")
@@ -351,6 +355,9 @@ export function createControl(deps: ControlDeps) {
   let state: ControlState = { status: null, busy: null };
   let timer: NodeJS.Timeout | null = null;
   let statusInFlight: Promise<R016Status | null> | null = null;
+  /** [2026-12-13] status reads in the order they started: an answer older than the one shown is not applied (Codex 20th re-review) */
+  let statusSeq = 0;
+  let statusShown = 0;
   /** connection generation: bumped by clear() (disconnect / run-mode switch) - answers of an older generation are dropped */
   let gen = 0;
 
@@ -362,10 +369,12 @@ export function createControl(deps: ControlDeps) {
   const confirm = (title: string, message: string, detail: string, okLabel: string) => confirmBox(deps.win(), title, message, detail, okLabel);
   const notConnected = () => `${deps.hostLabel()}에 연결되어 있지 않습니다.`;
 
-  /** `status` (coalesced: concurrent callers share one call). */
-  function refreshStatus(bg = false): Promise<R016Status | null> {
-    if (statusInFlight) return statusInFlight;
+  /** `status` (coalesced: concurrent callers share one call). force [2026-12-13]: a call of its own, started now (the reads after a
+   *  service verb must not take or wait for one started before it) */
+  function refreshStatus(bg = false, force = false): Promise<R016Status | null> {
+    if (statusInFlight && !force) return statusInFlight;
     const myGen = gen;
+    const mySeq = ++statusSeq;
     const p: Promise<R016Status | null> = (async () => {
       if (!deps.isConnected()) {
         push({ error: notConnected() });
@@ -375,11 +384,13 @@ export function createControl(deps: ControlDeps) {
         const r = await (bg ? cl().bg() : cl()).run<R016Status>(['status']);
         if (myGen !== gen) return null; // asked before a disconnect / host switch: the answer is about the old host
         if (!r.ok || !r.data) {
-          push({ error: r.error || 'status 실패' });
+          if (mySeq >= statusShown) push({ error: r.error || 'status 실패' });
           return null;
         }
         const prev = state.status;
         const s = r.data;
+        if (mySeq < statusShown) return s; // a newer read was shown already: this older answer is not applied
+        statusShown = mySeq;
         push({ status: s, statusAt: Date.now(), error: undefined });
         deps.onStatus?.(s);
         // service (re)started or stopped since the last status -> pending marks in the condition JSON changed
@@ -401,7 +412,7 @@ export function createControl(deps: ControlDeps) {
         }
         return s;
       } catch (e) {
-        if (myGen === gen) push({ error: errMsg(e) });
+        if (myGen === gen && mySeq >= statusShown) push({ error: errMsg(e) });
         return null;
       }
     })().finally(() => {
@@ -469,30 +480,29 @@ export function createControl(deps: ControlDeps) {
   /** [2026-12-01] (user 2026-12-01: every button's wait) was 2 s - a settled unit is seen up to a second sooner */
   const SETTLE_POLL_MS = 1000;
 
-  /** [2026-12-13] (Codex 19th re-review) a status read started after now: one already in flight (a poll / a background reload
-   *  started before the verb) is waited out and not used - it would describe the bot before the verb */
-  async function freshStatus(): Promise<R016Status | null> {
-    const old = statusInFlight;
-    if (old) await old.catch(() => null);
-    return refreshStatus();
+  /** [2026-12-13] (Codex 19th / 20th re-review) a status read of its own started now - one already in flight (a poll / a background
+   *  reload started before the verb, maybe queued behind other background reads) describes the bot before the verb and is neither
+   *  used nor waited for; the read is bounded by ms (queue wait included): null past it */
+  function freshStatus(ms: number): Promise<R016Status | null> {
+    return Promise.race([refreshStatus(false, true), sleep(Math.max(0, ms)).then(() => null)]);
   }
 
   async function settle(verb: ServiceVerb): Promise<R016Status | null> {
     const limit = Date.now() + (verb === 'stop' ? 100000 : 40000);
-    let s = await freshStatus();
+    let s = await freshStatus(limit - Date.now());
     while (Date.now() < limit) {
       const st = s?.service?.active_state;
       const transitional = st === 'activating' || st === 'deactivating' || s?.service?.sub_state === 'auto-restart';
       if (s && !transitional && (verb !== 'stop' || st !== 'active')) break;
       await sleep(SETTLE_POLL_MS);
-      if (!deps.isConnected()) break;
-      s = await refreshStatus();
+      if (!deps.isConnected() || Date.now() >= limit) break;
+      s = await freshStatus(limit - Date.now());
     }
     return s;
   }
 
   /** requireRunning [2026-12-01]: a restart only of an r003 that runs right now (read inside the busy section) - never a start */
-  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean; exitedAfterStart?: string }> {
+  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean; exitedAfterStart?: string }> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     if (!deps.isConnected()) return { ok: false, error: notConnected() };
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
@@ -582,7 +592,7 @@ export function createControl(deps: ControlDeps) {
         const until = Date.now() + START_CONFIRM_MS;
         while (Date.now() < until && deps.isConnected()) {
           await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, until - Date.now())));
-          after = (await refreshStatus()) || after;
+          after = (await freshStatus(Math.max(SETTLE_POLL_MS, until - Date.now()))) || after;
           if (after?.service?.active_state !== 'active' || exitAfterStart(cur, after, botRunningOf({ status: after }))) break;
         }
       }
@@ -600,20 +610,31 @@ export function createControl(deps: ControlDeps) {
         const ext = after?.external_r003?.length || 0;
         res = { ok: false, error: `정지 요청은 보냈지만 r003 이 아직 실행 중입니다${ext ? ` (서비스 밖 r003 ${ext}개 - 직접 종료해야 합니다)` : ` (현재 ${st})`}.`, data: res.data };
       }
-      if (verb !== 'stop' && (!res.ok || ended)) deps.forgetGuard?.(); // [2026-12-01] check the other host again next time
+      // (Codex 20th re-review) a start / restart without a new last_exit is judged by the status too: up -> started, proven
+      // stopped (inactive / failed) -> not running, not known -> unconfirmed (the command succeeding is not the bot running)
+      const upAfter = verb !== 'stop' && res.ok && !ended ? stopOutcome(after) : null;
+      const notUp = upAfter === 'stopped' ? `봇이 실행 중이 아닙니다 (현재 ${st})` : null;
+      if (verb !== 'stop' && (!res.ok || ended || notUp)) deps.forgetGuard?.(); // [2026-12-01] check the other host again next time
       const message = !res.ok
         ? res.error || '실패'
         : ended
           ? `${verb} 했지만 봇이 바로 종료했습니다 - ${lastExitText(ended)}`
-          : left === 'unknown'
+          : notUp
+            ? `${verb} 했지만 ${notUp}`
+            : upAfter === 'unknown'
+              ? `${verb} 요청 완료 - 상태로 실행을 확인하지 못함 (실행 확인 불가)`
+              : left === 'unknown'
             ? 'stop 요청 완료 - 상태로 정지를 확인하지 못함 (정지 확인 불가)'
             : alreadyStopped
               ? `stop 완료 - 요청 때 이미 정지 상태 (현재 ${st})`
               : `${verb} 완료 - 현재 ${st}`;
-      push({ lastAction: { verb, ok: res.ok && !ended, message, at: Date.now() } });
+      push({ lastAction: { verb, ok: res.ok && !ended && !notUp, message, at: Date.now() } });
       if (left === 'unknown') return { ...res, stopUnconfirmed: true };
       // (Codex 19th re-review) the command worked but the bot ended right away: the caller must not report it as running
-      return res.ok && ended ? { ...res, exitedAfterStart: lastExitText(ended) } : res;
+      if (res.ok && ended) return { ...res, exitedAfterStart: lastExitText(ended) };
+      if (notUp) return { ...res, exitedAfterStart: `실행 후 상태 ${st} (실행 중 아님)` };
+      if (upAfter === 'unknown') return { ...res, startUnconfirmed: true };
+      return res;
     } finally {
       push({ busy: null });
     }
@@ -761,7 +782,7 @@ export function createControl(deps: ControlDeps) {
     }
     // [2026-12-01] what happened to r003 - the caller reports it and never restarts again by itself (Codex review: a second
     // restart path raced this one and could start a bot that was stopped on purpose)
-    let r003Restart: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed' | undefined;
+    let r003Restart: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed' | 'unconfirmed' | undefined;
     let r003RestartError: string | undefined;
     // (Codex 16th re-review) the fresh status alone decides a restart (a stopped run's values must not restart a stopped bot);
     // running true -> offer the restart, false -> not_running, a status that does not say -> unknown (no restart)
@@ -774,7 +795,8 @@ export function createControl(deps: ControlDeps) {
         if (state.busy) r003Restart = 'busy';
         else {
           const s = await service('restart', {}, true, true);
-          r003Restart = s.ok && !s.exitedAfterStart ? 'started' : s.ok ? 'failed' : s.notRunning ? 'not_running' : s.notKnown ? 'unknown' : s.cancelled ? 'declined' : 'failed';
+          // (Codex 20th re-review) the restart sent but the status after it not read -> unconfirmed (not started)
+          r003Restart = s.ok && s.exitedAfterStart ? 'failed' : s.ok && s.startUnconfirmed ? 'unconfirmed' : s.ok ? 'started' : s.notRunning ? 'not_running' : s.notKnown ? 'unknown' : s.cancelled ? 'declined' : 'failed';
           if (s.ok && s.exitedAfterStart) r003RestartError = `재시작했지만 봇이 바로 종료했습니다 - ${s.exitedAfterStart}`;
           else if (!s.ok && !s.cancelled && !s.notRunning && !s.notKnown) r003RestartError = s.error;
         }

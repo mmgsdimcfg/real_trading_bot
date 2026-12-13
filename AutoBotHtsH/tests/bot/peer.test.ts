@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 20th re-review) peer:stop: a status read that never answers ends at the settle time (stopUnconfirmed)
  * - [2026-12-13] type=test - (Codex 19th re-review) peer:stop judged by the other host's status after it: an r003 outside its service
  *   left -> not ok; the status not read -> ok + stopUnconfirmed; stopped for sure -> ok
  * - [2026-12-13] type=test - (Codex 15th re-review) the post-close wait reads deps.botRunning (a status without its running field
@@ -37,7 +38,7 @@ function fakeHost(h: Record<string, Handler>) {
     calls.push(args);
     const fn = h[args.slice(0, 2).join(' ')] || h[args[0]];
     if (!fn) return { out: JSON.stringify({ ok: false, error: `invalid choice: ${args[0]}` }), err: '', code: 2 };
-    const v = fn(args);
+    const v = await fn(args); // [2026-12-13] a handler may answer late (a Promise)
     if (v instanceof Error) throw v;
     const o = v as { ok?: boolean };
     return { out: JSON.stringify(v), err: '', code: o.ok === false ? 3 : 0 };
@@ -397,5 +398,38 @@ describe('[2026-12-13] peer:stop judges the stop by the other host status after 
     const r = (await peerStop()({})) as { ok: boolean; stopUnconfirmed?: boolean };
     expect(r.ok).toBe(true);
     expect(r.stopUnconfirmed).toBeUndefined();
+  });
+  it('deactivating first, then inactive -> read again, ok and confirmed stopped (Codex 20th)', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      setup({ peer: { stop: () => ({ ok: true }), status: () => (++reads === 1 ? { ...down, service: { available: true, active_state: 'deactivating' } } : down) } });
+      dialogAnswer.response = 0;
+      let done: unknown;
+      void peerStop()({}).then((r) => (done = r));
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(done).toEqual(expect.objectContaining({ ok: true }));
+      expect((done as { stopUnconfirmed?: boolean }).stopUnconfirmed).toBeUndefined();
+      expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('a status read that never answers: the result comes at the settle time (30 s) - stopUnconfirmed, not a hang (Codex 20th)', async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      setup({ peer: { stop: () => ({ ok: true }), status: () => (++reads === 1 ? { ...down, service: { available: true, active_state: 'deactivating' } } : new Promise(() => undefined)) } });
+      dialogAnswer.response = 0;
+      let done: unknown;
+      void peerStop()({}).then((r) => (done = r));
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(done).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(done).toMatchObject({ ok: true, stopUnconfirmed: true });
+      expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

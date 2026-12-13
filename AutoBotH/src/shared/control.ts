@@ -6,6 +6,7 @@
  * - [2026-12-13] type=feat - (Codex 18th re-review) stopOutcome(after) / knownStopped(s): what a stop left (stopped / still running -
  *   the unit or an r003 outside it / not known); emergencyLockChanges + runEmergencyStop: the 비상 정지 flow (lock every live switch
  *   on or not read, then always the stop; result per part); watchlistRestartNote: what happened to r003 after a watch-list save
+ *   ([2026-12-13] Codex 20th re-review: + 'unconfirmed' = the restart sent, the status after it not read)
  * - [2026-12-13] type=feat - (Codex 17th re-review) emergencyLockText(res): the 비상 정지 lock result per key - locked (accepted) /
  *   refused (rejected with the reason) / failed - instead of one ok / failed for the whole write
  * - [2026-12-13] type=fix - (Codex 16th re-review) serviceButtons: stop / restart without a service state only for a running bot of an
@@ -767,6 +768,7 @@ export function watchlistRestartNote(rr: string | undefined, err?: string): stri
     case 'started': return 'r003 을 재시작해 새 감시목록으로 실행 중입니다.';
     case 'failed': return `r003 재시작에 실패했습니다: ${err || '알 수 없는 오류'} - 봇 제어 탭에서 재시작하세요.`;
     case 'unknown': return 'r003 상태를 읽지 못해 재시작하지 않았습니다 - 봇 제어 탭에서 확인하세요.';
+    case 'unconfirmed': return 'r003 재시작 요청은 보냈지만 상태로 실행을 확인하지 못했습니다 - 봇 제어 탭에서 확인하세요.';
     case 'not_running': return 'r003 이 실행 중이 아니라 다음 실행 때 반영됩니다.';
     case 'busy': return '다른 봇 작업이 진행 중이라 재시작을 묻지 않았습니다 - r003 재시작 후 반영됩니다.';
     default: return 'r003 재시작 후 반영됩니다.';

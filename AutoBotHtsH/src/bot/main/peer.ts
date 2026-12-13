@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 20th re-review) peer:stop: each status read after the stop is bounded by the settle time left
  * - [2026-12-13] type=fix - (Codex 19th re-review) peer:stop judges the stop by the other host's status after it (stopOutcome): an r003
  *   outside its service / the unit still up -> not ok "아직 실행 중"; the status not read or without proof -> ok + stopUnconfirmed
  * - [2026-11-10] type=feat - The other host (one KIS account, two places that can run r003): in local mode the Raspberry Pi over SSH
@@ -287,17 +288,21 @@ export function createPeer(deps: PeerDeps) {
       // unit is read again for a while); an r003 outside its service is left by a systemd stop
       const until = Date.now() + PEER_STOP_SETTLE_MS;
       let after: R016Status | null = null;
+      // [2026-12-13] (Codex 20th re-review) every read is bounded by what is left of the settle time (a slow / hung status read
+      // used to hold the result past it), and no sleep runs past it
       for (;;) {
+        const rest = until - Date.now();
+        if (rest <= 0) break;
         try {
-          const s = await pc.client.run<R016Status>(['status']);
-          after = s.ok && s.data ? s.data : null;
+          const s = await Promise.race([pc.client.run<R016Status>(['status'], { timeoutMs: rest }), sleep(rest).then(() => null)]);
+          after = s && s.ok && s.data ? s.data : null;
         } catch {
           after = null;
         }
         const st = after?.service?.active_state;
         const moving = st === 'activating' || st === 'deactivating' || after?.service?.sub_state === 'auto-restart';
         if (!moving || Date.now() >= until) break;
-        await sleep(1000);
+        await sleep(Math.min(1000, Math.max(0, until - Date.now())));
       }
       const left = stopOutcome(after);
       if (left === 'still_running') {

@@ -636,6 +636,10 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   외부 r003 없음 + auto-restart 아님. 부분 `status` 는 정지 확인 불가, auto-restart 는 실행 중. 정지 뒤 판단은 명령 전에 시작된 조회를 쓰지
   않는다. 상대 호스트 정지(`peer:stop`)도 정지 뒤 그쪽 `status` 로 판단한다. 재시작 직후 봇이 바로 끝나면 감시목록 결과는 `failed` + 사유.
   서버 변경 없음.
+  (2026-12-13 재검토 20) 앱(2.3.85_018 / 1.1.67_005): 명령 뒤 상태 조회는 앞서 걸린 조회(백그라운드 줄 포함)를 기다리지 않고 새로
+  시작하며, 정해진 대기 시간(정지 100초 / 그 밖 40초, 상대 호스트 정지 30초)을 넘기지 않는다. 늦게 온 옛 조회 결과는 화면에 적용하지
+  않는다. 실행 / 재시작은 `last_exit` 가 없어도 뒤 `status` 로 판단한다 - 서비스가 inactive / failed 면 실패, 상태를 못 읽으면 실행 확인
+  불가(감시목록 결과 `unconfirmed`). 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.
