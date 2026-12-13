@@ -207,9 +207,8 @@ class R016SwingTest(unittest.TestCase):
             out, _ = r016.swing_selection(root, days[-1])
             self.assertEqual([e["code"] for e in out], ["000002", "000001"])
 
-    @unittest.skipUnless(sys.platform == "win32", "case-insensitive file names (as glob) on Windows only")
-    def test_an_upper_case_daily_file_is_data_on_windows(self):
-        # (Codex 46th re-review) the folder check keeps glob's platform case rule
+    def test_an_upper_case_daily_file_follows_the_platform_case_rule(self):
+        # (Codex 46th / 47th re-review) the folder check keeps glob's platform case rule: data on Windows, not on POSIX
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
             days = _days(22)
@@ -219,7 +218,10 @@ class R016SwingTest(unittest.TestCase):
                 (root / d / "000100_X_DAILY.CSV").write_text("date\n", encoding="utf-8")
             self._pick(root, days[-1], ["000002"])
             out, _ = r016.swing_selection(root, days[-1])
-            self.assertEqual([e["code"] for e in out], ["000002"])   # 21 data days: the oldest pick is out
+            if sys.platform == "win32":
+                self.assertEqual([e["code"] for e in out], ["000002"])             # 21 data days: the oldest pick is out
+            else:
+                self.assertEqual([e["code"] for e in out], ["000002", "000001"])   # 2 data days only
 
     def test_selection_without_a_scan_date_still_gives_the_swing_list(self):
         # (Codex 42nd re-review) r004 without a scan_date header: the swing list up to today, no method lists
