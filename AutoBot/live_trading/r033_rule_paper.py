@@ -105,6 +105,8 @@ def open_codes_in(path: Path) -> set[str]:
                 rec = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(rec, dict):         # [2026-12-13 Codex] a null / list line is not a record
+                continue
             code = str(rec.get("code") or "").zfill(6)
             if not code or not code.isdigit():
                 continue
@@ -310,6 +312,8 @@ class RulePaperRunner:
                 try:
                     rec = json.loads(line)
                 except ValueError:
+                    continue
+                if not isinstance(rec, dict):     # [2026-12-13 Codex] a null / list line is not a record
                     continue
                 code = str(rec.get("code") or "").zfill(6)
                 if not code or not code.isdigit():
@@ -906,12 +910,16 @@ class RulePaperGroup:
     """[2026-12-13] (Codex review) the day's rule paper books r003 runs together, as one runner: the current variant's runner first,
     then a close-only runner per other variant book that still holds open positions (the variant changed during the day).
     Reads go to the first runner (close_only, nxt, targets ...), attribute writes go to every runner (r003 sets the sessions, the
-    targets and the quote source); a symbol reaches the extra runners only while they hold it."""
+    targets and the quote source); a symbol reaches the extra runners only while they hold it.
+    [2026-12-13] (Codex / Antigravity re-review) each runner's call is isolated (an error is logged, the next book still gets its
+    exits / day close), and the first runner does not buy a symbol another book still holds (one paper exposure per symbol)."""
 
     def __init__(self, runners: list["RulePaperRunner"]) -> None:
         object.__setattr__(self, "runners", list(runners))
 
     def __getattr__(self, name: str):
+        if name == "runners":                 # not set yet (copy / pickle): no recursion through __getattr__
+            raise AttributeError(name)
         return getattr(self.runners[0], name)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -925,6 +933,15 @@ class RulePaperGroup:
             out.update(r.positions)
         return out
 
+    def _each(self, what: str, call) -> list:
+        out = []
+        for r in self.runners:
+            try:
+                out.append(call(r))
+            except Exception as exc:
+                r._safe_log(f"{TAG} {what} error ({r.variant}): {type(exc).__name__}: {exc}")
+        return out
+
     def _holder(self, code: str) -> "RulePaperRunner":
         norm = str(code).zfill(6)
         for r in self.runners:
@@ -934,30 +951,41 @@ class RulePaperGroup:
 
     def on_symbol(self, code: str, *args, **kwargs) -> None:
         norm = str(code).zfill(6)
-        self.runners[0].on_symbol(code, *args, **kwargs)
-        for r in self.runners[1:]:
-            if norm in r.positions:
+        first, extra = self.runners[0], self.runners[1:]
+        other_holds = any(norm in r.positions for r in extra)
+        for r in self.runners:
+            if r is first and other_holds and norm not in first.positions:
+                continue                        # another book holds it: no second paper position of the symbol
+            if r is not first and norm not in r.positions:
+                continue
+            try:
                 r.on_symbol(code, *args, **kwargs)
+            except Exception as exc:
+                r._safe_log(f"{TAG} {norm} on_symbol error ({r.variant}): {type(exc).__name__}: {exc}")
 
     def on_symbol_no_frame(self, code: str, *args, **kwargs) -> None:
         norm = str(code).zfill(6)
-        for r in self.runners:
-            if norm in r.positions:
-                r.on_symbol_no_frame(code, *args, **kwargs)
+        self._each("on_symbol_no_frame", lambda r: r.on_symbol_no_frame(code, *args, **kwargs) if norm in r.positions else None)
 
     def _feed_price(self, code: str, now: datetime, nxt_tradeable: bool) -> float | None:
-        return self._holder(code)._feed_price(code, now, nxt_tradeable)
+        norm = str(code).zfill(6)
+        for r in [x for x in self.runners if norm in x.positions] or self.runners[:1]:
+            try:
+                px = r._feed_price(code, now, nxt_tradeable)
+            except Exception:
+                px = None
+            if px is not None:
+                return px
+        return None
 
     def poll_orphans(self, *args, **kwargs) -> None:
-        for r in self.runners:
-            r.poll_orphans(*args, **kwargs)
+        self._each("orphan poll", lambda r: r.poll_orphans(*args, **kwargs))
 
     def session_close(self, now: datetime, final: bool = False) -> int:
-        return sum(int(r.session_close(now, final=final) or 0) for r in self.runners)
+        return sum(int(n or 0) for n in self._each("session close", lambda r: r.session_close(now, final=final)))
 
     def write_status(self, now: datetime, force: bool = False) -> None:
-        for r in self.runners:
-            r.write_status(now, force=force)
+        self._each("write status", lambda r: r.write_status(now, force=force))
 
 
 def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False, config: Any = None,
@@ -988,7 +1016,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         if not buys and not cur_open and not other_open:
             return None
         if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
-            log(f"{TAG} 규칙 가상 매매 꺼짐 ({variant}) - 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
+            held = ", ".join(f"{v} {len(c)}종목" for v, c in ((variant, cur_open), (other_variant, other_open)) if c)
+            log(f"{TAG} 규칙 가상 매매 꺼짐 - 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS): {held}")
             return None
         if not buys and cur_open and mode != "live":   # [2026-12-13] live mode already logged its own close-only line above
             log(f"{TAG} rule paper off ({variant}) - closing today's open paper position(s) only")
@@ -1017,19 +1046,26 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             return r
 
         runners: list[RulePaperRunner] = []
+
+        def _add(v: str, close_only: bool) -> None:
+            # [2026-12-13 Codex re-review] one book that cannot be opened does not take the other book down with it
+            try:
+                runners.append(_build(v, close_only))
+            except Exception as exc:
+                log(f"{TAG} init failed ({v}), that book is not run: {type(exc).__name__}: {exc}")
+
         if buys or cur_open:
-            runners.append(_build(variant, close_only=not buys))
+            _add(variant, close_only=not buys)
+            if buys and runners:
+                log(f"{TAG} paper mode enabled ({variant}, 가상 단독, 주문 없음) | out={runners[0].out_path}")
         # [2026-12-13] (Codex review) the variant changed during the day with the other book still open: that book gets its own
         # close-only runner (exits, orphan stops, day close), beside the current one - it is never left without a runner
         if other_open:
             log(f"{TAG} 조건값 변경 - 이전 조건값({other_variant}) 가상 장부의 열린 보유 {len(other_open)}종목은 청산만 "
                 f"({','.join(sorted(other_open))})")
-            runners.append(_build(other_variant, close_only=True))
-        if buys:
-            log(
-                f"{TAG} paper mode enabled ({variant}, 가상 단독, 주문 없음) "
-                f"| out={runners[0].out_path}"
-            )
+            _add(other_variant, close_only=True)
+        if not runners:
+            return None
         return runners[0] if len(runners) == 1 else RulePaperGroup(runners)
     except Exception as exc:
         log(f"{TAG} init failed, rule paper disabled: {type(exc).__name__}: {exc}")

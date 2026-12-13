@@ -22,7 +22,8 @@ Update log format (append only):
 Update log:
 - [2026-12-13] type=feat owner=claude
     summary: (Codex 재검토) r003_running.json 에 "live_orders": {"edge", "vwap"} - 이 실행이 실제로 켠 실주문 (설정 + dry-run +
-      체결 장부). Edge / VWAP 실주문 준비 뒤 스냅샷을 다시 쓴다. 앱이 VWAP 실전 / 가상 표시에 쓴다
+      체결 장부). Edge / VWAP 실주문 준비 뒤 스냅샷을 다시 쓴다. 앱이 VWAP 실전 / 가상 표시에 쓴다. 다시 써도 started_at 은 그 실행의
+      첫 값, 쓰기 실패는 매 턴 다시 시도 (_retry_running_snapshot)
     impact: 기록만 (매매 무변경)
     compatibility: backward-compatible (스냅샷 키 추가)
 - [2026-12-13] type=fix owner=claude
@@ -8825,10 +8826,17 @@ def _buy_condition_state_snapshot() -> dict[str, str]:
 # [2026-12-13] (Codex review) the real-order side strategies this run really started with (_edge_live_setup / _vwap_live_setup
 # "enabled": settings + dry-run + fills ledger) - written into r003_running.json "live_orders" once they are set up ({} before)
 _RUN_LIVE_ORDERS: dict[str, bool] = {}
+# [2026-12-13] (Codex re-review) one started_at per run (a rewrite keeps it - TradesView cuts the day's log at it), and a failed
+# write is tried again each loop turn (_retry_running_snapshot) with the last arguments
+_RUN_SNAPSHOT: dict = {"started_at": None, "args": None, "retry": False}
 
 
-def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, code_count: int) -> None:
-    """r003_running.json: what this process actually runs with (not what the editable files say now)."""
+def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, code_count: int) -> bool:
+    """r003_running.json: what this process actually runs with (not what the editable files say now). False = not written
+    (tried again by _retry_running_snapshot)."""
+    _RUN_SNAPSHOT["args"] = {"dry_run": dry_run, "env_dv": env_dv, "watch_file": watch_file, "code_count": code_count}
+    if not _RUN_SNAPSHOT["started_at"]:
+        _RUN_SNAPSHOT["started_at"] = datetime.now().isoformat(timespec="seconds")
     try:
         import r001_define_config as _r001
         try:
@@ -8837,7 +8845,7 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
             wl_mtime = None
         payload = {
             "pid": os.getpid(),
-            "started_at": datetime.now().isoformat(timespec="seconds"),
+            "started_at": _RUN_SNAPSHOT["started_at"],
             "dry_run": bool(dry_run),
             "env_dv": env_dv,
             "risk_profile": (os.environ.get("AUTO_TRADING_RISK_PROFILE") or os.environ.get("RISK_PROFILE") or "neutral"),
@@ -8860,7 +8868,20 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
         os.replace(tmp, R003_RUNNING_SNAPSHOT_PATH)
     except Exception as exc:  # never let bookkeeping stop trading
-        log(f"  [R003 SNAP   ] WARN running snapshot not written: {exc}")
+        if not _RUN_SNAPSHOT["retry"]:          # once per failure streak (tried again every turn)
+            log(f"  [R003 SNAP   ] WARN running snapshot not written (retried each turn): {exc}")
+        _RUN_SNAPSHOT["retry"] = True
+        return False
+    if _RUN_SNAPSHOT["retry"]:
+        log("  [R003 SNAP   ] running snapshot written (after a failed write)")
+    _RUN_SNAPSHOT["retry"] = False
+    return True
+
+
+def _retry_running_snapshot() -> None:
+    """[2026-12-13] a snapshot write that failed (e.g. the live_orders rewrite) is tried again - called once per loop turn"""
+    if _RUN_SNAPSHOT["retry"] and _RUN_SNAPSHOT["args"]:
+        _write_running_snapshot(**_RUN_SNAPSHOT["args"])
 
 
 def _write_last_exit(reason: str, detail: str = "", code: int = 0) -> None:
@@ -10296,6 +10317,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     log(f"  [VWAP PAPER  ] orphan poll error: {exc}")
                 vwap_paper.write_status(datetime.now())
 
+            _retry_running_snapshot()   # [2026-12-13] (Codex re-review) a failed r003_running.json write, tried again
             # [2026-12-11] Rule paper: orphan stops + status file
             if rule_paper is not None and (is_regular_session(current_dt)
                                            or (getattr(rule_paper, "nxt", False) and is_nxt_session(current_dt))):

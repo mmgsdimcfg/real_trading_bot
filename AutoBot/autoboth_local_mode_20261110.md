@@ -540,6 +540,11 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (실주문 준비 뒤 스냅샷을 다시 씀, 그 전 / 옛 r003 은 `{}` / 없음). 앱(2.3.83_003 / 1.1.64_003): 봇 실행 중 `live_orders.vwap=false` 면
   VWAP = 가상 매매, `AUTO_SELL_MODE` 가 all 이 아니어도 VWAP = 가상 매매 (실전 카드에 사유 표시), `AUTO_SELL_MODE` 실행값이 없으면 확인 불가.
   규칙 가상: 오늘 다른 조건값 장부에 열린 보유가 있으면 그 장부도 청산 전용 러너로 같이 돈다(r033 `RulePaperGroup`).
+  (2026-12-13 재검토) 스냅샷을 다시 써도 `started_at` 은 그 실행의 첫 값, 쓰기 실패는 매 턴 다시 시도. 앱(2.3.83_004 / 1.1.64_004):
+  봇 실행 중에는 실행값(`AUTO_SELL_MODE` running, `live_orders`)으로 판정 - 실주문이 나가는 동안은 저장값만 바뀌어도 '실전'(재시작 대기),
+  `live_orders.vwap=false` 는 실행 설정이 실전을 허용했을 때만 dry-run / 체결 장부 거부로 보고 재시작 후 판정에도 적용(r003.env 의 dry_run 이
+  꺼져 있으면 제외). `AUTO_SELL_MODE` 실행값 미보고 = VWAP 실전 / 가상 모두 확인 불가. `RulePaperGroup`: 장부별 예외 격리, 다른 장부가
+  보유한 종목은 현재 장부가 새로 사지 않음, 형식이 깨진 장부 줄(null 등)은 건너뜀, 한 장부를 못 열어도 다른 장부는 돈다.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

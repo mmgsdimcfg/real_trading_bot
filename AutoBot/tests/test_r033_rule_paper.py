@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 import pandas as pd
 
@@ -342,7 +343,8 @@ class TestR033RulePaper(unittest.TestCase):
             grp.on_symbol("010060", "x")
             grp.on_symbol("000020", "y")
             grp.on_symbol_no_frame("010060", "x")
-            self.assertEqual(calls, [("extended", "010060"), ("normal", "010060"), ("extended", "000020"), ("normal_nf", "010060")])
+            # [2026-12-13] the current book does not buy a symbol the other book still holds (one paper exposure per symbol)
+            self.assertEqual(calls, [("normal", "010060"), ("extended", "000020"), ("normal_nf", "010060")])
             calls.clear()
             self.assertEqual(grp.session_close(datetime(2026, 12, 11, 15, 20), final=True), 2)
             self.assertEqual(calls, [("extended_close", "True"), ("normal_close", "True")])
@@ -350,9 +352,65 @@ class TestR033RulePaper(unittest.TestCase):
             paper = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
             self.assertIsInstance(paper, r033.RulePaperGroup)
             self.assertEqual([(r.variant, r.close_only) for r in paper.runners], [("extended", False), ("normal", True)])
-            # OFF with METHOD_OFF_HOLDS: nothing is run, as before
+            # OFF with METHOD_OFF_HOLDS: nothing is run, as before - the log names the books that are held
             cfg.RULE_PAPER_MODE = "off"
-            self.assertIsNone(r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False))
+            logs.clear()
+            self.assertIsNone(r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=False))
+            self.assertTrue(any("extended 1종목" in m and "normal 1종목" in m for m in logs))
+
+    def test_group_isolates_each_book_and_skips_bad_lines(self):
+        """[2026-12-13] (Codex / Antigravity re-review) an error in one book does not skip the other book's calls; a JSON line that
+        is not an object (null) does not stop the scan or the restore; one book that cannot be opened leaves the other running"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = type("Cfg", (), {"TRADING_STRATEGY_MODE": "normal", "RULE_TRADE_VARIANT": "extended", "RULE_PAPER_MODE": "paper",
+                                   "RULE_BUY_ENABLED": True, "DAY_CLOSE_ENABLED": True, "METHOD_OFF_HOLDS": True,
+                                   "MAX_ORDER_AMOUNT_KRW": 500_000, "TRADE_COOLDOWN_MINUTES": 0, "TICK_DATA_DIR": tmp})()
+            for v, code in (("normal", "010060"), ("extended", "005930")):
+                (out_dir / f"{r033.FILE_PREFIX}_{v}_paper_20261211.jsonl").write_text(
+                    "null" + chr(10) + "[1, 2]" + chr(10) +
+                    '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "' + code + '", "name": "x", "price": 10310.0, '
+                    '"qty": 10, "session": "regular", "nxt": false}' + chr(10), encoding="utf-8")
+            self.assertEqual(r033.open_codes_in(out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl"), {"010060"})
+            logs: list[str] = []
+            grp = r033.make_runner(cfg, out_dir, "20261211", logs.append)
+            self.assertIsInstance(grp, r033.RulePaperGroup)
+            self.assertEqual(set(grp.positions), {"010060", "005930"})          # both books restored past the bad lines
+            first, second = grp.runners
+
+            def boom(*_a, **_k):
+                raise RuntimeError("x")
+
+            closed: list[str] = []
+            first.session_close = boom
+            first.poll_orphans = boom
+            first.on_symbol = boom
+            second.session_close = lambda now, final=False: closed.append("close") or 1
+            second.poll_orphans = lambda *a, **k: closed.append("orphans")
+            self.assertEqual(grp.session_close(datetime(2026, 12, 11, 15, 20), final=True), 1)
+            grp.poll_orphans(datetime(2026, 12, 11, 10, 0), datetime(2026, 12, 11, 10, 0), None)
+            grp.on_symbol("005930", "x")                                         # an error in the first book is logged
+            self.assertEqual(closed, ["close", "orphans"])
+            self.assertTrue(any("session close error (extended)" in m for m in logs))
+            self.assertTrue(any("on_symbol error (extended)" in m for m in logs))
+            # the skip fallback price: the holding book's price, also when it is the second one
+            first._feed_price = lambda *a: None
+            second._feed_price = lambda *a: 10_400.0
+            self.assertEqual(grp._feed_price("010060", datetime(2026, 12, 11, 10, 0), False), 10_400.0)
+            # one book that cannot be opened: the other book still runs
+            real = r033.RulePaperRunner
+
+            def picky(*a, **k):
+                if k.get("variant") == "extended":
+                    raise OSError("locked")
+                return real(*a, **k)
+
+            logs.clear()
+            with mock.patch.object(r033, "RulePaperRunner", picky):
+                only = r033.make_runner(cfg, out_dir, "20261211", logs.append)
+            self.assertIsInstance(only, real)
+            self.assertEqual(only.variant, "normal")
+            self.assertTrue(any("init failed (extended)" in m for m in logs))
 
 
 if __name__ == "__main__":

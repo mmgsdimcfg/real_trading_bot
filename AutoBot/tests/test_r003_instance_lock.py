@@ -101,6 +101,27 @@ class SnapshotTests(unittest.TestCase):
                 with mock.patch.dict(r003._RUN_LIVE_ORDERS, {"edge": False, "vwap": False}):
                     r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1)
                     self.assertEqual(json.loads(snap.read_text(encoding="utf-8"))["live_orders"], {"edge": False, "vwap": False})
+
+    def test_snapshot_rewrite_keeps_started_at_and_a_failed_write_is_retried(self):
+        """[2026-12-13] (Codex re-review) one started_at per run; a failed write is tried again by the loop"""
+        with tempfile.TemporaryDirectory() as td:
+            snap = Path(td) / "r003_running.json"
+            wl = Path(td) / "r004.txt"
+            wl.write_text("005930,x\n", encoding="utf-8")
+            state = {"started_at": "2026-12-14T08:00:00", "args": None, "retry": False}
+            with mock.patch.object(r003, "R003_RUNNING_SNAPSHOT_PATH", snap), mock.patch.dict(r003._RUN_SNAPSHOT, state), \
+                    mock.patch.dict(r003._RUN_LIVE_ORDERS, {}, clear=True):
+                self.assertTrue(r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1))
+                r003._RUN_LIVE_ORDERS.update(edge=False, vwap=False)
+                with mock.patch.object(r003.os, "replace", side_effect=OSError("locked")):
+                    self.assertFalse(r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1))
+                self.assertTrue(r003._RUN_SNAPSHOT["retry"])
+                self.assertEqual(json.loads(snap.read_text(encoding="utf-8"))["live_orders"], {})   # the old file stays
+                r003._retry_running_snapshot()
+                data = json.loads(snap.read_text(encoding="utf-8"))
+                self.assertEqual(data["live_orders"], {"edge": False, "vwap": False})
+                self.assertEqual(data["started_at"], "2026-12-14T08:00:00")
+                self.assertFalse(r003._RUN_SNAPSHOT["retry"])
                 # another pid's file is left alone
                 snap.write_text(json.dumps({"pid": 1}), encoding="utf-8")
                 r003._remove_running_snapshot()
