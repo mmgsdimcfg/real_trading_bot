@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, offHoldings, offHoldingsKo, ruleModeOf } from '../src/renderer/src/components/MethodCards';
 import { liveNotes, runNotes, runStartMs, runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../src/shared/methodUnits';
-import { rulePaperModeLine, runningStatusOf, strategyModeKo, strategyModes } from '../src/shared/strategy';
+import { botRunningOf, rulePaperModeLine, runningStatusOf, strategyModeKo, strategyModes } from '../src/shared/strategy';
 
 const u = (key: UnitKey, switchOn: boolean | null): UnitInfo =>
   ({ key, method: key.startsWith('rule') ? 'rule' : key.startsWith('edge') ? 'edge' : 'vwap', mode: key.endsWith('live') ? 'live' : 'paper', switchOn, locked: '', entryStored: null, entryRunning: null, state: 'stop', stateKo: '' }) as UnitInfo;
@@ -564,5 +564,34 @@ describe('[2026-12-13] review 12: a status without its running field is read as 
     expect(runningStatusOf({ ...day, status: { running: false } as never })).toEqual({ anyRun: true, snapRun: false, mayRun: false });
     expect(runningStatusOf({ ...day, status: { running: true } as never })).toEqual({ anyRun: true, snapRun: true, mayRun: true });
     expect(runningStatusOf(day)).toEqual({ anyRun: true, snapRun: false, mayRun: true });
+  });
+});
+
+describe('[2026-12-13] review 13: the cards, the timeline and the summary read the bot the same way (A plan)', () => {
+  const day = { ...vwapLiveDay, rulePaperMode: m('paper') };
+  it('botRunningOf: running / stopped / not known', () => {
+    expect(botRunningOf({ ...day, status: { running: true } as never })).toBe(true);
+    expect(botRunningOf({ ...day, status: { running: false } as never })).toBe(false);
+    expect(botRunningOf({ ...day, status: {} as never })).toBe(true);           // a status without running, running values reported
+    const none = Object.fromEntries(Object.entries(day).map(([k, v]) => [k, { ...(v as object), running: null, pending: false }]));
+    expect(botRunningOf({ ...(none as object), status: {} } as never)).toBeNull();   // a status that says nothing
+    expect(botRunningOf(day)).toBeNull();                                          // no status yet
+  });
+  it('(Codex 13th M1) a status without running in a dry-run: the card says dry-run as the summary (was botoff)', () => {
+    const c = { ...day, ruleBuy: m('true'), status: { dry_run: true } as never };
+    const r = card(c, 'rule', botRunningOf(c));
+    expect(r.units.some((u) => u.state === 'botoff')).toBe(false);
+    expect(r.cm.mode).toBe('live_idle');
+    expect(r.banner.sub).toMatch(/주문 안 함 \(dry-run\)/);
+    expect(strategyModeKo(strategyModes(c).rule)).toBe('주문 안 함 (dry-run)');
+  });
+  it('(Codex 13th M2) an unreported VWAP limit is not known with and without the running field; the run’s live_orders still wins', () => {
+    const base = { ...vwapLiveDay, vwapLiveLimits: vwapLim(50_000, null), vwapExit: vwapEx };
+    const ko = (st: object) => strategyModeKo(strategyModes({ ...base, status: st as never }).vwap);
+    expect(ko({})).toBe('확인 안 됨');
+    expect(ko({ running: true })).toBe('확인 안 됨');
+    const lo = { snapshot: { live_orders: { edge: false, vwap: true, vwap_refused: '' } } };
+    expect(ko(lo)).toBe(ko({ running: true, ...lo }));
+    expect(ko(lo)).toMatch(/실제/);
   });
 });

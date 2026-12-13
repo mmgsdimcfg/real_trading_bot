@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) bot running / stopped / not known from botRunningOf (shared/strategy),
+ *   the same reading as the summary: a status without its running field is the running bot's (was: !!status.running = stopped)
  * - [2026-12-12] type=feat - (user) Edge AI exits: the paper buys' fixed tp / sl (status label, server EDGE_PAPER_EXIT_*) next to the
  *   live orders' learned label
  * - [2026-12-12] type=feat - (user) Edge AI exits: the paper trailing rule (status trail) next to the live orders' learned label
@@ -41,7 +43,7 @@ import { fmtKstTime } from '../../../shared/time';
 import { peek, put } from '../dataCache';
 import { showCode, staysHere, syncCode } from '../showCode';
 import { reasonKo } from '../../../shared/reasonKo';
-import { TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, sideExitKo, type TradeStrategy } from '../../../shared/strategy';
+import { TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, botRunningOf, strategyModeKo, strategyModes, strategyOfTrade, strategySummary, sideExitKo, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, STAGE_ROWS, type SideStrategy } from '../../../shared/strategyEvents';
 import type { StrategyEvalRowX } from '../../../shared/sideTimeline';
 import {
@@ -172,7 +174,8 @@ export function MethodView() {
   const swBusy = false;
 
   const modes = useMemo(() => strategyModes(control), [control]);
-  const botRunning = control.status ? !!control.status.running : null;
+  // [2026-12-13] (user A plan, Codex 13th re-review) the same reading as the summary (a status without running = the running bot's)
+  const botRunning = botRunningOf(control);
   // what the bot itself said about its real-order strategies today (start line / block line), newest per strategy
   // [2026-12-13, Codex review 5] only this run's lines (an earlier run of the day said what IT started with)
   const runStart = runStartMs(control.status);

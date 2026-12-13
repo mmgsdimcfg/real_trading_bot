@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) botRunningOf: the cards / the timeline / the summary share one reading
+ *   (running / stopped / not known); strategyModes reads a status without its running field as the running bot's in every value
+ *   (an unreported limit = not known)
  * - [2026-12-13] type=fix - (Codex 12th re-review) runningStatusOf: one reading of "the bot runs" for strategyModes and rulePaperModeLine -
  *   a status without its running field beside reported running values is a running bot's (its applied_state_known / dry_run /
  *   snapshot apply: not the last run's values, not the next start's dry-run)
@@ -159,6 +162,14 @@ export function runningStatusOf(c: Parameters<typeof strategyModes>[0]): { anyRu
   return { anyRun, snapRun, mayRun: st?.running !== false && (st?.running === true || anyRun) };
 }
 
+/** [2026-12-13] (user A plan, Codex 13th re-review) the cards / the timeline / the summary read the bot the same way: true = a
+ *  running bot's status (status.running true, or a status without its running field beside reported running values), false =
+ *  stopped (status.running false), null = not known (no status yet / a status that says nothing) */
+export function botRunningOf(c: Parameters<typeof strategyModes>[0]): boolean | null {
+  if (c.status?.running === false) return false;
+  return runningStatusOf(c).snapRun ? true : null;
+}
+
 export function strategyModes(
   c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>
     & Partial<Pick<ControlState, 'edgeLiveLimits' | 'vwapLiveLimits' | 'vwapExit'>> & { status?: ControlState['status'] },
@@ -166,9 +177,11 @@ export function strategyModes(
   opts: { vwapOff?: boolean } = {},
 ): Record<TradeStrategy, StrategyModeInfo> {
   const st = c.status;
-  const botRun = st?.running === true;
-  // (Codex 12th re-review) a status without its running field beside reported running values describes a running bot too
+  // (Codex 12th re-review) a status without its running field beside reported running values describes a running bot too;
+  // (Codex 13th re-review, user A plan) its values are read as the running bot's everywhere (val / num / unk too: an unreported
+  // limit is not known, not the stored one)
   const { snapRun, anyRun } = runningStatusOf(c);
+  const botRun = snapRun;
   // [2026-12-13, Codex re-review] the bot runs but its own snapshot is not there (an older r003 / the first seconds after a start):
   // the running values are not known - nothing is claimed (not the stored settings in their place)
   if (snapRun && st?.applied_state_known === false) {

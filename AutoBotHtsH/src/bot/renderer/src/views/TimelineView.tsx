@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) bot running / stopped / not known from botRunningOf (shared/strategy),
+ *   the same reading as the summary: a status without its running field is the running bot's (was: !!status.running = stopped)
  * - [2026-12-13] type=fix - (user 2026-12-13: loading a past day added the replay controls and moved the top row) the top row is a
  *   grid: method picker on the left and the date menu on the right never move; the rule notes sit between them; the replay controls
  *   (실시간으로, ⏮ ... 전체) take the middle when everything fits on one row (measured), else a row of their own below
@@ -133,7 +135,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
-import { strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
+import { botRunningOf, strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, entryClosedAt, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
 import { methodMembership, parseDayTargets, runNotes, runStartMs, type MethodTargets } from '../../../shared/methodUnits';
 import { defaultTimelineMethod, evalRowFields, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
@@ -551,7 +553,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   // method tab lists only its targets
   // [2026-12-05] (user 2026-12-05: the 12/04 rule list differed from the 12/04 watchlist) a past day / a replay uses the lists the
   // bot traded with THAT day (r016 `targets history`), not today's (composed after the close for the next day). Live today: as before
-  const botRunningX = control.status ? !!control.status.running : null;
+  // [2026-12-13] (user A plan, Codex 13th re-review) the same reading as the cards / the summary
+  const botRunningX = botRunningOf(control);
   const pastDay = !status.live || !!snap?.replay ? snap?.date || status.date || null : null;
   const [dayTargets, setDayTargets] = useState<{ date: string; targets: MethodTargets } | null>(null);
   useEffect(() => {

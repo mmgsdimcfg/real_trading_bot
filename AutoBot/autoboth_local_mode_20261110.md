@@ -609,6 +609,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (2026-12-13 재검토 12) r033 로그: 매수하는 현재 장부의 러너 재생성 실패는 "현재 가상 장부 러너를 만들지 못함 - 신규 가상 매수 보류". 앱(2.3.85_010 /
   1.1.66_010): `running` 필드 없는 `status` 도 실행값이 있으면 실행 중인 봇의 것으로 읽어 `applied_state_known` / `dry_run` / `snapshot` 을 적용(요약과
   가상 매매 화면 공통, `runningStatusOf`).
+  (2026-12-13 재검토 13, 사용자 A안) 앱(2.3.85_011 / 1.1.66_011): 매매 방식 카드(MethodView / ControlView) / 타임라인 종목 소속 / 요약이 같은 실행 판단
+  `botRunningOf` (`status.running` false = 정지, 실행 중인 봇의 `status`(running true 또는 running 필드 없음 + 실행값 보고) = 실행 중, 그 밖 = 모름). 요약은
+  그런 `status` 의 미보고 값(실전 한도 포함)을 저장값 대신 모름으로 둔다. 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

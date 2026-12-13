@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) bot running / stopped / not known from botRunningOf (shared/strategy),
+ *   the same reading as the summary: a status without its running field is the running bot's (was: !!status.running = stopped)
  * - [2026-12-12] type=change - (user "가상 or 실전 하나만") rule / VWAP 실행 대상 notes: 실전 중에는 가상 신규 매수 없음
  * - [2026-12-12] type=docs - Edge AI learned-exit tooltip: paper buys use r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT (+6 / -3.5), the
  *   trailing rule is switched off
@@ -94,6 +96,7 @@ import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
+import { botRunningOf } from '../../../shared/strategy';
 import { MethodCards, MethodOption, methodLock } from '../components/MethodCards';
 import { peek, put } from '../dataCache';
 import { pnlKrw } from '../../../shared/fees';
@@ -664,7 +667,7 @@ export function ControlView() {
   // [2026-11-27] the method on / off handlers live in useMethodSwitch (shared with the method board, MethodView)
   const { has, setRuleMode, setUnit } = useMethodSwitch({ setBusy: setModeBusy, edgeModel });
   // [2026-11-29] the six units: what is stored (the switch) and what the running bot does (the state line)
-  const units = useMemo(() => unitInfos(control, st ? !!st.running : null, { dryRun: !!st?.dry_run }), [control, st]);
+  const units = useMemo(() => unitInfos(control, botRunningOf(control), { dryRun: !!st?.dry_run }), [control, st]);
   // [2026-12-02] (user 2026-12-02) every method on / off switch of this tab is usable only while r003 is stopped
   const methodLocked = !!methodLock(st ? !!st.running : null);
   // [2026-11-29] 매매 시간: orders in the NXT sessions too (ENABLE_NXT_TRADING, needs the monitoring hours ENABLE_NXT_SESSION)
@@ -1382,7 +1385,7 @@ export function ControlView() {
             </button>
           </span>
         </div>
-        <MethodCards units={units} botRunning={st ? !!st.running : null} disabled={busy || !connected || modeBusy} modeLock={modeLock} setUnit={setUnit} />
+        <MethodCards units={units} botRunning={botRunningOf(control)} disabled={busy || !connected || modeBusy} modeLock={modeLock} setUnit={setUnit} />
         {(normalMode || tradeMode === 'edge') && (
           <div className={normalMode ? 'tm-grid tm-details' : 'tm-grid'}>
             {normalMode && (
