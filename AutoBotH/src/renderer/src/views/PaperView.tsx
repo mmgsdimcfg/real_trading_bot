@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 7th re-review) rule paper status restore_pending: "가상 장부를 다시 읽는 중" (not "the bot stopped")
  * - [2026-12-12] type=feat - (user) Edge AI paper trailing exits: the status line shows the rule (server status trail), a trade
  *   with a part sold before shows "(50% <price> 선매도)" next to the exit reason
  * - [2026-12-09] type=fix - (user 2026-12-09) 가상 매매 대상 합계 = 오늘 전체 (청산 내역 합계 + 가상 보유 합계): it summed only
@@ -416,6 +417,12 @@ function RulePaperBookView({ pickBook }: { pickBook: (b: PaperViewBook) => void 
           <h4>
             가상 매매 대상 ({stRows.length})
             {pst && Number.isFinite(pst.asof) && <span className="muted small"> · {fmtKstTime(pst.asof)} 기준{stale ? ' (오래됨 - 봇이 멈췄거나 장외)' : ''}</span>}
+            {/* [2026-12-13, Codex 7th re-review] r033 reads the ledger again (status restore_pending): not "the bot stopped" */}
+            {pst?.restorePending && !stale && (
+              <span className="badge-warn" title="봇이 이 가상 장부를 지금 읽지 못해 1분마다 다시 읽습니다. 그동안 신규 가상 매수를 보류하고, 보유 / 손익은 마지막으로 읽은 값입니다">
+                {' '}가상 장부를 다시 읽는 중 - 보유 / 손익은 마지막으로 읽은 값
+              </span>
+            )}
           </h4>
           <div className="table-wrap">
             <ColReset cols={symCols} />

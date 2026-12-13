@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.85_004: 매매 방식 카드 재검토 7 반영 - 규칙 조건값 미보고 시 방식 단위 판단, 규칙 가상 실전 확정 시 없음, VWAP 장부 경고 유지, 가상 장부 다시 읽는 중 표시 (Method cards review 7: rule mode without the variant, rule paper off by real buys, VWAP ledger warning kept, rule paper book re-read note)",
     "type=fix - v2.3.85_003: 매매 방식 카드 재검토 6 반영 - VWAP 장부 거부 경고 우선, 실전 확인 시 가상 신규 매수 없음 확정, 반대쪽 미확인은 확인 안 됨, 현재 실행 로그만 (Method cards review 6: ledger refusal first, paper settled off by confirmed live orders, unknown other side, this run's lines only)",
     "type=fix - v2.3.85_002: 타임라인 위 줄 고정 - 매매 방식 / 날짜 메뉴는 그대로, 재현 버튼은 아래 줄(넓으면 한 줄 가운데) (Timeline top row fixed: method picker and date menu stay put, replay controls go below or in the middle when wide)",
     "type=feat - v2.3.85_001: 규칙 매매 과열 확인 후 추세 이탈 트레일링 매도(RULE_TRAIL_CONFIG) 설정·실시간 상태 표시 및 중복주문/상태전이/스레드 동기화·r016 경량화 결함 수정 반영 (연결된 AutoBot 업데이트 필요)",
@@ -364,7 +365,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "004",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

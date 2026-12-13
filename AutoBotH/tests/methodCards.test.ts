@@ -374,3 +374,49 @@ describe('[2026-12-13] review 6: the run’s own word first', () => {
     expect(runNotes(undefined, since)).toEqual([]);
   });
 });
+
+describe('[2026-12-13] review 7: what the run said, per method and per 조건값', () => {
+  it('(Codex 7th M4) RULE_TRADE_VARIANT alone not reported: the card is live like the summary, 조건값 확인 안 됨', () => {
+    const c = { ...vwapLiveDay, ruleBuy: m('true'), ruleVariant: m('normal', null), status: runSt() };
+    const r = card(c, 'rule');
+    expect(r.cm.mode).toBe('live');
+    expect(r.banner.headline).toBe('실전 매매 중');
+    expect(r.banner.sub).toMatch(/조건값 확인 안 됨/);
+    expect(strategyModeKo(strategyModes(c).rule)).toBe('실제 매매');
+    expect(r.units.find((x) => x.key === 'rule_normal')).toMatchObject({ entryRunning: null, methodRunning: true, stateKo: '실행 중 · 조건값 확인 안 됨' });
+    // the rule trade off in the run: no 조건값 enters, known without it
+    const off = card({ ...vwapLiveDay, ruleVariant: m('normal', null), status: runSt() }, 'rule');
+    expect(off.units.filter((x) => x.key.startsWith('rule')).map((x) => x.entryRunning)).toEqual([false, false, false, false]);
+  });
+  it('(Codex 7th M4 / Antigravity 7th 1) RULE_PAPER_MODE not reported, real rule buys on: paper units settled off, also in a dry-run', () => {
+    const live = { ...vwapLiveDay, ruleBuy: m('true'), rulePaperMode: m('paper', null), status: runSt() };
+    expect(unitInfos(live, true).filter((x) => x.key.endsWith('_paper') && x.method === 'rule').map((x) => x.entryRunning)).toEqual([false, false]);
+    const dry = { ...live, status: runSt({ dry_run: true }) };
+    const r = card(dry, 'rule');
+    expect(r.cm.mode).toBe('live_idle');
+    expect(strategyModeKo(strategyModes(dry).rule)).toBe('주문 안 함 (dry-run)');
+  });
+  it('(Codex 7th M5) VWAP fills-ledger refusal with VWAP_TRADE_MODE not reported: the ledger warning on an unknown card, no "가상" claim', () => {
+    const c = { ...vwapLiveDay, vwapMode: m('paper', null), vwapLive: m('true', null), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'fills_ledger' }) };
+    const r = card(c, 'vwap');
+    expect(r.cm.mode).toBe('unknown');
+    expect(r.banner.headline).toBe('확인 안 됨');
+    expect(r.banner.sub).toMatch(/체결 장부 이상 - 실전 보유분은 봇이 청산하지 못할 수 있음/);
+    expect(r.banner.sub).toMatch(/신규 가상 매수 여부 확인 안 됨/);
+    expect(r.banner.sub).not.toMatch(/신규 매수는 가상/);
+  });
+  it('(Antigravity 7th 2) the Edge AI-only mode with EDGE_ONLY_MODE not reported: no paper, the summary is not 확인 안 됨', () => {
+    const c = { ...vwapLiveDay, strategy: m('edge'), paper: m('paper', null), status: runSt({}, null) };
+    expect(strategyModes(c).edge.paper).toBe(false);
+    expect(strategyModeKo(strategyModes(c).edge)).not.toBe('확인 안 됨');
+  });
+});
+
+describe('[2026-12-13] review 7: the rule paper status while r033 reads its ledger again', () => {
+  it('restore_pending', async () => {
+    const { parseRulePaperStatus } = await import('../src/shared/ruleReplay');
+    const base = { asof: '2026-12-14T10:05:00', date: '20261214', variant: 'extended', symbols: [] };
+    expect(parseRulePaperStatus(JSON.stringify({ ...base, restore_pending: true }))!.restorePending).toBe(true);
+    expect(parseRulePaperStatus(JSON.stringify(base))!.restorePending).toBe(false);
+  });
+});

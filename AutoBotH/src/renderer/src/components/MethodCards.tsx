@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 7th re-review) the rule card follows methodRunning (조건값 확인 안 됨 in the banner); an unknown
+ *   card still shows what the run said itself (the VWAP fills-ledger refusal)
  * - [2026-12-13] type=fix - (Antigravity 6th re-review) methodRunMode: the running bot with nothing entering on the switch side and
  *   the other side not known = 'unknown' (was live_idle / paper_idle)
  * - [2026-12-13] type=fix - (Codex / Antigravity review 4) the OFF / paper banner says what happens to the holdings from the server
@@ -72,8 +74,10 @@ export function methodCardBanner(params: {
   offSub?: string;
   /** [2026-12-13] paper: the real holdings' exits go on with real orders (' · 실전 보유분은 실제 주문으로 청산') */
   paperNote?: string;
+  /** [2026-12-13, Codex 7th re-review] rule: the running bot did not report its 조건값 (RULE_TRADE_VARIANT) */
+  variantUnknown?: boolean;
 }): MethodCardBanner {
-  const { method, mode, running, isExt, paperLogOnly, state, unitLock, liveBlocked, afterRestart, lastRun, idleWhy, offSub, paperNote } = params;
+  const { method, mode, running, isExt, paperLogOnly, state, unitLock, liveBlocked, afterRestart, lastRun, idleWhy, offSub, paperNote, variantUnknown } = params;
   const tone: MethodBannerTone = mode === 'live' || mode === 'live_idle' ? 'live' : mode === 'paper' || mode === 'paper_idle' ? 'paper' : 'off';
   const pending = state?.state === 'pending' || !!afterRestart;
   // a restart change: the eyebrow says it waits (the sub says to what) - not one unit's own "재시작 후 꺼짐" beside it
@@ -84,9 +88,13 @@ export function methodCardBanner(params: {
   const after = afterRestart ? ` · 재시작 후 ${afterRestart}` : '';
   if (mode === 'loading') return { tone, eyebrow, headline: '확인 중', sub: '서버 상태를 불러오는 중입니다', pending };
   // [2026-12-13, Codex re-review] the bot runs but did not report its settings: nothing is claimed, no order note
-  if (mode === 'unknown') return { tone, eyebrow, headline: '확인 안 됨', sub: '실행 중인 봇의 설정을 아직 확인하지 못했습니다 (주문 여부 확인 전)', pending };
+  if (mode === 'unknown') {
+    // (Codex 7th re-review) what the run reported itself stays (VWAP fills-ledger refusal)
+    const sub = liveBlocked ? `${liveBlocked} · 그 밖의 설정은 확인 전` : '실행 중인 봇의 설정을 아직 확인하지 못했습니다 (주문 여부 확인 전)';
+    return { tone, eyebrow, headline: '확인 안 됨', sub, pending };
+  }
   if (mode === 'off') return { tone, eyebrow, headline: '꺼짐', sub: `${offSub || '신규 매수도, 보유분 매도도 하지 않음'}${after}`, pending };
-  const variantSuffix = method === 'rule' ? ` · 조건값 ${isExt ? 'Extended' : 'Normal'}` : '';
+  const variantSuffix = method === 'rule' ? ` · 조건값 ${variantUnknown ? '확인 안 됨' : isExt ? 'Extended' : 'Normal'}` : '';
   const suffix = running && (mode === 'live' || mode === 'paper') ? ' 중' : '';
   // [2026-12-12] (user) one of the two: 실전 runs no paper buys beside it
   const headline = mode === 'live' || mode === 'live_idle' ? `실전 매매${suffix}` : `가상 매매${suffix}`;
@@ -118,8 +126,10 @@ export function methodRunMode(units: UnitInfo[], m: TradeStrategy, which: 'store
   const P = pickU(PAPER_KEYS[m]);
   const ent = (u: UnitInfo) => (which === 'stored' ? u.entryStored : u.entryRunning);
   // (Codex review 4) a unit that enters says the mode even when a switch key was not reported (live_orders.vwap: the run's word)
-  if (L.some((u) => ent(u) === true)) return 'live';
-  if (P.some((u) => ent(u) === true)) return 'paper';
+  // (Codex 7th re-review) the running rule trade's mode while its 조건값 alone is not reported (methodRunning)
+  const meth = (u: UnitInfo) => which === 'running' && u.methodRunning === true;
+  if (L.some((u) => ent(u) === true || meth(u))) return 'live';
+  if (P.some((u) => ent(u) === true || meth(u))) return 'paper';
   if (on === null) return which === 'running' ? 'unknown' : 'loading';
   if (!on) return 'off';
   const liveSide = m === 'rule' ? ruleModeOf(units, which) === 'live' : pick === 1;
@@ -156,7 +166,8 @@ export function methodCardMode(p: { method: TradeStrategy; units: UnitInfo[]; bo
   const afterRestart = changes || variantChange
     ? `${AFTER_KO[stored]}${stored === 'paper' && lu?.liveBlockedNext ? ` (${lu.liveBlockedNext})` : ''}${variantChange ? ` · 조건값 ${storedPick === 1 ? 'Extended' : 'Normal'}` : ''}`
     : undefined;
-  const liveBlocked = mode === 'paper' ? lu?.liveBlocked : undefined;
+  // (Codex 7th re-review) also while the mode is not known: what the run said itself (fills-ledger refusal) is not lost
+  const liveBlocked = mode === 'paper' || mode === 'unknown' ? lu?.liveBlocked : undefined;
   const lastRun = !running && mode === 'live' ? lu?.lastRunNote : undefined;
   // live_idle / paper_idle: the switch side's unit says why it enters nothing (dry-run, the bot's own block line ...)
   let idleWhy: string | undefined;
@@ -210,7 +221,7 @@ export function offHoldNote(h: ReturnType<typeof offHoldings>): string {
 
 /** [2026-12-13, Codex review 4] the card's banner input from the units and the control state - the card and the tests use this one
  *  path (the running bot's 조건값 / 후보 기록만 / holdings settings while it runs, else the stored ones) */
-export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; botRunning: boolean | null; control: Pick<ControlState, 'paperLogOnly' | 'offHolds' | 'exitWhenOff' | 'status'> }): Parameters<typeof methodCardBanner>[0] | null {
+export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; botRunning: boolean | null; control: Pick<ControlState, 'paperLogOnly' | 'offHolds' | 'exitWhenOff' | 'status'> & Partial<Pick<ControlState, 'ruleVariant'>> }): Parameters<typeof methodCardBanner>[0] | null {
   const { method: m, units, botRunning, control } = p;
   const [ka, kb] = PAIR[m];
   const ua = units.find((u) => u.key === ka);
@@ -248,6 +259,7 @@ export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; 
     idleWhy: cm.idleWhy,
     offSub: offHoldingsKo(h),
     ...(h.realExit === true && !h.dry ? { paperNote: ' · 실전 보유분은 실제 주문으로 청산' } : {}),
+    ...(m === 'rule' && running && !!control.ruleVariant && control.ruleVariant.running === null ? { variantUnknown: true } : {}),
   };
 }
 

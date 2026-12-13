@@ -114,6 +114,8 @@ export interface RulePaperStatus {
   exits: number;
   realizedPnlKrw: number;
   symbols: RulePaperStatusSymbol[];
+  /** [2026-12-13, Codex 7th re-review] r033 cannot read the book's ledger now (retried): the holdings / P&L are the last ones read */
+  restorePending: boolean;
 }
 
 export const RULE_PAPER_STAGE_KO: Record<string, string> = {
@@ -169,5 +171,6 @@ export function parseRulePaperStatus(text: string): RulePaperStatus | null {
     exits: num(j.exits) ?? 0,
     realizedPnlKrw: num(j.realized_pnl_krw) ?? 0,
     symbols,
+    restorePending: j.restore_pending === true,
   };
 }

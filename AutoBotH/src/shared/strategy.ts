@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Antigravity 7th re-review) the Edge AI-only mode: Edge AI paper off whatever EDGE_ONLY_MODE says
  * - [2026-12-13] type=fix - (Codex 6th re-review) the paper side is settled first where the real side settles it (live_orders.edge
  *   true / the real rule buys on -> paper false); strategyModeKo: one side not known = '확인 안 됨' before any other wording
  * - [2026-11-27] type=feat - Which trading method a real trade of the daily buy_sell log belongs to (rule / Edge AI / VWAP), the
@@ -225,7 +226,8 @@ export function strategyModes(
       // _edge_live_config_ok, also in a dry-run)
       // (Codex review 5) off while the real Edge AI orders run (the run's word or the settings); not known while they are not known
       // (Codex 6th re-review) the run said its real Edge AI orders are on: no paper buy - known before the paper keys
-      paper: edgeLiveOn === true && !edgeOnly ? false : paper === null || smUnknown ? null : paper !== 'paper' || edgeOnly ? false
+      // (Antigravity 7th re-review) the Edge AI-only mode (it is the main trade) buys nothing on paper whatever EDGE_ONLY_MODE says
+      paper: edgeOnly || edgeLiveOn === true ? false : paper === null || smUnknown ? null : paper !== 'paper' ? false
         : edgeLiveCfg === true ? false : edgeLiveCfg === null && !!c.edgeLive ? null
           : unk(c.paperLogOnly) ? null : !logOnly,
       pending: pend(c.strategy, c.edgeLive, c.paper),
