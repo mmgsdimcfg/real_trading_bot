@@ -580,6 +580,14 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   `fills_ledger` 거부는 `VWAP_LIVE_ORDERS` 미보고여도 장부 경고를 표시(일반 청산 안내 없음), `live_orders.edge=true` 면 Edge 가상은 미보고 키와
   관계없이 신규 매수 없음, 규칙 실전 매수가 켜져 있으면 규칙 가상은 신규 매수 없음, 요약은 한쪽이라도 모르면 먼저 확인 안 됨, 실행 중 스위치
   쪽이 진입하지 않고 반대쪽을 모르면 카드도 확인 안 됨, 방식 상세 / 타임라인 배지 / 매매 현황은 현재 실행(`started_at`, KST) 이후 로그만.
+  (2026-12-13 재검토 7) r033: 장부 스캔(`open_codes_in`)과 복원이 같은 줄 검증(`_ledger_fill`: 가격 / 수량이 유한한 양수)을 사용 - 수량
+  1e309 로 스캔이 멈춰 규칙 가상 전체가 꺼지던 문제 제거, 스캔 오류도 읽기 실패로 처리. 상태 파일이 있는데 지금 못 읽으면 복원 실패(재시도,
+  "상태 없음"으로 덮지 않음). 현재 장부 러너를 못 만들면 러너 0개 묶음으로 돌려주고 재시도에서 원래 모드(가상 매수 / 청산 전용)로 만들어 맨
+  앞에 둠(보유 없음이어도). 재스캔 실패 시 그 장부 종목은 다시 미확인(신규 매수 보류). 장부를 못 읽는 동안 상태 파일은 마지막 정상값을 유지한 채
+  시각 / 종목 단계와 `restore_pending: true` 만 갱신(정상 기록은 `restore_pending: false`), 앱 가상 매매 화면은 "가상 장부를 다시 읽는 중"
+  표시. 앱(2.3.85_004 / 1.1.66_004): 규칙 조건값(`RULE_TRADE_VARIANT`)만 미보고면 카드는 방식 단위로 실전 / 가상 판단(조건값 확인 안 됨),
+  규칙 실전 매수 켜짐(dry-run 포함)이면 규칙 가상 유닛도 신규 매수 없음, VWAP 체결 장부 거부는 방식이 확인 안 됨이어도 경고(가상 여부를
+  모르면 "신규 가상 매수 여부 확인 안 됨"), Edge 단독 모드는 `EDGE_ONLY_MODE` 미보고여도 가상 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.
@@ -856,6 +864,7 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 - r001 `RULE_PAPER_MODE`(str, `off` | `paper`, 기본 `off`): 규칙 매매(Normal / Extended, `RULE_TRADE_VARIANT`)를 실제 주문 없이
   실시간 가상 매매 장부(`runtime/data/live_runtime/rule_<variant>_paper_<YYYYMMDD>.jsonl`)에 기록하고, 상태 스냅샷
   (`rule_<variant>_paper_status_<YYYYMMDD>.json`)에 미청산 추적 상태(`positions_state`)와 쿨다운(`trade_lock_until`)을 저장한다.
+  (2026-12-13) `restore_pending`(bool): 장부를 지금 읽지 못해 재시도 중 - 보유 / 손익 / `positions_state` 는 마지막으로 읽은 값.
 - `RULE_BUY_ENABLED=true` + `RULE_PAPER_MODE=paper` 이면 실전과 가상을 병행하고, `RULE_BUY_ENABLED=false` + `RULE_PAPER_MODE=paper` 이면
   가상 단독 모드로 동작한다. `g066_rule_paper_replay.py` 리플레이 결과는 `rule_<variant>_replay_<YYYYMMDD>.jsonl` 에 별도 저장하여
   실시간 가상 장부를 덮어쓰지 않는다(앱 `rulePaper:get` 은 실시간 가상 장부를 우선 읽고 없을 때 리플레이를 읽는다).

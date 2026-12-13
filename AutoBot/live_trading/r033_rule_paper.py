@@ -92,6 +92,34 @@ def _paper_sell_conditions():
     return _with_common_exit(BASIC_SELL_CONDITIONS if mode == "basic" else SELL_CONDITIONS)
 
 
+def _finite(v: Any) -> float | None:
+    """[2026-12-13] (Codex 6th / 7th re-review) a finite float of a ledger / status value, else None (1e309 -> inf, a huge int ->
+    OverflowError, a bool)"""
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _ledger_fill(rec: Any) -> tuple[str, str, float, int] | None:
+    """[2026-12-13] (Codex 7th re-review) one ledger line as (code, action, price, qty), None when it is not a valid fill (not a
+    record, a price / quantity that is not a finite positive number). The scan (open_codes_in) and the restore read every line the
+    same way - was: the scan read qty with int() (1e309 -> OverflowError, rule paper off) and never looked at the price"""
+    if not isinstance(rec, dict):
+        return None
+    code = str(rec.get("code") or "").zfill(6)
+    if not code or not code.isdigit():
+        return None
+    price = _finite(rec.get("price") or 0.0)
+    qty_f = _finite(rec.get("qty") or 0)
+    if price is None or qty_f is None or price <= 0 or qty_f < 1 or qty_f > 1e12:
+        return None
+    return code, str(rec.get("action") or "").upper(), price, int(qty_f)
+
+
 def open_codes_in(path: Path, strict: bool = False) -> set[str]:
     """Return symbol codes with an unclosed BUY quantity in a rule paper ledger.
     [2026-12-13] (Codex 4th re-review) strict: a ledger that exists but cannot be read raises OSError (not an empty book)."""
@@ -106,18 +134,10 @@ def open_codes_in(path: Path, strict: bool = False) -> set[str]:
                 rec = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(rec, dict):         # [2026-12-13 Codex] a null / list line is not a record
+            fill = _ledger_fill(rec)              # [2026-12-13 Codex] a null / list line, a bad price / quantity: not a fill
+            if fill is None:
                 continue
-            code = str(rec.get("code") or "").zfill(6)
-            if not code or not code.isdigit():
-                continue
-            action = str(rec.get("action") or "").upper()
-            try:
-                qty = int(rec.get("qty") or 0)
-            except (TypeError, ValueError):
-                qty = 0
-            if qty <= 0:
-                continue
+            code, action, _price, qty = fill
             if action == "BUY":
                 qty_by_code[code] = qty_by_code.get(code, 0) + qty
             elif action == "SELL":
@@ -310,17 +330,7 @@ class RulePaperRunner:
             self._safe_log(f"{TAG} write failed ({self.out_path}): {type(exc).__name__}: {exc}")
             return False
 
-    @staticmethod
-    def _num(v: Any) -> float | None:
-        """[2026-12-13] (Codex 6th re-review) a finite float of a ledger / status value, else None (1e309 -> inf, a huge int ->
-        OverflowError, a bool)"""
-        if isinstance(v, bool):
-            return None
-        try:
-            f = float(v)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        return f if math.isfinite(f) else None
+    _num = staticmethod(_finite)     # [2026-12-13] (Codex 6th re-review)
 
     def _restore(self) -> None:
         """Today's ledger (+ the status file's per-position state) back into this runner.
@@ -360,17 +370,10 @@ class RulePaperRunner:
                     rec = json.loads(line)
                 except ValueError:
                     continue
-                if not isinstance(rec, dict):     # [2026-12-13 Codex] a null / list line is not a record
+                fill = _ledger_fill(rec)          # the same lines as open_codes_in (a bad price / quantity: skipped)
+                if fill is None:
                     continue
-                code = str(rec.get("code") or "").zfill(6)
-                if not code or not code.isdigit():
-                    continue
-                action = str(rec.get("action") or "").upper()
-                price = num(rec.get("price") or 0.0)
-                qty_f = num(rec.get("qty") or 0)
-                if price is None or qty_f is None or price <= 0 or qty_f < 1 or qty_f > 1e12:
-                    continue
-                qty = int(qty_f)
+                code, action, price, qty = fill
                 try:
                     ts_dt = datetime.fromisoformat(str(rec.get("ts") or ""))
                 except ValueError:
@@ -416,8 +419,13 @@ class RulePaperRunner:
         if self.status_path.is_file():
             try:
                 snap = json.loads(self.status_path.read_text(encoding="utf-8", errors="replace"))
-            except (OSError, ValueError):
-                snap = None
+            except OSError as exc:
+                # [2026-12-13] (Codex 7th re-review) the status file is there but not readable now: not "no state" - the restore
+                # fails (retried), so its highest prices / exit states are not dropped and then overwritten by write_status
+                self._safe_log(f"{TAG} restore status read failed: {type(exc).__name__}: {exc}")
+                return None
+            except ValueError:
+                snap = None                     # broken JSON: no state to keep (a retry would not read it better)
             if isinstance(snap, dict):
                 pos_meta = snap.get("positions_state")
                 if isinstance(pos_meta, dict):
@@ -474,6 +482,7 @@ class RulePaperRunner:
         self.api.live_state["realized_pnl_krw"] = float(st["realized"])
         self._entries_count = int(st["entries"])
         self._exits_count = int(st["exits"])
+        self.restore_failed = False         # (Antigravity 7th re-review) the read succeeded: said here, not by the caller
         if st["restored"] or self.positions:
             self._safe_log(
                 f"{TAG} restored ({self.variant}) | entries={self._entries_count} exits={self._exits_count} "
@@ -919,14 +928,31 @@ class RulePaperRunner:
     def write_status(self, now: datetime, force: bool = False) -> None:
         import time as _time
 
-        if self.restore_failed:
-            # [2026-12-13] (Codex 6th re-review) the ledger is not read yet: an empty positions_state would overwrite the status
-            # file's highest prices / exit states that the retry restores - nothing is written until a read succeeds
-            return
         mono = _time.monotonic()
         if not force and mono - self._last_status_at < STATUS_EVERY_S:
             return
         self._last_status_at = mono
+        if self.restore_failed:
+            # [2026-12-13] (Codex 6th re-review) the ledger is not read yet: an empty positions_state would overwrite the status
+            # file's highest prices / exit states that the retry restores. (7th re-review) the last good file is kept as it is
+            # (positions_state, counts, locks) and only the time / stages are written with restore_pending - the app says the book
+            # is being read again, not "the bot stopped"; an old file that cannot be read now: nothing is written
+            try:
+                old = json.loads(self.status_path.read_text(encoding="utf-8", errors="replace")) if self.status_path.is_file() else {}
+            except OSError:
+                return
+            except ValueError:
+                old = {}
+            pending = {**(old if isinstance(old, dict) else {}), "asof": now.isoformat(timespec="seconds"), "date": self.date_str,
+                       "variant": self.variant, "close_only": self.close_only, "symbols": list(self.sym_state.values()),
+                       "restore_pending": True}
+            tmp = self.status_path.with_suffix(".tmp")
+            try:
+                tmp.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, self.status_path)
+            except OSError:
+                pass
+            return
         positions_state: dict[str, dict[str, Any]] = {}
         for code, pos in self.positions.items():
             if not isinstance(pos, dict):
@@ -958,6 +984,7 @@ class RulePaperRunner:
             "symbols": list(self.sym_state.values()),
             "positions_state": positions_state,
             "trade_lock_until": trade_lock_until,
+            "restore_pending": False,
         }
         tmp = self.status_path.with_suffix(".tmp")
         try:
@@ -1007,12 +1034,28 @@ class RulePaperGroup:
 
     recover: Callable[..., Any] | None = None
 
-    def __init__(self, runners: list["RulePaperRunner"]) -> None:
+    def __init__(self, runners: list["RulePaperRunner"], empty: dict[str, Any] | None = None,
+                 log: Callable[[str], None] | None = None) -> None:
         object.__setattr__(self, "runners", list(runners))
         object.__setattr__(self, "_shared", {})     # what r003 set on the group (sessions, targets, quote source): for an added runner
+        # [2026-12-13] (Codex 7th re-review) the group may start with no runner (the current book could not be built: retried) -
+        # what r003 reads then (close_only / nxt / variant) comes from here
+        object.__setattr__(self, "_empty", dict(empty or {}))
+        object.__setattr__(self, "_log", log)
         # (re-review) the first runner keeps its prices / cross state / stages for these symbols - only its new buy is refused.
         # (5th re-review) the runners of now (recover may add one)
-        self.runners[0].other_book_codes = lambda: {c for r in self.runners[1:] for c in r.positions}
+        if self.runners:
+            first = self.runners[0]
+            first.other_book_codes = lambda: {c for r in self.runners if r is not first for c in r.positions}
+
+    def _safe_log(self, msg: str) -> None:
+        if self.runners:
+            self.runners[0]._safe_log(msg)
+        elif self._log is not None:
+            try:
+                self._log(msg)
+            except Exception:
+                pass
 
     def _recover(self, force: bool = False) -> None:
         if self.recover is None:
@@ -1020,10 +1063,16 @@ class RulePaperGroup:
         try:
             self.recover(force)
         except Exception as exc:
-            self.runners[0]._safe_log(f"{TAG} ledger retry error: {type(exc).__name__}: {exc}")
+            self._safe_log(f"{TAG} ledger retry error: {type(exc).__name__}: {exc}")
 
     def __getattr__(self, name: str):
-        if name in ("runners", "_shared"):    # not set yet (copy / pickle): no recursion through __getattr__
+        if name in ("runners", "_shared", "_empty", "_log"):    # not set yet (copy / pickle): no recursion through __getattr__
+            raise AttributeError(name)
+        if not self.runners:
+            if name in self._shared:
+                return self._shared[name]
+            if name in self._empty:
+                return self._empty[name]
             raise AttributeError(name)
         return getattr(self.runners[0], name)
 
@@ -1032,11 +1081,15 @@ class RulePaperGroup:
         for r in self.runners:
             setattr(r, name, value)
 
-    def add_runner(self, runner: "RulePaperRunner") -> None:
-        """[2026-12-13] (5th re-review) a runner made later (a ledger read again): it gets what r003 already set on the group"""
+    def add_runner(self, runner: "RulePaperRunner", first: bool = False) -> None:
+        """[2026-12-13] (5th re-review) a runner made later (a ledger read again): it gets what r003 already set on the group.
+        (7th re-review) first: the current book's runner (built late) goes in front - the group's reads and new buys are its own"""
         for name, value in self._shared.items():
             setattr(runner, name, value)
-        self.runners.append(runner)
+        if first:
+            self.runners.insert(0, runner)
+        else:
+            self.runners.append(runner)
 
     @property
     def positions(self) -> dict[str, dict[str, Any]]:
@@ -1113,10 +1166,11 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         other_path = out_dir / f"{FILE_PREFIX}_{other_variant}_paper_{date_str}.jsonl"
 
         def _scan(path: Path) -> set[str] | None:
-            # [2026-12-13] (Codex 4th re-review) a ledger that cannot be read is not an empty book: None
+            # [2026-12-13] (Codex 4th re-review) a ledger that cannot be read is not an empty book: None.
+            # (7th re-review) any error of the scan - not the whole rule paper trade off
             try:
                 return open_codes_in(path, strict=True)
-            except OSError as exc:
+            except Exception as exc:
                 log(f"{TAG} {path.name} 읽기 실패 - 열린 가상 보유를 확인하지 못함: {type(exc).__name__}: {exc}")
                 return None
 
@@ -1182,7 +1236,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             if r is None or r.restore_failed:
                 if r is not None and scan:
                     log(f"{TAG} {v} 가상 장부를 다시 읽지 못함 - 열린 보유 {len(scan)}종목은 새로 사지 않음 ({','.join(sorted(scan))})")
-                pending[v] = {"path": path, "codes": None if scan is None else set(scan), "warned": False}
+                # (Codex 7th re-review) close_only: the book's own mode, for a runner built on a retry (the current book buys again)
+                pending[v] = {"path": path, "codes": None if scan is None else set(scan), "warned": False, "close_only": close_only}
 
         if buys or cur_open or cur_scan is None:
             _add_book(variant, not buys, cur_scan, cur_path)
@@ -1195,10 +1250,12 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 log(f"{TAG} 조건값 변경 - 이전 조건값({other_variant}) 가상 장부의 열린 보유 {len(other_open)}종목은 청산만 "
                     f"({','.join(sorted(other_open))})")
             _add_book(other_variant, True, other_scan, other_path)
-        if not runners:
+        if not runners and not pending:
             return None
-        # (Codex 5th re-review) a book not read: always a group, so a retry can give its holdings a runner later
-        out = runners[0] if len(runners) == 1 and not pending else RulePaperGroup(runners)
+        # (Codex 5th re-review) a book not read: always a group, so a retry can give its holdings a runner later.
+        # (7th re-review) also with no runner at all (the current book could not be built: built on a retry)
+        out = runners[0] if len(runners) == 1 and not pending else RulePaperGroup(
+            runners, empty={"close_only": not buys, "nxt": bool(nxt), "variant": variant}, log=log)
         if pending:
             import time as _time
 
@@ -1211,8 +1268,13 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             def _unscanned() -> bool:
                 return any(p["codes"] is None for p in pending.values())
 
-            # (Codex re-review) the known codes of a book not in a runner stay blocked beside the open ones of the other runners
-            runners[0].other_book_codes = lambda: {c for r in group.runners[1:] for c in r.positions} | _blocked()
+            def _wire(cur: "RulePaperRunner") -> None:
+                # (Codex re-review) the current book does not buy what another runner holds, nor the known codes of a book not
+                # in a runner yet; (4th re-review) nothing new while a book is not even scanned
+                cur.other_book_codes = lambda: {c for r in group.runners if r is not cur for c in r.positions} | _blocked()
+                if not cur.close_only:
+                    cur.entry_hold = lambda: "unread" if _recover() else ""
+
             names = ", ".join(sorted(pending))
             if _unscanned():
                 log(f"{TAG} 가상 장부를 읽지 못해 신규 가상 매수 보류 ({names}) - 1분마다 다시 읽음")
@@ -1230,20 +1292,23 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                     return _unscanned()
                 hold["next"] = mono + 60.0
                 for v, p in list(pending.items()):
+                    was_unscanned = p["codes"] is None
                     try:
                         codes = open_codes_in(p["path"], strict=True)
-                    except OSError:
+                    except Exception:
+                        # (Codex 7th re-review) a failed re-scan: what the book holds now is not known (not the old list)
+                        p["codes"] = None
                         continue
                     p["codes"] = codes          # known now: these stay blocked until a runner holds them
                     r = next((x for x in group.runners if x.variant == v), None)
                     if r is not None:
-                        r.restore_failed = False
                         r._restore()
                         if r.restore_failed:
                             continue
-                    elif codes:
+                    elif codes or (v == variant and not p["close_only"]):
+                        # (Codex 7th re-review) the current book is built in its own mode (it buys again), also with nothing open
                         try:
-                            r = _build(v, True)
+                            r = _build(v, p["close_only"])
                         except Exception as exc:
                             # (Antigravity 6th re-review) no runner: the codes stay blocked and pending (tried again), not "managed"
                             if not p["warned"]:
@@ -1253,15 +1318,20 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                             continue
                         if r.restore_failed:
                             continue
-                        group.add_runner(r)
+                        group.add_runner(r, first=v == variant)
+                        if v == variant:
+                            _wire(r)
                     del pending[v]
+                    # (Antigravity 7th re-review) "재개" only when this read lifted the hold of a buying current book
+                    resumed = was_unscanned and not _unscanned() and any(x.variant == variant and not x.close_only for x in group.runners)
                     log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리 (그 보유는 신규 가상 매수 금지)"
-                        + ("" if _unscanned() else ", 신규 가상 매수 재개"))
+                        + (", 신규 가상 매수 재개" if resumed else ""))
                 return _unscanned()
 
             object.__setattr__(group, "recover", _recover)
-            if not runners[0].close_only:
-                runners[0].entry_hold = lambda: "unread" if _recover() else ""
+            cur0 = next((r for r in runners if r.variant == variant), None)
+            if cur0 is not None:
+                _wire(cur0)
         return out
     except Exception as exc:
         log(f"{TAG} init failed, rule paper disabled: {type(exc).__name__}: {exc}")
