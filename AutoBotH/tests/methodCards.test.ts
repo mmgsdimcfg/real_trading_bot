@@ -153,5 +153,24 @@ describe('[2026-12-02] method cards', () => {
       headline: '꺼짐',
       pending: true,
     });
+
+    // [2026-12-13, Codex re-review] VWAP real-order switch on, but the VWAP trade buys on paper: a paper banner with the reason
+    expect(methodCardBanner({
+      method: 'vwap',
+      on: true,
+      isLive: false,
+      isExt: true,
+      rulePaperOn: false,
+      paperLogOnly: false,
+      state: vwapRun,
+      unitLock: '',
+      liveBlocked: '자동 매도 방식이 all 이 아님 · 가상 매매로 동작',
+    })).toEqual({
+      tone: 'paper',
+      eyebrow: 'VWAP 매매 · 실행 중',
+      headline: '가상 매매 중',
+      sub: '실전 스위치 켜짐 · 자동 매도 방식이 all 이 아님 · 가상 매매로 동작',
+      pending: false,
+    });
   });
 });

@@ -53,10 +53,13 @@ export interface UnitInfo {
   entryRunning: boolean | null;
   state: UnitState;
   stateKo: string;
+  /** [2026-12-13] vwap_live only: its switch is on but the VWAP trade buys on paper, and why (AUTO_SELL_MODE / the bot refused) */
+  liveBlocked?: string;
 }
 
-type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>;
-const KEYS: (keyof Modes)[] = ['strategy', 'ruleBuy', 'rulePaperMode', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive', 'autoSell'];
+type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'> & { status?: ControlState['status'] };
+type ModeKey = Exclude<keyof Modes, 'status'>;
+const KEYS: ModeKey[] = ['strategy', 'ruleBuy', 'rulePaperMode', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive', 'autoSell'];
 /** the same state with every running value dropped (what the next start would do) / required (what the running bot does) */
 function view(c: Modes, which: 'stored' | 'running'): Modes {
   const out: Modes = {};
@@ -67,7 +70,7 @@ function view(c: Modes, which: 'stored' | 'running'): Modes {
   }
   return out;
 }
-const runningKnown = (c: Modes, keys: readonly (keyof Modes)[]): boolean => keys.every((k) => !c[k] || (c[k] as PaperModeState).running !== null);
+const runningKnown = (c: Modes, keys: readonly ModeKey[]): boolean => keys.every((k) => !c[k] || (c[k] as PaperModeState).running !== null);
 
 const STATE_KO: Record<UnitState, string> = { run: '실행 중', pending: '적용 대기', closing: '신규 진입 중지', stop: '중지', botoff: '봇 꺼짐', unknown: '확인 불가' };
 
@@ -99,8 +102,10 @@ export function liveNotes(
 
 /** `botRunning`: r016 status.running (null = no status yet / unreachable) */
 export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints = {}): UnitInfo[] {
-  const stored = strategyModes(view(c, 'stored'));
-  const running = strategyModes(view(c, 'running'));
+  // [2026-12-13] status: the running r003's own word on its real VWAP orders (snapshot.live_orders) - both views (a restart with the
+  // same dry-run / ledger would refuse them again)
+  const stored = strategyModes({ ...view(c, 'stored'), status: c.status });
+  const running = strategyModes({ ...view(c, 'running'), status: c.status });
   const sm = c.strategy?.effective ?? null;
   const edgeOnly = sm === 'edge';
   const edgeOnlyRunning = (c.strategy?.running ?? null) === 'edge';
@@ -108,9 +113,9 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
   // [2026-11-29] the rule trade's two units: the stored / running RULE_TRADE_VARIANT picks one (a server without the key: normal)
   const variantStored: RuleVariant = ruleVariantOf(c.ruleVariant?.effective);
   const variantRunning: RuleVariant = ruleVariantOf(c.ruleVariant ? c.ruleVariant.running : 'normal');
-  const methodKeys: Record<TradeStrategy, (keyof Modes)[]> = { rule: ['strategy', 'ruleBuy', 'ruleVariant'], edge: ['strategy', 'paper', 'edgeLive', 'paperLogOnly'], vwap: ['strategy', 'vwapMode', 'vwapLive', 'autoSell'] };
+  const methodKeys: Record<TradeStrategy, ModeKey[]> = { rule: ['strategy', 'ruleBuy', 'ruleVariant'], edge: ['strategy', 'paper', 'edgeLive', 'paperLogOnly'], vwap: ['strategy', 'vwapMode', 'vwapLive', 'autoSell'] };
   // [2026-12-13, Codex review] the real-order switch a paper unit waits on: not reported (key missing) = unknown, not "run"
-  const liveKey: Partial<Record<TradeStrategy, keyof Modes>> = { rule: 'ruleBuy', vwap: 'vwapLive' };
+  const liveKey: Partial<Record<TradeStrategy, ModeKey>> = { rule: 'ruleBuy', vwap: 'vwapLive' };
   const rulePaperStored = c.rulePaperMode ? c.rulePaperMode.effective === 'paper' : false;
   const methodOn: Record<TradeStrategy, boolean | null> = {
     rule: c.ruleBuy ? c.ruleBuy.effective === 'true' : c.strategy ? true : null,
@@ -202,7 +207,15 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
       else if (note === 'blocked') stateKo = '신규 매수 중단 (봇 기록) · 재시작 후 꺼짐';
       if (hints.dryRun || note === 'off' || note === 'blocked') entryRunning = false;
     }
-    return { key, method, mode, switchOn, locked, entryStored, entryRunning, state, stateKo };
+    // [2026-12-13, Codex re-review] the VWAP real-order switch is on but the VWAP trade buys on paper: say why on the live unit
+    let liveBlocked: string | undefined;
+    if (key === 'vwap_live' && switchOn) {
+      if (c.autoSell && c.autoSell.effective !== 'all') liveBlocked = '자동 매도 방식이 all 이 아님 · 가상 매매로 동작';
+      else if (botRunning && c.vwapLive?.running === 'true' && c.status?.snapshot?.live_orders?.vwap === false)
+        liveBlocked = '봇이 실전 주문을 켜지 않음 (dry-run / 체결 장부) · 가상 매매로 동작';
+      if (liveBlocked && state === 'stop') stateKo = liveBlocked;
+    }
+    return { key, method, mode, switchOn, locked, entryStored, entryRunning, state, stateKo, ...(liveBlocked ? { liveBlocked } : {}) };
   });
 }
 

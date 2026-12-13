@@ -42,8 +42,10 @@ export function methodCardBanner(params: {
   paperLogOnly: boolean;
   state: UnitInfo | null;
   unitLock: string;
+  /** [2026-12-13] the real-order switch is on but the method buys on paper (why) */
+  liveBlocked?: string;
 }): MethodCardBanner {
-  const { method, on, isLive, isExt, paperLogOnly, state, unitLock } = params;
+  const { method, on, isLive, isExt, paperLogOnly, state, unitLock, liveBlocked } = params;
   const tone: MethodBannerTone = !on ? 'off' : isLive ? 'live' : 'paper';
   const pending = state?.state === 'pending';
   const statusText =
@@ -72,7 +74,9 @@ export function methodCardBanner(params: {
   const variantSuffix = method === 'rule' ? ` · 조건값 ${isExt ? 'Extended' : 'Normal'}` : '';
   const sub = isLive
     ? `실제 계좌로 주문합니다${variantSuffix}`
-    : method === 'edge' && paperLogOnly
+    : liveBlocked
+      ? `실전 스위치 켜짐 · ${liveBlocked}`
+      : method === 'edge' && paperLogOnly
       ? '신호 후보만 기록합니다'
       : `실제 주문 없이 기록만 합니다${variantSuffix}`;
 
@@ -153,7 +157,9 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
     const rpCur = m === 'rule' ? (isExt ? rpExt : rpNormal) : undefined;
     const unitLock = ua.locked || ub.locked;
     const off = disabled || !!lock || on === null;
-    const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : isExt ? ub : ua;
+    // [2026-12-13] VWAP real-order switch on, but the VWAP trade buys on paper (AUTO_SELL_MODE / the bot refused): the paper unit
+    const liveBlocked = m !== 'rule' && isExt ? ub.liveBlocked : undefined;
+    const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : isExt && !liveBlocked ? ub : ua;
     // ON from OFF: rule starts safely in paper when supported (else live fallback); Edge AI / VWAP in paper first
     const turnOn = () => {
       if (m === 'rule') {
@@ -181,7 +187,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
             : rpExt?.state === 'pending'
               ? rpExt
               : null;
-    const isLiveCard = m === 'rule' ? ruleMode === 'live' : pick === 1;
+    const isLiveCard = m === 'rule' ? ruleMode === 'live' : pick === 1 && !liveBlocked;
     const banner = methodCardBanner({
       method: m,
       on,
@@ -191,6 +197,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
       paperLogOnly: control.paperLogOnly?.effective === 'true',
       state,
       unitLock,
+      liveBlocked,
     });
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
     return (

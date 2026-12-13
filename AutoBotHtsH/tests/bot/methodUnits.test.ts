@@ -37,6 +37,20 @@ describe('unitInfos', () => {
     const stopOnly = by(unitInfos({ ...today, autoSell: m('stop_only') }, true));
     expect(stopOnly.vwap_paper).toMatchObject({ state: 'run', entryRunning: true });
     expect(stopOnly.vwap_live.entryRunning).toBe(false);
+    expect(stopOnly.vwap_live.liveBlocked).toMatch(/자동 매도/);       // the control card shows paper with the reason
+    // [2026-12-13, Codex re-review] AUTO_SELL_MODE known but not reported by the running bot: the VWAP units are unknown
+    const asUnknown = by(unitInfos({ ...today, autoSell: m('all', null) }, true));
+    expect(asUnknown.vwap_live.state).toBe('unknown');
+    expect(asUnknown.vwap_paper.state).toBe('unknown');
+    // the running r003 did not start the real VWAP orders (dry-run / fills ledger): it buys on paper
+    const refused = by(unitInfos({ ...today, status: { running: true, snapshot: { live_orders: { edge: false, vwap: false } } } as never }, true));
+    expect(refused.vwap_paper).toMatchObject({ state: 'run', entryRunning: true });
+    expect(refused.vwap_live).toMatchObject({ state: 'stop', entryRunning: false });
+    expect(refused.vwap_live.liveBlocked).toMatch(/dry-run/);
+    expect(refused.vwap_live.stateKo).toBe(refused.vwap_live.liveBlocked);
+    const started = by(unitInfos({ ...today, status: { running: true, snapshot: { live_orders: { vwap: true } } } as never }, true));
+    expect(started.vwap_live.state).toBe('run');
+    expect(started.vwap_live.liveBlocked).toBeUndefined();
   });
 
   it('stored differs from running: pending, both ways', () => {

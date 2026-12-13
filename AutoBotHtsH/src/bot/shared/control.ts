@@ -146,7 +146,13 @@ export interface R016Status {
   };
   env: Record<string, string>;
   /** [2026-12-01] r003's own running snapshot (written after its login / market-day check - later than the service start) */
-  snapshot?: { pid?: number | null; started_at?: string | null } | null;
+  snapshot?: {
+    pid?: number | null;
+    started_at?: string | null;
+    /** [2026-12-13] the real-order side strategies this run really started (settings + dry-run + fills ledger); {} before they are
+     *  set up, absent on an older r003 */
+    live_orders?: { edge?: boolean; vwap?: boolean } | null;
+  } | null;
   /** [2026-12-01] the running r003's settings are known (its snapshot is there) */
   applied_state_known?: boolean;
   dry_run: boolean;

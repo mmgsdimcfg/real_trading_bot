@@ -69,6 +69,18 @@ describe('mode of each method', () => {
     expect([stopOnly.vwap.live, stopOnly.vwap.paper]).toEqual([false, true]);
     const all = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'), autoSell: mode('all') });
     expect([all.vwap.live, all.vwap.paper]).toEqual([true, false]);
+    // [2026-12-13, Codex re-review] AUTO_SELL_MODE: its pending restart counts, a running bot that did not report it = unknown
+    const asPending = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'), autoSell: mode('stop_only', 'all') });
+    expect([asPending.vwap.live, asPending.vwap.pending]).toEqual([true, true]);
+    const asUnknown = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'), autoSell: mode('all', null) });
+    expect(asUnknown.vwap.live).toBeNull();
+    // the running r003 said it did not start the real VWAP orders (status.snapshot.live_orders.vwap=false): paper
+    const refused = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'),
+      status: { running: true, snapshot: { live_orders: { vwap: false } } } as never });
+    expect([refused.vwap.live, refused.vwap.paper]).toEqual([false, true]);
+    const stopped = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'),
+      status: { running: false, snapshot: { live_orders: { vwap: false } } } as never });
+    expect(stopped.vwap.live).toBe(true);                          // a stopped bot's last snapshot says nothing now
   });
   it('the running bot wins over the stored setting, and the difference is "pending"', () => {
     const m = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true', 'false') });

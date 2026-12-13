@@ -107,7 +107,7 @@ type Mode = { effective: string; running: string | null; pending: boolean } | un
 const val = (m: Mode): string | null => (m ? m.running ?? m.effective : null);
 
 /** the mode of each method from the control state (r016 settings: running value when the bot runs, else the stored one) */
-export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>): Record<TradeStrategy, StrategyModeInfo> {
+export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'> & { status?: ControlState['status'] }): Record<TradeStrategy, StrategyModeInfo> {
   const sm = val(c.strategy);
   const edgeOnly = sm === 'edge'; // TRADING_STRATEGY_MODE=edge: the Edge AI strategy places the real orders, no rule trade
   const normal = sm === null ? null : sm === 'normal';
@@ -126,8 +126,13 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
   // [2026-12-13, Codex review] new VWAP real buys also need AUTO_SELL_MODE=all (r003 _vwap_live_config_ok; `r016 unset` can leave
   // the switch on with the mode back at its default): otherwise the server buys on paper (unknown key = as before)
   const autoSell = val(c.autoSell);
-  const vwapLiveOn = vwapLive === null || vwapMode === null ? null
-    : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all');
+  // [2026-12-13, Codex re-review] the running bot reported the other VWAP keys but not AUTO_SELL_MODE: not known (not the stored one)
+  const autoSellUnknown = !!c.autoSell && c.autoSell.running === null && run(c.strategy, c.vwapMode, c.vwapLive);
+  // [2026-12-13, Codex re-review] the running r003 said it did not start the real VWAP orders (dry-run / fills ledger:
+  // status.snapshot.live_orders.vwap=false) - the VWAP paper book buys then (r029 make_runner live_on)
+  const vwapRunRefused = !!c.status?.running && c.status?.snapshot?.live_orders?.vwap === false;
+  const vwapLiveOn = vwapLive === null || vwapMode === null || autoSellUnknown ? null
+    : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all') && !vwapRunRefused;
   const ruleLive = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
   return {
     rule: {
@@ -148,8 +153,8 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
       live: vwapLiveOn,
       // [2026-12-12] (user "가상 or 실전 하나만") real VWAP orders on -> no new paper buys (r029 make_runner live_on; was 12-07 병행)
       paper: vwapMode === null ? null : vwapMode === 'paper' && vwapLiveOn !== true,
-      pending: pend(c.vwapMode, c.vwapLive),
-      fromRunning: run(c.vwapMode, c.vwapLive),
+      pending: pend(c.vwapMode, c.vwapLive, c.autoSell),
+      fromRunning: run(c.vwapMode, c.vwapLive, c.autoSell),
     },
   };
 }
