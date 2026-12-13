@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 32nd re-review) the prune plan keeps the connection it was read on; the delete sends it with the
+ *   planned dates (the main process deletes only over that connection while the plan there still names them); save extra codes +
+ *   restart = the restart only on the connection the codes were saved on
  * - [2026-11-16] type=feat - New 수집기 tab (tick collector g011 of the connected host, r016 collector detail / start / restart /
  *   stop / extra / prune): state + actions, the settings that decide what is collected, the day's subscription plan and one row per
  *   symbol (role 감시 / 추가 / 스캔 채움, KRX / NXT prints, first / last print, idle time - stale rows marked), the extra codes the
@@ -54,7 +57,7 @@ export function CollectorView() {
   const [extraText, setExtraText] = useState('');
   const [extraDirty, setExtraDirty] = useState(false);
   const [keepDays, setKeepDays] = useState('60');
-  const [prune, setPrune] = useState<CollectorPrune | null>(null);
+  const [prune, setPrune] = useState<(CollectorPrune & { sid?: string }) | null>(null);
   const isToday = date === localYmd();
   const host = local ? '이 PC' : '라즈베리파이';
 
@@ -86,8 +89,8 @@ export function CollectorView() {
     await load();
   };
   const start = () => act('시작', () => window.api.ctlCollectorStart(false), () => '시작했습니다');
-  const restart = () =>
-    act('재시작', () => window.api.ctlCollectorRestart(), (x) => {
+  const restart = (pin?: string) =>
+    act('재시작', () => window.api.ctlCollectorRestart(pin), (x) => {
       const r = x as { restarted?: boolean; window?: string } | undefined;
       return r?.restarted ? '재시작했습니다 (추가 종목·감시 목록이 새로 반영됨)' : `멈췄습니다 - 수집 시간이 아니라 다시 띄우지 않았습니다 (${collectorReasonKo(r?.window)})`;
     });
@@ -108,7 +111,7 @@ export function CollectorView() {
     if (!r.ok) return setMsg(`추가 종목 저장 실패: ${r.error}`);
     setExtraDirty(false);
     setMsg(`추가 종목 ${parsed.codes.length}개 저장했습니다${thenRestart ? '' : ' - 다음 수집기 시작부터 적용됩니다'}`);
-    if (thenRestart) await restart();
+    if (thenRestart) await restart(r.sid);
     else await load();
   };
 
@@ -117,7 +120,7 @@ export function CollectorView() {
     const r = await window.api.ctlCollectorPrune(Number(keepDays), false);
     setBusy(false);
     if (!r.ok || !r.data) return setMsg(`정리 계획 실패: ${r.error}`);
-    setPrune(r.data);
+    setPrune({ ...r.data, sid: r.sid });
     setMsg('');
   };
   const applyPrune = async () => {
@@ -125,7 +128,7 @@ export function CollectorView() {
     const list = prune.delete.map((x) => ymd(x.date)).join(', ');
     if (!window.confirm(`틱 데이터 ${prune.delete.length}일치(${fmtBytes(prune.free_bytes)})를 삭제합니다. 되돌릴 수 없습니다.\n${list}`)) return;
     setBusy(true);
-    const r = await window.api.ctlCollectorPrune(prune.keep_days, true);
+    const r = await window.api.ctlCollectorPrune(prune.keep_days, true, { sid: prune.sid, dates: prune.delete.map((x) => x.date) });
     setBusy(false);
     setPrune(null);
     setMsg(r.ok ? `${r.data?.removed?.length || 0}일치 삭제했습니다${r.data?.errors?.length ? ` (오류 ${r.data.errors.length})` : ''}` : `삭제 실패: ${r.error}`);

@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 32nd re-review) the missed-codes restart key is kept only after a restart that ran (a refused /
+ *   failed one is tried again) and names the connection; the watchlist copy after the post-close job goes only from the connection
+ *   the job was read on (a run-mode switch while `job list` waited no longer turns the copy around)
  * - [2026-12-13] type=fix - (Codex 15th re-review) the post-close wait reads the bot through deps.botRunning (botRunningOf, as the
  *   screens): a status without its running field beside reported running values waits too (was started under the running bot)
  * - [2026-11-10] type=feat - Local-mode scheduler (replaces the Raspberry Pi cron while this PC is the main host; runs only while the
@@ -52,7 +55,8 @@ export interface SchedDeps {
   botRunning?: () => boolean | null;
   meta: () => { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string };
   setMeta: (p: { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string }) => void;
-  syncToPeer: () => Promise<{ ok: boolean; error?: string; count?: number }>;
+  /** pins.src [2026-12-13]: this host's connection the copy was decided on (another one -> not copied) */
+  syncToPeer: (pins?: { src?: string }) => Promise<{ ok: boolean; error?: string; count?: number }>;
   /** [2026-11-20] name of the other app running the scheduler on this PC (null = none) */
   blockedBy?: () => string | null;
   /** [2026-11-20] 운용 시간: the bot runs the NXT sessions too (unknown = true) */
@@ -109,13 +113,15 @@ export function createScheduler(deps: SchedDeps) {
             // a running g011 that misses watch codes (list changed after its start) is restarted with the current list
             const coll = deps.status()?.collector;
             const missing = coll?.running ? coll.missing || [] : [];
-            const missKey = missing.length ? `${localYmd(now)} ${[...missing].sort().join(',')}` : '';
+            const sid = deps.client().sessionId();
+            const missKey = missing.length ? `${sid} ${localYmd(now)} ${[...missing].sort().join(',')}` : '';
             if (!missKey) lastRestartKey = '';
             if (missKey && missKey === lastRestartKey) {
               push({ lastCollectorMsg: `${hm()} 틱 수집기 실행 중 - 구독 누락 ${missing.length}종목은 재시작 뒤에도 그대로라 다시 시작하지 않음 (${missing.join(', ')})` });
             } else if (missing.length) {
-              lastRestartKey = missKey;
-              const r = await deps.client().run<{ restarted?: boolean; pid?: number; window?: string }>(['collector', 'restart'], { timeoutMs: 60000 });
+              const r = await deps.client().run<{ restarted?: boolean; pid?: number; window?: string }>(['collector', 'restart'], { timeoutMs: 60000, pin: sid });
+              // (Codex 32nd re-review) only a restart that ran counts (a refused / failed one is tried again next time)
+              if (r.ok) lastRestartKey = missKey;
               push({
                 lastCollectorMsg: r.ok
                   ? `${hm()} 틱 수집기 재시작 - 구독 누락 ${missing.length}종목 (${missing.join(', ')})${r.data?.restarted ? ` -> pid ${r.data.pid}` : r.data?.window ? ` - 다시 시작 안 함: ${r.data.window}` : ''}`
@@ -160,13 +166,15 @@ export function createScheduler(deps: SchedDeps) {
         (!failedRunNoted.startsWith(`${jobDay}/`) || Date.now() - lastSyncCheckAt >= SYNC_RECHECK_MS)
       ) {
         lastSyncCheckAt = Date.now();
+        const sid = deps.client().sessionId(); // (Codex 32nd re-review) the connection the job is read on = the copy's source
         const r = await deps.client().run<JobList>(['job', 'list']);
+        const still = () => deps.active() && deps.client().sessionId() === sid;
         const last = r.data?.jobs.find((j) => j.name === 'postclose')?.last;
         const finished = last && last.args?.date === jobDay && last.state !== 'running';
-        if (finished) {
+        if (finished && still()) {
           if (last.state === 'done' || last.state === 'done_with_errors') {
             lastSyncTryAt = Date.now();
-            const sr = await deps.syncToPeer();
+            const sr = await deps.syncToPeer({ src: sid });
             // done only once the Pi has it - a Pi that is off / a dropped link is retried every 10 min (also after an app restart)
             if (sr.ok) deps.setMeta({ lastPostcloseSyncYmd: jobDay });
             push({

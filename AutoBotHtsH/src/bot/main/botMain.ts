@@ -69,7 +69,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { basename, join } from 'node:path';
 import type { AppStatus, ConditionsDoc, RunMode, Settings, Snapshot } from '../shared/types';
-import { getMeta, getProxyConfig, getSecret, getSettings, localPaths, localProblem, saveSettings, setMeta } from './settings';
+import { getMeta, getProxyConfig, getSecret, getSettings, localPaths, localProblem, localSessionId, saveSettings, setMeta, sshSessionId } from './settings';
 import { killAllProxyChildren } from './proxy';
 import { SshConnection, shellPath, shellQuote } from './ssh';
 import { parseRulePaperStatus, parseRuleReplay, type RulePaperBooks } from '../shared/ruleReplay';
@@ -118,14 +118,10 @@ const localClient = R016Client.local(
 );
 // [2026-12-13] (connection pinning) each client's connection identity: the SSH session itself (counted per connect) besides the
 // stored target, or this PC's paths - JSON of the parts, no two different targets can spell the same text [Codex review]
-remoteClient.session = () => {
-  const s = getSettings();
-  return JSON.stringify(['ssh', ssh.sessionSeq, s.host, s.port, s.username, s.remoteRoot]);
-};
-localClient.session = () => {
-  const s = getSettings();
-  return JSON.stringify(['local', s.localRoot, s.localPython]);
-};
+// (Codex 32nd re-review) the target the SSH session really connected to (not the stored one) + remote root / Python; this PC's
+// resolved paths
+remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target);
+localClient.session = () => localSessionId();
 const activeClient = () => (mode === 'local' ? localClient : remoteClient);
 const hostLabel = () => (mode === 'local' ? '이 PC' : '라즈베리파이');
 
@@ -188,7 +184,7 @@ const scheduler = createScheduler({
     setMeta(p);
     sharedSched.setMeta(p);
   },
-  syncToPeer: () => peer.syncWatchlist(),
+  syncToPeer: (pins) => peer.syncWatchlist(pins),
   nxtOn: () => nxtSessionOn(control.nxt()),
   send: (s: SchedState) => send('sched', s),
 });

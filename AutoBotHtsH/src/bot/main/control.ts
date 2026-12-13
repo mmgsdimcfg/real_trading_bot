@@ -208,6 +208,9 @@ const READ_ACTIONS: Record<string, Set<string>> = {
 };
 export function isR016Read(args: string[]): boolean {
   if (READ_CMDS.has(args[0])) return true;
+  // (Codex 32nd re-review) `collector extra` without --set and `collector prune` without --apply only read
+  if (args[0] === 'collector' && args[1] === 'extra') return !args.includes('--set');
+  if (args[0] === 'collector' && args[1] === 'prune') return !args.includes('--apply');
   const acts = READ_ACTIONS[args[0]];
   return !!acts && acts.has(args[1]);
 }
@@ -363,7 +366,9 @@ export interface ControlDeps {
    * host primary). Returns an error to refuse, or cancelled when the user declined a confirmation.
    */
   /** guard [2026-12-13]: refuses a write when the connection changed since the start was decided (R016RunOpts.guard) */
-  beforeStart?: (verb: ServiceVerb, client: R016Client, guard?: () => string | null) => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
+  /** peerGuard [2026-12-13] (Codex 32nd re-review): a refusal once the other host's connection the check was about changed - asked
+   *  again when the start command leaves the queue */
+  beforeStart?: (verb: ServiceVerb, client: R016Client, guard?: () => string | null) => Promise<{ ok: boolean; error?: string; cancelled?: boolean; peerGuard?: () => string | null }>;
   /** [2026-12-01] drop a reused beforeStart pass (a role changed here, or a start after it failed) */
   forgetGuard?: () => void;
 }
@@ -731,9 +736,11 @@ export function createControl(deps: ControlDeps) {
             };
         if (!(await askConfirm(deps.win(), spec))) return { ok: false, cancelled: true };
       }
+      let peerGuard: (() => string | null) | undefined;
       if (verb !== 'stop' && deps.beforeStart) {
         const g = await deps.beforeStart(verb, client, sendGuard);
         if (!g.ok) return { ok: false, error: g.error, cancelled: g.cancelled };
+        peerGuard = g.peerGuard;
       }
       if (myGen !== gen || client !== cl()) return { ok: false, error: '연결이 바뀌어 취소했습니다.' };
       // (Codex 26th re-review) the confirmations / the cross-host guard took time: a restart that requires a running bot reads it
@@ -752,7 +759,7 @@ export function createControl(deps: ControlDeps) {
       try {
         // (Codex 27th re-review) a start / restart leaves the queue only on the connection its checks ran on (a reconnect in between
         // refuses it - nothing sent); a stop is still sent (the emergency stop must not end at a reconnect)
-        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT, ...(verb !== 'stop' ? { guard: () => (refused = sendGuard()), pin: sid } : {}) });
+        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT, ...(verb !== 'stop' ? { guard: () => (refused = sendGuard() ?? peerGuard?.() ?? null), pin: sid } : {}) });
       } catch (e) {
         unknown = errMsg(e);
       }
@@ -1163,18 +1170,28 @@ export function createControl(deps: ControlDeps) {
 
 
   // [2026-11-10] host role / tick collector / data jobs / doctor (same r016 commands on both hosts)
-  /** run `fn` with the busy flag and the pinned client, after the cross-host guard (other host standby, this host primary) */
-  async function guarded<T>(label: string, fn: (c: R016Client) => Promise<T>): Promise<T | OpResult> {
+  /** run `fn` with the busy flag and the pinned client, after the cross-host guard (other host standby, this host primary).
+   *  [2026-12-13] (Codex 32nd re-review) the connection is captured first (or `pin`, the one the caller decided on): the guard's role
+   *  write and fn's command (send = its pin + guard) go only over it, and the command also not once the other host's changed */
+  async function guarded<T>(label: string, fn: (c: R016Client, send: { pin: string; guard: () => string | null }) => Promise<T>, pin?: string): Promise<T | OpResult> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     const client = cl();
+    const myGen = gen;
+    const sid = client.sessionId();
+    const MOVED_G = '연결이 바뀌어 취소했습니다 (명령 안 보냄).';
+    if (pin !== undefined && pin !== sid) return { ok: false, error: MOVED_G };
+    const sendGuard = () => (myGen === gen && deps.isConnected() && client === cl() && client.sessionId() === sid ? null : MOVED_G);
     push({ busy: label });
     try {
+      let peerGuard: (() => string | null) | undefined;
       if (deps.beforeStart) {
-        const g = await deps.beforeStart('start', client);
+        const g = await deps.beforeStart('start', client, sendGuard);
         if (!g.ok) return { ok: false, error: g.error, cancelled: g.cancelled };
+        peerGuard = g.peerGuard;
       }
-      if (client !== cl()) return { ok: false, error: '연결이 바뀌어 취소했습니다.' };
-      return await fn(client);
+      const moved = sendGuard();
+      if (moved) return { ok: false, error: moved };
+      return await fn(client, { pin: sid, guard: () => sendGuard() ?? peerGuard?.() ?? null });
     } finally {
       push({ busy: null });
     }
@@ -1201,21 +1218,26 @@ export function createControl(deps: ControlDeps) {
     const nc = needConn();
     if (nc) return nc;
     // a g011 here while the other host still collects would fight over the KIS websocket (one session per appkey)
-    const r = await guarded('collector', async (c) => {
-      const x = await c.run(['collector', 'start', ...(force ? ['--force'] : [])]);
+    const r = await guarded('collector', async (c, send) => {
+      const x = await c.run(['collector', 'start', ...(force ? ['--force'] : [])], send);
       return { ok: x.ok, error: x.error, data: x.data };
     });
     if (!(r as OpResult).ok) deps.forgetGuard?.(); // [2026-12-01] a refused start (e.g. standby here): check again next time
     await refreshStatus();
     return r;
   });
-  handle('ctl:collectorRestart', async () => {
+  // pin [2026-12-13] (Codex 32nd re-review): the connection the extra codes were saved on (save then restart = one connection)
+  handle('ctl:collectorRestart', async (pin?: string) => {
     const nc = needConn();
     if (nc) return nc;
-    const r = await guarded('collector', async (c) => {
-      const x = await c.run(['collector', 'restart'], { timeoutMs: R016_SERVICE_TIMEOUT });
-      return { ok: x.ok, error: x.error, data: x.data };
-    });
+    const r = await guarded(
+      'collector',
+      async (c, send) => {
+        const x = await c.run(['collector', 'restart'], { timeoutMs: R016_SERVICE_TIMEOUT, ...send });
+        return { ok: x.ok, error: x.error, data: x.data };
+      },
+      typeof pin === 'string' ? pin : undefined,
+    );
     if (!(r as OpResult).ok) deps.forgetGuard?.();
     await refreshStatus();
     return r;
@@ -1250,15 +1272,31 @@ export function createControl(deps: ControlDeps) {
       return { ok: r.ok, error: r.error, data: r.data };
     }
     if (!Array.isArray(codes) || codes.length > 40 || !codes.every((c) => validTickCode(String(c)))) return { ok: false, error: '종목코드는 6자리, 최대 40개' };
-    const r = await cl().run<TickExtra>(['collector', 'extra', '--set', ...codes.map(String)]);
-    return { ok: r.ok, error: r.data && (r.data as { error?: string }).error ? (r.data as { error?: string }).error : r.error, data: r.data };
+    const sid = cl().sessionId(); // (Codex 32nd re-review) the write is pinned to it - a restart right after goes there too
+    const r = await cl().run<TickExtra>(['collector', 'extra', '--set', ...codes.map(String)], { pin: sid });
+    return { ok: r.ok, error: r.data && (r.data as { error?: string }).error ? (r.data as { error?: string }).error : r.error, data: r.data, sid };
   });
-  handle('ctl:collectorPrune', async (keepDays: number, apply?: boolean) => {
+  // expect [2026-12-13] (Codex 32nd re-review): the plan the user confirmed (its connection and dates) - a delete goes only over that
+  // connection and only while the plan read there again still names the same dates
+  handle('ctl:collectorPrune', async (keepDays: number, apply?: boolean, expect?: { sid?: string; dates?: string[] }) => {
     const nc = needConn();
     if (nc) return nc;
     const n = Math.floor(Number(keepDays));
     if (!Number.isFinite(n) || n < 1) return { ok: false, error: '보관 일수는 숫자' };
-    const r = await cl().run<CollectorPrune>(['collector', 'prune', '--keep-days', String(n), ...(apply ? ['--apply'] : [])], { timeoutMs: 120000 });
+    const plan = async (sid: string) => {
+      const r = await cl().run<CollectorPrune>(['collector', 'prune', '--keep-days', String(n)], { timeoutMs: 120000 });
+      if (cl().sessionId() !== sid) return { ok: false, error: '연결이 바뀌어 계획을 쓰지 않았습니다. 다시 미리보기 하세요.' };
+      return { ok: r.ok && !!r.data?.ok, error: r.data?.error || r.error, data: r.data, sid };
+    };
+    if (!apply) return plan(cl().sessionId());
+    const want = expect && typeof expect.sid === 'string' && Array.isArray(expect.dates) ? { sid: expect.sid, dates: expect.dates.map(String).sort() } : null;
+    if (!want) return { ok: false, error: '미리보기한 삭제 계획 없이 삭제하지 않습니다.' };
+    if (cl().sessionId() !== want.sid) return { ok: false, error: '미리보기 뒤 연결이 바뀌어 삭제하지 않았습니다. 다시 미리보기 하세요.' };
+    const p = await plan(want.sid);
+    if (!p.ok || !p.data) return { ok: false, error: p.error || '삭제 계획을 다시 읽지 못해 삭제하지 않았습니다.' };
+    const now = p.data.delete.map((x) => x.date).sort();
+    if (now.join(',') !== want.dates.join(',')) return { ok: false, error: '삭제 대상이 미리보기와 달라져 삭제하지 않았습니다. 다시 미리보기 하세요.', data: p.data };
+    const r = await cl().run<CollectorPrune>(['collector', 'prune', '--keep-days', String(n), '--apply'], { timeoutMs: 120000, pin: want.sid });
     return { ok: r.ok && !!r.data?.ok, error: r.data?.error || r.error, data: r.data };
   });
   handle('ctl:jobs', async () => {

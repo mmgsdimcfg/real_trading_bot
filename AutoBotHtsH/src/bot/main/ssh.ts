@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 32nd re-review) target: what the current session really connected to (host / port / user /
+ *   proxy), set with the client - a changed stored target does not rename a session still on the old one
  * - [2026-12-13] type=fix - (Codex 22nd / 23rd re-review) exec(..., fromCall): a read bounded by its caller's deadline counts the wait
  *   for the channel too (a channel opened after it is closed at once); any other command keeps the limit from its channel (a
  *   timeout before the channel opens would report a start / stop failed that is still sent); a synchronous throw of
@@ -68,6 +70,8 @@ export class SshConnection extends EventEmitter implements FileHost {
    *  when the new client is put in place (two overlapping connects end on different numbers) and on close(). A confirmed write
    *  is refused when the session it was read from is not the one that would run it. */
   sessionSeq = 0;
+  /** [2026-12-13] the target of the current client ('' when none) */
+  target = '';
 
   async connect(p: SshParams): Promise<void> {
     this.sessionSeq++;
@@ -126,6 +130,7 @@ export class SshConnection extends EventEmitter implements FileHost {
       throw e;
     }
     this.client = client;
+    this.target = JSON.stringify([p.host, cfg.port, p.username, p.proxy ?? null]);
     this.sessionSeq++; // the client that runs commands from here on [Codex review]
     this.sftp = await new Promise<SFTPWrapper>((resolve, reject) => client.sftp((e, s) => (e ? reject(e) : resolve(s))));
     this.connected = true;
@@ -135,6 +140,7 @@ export class SshConnection extends EventEmitter implements FileHost {
     const c = this.client;
     this.connected = false;
     this.sessionSeq++;
+    this.target = '';
     this.client = null;
     this.sftp = null;
     if (c) {

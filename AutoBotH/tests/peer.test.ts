@@ -537,3 +537,118 @@ describe('[2026-12-13] connection pinning (Codex 29th re-review, user A)', () =>
     expect(piRole).toBe('standby');       // the other host not made primary
   });
 });
+
+describe('[2026-12-13] connection pinning, the other host and the scheduler (Codex 32nd re-review)', () => {
+  const roleHandler = async () => {
+    const { ipcMain } = await import('electron');
+    const calls = (ipcMain.handle as unknown as { mock: { calls: [string, (...a: unknown[]) => Promise<unknown>][] } }).mock.calls;
+    return calls.filter((c) => c[0] === 'peer:role').pop()![1];
+  };
+  it('the other host (standby, not trading) reconnects during its status read: no start on that answer', async () => {
+    let n = 1;
+    const s = setup({ peer: { status: () => ((n = 2), st(false, 'standby')) } });
+    s.peer.client.session = () => `pi#${n}`;
+    const r = await s.p.guardStart(s.self.client);
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어');
+    expect(s.self.calls.filter((c) => c[0] === 'role' && c[1] === 'set').length).toBe(0);
+  });
+  it('a pass gives the start a peer guard: it refuses once the other host connection changed (also on a reused pass)', async () => {
+    let n = 1;
+    const s = setup({ peer: { status: () => st(false, 'standby') } });
+    s.peer.client.session = () => `pi#${n}`;
+    const r = await s.p.guardStart(s.self.client);
+    expect(r.ok).toBe(true);
+    expect(r.peerGuard?.()).toBeNull();
+    const again = await s.p.guardStart(s.self.client); // reused
+    expect(again.peerGuard?.()).toBeNull();
+    n = 2;
+    expect(r.peerGuard?.()).toContain('연결이 바뀌어');
+    expect(again.peerGuard?.()).toContain('연결이 바뀌어');
+  });
+  it('peer:role primary: the other host reconnects during this host standby write -> its primary write is not sent there', async () => {
+    dialogAnswer.response = 0;
+    let n = 1;
+    let piRole = 'standby';
+    const s = setup({
+      peer: { 'role set': (a) => ((piRole = a[2]), { ok: true, role: a[2], set: true }), 'role get': () => ({ ok: true, role: piRole, set: true }) },
+      self: { 'role set': () => ((n = 2), { ok: true, role: 'standby', set: true }), 'role get': () => ({ ok: true, role: 'standby', set: true }) },
+    });
+    s.peer.client.session = () => `pi#${n}`;
+    const r = (await (await roleHandler())({}, 'primary')) as { ok: boolean; error?: string };
+    expect(r.ok).toBe(false);
+    expect(piRole).toBe('standby');
+    expect(s.peer.calls.some((c) => c[0] === 'role' && c[1] === 'set')).toBe(false);
+  });
+  it('peer:role primary: the other host refused and the undo on this host failed -> both reported', async () => {
+    dialogAnswer.response = 0;
+    let k = 0;
+    const s = setup({
+      peer: { 'role set': () => ({ ok: false, error: 'refused there' }), 'role get': () => ({ ok: true, role: 'standby', set: true }) },
+      self: { 'role set': (a) => (++k === 1 ? { ok: true, role: a[2], set: true } : { ok: false, error: 'undo failed' }) },
+    });
+    const r = (await (await roleHandler())({}, 'primary')) as { ok: boolean; error?: string };
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('되돌리지도 못했습니다');
+    expect(r.error).toContain('undo failed');
+  });
+  it('syncWatchlist: this host connection is not the one decided on -> nothing read or copied', async () => {
+    const s = setup({ peer: { 'watchlist set': () => ({ ok: true, count: 1 }) }, self: { 'watchlist get': () => ({ ok: true, codes: [{ code: '005930', name: 'a' }] }) } });
+    s.self.client.session = () => 'pc#2';
+    const r = await s.p.syncWatchlist({ src: 'pc#1' });
+    expect(r.ok).toBe(false);
+    expect(s.peer.calls.length).toBe(0);
+    expect((await s.p.syncWatchlist({ src: 'pc#2' })).ok).toBe(true);
+  });
+  it('scheduler: the run mode / connection changes while the job list is read -> no copy', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 11, 0, 30));
+    const meta: { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string } = { lastPostcloseYmd: '20261110' };
+    let n = 1;
+    const h = fakeHost({ 'job list': () => ((n = 2), { ok: true, running: null, jobs: [{ name: 'postclose', last: { state: 'done', args: { date: '20261110' } } }] }) });
+    h.client.session = () => `local#${n}`;
+    const sync = vi.fn(async () => ({ ok: true, count: 3 }));
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: false, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: true }) as Settings,
+      client: () => h.client,
+      status: () => null,
+      meta: () => meta,
+      setMeta: (p) => Object.assign(meta, p),
+      syncToPeer: sync,
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(sync).not.toHaveBeenCalled();
+    expect(meta.lastPostcloseSyncYmd).toBeUndefined();
+    vi.useRealTimers();
+  });
+  it('scheduler: a missed-codes restart that did not run is tried again; one that ran is not repeated', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 0));
+    let fail = true;
+    const h = fakeHost({ 'collector restart': () => (fail ? { ok: false, error: 'x' } : { ok: true, restarted: true, pid: 9 }) });
+    const status = { ...st(false, null), collector: { running: true, missing: ['000660'] }, host: { platform: 'windows', hostname: 'pc', backend: 'process', role: { role: 'primary', set: true }, runtime_root: 'x' } } as unknown as R016Status;
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: false }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    const restarts = () => h.calls.filter((c) => c[0] === 'collector' && c[1] === 'restart').length;
+    await sc.tick();
+    expect(restarts()).toBe(1);
+    fail = false;
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 6));
+    await sc.tick();
+    expect(restarts()).toBe(2); // the failed one is tried again
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 12));
+    await sc.tick();
+    expect(restarts()).toBe(2); // the one that ran is not repeated for the same missing codes
+    vi.useRealTimers();
+  });
+});

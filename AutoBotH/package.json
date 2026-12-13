@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.86_002: (Codex 32nd re-review) connection pinning follow-up: other host answer + peerGuard, role switch pins both hosts, collector start/restart guard + pin, prune apply needs the confirmed plan, post-close copy source pinned, real SSH target in the session id, normalized local paths",
     "type=fix - v2.3.86_001: (Codex 29th re-review, user A) connection pinning: every r016 write goes only over the connection it was decided on (reads and the r003 stop excepted); status answers from another connection not applied; guardStart reuse / standby write / role switch pinned",
     "type=fix - v2.3.85_026: (Codex 28th re-review) decision reads take a newer successful status; queue refusal returns at once; watch-list restart pinned to the written connection; role write guarded; unknown carries its reason",
     "type=fix - v2.3.85_025: (Codex 27th re-review) start / restart not sent on another connection than its checks; the pre-read / re-check take a newer shown status and report their own failure",
@@ -388,7 +389,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

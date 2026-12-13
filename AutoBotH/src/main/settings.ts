@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 32nd re-review) localSessionId / sshSessionId: the connection identities of the two r016 clients -
+ *   the local one from the resolved code folder and Python (D:\Bot and D:/Bot, an explicit default Python = the same), the SSH one
+ *   from the session number, the target that session really connected to and the remote root / Python the commands use
  * - [2026-11-23] type=feat - post-close time with the NXT sessions 20:10 -> 20:05 (user 2026-11-23). A stored 20:10 (the old
  *   default) is moved to 20:05 once (meta.postclose2005)
  * - [2026-11-10] type=fix - detectLocalRoot() also tries D:/C:\make_utils\Trading (the PC folders moved under make_utils/Trading)
@@ -106,6 +109,21 @@ export function localPaths(s: Settings = getSettings()): LocalPaths {
     runtime: `${root}/runtime`,
     logDir: `${root}/runtime/log`,
   };
+}
+
+/** [2026-12-13] (connection pinning) this PC's r016 runner: the paths it really runs (resolved; case-blind on Windows) */
+export function localSessionId(s: Settings = getSettings()): string {
+  const p = localPaths(s);
+  const n = (x: string) => {
+    const r = (/[\\/]/.test(x) ? resolve(x) : x).replace(/\\/g, '/');
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  return JSON.stringify(['local', n(p.codeDir), n(p.python)]);
+}
+
+/** [2026-12-13] (connection pinning) the SSH r016 runner: session number + the target it connected to + how commands run there */
+export function sshSessionId(seq: number, target: string, s: Settings = getSettings()): string {
+  return JSON.stringify(['ssh', seq, target, s.remoteRoot, s.pythonPath]);
 }
 
 /** Why the local mode cannot start ('' = ok). */

@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 32nd re-review) collector start / restart: a reconnect during the cross-host check or the other
+ *   host's connection changed (peerGuard) -> not sent; a restart pinned to the extra-codes save; the prune delete only with the
+ *   plan's connection and dates
  * - [2026-12-13] type=test - (Codex 29th re-review, user A: connection pinning) a start refused at the queue (a call ahead of it
  *   changes the connection); a re-check answered over a changed connection is not used (reason given); the watch-list write not
  *   sent after a reconnect during its dialog; no collector restart / r003 unknown after a reconnect during the read after the
@@ -62,7 +65,7 @@ type Handler = (args: string[]) => unknown;
 
 function host(
   h: Record<string, Handler>,
-  opt: { honorTimeout?: boolean; connected?: () => boolean; onSend?: (d: Record<string, unknown>) => void; hostId?: () => string; beforeStart?: () => Promise<{ ok: boolean }> } = {},
+  opt: { honorTimeout?: boolean; connected?: () => boolean; onSend?: (d: Record<string, unknown>) => void; hostId?: () => string; beforeStart?: () => Promise<{ ok: boolean; peerGuard?: () => string | null }> } = {},
 ) {
   const calls: string[][] = [];
   let last: { lastAction?: { message: string }; status?: { external_r003?: unknown[] }; error?: string } = {};
@@ -760,5 +763,56 @@ describe('[2026-12-13] (Codex 29th re-review, user A) connection pinning of the 
     expect(r.r003Restart).toBe('unknown');
     expect(r.r003RestartError).toContain('status 실패');
     expect(h.sent('restart')).toBe(false);
+  });
+});
+
+describe('[2026-12-13] (Codex 32nd re-review) collector start / restart and prune on the decided connection', () => {
+  type R = { ok: boolean; error?: string; sid?: string };
+  const call = (ch: string, ...a: unknown[]) => ui.handlers.get(ch)!({}, ...a) as Promise<R>;
+  it('a reconnect during the cross-host check -> the collector start is not sent', async () => {
+    let sid = 1;
+    const h = host({ status: () => running, 'collector start': () => ({ ok: true, started: true }) }, { hostId: () => `ssh#${sid}`, beforeStart: async () => ((sid = 2), { ok: true }) });
+    const r = await call('ctl:collectorStart');
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어');
+    expect(h.calls.some((c) => c[0] === 'collector' && c[1] === 'start')).toBe(false);
+  });
+  it('the other host connection changed after its check (peerGuard) -> the collector restart is not sent', async () => {
+    const h = host({ status: () => running, 'collector restart': () => ({ ok: true }) }, { hostId: () => 'ssh#1', beforeStart: async () => ({ ok: true, peerGuard: () => '라즈베리파이 연결이 바뀌어 취소했습니다 (명령 안 보냄).' }) });
+    const r = await call('ctl:collectorRestart');
+    expect(r.ok).toBe(false);
+    expect(h.calls.some((c) => c[0] === 'collector' && c[1] === 'restart')).toBe(false);
+  });
+  it('save extra codes then restart: the restart only on the connection the codes were saved on', async () => {
+    let sid = 1;
+    const h = host({ status: () => running, 'collector extra': () => ({ ok: true, codes: ['005930'] }), 'collector restart': () => ({ ok: true }) }, { hostId: () => `ssh#${sid}` });
+    const saved = await call('ctl:collectorExtra', ['005930']);
+    expect(saved.ok).toBe(true);
+    expect(saved.sid).toBe('ssh#1');
+    sid = 2;
+    const r = await call('ctl:collectorRestart', saved.sid);
+    expect(r.ok).toBe(false);
+    expect(h.calls.some((c) => c[0] === 'collector' && c[1] === 'restart')).toBe(false);
+    sid = 1;
+    expect((await call('ctl:collectorRestart', saved.sid)).ok).toBe(true);
+  });
+  it('prune: the delete needs the plan, its connection and the same dates', async () => {
+    let sid = 1;
+    let dates = ['20260101', '20260102'];
+    const plan = (a: string[]) => ({ ok: true, keep_days: 60, apply: a.includes('--apply'), delete: dates.map((d) => ({ date: d, size: 1 })), free_bytes: 2, ...(a.includes('--apply') ? { removed: dates } : {}) });
+    const h = host({ 'collector prune': plan }, { hostId: () => `ssh#${sid}` });
+    const applied = () => h.calls.filter((c) => c.includes('--apply')).length;
+    const p = await call('ctl:collectorPrune', 60, false);
+    expect(p.ok).toBe(true);
+    expect(p.sid).toBe('ssh#1');
+    expect((await call('ctl:collectorPrune', 60, true)).error).toContain('미리보기');   // no plan
+    sid = 2;
+    expect((await call('ctl:collectorPrune', 60, true, { sid: p.sid, dates })).error).toContain('연결이 바뀌어');
+    sid = 1;
+    dates = ['20260101', '20260103'];
+    expect((await call('ctl:collectorPrune', 60, true, { sid: p.sid, dates: ['20260101', '20260102'] })).error).toContain('달라져');
+    expect(applied()).toBe(0);
+    expect((await call('ctl:collectorPrune', 60, true, { sid: p.sid, dates: ['20260103', '20260101'] })).ok).toBe(true);
+    expect(applied()).toBe(1);
   });
 });

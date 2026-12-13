@@ -41,7 +41,7 @@ import {
   type WatchlistDoc,
   type WatchlistSetResult,
 } from '../shared/control';
-import { confirmBox, R016_SERVICE_TIMEOUT, type R016Client } from './control';
+import { confirmBox, R016_SERVICE_TIMEOUT, SESSION_CHANGED, type R016Client } from './control';
 import type { SshConnection } from './ssh';
 
 export interface PeerDeps {
@@ -72,7 +72,7 @@ export function createPeer(deps: PeerDeps) {
   /** role switches in progress (the run mode must not change under them) */
   let busyCount = 0;
   /** [2026-12-01] the last guardStart that passed cleanly (see guardStart) - dropped by any role change made here */
-  let passed: { self: R016Client; key: string; at: number } | null = null;
+  let passed: { self: R016Client; key: string; at: number; peerAt: string } | null = null;
   const peerKind = (): RunMode => (deps.mode() === 'local' ? 'remote' : 'local');
   const peerLabel = () => (peerKind() === 'remote' ? '라즈베리파이' : '이 PC (로컬)');
   const selfClient = () => (deps.mode() === 'local' ? deps.localClient : deps.remoteClient);
@@ -130,6 +130,8 @@ export function createPeer(deps: PeerDeps) {
   /** [2026-12-13] (connection pinning) both hosts' connections now (the other host's client is not connected here) */
   const peerSid = () => (peerKind() === 'remote' ? deps.remoteClient : deps.localClient).sessionId();
   const sessionsKey = (self: R016Client) => `${peerKind()}|${deps.mode()}|${self.sessionId()}|${peerSid()}`;
+  /** [2026-12-13] (Codex 32nd re-review) a refusal once the other host's connection is no longer the one its check was about */
+  const peerMoved = (at: string) => () => (peerSid() === at ? null : `${peerLabel()} 연결이 바뀌어 취소했습니다 (명령 안 보냄).`);
 
   const confirm = (title: string, message: string, detail: string, ok: string) => confirmBox(deps.win(), title, message, detail, ok);
 
@@ -137,24 +139,27 @@ export function createPeer(deps: PeerDeps) {
    * Before start/restart of r003 on the connected host (see header). `self` is the client of the host being started - pinned by
    * the caller for the whole operation, so a run-mode switch in between cannot redirect it.
    */
-  async function guardStart(self: R016Client, guard?: () => string | null): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> {
+  async function guardStart(self: R016Client, guard?: () => string | null): Promise<{ ok: boolean; error?: string; cancelled?: boolean; peerGuard?: () => string | null }> {
     // [2026-12-01] (user 2026-12-01: the collector buttons waited) a check passed for this very host / other host within
     // GUARD_REUSE_MS is used again: what it proved (other host standby + not trading, this host primary) can only change through a
     // role switch, and r016 refuses r003 / collector starts on a standby host by itself - so nothing unchecked can start here
     // [2026-12-13] (connection pinning) the connections of both hosts are part of the key: a check of other connections is not reused
-    if (passed && passed.self === self && passed.key === sessionsKey(self) && Date.now() - passed.at < GUARD_REUSE_MS) return { ok: true };
+    if (passed && passed.self === self && passed.key === sessionsKey(self) && Date.now() - passed.at < GUARD_REUSE_MS) return { ok: true, peerGuard: peerMoved(passed.peerAt) };
     passed = null;
     const label = peerLabel();
     // [2026-12-01] this host's role is read while the other host is asked (read-only; the write below still waits for the decision)
     const selfRole = self.run<RoleInfo>(['role', 'get']).catch((e: unknown) => ({ ok: false, error: errMsg(e), data: null, stderr: '' }) as { ok: boolean; error?: string; data: RoleInfo | null; stderr: string });
     const ps = await peerStatus();
     const key = sessionsKey(self); // what the check is about (the other host may have been connected just now)
+    // (Codex 32nd re-review) an answer read over another connection of the other host than the one now is no proof of it
+    if (ps.sid !== undefined && ps.sid !== peerSid()) return { ok: false, error: `${label} 연결이 바뀌어 확인하지 못했습니다. 다시 시도하세요.` };
+    const peerAt = ps.sid ?? peerSid();
     const done = async (clean: boolean) => {
       const r = await selfPrimary(self, selfRole, guard);
       // kept only when neither connection changed during the check
-      // (and the other host's status was read over the connection the key names)
-      if (r.ok && clean && sessionsKey(self) === key && (ps.sid === undefined || ps.sid === peerSid())) passed = { self, key, at: Date.now() };
-      return r;
+      if (r.ok && clean && sessionsKey(self) === key && peerAt === peerSid()) passed = { self, key, at: Date.now(), peerAt };
+      // the start itself is refused at its queue once the other host's connection changed (peerGuard)
+      return r.ok ? { ...r, peerGuard: peerMoved(peerAt) } : r;
     };
     // remote-only users (the local mode never used on this PC) keep the old behaviour - this PC cannot have an r003 started by
     // the app. Once it was used, broken local settings are NOT proof that no local r003 runs (it is detached) -> ask.
@@ -199,15 +204,20 @@ export function createPeer(deps: PeerDeps) {
   }
 
   /** this host's watchlist -> the other host (r016 watchlist set there, with its backup) */
-  /** pin [2026-12-13]: the other host's connection the copy was confirmed for (connection pinning) */
-  async function syncWatchlist(pin?: string): Promise<{ ok: boolean; error?: string; count?: number; data?: WatchlistSetResult | null }> {
-    const src = await selfClient().run<WatchlistDoc>(['watchlist', 'get']);
+  /** pins [2026-12-13]: the connections the copy was decided on (connection pinning) - dst the other host's, src this host's
+   *  (Codex 32nd re-review: a run-mode switch in between would turn the copy around) */
+  async function syncWatchlist(pins: { src?: string; dst?: string } = {}): Promise<{ ok: boolean; error?: string; count?: number; data?: WatchlistSetResult | null }> {
+    const self = selfClient();
+    const srcMoved = () => pins.src !== undefined && (selfClient() !== self || self.sessionId() !== pins.src);
+    if (srcMoved()) return { ok: false, error: `이 호스트 ${SESSION_CHANGED}` };
+    const src = await self.run<WatchlistDoc>(['watchlist', 'get']);
+    if (srcMoved()) return { ok: false, error: `이 호스트 ${SESSION_CHANGED}` };
     if (!src.ok || !src.data) return { ok: false, error: `감시목록 읽기 실패: ${src.error}` };
     const rows = src.data.codes || [];
     if (!rows.length) return { ok: false, error: '감시목록이 비어 있습니다.' };
     const pc = await peerClient();
     if (!pc.client) return { ok: false, error: pc.reason };
-    const r = await pc.client.run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], { stdin: watchlistStdin(rows), ...(pin !== undefined ? { pin } : {}) });
+    const r = await pc.client.run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], { stdin: watchlistStdin(rows), ...(pins.dst !== undefined ? { pin: pins.dst } : {}) });
     return { ok: r.ok, error: r.error, count: rows.length, data: r.data };
   }
 
@@ -247,7 +257,12 @@ export function createPeer(deps: PeerDeps) {
         passed = null; // [2026-12-01] roles change: the next start checks the other host again
         if (role === 'primary') {
           if (busyCount) return { ok: false, error: '다른 역할 변경이 진행 중입니다.' };
-          const selfPin = selfClient().sessionId(); // (connection pinning) this host's connection the confirmation is about
+          // (connection pinning) both hosts' connections the confirmation is about (Codex 32nd re-review: the other host's too -
+          // it is connected before the dialog; its writes, the read after a lost answer and the undo stay on these)
+          const selfPin = selfClient().sessionId();
+          const pc0 = await peerClient();
+          if (!pc0.client) return { ok: false, error: pc0.reason };
+          const peerPin = pc0.client.sessionId();
           const go = await confirm(
             '역할 변경',
             `${peerLabel()}를 primary 로, 이 호스트를 standby 로 바꿉니다.`,
@@ -266,19 +281,23 @@ export function createPeer(deps: PeerDeps) {
             // roles stay exclusive: this host first (r016 refuses while its r003 runs), then the other one
             const s = await setRoleOn(self, 'standby', '이 호스트', { pin: selfPin });
             if (!s.ok && !s.oldServer) return { ok: false, error: `이 호스트를 standby 로 바꾸지 못했습니다: ${s.error}` };
-            const p = await setRoleOn(peer, 'primary', label);
+            const p = await setRoleOn(peer, 'primary', label, { pin: peerPin });
             if (p.ok) return p;
             // the answer may be lost although the switch happened: undo only when the other host is confirmed NOT primary
+            // (a read over another connection of it proves nothing - unknown)
             let peerRole: string | undefined;
             try {
-              const g = await peer.run<RoleInfo>(['role', 'get']);
-              peerRole = g.ok ? g.data?.role : undefined;
+              const g = peer.sessionId() === peerPin ? await peer.run<RoleInfo>(['role', 'get']) : null;
+              peerRole = g && g.ok && peer.sessionId() === peerPin ? g.data?.role : undefined;
             } catch {
               peerRole = undefined;
             }
             if (peerRole === 'primary') return { ok: true, data: null };
-            if (peerRole === 'standby' && s.ok) await setRoleOn(self, 'primary', '이 호스트', { pin: selfPin });
-            else if (peerRole === undefined) {
+            if (peerRole === 'standby' && s.ok) {
+              const u = await setRoleOn(self, 'primary', '이 호스트', { pin: selfPin });
+              // (Codex 32nd re-review) the undo's own failure is reported: both hosts may be standby now
+              if (!u.ok) return { ok: false, error: `${label}를 primary 로 바꾸지 못했고(${p.error}) 이 호스트를 primary 로 되돌리지도 못했습니다(${u.error}). 두 호스트가 모두 standby 일 수 있습니다 - 역할을 확인하세요.` };
+            } else if (peerRole === undefined) {
               return { ok: false, error: `${label} 결과를 확인하지 못했습니다 (${p.error}). 이 호스트는 standby 로 두었습니다 - ${label} 역할을 확인하세요.` };
             }
             return p;
@@ -348,11 +367,12 @@ export function createPeer(deps: PeerDeps) {
     wrap(async () => {
       const pc0 = await peerClient(); // (connection pinning) the connection the confirmation is about
       if (!pc0.client) return { ok: false, error: pc0.reason };
-      const pin = pc0.client.sessionId();
+      const dst = pc0.client.sessionId();
+      const src = selfClient().sessionId();
       if (!(await confirm('감시목록 보내기', `이 호스트의 감시목록을 ${peerLabel()}로 복사합니다.`, `${peerLabel()}의 기존 파일은 watchlist_backup/에 백업됩니다.`, '보내기'))) {
         return { ok: false, cancelled: true };
       }
-      return syncWatchlist(pin);
+      return syncWatchlist({ src, dst });
     }),
   );
   ipcMain.handle('peer:importKis', wrap(importKisConfig));

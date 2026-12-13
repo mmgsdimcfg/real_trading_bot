@@ -61,6 +61,8 @@ export interface CtlResult<T> {
   error?: string;
   cancelled?: boolean;
   data?: T | null;
+  /** [2026-12-13] (Codex 32nd re-review) the connection the call went over (collector extra save / prune plan) */
+  sid?: string;
 }
 
 const on = <T>(ch: string, cb: (d: T) => void) => {
@@ -156,12 +158,13 @@ const api = {
   ctlRole: (role?: 'primary' | 'standby'): Promise<CtlResult<RoleInfo>> => ipcRenderer.invoke('ctl:role', role),
   ctlCollectorStart: (force?: boolean): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:collectorStart', force),
   /** [2026-11-11] stop g011 and start it again with the current watchlist (r016 collector restart) */
-  ctlCollectorRestart: (): Promise<CtlResult<{ restarted?: boolean; pid?: number; window?: string }>> => ipcRenderer.invoke('ctl:collectorRestart'),
+  ctlCollectorRestart: (pin?: string): Promise<CtlResult<{ restarted?: boolean; pid?: number; window?: string }>> => ipcRenderer.invoke('ctl:collectorRestart', pin),
   /** [2026-11-16] 수집기 tab (r016 collector detail / stop / extra / prune) */
   ctlCollectorDetail: (date?: string): Promise<CtlResult<CollectorDetail>> => ipcRenderer.invoke('ctl:collectorDetail', date),
   ctlCollectorStop: (): Promise<CtlResult<{ stopped?: number[]; note?: string | null; r003_running?: boolean }>> => ipcRenderer.invoke('ctl:collectorStop'),
   ctlCollectorExtra: (codes?: string[] | null): Promise<CtlResult<TickExtra>> => ipcRenderer.invoke('ctl:collectorExtra', codes ?? null),
-  ctlCollectorPrune: (keepDays: number, apply?: boolean): Promise<CtlResult<CollectorPrune>> => ipcRenderer.invoke('ctl:collectorPrune', keepDays, !!apply),
+  // [2026-12-13] expect: the confirmed plan (its connection + dates) - a delete needs it (Codex 32nd re-review)
+  ctlCollectorPrune: (keepDays: number, apply?: boolean, expect?: { sid?: string; dates: string[] }): Promise<CtlResult<CollectorPrune>> => ipcRenderer.invoke('ctl:collectorPrune', keepDays, !!apply, expect),
   ctlJobs: (): Promise<CtlResult<JobList>> => ipcRenderer.invoke('ctl:jobs'),
   ctlJobStart: (name: string, opts: JobStartOpts): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:jobStart', name, opts),
   ctlJobStop: (name: string): Promise<CtlResult<unknown>> => ipcRenderer.invoke('ctl:jobStop', name),
