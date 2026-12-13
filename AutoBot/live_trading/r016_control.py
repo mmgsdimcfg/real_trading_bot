@@ -1613,8 +1613,9 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS, stri
         try:
             has_swing = f.is_file()
             # (Codex 42nd re-review) a g001 daily file is a regular file (a folder named like one is no data)
+            # (Codex 45th re-review) iterdir, not glob: glob may swallow a PermissionError of the folder (no data != not readable)
             if not (has_swing or (folder / f"_{d}_picks.txt").is_file()
-                    or any(p.is_file() for p in folder.glob("*_daily.csv"))):
+                    or any(p.name.endswith("_daily.csv") and p.is_file() for p in folder.iterdir())):
                 continue
         except OSError:
             if strict:
@@ -1685,8 +1686,9 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
     _p, sel, pk = _stable_read(lambda: (picks, r031.read_list_file(picks)), picks)
     lists = {m: r031.read_selection(p) for m, p in sf.items()}
     # [2026-12-14] the cumulative swing list (not tied to the picks version - g065 reads the daily bars only)
-    sw, smt = _swing(day)
-    mt = max(mt, smt)
+    # (Codex 45th re-review) its files do not count in `mtime`: the app versions SWING by its codes, and a swing read failing for a
+    # moment must not move the version of the date / Select / EdgeAI / VWAP tabs
+    sw, _smt = _swing(day)
     return {"scan_date": day, "select": sel,
             **{m: (lst if lst is not None and r031.header_matches(h, pk) else None) for m, (lst, h) in lists.items()},
             **sw,

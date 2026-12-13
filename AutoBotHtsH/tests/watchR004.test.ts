@@ -80,6 +80,15 @@ describe('[2026-11-30] the scan selection tabs', () => {
     // (Codex 44th re-review) the same null again: nothing to do; no swing key (could not be read): the tab is left as it is
     expect(mergePicks(m1.groups, m1.imported, n1, id, 60, true).changed).toBe(false);
     expect(selectionEntries({ scan_date: null, select: null, vwap: null, edge: null, mtime: null })).toEqual([]);
+    // (Codex 45th re-review) a scan response whose swing could not be read (no key, same mtime): the edited Select tab and the SWING
+    // tab stay as they are, the stored versions too
+    const full = { ...sel(), swing: [{ code: '000501' }] };
+    const f0 = mergePicks([], {}, selectionEntries(full).reverse(), id, 60, true);
+    const f1 = f0.groups.map((g) => (g.name === 'Select' ? { ...g, codes: [...g.codes, '000999'] } : g));
+    const { swing: _drop, ...noSwing } = full;
+    const f2 = mergePicks(f1, f0.imported, selectionEntries(noSwing).reverse(), id, 60, true);
+    expect(f2.changed).toBe(false);
+    expect(f2.groups).toBe(f1);
   });
   it('(Codex 43rd re-review) SWING is placed after the tabs made in the same call; an older numeric version is converted without touching the tab', () => {
     // only Select exists; VWAP and SWING arrive together: SWING right after the new VWAP

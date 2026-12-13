@@ -408,6 +408,48 @@ class SplitControlTest(ControlTest):
         _pf, pk = r021.read_picks(r021.Paths(self.paths.runtime_root), DAY)
         self.assertTrue(r016.watchlist_vs_picks(self.paths, pk, DAY)["applied"])
 
+    def test_swing_files_do_not_move_the_selection_mtime(self):
+        # (Codex 45th re-review) a swing file newer than the scan, read or failing to read: the same selection mtime
+        import os
+        from pathlib import Path
+        from unittest import mock
+
+        self.assertTrue(r016.targets_apply(self.paths, "test", DAY)["ok"])
+        base = r016.watchlist_selection(self.paths)
+        day = self.paths.runtime_root / "data" / DAY
+        f = day / f"_{DAY}_swing_picks.txt"
+        f.write_text(f"# swing scan_date={DAY} status=ok n=1\n000777,S", encoding="utf-8")
+        os.utime(f, (4102444800, 4102444800))   # 2100-01-01: newer than every selection file
+        ok = r016.watchlist_selection(self.paths)
+        self.assertEqual([e["code"] for e in ok["swing"]], ["000777"])
+        self.assertEqual(ok["mtime"], base["mtime"])
+        real = Path.read_text
+
+        def flaky(p, *a, **k):
+            if p.name.endswith("_swing_picks.txt"):
+                raise PermissionError("busy")
+            return real(p, *a, **k)
+
+        with mock.patch.object(Path, "read_text", flaky):
+            bad = r016.watchlist_selection(self.paths)
+        self.assertNotIn("swing", bad)
+        self.assertEqual(bad["mtime"], base["mtime"])
+        self.assertEqual({k: bad[k] for k in ("select", "vwap", "edge")}, {k: ok[k] for k in ("select", "vwap", "edge")})
+        # a data folder that cannot be listed (strict): no swing key, not "no swing list"
+        real_iter = Path.iterdir
+
+        def deny(p):
+            if p.name == "20200101":
+                raise PermissionError("denied")
+            return real_iter(p)
+
+        f.unlink()
+        (self.paths.runtime_root / "data" / "20200101").mkdir()   # an older folder whose listing is refused
+        with mock.patch.object(Path, "iterdir", deny):
+            with self.assertRaises(OSError):
+                r016.swing_selection(self.paths.runtime_root / "data", DAY, strict=True)
+            self.assertNotIn("swing", r016.watchlist_selection(self.paths))
+
     # the ranking-mode expectations of the parent class do not hold here
     test_config_edits_are_kept_and_a_list_emptied_by_exclusions_is_not_applied = None
     test_the_post_close_apply_copies_the_picks_unless_auto_is_on = None
