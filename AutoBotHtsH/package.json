@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.66_010: AutoBotH 2.3.85_010 반영: running 필드 없는 봇 상태의 실행 판단 (시작 직후 확인 안 됨, 실행 중 dry-run)",
     "type=fix - v1.1.66_009: AutoBotH 2.3.85_009 반영: 가상 매매 화면 규칙 가상 매매 문구 (매매 방식 미보고 확인 안 됨, Edge AI 단독 모드 우선)",
     "type=fix - v1.1.66_008: AutoBotH 2.3.85_008 반영: 가상 매매 화면 규칙 가상 매매 문구 (시작 직후 확인 안 됨, Edge AI 단독 모드 우선, 옛 서버 실행 판단)",
     "type=fix - v1.1.66_007: AutoBotH 2.3.85_007 반영: 가상 매매 화면 규칙 가상 매매 문구 (실행값 미보고 '확인 안 됨', Edge AI 단독 모드 꺼짐), '다시 읽는 중' 배지 설명",
@@ -416,7 +417,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "009",
+    "buildNumber": "010",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

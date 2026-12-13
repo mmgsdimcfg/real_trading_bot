@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 12th re-review) runningStatusOf: one reading of "the bot runs" for strategyModes and rulePaperModeLine -
+ *   a status without its running field beside reported running values is a running bot's (its applied_state_known / dry_run /
+ *   snapshot apply: not the last run's values, not the next start's dry-run)
  * - [2026-12-13] type=fix - (Codex / Antigravity 11th re-review) rulePaperModeLine: the trading method not known = '규칙 가상 매매 확인 안 됨
  *   (매매 방식 확인 전)' (not '가상 매매 켜짐'), the running Edge AI-only mode before "the server does not know RULE_PAPER_MODE", a status
  *   without its running field runs when running values were reported (as strategyModes)
@@ -144,6 +147,18 @@ function allPositive(recs: (Record<string, NumMode> | undefined)[], pick: (v: Nu
 }
 
 /** the mode of each method from the control state (r016 settings: running value when the bot runs, else the stored one) */
+/** [2026-12-13] (Codex 12th re-review) one reading of "the bot runs" for strategyModes and rulePaperModeLine.
+ *  - anyRun: some key reported a running value
+ *  - snapRun: the status object describes a running bot (its applied_state_known / dry_run / snapshot apply): it says running, or
+ *    it has no running field beside reported running values (no status object at all: nothing to read there)
+ *  - mayRun: not stopped (status.running false) and the status or the running values say it runs */
+export function runningStatusOf(c: Parameters<typeof strategyModes>[0]): { anyRun: boolean; snapRun: boolean; mayRun: boolean } {
+  const st = c.status;
+  const anyRun = [c.strategy, c.ruleBuy, c.rulePaperMode, c.paper, c.paperLogOnly, c.edgeLive, c.vwapMode, c.vwapLive, c.autoSell].some((m) => !!m && m.running !== null);
+  const snapRun = st?.running === true || (!!st && typeof st.running !== 'boolean' && anyRun);
+  return { anyRun, snapRun, mayRun: st?.running !== false && (st?.running === true || anyRun) };
+}
+
 export function strategyModes(
   c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>
     & Partial<Pick<ControlState, 'edgeLiveLimits' | 'vwapLiveLimits' | 'vwapExit'>> & { status?: ControlState['status'] },
@@ -152,9 +167,11 @@ export function strategyModes(
 ): Record<TradeStrategy, StrategyModeInfo> {
   const st = c.status;
   const botRun = st?.running === true;
+  // (Codex 12th re-review) a status without its running field beside reported running values describes a running bot too
+  const { snapRun, anyRun } = runningStatusOf(c);
   // [2026-12-13, Codex re-review] the bot runs but its own snapshot is not there (an older r003 / the first seconds after a start):
   // the running values are not known - nothing is claimed (not the stored settings in their place)
-  if (botRun && st?.applied_state_known === false) {
+  if (snapRun && st?.applied_state_known === false) {
     const none = (): StrategyModeInfo => ({ live: null, paper: null, pending: false, fromRunning: false });
     return { rule: none(), edge: none(), vwap: none() };
   }
@@ -167,7 +184,6 @@ export function strategyModes(
   // (Codex review 5) the server knows the key but the value is not known (the running bot did not report it): unknown - an older
   // server without the key keeps the old default
   // no status yet (a running view without it): a key without a running value beside others with one = not reported, unknown too
-  const anyRun = [c.strategy, c.ruleBuy, c.rulePaperMode, c.paper, c.paperLogOnly, c.edgeLive, c.vwapMode, c.vwapLive, c.autoSell].some((m) => !!m && m.running !== null);
   const unk = (m: Mode): boolean => !!m && (val(m) === null || (!botRun && st?.running !== false && m.running === null && anyRun));
   const smUnknown = unk(c.strategy);
   // TRADING_STRATEGY_MODE=edge: the Edge AI strategy places the real orders, no rule trade. (Codex 10th re-review) not from the stored
@@ -184,9 +200,9 @@ export function strategyModes(
   const vwapLive = val(c.vwapLive);
   // [2026-12-13, Codex re-review] dry-run, the same for every method: the running r003's own (snapshot dry_run; an older snapshot
   // without live_orders too), else the next start's (r003.env, status.desired) - no real order goes out then
-  const dry = botRun ? st?.dry_run === true : st?.desired?.dry_run === true;
+  const dry = snapRun ? st?.dry_run === true : st?.desired?.dry_run === true;
   // the running r003's own word on its real side orders (snapshot.live_orders): both values win over the settings
-  const lo = botRun ? st?.snapshot?.live_orders : undefined;
+  const lo = snapRun ? st?.snapshot?.live_orders : undefined;
   // [2026-11-28, Codex review] Edge AI real orders beside the rule trade need the Edge AI trade itself on (EDGE_ONLY_MODE
   // paper; r003 _edge_live_config_ok): a real-orders flag left stored while the method is off places no order
   // [2026-12-13, Codex review] new VWAP real buys also need AUTO_SELL_MODE=all (r003 _vwap_live_config_ok; `r016 unset` can leave
@@ -280,12 +296,12 @@ export function rulePaperModeLine(
   // (Codex / Antigravity 10th re-review) no status (an older server): the bot runs when it reported any running value - as
   // strategyModes (anyRun), not "not running" beside a summary that says '확인 안 됨'. (Antigravity 11th re-review) also a status
   // without its running field (strategyModes: not running only when it says false)
-  const anyRun = [c.strategy, c.ruleBuy, c.rulePaperMode, c.paper, c.paperLogOnly, c.edgeLive, c.vwapMode, c.vwapLive, c.autoSell].some((m) => !!m && m.running !== null);
-  const botRun = st?.running === true || anyRun;
-  if (!botRun) return !pm ? noKey : { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
+  // (Codex 12th re-review) the same reading as strategyModes (runningStatusOf)
+  const { snapRun, mayRun } = runningStatusOf(c);
+  if (!mayRun) return !pm ? noKey : { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
   // (Codex / Antigravity 10th re-review) the running bot's own snapshot is not there yet (the first seconds after a start): its
   // running values may be the last run's - nothing is claimed (strategyModes says '확인 안 됨' too)
-  if (st?.running === true && st.applied_state_known === false) {
+  if (snapRun && st?.applied_state_known === false) {
     return !pm ? noKey : { text: `실행 중인 봇: 규칙 가상 매매 확인 안 됨 (실행 중인 봇의 설정 확인 전) · ${stored}`, on: false };
   }
   // (Codex / Antigravity 10th re-review) the Edge AI-only mode is settled first, from the running value only (r033 make_runner

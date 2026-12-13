@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, offHoldings, offHoldingsKo, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
 import { liveNotes, runNotes, runStartMs, runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../../src/bot/shared/methodUnits';
-import { rulePaperModeLine, strategyModeKo, strategyModes } from '../../src/bot/shared/strategy';
+import { rulePaperModeLine, runningStatusOf, strategyModeKo, strategyModes } from '../../src/bot/shared/strategy';
 
 const u = (key: UnitKey, switchOn: boolean | null): UnitInfo =>
   ({ key, method: key.startsWith('rule') ? 'rule' : key.startsWith('edge') ? 'edge' : 'vwap', mode: key.endsWith('live') ? 'live' : 'paper', switchOn, locked: '', entryStored: null, entryRunning: null, state: 'stop', stateKo: '' }) as UnitInfo;
@@ -544,5 +544,25 @@ describe('[2026-12-13] review 11: the rule paper line - the trading method first
     const c = { ...day, rulePaperMode: m('paper', null), status: {} as never };
     expect(rulePaperModeLine(c).text).toMatch(/^실행 중인 봇: 규칙 가상 매매 확인 안 됨 \(실행값 미보고\)/);
     expect(strategyModeKo(strategyModes(c).rule)).toBe('확인 안 됨');
+  });
+});
+
+describe('[2026-12-13] review 12: a status without its running field is read as the running bot', () => {
+  const day = { ...vwapLiveDay, rulePaperMode: m('paper') };
+  it('(Codex 12th M) its snapshot not there yet (applied_state_known false): 확인 안 됨, not the last run’s 가상 매매 진행 중', () => {
+    const c = { ...day, status: { applied_state_known: false } as never };
+    expect(rulePaperModeLine(c)).toEqual({ text: '실행 중인 봇: 규칙 가상 매매 확인 안 됨 (실행 중인 봇의 설정 확인 전) · 저장된 설정: 켜짐', on: false });
+    expect(runningStatusOf(c)).toEqual({ anyRun: true, snapRun: true, mayRun: true });
+    expect(strategyModeKo(strategyModes(c).rule)).toBe('확인 안 됨');
+  });
+  it('(Codex 12th L1) its dry-run: 주문 안 함 (dry-run) on the line and in the summary, not the next start’s setting', () => {
+    const c = { ...day, ruleBuy: m('true'), status: { dry_run: true } as never };
+    expect(rulePaperModeLine(c).text).toBe('실행 중인 봇: 규칙 실전 매매 켜짐 (dry-run, 주문 안 함) - 신규 가상 매수 없음, 오늘 열린 가상 보유만 청산');
+    expect(strategyModes(c).rule).toMatchObject({ live: false, paper: false, dryRun: true });
+  });
+  it('the readings: stopped / running / no status', () => {
+    expect(runningStatusOf({ ...day, status: { running: false } as never })).toEqual({ anyRun: true, snapRun: false, mayRun: false });
+    expect(runningStatusOf({ ...day, status: { running: true } as never })).toEqual({ anyRun: true, snapRun: true, mayRun: true });
+    expect(runningStatusOf(day)).toEqual({ anyRun: true, snapRun: false, mayRun: true });
   });
 });
