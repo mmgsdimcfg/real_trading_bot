@@ -973,5 +973,91 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertFalse(any("normal 가상 장부 다시 읽음" in m for m in logs2))
 
 
+    def test_close_only_current_book_and_write_failures_are_logged_as_they_are(self):
+        """[2026-12-13] (Codex / Antigravity 10th re-review) a close-only current book (the real rule buys on) with a book not read:
+        the start log says new buys are off anyway (was "그 종목은 매수 금지"), no "재개"; a status write that fails after the
+        restore is logged once per streak (was silent); the current book's own holdings are not called the other book's codes"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            fail, flaky = self._unreadable_normal(out_dir)
+            logs: list[str] = []
+            with mock.patch.object(Path, "read_text", flaky):
+                grp = r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=True)
+            self.assertTrue(any("신규 가상 매수는 원래 없음(청산만)" in m for m in logs))
+            self.assertFalse(any("매수 금지" in m or "매수 보류" in m for m in logs))
+            fail["on"] = False
+            with mock.patch("time.monotonic", return_value=10**9):
+                grp.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+            self.assertIn("010060", grp.runners[0].positions)
+            self.assertFalse(any("재개" in m for m in logs))
+            # a write failure after the restore: once per streak, again after a good write
+            r = grp.runners[0]
+            r.log = logs.append
+            logs.clear()
+            with mock.patch.object(r033.os, "replace", side_effect=OSError("locked")):
+                r.write_status(datetime(2026, 12, 11, 10, 1), force=True)
+                r.write_status(datetime(2026, 12, 11, 10, 2), force=True)
+            r.write_status(datetime(2026, 12, 11, 10, 3), force=True)
+            with mock.patch.object(r033.os, "replace", side_effect=OSError("locked")):
+                r.write_status(datetime(2026, 12, 11, 10, 4), force=True)
+            self.assertEqual(sum("상태 파일을 쓰지 못함" in m and "장부는 복원됨" in m for m in logs), 2)
+        # the current book's own holdings: "현재 가상 장부를 복원하지 못함" / "현재 장부 복원"
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").unlink()
+            (out_dir / f"{r033.FILE_PREFIX}_extended_paper_20261211.jsonl").write_text(
+                '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "000020", "name": "y", "price": 5000.0, "qty": 10}' + chr(10),
+                encoding="utf-8")
+            (out_dir / f"{r033.FILE_PREFIX}_extended_paper_status_20261211.json").write_text("{}", encoding="utf-8")
+            orig = Path.read_text
+            sf = {"on": True}
+
+            def st_flaky(path, *a, **k):
+                if sf["on"] and path.name.startswith(f"{r033.FILE_PREFIX}_extended_paper_status_"):
+                    raise OSError("locked")
+                return orig(path, *a, **k)
+            logs2: list[str] = []
+            with mock.patch.object(Path, "read_text", st_flaky):
+                grp2 = r033.make_runner(cfg, out_dir, "20261211", logs2.append, live_on=False)
+            self.assertTrue(any("extended 현재 가상 장부를 복원하지 못함 - 열린 보유 1종목 (000020)" in m for m in logs2))
+            sf["on"] = False
+            with mock.patch("time.monotonic", return_value=10**9):
+                self.assertEqual(grp2.runners[0].entry_hold(), "")
+            self.assertTrue(any("extended 가상 장부 다시 읽음 - 현재 장부 복원, 열린 보유 1종목" in m for m in logs2))
+            self.assertFalse(any("새로 사지 않음" in m or "그 보유는 신규 가상 매수 금지" in m for m in logs2))
+
+    def test_resume_is_logged_once_when_the_last_hold_lifts(self):
+        """[2026-12-13] (Codex 10th re-review, test gap) both books pending (the current one cannot be built, the other not
+        scanned): no "재개" while either still holds, one when the last hold lifts"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            fail, flaky = self._unreadable_normal(out_dir)
+            real_init = r033.RulePaperRunner.__init__
+            build = {"fail": True}
+
+            def init(self_, *a, **k):
+                if k.get("variant") == "extended" and build["fail"]:
+                    raise OSError("locked")
+                real_init(self_, *a, **k)
+            logs: list[str] = []
+            with mock.patch.object(r033.RulePaperRunner, "__init__", init):
+                with mock.patch.object(Path, "read_text", flaky):
+                    grp = r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=False)
+                self.assertEqual([r.variant for r in grp.runners], ["normal"])
+                fail["on"] = False
+                with mock.patch("time.monotonic", return_value=10**9):
+                    grp.write_status(datetime(2026, 12, 11, 10, 0), force=True)     # the other book read, the current one not built
+                self.assertFalse(any("재개" in m for m in logs))
+            build["fail"] = False
+            with mock.patch("time.monotonic", return_value=10**10):
+                grp.write_status(datetime(2026, 12, 11, 10, 1), force=True)
+            with mock.patch("time.monotonic", return_value=10**11):
+                grp.write_status(datetime(2026, 12, 11, 10, 2), force=True)
+            self.assertEqual([(r.variant, r.close_only) for r in grp.runners], [("extended", False), ("normal", True)])
+            self.assertEqual(sum("신규 가상 매수 재개 (extended)" in m for m in logs), 1)
+
 if __name__ == "__main__":
     unittest.main()

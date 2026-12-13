@@ -997,15 +997,22 @@ class RulePaperRunner:
             tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.status_path)
             self._status_skip_warned = False
-        except OSError:
-            pass
+        except OSError as exc:
+            # (Codex / Antigravity 10th re-review) a failed write after the restore is logged too (once per streak): the app's
+            # stale status says "로그 확인"
+            self._status_skip(exc, restored=True)
 
-    def _status_skip(self, exc: BaseException) -> None:
-        """[2026-12-13] (Codex 9th re-review) the ledger is not restored and its status file cannot be read / written: the app
-        cannot show "being read again" (it shows the last status as stale) - said once in the log until a write succeeds"""
+    def _status_skip(self, exc: BaseException, restored: bool = False) -> None:
+        """[2026-12-13] (Codex 9th re-review) the status file cannot be read / written: the app cannot show "being read again"
+        (it shows the last status as stale) - said once in the log until a write succeeds. (10th re-review) also a write of a
+        restored book, the log says which (the restore still pending or not)"""
         if self._status_skip_warned:
             return
         self._status_skip_warned = True
+        if restored:
+            self._safe_log(f"{TAG} {self.variant} 상태 파일을 쓰지 못함 - 앱에는 마지막 상태가 '오래됨'으로 보임 (장부는 복원됨, 매매는 계속): "
+                           f"{type(exc).__name__}: {exc}")
+            return
         self._safe_log(f"{TAG} {self.variant} 상태 파일을 읽거나 쓰지 못해 상태 기록을 건너뜀 - 앱에는 마지막 상태가 '오래됨'으로 보임, "
                        f"장부 복원은 1분마다 다시 시도: {type(exc).__name__}: {exc}")
 
@@ -1256,7 +1263,10 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 runners.append(r)
             if r is None or r.restore_failed:
                 if r is not None and scan:
-                    log(f"{TAG} {v} 가상 장부를 다시 읽지 못함 - 열린 보유 {len(scan)}종목은 새로 사지 않음 ({','.join(sorted(scan))})")
+                    # (Antigravity 10th re-review) the current book's own holdings: not "the other book's codes"
+                    what = "현재 가상 장부를 복원하지 못함 - 열린 보유" if v == variant else "가상 장부를 다시 읽지 못함 - 열린 보유"
+                    tail = "" if v == variant else "은 새로 사지 않음"
+                    log(f"{TAG} {v} {what} {len(scan)}종목{tail} ({','.join(sorted(scan))})")
                 # (Codex 7th re-review) close_only: the book's own mode, for a runner built on a retry (the current book buys again)
                 pending[v] = {"path": path, "codes": None if scan is None else set(scan), "warned": False, "close_only": close_only}
 
@@ -1307,6 +1317,9 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             if _held():
                 why = "가상 장부를 읽지 못해" if _unscanned() else f"현재 가상 장부({variant})를 아직 복원하지 못해"
                 log(f"{TAG} {why} 신규 가상 매수 보류 ({names}) - 1분마다 다시 읽음")
+            elif not buys:
+                # (Codex 10th re-review) the current book buys nothing new anyway (close-only): the retry is for the exits only
+                log(f"{TAG} 가상 장부의 열린 보유를 러너에 넣지 못함 ({names}) - 신규 가상 매수는 원래 없음(청산만), 청산 관리를 위해 1분마다 다시 읽음")
             else:
                 log(f"{TAG} 가상 장부의 열린 보유를 러너에 넣지 못함 ({names}) - 그 종목은 매수 금지, 1분마다 다시 읽음")
 
@@ -1351,7 +1364,11 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                         if v == variant:
                             _wire(r)
                     del pending[v]
-                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리 (그 보유는 신규 가상 매수 금지)")
+                    if v == variant:
+                        # (Antigravity 10th re-review) the current book's own holdings are its positions again, not blocked codes
+                        log(f"{TAG} {v} 가상 장부 다시 읽음 - 현재 장부 복원, 열린 보유 {len(codes)}종목")
+                    else:
+                        log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리 (그 보유는 신규 가상 매수 금지)")
                 # (Antigravity 7th re-review) "재개" only when the hold of a buying current book lifted; (Codex / Antigravity 9th
                 # re-review) the hold as a whole, before vs after this pass: also the current book restored, or a book scanned
                 # whose runner is still not restored (was: only a book that was unscanned and fully restored)

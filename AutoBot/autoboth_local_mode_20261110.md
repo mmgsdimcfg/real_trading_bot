@@ -599,6 +599,10 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   "상태 기록을 건너뜀" 한 번(앱에는 마지막 상태가 "오래됨"). 상태 JSON 계약 변경 없음. 앱(2.3.85_007 / 1.1.66_007): 가상 매매 화면 규칙 모드
   문구는 `status.running` 이 false 일 때만 "봇이 실행 중이 아닙니다"(실행 중 미보고 = "확인 안 됨"), Edge 단독 모드는 규칙 가상 매매 꺼짐,
   진행 중 표시는 신규 가상 매수가 실제로 될 때만.
+  (2026-12-13 재검토 10) r033 로그: 현재 장부가 청산만(규칙 실전 매수 켜짐)이면 시작 로그는 "신규 가상 매수는 원래 없음(청산만)", 복원 뒤 상태 파일
+  쓰기 실패도 한 번 로그("상태 파일을 쓰지 못함 ... 장부는 복원됨"), 현재 장부 자신의 보유는 "현재 가상 장부를 복원하지 못함" / "현재 장부 복원".
+  앱(2.3.85_008 / 1.1.66_008): 가상 매매 화면은 시작 직후(`applied_state_known` false) "확인 안 됨", Edge 단독 모드는 실행값 `edge` 로 먼저 판단,
+  `status` 없는 옛 서버는 실행값이 하나라도 있으면 실행 중; 요약(strategyModes)도 실행값을 모르면 저장된 `edge` 만으로 Edge 단독이라 하지 않음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.
