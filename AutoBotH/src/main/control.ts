@@ -1203,8 +1203,9 @@ export function createControl(deps: ControlDeps) {
     if (role) deps.forgetGuard?.(); // [2026-12-01] roles change: the next start checks the other host again
     if (role === 'primary') {
       // becoming primary = the same cross-host guard as an r003 start (other host checked and made standby, then this one primary)
-      const r = await guarded('role', async (c) => {
-        const g = await c.run<RoleInfo>(['role', 'get']);
+      // (Codex 33rd re-review) the answer is read under the same guard: a connection changed since the check is no success
+      const r = await guarded('role', async (c, send) => {
+        const g = await c.run<RoleInfo>(['role', 'get'], { guard: send.guard });
         return { ok: g.ok, error: g.error, data: g.data };
       });
       await refreshStatus();

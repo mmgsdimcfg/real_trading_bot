@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 33rd re-review) a prune plan answered after the keep-days input changed is dropped (preview
+ *   number), and the input is locked while a preview runs
  * - [2026-12-13] type=fix - (Codex 32nd re-review) the prune plan keeps the connection it was read on; the delete sends it with the
  *   planned dates (the main process deletes only over that connection while the plan there still names them); save extra codes +
  *   restart = the restart only on the connection the codes were saved on
@@ -15,7 +17,7 @@
  *   last print, stale count, size) and the 일별 수집 이력 table (days, mean KRX / NXT symbols per day, total size)
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
@@ -57,6 +59,7 @@ export function CollectorView() {
   const [extraText, setExtraText] = useState('');
   const [extraDirty, setExtraDirty] = useState(false);
   const [keepDays, setKeepDays] = useState('60');
+  const pruneSeq = useRef(0); // [2026-12-13] the latest preview (an input change makes an older answer stale)
   const [prune, setPrune] = useState<(CollectorPrune & { sid?: string }) | null>(null);
   const isToday = date === localYmd();
   const host = local ? '이 PC' : '라즈베리파이';
@@ -116,9 +119,11 @@ export function CollectorView() {
   };
 
   const previewPrune = async () => {
+    const my = ++pruneSeq.current;
     setBusy(true);
     const r = await window.api.ctlCollectorPrune(Number(keepDays), false);
     setBusy(false);
+    if (my !== pruneSeq.current) return; // the keep days changed meanwhile: this plan is not the one asked for now
     if (!r.ok || !r.data) return setMsg(`정리 계획 실패: ${r.error}`);
     setPrune({ ...r.data, sid: r.sid });
     setMsg('');
@@ -416,7 +421,7 @@ export function CollectorView() {
           </table>
           <div className="coll-prune">
             <span>오래된 날짜 정리: 최근</span>
-            <input type="number" min={d.prune_min_keep_days} value={keepDays} onChange={(e) => { setKeepDays(e.target.value); setPrune(null); }} style={{ width: 90 }} />
+            <input type="number" min={d.prune_min_keep_days} value={keepDays} disabled={busy} onChange={(e) => { pruneSeq.current++; setKeepDays(e.target.value); setPrune(null); }} style={{ width: 90 }} />
             <span>일만 남기기 (최소 {d.prune_min_keep_days}일, 오늘 제외)</span>
             <button disabled={busy} onClick={() => void previewPrune()}>
               미리보기

@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 33rd re-review) peer:role: the other host reconnecting in the dialog writes nothing; guardStart: this
+ *   host not made primary after the other host reconnected; an asked start rechecks a reconnected other host once; the copy not
+ *   written after the source changed in the other host queue; a restart answered ok but not restarted is tried again
  * - [2026-12-13] type=test - (Codex 29th re-review, user A: connection pinning) guardStart not reused on another connection of the
  *   other host; its standby write pinned to the connection its status was read on; peer:role: this host's standby write pinned to
  *   the connection the dialog was about
@@ -649,6 +652,90 @@ describe('[2026-12-13] connection pinning, the other host and the scheduler (Cod
     vi.setSystemTime(new Date(2026, 10, 10, 10, 12));
     await sc.tick();
     expect(restarts()).toBe(2); // the one that ran is not repeated for the same missing codes
+    vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] (Codex 33rd re-review) both connections through the role writes and the copy', () => {
+  const roleHandler = async () => {
+    const { ipcMain } = await import('electron');
+    const calls = (ipcMain.handle as unknown as { mock: { calls: [string, (...a: unknown[]) => Promise<unknown>][] } }).mock.calls;
+    return calls.filter((c) => c[0] === 'peer:role').pop()![1];
+  };
+  it('peer:role primary: the other host reconnects while the dialog is open -> nothing written on either host', async () => {
+    const { dialog } = await import('electron');
+    let n = 1;
+    const s = setup({ peer: { 'role set': () => ({ ok: true, role: 'primary', set: true }), 'role get': () => ({ ok: true, role: 'standby', set: true }) } });
+    s.peer.client.session = () => `pi#${n}`;
+    (dialog.showMessageBox as unknown as { mockImplementationOnce: (f: () => Promise<unknown>) => void }).mockImplementationOnce(async () => ((n = 2), { response: 0 }));
+    const r = (await (await roleHandler())({}, 'primary')) as { ok: boolean; error?: string };
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어');
+    expect(s.selfRole().set).toBe(false);
+    expect(s.peer.calls.some((c) => c[0] === 'role' && c[1] === 'set')).toBe(false);
+  });
+  it("guardStart: the other host reconnects while this host's role is read -> this host is not made primary", async () => {
+    let n = 1;
+    const s = setup({
+      peer: { status: () => st(false, 'standby') },
+      self: {
+        'role get': () => new Promise((res) => setTimeout(() => ((n = 2), res({ ok: true, role: 'standby', set: true })), 10)),
+        'role set': () => ({ ok: true, role: 'primary', set: true }),
+      },
+    });
+    s.peer.client.session = () => `pi#${n}`;
+    const r = await s.p.guardStart(s.self.client);
+    expect(r.ok).toBe(false);
+    expect(s.self.calls.some((c) => c[0] === 'role' && c[1] === 'set')).toBe(false);
+  });
+  it('guardStart asked (other host unknown) and it reconnects in the dialog -> checked once more, not refused', async () => {
+    const { dialog } = await import('electron');
+    let n = 1;
+    let k = 0;
+    const s = setup({ peer: { status: () => (++k === 1 ? { ok: false, error: 'timeout' } : st(false, 'standby')) } });
+    s.peer.client.session = () => `pi#${n}`;
+    (dialog.showMessageBox as unknown as { mockImplementationOnce: (f: () => Promise<unknown>) => void }).mockImplementationOnce(async () => ((n = 2), { response: 0 }));
+    const r = await s.p.guardStart(s.self.client);
+    expect(r.ok).toBe(true);
+    expect(k).toBe(2);
+    expect(r.peerGuard?.()).toBeNull(); // about the new connection
+  });
+  it('syncWatchlist: this host changes while the copy waits in the other host queue -> not written there', async () => {
+    let release: (() => void) | null = null;
+    let me = 'pc#1';
+    const s = setup({
+      peer: { history: () => new Promise((res) => (release = () => ((me = 'pc#2'), res({ ok: true })))), 'watchlist set': () => ({ ok: true, count: 1 }) },
+      self: { 'watchlist get': () => ({ ok: true, codes: [{ code: '005930', name: 'a' }] }) },
+    });
+    s.self.client.session = () => me;
+    const busy = s.peer.client.run(['history']);
+    const p = s.p.syncWatchlist({ src: 'pc#1' });
+    await new Promise((r) => setTimeout(r, 5));
+    release!();
+    await busy;
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(s.peer.calls.some((c) => c[0] === 'watchlist')).toBe(false);
+  });
+  it('scheduler: a restart answered ok but not restarted (old g011 did not exit) is tried again', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 0));
+    const h = fakeHost({ 'collector restart': () => ({ ok: true, signalled: [1], restarted: false, note: 'did not exit' }) });
+    const status = { ...st(false, null), collector: { running: true, missing: ['000660'] }, host: { platform: 'windows', hostname: 'pc', backend: 'process', role: { role: 'primary', set: true }, runtime_root: 'x' } } as unknown as R016Status;
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: false }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    await sc.tick();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 6));
+    await sc.tick();
+    expect(h.calls.filter((c) => c[0] === 'collector' && c[1] === 'restart').length).toBe(2);
     vi.useRealTimers();
   });
 });

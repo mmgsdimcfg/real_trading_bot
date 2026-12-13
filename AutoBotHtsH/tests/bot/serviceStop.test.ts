@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 33rd re-review) ctl:role primary: the answer read under the peer guard
  * - [2026-12-13] type=test - (Codex 32nd re-review) collector start / restart: a reconnect during the cross-host check or the other
  *   host's connection changed (peerGuard) -> not sent; a restart pinned to the extra-codes save; the prune delete only with the
  *   plan's connection and dates
@@ -814,5 +815,15 @@ describe('[2026-12-13] (Codex 32nd re-review) collector start / restart and prun
     expect(applied()).toBe(0);
     expect((await call('ctl:collectorPrune', 60, true, { sid: p.sid, dates: ['20260103', '20260101'] })).ok).toBe(true);
     expect(applied()).toBe(1);
+  });
+});
+
+describe('[2026-12-13] (Codex 33rd re-review) ctl:role primary reads its answer under the guard', () => {
+  it('the other host connection changed after the check -> not reported as primary', async () => {
+    const h = host({ status: () => running, 'role get': () => ({ ok: true, role: 'primary', set: true }) }, { hostId: () => 'ssh#1', beforeStart: async () => ({ ok: true, peerGuard: () => '라즈베리파이 연결이 바뀌어 취소했습니다 (명령 안 보냄).' }) });
+    const r = (await ui.handlers.get('ctl:role')!({}, 'primary')) as { ok: boolean; error?: string };
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어');
+    expect(h.calls.some((c) => c[0] === 'role')).toBe(false);
   });
 });

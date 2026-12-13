@@ -676,6 +676,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   추가 종목 저장 뒤 재시작은 저장한 연결에만. `collector prune --apply` 는 미리보기한 연결에서 다시 읽은 계획이 확인한 날짜와 같을 때만.
   장 마감 뒤 감시목록 복사는 작업을 읽은 연결이 그대로일 때만. 연결 식별자: SSH = 세션 번호 + 실제 접속 대상 + remoteRoot / pythonPath,
   로컬 = 정규화한 코드 폴더 / Python 경로. 서버 변경 없음.
+  (2026-12-13 재검토 31) 앱(2.3.86_003 / 1.1.68_003): 이 호스트 primary 쓰기와 다른 호스트 standby 쓰기도 다른 호스트 연결이 확인한 그대로일 때만.
+  역할 변경은 확인창 직후와 각 쓰기에서 두 연결을 확인(확인창 중 바뀌면 어느 쪽에도 쓰지 않음). 감시목록 복사는 원본 연결을 상대 쓰기가 큐에서 나갈
+  때까지 확인. 확인창 중 다른 호스트가 재접속하면 한 번 다시 확인. 스케줄러의 누락 종목 재시작은 `restarted: true` 일 때만 완료로 본다. 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

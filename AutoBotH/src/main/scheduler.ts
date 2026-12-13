@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 33rd re-review) the missed-codes restart key only when the server says restarted (an old g011 that
+ *   did not exit in time answers ok without it)
  * - [2026-12-13] type=fix - (Codex 32nd re-review) the missed-codes restart key is kept only after a restart that ran (a refused /
  *   failed one is tried again) and names the connection; the watchlist copy after the post-close job goes only from the connection
  *   the job was read on (a run-mode switch while `job list` waited no longer turns the copy around)
@@ -120,8 +122,9 @@ export function createScheduler(deps: SchedDeps) {
               push({ lastCollectorMsg: `${hm()} 틱 수집기 실행 중 - 구독 누락 ${missing.length}종목은 재시작 뒤에도 그대로라 다시 시작하지 않음 (${missing.join(', ')})` });
             } else if (missing.length) {
               const r = await deps.client().run<{ restarted?: boolean; pid?: number; window?: string }>(['collector', 'restart'], { timeoutMs: 60000, pin: sid });
-              // (Codex 32nd re-review) only a restart that ran counts (a refused / failed one is tried again next time)
-              if (r.ok) lastRestartKey = missKey;
+              // (Codex 32nd / 33rd re-review) only a collector really started again counts (refused / failed / an old one that did
+              // not exit in time -> tried again next time)
+              if (r.ok && r.data?.restarted === true) lastRestartKey = missKey;
               push({
                 lastCollectorMsg: r.ok
                   ? `${hm()} 틱 수집기 재시작 - 구독 누락 ${missing.length}종목 (${missing.join(', ')})${r.data?.restarted ? ` -> pid ${r.data.pid}` : r.data?.window ? ` - 다시 시작 안 함: ${r.data.window}` : ''}`

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.68_003: bot copy: (Codex 33rd re-review) role writes / copy / asked start / restart key / prune preview order",
     "type=fix - v1.1.68_002: bot copy: (Codex 32nd re-review) connection pinning follow-up (other host guard, role switch, collector, prune, post-close copy, session ids)",
     "type=fix - v1.1.68_001: bot copy: (Codex 29th re-review, user A) connection pinning of r016 writes, status answers, guardStart reuse, standby write, role switch",
     "type=fix - v1.1.67_013: bot copy: (Codex 28th re-review) newer status over late reads, pinned watch-list restart, guarded role write; 구성 적용 unknown shows the reason",
@@ -437,7 +438,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

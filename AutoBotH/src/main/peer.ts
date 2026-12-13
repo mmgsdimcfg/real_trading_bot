@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 33rd re-review) guardStart: this host's primary write is refused once the other host's connection
+ *   changed too; an asked start whose other host reconnected meanwhile checks it again once (was refused); peer:role checks both
+ *   connections right after the dialog and before each write (none written when the other host changed in the dialog); the
+ *   watchlist copy checks its source again after the other host is reached and when the write leaves the queue
  * - [2026-12-13] type=fix - (Codex 29th re-review, user 2026-12-13 A: connection pinning) guardStart reuses a passed check only for
  *   the same connections of both hosts (R016Client.sessionId in the key; not kept when one changed during the check); the other
  *   host's standby write carries the start's send guard and is pinned to the connection its status was read on; the watch-list
@@ -139,7 +143,7 @@ export function createPeer(deps: PeerDeps) {
    * Before start/restart of r003 on the connected host (see header). `self` is the client of the host being started - pinned by
    * the caller for the whole operation, so a run-mode switch in between cannot redirect it.
    */
-  async function guardStart(self: R016Client, guard?: () => string | null): Promise<{ ok: boolean; error?: string; cancelled?: boolean; peerGuard?: () => string | null }> {
+  async function guardStart(self: R016Client, guard?: () => string | null, rechecked = false): Promise<{ ok: boolean; error?: string; cancelled?: boolean; peerGuard?: () => string | null }> {
     // [2026-12-01] (user 2026-12-01: the collector buttons waited) a check passed for this very host / other host within
     // GUARD_REUSE_MS is used again: what it proved (other host standby + not trading, this host primary) can only change through a
     // role switch, and r016 refuses r003 / collector starts on a standby host by itself - so nothing unchecked can start here
@@ -154,8 +158,10 @@ export function createPeer(deps: PeerDeps) {
     // (Codex 32nd re-review) an answer read over another connection of the other host than the one now is no proof of it
     if (ps.sid !== undefined && ps.sid !== peerSid()) return { ok: false, error: `${label} 연결이 바뀌어 확인하지 못했습니다. 다시 시도하세요.` };
     const peerAt = ps.sid ?? peerSid();
+    // (Codex 33rd re-review) this host's primary write too: not once the other host's connection is not the one checked
+    const both = () => guard?.() ?? peerMoved(peerAt)();
     const done = async (clean: boolean) => {
-      const r = await selfPrimary(self, selfRole, guard);
+      const r = await selfPrimary(self, selfRole, both);
       // kept only when neither connection changed during the check
       if (r.ok && clean && sessionsKey(self) === key && peerAt === peerSid()) passed = { self, key, at: Date.now(), peerAt };
       // the start itself is refused at its queue once the other host's connection changed (peerGuard)
@@ -174,10 +180,13 @@ export function createPeer(deps: PeerDeps) {
         '확인했고 계속',
       );
       if (!go) return { ok: false, cancelled: true };
+      // (Codex 33rd re-review) the other host reconnected while the dialog was open (a read that failed before may answer now):
+      // check it once more instead of refusing the start the user confirmed
+      if (peerSid() !== peerAt && !rechecked) return guardStart(self, guard, true);
       return done(false); // an unconfirmed other host is asked again every time
     } else if (d.action === 'standby') {
       // (connection pinning) not sent when this host's connection changed (the start's guard) or the other host's since its status
-      const r = await setPeerRole('standby', { guard, ...(ps.sid !== undefined ? { pin: ps.sid } : {}) });
+      const r = await setPeerRole('standby', { guard: both, ...(ps.sid !== undefined ? { pin: ps.sid } : {}) });
       if (!r.ok) {
         if (r.oldServer) {
           const go = await confirm('r003 실행 - standby 설정 불가', r.error || '', `${label}에서 r003과 틱 수집기(g022 cron)가 돌지 않게 직접 막아야 합니다. 계속할까요?`, '계속');
@@ -217,7 +226,13 @@ export function createPeer(deps: PeerDeps) {
     if (!rows.length) return { ok: false, error: '감시목록이 비어 있습니다.' };
     const pc = await peerClient();
     if (!pc.client) return { ok: false, error: pc.reason };
-    const r = await pc.client.run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], { stdin: watchlistStdin(rows), ...(pins.dst !== undefined ? { pin: pins.dst } : {}) });
+    // (Codex 33rd re-review) the source again after the other host was reached, and when the write leaves the queue
+    if (srcMoved()) return { ok: false, error: `이 호스트 ${SESSION_CHANGED}` };
+    const r = await pc.client.run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], {
+      stdin: watchlistStdin(rows),
+      guard: () => (srcMoved() ? `이 호스트 ${SESSION_CHANGED}` : null),
+      ...(pins.dst !== undefined ? { pin: pins.dst } : {}),
+    });
     return { ok: r.ok, error: r.error, count: rows.length, data: r.data };
   }
 
@@ -278,8 +293,12 @@ export function createPeer(deps: PeerDeps) {
             const pc = await peerClient();
             if (!pc.client) return { ok: false, error: pc.reason };
             const peer = pc.client;
+            // (Codex 33rd re-review) both connections are the ones the dialog was about - else nothing is written on either host
+            const bothMoved = () => (self.sessionId() !== selfPin || peer.sessionId() !== peerPin ? `연결이 바뀌어 역할을 바꾸지 않았습니다 (명령 안 보냄).` : null);
+            const moved0 = bothMoved();
+            if (moved0) return { ok: false, error: moved0 };
             // roles stay exclusive: this host first (r016 refuses while its r003 runs), then the other one
-            const s = await setRoleOn(self, 'standby', '이 호스트', { pin: selfPin });
+            const s = await setRoleOn(self, 'standby', '이 호스트', { pin: selfPin, guard: bothMoved });
             if (!s.ok && !s.oldServer) return { ok: false, error: `이 호스트를 standby 로 바꾸지 못했습니다: ${s.error}` };
             const p = await setRoleOn(peer, 'primary', label, { pin: peerPin });
             if (p.ok) return p;
