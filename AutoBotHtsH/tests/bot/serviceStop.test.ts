@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 28th re-review) a late running re-check after a newer stopped and a later failed read ->
+ *   notRunning; a late active at the end of the start check after a newer inactive -> not started; a start refused at the queue
+ *   returns at once (lastAction, busy cleared, nothing sent); the watch-list restart pinned to the written connection
  * - [2026-12-13] type=test - (Codex 27th re-review) a reconnect during the cross-host guard -> the restart is not sent; the restart
  *   re-check answering running late after a newer read showed stopped -> notRunning; the read before a start timing out while a
  *   later read fails -> its own timeout reason; the re-check getting no answer -> watch-list unknown, no restart sent
@@ -180,7 +183,7 @@ describe('[2026-12-13] main service() and the bot status read', () => {
     const r = (await ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }])) as { ok: boolean; r003Restart?: string; r003RestartError?: string };
     expect(r.ok).toBe(true);
     expect(r.r003Restart).toBe('unknown');
-    expect(r.r003RestartError).toBeUndefined();
+    expect(r.r003RestartError).toContain('확인하지 못해');            // (Codex 28th) the reason is passed on
     expect(h.sent('restart')).toBe(false);
   });
   it('a status read started before the stop and answered after it is not the stop result (Windows: the outside r003 was ended)', async () => {
@@ -436,6 +439,72 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     }));
     const r = await h.control.service('restart', {}, true, true);
     expect(r.notRunning).toBe(true);
+    expect(h.sent('restart')).toBe(false);
+  });
+  it('re-check running late; a newer read showed stopped and a later one failed -> notRunning, nothing sent (Codex 28th)', async () => {
+    let k = 0;
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host({
+      status: () => {
+        k++;
+        if (k === 1) return running;
+        if (k === 2) {
+          void hRef.h!.control.refreshStatus(true).then(() => hRef.h!.control.refreshStatus(true)); // B stopped, then C fails
+          return new Promise((res) => setTimeout(() => res(running), 50));                         // A: running, late
+        }
+        return k === 3 ? stopped : fail;
+      },
+      restart: () => ({ ok: true }),
+    }));
+    const r = await h.control.service('restart', {}, true, true);
+    expect(r.notRunning).toBe(true);
+    expect(h.sent('restart')).toBe(false);
+  });
+  it('the last start check read answers active late, a newer read showed failed meanwhile -> not started (Codex 28th)', async () => {
+    vi.useFakeTimers();
+    let t0 = 0;
+    let fired = false;
+    const down = { ...stopped, service: { available: true, active_state: 'failed' } };
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host({
+      status: () => {
+        if (fired) return down;
+        if (t0 && Date.now() - t0 >= 5_000) {
+          fired = true;
+          void hRef.h!.control.refreshStatus(true);                 // a newer background read: failed
+          return new Promise((res) => setTimeout(() => res(running), 300)); // the last check read: active, late
+        }
+        return running;
+      },
+      restart: () => ((t0 = Date.now()), { ok: true }),
+    }));
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.exitedAfterStart).toContain('실행 중 아님');
+  });
+  it('a start refused at the queue (connection changed after the checks) returns at once: lastAction, busy cleared (Codex 28th)', async () => {
+    let sid = 1;
+    let k = 0;
+    const h = host({ status: () => (++k === 2 ? ((sid = 2), running) : running), restart: () => ({ ok: true }) }, { hostId: () => `ssh#${sid}` });
+    const r = await h.control.service('restart', {}, true, true);       // reads: before, re-check (the session changes), then the send
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('명령 안 보냄');
+    expect(h.sent('restart')).toBe(false);
+    expect(h.last().lastAction?.message).toContain('명령 안 보냄');
+    expect((h.last() as { busy?: unknown }).busy).toBeNull();
+    expect(k).toBe(2);                                              // no settle reads after the refusal
+  });
+  it('watch-list save on one connection, the connection changes while the restart dialog is open -> unknown, nothing sent (Codex 28th)', async () => {
+    const h = host(
+      { status: () => running, 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) },
+      { hostId: () => (ui.asked.length >= 2 ? 'ssh#2' : 'ssh#1') }, // the 2nd dialog (재시작) is where it changes
+    );
+    ui.answers.push(0, 0); // 저장, 재시작
+    const r = (await ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }])) as { r003Restart?: string; r003RestartError?: string };
+    expect(r.r003Restart).toBe('unknown');
+    expect(r.r003RestartError).toContain('연결이 바뀌어');
     expect(h.sent('restart')).toBe(false);
   });
   it('the read before a start gets no answer while a later read fails: the reason is its own timeout (Codex 27th)', async () => {

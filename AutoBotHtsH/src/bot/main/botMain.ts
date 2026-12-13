@@ -145,7 +145,7 @@ const control = createControl({
   win: () => win,
   reloadConditions: (bg?: boolean) => refreshConditions(bg),
   onNxt: () => void applyFunnelOpen(),
-  beforeStart: (_verb, client) => peer.guardStart(client),
+  beforeStart: (_verb, client, guard) => peer.guardStart(client, guard),
   forgetGuard: () => peer.forgetGuard(),
 });
 

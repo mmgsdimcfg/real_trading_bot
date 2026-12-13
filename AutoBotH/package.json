@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.85_026: (Codex 28th re-review) decision reads take a newer successful status; queue refusal returns at once; watch-list restart pinned to the written connection; role write guarded; unknown carries its reason",
     "type=fix - v2.3.85_025: (Codex 27th re-review) start / restart not sent on another connection than its checks; the pre-read / re-check take a newer shown status and report their own failure",
     "type=fix - v2.3.85_024: (Codex 26th re-review) running-only restart reads again right before the command; reads after a command count only on the same SSH session; the pre-read timeout reports its own reason",
     "type=fix - v2.3.85_023: (Codex 25th re-review) the read before a bot command is its own (a watch-list restart never runs on an older running true); an exit seen as the connection drops -> unconfirmed",
@@ -386,7 +387,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "025",
+    "buildNumber": "026",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

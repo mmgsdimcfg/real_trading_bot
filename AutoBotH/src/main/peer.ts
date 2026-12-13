@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 28th re-review) guardStart(self, guard): this host's role write (-> primary) carries the start's
+ *   send guard (not sent on another connection than the start was decided on)
  * - [2026-12-13] type=fix - (Codex 23rd re-review) peer:stop: an answer processed past the deadline is not used
  * - [2026-12-13] type=fix - (Codex 22nd re-review) peer:stop: the reads after the stop carry the absolute deadline (not run past it)
  * - [2026-12-13] type=fix - (Codex 20th re-review) peer:stop: each status read after the stop is bounded by the settle time left
@@ -125,7 +127,7 @@ export function createPeer(deps: PeerDeps) {
    * Before start/restart of r003 on the connected host (see header). `self` is the client of the host being started - pinned by
    * the caller for the whole operation, so a run-mode switch in between cannot redirect it.
    */
-  async function guardStart(self: R016Client): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> {
+  async function guardStart(self: R016Client, guard?: () => string | null): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> {
     // [2026-12-01] (user 2026-12-01: the collector buttons waited) a check passed for this very host / other host within
     // GUARD_REUSE_MS is used again: what it proved (other host standby + not trading, this host primary) can only change through a
     // role switch, and r016 refuses r003 / collector starts on a standby host by itself - so nothing unchecked can start here
@@ -137,7 +139,7 @@ export function createPeer(deps: PeerDeps) {
     const selfRole = self.run<RoleInfo>(['role', 'get']).catch((e: unknown) => ({ ok: false, error: errMsg(e), data: null, stderr: '' }) as { ok: boolean; error?: string; data: RoleInfo | null; stderr: string });
     const ps = await peerStatus();
     const done = async (clean: boolean) => {
-      const r = await selfPrimary(self, selfRole);
+      const r = await selfPrimary(self, selfRole, guard);
       if (r.ok && clean) passed = { self, key, at: Date.now() };
       return r;
     };
@@ -170,12 +172,12 @@ export function createPeer(deps: PeerDeps) {
 
   /** this host: -> primary, written explicitly (also when there was no role file - the scheduler's collector needs it).
    *  pre [2026-12-01]: its `role get`, already asked (in parallel with the other host) */
-  async function selfPrimary(self: R016Client, pre?: Promise<{ ok: boolean; error?: string; data: RoleInfo | null; stderr: string }>): Promise<{ ok: boolean; error?: string }> {
+  async function selfPrimary(self: R016Client, pre?: Promise<{ ok: boolean; error?: string; data: RoleInfo | null; stderr: string }>, guard?: () => string | null): Promise<{ ok: boolean; error?: string }> {
     try {
       const r = pre ? await pre : await self.run<RoleInfo>(['role', 'get']);
       if (!r.ok) return isOldServer(`${r.error} ${r.stderr}`) ? { ok: true } : { ok: false, error: `역할 확인 실패: ${r.error}` };
       if (r.data?.role === 'primary' && r.data.set) return { ok: true };
-      const s = await self.run<RoleInfo>(['role', 'set', 'primary', '--note', 'AutoBotH start']);
+      const s = await self.run<RoleInfo>(['role', 'set', 'primary', '--note', 'AutoBotH start'], guard ? { guard } : {});
       return s.ok ? { ok: true } : { ok: false, error: `이 호스트를 primary 로 바꾸지 못했습니다: ${s.error}` };
     } catch (e) {
       return { ok: false, error: `역할 확인 실패: ${errMsg(e)}` };

@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 28th re-review) guardStart with a send guard that refuses: this host's role write is not sent
  * - [2026-12-13] type=test - (Codex 23rd re-review) peer:stop: an answer processed past the deadline (before the deadline timer ran)
  *   is not the stop's proof
  * - [2026-12-13] type=test - (Codex 22nd re-review) peer:stop: a status read still queued at the deadline is never run
@@ -115,6 +116,13 @@ describe('guardStart (local mode: the other host is the Raspberry Pi)', () => {
     expect(r.ok).toBe(true);
     expect(piRole).toBe('standby');
     expect(s.selfRole()).toEqual({ role: 'primary', set: true });
+  });
+  it('the start send guard refuses (connection changed): this host is not switched to primary (Codex 28th)', async () => {
+    const s = setup({ peer: { status: () => st(false, 'standby') } });
+    const r = await s.p.guardStart(s.self.client, () => '연결이 바뀌어 취소했습니다 (명령 안 보냄).');
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain('연결이 바뀌어');
+    expect(s.self.calls.some((c) => c[0] === 'role' && c[1] === 'set')).toBe(false);
   });
   it('Pi refuses standby (its r003 just started) -> refused', async () => {
     const s = setup({ peer: { status: () => st(false, 'primary'), 'role set': () => ({ ok: false, error: 'r003 is running on this host' }) } });

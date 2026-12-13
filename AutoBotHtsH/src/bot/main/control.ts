@@ -1,5 +1,10 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 28th re-review) every decision read (freshStatus: before a verb, settle, the start check) takes a
+ *   newer successful status applied meanwhile over its own older answer (lastOkSeq - an error shown after it does not hide it);
+ *   a start / restart refused at the queue returns at once (no settle); the restart re-check passes its failure on; the
+ *   watch-list restart is pinned to the connection the list was written on (service pin); beforeStart gets the send guard
+ *   (the cross-host role write on this host is not sent on another connection either)
  * - [2026-12-13] type=fix - (Codex 27th re-review) a start / restart is refused when it leaves the queue on another connection than
  *   its checks (R016RunOpts.guard + hostId); ownRead(): the read before a verb and the restart re-check take a newer status
  *   shown meanwhile over their own older answer, and report their own failure (a forced read keeps its error by its number)
@@ -320,7 +325,8 @@ export interface ControlDeps {
    * Before start/restart: make sure the other host does not trade this account (its r003 stopped, its role standby, this
    * host primary). Returns an error to refuse, or cancelled when the user declined a confirmation.
    */
-  beforeStart?: (verb: ServiceVerb, client: R016Client) => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
+  /** guard [2026-12-13]: refuses a write when the connection changed since the start was decided (R016RunOpts.guard) */
+  beforeStart?: (verb: ServiceVerb, client: R016Client, guard?: () => string | null) => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
   /** [2026-12-01] drop a reused beforeStart pass (a role changed here, or a start after it failed) */
   forgetGuard?: () => void;
 }
@@ -393,6 +399,8 @@ export function createControl(deps: ControlDeps) {
   let statusShown = 0;
   /** [2026-12-13] the read whose error is shown last (service() tells its own read's failure from an older one) */
   let errSeq = 0;
+  /** [2026-12-13] (Codex 28th re-review) the read whose successful status is applied last */
+  let lastOkSeq = 0;
   /** [2026-12-13] (Codex 27th re-review) a forced read's own failure, by its number (ownRead takes it; the newest 20 kept) */
   const readErrors = new Map<number, string>();
   const keepReadError = (seq: number, msg: string) => {
@@ -442,6 +450,7 @@ export function createControl(deps: ControlDeps) {
         if (deadline !== undefined && Date.now() >= deadline) return null;
         if (mySeq < statusShown) return s; // a newer read was shown already: this older answer is not applied
         statusShown = mySeq;
+        lastOkSeq = mySeq;
         push({ status: s, statusAt: Date.now(), error: undefined });
         deps.onStatus?.(s);
         // service (re)started or stopped since the last status -> pending marks in the condition JSON changed
@@ -543,12 +552,15 @@ export function createControl(deps: ControlDeps) {
   function freshStatus(ms: number): Promise<R016Status | null> {
     const wait = Math.max(0, ms);
     // (Codex 21st re-review) the read itself ends at the deadline too (R016RunOpts.deadline), and past it no later caller joins it
+    const mySeq = statusSeq + 1; // the number refreshStatus gives the read started on the next line
     const p = refreshStatus(false, true, Date.now() + wait);
+    // (Codex 28th re-review) a newer successful status applied meanwhile is the latest word over this read's own (older) answer
+    const latest = (s: R016Status | null) => (lastOkSeq > mySeq && state.status ? state.status : s);
     return new Promise((resolve) => {
-      const t = setTimeout(() => resolve(null), wait);
+      const t = setTimeout(() => resolve(latest(null)), wait);
       void p.then((s) => {
         clearTimeout(t);
-        resolve(s);
+        resolve(latest(s));
       });
     });
   }
@@ -563,8 +575,7 @@ export function createControl(deps: ControlDeps) {
     const own = readErrors.get(seq);
     readErrors.delete(seq);
     if (g !== gen) return { s: null, err: '연결이 바뀌었습니다.' };
-    if (statusShown > seq && errSeq !== statusShown) return { s: state.status ?? null };
-    if (s) return { s };
+    if (s) return { s }; // freshStatus already took a newer successful status (lastOkSeq)
     const err = own ?? `상태 조회 응답이 없습니다 (${ms / 1000}초).`;
     if (!own && statusShown < seq) {
       statusShown = seq;
@@ -589,7 +600,9 @@ export function createControl(deps: ControlDeps) {
   }
 
   /** requireRunning [2026-12-01]: a restart only of an r003 that runs right now (read inside the busy section) - never a start */
-  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean; exitedAfterStart?: string }> {
+  /** pin [2026-12-13] (Codex 28th re-review): the connection the caller decided on (the watch-list restart: where the list was
+   *  written) - another one now = notKnown, nothing sent */
+  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false, pin?: { gen: number; host: string }): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean; stopUnconfirmed?: boolean; startUnconfirmed?: boolean; exitedAfterStart?: string }> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     if (!deps.isConnected()) return { ok: false, error: notConnected() };
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
@@ -599,6 +612,8 @@ export function createControl(deps: ControlDeps) {
     // makes the reads after the verb no proof of what it did
     const myHost = deps.hostId?.() ?? '';
     const same = () => myGen === gen && deps.isConnected() && (deps.hostId?.() ?? '') === myHost;
+    if (pin && (pin.gen !== myGen || pin.host !== myHost)) return { ok: false, notKnown: true, error: '연결이 바뀌어 재시작하지 않았습니다.' };
+    const sendGuard = () => (same() ? null : '연결이 바뀌어 취소했습니다 (명령 안 보냄).');
     push({ busy: verb });
     try {
       // (Codex 25th re-review) a read of its own, never one started before (a poll / background read from before the dialog of the
@@ -667,7 +682,7 @@ export function createControl(deps: ControlDeps) {
         if (!(await askConfirm(deps.win(), spec))) return { ok: false, cancelled: true };
       }
       if (verb !== 'stop' && deps.beforeStart) {
-        const g = await deps.beforeStart(verb, client);
+        const g = await deps.beforeStart(verb, client, sendGuard);
         if (!g.ok) return { ok: false, error: g.error, cancelled: g.cancelled };
       }
       if (myGen !== gen || client !== cl()) return { ok: false, error: '연결이 바뀌어 취소했습니다.' };
@@ -675,20 +690,27 @@ export function createControl(deps: ControlDeps) {
       // once more right before the command (r003 stopped meanwhile is not started again)
       if (requireRunning) {
         // (Codex 27th re-review) a newer status shown while this read answered late is the latest word
-        const { s: again } = await ownRead(R016_TIMEOUT);
+        const { s: again, err: againErr } = await ownRead(R016_TIMEOUT);
         const run = again ? botRunningOf({ status: again }) : null;
         if (run === false) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
-        if (run === null) return { ok: false, notKnown: true, error: 'r003 실행 여부를 확인하지 못해 재시작하지 않았습니다.' };
+        if (run === null) return { ok: false, notKnown: true, error: `r003 실행 여부를 확인하지 못해 재시작하지 않았습니다${againErr ? ` - ${againErr}` : ''}` };
         if (myGen !== gen || client !== cl()) return { ok: false, error: '연결이 바뀌어 취소했습니다.' };
       }
       let r: R016Result<ServiceResult> | null = null;
       let unknown: string | undefined;
+      let refused: string | null = null;
       try {
         // (Codex 27th re-review) a start / restart leaves the queue only on the connection its checks ran on (a reconnect in between
         // refuses it - nothing sent); a stop is still sent (the emergency stop must not end at a reconnect)
-        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT, ...(verb !== 'stop' ? { guard: () => (same() ? null : '연결이 바뀌어 취소했습니다 (명령 안 보냄).') } : {}) });
+        r = await client.run<ServiceResult>(args, { timeoutMs: R016_SERVICE_TIMEOUT, ...(verb !== 'stop' ? { guard: () => (refused = sendGuard()) } : {}) });
       } catch (e) {
         unknown = errMsg(e);
+      }
+      // (Codex 28th re-review) refused at the queue (another connection): nothing was sent - say so at once, no settle
+      if (refused) {
+        deps.forgetGuard?.();
+        push({ lastAction: { verb, ok: false, message: refused, at: Date.now() } });
+        return { ok: false, error: refused };
       }
       let after = await settle(verb);
       // [2026-11-28] r003 ends by itself within seconds on a closed day / empty watchlist / failed login: the unit is still
@@ -897,7 +919,10 @@ export function createControl(deps: ControlDeps) {
    *  changed afterwards leaves the new codes without tick files (_009 1분봉 트리거 ABSTAIN_NO_FILE, empty tick chart) -> restart
    *  it right away with the current r004; then offer an r003 restart so the new list is watched now (held positions keep their
    *  sell evaluation - r003 restores today's positions from live_state and the account) */
-  const afterWatchlistWrite = async (r: { ok: boolean; error?: string; data?: WatchlistSetResult | null }) => {
+  /** [2026-12-13] (Codex 28th re-review) the connection a watch-list write goes to - its restart offer is pinned to it */
+  const here = () => ({ gen, host: deps.hostId?.() ?? '' });
+  const afterWatchlistWrite = async (r: { ok: boolean; error?: string; data?: WatchlistSetResult | null }, at?: { gen: number; host: string }) => {
+    const moved = () => !!at && (at.gen !== gen || at.host !== (deps.hostId?.() ?? ''));
     let cur = await refreshStatus();
     let collectorRestart: unknown = undefined;
     if (r.ok && cur?.collector?.running && (cur.collector.missing?.length || 0) > 0) {
@@ -922,12 +947,16 @@ export function createControl(deps: ControlDeps) {
         // [2026-12-01 Codex review] r003 may have been stopped while the dialog was open: look again, never start a stopped bot;
         // the restart is awaited so the caller reports what really happened (a refused cross-host guard / failure included)
         if (state.busy) r003Restart = 'busy';
-        else {
-          const s = await service('restart', {}, true, true);
+        else if (moved()) {
+          // (Codex 28th re-review) the connection changed while the dialog was open: this answer was about the list written there
+          r003Restart = 'unknown';
+          r003RestartError = '감시목록을 저장한 연결이 바뀌어 재시작하지 않았습니다.';
+        } else {
+          const s = await service('restart', {}, true, true, at);
           // (Codex 20th re-review) the restart sent but the status after it not read -> unconfirmed (not started)
           r003Restart = s.ok && s.exitedAfterStart ? 'failed' : s.ok && s.startUnconfirmed ? 'unconfirmed' : s.ok ? 'started' : s.notRunning ? 'not_running' : s.notKnown ? 'unknown' : s.cancelled ? 'declined' : 'failed';
           if (s.ok && s.exitedAfterStart) r003RestartError = `재시작했지만 봇이 바로 종료했습니다 - ${s.exitedAfterStart}`;
-          else if (!s.ok && !s.cancelled && !s.notRunning && !s.notKnown) r003RestartError = s.error;
+          else if (!s.ok && !s.cancelled && !s.notRunning) r003RestartError = s.error; // (Codex 28th) notKnown passes its reason on
         }
       }
     }
@@ -954,8 +983,9 @@ export function createControl(deps: ControlDeps) {
     ) {
       return { ok: false, cancelled: true };
     }
+    const at = here();
     const r = await cl().run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], { stdin: watchlistStdin(list) });
-    return afterWatchlistWrite(r);
+    return afterWatchlistWrite(r, at);
   });
   // [2026-11-27] per-method target symbols composed from the scan (server r031 / r016 `targets`): read the composition, change
   // the stored config (sizes, always-include / always-exclude, auto), apply it (r004 + the three target lists; native
@@ -1030,13 +1060,14 @@ export function createControl(deps: ControlDeps) {
     const why = moved();
     if (why) return { ok: false, error: why };
     // the server checks the digest again inside its write lock: nothing changes between this check and the writes
+    const at = here();
     const r = await client.run<TargetsDoc & { watchlist?: WatchlistSetResult }>(['targets', 'apply', ...d, '--expect', c.digest], {
       timeoutMs: R016_SERVICE_TIMEOUT,
       guard: moved, // again at the moment the command is started (it may have waited in the queue)
     });
     let after: { r003Restart?: string; r003RestartError?: string } = {};
     if (r.ok && r.data?.ok) {
-      after = await afterWatchlistWrite({ ok: true, data: r.data.watchlist || null });
+      after = await afterWatchlistWrite({ ok: true, data: r.data.watchlist || null }, at);
       void refreshPaper();
     }
     return { ok: r.ok && !!r.data?.ok, error: r.data?.error || r.error, data: r.data, r003Restart: after.r003Restart, r003RestartError: after.r003RestartError };
