@@ -415,6 +415,30 @@ describe('R016Client (mocked SSH exec)', () => {
     expect(isR016Read(['collector', 'restart'])).toBe(false);
   });
 
+  it('(Codex 39th re-review) the same local paths with a new connect number: a queued write is refused, a new one is sent; the place stays', async () => {
+    let release: (() => void) | null = null;
+    let gen = 1;
+    const exec = vi.fn(async (cmd: string) => {
+      if (cmd.includes("'history'")) await new Promise<void>((res) => (release = res));
+      return { out: j({ ok: true }), err: '', code: 0 };
+    });
+    const c = new R016Client(exec, cfg);
+    c.session = () => `${gen}|P`;
+    c.place = () => 'P';
+    const first = c.run(['history']);
+    const write = c.run(['set', 'X', '1']);
+    await Promise.resolve();
+    const place = c.placeId();
+    gen = 2; // disconnect + reconnect on the same paths
+    release!();
+    await first;
+    expect((await write).error).toBe(SESSION_CHANGED);
+    expect(c.placeId()).toBe(place);
+    expect((await c.run(['set', 'X', '2'])).ok).toBe(true);
+    const sent = exec.mock.calls.map((a) => String(a[0]));
+    expect(sent.filter((x) => x.includes("'set'")).length).toBe(1);
+  });
+
   it('runs calls one at a time (serial queue)', async () => {
     let active = 0;
     let maxActive = 0;

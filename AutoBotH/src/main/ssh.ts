@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=feat - (Codex 39th re-review) sshTarget(): the target string a connect with these parameters sets (a reused
+ *   connection is checked against the current settings with it)
  * - [2026-12-13] type=fix - (Codex 38th re-review) a proxy / handshake / SFTP failure of an attempt already replaced fails superseded
  * - [2026-12-13] type=fix - (Codex 37th re-review) SshSupersededError: an attempt replaced by a newer connect / close fails with it (the
  *   caller leaves the connection state alone); the proxy tunnel is checked right after it opens and each attempt cleans only its
@@ -55,6 +57,11 @@ export interface SshParams {
   secret?: string;
   /** undefined = direct connection */
   proxy?: ProxyConfig;
+}
+
+/** [2026-12-13] (Codex 39th re-review) the target a connect with these parameters sets (SshConnection.target) */
+export function sshTarget(p: Pick<SshParams, 'host' | 'port' | 'username' | 'proxy'>): string {
+  return JSON.stringify([p.host, p.port || 22, p.username, p.proxy ?? null]);
 }
 
 /** [2026-12-13] a connect attempt replaced by a newer connect() / close() - not a connection failure of its own */
@@ -186,7 +193,7 @@ export class SshConnection extends EventEmitter implements FileHost {
     };
     if (superseded()) throw drop(); // (Codex 36th re-review) a newer connect / close came while this one got ready
     this.client = client;
-    this.target = JSON.stringify([p.host, cfg.port, p.username, p.proxy ?? null]);
+    this.target = sshTarget(p);
     this.sessionSeq++; // the client that runs commands from here on [Codex review]
     let sftp: SFTPWrapper;
     try {

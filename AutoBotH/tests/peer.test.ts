@@ -82,7 +82,7 @@ const st = (running: boolean, role: 'primary' | 'standby' | null): R016Status =>
     host: role ? { platform: 'linux', hostname: 'pi', backend: 'systemd', role: { role, set: true }, runtime_root: '/r' } : undefined,
   }) as R016Status;
 
-function setup(opts: { mode?: 'local' | 'remote'; peer: Record<string, Handler>; self?: Record<string, Handler>; sshFails?: boolean; localProblem?: string; everUsed?: boolean; sshConnected?: boolean; onConnect?: () => void }) {
+function setup(opts: { mode?: 'local' | 'remote'; peer: Record<string, Handler>; self?: Record<string, Handler>; sshFails?: boolean; localProblem?: string; everUsed?: boolean; sshConnected?: boolean; onConnect?: () => void; sshTargetOk?: () => boolean }) {
   const peer = fakeHost(opts.peer);
   let selfRole: { role: string; set: boolean } = { role: 'primary', set: false };
   const self = fakeHost(
@@ -106,6 +106,7 @@ function setup(opts: { mode?: 'local' | 'remote'; peer: Record<string, Handler>;
       opts.onConnect?.();
     },
     remoteConfigured: () => true,
+    sshTargetOk: opts.sshTargetOk,
     localProblem: () => opts.localProblem || '',
     remoteClient: mode === 'local' ? peer.client : self.client,
     localClient: mode === 'local' ? self.client : peer.client,
@@ -995,5 +996,83 @@ describe('[2026-12-13] (Codex 37th re-review) the scheduler post-close after a c
     expect(h.calls.some((c) => c[0] === 'job')).toBe(false);
     expect(sc.state().lastPostcloseMsg).toContain('상태를 아직 읽지 않음');
     vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] (Codex 39th re-review) the scheduler across a reconnect on the same place', () => {
+  const primary = { platform: 'windows', hostname: 'pc', backend: 'process', role: { role: 'primary', set: true }, runtime_root: 'x' };
+  it('a collector restart already done for the missing set is not repeated after a reconnect to the same paths', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 0));
+    let gen = 1;
+    const h = fakeHost({ 'collector restart': () => ({ ok: true, restarted: true, pid: 9 }) });
+    h.client.session = () => `${gen}|P`;
+    h.client.place = () => 'P';
+    const status = { ...st(false, null), collector: { running: true, missing: ['000660'] }, host: primary } as unknown as R016Status;
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: false }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      statusSid: () => h.client.sessionId(),
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    const restarts = () => h.calls.filter((c) => c[0] === 'collector' && c[1] === 'restart').length;
+    await sc.tick();
+    expect(restarts()).toBe(1);
+    gen = 2; // reconnect, same paths
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 6));
+    await sc.tick();
+    expect(restarts()).toBe(1);
+    expect(sc.state().lastCollectorMsg).toContain('다시 시작하지 않음');
+    vi.useRealTimers();
+  });
+  it('the connection changes while the collector command waits -> no watchlist copy this tick; the next tick copies', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 0));
+    let sid = 'local#A';
+    const meta: { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string } = { lastPostcloseYmd: '20261109' };
+    const h = fakeHost({
+      'collector start': () => ((sid = 'local#B'), { ok: true, started: true, pid: 3 }),
+      'job list': () => ({ ok: true, running: null, jobs: [{ name: 'postclose', last: { state: 'done', args: { date: '20261109' } } }] }),
+    });
+    h.client.session = () => sid;
+    const status = { ...st(false, null), host: primary } as unknown as R016Status;
+    const sync = vi.fn(async () => ({ ok: true, count: 3 }));
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: true }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      statusSid: () => h.client.sessionId(),
+      meta: () => meta,
+      setMeta: (p) => Object.assign(meta, p),
+      syncToPeer: sync,
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(h.calls.some((c) => c[0] === 'collector')).toBe(true);
+    expect(h.calls.some((c) => c[0] === 'job')).toBe(false);
+    expect(sync).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 1));
+    await sc.tick();
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(meta.lastPostcloseSyncYmd).toBe('20261109');
+    vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] (Codex 39th re-review) the other-host SSH link must be the one the settings ask for', () => {
+  it('an open link to another target is reconnected before the other host is read; a matching one is reused', async () => {
+    let connects = 0;
+    let ok = false;
+    const s = setup({ peer: { status: () => st(false, 'standby') }, sshConnected: true, sshTargetOk: () => ok, onConnect: () => ((connects++), (ok = true)) });
+    expect((await s.p.peerStatus()).ok).toBe(true);
+    expect(connects).toBe(1);
+    expect((await s.p.peerStatus()).ok).toBe(true);
+    expect(connects).toBe(1);
   });
 });

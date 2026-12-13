@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 39th re-review) the copy waits for the next tick when the connection changed during this one (and
+ *   reads the copy setting again); the collector restart is remembered per place (paths / target), not per connection
  * - [2026-12-13] type=fix - (Codex 37th re-review) a connection changed during the tick -> the post-close job waits for the next tick
  * - [2026-12-13] type=fix - (Codex 36th re-review) waiting for this connection's status does not use up the 5-min collector check
  *   (the next tick looks again); the post-close branch reads the connection / status again right before its job start
@@ -130,7 +132,9 @@ export function createScheduler(deps: SchedDeps) {
             const coll = deps.status()?.collector;
             const missing = coll?.running ? coll.missing || [] : [];
             const sid = here;
-            const missKey = missing.length ? `${sid} ${localYmd(now)} ${[...missing].sort().join(',')}` : '';
+            // (Codex 39th re-review) the place, not the connection: a reconnect to the same paths / target does not restart again
+            // for the same missing set
+            const missKey = missing.length ? `${deps.client().placeId()} ${localYmd(now)} ${[...missing].sort().join(',')}` : '';
             if (!missKey) lastRestartKey = '';
             if (missKey && missKey === lastRestartKey) {
               push({ lastCollectorMsg: `${hm()} 틱 수집기 실행 중 - 구독 누락 ${missing.length}종목은 재시작 뒤에도 그대로라 다시 시작하지 않음 (${missing.join(', ')})` });
@@ -185,8 +189,11 @@ export function createScheduler(deps: SchedDeps) {
       // the copy belongs to the job's day (meta.lastPostcloseYmd = its --date), not to "today": a job that ends after midnight, or a
       // Pi that is back only after midnight, still gets that day's watchlist
       const jobDay = meta.lastPostcloseYmd;
+      // (Codex 39th re-review) the connection changed during this tick (the collector command waited across a reconnect): the
+      // copy is decided by the next tick with its settings
       if (
-        s.syncWatchlistToPeer &&
+        deps.client().sessionId() === here &&
+        deps.settings().syncWatchlistToPeer &&
         deps.active() &&
         jobDay &&
         meta.lastPostcloseSyncYmd !== jobDay &&

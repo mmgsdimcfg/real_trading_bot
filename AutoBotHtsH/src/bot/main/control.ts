@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=feat - (Codex 39th re-review) R016Client.place / placeId(): where commands run without the connection number
  * - [2026-12-13] type=feat - (Codex 29th re-review, user 2026-12-13 A: connection pinning) R016Client.sessionId(): the connection a
  *   call goes over (SSH session number + target / local paths, set by the app). Every call that is not a read (isR016Read) is
  *   pinned to the connection at the call - not sent when it leaves the queue on another one (SESSION_CHANGED); opts.pin = the
@@ -252,6 +253,12 @@ export class R016Client {
   session: (() => string) | null = null;
 
   /** [2026-12-13] the connection a call made now goes over ('' when no identity is set) */
+  /** [2026-12-13] (Codex 39th re-review) where commands run, without the connection number (same paths / target after a
+   *  reconnect = same place): for remembering what was already done there, never for pinning */
+  place: (() => string) | null = null;
+  placeId(): string {
+    return this.place ? this.place() : this.sessionId();
+  }
   sessionId(): string {
     return this.session ? this.session() : '';
   }

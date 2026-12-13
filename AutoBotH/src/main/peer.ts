@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 39th re-review) an open SSH link to another target than the current settings is reconnected
+ *   before the other host is used (deps.sshTargetOk)
  * - [2026-12-13] type=fix - (Codex 36th re-review) peer:role writes need the shown status's sid (none / empty -> refused; the role
  *   read needs none)
  * - [2026-12-13] type=fix - (Codex 35th re-review) peer:role(role, sid): the other host's connection its shown status was read on -
@@ -60,6 +62,8 @@ export interface PeerDeps {
   connectSsh: () => Promise<void>;
   /** remote host configured (SSH host set) */
   remoteConfigured: () => boolean;
+  /** [2026-12-13] (Codex 39th re-review) the open SSH connection goes to the target of the current settings (false -> reconnect) */
+  sshTargetOk?: () => boolean;
   /** '' when the local mode can run here */
   localProblem: () => string;
   remoteClient: R016Client;
@@ -91,7 +95,9 @@ export function createPeer(deps: PeerDeps) {
   async function peerClient(): Promise<{ client: R016Client | null; reason?: string; notConfigured?: boolean }> {
     if (peerKind() === 'remote') {
       if (!deps.remoteConfigured()) return { client: null, reason: 'SSH 설정이 없습니다', notConfigured: true };
-      if (!deps.ssh.connected) {
+      // (Codex 39th re-review) an SSH link opened for older settings (an attempt that finished after a switch / settings change)
+      // is not reused for the other host
+      if (!deps.ssh.connected || (deps.sshTargetOk && !deps.sshTargetOk())) {
         try {
           await deps.connectSsh();
         } catch (e) {

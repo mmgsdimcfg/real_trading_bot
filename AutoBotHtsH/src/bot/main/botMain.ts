@@ -71,7 +71,7 @@ import { basename, join } from 'node:path';
 import type { AppStatus, ConditionsDoc, RunMode, Settings, Snapshot } from '../shared/types';
 import { getMeta, getProxyConfig, getSecret, getSettings, localPaths, localProblem, localSessionId, saveSettings, setMeta, sshSessionId } from './settings';
 import { killAllProxyChildren } from './proxy';
-import { SshConnection, SshSupersededError, shellPath, shellQuote } from './ssh';
+import { SshConnection, SshSupersededError, shellPath, shellQuote, sshTarget } from './ssh';
 import { parseRulePaperStatus, parseRuleReplay, type RulePaperBooks } from '../shared/ruleReplay';
 import { serverCodeDir } from '../shared/control';
 import { LocalHost, HostSwitch } from './host';
@@ -128,6 +128,9 @@ remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target);
 // (Codex 38th re-review) + the connect / disconnect request number: a write queued before a disconnect / reconnect on the same paths
 // is not sent after it (the SSH session number does this for the remote client)
 localClient.session = () => `${connGen}|${localSessionId()}`;
+// (Codex 39th re-review) the place without the connection number (what was done there is remembered across a reconnect)
+remoteClient.place = () => JSON.stringify(['ssh', ssh.target, getSettings().remoteRoot, getSettings().pythonPath]);
+localClient.place = () => localSessionId();
 const activeClient = () => (mode === 'local' ? localClient : remoteClient);
 const hostLabel = () => (mode === 'local' ? '이 PC' : '라즈베리파이');
 
@@ -162,6 +165,11 @@ const peer = createPeer({
   ssh,
   connectSsh: () => connectSsh(),
   remoteConfigured: () => !!getSettings().host,
+  // (Codex 39th re-review) the open SSH link is the one the current settings ask for
+  sshTargetOk: () => {
+    const s = getSettings();
+    return ssh.target === sshTarget({ ...s, proxy: getProxyConfig() });
+  },
   localProblem: () => localProblem(),
   remoteClient,
   localClient,
@@ -406,10 +414,14 @@ let dateChecking = false;
 async function checkDate(force = false): Promise<boolean> {
   if (dateChecking || !files.connected || (!force && Date.now() - lastDateCheck <= DATE_CHECK_MS)) return false;
   dateChecking = true;
+  // (Codex 39th re-review) the connection / day this check was made for: an answer after a disconnect / reconnect / day change is dropped
+  const myConn = connGen;
+  const cur0 = session;
   try {
     lastDateCheck = Date.now();
     const prev = status.serverDate;
     const d = await serverDate();
+    if (myConn !== connGen || session !== cur0) return false;
     if (d !== prev) setStatus({ serverDate: d });
     const cur = session;
     // a folder opened by hand (openLocal) is not a day of this host - never moved
@@ -487,6 +499,9 @@ async function connectAndOpenToday(ymd?: string): Promise<{ ok: boolean; error?:
     if (mode === 'local') {
       const prob = localProblem();
       if (prob) throw new Error(prob);
+      // (Codex 39th re-review) a remote (re)connect still running from before the switch must not finish into the link used for
+      // the other host: it is superseded here (the other-host reads open their own link on demand)
+      if (prevMode === 'remote') ssh.close();
       localHost.connected = true;
       setMeta({ localEverUsed: true });
     } else {
@@ -581,8 +596,10 @@ ipcMain.handle('day:open', async (_e, ymd: string, replay?: boolean) => {
   if (!/^\d{8}$/.test(ymd)) return { ok: false, error: '날짜 형식 오류' };
   // [2026-11-12] today is asked again here: with a stale host date the new day opened as a past day (no polling)
   if (files.connected) {
+    const myConn = connGen; // (Codex 39th re-review) a date answered for a connection that is gone opens nothing
     try {
       const d = await serverDate();
+      if (myConn !== connGen) return { ok: false, error: '연결이 바뀌어 날짜를 열지 않았습니다. 다시 선택하세요.' };
       lastDateCheck = Date.now();
       if (d !== status.serverDate) setStatus({ serverDate: d });
     } catch {

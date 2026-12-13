@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 39th re-review) an SFTP failure of a replaced attempt fails superseded; sshTarget = target
  * - [2026-12-13] type=test - (Codex 38th re-review) a handshake / proxy failure of an attempt already replaced fails superseded
  * - [2026-12-13] type=test - (Codex 37th re-review) tunnels opening in reverse order: the older attempt fails superseded and closes
  *   only its own tunnel, the newer keeps its own; the superseded error class
@@ -15,7 +16,7 @@ const made: EventEmitter[] = [];
 let lateClose = false; // end() does not close at once (the close event comes later)
 let holdSftp = false; // the SFTP callback waits until released
 let failHandshake = false; // the next client's handshake fails
-const heldSftp: (() => void)[] = [];
+const heldSftp: ((err?: Error) => void)[] = [];
 vi.mock('ssh2', () => ({
   Client: class extends EventEmitter {
     constructor() {
@@ -29,7 +30,7 @@ vi.mock('ssh2', () => ({
     }
     sftp(cb: (e: Error | undefined, s: unknown) => void) {
       const me = { from: made.indexOf(this) };
-      if (holdSftp) heldSftp.push(() => cb(undefined, me));
+      if (holdSftp) heldSftp.push((err?: Error) => cb(err, err ? undefined : me));
       else cb(undefined, me);
     }
     end() {
@@ -49,7 +50,7 @@ vi.mock('../../src/bot/main/proxy', () => ({
     }),
 }));
 
-import { SshConnection, SshSupersededError } from '../../src/bot/main/ssh';
+import { SshConnection, SshSupersededError, sshTarget } from '../../src/bot/main/ssh';
 
 describe('SshConnection session identity (Codex 34th re-review)', () => {
   it('a lost link changes sessionSeq and clears target before any reconnect', async () => {
@@ -164,5 +165,24 @@ describe('failures of a replaced attempt (Codex 38th re-review)', () => {
     proxyWait[base + 1]({ destroy() {} });
     await b;
     expect(c.connected).toBe(true);
+  });
+});
+
+describe('SFTP failure of a replaced attempt (Codex 39th re-review)', () => {
+  it('fails superseded; the newer connection keeps its state and SFTP', async () => {
+    const c = new SshConnection();
+    c.on('lost', () => undefined);
+    holdSftp = true;
+    const first = c.connect({ host: 'pi', port: 22, username: 'u', authMethod: 'password', secret: 'x' } as never);
+    const firstDone = first.then(() => 'ok', (e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 5));
+    holdSftp = false;
+    await c.connect({ host: 'pi2', port: 0, username: 'u', authMethod: 'password', secret: 'x' } as never);
+    heldSftp.shift()!(new Error('sftp boom'));
+    expect(await firstDone).toBeInstanceOf(SshSupersededError);
+    expect(c.connected).toBe(true);
+    expect(c.target).toBe(sshTarget({ host: 'pi2', port: 0, username: 'u' }));
+    expect(c.target).toBe(JSON.stringify(['pi2', 22, 'u', null]));
+    expect((c as unknown as { sftp: { from: number } }).sftp.from).toBe(made.length - 1);
   });
 });

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.68_009: AutoBotH 2.3.86_009 반영: 연결 변경 뒤 날짜 응답 무시, 로컬 전환 때 원격 접속 시도 종료, 다른 호스트 SSH 대상 확인, 스케줄러 복사 / 수집기 재시작 기록 수정, 제어 탭 재조회 조건",
     "type=fix - v1.1.68_008: AutoBotH 2.3.86_008 반영: 연결 해제/새 연결 뒤 재접속, 조건, 서버 날짜를 쓰지 않음, 로컬 연결 식별자에 연결 번호, 교체된 SSH 시도 실패 처리, 제어 탭 이전 상태 정리",
     "type=fix - v1.1.68_007: bot copy: (Codex 37th re-review) superseded connects, proxy tunnels, post-close recheck, stale other-host reads",
     "type=fix - v1.1.68_006: bot copy: (Codex 36th re-review) role writes need sid, scheduler waits / rechecks, SSH connect attempt number",
@@ -443,7 +444,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "008",
+    "buildNumber": "009",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

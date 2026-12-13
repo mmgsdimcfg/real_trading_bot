@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 39th re-review) an action that ends after a disconnect / connection or mode change does not read
+ *   the other host again (peerEpoch)
  * - [2026-12-13] type=fix - (Codex 38th re-review) an older other-host read leaves the busy flag to the newer one; a disconnect clears
  *   it; a connection / mode change clears the shown status and its connection before the new read
  * - [2026-12-13] type=fix - (Codex 37th re-review) an other-host read answered after a disconnect / mode change is dropped; the role
@@ -340,11 +342,13 @@ function HostPanel() {
   // (Codex 38th re-review) the connection / mode the shown other-host status belongs to: on a change the old one is cleared
   // before the new read (not on mount - the cached answer is shown at once there)
   const peerKey = useRef(`${connected}|${mode}`);
+  const peerEpoch = useRef(0); // (Codex 39th re-review) +1 on each connection / mode change
   useEffect(() => {
     const key = `${connected}|${mode}`;
     const changed = key !== peerKey.current;
     peerKey.current = key;
     if (changed) {
+      peerEpoch.current++;
       setPeer(null);
       setPeerSid(put('control:peerSid', '') || undefined);
     }
@@ -378,12 +382,15 @@ function HostPanel() {
   const act = async <R extends { ok: boolean; error?: string; cancelled?: boolean }>(fn: () => Promise<R>, okMsg: string | ((r: R) => string), reloadPeer = true) => {
     setBusy(true);
     setMsg('');
+    const epoch = peerEpoch.current;
     const r = await fn();
     setBusy(false);
     if (r.cancelled) return;
     setMsg(r.ok ? (typeof okMsg === 'function' ? okMsg(r) : okMsg) : `실패: ${r.error}`);
     bumpHistory();
-    if (reloadPeer) await loadPeer();
+    // (Codex 39th re-review) the connection / mode changed meanwhile: no other-host read (it could open a link the user closed);
+    // the change itself reads it again when connected
+    if (reloadPeer && epoch === peerEpoch.current) await loadPeer();
   };
   const restartCollector = async () => {
     setMsg('틱 수집기 재시작 중…');
