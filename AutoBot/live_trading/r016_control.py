@@ -1587,14 +1587,18 @@ def read_watchlist(paths: ControlPaths) -> dict:
 SWING_KEEP_DAYS = 20   # [2026-12-14] = g065 SWING_KEEP_DAYS (data day folders a swing pick stays listed)
 
 
-def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS) -> tuple[list[dict] | None, float]:
+def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS, strict: bool = False) -> tuple[list[dict] | None, float]:
     """[2026-12-14] (user 2026-12-14) the g065 swing picks of the last `keep` data day folders up to `day`, newest pick first, one
     entry per code (its latest pick): ([{code, name, picked}], newest file mtime). None when no folder has a swing file.
     (Codex 41st re-review) only folders with data of a day count (a swing / picks file or g001 daily bars - an empty folder is no
-    trading day); a file that cannot be read / decoded or whose header is not this day's swing list is skipped."""
+    trading day); a file that cannot be decoded or whose header is not this day's swing list is skipped.
+    (Codex 44th re-review) strict: a folder / file that could not be read (OSError - maybe for a moment) raises instead, so the caller
+    can say "unknown" rather than "no swing list" (which empties the app's tab)."""
     try:
         days = sorted(p.name for p in data_root.iterdir() if p.is_dir() and len(p.name) == 8 and p.name.isdigit() and p.name <= day)
     except OSError:
+        if strict:
+            raise
         return None, 0.0
     out: list[dict] = []
     seen: set[str] = set()
@@ -1613,14 +1617,20 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS) -> t
                     or any(p.is_file() for p in folder.glob("*_daily.csv"))):
                 continue
         except OSError:
+            if strict:
+                raise
             continue
         counted += 1
         if not has_swing:
             continue
         try:
             text = f.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeDecodeError, ValueError):
+        except OSError:
+            if strict:
+                raise
             continue
+        except (UnicodeDecodeError, ValueError):
+            continue  # a broken file stays broken: no list there
         lines = text.splitlines()
         head = lines[0].split() if lines else []
         if head[:3] != ["#", "swing", f"scan_date={d}"] or not any(x in ("status=ok", "status=empty") for x in head[3:]):
@@ -1640,7 +1650,17 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS) -> t
 def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | None:
     """[2026-11-30] the selection lists of the scan r004 came from (header scan_date), for AutoBotHtsH's watchlist tabs (user
     2026-11-30: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists): {scan_date, select, vwap, edge,
-    mtime} - a list is None when its file is not there. None when r004 has no scan date."""
+    mtime} - a list is None when its file is not there. (2026-12-14) + swing; without an r004 scan date scan_date is None and only
+    the swing list is given. (Codex 44th re-review) no "swing" key when the swing files could not be read (the app keeps its tab)."""
+    data_root = paths.runtime_root / "data"
+
+    def _swing(day_: str) -> tuple[dict, float]:
+        try:
+            swing_, smt_ = swing_selection(data_root, day_, strict=True)
+        except OSError:
+            return {}, 0.0
+        return {"swing": swing_}, smt_
+
     import r031_method_targets as r031  # noqa: E402  (stdlib only)
 
     wl = wl or read_watchlist(paths)
@@ -1652,8 +1672,8 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
     if not day:
         # [2026-12-14] (Codex 42nd re-review) no r004 scan date: the swing list still goes out (up to today) - the method lists stay
         # empty (no scan they belong to); scan_date null. (Codex 43rd) swing null when no file is left: the app empties its tab
-        swing, smt = swing_selection(paths.runtime_root / "data", datetime.now().strftime("%Y%m%d"))
-        return {"scan_date": None, "select": None, "vwap": None, "edge": None, "swing": swing,
+        sw, smt = _swing(datetime.now().strftime("%Y%m%d"))
+        return {"scan_date": None, "select": None, "vwap": None, "edge": None, **sw,
                 "mtime": datetime.fromtimestamp(smt).isoformat(timespec="seconds") if smt else None}
     data = paths.runtime_root / "data" / day
     picks = data / f"_{day}_picks.txt"
@@ -1665,11 +1685,11 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
     _p, sel, pk = _stable_read(lambda: (picks, r031.read_list_file(picks)), picks)
     lists = {m: r031.read_selection(p) for m, p in sf.items()}
     # [2026-12-14] the cumulative swing list (not tied to the picks version - g065 reads the daily bars only)
-    swing, smt = swing_selection(paths.runtime_root / "data", day)
+    sw, smt = _swing(day)
     mt = max(mt, smt)
     return {"scan_date": day, "select": sel,
             **{m: (lst if lst is not None and r031.header_matches(h, pk) else None) for m, (lst, h) in lists.items()},
-            "swing": swing,
+            **sw,
             "mtime": datetime.fromtimestamp(mt).isoformat(timespec="seconds") if mt else None}
 
 

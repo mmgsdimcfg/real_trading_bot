@@ -65,7 +65,10 @@ export const SWING_SRC = 'sel:SWING';
 export const SWING_AFTER = ['sel:VWAP', 'sel:EdgeAI', 'sel:Select', 'r004:'];
 
 /** [2026-12-14] (Codex 43rd re-review) the number 1.1.69_004 stored as the SWING version (a hash of the server's full list): read only
- *  to carry an unchanged list over to the list version without touching the tab (a user edit / deleted tab stays) */
+ *  to carry an unchanged list over to the list version without touching the tab (a user edit / deleted tab stays).
+ *  (Codex 44th re-review) decided priority: keeping the user's edit / deletion wins - a 32-bit collision with a different list (about
+ *  1 in 4 x 10^9, only for a build that ran 2026-12-14 02:00..02:35 KST) keeps the old codes until the server list changes again (the
+ *  next scan) */
 export function legacySwingHash(codes: string[]): number {
   let h = 5381;
   for (const ch of codes.join(',')) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;

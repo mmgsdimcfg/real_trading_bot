@@ -220,6 +220,22 @@ class R016SwingTest(unittest.TestCase):
             self.assertEqual([e["code"] for e in sel["swing"]], ["000002"])
             self.assertIsNone(sel["select"])
             self.assertIsNotNone(sel["mtime"])
+            # (Codex 44th re-review) a swing file that cannot be read for a moment: no swing key (the app keeps its tab), not null;
+            # read again later: the list
+            from unittest import mock
+            real = Path.read_text
+
+            def flaky(self, *a, **k):
+                if self.name.endswith("_swing_picks.txt"):
+                    raise PermissionError("busy")
+                return real(self, *a, **k)
+
+            with mock.patch.object(Path, "read_text", flaky):
+                sel = r016.watchlist_selection(paths, {"header": [], "codes": []})
+                self.assertNotIn("swing", sel)
+                self.assertEqual(r016.swing_selection(rt / "data", d), (None, 0.0))   # not strict: as before
+            sel = r016.watchlist_selection(paths, {"header": [], "codes": []})
+            self.assertEqual([e["code"] for e in sel["swing"]], ["000002"])
             (rt / "data" / d / f"_{d}_swing_picks.txt").unlink()
             # (Codex 43rd re-review) the last file left: an explicit swing null (the app empties the tab), not selection null
             sel = r016.watchlist_selection(paths, {"header": [], "codes": []})

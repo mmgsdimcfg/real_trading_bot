@@ -75,7 +75,11 @@ describe('[2026-11-30] the scan selection tabs', () => {
     // (Codex 43rd re-review) the last swing file left (no scan date): swing null empties the tab
     const n1 = selectionEntries({ scan_date: null, select: null, vwap: null, edge: null, swing: null, mtime: null });
     const m0 = mergePicks([], {}, n0, id, 60, true);
-    expect(mergePicks(m0.groups, m0.imported, n1, id, 60, true).groups.find((g) => g.name === 'SWING')!.codes).toEqual([]);
+    const m1 = mergePicks(m0.groups, m0.imported, n1, id, 60, true);
+    expect(m1.groups.find((g) => g.name === 'SWING')!.codes).toEqual([]);
+    // (Codex 44th re-review) the same null again: nothing to do; no swing key (could not be read): the tab is left as it is
+    expect(mergePicks(m1.groups, m1.imported, n1, id, 60, true).changed).toBe(false);
+    expect(selectionEntries({ scan_date: null, select: null, vwap: null, edge: null, mtime: null })).toEqual([]);
   });
   it('(Codex 43rd re-review) SWING is placed after the tabs made in the same call; an older numeric version is converted without touching the tab', () => {
     // only Select exists; VWAP and SWING arrive together: SWING right after the new VWAP
@@ -96,6 +100,14 @@ describe('[2026-11-30] the scan selection tabs', () => {
     // an older build's selection mtime with the tab already holding the list: converted, nothing else
     const same = [{ id: 'w', name: 'SWING', codes: ['000501'], src: 'sel:SWING' }];
     expect(mergePicks(same, { 'sel:SWING': 1797190000000 }, sw, id, 60, true).groups).toEqual(same);
+    // (Codex 44th re-review) the decided priority on a legacy hash collision: the tab is kept (until the list changes again)
+    expect(legacySwingHash(['382895', '998530'])).toBe(legacySwingHash(['245975', '129098']));
+    const col = [{ id: 'w', name: 'SWING', codes: ['382895', '998530'], src: 'sel:SWING' }];
+    const swc = selectionEntries({ ...s, select: null, swing: [{ code: '245975' }, { code: '129098' }] });
+    const k = mergePicks(col, { 'sel:SWING': legacySwingHash(['382895', '998530']) }, swc, id, 60, true);
+    expect(k.groups).toEqual(col);
+    const next = selectionEntries({ ...s, select: null, swing: [{ code: '000777' }, { code: '245975' }, { code: '129098' }] });
+    expect(mergePicks(k.groups, k.imported, next, id, 60, true).groups[0].codes).toEqual(['000777', '245975', '129098']);
     // a different list under an old number: refreshed as before
     expect(mergePicks(edited, { 'sel:SWING': 1797190000000 }, sw, id, 60, true).groups[0].codes).toEqual(['000501']);
   });
