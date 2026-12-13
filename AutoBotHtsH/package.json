@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.69_005: Codex 42차 검토 반영: r004 scan_date 없어도 SWING 반영, SWING 탭 코드 목록 버전 / VWAP 뒤 배치, 차트 태그 세로 부족 시 기존 배치, 설정 되돌림 시 안내 해제",
     "type=fix - v1.1.69_004: Codex 41차 검토 반영: 연결 중 SSH 설정 저장 후 재접속 전 쓰기 거부 / SWING 탭 목록 내용 기준 갱신, 만료 시 비움, r004 날짜 탭 없어도 반영",
     "type=fix - v1.1.69_003: 차트 지표 이름표를 마지막 봉 오른쪽 빈 영역에 값 큰 순(위->아래)으로 겹치지 않게 한 줄로 표시 / 트레일링 청산 판단 '최종 판단' 한 글자씩 줄바꿈 수정",
     "type=fix - v1.1.69_002: 재검토 38: 프록시 비밀번호를 세션 id 에서 제외, SSH 설정 변경 시 이전 연결 고정 거부, 날짜 열기 연결 확인, 자동 복사 설정 재확인, 수집기 재시작 기록 위치별, 제어 탭 이탈 시 조회 정리",
@@ -448,7 +449,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "004",
+    "buildNumber": "005",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

@@ -820,6 +820,12 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     탭은 관심종목 그룹 한도(60)까지 최신 선별 순으로 담는다(전체는 `watchlist get` 에 있음). g065 분야 강도는 업종 / 테마를 구분한
     분야(`업종:<이름>` / `테마:<이름>`)마다 종목을 한 번씩 세고, 일봉은 YYYYMMDD 날짜 행만 쓰며 inf 가격을 거부하고 거래대금이 없는
     행만 종가 x 거래량으로 채운다.
+    (재검토 40, AutoBotHtsH 1.1.69_005) r004 에 scan_date 머리줄이 없으면 `selection = {scan_date: null, select / vwap / edge: null,
+    swing, mtime}`(오늘 이하 20개 데이터 날짜 폴더; 스윙 파일도 없으면 selection null). 데이터 날짜 판정의 `_daily.csv` 는 일반 파일만.
+    앱 SWING 탭은 상한 적용 뒤 코드 목록 자체를 버전으로 비교하고(관심종목 파일 `imported` 값이 숫자 또는 문자열), 새로 생길 때는
+    VWAP / EdgeAI / Select 탭 뒤(없으면 날짜 탭 뒤)에 놓인다. g065 일봉 날짜는 필드 전체가 실제 달력의 YYYYMMDD 여야 한다.
+    차트 지표 값 태그 세로 쌓기는 태그 열이 영역보다 높으면 기존 배치로 돌아간다. SSH 설정을 연결 대상으로 되돌려 저장하면 재접속
+    안내를 지운다.
   - [2026-12-01] r003 개장일 판정: KIS 휴장일 조회 실패 / 무응답이면 3회 재시도 뒤 r014 달력으로 판정(`last_exit` detail 의
     `source=calendar_fallback`), 달력도 못 읽을 때만 `source=fail_closed`. 앱은 fail_closed 를 "휴장일"이 아닌 "개장일 확인 실패"로
     표시하고, status 의 `snapshot`(pid / started_at) / `applied_state_known` 이 바뀌면 매매 방식 running 값을 다시 읽는다.

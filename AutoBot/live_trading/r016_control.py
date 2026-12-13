@@ -1608,7 +1608,9 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS) -> t
         f = folder / f"_{d}_swing_picks.txt"
         try:
             has_swing = f.is_file()
-            if not (has_swing or (folder / f"_{d}_picks.txt").is_file() or next(folder.glob("*_daily.csv"), None) is not None):
+            # (Codex 42nd re-review) a g001 daily file is a regular file (a folder named like one is no data)
+            if not (has_swing or (folder / f"_{d}_picks.txt").is_file()
+                    or any(p.is_file() for p in folder.glob("*_daily.csv"))):
                 continue
         except OSError:
             continue
@@ -1648,7 +1650,13 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
             d = h.split("=", 1)[1].split()[0].strip()
             day = d if len(d) == 8 and d.isdigit() else None
     if not day:
-        return None
+        # [2026-12-14] (Codex 42nd re-review) no r004 scan date: the swing list still goes out (up to today) - the method lists stay
+        # empty (no scan they belong to); scan_date null
+        swing, smt = swing_selection(paths.runtime_root / "data", datetime.now().strftime("%Y%m%d"))
+        if swing is None:
+            return None
+        return {"scan_date": None, "select": None, "vwap": None, "edge": None, "swing": swing,
+                "mtime": datetime.fromtimestamp(smt).isoformat(timespec="seconds") if smt else None}
     data = paths.runtime_root / "data" / day
     picks = data / f"_{day}_picks.txt"
     sf = r031.split_files(data, day)

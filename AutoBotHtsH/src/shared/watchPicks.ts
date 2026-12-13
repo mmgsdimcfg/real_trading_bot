@@ -30,6 +30,11 @@ export interface PicksEntry {
   codes: string[];
   /** [2026-11-30] tab name when it is not the MM/DD of `date` (the Select / EdgeAI / VWAP tabs) */
   name?: string;
+  /** [2026-12-14] (Codex 42nd re-review) the version is the list itself (the codes the tab takes, in order), not `mtime` */
+  byCodes?: boolean;
+  /** [2026-12-14] (Codex 42nd re-review) a new tab goes right after the first existing tab whose src is one of these (in this order of
+   *  preference; an entry ending in ':' is a prefix), before the front / end rule */
+  after?: string[];
 }
 
 /** [2026-11-30] the fixed tabs of the scan's selection: [selection key, tab name] */
@@ -39,7 +44,8 @@ export const SELECTION_TABS = [
   ['vwap', 'VWAP'],
 ] as const;
 type SelectionDoc = {
-  scan_date: string;
+  /** null: (Codex 42nd re-review) r004 has no scan date - only the swing list is given */
+  scan_date: string | null;
   select: { code: string }[] | null;
   vwap: { code: string }[] | null;
   edge: { code: string }[] | null;
@@ -52,14 +58,11 @@ type SelectionDoc = {
 export const SWING_TAB = 'SWING';
 export const SWING_SRC = 'sel:SWING';
 
-/** [2026-12-14] (Codex 41st re-review) version of the SWING tab = its own list (not the selection's mtime): a pick that leaves the
- *  20-day window without a new scan still refreshes the tab. The tab, like every watchlist group, keeps the newest WATCH_MAX codes
- *  (the server list is newest first; the full list stays in r016 `watchlist get` selection.swing) */
-export function swingVersion(codes: string[]): number {
-  let h = 5381;
-  for (const ch of codes.join(',')) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
-  return h + 1; // never 0 / undefined
-}
+/** [2026-12-14] (Codex 41st / 42nd re-review) the SWING tab is versioned by its own list (PicksEntry.byCodes, not the selection's
+ *  mtime): a pick that leaves the 20-day window without a new scan still refreshes the tab. The tab, like every watchlist group, keeps
+ *  the newest WATCH_MAX codes (the server list is newest first; the full list stays in r016 `watchlist get` selection.swing).
+ *  A new SWING tab goes after the VWAP / EdgeAI / Select tab, else after the date tab */
+export const SWING_AFTER = ['sel:VWAP', 'sel:EdgeAI', 'sel:Select', 'r004:'];
 
 /** [2026-11-30] trading method of a selection tab (PickGroup.src) - the bot's target lists r001 RULE_ / EDGE_ / VWAP_TARGET_CODES */
 export const SELECTION_METHOD: Record<string, 'rule' | 'edge' | 'vwap'> = { 'sel:Select': 'rule', 'sel:EdgeAI': 'edge', 'sel:VWAP': 'vwap' };
@@ -104,10 +107,12 @@ export function selectionEntries(sel: SelectionDoc): PicksEntry[] {
   // (Codex 41st re-review) versioned by its own codes; null (every swing file left the window) empties the tab, a missing key (an
   // older server) leaves it alone
   const swingCodes = sel.swing === undefined ? null : (sel.swing || []).map((c) => c.code);
-  const swing = swingCodes ? [{ file: SWING_SRC, date: sel.scan_date, mtime: swingVersion(swingCodes), codes: swingCodes, name: SWING_TAB }] : [];
+  const swing = swingCodes
+    ? [{ file: SWING_SRC, date: sel.scan_date ?? '', mtime, codes: swingCodes, name: SWING_TAB, byCodes: true, after: SWING_AFTER }]
+    : [];
   // [2026-12-01 Codex review] with a selection (the Select list is there) an EdgeAI / VWAP list the bot does not give (missing,
   // empty, or made from older picks - null) empties its tab instead of leaving the previous scan's symbols in it
-  if (!sel.select || !sel.select.length) return swing;
+  if (!sel.scan_date || !sel.select || !sel.select.length) return swing;
   for (const [k, name] of SELECTION_TABS) {
     const list = sel[k];
     out.push({ file: `sel:${name}`, date: sel.scan_date, mtime, codes: (list || []).map((c) => c.code), name });
@@ -153,20 +158,21 @@ export function r004Entry(
 
 export function mergePicks(
   groups: PickGroup[],
-  imported: Record<string, number>,
+  imported: Record<string, number | string>,
   picks: PicksEntry[],
   newId: () => string,
   max: number,
   /** [2026-11-23] a new tab goes first instead of last */
   front = false,
-): { groups: PickGroup[]; imported: Record<string, number>; changed: boolean; added: string[] } {
+): { groups: PickGroup[]; imported: Record<string, number | string>; changed: boolean; added: string[] } {
   let out = groups;
   const imp = { ...imported };
   let changed = false;
   const added: string[] = [];
   for (const p of picks) {
-    if (imp[p.file] === p.mtime) continue;
-    imp[p.file] = p.mtime;
+    const version = p.byCodes ? `codes:${p.codes.slice(0, max).join(',')}` : p.mtime;
+    if (imp[p.file] === version) continue;
+    imp[p.file] = version;
     changed = true;
     if (!p.codes.length) {
       // [2026-12-01] a selection tab (sel:) the new scan has no list for is emptied (kept, so the user can still fill it)
@@ -180,7 +186,10 @@ export function mergePicks(
     if (at >= 0) out = out.map((g, i) => (i === at ? { ...g, codes, src: p.file } : g));
     else {
       const g = { id: newId(), name, codes, src: p.file };
-      out = front ? [g, ...out] : [...out, g];
+      const match = (src: string | undefined, a: string) => !!src && (a.endsWith(':') ? src.startsWith(a) : src === a);
+      const prev = (p.after || []).map((a) => out.findIndex((x) => match(x.src, a))).find((i) => i >= 0);
+      if (prev !== undefined) out = [...out.slice(0, prev + 1), g, ...out.slice(prev + 1)];
+      else out = front ? [g, ...out] : [...out, g];
       added.push(name);
     }
   }

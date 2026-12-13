@@ -81,6 +81,14 @@ class EvaluateTest(unittest.TestCase):
             r = g.read_daily(p, DAY)
             self.assertIsNotNone(r)
             self.assertEqual(r["day"].iloc[-1], DAY)
+            # (Codex 42nd re-review) the whole field is the date: a suffix / an impossible calendar day is no bar
+            x = pd.concat([d.iloc[:-1], pd.DataFrame([{**d.iloc[-1].to_dict(), "date": "20261211garbage"}])], ignore_index=True)
+            x.to_csv(p, index=False)
+            self.assertIsNone(g.read_daily(p, DAY))           # the day's bar is gone -> not on the day
+            x = d.copy()
+            x.loc[100, "date"] = "20260231"                    # no such day: 199 bars left
+            x.to_csv(p, index=False)
+            self.assertIsNone(g.read_daily(p, DAY))
             # inf is no price
             inf = d.copy()
             inf.loc[150, "close"] = np.inf
@@ -186,6 +194,34 @@ class R016SwingTest(unittest.TestCase):
             (root / days[-4] / f"_{days[-4]}_swing_picks.txt").write_text("000004,D", encoding="utf-8")
             out, _ = r016.swing_selection(root, days[-1])
             self.assertEqual([e["code"] for e in out], ["000002", "000001"])
+
+    def test_a_folder_named_like_a_daily_file_is_no_data(self):
+        # (Codex 42nd re-review) only a regular *_daily.csv file makes a data day
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            days = _days(22)
+            self._pick(root, days[0], ["000001"])
+            for d in days[1:-1]:
+                (root / d / "000100_X_daily.csv").mkdir(parents=True)
+            self._pick(root, days[-1], ["000002"])
+            out, _ = r016.swing_selection(root, days[-1])
+            self.assertEqual([e["code"] for e in out], ["000002", "000001"])
+
+    def test_selection_without_a_scan_date_still_gives_the_swing_list(self):
+        # (Codex 42nd re-review) r004 without a scan_date header: the swing list up to today, no method lists
+        with tempfile.TemporaryDirectory() as t:
+            rt = Path(t)
+            d = date.today().strftime("%Y%m%d")
+            (rt / "data").mkdir()
+            self._pick(rt / "data", d, ["000002"])
+            paths = r016.ControlPaths(runtime_root=rt, live_trading_dir=rt)
+            sel = r016.watchlist_selection(paths, {"header": [], "codes": []})
+            self.assertIsNone(sel["scan_date"])
+            self.assertEqual([e["code"] for e in sel["swing"]], ["000002"])
+            self.assertIsNone(sel["select"])
+            self.assertIsNotNone(sel["mtime"])
+            (rt / "data" / d / f"_{d}_swing_picks.txt").unlink()
+            self.assertIsNone(r016.watchlist_selection(paths, {"header": [], "codes": []}))
 
 
 if __name__ == "__main__":

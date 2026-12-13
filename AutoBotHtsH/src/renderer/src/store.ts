@@ -233,7 +233,7 @@ interface State {
   watch: WatchGroup[];
   setWatch: (groups: WatchGroup[]) => void;
   /** [2026-11-19] picks file name -> mtime when it became a tab */
-  watchImported: Record<string, number>;
+  watchImported: Record<string, number | string>;
   /** [2026-11-19] read the watchlist file (once, at start); before that, changes are kept in localStorage only */
   initWatch: () => Promise<void>;
   /** [2026-11-19] new / changed picks files -> tabs; returns the names of the tabs made */
@@ -339,7 +339,7 @@ function loadWatch(): WatchGroup[] {
 }
 /** the watchlist file was read: from now on every change is written to it */
 let watchFileReady = false;
-function saveWatch(g: WatchGroup[], imported: Record<string, number>) {
+function saveWatch(g: WatchGroup[], imported: Record<string, number | string>) {
   try {
     localStorage.setItem(WATCH_KEY, JSON.stringify(g));
   } catch {

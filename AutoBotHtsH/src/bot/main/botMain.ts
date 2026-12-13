@@ -568,6 +568,8 @@ ipcMain.handle('settings:save', (_e, s: Settings) => {
     void applyFunnelOpen();
     // (Codex 41st re-review) still on the old SSH target: say so (the screens show the old host until a reconnect)
     if (mode === 'remote' && ssh.connected && ssh.target && !sshTargetOkNow()) setStatus({ message: STALE_LINK });
+    // (Codex 42nd re-review) saved back to the open link's target: writes go again, the note goes
+    else if (status.message === STALE_LINK) setStatus({ message: undefined });
     return { ok: true, settings };
   } catch (err) {
     return { ok: false, error: errMsg(err) };

@@ -27,7 +27,7 @@ export type ReboundHistoryItem = HistoryItem;
 export type KakaoState = KakaoStateT;
 type KakaoRes = { ok: boolean; state: KakaoState; error?: string };
 
-type WatchFile = { groups: PickGroup[]; imported: Record<string, number> };
+type WatchFile = { groups: PickGroup[]; imported: Record<string, number | string> };
 
 export interface ReboundStatus {
   enabled: boolean;

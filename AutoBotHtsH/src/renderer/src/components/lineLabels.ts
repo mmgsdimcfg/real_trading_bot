@@ -120,7 +120,8 @@ export function placeLineLabels(lines: LabelLine[], candles: Box[], blocked: Box
  * [2026-12-14] (user 2026-12-14) The tags in one column starting at `x` (right of the newest bar): ordered by the height of each
  * line's newest point = by value, highest on top; each tag centred on that height when it can be, else pushed down (then up at the
  * bottom edge) so that no two overlap. Lines whose newest point is outside `area` get no tag (as in placeLineLabels).
- * null when the widest tag does not fit between `x` and the right edge of `area`.
+ * null when the widest tag does not fit between `x` and the right edge of `area`, or (Codex 42nd re-review) the column of tags is
+ * taller than `area` (then no push could keep them all inside).
  */
 export function stackLabelsRight(lines: LabelLine[], x: number, area: Box, charW = 6.4, h = 14, gap = 2): PlacedLabel[] | null {
   const items = lines
@@ -128,6 +129,7 @@ export function stackLabelsRight(lines: LabelLine[], x: number, area: Box, charW
     .filter((it) => Number.isFinite(it.y) && it.y >= area.y && it.y <= area.y + area.h);
   if (!items.length) return [];
   if (x + Math.max(...items.map((it) => it.w)) > area.x + area.w - 2) return null;
+  if (items.length * h + (items.length - 1) * gap > area.h) return null;
   items.sort((a, b) => a.y - b.y || a.l.name.localeCompare(b.l.name));
   const top = area.y;
   const bottom = area.y + area.h;

@@ -131,9 +131,11 @@ def read_daily(path: Path, date: str) -> pd.DataFrame | None:
         return None
     if "date" not in d or "close" not in d:
         return None
-    d = d.assign(day=d["date"].astype(str).str.strip().str.slice(0, 8))
-    # (Codex 41st re-review) only real YYYYMMDD days (a broken date text would sort after every day)
-    d = d[d["day"].str.fullmatch(r"\d{8}")].sort_values("day")
+    # (Codex 41st / 42nd re-review) only real calendar days written YYYYMMDD (g001), the whole field - a broken date text would sort
+    # after every day or stand for another day's bar
+    raw = d["date"].astype(str).str.strip()
+    ok = raw.str.fullmatch(r"\d{8}") & pd.to_datetime(raw, format="%Y%m%d", errors="coerce").notna()
+    d = d.assign(day=raw)[ok].sort_values("day")
     d = d[d["day"] <= date].drop_duplicates("day", keep="last").reset_index(drop=True)
     if len(d) < DAILY_BARS or d["day"].iloc[-1] != date:
         return None

@@ -95,4 +95,12 @@ describe('[2026-12-14] stackLabelsRight (user 2026-12-14: the tags in the empty 
     expect(stackLabelsRight([ln('MA200', -20), ln('MA5', 100)], 450, area)!.map((t) => t.name)).toEqual(['MA5']);
     expect(stackLabelsRight([], 450, area)).toEqual([]);
   });
+  it('(Codex 42nd re-review) null when the column is taller than the area (no tag above the top)', () => {
+    const small = { x: 0, y: 0, w: 600, h: 100 };
+    const eight = Array.from({ length: 8 }, (_, i) => ln(`L${i}`, 10 + i));
+    expect(stackLabelsRight(eight, 450, small)).toBeNull();
+    const six = stackLabelsRight(eight.slice(0, 6), 450, small)!;   // 6 x 14 + 5 x 2 = 94 <= 100
+    expect(Math.min(...six.map((t) => t.y))).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...six.map((t) => t.y + t.h))).toBeLessThanOrEqual(100);
+  });
 });

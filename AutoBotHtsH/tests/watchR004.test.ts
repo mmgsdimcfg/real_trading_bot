@@ -56,6 +56,23 @@ describe('[2026-11-30] the scan selection tabs', () => {
     edge: [{ code: '000210' }, { code: '000220' }],
   });
   const H3 = ['# scan_date=20261130', '# for_trading_day=20261201 (r014 next trading day)'];
+  it('(Codex 42nd re-review) a new SWING tab goes after VWAP (else after the date tab); r004 without a scan date gives the swing list only', () => {
+    const d = { ...doc(H3, ['000010']), selection: sel() };
+    const a = mergePicks([{ id: 'u', name: '관심 1', codes: [] }], {}, [...selectionEntries(d.selection).reverse(), r004Entry(d)!], id, 60, true);
+    expect(a.groups.map((g) => g.name)).toEqual(['12/01', 'Select', 'EdgeAI', 'VWAP', '관심 1']);
+    // the server starts sending swing later: the tab joins after VWAP, the date tab stays first
+    const s = { ...sel(), swing: [{ code: '000501' }] };
+    const b = mergePicks(a.groups, a.imported, [...selectionEntries(s).reverse(), r004Entry({ ...d, selection: s })!], id, 60, true);
+    expect(b.groups.map((g) => g.name)).toEqual(['12/01', 'Select', 'EdgeAI', 'VWAP', 'SWING', '관심 1']);
+    // only a date tab: after it
+    const c = mergePicks([{ id: 'd', name: '12/01', codes: ['1'], src: 'r004:20261201' }, { id: 'u', name: '관심 1', codes: [] }], {},
+      selectionEntries({ ...s, select: null }), id, 60, true);
+    expect(c.groups.map((g) => g.name)).toEqual(['12/01', 'SWING', '관심 1']);
+    // no scan date (r004 without a header): only SWING, no Select / EdgeAI / VWAP tab
+    const n0 = selectionEntries({ scan_date: null, select: null, vwap: null, edge: null, swing: [{ code: '000501' }], mtime: null });
+    expect(n0.map((e) => e.name)).toEqual(['SWING']);
+    expect(mergePicks([], {}, n0, id, 60, true).groups.map((g) => [g.name, g.codes.join()])).toEqual([['SWING', '000501']]);
+  });
   it('the date tab shows the picks, not r004 (the union of the three methods)', () => {
     const e = r004Entry({ ...doc(H3, ['000010', '000110', '000210']), selection: sel() });
     expect(e?.codes).toEqual(['000010', '000020']);
@@ -113,6 +130,10 @@ describe('[2026-11-30] the scan selection tabs', () => {
     expect(b4.groups.find((g) => g.name === 'SWING')!.codes).toEqual(many.slice(0, 60).map((c) => c.code));
     // a swing list without the Select list is still shown
     expect(selectionEntries({ ...s2, select: null }).map((e) => e.name)).toEqual(['SWING']);
+    // (Codex 42nd re-review) two lists of the same old hash version both refresh (the list itself is the version)
+    const c1 = mergePicks(b4.groups, b4.imported, selectionEntries({ ...s2, swing: [{ code: '165391' }, { code: '435106' }] }), id, 60, true);
+    const c2 = mergePicks(c1.groups, c1.imported, selectionEntries({ ...s2, swing: [{ code: '283251' }, { code: '856822' }] }), id, 60, true);
+    expect(c2.groups.find((g) => g.name === 'SWING')!.codes).toEqual(['283251', '856822']);
     // the user editing the SWING tab is no method target edit
     const edited = b.groups.map((g) => (g.name === 'SWING' ? { ...g, codes: [...g.codes, '000999'] } : g));
     expect(selectionEdits(b.groups, edited)).toEqual([]);

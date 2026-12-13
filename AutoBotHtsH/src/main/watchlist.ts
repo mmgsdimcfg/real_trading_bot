@@ -17,7 +17,7 @@ export interface WatchGroupFile {
 export interface WatchFile {
   groups: WatchGroupFile[];
   /** picks file name -> its mtime (ms) when it was turned into a tab; a deleted tab is not made again until the file changes */
-  imported: Record<string, number>;
+  imported: Record<string, number | string>;
 }
 export interface PicksFile {
   file: string;

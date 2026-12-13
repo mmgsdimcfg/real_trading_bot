@@ -310,7 +310,7 @@ export interface WatchlistDoc {
   codes: WatchEntry[];
   /** [2026-11-30] r016 `watchlist get`: the selection lists of the scan r004 came from (null list = its file is missing; absent =
    *  an older server) - AutoBotHtsH's watchlist tabs: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists */
-  selection?: { scan_date: string; select: WatchEntry[] | null; vwap: WatchEntry[] | null; edge: WatchEntry[] | null; mtime: string | null } | null;
+  selection?: { scan_date: string | null; select: WatchEntry[] | null; vwap: WatchEntry[] | null; edge: WatchEntry[] | null; mtime: string | null } | null;
 }
 
 export interface WatchlistSetResult {
