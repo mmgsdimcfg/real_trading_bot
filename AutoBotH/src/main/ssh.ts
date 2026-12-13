@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 36th re-review) a connect attempt number: an older attempt that gets ready / its SFTP after a newer
+ *   connect() or close() no longer sets the client, SFTP or connected (it ends its client and fails)
  * - [2026-12-13] type=fix - (Codex 35th re-review) only the current client's close / error changes the shared connection state (an
  *   older client closing after a reconnect no longer clears it or reports it lost)
  * - [2026-12-13] type=fix - (Codex 34th re-review) the current client closing by itself (link lost) also ends its session number and
@@ -74,12 +76,16 @@ export class SshConnection extends EventEmitter implements FileHost {
    *  when the new client is put in place (two overlapping connects end on different numbers) and on close(). A confirmed write
    *  is refused when the session it was read from is not the one that would run it. */
   sessionSeq = 0;
+  /** [2026-12-13] the latest connect attempt (connect / close start a new one) */
+  private attempt = 0;
   /** [2026-12-13] the target of the current client ('' when none) */
   target = '';
 
   async connect(p: SshParams): Promise<void> {
     this.sessionSeq++;
     this.close();
+    const my = ++this.attempt;
+    const superseded = () => my !== this.attempt;
     if (!p.host) throw new Error('호스트가 설정되지 않았습니다.');
     const cfg: ConnectConfig = {
       host: p.host,
@@ -137,14 +143,27 @@ export class SshConnection extends EventEmitter implements FileHost {
       if (proxySock && this.proxySock === proxySock) this.destroyProxySock();
       throw e;
     }
+    const drop = () => {
+      try {
+        client.end();
+      } catch {
+        /* ignore */
+      }
+      if (proxySock && this.proxySock === proxySock) this.destroyProxySock();
+      return new Error('다른 연결 시도로 바뀌어 이 연결을 닫았습니다.');
+    };
+    if (superseded()) throw drop(); // (Codex 36th re-review) a newer connect / close came while this one got ready
     this.client = client;
     this.target = JSON.stringify([p.host, cfg.port, p.username, p.proxy ?? null]);
     this.sessionSeq++; // the client that runs commands from here on [Codex review]
-    this.sftp = await new Promise<SFTPWrapper>((resolve, reject) => client.sftp((e, s) => (e ? reject(e) : resolve(s))));
+    const sftp = await new Promise<SFTPWrapper>((resolve, reject) => client.sftp((e, s) => (e ? reject(e) : resolve(s))));
+    if (superseded()) throw drop(); // ... or while its SFTP was opened: the newer one owns the state
+    this.sftp = sftp;
     this.connected = true;
   }
 
   close(): void {
+    this.attempt++; // an attempt still connecting is superseded
     const c = this.client;
     this.connected = false;
     this.sessionSeq++;

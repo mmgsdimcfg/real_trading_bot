@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 36th re-review) waiting for this connection's status does not use up the 5-min collector check
+ *   (the next tick looks again); the post-close branch reads the connection / status again right before its job start
  * - [2026-12-13] type=fix - (Codex 35th re-review) deps.statusSid: a status read over another connection (local root changed, not
  *   read again yet) starts / restarts no collector and no post-close job; their commands are pinned to the connection checked
  * - [2026-12-13] type=fix - (Codex 34th re-review) a restart answered ok without restarted shows its note / window (not "재시작")
@@ -113,11 +115,12 @@ export function createScheduler(deps: SchedDeps) {
       const statusHere = !deps.statusSid || deps.statusSid() === here;
       const nxtOn = deps.nxtOn ? deps.nxtOn() : true;
       if (s.autoCollector && collectorWindow(now, nxtOn) && (!state.lastCollectorAt || Date.now() - state.lastCollectorAt >= COLLECTOR_EVERY_MS)) {
-        state.lastCollectorAt = Date.now();
+        // (Codex 36th re-review) waiting for this connection's status is not a check: the next tick (1 min) looks again
+        if (statusHere) state.lastCollectorAt = Date.now();
         // only on a host that is explicitly primary (set by an r003 start through the cross-host guard): a PC without a role
         // file counts as primary for r016, and a g011 here while the Pi still collects would fight over the KIS websocket
         if (!statusHere) {
-          push({ lastCollectorMsg: `${hm()} 틱 수집기 대기 - 이 연결의 상태를 아직 읽지 않음 (다음 확인 때)` });
+          push({ lastCollectorMsg: `${hm()} 틱 수집기 대기 - 이 연결의 상태를 아직 읽지 않음 (다음 분에 다시 확인)` });
         } else if (!role?.set || role.role !== 'primary') {
           push({ lastCollectorMsg: `${hm()} 틱 수집기 대기 - 이 PC가 명시적 primary 가 아님 (제어 탭 [실행] 시 라즈베리파이를 standby, 이 PC를 primary 로 정함)` });
         } else if (deps.active()) {
@@ -159,13 +162,16 @@ export function createScheduler(deps: SchedDeps) {
       const meta = deps.meta();
       const today = localYmd(now);
       if (s.autoPostclose && deps.active() && postcloseDue(now, postcloseAt(s, nxtOn), meta.lastPostcloseYmd)) {
-        if (!statusHere) {
+        // (Codex 36th re-review) read again here: the collector command above may have waited across a reconnect / clear
+        const hereP = deps.client().sessionId();
+        const statusHereP = !deps.statusSid || deps.statusSid() === hereP;
+        if (!statusHereP) {
           push({ lastPostcloseMsg: `${hm()} 장 마감 작업 대기 - 이 연결의 상태를 아직 읽지 않음 (다음 분에 다시 확인)` });
         } else if ((deps.botRunning ? deps.botRunning() : botRunningOf({ status: deps.status() })) === true) {
           push({ lastPostcloseMsg: `${hm()} 장 마감 작업 대기 - r003 실행 중 (종료 후 시작)` });
         } else {
           const args = ['job', 'start', 'postclose', '--date', today, '--trading-day-only', '--scheduled', ...(s.postcloseEdgeAi ? ['--edge-ai'] : []), ...(s.postcloseEmail ? ['--email'] : [])];
-          const r = await deps.client().run<{ ok: boolean; skipped?: boolean; reason?: string; error?: string }>(args, { timeoutMs: 60000, pin: here });
+          const r = await deps.client().run<{ ok: boolean; skipped?: boolean; reason?: string; error?: string }>(args, { timeoutMs: 60000, pin: hereP });
           if (r.ok) {
             deps.setMeta({ lastPostcloseYmd: today });
             push({ lastPostcloseMsg: `${hm()} ${r.data?.skipped ? `장 마감 작업 건너뜀 - ${r.data.reason}` : '장 마감 작업 시작 (데이터 수집(g001) -> 종목 선별(g002) -> 감시목록 반영(r004))'}` });

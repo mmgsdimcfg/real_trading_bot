@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.86_006: (Codex 36th re-review) role writes need the shown sid, scheduler keeps its collector check while waiting and rechecks before the post-close job, SSH connect attempt number",
     "type=fix - v2.3.86_005: (Codex 35th re-review) other-host role buttons on the shown connection, scheduler acts on a status of its connection, a late close of an old SSH client ignored",
     "type=fix - v2.3.86_004: (Codex 34th re-review) role writes check both connections at their queues, a lost SSH link ends its session id, not-restarted collector message",
     "type=fix - v2.3.86_003: (Codex 33rd re-review) role writes check both connections, copy source checked to the queue, asked start rechecks a reconnected other host, restart key only on restarted, prune preview order",
@@ -392,7 +393,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "005",
+    "buildNumber": "006",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

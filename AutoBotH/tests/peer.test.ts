@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 36th re-review) role writes without the shown sid refused (setup gives both hosts a connection id;
+ *   the role tests pass the shown sid); the scheduler waiting for its status keeps its 5-min check; no post-close job after a
+ *   reconnect while the collector command waited
  * - [2026-12-13] type=test - (Codex 35th re-review) the role buttons act only on the shown connection; the undo refused when only the
  *   other host reconnects; the scheduler acts only on a status read over its connection
  * - [2026-12-13] type=test - (Codex 34th re-review) peer:role writes refused when the other side changes while they wait in a queue;
@@ -91,6 +94,8 @@ function setup(opts: { mode?: 'local' | 'remote'; peer: Record<string, Handler>;
   );
   const mode = opts.mode || 'local';
   const ssh = { connected: opts.sshConnected ?? !opts.sshFails } as unknown as SshConnection;
+  peer.client.session = () => 'pi'; // [2026-12-13] a connection id of the other host (role writes need it - Codex 36th)
+  self.client.session = () => 'pc';
   const p = createPeer({
     mode: () => mode,
     ssh,
@@ -239,7 +244,7 @@ describe('peer:role primary (other host becomes primary, this host standby)', ()
       },
     });
     const h = await handlerOf();
-    const r = (await h({}, 'primary')) as { ok: boolean };
+    const r = (await h({}, 'primary', s.peer.client.sessionId())) as { ok: boolean };
     expect(r.ok).toBe(true);
     expect(piRole).toBe('primary');
     expect(s.selfRole().role).toBe('standby'); // never two primaries
@@ -249,7 +254,7 @@ describe('peer:role primary (other host becomes primary, this host standby)', ()
     dialogAnswer.response = 0;
     const s = setup({ peer: { 'role set': () => new Error('timeout'), 'role get': () => new Error('timeout') } });
     const h = await handlerOf();
-    const r = (await h({}, 'primary')) as { ok: boolean; error?: string };
+    const r = (await h({}, 'primary', s.peer.client.sessionId())) as { ok: boolean; error?: string };
     expect(r.ok).toBe(false);
     expect(r.error).toContain('standby');
     expect(s.selfRole().role).toBe('standby');
@@ -539,7 +544,7 @@ describe('[2026-12-13] connection pinning (Codex 29th re-review, user A)', () =>
     (dialog.showMessageBox as unknown as { mockImplementationOnce: (f: () => Promise<unknown>) => void }).mockImplementationOnce(async () => ((n = 2), { response: 0 }));
     const calls = (ipcMain.handle as unknown as { mock: { calls: [string, (...a: unknown[]) => Promise<unknown>][] } }).mock.calls;
     const h = calls.filter((c) => c[0] === 'peer:role').pop()![1];
-    const r = (await h({}, 'primary')) as { ok: boolean; error?: string };
+    const r = (await h({}, 'primary', s.peer.client.sessionId())) as { ok: boolean; error?: string };
     expect(r.ok).toBe(false);
     expect(r.error).toContain('연결이 바뀌어');
     expect(s.selfRole().set).toBe(false); // this host's role file untouched
@@ -584,7 +589,7 @@ describe('[2026-12-13] connection pinning, the other host and the scheduler (Cod
       self: { 'role set': () => ((n = 2), { ok: true, role: 'standby', set: true }), 'role get': () => ({ ok: true, role: 'standby', set: true }) },
     });
     s.peer.client.session = () => `pi#${n}`;
-    const r = (await (await roleHandler())({}, 'primary')) as { ok: boolean; error?: string };
+    const r = (await (await roleHandler())({}, 'primary', s.peer.client.sessionId())) as { ok: boolean; error?: string };
     expect(r.ok).toBe(false);
     expect(piRole).toBe('standby');
     expect(s.peer.calls.some((c) => c[0] === 'role' && c[1] === 'set')).toBe(false);
@@ -596,7 +601,7 @@ describe('[2026-12-13] connection pinning, the other host and the scheduler (Cod
       peer: { 'role set': () => ({ ok: false, error: 'refused there' }), 'role get': () => ({ ok: true, role: 'standby', set: true }) },
       self: { 'role set': (a) => (++k === 1 ? { ok: true, role: a[2], set: true } : { ok: false, error: 'undo failed' }) },
     });
-    const r = (await (await roleHandler())({}, 'primary')) as { ok: boolean; error?: string };
+    const r = (await (await roleHandler())({}, 'primary', s.peer.client.sessionId())) as { ok: boolean; error?: string };
     expect(r.ok).toBe(false);
     expect(r.error).toContain('되돌리지도 못했습니다');
     expect(r.error).toContain('undo failed');
@@ -674,7 +679,7 @@ describe('[2026-12-13] (Codex 33rd re-review) both connections through the role 
     const s = setup({ peer: { 'role set': () => ({ ok: true, role: 'primary', set: true }), 'role get': () => ({ ok: true, role: 'standby', set: true }) } });
     s.peer.client.session = () => `pi#${n}`;
     (dialog.showMessageBox as unknown as { mockImplementationOnce: (f: () => Promise<unknown>) => void }).mockImplementationOnce(async () => ((n = 2), { response: 0 }));
-    const r = (await (await roleHandler())({}, 'primary')) as { ok: boolean; error?: string };
+    const r = (await (await roleHandler())({}, 'primary', s.peer.client.sessionId())) as { ok: boolean; error?: string };
     expect(r.ok).toBe(false);
     expect(r.error).toContain('연결이 바뀌어');
     expect(s.selfRole().set).toBe(false);
@@ -767,7 +772,7 @@ describe('[2026-12-13] (Codex 34th re-review) each role write checks both connec
     });
     s.self.client.session = () => me;
     const busy = s.peer.client.run(['history']); // the other host's queue is busy when its write comes
-    const p = (await roleHandler())({}, 'primary') as Promise<{ ok: boolean; error?: string }>;
+    const p = (await roleHandler())({}, 'primary', s.peer.client.sessionId()) as Promise<{ ok: boolean; error?: string }>;
     await new Promise((r) => setTimeout(r, 5));
     release!();
     await busy;
@@ -854,7 +859,7 @@ describe('[2026-12-13] (Codex 35th re-review) role buttons on the shown connecti
     }));
     s.peer.client.session = () => `pi#${n}`;
     s.self.client.session = () => 'pc#1'; // this host never changes
-    const r = (await (await roleHandler())({}, 'primary')) as { ok: boolean; error?: string };
+    const r = (await (await roleHandler())({}, 'primary', s.peer.client.sessionId())) as { ok: boolean; error?: string };
     expect(r.ok).toBe(false);
     expect(selfSets).toBe(1); // the standby write only - the undo (primary) was not sent
     expect(r.error).toContain('되돌리지도 못했습니다');
@@ -884,6 +889,79 @@ describe('[2026-12-13] (Codex 35th re-review) role buttons on the shown connecti
     vi.setSystemTime(new Date(2026, 10, 10, 10, 6));
     await sc.tick();
     expect(h.calls.some((c) => c[0] === 'collector' && c[1] === 'restart')).toBe(true);
+    vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] (Codex 36th re-review) role writes need the shown sid; the scheduler waits without losing its check', () => {
+  const roleHandler = async () => {
+    const { ipcMain } = await import('electron');
+    const calls = (ipcMain.handle as unknown as { mock: { calls: [string, (...a: unknown[]) => Promise<unknown>][] } }).mock.calls;
+    return calls.filter((c) => c[0] === 'peer:role').pop()![1];
+  };
+  it('a role write without a sid (or an empty one) is refused; the role read needs none', async () => {
+    let sets = 0;
+    const s = setup({ peer: { 'role set': () => (sets++, { ok: true, role: 'standby', set: true }), 'role get': () => ({ ok: true, role: 'primary', set: true }) } });
+    const h = await roleHandler();
+    for (const a of [['standby'], ['standby', ''], ['primary'], ['primary', '']]) {
+      const r = (await h({}, ...a)) as { ok: boolean; error?: string };
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain('먼저 확인');
+    }
+    expect(sets).toBe(0);
+    expect(s.selfRole().set).toBe(false);
+    expect(((await h({})) as { ok: boolean }).ok).toBe(true);
+  });
+  it('scheduler: a tick waiting for this connection status does not use up the 5-min check - the next minute acts', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 0));
+    const h = fakeHost({ 'collector start': () => ({ ok: true, started: true, pid: 3 }) });
+    h.client.session = () => 'local#A';
+    const status = { ...st(false, null), host: { platform: 'windows', hostname: 'pc', backend: 'process', role: { role: 'primary', set: true }, runtime_root: 'x' } } as unknown as R016Status;
+    let statusSid = '';
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: false }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      statusSid: () => statusSid,
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(h.calls.length).toBe(0);
+    statusSid = 'local#A'; // the first status of this connection arrives
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 1));
+    await sc.tick();
+    expect(h.calls).toEqual([['collector', 'start']]);
+    vi.useRealTimers();
+  });
+  it('scheduler: a reconnect (clear) while the collector command waits -> no post-close job on the old status', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 15, 40));
+    let statusSid = 'local#A';
+    const h = fakeHost({ 'collector start': () => ((statusSid = ''), { ok: true, started: true, pid: 3 }), 'job start': () => ({ ok: true }) });
+    h.client.session = () => 'local#A';
+    const status = { ...st(false, null), host: { platform: 'windows', hostname: 'pc', backend: 'process', role: { role: 'primary', set: true }, runtime_root: 'x' } } as unknown as R016Status;
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: true, postcloseTime: '15:30', syncWatchlistToPeer: false, postcloseEdgeAi: false }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      statusSid: () => statusSid,
+      botRunning: () => false,
+      nxtOn: () => true,
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(h.calls.some((c) => c[0] === 'collector')).toBe(true);
+    expect(h.calls.some((c) => c[0] === 'job')).toBe(false);
+    expect(sc.state().lastPostcloseMsg).toContain('상태를 아직 읽지 않음');
     vi.useRealTimers();
   });
 });

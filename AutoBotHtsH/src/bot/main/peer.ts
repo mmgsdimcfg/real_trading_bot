@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 36th re-review) peer:role writes need the shown status's sid (none / empty -> refused; the role
+ *   read needs none)
  * - [2026-12-13] type=fix - (Codex 35th re-review) peer:role(role, sid): the other host's connection its shown status was read on -
  *   the standby write is pinned to it, the primary switch refused when the other host is no longer on it
  * - [2026-12-13] type=fix - (Codex 34th re-review) peer:role: the other host's primary write and this host's undo also check both
@@ -273,7 +275,9 @@ export function createPeer(deps: PeerDeps) {
     'peer:role',
     // sid [2026-12-13] (Codex 35th re-review): the other host's connection the screen's status was read on (peer:status sid)
     wrap(async (role?: 'primary' | 'standby', sid?: string) => {
-      const shownSid = typeof sid === 'string' ? sid : undefined;
+      const shownSid = typeof sid === 'string' && sid ? sid : undefined;
+      // (Codex 36th re-review) a role write without the connection the screen read the other host on is not sent
+      if (role && shownSid === undefined) return { ok: false, error: `${peerLabel()} 상태를 먼저 확인하세요 (상태를 읽은 연결이 없어 역할을 바꾸지 않았습니다).` };
       if (role) {
         passed = null; // [2026-12-01] roles change: the next start checks the other host again
         if (role === 'primary') {
