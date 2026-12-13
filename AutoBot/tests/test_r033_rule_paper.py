@@ -343,8 +343,10 @@ class TestR033RulePaper(unittest.TestCase):
             grp.on_symbol("010060", "x")
             grp.on_symbol("000020", "y")
             grp.on_symbol_no_frame("010060", "x")
-            # [2026-12-13] the current book does not buy a symbol the other book still holds (one paper exposure per symbol)
-            self.assertEqual(calls, [("normal", "010060"), ("extended", "000020"), ("normal_nf", "010060")])
+            # [2026-12-13] the current book still sees a symbol the other book holds (prices / cross state / stage) - only its new
+            # buy is refused (other_book_codes, test_other_book_symbol_is_not_bought_but_still_tracked)
+            self.assertEqual(calls, [("extended", "010060"), ("normal", "010060"), ("extended", "000020"), ("normal_nf", "010060")])
+            self.assertEqual(grp.runners[0].other_book_codes(), {"010060"})
             calls.clear()
             self.assertEqual(grp.session_close(datetime(2026, 12, 11, 15, 20), final=True), 2)
             self.assertEqual(calls, [("extended_close", "True"), ("normal_close", "True")])
@@ -411,6 +413,31 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertIsInstance(only, real)
             self.assertEqual(only.variant, "normal")
             self.assertTrue(any("init failed (extended)" in m for m in logs))
+            # (Codex re-review) the other book cannot be opened: the codes found open in it are still not bought by this one
+            def picky_other(*a, **k):
+                if k.get("variant") == "normal":
+                    raise OSError("locked")
+                return real(*a, **k)
+
+            with mock.patch.object(r033, "RulePaperRunner", picky_other):
+                cur = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+            self.assertEqual((cur.variant, cur.close_only), ("extended", False))
+            self.assertEqual(cur.other_book_codes(), {"010060"})
+
+    def test_other_book_symbol_is_not_bought_but_still_tracked(self):
+        """[2026-12-13] (Codex re-review) a symbol another book holds: no new paper buy, but the price / cross state / stage go on"""
+        with TemporaryDirectory() as tmp:
+            bs, ss, _logs = _services("regular")
+            runner = r033.RulePaperRunner(out_dir=Path(tmp), date_str="20261211", variant="extended", log=lambda _m: None,
+                                          config=r033._strategy_config_from_cfg(r001), max_order_krw=1_000_000.0)
+            runner.other_book_codes = lambda: {"005930"}
+            now = datetime(2026, 12, 11, 10, 0, 0)
+            frame, cur, bar_time = _sample_frames(now, 10_000.0)
+            with mock.patch.object(r033, "check_buy_conditions", side_effect=AssertionError("no buy check")):
+                runner.on_symbol("005930", "x", now, frame, frame, cur, bar_time, 10_000.0, "live", False, bs, ss)
+            self.assertEqual(runner.sym_state["005930"]["stage"], "held_other_book")
+            self.assertIn("005930", runner._last_seen)
+            self.assertNotIn("005930", runner.positions)
 
 
 if __name__ == "__main__":

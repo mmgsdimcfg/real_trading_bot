@@ -226,6 +226,9 @@ class RulePaperRunner:
         self.day_close = bool(day_close)
         self.close_only = bool(close_only)
         self.targets = frozenset(targets) if targets else frozenset()
+        # [2026-12-13] (Codex re-review) symbols another rule paper book of the day still holds: no new paper buy of them here
+        # (prices / cross state / stage still go on). A callable (RulePaperGroup: the other runners' positions) or None
+        self.other_book_codes: Callable[[], set[str]] | None = None
         self.nxt = bool(nxt)
         self.nxt_close = bool(nxt)
         self.entry_sessions: set[str] = {"regular"}
@@ -657,6 +660,14 @@ class RulePaperRunner:
 
         if self.close_only:
             return
+        if self.other_book_codes is not None:
+            try:
+                held_elsewhere = norm in self.other_book_codes()
+            except Exception:
+                held_elsewhere = False
+            if held_elsewhere:
+                self._stage(norm, name, px, "held_other_book", now)   # one paper exposure per symbol
+                return
         if self.targets and norm not in self.targets:
             self._stage(norm, name, px, "not_target", now)
             return
@@ -916,6 +927,9 @@ class RulePaperGroup:
 
     def __init__(self, runners: list["RulePaperRunner"]) -> None:
         object.__setattr__(self, "runners", list(runners))
+        extra = self.runners[1:]
+        # (re-review) the first runner keeps its prices / cross state / stages for these symbols - only its new buy is refused
+        self.runners[0].other_book_codes = lambda: {c for r in extra for c in r.positions}
 
     def __getattr__(self, name: str):
         if name == "runners":                 # not set yet (copy / pickle): no recursion through __getattr__
@@ -942,22 +956,11 @@ class RulePaperGroup:
                 r._safe_log(f"{TAG} {what} error ({r.variant}): {type(exc).__name__}: {exc}")
         return out
 
-    def _holder(self, code: str) -> "RulePaperRunner":
-        norm = str(code).zfill(6)
-        for r in self.runners:
-            if norm in r.positions:
-                return r
-        return self.runners[0]
-
     def on_symbol(self, code: str, *args, **kwargs) -> None:
         norm = str(code).zfill(6)
-        first, extra = self.runners[0], self.runners[1:]
-        other_holds = any(norm in r.positions for r in extra)
         for r in self.runners:
-            if r is first and other_holds and norm not in first.positions:
-                continue                        # another book holds it: no second paper position of the symbol
-            if r is not first and norm not in r.positions:
-                continue
+            if r is not self.runners[0] and norm not in r.positions:
+                continue                        # the extra (close-only) books see only what they hold
             try:
                 r.on_symbol(code, *args, **kwargs)
             except Exception as exc:
@@ -1063,7 +1066,12 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         if other_open:
             log(f"{TAG} 조건값 변경 - 이전 조건값({other_variant}) 가상 장부의 열린 보유 {len(other_open)}종목은 청산만 "
                 f"({','.join(sorted(other_open))})")
+            before = len(runners)
             _add(other_variant, close_only=True)
+            if len(runners) == before and runners:
+                # (Codex re-review) that book could not be opened: the codes found open in it are still not bought here
+                frozen = frozenset(other_open)
+                runners[0].other_book_codes = lambda: set(frozen)
         if not runners:
             return None
         return runners[0] if len(runners) == 1 else RulePaperGroup(runners)

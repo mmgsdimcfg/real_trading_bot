@@ -23,7 +23,8 @@ Update log:
 - [2026-12-13] type=feat owner=claude
     summary: (Codex 재검토) r003_running.json 에 "live_orders": {"edge", "vwap"} - 이 실행이 실제로 켠 실주문 (설정 + dry-run +
       체결 장부). Edge / VWAP 실주문 준비 뒤 스냅샷을 다시 쓴다. 앱이 VWAP 실전 / 가상 표시에 쓴다. 다시 써도 started_at 은 그 실행의
-      첫 값, 쓰기 실패는 매 턴 다시 시도 (_retry_running_snapshot)
+      첫 값, 쓰기 실패는 매 턴 다시 시도 (_retry_running_snapshot, 루프 맨 앞). live_orders.vwap_refused = 실주문 거부 사유
+      ("config" / "dry_run" / "fills_ledger", 켜짐이면 "")
     impact: 기록만 (매매 무변경)
     compatibility: backward-compatible (스냅샷 키 추가)
 - [2026-12-13] type=fix owner=claude
@@ -7975,10 +7976,13 @@ def _vwap_live_setup(api: TradingAPI) -> dict:
     """[2026-11-27] the run's VWAP live state (the same shape as _edge_live_setup): on / off and its own signal state"""
     import r001_define_config as _c
     ok, why = _vwap_live_config_ok()
+    # [2026-12-13] (Codex re-review) why the run refused the real VWAP orders, for the app (r003_running.json live_orders.vwap_refused):
+    # "config" = the settings (off / limits / exits), "dry_run", "fills_ledger"; "" = on
+    refused = "" if ok else "config"
     if ok and api.dry_run:
-        ok, why = False, "dry-run"
+        ok, why, refused = False, "dry-run", "dry_run"
     if ok and (getattr(api, "_fills", None) is None or getattr(api, "_fills_broken", False)):
-        ok, why = False, "체결 장부 없음 / 손상"
+        ok, why, refused = False, "체결 장부 없음 / 손상", "fills_ledger"
     sp = _side_spec(r023.VWAP)
     held = sorted(r023.edge_codes(getattr(api, "_fills", None), r023.VWAP))
     if ok or held:
@@ -7989,7 +7993,7 @@ def _vwap_live_setup(api: TradingAPI) -> dict:
                              if nxt_trading_for(r023.VWAP) else "꺼짐 (VWAP 매매 시간 = 정규장만)"))
                if ok else "")   # [2026-11-30]
             + (f" | VWAP 보유·주문 중: {', '.join(held)} ({_held_note(r023.VWAP)})" if held else ""))
-    return {"enabled": ok, "bar_seen": {}, "confirm": {}, "age": {}, "signal_bar": {}}
+    return {"enabled": ok, "refused": refused, "bar_seen": {}, "confirm": {}, "age": {}, "signal_bar": {}}
 
 
 def _edge_live_setup(api: TradingAPI) -> dict:
@@ -8861,7 +8865,8 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
             "watchlist_codes": int(code_count),
             "trading_strategy_mode": str(TRADING_STRATEGY_MODE),
             "entry_trigger_mode": str(ENTRY_TRIGGER_MODE),
-            # [2026-12-13] {"edge": bool, "vwap": bool} - the app shows VWAP paper (not live) when "vwap" is False here
+            # [2026-12-13] {"edge": bool, "vwap": bool, "vwap_refused": "" | "config" | "dry_run" | "fills_ledger"} - the app shows
+            # VWAP paper (not live) when "vwap" is False here, with the reason
             "live_orders": dict(_RUN_LIVE_ORDERS),
         }
         tmp = R003_RUNNING_SNAPSHOT_PATH.with_suffix(f".json.{os.getpid()}.tmp")
@@ -9188,7 +9193,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
     # [2026-12-13] (Codex review) what really runs, for the app (r003_running.json "live_orders" - rewritten now)
-    _RUN_LIVE_ORDERS.update(edge=bool(edge_live.get("enabled")), vwap=bool(vwap_live.get("enabled")))
+    _RUN_LIVE_ORDERS.update(edge=bool(edge_live.get("enabled")), vwap=bool(vwap_live.get("enabled")),
+                            vwap_refused=str(vwap_live.get("refused") or ""))
     _write_running_snapshot(dry_run=effective_dry, env_dv=effective_env, watch_file=watch_file, code_count=len(watch_map))
     # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper". [2026-12-13 Codex] after vwap_live: real VWAP
     # orders refused by this run (dry-run / fills ledger) -> the paper book buys (가상 or 실전 by what really runs)
@@ -9422,6 +9428,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             log("MAIN LOOP STOP | reason=stop_request")
             _clear_stop_request()
             break
+        # [2026-12-13] (Codex / Antigravity re-review) a failed r003_running.json write is tried again every turn - here, before
+        # the pre-open / closing-auction / NXT branches that `continue` early
+        _retry_running_snapshot()
         _supervise_tick_collector(current_dt, tick_collector_codes,
                                   [c for c, p in (getattr(api, "positions", None) or {}).items() if int(p.get("quantity", 0) or 0) > 0])
 
@@ -10317,7 +10326,6 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     log(f"  [VWAP PAPER  ] orphan poll error: {exc}")
                 vwap_paper.write_status(datetime.now())
 
-            _retry_running_snapshot()   # [2026-12-13] (Codex re-review) a failed r003_running.json write, tried again
             # [2026-12-11] Rule paper: orphan stops + status file
             if rule_paper is not None and (is_regular_session(current_dt)
                                            or (getattr(rule_paper, "nxt", False) and is_nxt_session(current_dt))):

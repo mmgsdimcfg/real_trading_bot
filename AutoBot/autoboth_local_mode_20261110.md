@@ -545,6 +545,11 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   `live_orders.vwap=false` 는 실행 설정이 실전을 허용했을 때만 dry-run / 체결 장부 거부로 보고 재시작 후 판정에도 적용(r003.env 의 dry_run 이
   꺼져 있으면 제외). `AUTO_SELL_MODE` 실행값 미보고 = VWAP 실전 / 가상 모두 확인 불가. `RulePaperGroup`: 장부별 예외 격리, 다른 장부가
   보유한 종목은 현재 장부가 새로 사지 않음, 형식이 깨진 장부 줄(null 등)은 건너뜀, 한 장부를 못 열어도 다른 장부는 돈다.
+  (2026-12-13 재검토 2) `live_orders.vwap_refused` = 실주문 거부 사유 `""` / `"config"`(설정 / 한도 / 청산값) / `"dry_run"` / `"fills_ledger"`.
+  스냅샷 재시도는 루프 맨 앞(장전 / 동시호가 분기 전). r033: 다른 장부 보유 종목도 현재 장부가 시세 / BB 교차 / 단계는 계속 갱신하고 신규 매수만
+  막음(단계 `held_other_book`), 다른 장부를 못 열면 스캔한 보유 종목을 매수 금지로 유지. 앱(2.3.83_005 / 1.1.64_005): 카드 배너의 실전 / 가상과
+  주문 안내는 실행 중인 봇 기준(저장 스위치와 다르면 "재시작 후 가상 / 실전 매매"), 거부 사유 표시(dry-run 은 r003.env 의 다음 dry_run 으로
+  재시작 후 판정 - 양방향, 봇 정지 중 다음 시작이 dry-run 이면 VWAP = 가상), 스냅샷 없는 실행 중 봇(`applied_state_known=false`) = 모든 방식 확인 불가.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

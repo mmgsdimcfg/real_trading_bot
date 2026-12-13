@@ -109,6 +109,14 @@ class VwapLiveTest(unittest.TestCase):
             self.assertFalse(r003._vwap_live_config_ok()[0])
         self.assertTrue(r003._vwap_live_setup(_api(r023.new_fill_state()))["enabled"])
         self.assertFalse(r003._vwap_live_setup(_api(None))["enabled"])
+        # [2026-12-13] (Codex re-review) why the run refused them, for the app (r003_running.json live_orders.vwap_refused)
+        self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "")
+        self.assertEqual(r003._vwap_live_setup(_api(None))["refused"], "fills_ledger")
+        dry = _api(r023.new_fill_state())
+        dry.dry_run = True
+        self.assertEqual(r003._vwap_live_setup(dry)["refused"], "dry_run")
+        with mock.patch.object(r001, "VWAP_LIVE_ORDER_KRW", 0):
+            self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "config")
         self.assertEqual(r001.VWAP_TRADE_LIVE_ORDERS, True)       # patched here; the shipped default is checked below
 
     def test_the_vwap_limits_are_its_own(self):
