@@ -991,6 +991,9 @@ class TestR033RulePaper(unittest.TestCase):
                 grp.write_status(datetime(2026, 12, 11, 10, 0), force=True)
             self.assertIn("010060", grp.runners[0].positions)
             self.assertFalse(any("재개" in m for m in logs))
+            # (Codex / Antigravity 11th re-review) close-only: the restored book's line does not say "매수 금지" either
+            self.assertTrue(any("normal 가상 장부 다시 읽음 - 열린 보유 1종목 청산 관리" in m for m in logs))
+            self.assertFalse(any("매수 금지" in m or "새로 사지 않음" in m for m in logs))
             # a write failure after the restore: once per streak, again after a good write
             r = grp.runners[0]
             r.log = logs.append
@@ -1058,6 +1061,58 @@ class TestR033RulePaper(unittest.TestCase):
                 grp.write_status(datetime(2026, 12, 11, 10, 2), force=True)
             self.assertEqual([(r.variant, r.close_only) for r in grp.runners], [("extended", False), ("normal", True)])
             self.assertEqual(sum("신규 가상 매수 재개 (extended)" in m for m in logs), 1)
+
+    def test_close_only_retry_build_failure_and_the_restored_phase_are_logged(self):
+        """[2026-12-13] (Codex / Antigravity 11th re-review) close-only: a runner that still cannot be built on the retry is not
+        logged as "매수 금지"; one runner warned while its restore was pending, then restored with the first write failing:
+        "장부는 복원됨" is said too (was: the one flag of the streak hid it)"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            fail, flaky = self._unreadable_normal(out_dir)
+            real_init = r033.RulePaperRunner.__init__
+            build = {"fail": True}
+
+            def init(self_, *a, **k):
+                if k.get("variant") == "normal" and build["fail"]:
+                    raise OSError("locked")
+                real_init(self_, *a, **k)
+            logs: list[str] = []
+            with mock.patch.object(r033.RulePaperRunner, "__init__", init):
+                with mock.patch.object(Path, "read_text", flaky):
+                    grp = r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=True)
+                fail["on"] = False
+                with mock.patch("time.monotonic", return_value=10**9):
+                    grp.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+            self.assertTrue(any("normal 가상 장부 러너를 만들지 못함 - 열린 보유 1종목 청산 관리를 위해, 1분마다 다시 시도" in m for m in logs))
+            self.assertFalse(any("매수 금지" in m for m in logs))
+        # the same runner: pending (status unreadable) -> restored -> the first write fails
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            self._two_books(out_dir)
+            status = out_dir / f"{r033.FILE_PREFIX}_normal_paper_status_20261211.json"
+            status.write_text("{}", encoding="utf-8")
+            orig = Path.read_text
+            sf = {"on": True}
+
+            def st_flaky(path, *a, **k):
+                if sf["on"] and path == status:
+                    raise OSError("locked")
+                return orig(path, *a, **k)
+            logs2: list[str] = []
+            with mock.patch.object(Path, "read_text", st_flaky):
+                r = self._runner(out_dir, log=logs2.append)
+                self.assertTrue(r.restore_failed)
+                r.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+                r.write_status(datetime(2026, 12, 11, 10, 1), force=True)
+            sf["on"] = False
+            r._restore()
+            self.assertFalse(r.restore_failed)
+            with mock.patch.object(r033.os, "replace", side_effect=OSError("locked")):
+                r.write_status(datetime(2026, 12, 11, 10, 2), force=True)
+                r.write_status(datetime(2026, 12, 11, 10, 3), force=True)
+            self.assertEqual(sum("상태 기록을 건너뜀" in m for m in logs2), 1)
+            self.assertEqual(sum("상태 파일을 쓰지 못함" in m and "장부는 복원됨" in m for m in logs2), 1)
 
 if __name__ == "__main__":
     unittest.main()

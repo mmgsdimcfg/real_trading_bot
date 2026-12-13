@@ -302,7 +302,9 @@ class RulePaperRunner:
         self.sym_state: dict[str, dict[str, Any]] = {}
         self._last_seen: dict[str, tuple[float, datetime, bool]] = {}
         self._last_status_at = 0.0
-        self._status_skip_warned = False     # (Codex 9th re-review) the skipped status write, logged once per streak
+        # (Codex 9th re-review) the skipped status write, logged once per streak; (11th re-review) the phase last warned about
+        # ('pending' = the restore still pending, 'restored'), so the turn to a restored book with the write still failing is said too
+        self._status_skip_warned = ""
         self._entries_count = 0
         self._exits_count = 0
         self._quote_next: dict[str, datetime] = {}
@@ -955,7 +957,7 @@ class RulePaperRunner:
             try:
                 tmp.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
                 os.replace(tmp, self.status_path)
-                self._status_skip_warned = False
+                self._status_skip_warned = ""
             except OSError as exc:
                 self._status_skip(exc)
             return
@@ -996,7 +998,7 @@ class RulePaperRunner:
         try:
             tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.status_path)
-            self._status_skip_warned = False
+            self._status_skip_warned = ""
         except OSError as exc:
             # (Codex / Antigravity 10th re-review) a failed write after the restore is logged too (once per streak): the app's
             # stale status says "로그 확인"
@@ -1005,10 +1007,12 @@ class RulePaperRunner:
     def _status_skip(self, exc: BaseException, restored: bool = False) -> None:
         """[2026-12-13] (Codex 9th re-review) the status file cannot be read / written: the app cannot show "being read again"
         (it shows the last status as stale) - said once in the log until a write succeeds. (10th re-review) also a write of a
-        restored book, the log says which (the restore still pending or not)"""
-        if self._status_skip_warned:
+        restored book, the log says which (the restore still pending or not). (11th re-review) once per phase of the streak:
+        warned while pending, then restored with the write still failing = one more line"""
+        phase = "restored" if restored else "pending"
+        if self._status_skip_warned == phase:
             return
-        self._status_skip_warned = True
+        self._status_skip_warned = phase
         if restored:
             self._safe_log(f"{TAG} {self.variant} 상태 파일을 쓰지 못함 - 앱에는 마지막 상태가 '오래됨'으로 보임 (장부는 복원됨, 매매는 계속): "
                            f"{type(exc).__name__}: {exc}")
@@ -1265,7 +1269,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 if r is not None and scan:
                     # (Antigravity 10th re-review) the current book's own holdings: not "the other book's codes"
                     what = "현재 가상 장부를 복원하지 못함 - 열린 보유" if v == variant else "가상 장부를 다시 읽지 못함 - 열린 보유"
-                    tail = "" if v == variant else "은 새로 사지 않음"
+                    # (Codex / Antigravity 11th re-review) "not bought" only while the current book buys (close-only: nothing new anyway)
+                    tail = "은 새로 사지 않음" if v != variant and buys else ""
                     log(f"{TAG} {v} {what} {len(scan)}종목{tail} ({','.join(sorted(scan))})")
                 # (Codex 7th re-review) close_only: the book's own mode, for a runner built on a retry (the current book buys again)
                 pending[v] = {"path": path, "codes": None if scan is None else set(scan), "warned": False, "close_only": close_only}
@@ -1355,7 +1360,10 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                             # (Antigravity 6th re-review) no runner: the codes stay blocked and pending (tried again), not "managed"
                             if not p["warned"]:
                                 p["warned"] = True
-                                log(f"{TAG} {v} 가상 장부 러너를 만들지 못함 - 열린 보유 {len(codes)}종목은 매수 금지, 1분마다 다시 시도: "
+                                # (Codex / Antigravity 11th re-review) "매수 금지" only for another book's codes while the current
+                                # book buys; close-only / the current book itself: the retry is for its holdings
+                                block = "은 매수 금지" if v != variant and buys else " 청산 관리를 위해"
+                                log(f"{TAG} {v} 가상 장부 러너를 만들지 못함 - 열린 보유 {len(codes)}종목{block}, 1분마다 다시 시도: "
                                     f"{type(exc).__name__}: {exc}")
                             continue
                         if r.restore_failed:
@@ -1368,7 +1376,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                         # (Antigravity 10th re-review) the current book's own holdings are its positions again, not blocked codes
                         log(f"{TAG} {v} 가상 장부 다시 읽음 - 현재 장부 복원, 열린 보유 {len(codes)}종목")
                     else:
-                        log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리 (그 보유는 신규 가상 매수 금지)")
+                        log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리"
+                            + (" (그 보유는 신규 가상 매수 금지)" if buys else ""))
                 # (Antigravity 7th re-review) "재개" only when the hold of a buying current book lifted; (Codex / Antigravity 9th
                 # re-review) the hold as a whole, before vs after this pass: also the current book restored, or a book scanned
                 # whose runner is still not restored (was: only a book that was unscanned and fully restored)
