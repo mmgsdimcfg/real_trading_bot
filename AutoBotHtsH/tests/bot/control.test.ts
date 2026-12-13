@@ -415,6 +415,24 @@ describe('R016Client (mocked SSH exec)', () => {
     expect(sent.filter((x) => x.includes("'set'")).length).toBe(1);
   });
 
+  it('(Codex 41st re-review) writeBlock: a pinned write decided after the block is refused; reads and stop still go', async () => {
+    const exec = vi.fn(async () => ({ out: j({ ok: true }), err: '', code: 0 }));
+    const c = new R016Client(exec, cfg);
+    let stale = false;
+    c.session = () => 's1' + (stale ? '|stale' : '');
+    c.writeBlock = () => (stale ? 'STALE' : null);
+    stale = true; // SSH settings saved while connected: the same (stale) id is pinned at the call
+    const w = await c.run(['set', 'X', '1']);
+    expect(w.ok).toBe(false);
+    expect(w.error).toBe('STALE');
+    expect((await c.run(['get', 'X'])).ok).toBe(true);
+    expect((await c.run(['stop'])).ok).toBe(true);
+    const sent = exec.mock.calls.map((a) => String((a as unknown[])[0]));
+    expect(sent.some((x) => x.includes("'set'"))).toBe(false);
+    stale = false; // reconnected to the new target
+    expect((await c.run(['set', 'X', '1'])).ok).toBe(true);
+  });
+
   it('runs calls one at a time (serial queue)', async () => {
     let active = 0;
     let maxActive = 0;

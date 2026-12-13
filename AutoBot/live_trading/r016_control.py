@@ -1589,7 +1589,9 @@ SWING_KEEP_DAYS = 20   # [2026-12-14] = g065 SWING_KEEP_DAYS (data day folders a
 
 def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS) -> tuple[list[dict] | None, float]:
     """[2026-12-14] (user 2026-12-14) the g065 swing picks of the last `keep` data day folders up to `day`, newest pick first, one
-    entry per code (its latest pick): ([{code, name, picked}], newest file mtime). None when no folder has a swing file."""
+    entry per code (its latest pick): ([{code, name, picked}], newest file mtime). None when no folder has a swing file.
+    (Codex 41st re-review) only folders with data of a day count (a swing / picks file or g001 daily bars - an empty folder is no
+    trading day); a file that cannot be read / decoded or whose header is not this day's swing list is skipped."""
     try:
         days = sorted(p.name for p in data_root.iterdir() if p.is_dir() and len(p.name) == 8 and p.name.isdigit() and p.name <= day)
     except OSError:
@@ -1598,15 +1600,32 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS) -> t
     seen: set[str] = set()
     found = False
     mt = 0.0
-    for d in reversed(days[-keep:]):
-        f = data_root / d / f"_{d}_swing_picks.txt"
+    counted = 0
+    for d in reversed(days):
+        if counted >= keep:
+            break
+        folder = data_root / d
+        f = folder / f"_{d}_swing_picks.txt"
+        try:
+            has_swing = f.is_file()
+            if not (has_swing or (folder / f"_{d}_picks.txt").is_file() or next(folder.glob("*_daily.csv"), None) is not None):
+                continue
+        except OSError:
+            continue
+        counted += 1
+        if not has_swing:
+            continue
         try:
             text = f.read_text(encoding="utf-8-sig")
-        except OSError:
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        lines = text.splitlines()
+        head = lines[0].split() if lines else []
+        if head[:3] != ["#", "swing", f"scan_date={d}"] or not any(x in ("status=ok", "status=empty") for x in head[3:]):
             continue
         found = True
         mt = max(mt, _mtime(f) or 0.0)
-        for line in text.splitlines():
+        for line in lines[1:]:
             parts = [x.strip() for x in line.split(",", 1)]
             code = parts[0]
             if len(code) != 6 or not code.isalnum() or code in seen:

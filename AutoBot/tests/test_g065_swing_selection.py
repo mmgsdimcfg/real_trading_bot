@@ -71,6 +71,33 @@ class EvaluateTest(unittest.TestCase):
             _daily(_uptrend()).to_csv(p, index=False)
             self.assertEqual(len(g.read_daily(p, DAY)), 200)
 
+    def test_read_daily_drops_broken_dates_rejects_inf_and_fills_amount_per_row(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "000001_A_daily.csv"
+            d = _daily(_uptrend())
+            # (Codex 41st re-review) a broken date text sorts after every day: dropped, the day's bar is still the last
+            bad = pd.concat([d, pd.DataFrame([{**d.iloc[-1].to_dict(), "date": "2026121X"}])], ignore_index=True)
+            bad.to_csv(p, index=False)
+            r = g.read_daily(p, DAY)
+            self.assertIsNotNone(r)
+            self.assertEqual(r["day"].iloc[-1], DAY)
+            # inf is no price
+            inf = d.copy()
+            inf.loc[150, "close"] = np.inf
+            inf.to_csv(p, index=False)
+            self.assertIsNone(g.read_daily(p, DAY))
+            # a row without an amount takes close x volume, the others keep theirs
+            part = d.copy()
+            part["amount"] = part["amount"] * 2
+            part.loc[199, "amount"] = np.nan
+            part.to_csv(p, index=False)
+            r = g.read_daily(p, DAY)
+            self.assertAlmostEqual(r["amount"].iloc[-1], r["close"].iloc[-1] * r["volume"].iloc[-1])
+            self.assertAlmostEqual(r["amount"].iloc[-2] / (2 * r["close"].iloc[-2] * r["volume"].iloc[-2]), 1.0)
+            self.assertTrue(np.isnan(g._f(float("inf"))))   # inf -> nan
+            with self.assertRaises(ValueError):
+                g.run("2026121", data_root=Path(t))
+
 
 class SectorTest(unittest.TestCase):
     def test_strength_needs_members_and_only_the_upper_half_scores(self):
@@ -81,6 +108,12 @@ class SectorTest(unittest.TestCase):
         self.assertEqual(g.sector_points(s["HOT"]["comp"]), 15.0)
         self.assertEqual(g.sector_points(s["COLD"]["comp"]), 0.0)
         self.assertEqual(g.sector_points(None), 0.0)
+
+    def test_a_code_counts_once_per_sector(self):
+        # (Codex 41st re-review) a 분야 listed twice for 5 codes is still 5 members (under SECTOR_MIN_MEMBERS + 1 -> counted once)
+        rows = {f"{i:06d}": {"r5": 0.05, "ratio": 1.0} for i in range(g.SECTOR_MIN_MEMBERS - 1)}
+        s = g.sector_strength(rows, {c: ["X", "X"] for c in rows})
+        self.assertEqual(s, {})
 
     def test_sector_of_skips_index_classes(self):
         self.assertEqual(g.sector_of({"sector_small": "시가총액규모중", "sector_mid": "음식료품"}), "음식료품")
@@ -124,6 +157,7 @@ class R016SwingTest(unittest.TestCase):
             days = _days(22)
             for d in days:
                 (root / d).mkdir()
+                (root / d / "000100_X_daily.csv").write_text("date\n", encoding="utf-8")   # a day with data
             self.assertEqual(r016.swing_selection(root, days[-1]), (None, 0.0))
             self._pick(root, days[0], ["000001"])        # 22 day folders back: gone
             self._pick(root, days[2], ["000002", "000003"])
@@ -134,6 +168,24 @@ class R016SwingTest(unittest.TestCase):
             self.assertEqual([(e["code"], e["picked"]) for e in out],
                              [("000003", days[-1]), ("000004", days[-1]), ("000002", days[2])])
             self.assertGreater(mt, 0)
+
+    def test_empty_folders_do_not_count_and_bad_files_are_skipped(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            days = _days(25)
+            self._pick(root, days[0], ["000001"])
+            for d in days[1:]:
+                (root / d).mkdir()                          # 24 empty folders (no data): not trading days
+            self._pick(root, days[-1], ["000002"])
+            out, _ = r016.swing_selection(root, days[-1])
+            self.assertEqual([e["code"] for e in out], ["000002", "000001"])
+            # a file that does not decode / a header of another day or no swing list: skipped, the rest still read
+            (root / days[-2] / f"_{days[-2]}_swing_picks.txt").write_bytes(b"\xff\xfe\x00garbage")
+            (root / days[-3] / f"_{days[-3]}_swing_picks.txt").write_text(f"# swing scan_date={days[0]} status=ok\n000003,C",
+                                                                             encoding="utf-8")
+            (root / days[-4] / f"_{days[-4]}_swing_picks.txt").write_text("000004,D", encoding="utf-8")
+            out, _ = r016.swing_selection(root, days[-1])
+            self.assertEqual([e["code"] for e in out], ["000002", "000001"])
 
 
 if __name__ == "__main__":

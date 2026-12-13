@@ -700,6 +700,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   실패가 만나는 곳에서 연결 요청 번호와 호스트 세션 id(자동 SSH 재접속 포함)를 확인한다. 감시목록 자동 복사는 작업 목록 조회 뒤와
   쓰기가 큐를 떠날 때 설정을 다시 확인하고, 수집기 재시작 기록은 위치별로 둔다. 제어 탭을 떠나면 진행 중인 다른 호스트 조회 / 재조회를
   버린다. 서버 변경 없음.
+  (2026-12-14 재검토 39) AutoBotHtsH 1.1.69_004: 연결된 채 SSH 설정을 저장하면(대상이 바뀜) 재접속 전까지 원격 클라이언트가 고정
+  쓰기(감시목록 저장 / 스케줄러 작업 등)를 모두 "SSH 설정이 바뀌었습니다 - 다시 연결한 뒤 실행하세요" 로 거부하고(읽기와 r003 stop 은
+  보냄), 상태줄에 표시가 이전 호스트 기준임을 알린다. 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.
@@ -811,6 +814,12 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     `watchlist get` `selection.swing = [{code, name, picked}]` = scan_date 이하 최근 20개 데이터 날짜 폴더의 스윙 선별을 최신 선별 순으로,
     같은 종목은 가장 최근 1개(파일이 하나도 없으면 null; picks 판과 무관). selection `mtime` 은 스윙 파일까지 포함.
     AutoBotHtsH 관심종목 "SWING" 탭(VWAP 다음) = 그 목록 그대로 (누적, 20거래일 뒤 빠짐). 매매 대상 / 주문과 무관, 탭 편집은 저장 안 함.
+    (재검토 39) 20개는 데이터가 있는 날짜 폴더(스윙 / picks 파일 또는 g001 `_daily.csv`)만 센다(빈 폴더 제외). 읽기 / 디코딩 실패나
+    머리줄이 그 날짜의 스윙 목록(`# swing scan_date=D status=ok|empty`)이 아닌 파일은 건너뛴다. 앱 탭은 목록 내용으로 갱신을 판단하고
+    (mtime 이 같아도 빠진 종목 반영), `swing: null` 이면 탭을 비우고(키 없음 = 이전 서버: 그대로), r004 날짜 탭이 없어도 반영한다.
+    탭은 관심종목 그룹 한도(60)까지 최신 선별 순으로 담는다(전체는 `watchlist get` 에 있음). g065 분야 강도는 업종 / 테마를 구분한
+    분야(`업종:<이름>` / `테마:<이름>`)마다 종목을 한 번씩 세고, 일봉은 YYYYMMDD 날짜 행만 쓰며 inf 가격을 거부하고 거래대금이 없는
+    행만 종가 x 거래량으로 채운다.
   - [2026-12-01] r003 개장일 판정: KIS 휴장일 조회 실패 / 무응답이면 3회 재시도 뒤 r014 달력으로 판정(`last_exit` detail 의
     `source=calendar_fallback`), 달력도 못 읽을 때만 `source=fail_closed`. 앱은 fail_closed 를 "휴장일"이 아닌 "개장일 확인 실패"로
     표시하고, status 의 `snapshot`(pid / started_at) / `applied_state_known` 이 바뀌면 매매 방식 running 값을 다시 읽는다.

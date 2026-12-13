@@ -52,6 +52,15 @@ type SelectionDoc = {
 export const SWING_TAB = 'SWING';
 export const SWING_SRC = 'sel:SWING';
 
+/** [2026-12-14] (Codex 41st re-review) version of the SWING tab = its own list (not the selection's mtime): a pick that leaves the
+ *  20-day window without a new scan still refreshes the tab. The tab, like every watchlist group, keeps the newest WATCH_MAX codes
+ *  (the server list is newest first; the full list stays in r016 `watchlist get` selection.swing) */
+export function swingVersion(codes: string[]): number {
+  let h = 5381;
+  for (const ch of codes.join(',')) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+  return h + 1; // never 0 / undefined
+}
+
 /** [2026-11-30] trading method of a selection tab (PickGroup.src) - the bot's target lists r001 RULE_ / EDGE_ / VWAP_TARGET_CODES */
 export const SELECTION_METHOD: Record<string, 'rule' | 'edge' | 'vwap'> = { 'sel:Select': 'rule', 'sel:EdgeAI': 'edge', 'sel:VWAP': 'vwap' };
 
@@ -92,7 +101,10 @@ export function selectionEntries(sel: SelectionDoc): PicksEntry[] {
   const mtime = sel.mtime ? Date.parse(sel.mtime) || 1 : 1;
   const out: PicksEntry[] = [];
   // [2026-12-14] the cumulative swing list does not depend on the picks (g065 reads the daily bars) - shown whenever the server has one
-  const swing = sel.swing ? [{ file: SWING_SRC, date: sel.scan_date, mtime, codes: sel.swing.map((c) => c.code), name: SWING_TAB }] : [];
+  // (Codex 41st re-review) versioned by its own codes; null (every swing file left the window) empties the tab, a missing key (an
+  // older server) leaves it alone
+  const swingCodes = sel.swing === undefined ? null : (sel.swing || []).map((c) => c.code);
+  const swing = swingCodes ? [{ file: SWING_SRC, date: sel.scan_date, mtime: swingVersion(swingCodes), codes: swingCodes, name: SWING_TAB }] : [];
   // [2026-12-01 Codex review] with a selection (the Select list is there) an EdgeAI / VWAP list the bot does not give (missing,
   // empty, or made from older picks - null) empties its tab instead of leaving the previous scan's symbols in it
   if (!sel.select || !sel.select.length) return swing;

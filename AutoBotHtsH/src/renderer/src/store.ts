@@ -615,12 +615,15 @@ export const useStore = create<State>()((set, get) => {
     syncR004: async () => {
       if (!watchFileReady || !window.api?.watchlistGet) return [];
       const res = await window.api.watchlistGet().catch(() => null);
-      const e = res?.ok ? r004Entry(res.data) : null;
-      if (!e) return [];
+      if (!res?.ok) return [];
+      const e = r004Entry(res.data);
       // [2026-11-30] + the Select / EdgeAI / VWAP tabs of the scan; new tabs go to the front one by one, so the list is given in
       // reverse: the result reads date tab, Select, EdgeAI, VWAP
-      const sel = selectionEntries(res?.data?.selection);
-      const r = mergePicks(get().watch, get().watchImported, [...sel.reverse(), e], newGroupId, WATCH_MAX, true);
+      // [2026-12-14] (Codex 41st re-review) the selection tabs (SWING) are merged also when r004 gives no date tab
+      const sel = selectionEntries(res.data?.selection);
+      const picks = e ? [...sel.reverse(), e] : sel.reverse();
+      if (!picks.length) return [];
+      const r = mergePicks(get().watch, get().watchImported, picks, newGroupId, WATCH_MAX, true);
       if (!r.changed) return [];
       set({ watch: r.groups, watchImported: r.imported });
       saveWatch(r.groups, r.imported);

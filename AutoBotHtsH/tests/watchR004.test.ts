@@ -96,9 +96,21 @@ describe('[2026-11-30] the scan selection tabs', () => {
     const b = mergePicks(a.groups, a.imported, selectionEntries(s2).reverse(), id, 60, true);
     expect(b.groups.find((g) => g.name === 'SWING')!.codes).toEqual(['000503', '000501']);
     expect(b.groups.filter((g) => g.name === 'SWING').length).toBe(1);
-    // an older server (no swing key) / none written yet (null): no SWING entry, the tab is left as it is
-    expect(selectionEntries({ ...s2, swing: null }).some((e) => e.name === 'SWING')).toBe(false);
+    // an older server (no swing key): no SWING entry, the tab is left as it is
     expect(selectionEntries({ ...s2, swing: undefined }).some((e) => e.name === 'SWING')).toBe(false);
+    // (Codex 41st re-review) the same selection mtime but an old pick left the 20-day window: the tab is refreshed
+    const s3 = { ...s2, swing: [{ code: '000503' }] };
+    const b2 = mergePicks(b.groups, b.imported, selectionEntries(s3).reverse(), id, 60, true);
+    expect(b2.groups.find((g) => g.name === 'SWING')!.codes).toEqual(['000503']);
+    // the same list again: nothing to do
+    expect(mergePicks(b2.groups, b2.imported, selectionEntries(s3).reverse(), id, 60, true).changed).toBe(false);
+    // every swing file left the window (null): the tab is emptied (kept)
+    const b3 = mergePicks(b2.groups, b2.imported, selectionEntries({ ...s2, swing: null }).reverse(), id, 60, true);
+    expect(b3.groups.find((g) => g.name === 'SWING')!.codes).toEqual([]);
+    // the tab keeps the newest 60 (the watchlist group limit; the server list is newest first)
+    const many = Array.from({ length: 70 }, (_, i) => ({ code: String(100000 + i) }));
+    const b4 = mergePicks(b3.groups, b3.imported, selectionEntries({ ...s2, swing: many }).reverse(), id, 60, true);
+    expect(b4.groups.find((g) => g.name === 'SWING')!.codes).toEqual(many.slice(0, 60).map((c) => c.code));
     // a swing list without the Select list is still shown
     expect(selectionEntries({ ...s2, select: null }).map((e) => e.name)).toEqual(['SWING']);
     // the user editing the SWING tab is no method target edit

@@ -256,6 +256,9 @@ export class R016Client {
   /** [2026-12-13] (Codex 39th re-review) where commands run, without the connection number (same paths / target after a
    *  reconnect = same place): for remembering what was already done there, never for pinning */
   place: (() => string) | null = null;
+  /** [2026-12-14] (Codex 41st re-review) a text = the open connection may not take a change now (SSH settings saved while
+   *  connected: the link still goes to the old host) - every pinned call is refused with it; reads and stop still go */
+  writeBlock: (() => string | null) | null = null;
   placeId(): string {
     return this.place ? this.place() : this.sessionId();
   }
@@ -315,6 +318,8 @@ export class R016Client {
     const pin = opts.pin ?? (isR016Read(args) || args[0] === 'stop' ? undefined : this.sessionId());
     const work = async () => {
       if (pin !== undefined && this.sessionId() !== pin) return { ok: false, rc: null, data: null, stderr: '', error: SESSION_CHANGED } as R016Result<T>;
+      const blocked = pin !== undefined && this.writeBlock ? this.writeBlock() : null;
+      if (blocked) return { ok: false, rc: null, data: null, stderr: '', error: blocked } as R016Result<T>;
       const refused = opts.guard ? opts.guard() : null;
       if (refused) return { ok: false, rc: null, data: null, stderr: '', error: refused } as R016Result<T>;
       let timeout = opts.timeoutMs ?? R016_TIMEOUT;

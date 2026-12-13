@@ -131,14 +131,17 @@ def read_daily(path: Path, date: str) -> pd.DataFrame | None:
         return None
     if "date" not in d or "close" not in d:
         return None
-    d = d.assign(day=d["date"].astype(str).str.slice(0, 8)).sort_values("day")
+    d = d.assign(day=d["date"].astype(str).str.strip().str.slice(0, 8))
+    # (Codex 41st re-review) only real YYYYMMDD days (a broken date text would sort after every day)
+    d = d[d["day"].str.fullmatch(r"\d{8}")].sort_values("day")
     d = d[d["day"] <= date].drop_duplicates("day", keep="last").reset_index(drop=True)
     if len(d) < DAILY_BARS or d["day"].iloc[-1] != date:
         return None
     for k in ("open", "high", "low", "close", "volume"):
-        d[k] = pd.to_numeric(d.get(k), errors="coerce")
-    amt = pd.to_numeric(d["amount"], errors="coerce") if "amount" in d else None
-    d["amount"] = amt if amt is not None and amt.notna().all() and (amt > 0).any() else d["close"] * d["volume"]
+        d[k] = pd.to_numeric(d.get(k), errors="coerce").replace([np.inf, -np.inf], np.nan)  # inf is no price
+    # (Codex 41st re-review) the turnover of a row without a usable amount is close x volume (that row only)
+    amt = pd.to_numeric(d["amount"], errors="coerce") if "amount" in d else pd.Series(np.nan, index=d.index)
+    d["amount"] = amt.where(np.isfinite(amt) & (amt > 0), d["close"] * d["volume"])
     d = d.iloc[-DAILY_BARS:].reset_index(drop=True)
     if d[["open", "high", "low", "close", "volume"]].isna().any().any() or not (d["close"] > 0).all():
         return None
@@ -184,7 +187,7 @@ def _f(x) -> float:
         v = float(x)
     except (TypeError, ValueError):
         return float("nan")
-    return v
+    return v if math.isfinite(v) else float("nan")
 
 
 def _clamp01(x: float) -> float:
@@ -289,7 +292,7 @@ def sector_strength(rows: dict[str, dict], groups: dict[str, list[str]]) -> dict
     for code, r in rows.items():
         if not math.isfinite(r["r5"]) or not math.isfinite(r["ratio"]):
             continue
-        for s in groups.get(code) or []:
+        for s in dict.fromkeys(groups.get(code) or []):  # a code counts once in a 분야
             acc.setdefault(s, []).append((max(-0.3, min(0.3, r["r5"])), max(0.0, min(3.0, r["ratio"]))))
     out = {s: {"r5": float(np.mean([x[0] for x in v])), "ratio": float(np.mean([x[1] for x in v])), "members": len(v)}
            for s, v in acc.items() if len(v) >= SECTOR_MIN_MEMBERS}
@@ -317,6 +320,8 @@ def write_picks(path: Path, rows: list[tuple[str, str]], header: str) -> None:
 
 def run(date: str, data_root: Path | None = None, log=print) -> dict:
     started = time.time()
+    if not (len(date) == 8 and date.isdigit()):
+        raise ValueError(f"date must be YYYYMMDD: {date!r}")
     root = Path(data_root or DATA_ROOT)
     day = root / date
     files = index_dailies(day)
@@ -324,7 +329,10 @@ def run(date: str, data_root: Path | None = None, log=print) -> dict:
         raise RuntimeError(f"no g001 _daily files in {day}")
     basic = load_basic_info(root)
     themes = load_themes(date, root)
-    groups = {code: [g for g in [sector_of(basic.get(code)), *themes.get(code, [])] if g] for code in files}
+    # (Codex 41st re-review) one entry per 분야 and code; a sector and a theme of the same text are two 분야
+    groups = {code: list(dict.fromkeys(
+        [f"업종:{s}" for s in [sector_of(basic.get(code))] if s] + [f"테마:{t}" for t in themes.get(code, []) if t]))
+        for code in files}
     rejects: Counter[str] = Counter()
     passed: dict[str, dict] = {}
     flow: dict[str, dict] = {}
@@ -403,6 +411,8 @@ def main() -> None:
     ap.add_argument("--date", required=True)
     ap.add_argument("--data-dir", default=None)
     a = ap.parse_args()
+    if not (len(a.date) == 8 and a.date.isdigit()):
+        ap.error("--date: YYYYMMDD")
     run(a.date, Path(a.data_dir) if a.data_dir else None)
 
 

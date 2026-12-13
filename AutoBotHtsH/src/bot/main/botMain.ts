@@ -134,6 +134,10 @@ function sshTargetOkNow(): boolean {
 // (Codex 40th re-review) an open link whose target is not the one the current settings ask for (SSH settings saved while connected)
 // is another connection: every write pinned to / guard checked against the old one is refused, the other-host checks read again
 remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target) + (ssh.target && !sshTargetOkNow() ? '|stale' : '');
+/** (Codex 41st re-review) the text a change is refused with while the open link is not the one the settings ask for */
+const STALE_LINK = 'SSH 설정이 바뀌었습니다 - 다시 연결한 뒤 실행하세요 (명령 안 보냄, 표시는 연결된 이전 호스트 기준).';
+// (Codex 41st re-review) a write decided after the save pins the same '|stale' id: refused here until a reconnect (stop still goes)
+remoteClient.writeBlock = () => (ssh.target && !sshTargetOkNow() ? STALE_LINK : null);
 // (Codex 38th re-review) + the connect / disconnect request number: a write queued before a disconnect / reconnect on the same paths
 // is not sent after it (the SSH session number does this for the remote client)
 localClient.session = () => `${connGen}|${localSessionId()}`;
@@ -562,6 +566,8 @@ ipcMain.handle('settings:save', (_e, s: Settings) => {
   try {
     const settings = saveSettings(s);
     void applyFunnelOpen();
+    // (Codex 41st re-review) still on the old SSH target: say so (the screens show the old host until a reconnect)
+    if (mode === 'remote' && ssh.connected && ssh.target && !sshTargetOkNow()) setStatus({ message: STALE_LINK });
     return { ok: true, settings };
   } catch (err) {
     return { ok: false, error: errMsg(err) };
