@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -292,9 +292,32 @@ class FactoryTest(unittest.TestCase):
                 '{"event": "ENTRY", "ts": "2026-11-27T09:30:05", "code": "010060", "name": "x", "entry": 10310.0, "price": 10300.0, '
                 '"tp_px": 10928.6, "sl_px": 9949.2, "horizon": 120, "group": "watch", "session": "regular", "nxt": false}\n',
                 encoding="utf-8")
-            run = r029.make_runner(cfg, out, "20261127", lambda m: None, live_on=True)
+            logs.clear()
+            run = r029.make_runner(cfg, out, "20261127", logs.append, live_on=True)
             self.assertIsInstance(run, r029.VwapPaperRunner)
             self.assertTrue(run.close_only)                        # METHOD_OFF_HOLDS is for OFF only: the open position is closed
+            self.assertFalse(any("VWAP trade off" in m for m in logs))      # live mode is not reported as "off"
+            # [2026-12-13 Codex] close-only: a resting limit whose cancel record fails is retried, never filled
+            now = datetime(2026, 11, 27, 9, 40, 0)
+            run.pending["000020"] = {"limit": 100.0, "since": now, "until": now + timedelta(minutes=5), "price": 101.0,
+                                     "reason": "x", "name": "y", "group": "watch", "session": "regular"}
+            run._emit = lambda rec: False
+            checked: list[str] = []
+            run._check_limit = lambda code, *a, **k: checked.append(code)
+            run._on_symbol("000020", "y", now, None, 99.0)
+            self.assertEqual(checked, [])
+            self.assertIn("000020", run.pending)
+            self.assertNotIn("000020", run.positions)
+
+    def test_r003_passes_the_runs_real_vwap_state(self):
+        """[2026-12-13 Codex] r003 gives the paper factory what this run really does (dry-run / fills ledger refuse the live orders)"""
+        from unittest import mock
+        import r003_trade_live_execute as r003
+        seen: list = []
+        with mock.patch("r029_vwap_trade.make_runner", lambda *a, **k: seen.append(k.get("live_on"))),                 mock.patch.object(r003, "_vwap_live_config_ok", lambda: (True, "")):
+            r003._make_vwap_paper_runner("20261213", live_on=False)
+            r003._make_vwap_paper_runner("20261213")
+        self.assertEqual(seen, [False, True])
 
     def test_the_live_path_passes_the_days_vwap(self):
         late = bars(RISING, start="2026-11-27 12:31")                       # r003's cache no longer starts at the open

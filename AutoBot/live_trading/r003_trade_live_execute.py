@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-13] type=fix owner=claude
+    summary: (Codex / Antigravity 검토) VWAP 가상 러너의 live_on = 이 실행의 실주문 상태(_vwap_live_setup()["enabled"]: dry-run /
+      체결 장부 확인 포함) - 실주문이 거부되면 가상 매매가 산다 (시작, 날짜 전환). 시작 로그 RULE_PAPER_MODE 줄은 규칙 실전 매매가
+      켜져 있으면 "가상 신규 매수 없음" 으로 표시
+    impact: live (r003 재시작 후). 실주문 경로 무변경
+    compatibility: backward-compatible
 - [2026-12-09] type=feat owner=claude
     summary: (사용자 요청) 매매 시간 = 프리 | 정규장 | 애프터 각각 (방식별, r001 *_NXT_PRE_TRADING / *_REGULAR_TRADING / *_NXT_TRADING=애프터).
       nxt_trading_for(method) = 애프터 (NXT 장후 매매 / 19:59:50 청산), nxt_pre_trading_for = 프리, nxt_session_trading_for(method, now) =
@@ -3493,9 +3499,11 @@ def _make_rule_paper_runner(date_str: str):
         return None
 
 
-def _make_vwap_paper_runner(date_str: str):
+def _make_vwap_paper_runner(date_str: str, live_on: bool | None = None):
     """[2026-11-27] VWAP trade paper runner (r029) - None unless r001 VWAP_TRADE_MODE == "paper" (or today's VWAP paper positions are
-    still open: close-only). No orders; a failure only disables it."""
+    still open: close-only). No orders; a failure only disables it.
+    [2026-12-13] (Codex review) live_on = whether this run really places VWAP orders (run(): _vwap_live_setup()["enabled"], with
+    the dry-run and fills-ledger checks); None = the settings alone (_vwap_live_config_ok)."""
     try:
         import r001_define_config as _cfg_vw
         from r029_vwap_trade import make_runner
@@ -3503,7 +3511,7 @@ def _make_vwap_paper_runner(date_str: str):
         _vr = make_runner(_cfg_vw, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
                           nxt=bool(nxt_trading_for(r023.VWAP) or nxt_pre_trading_for(r023.VWAP)),
                           # [2026-12-12] (user: 가상 or 실전) real VWAP orders on -> the paper book buys nothing new
-                          live_on=_vwap_live_config_ok()[0])
+                          live_on=_vwap_live_config_ok()[0] if live_on is None else bool(live_on))
         if _vr is not None:
             _paper_trade_sessions(_vr, r023.VWAP)   # [2026-12-09] 프리 / 정규장 / 애프터 of VWAP
             _vr.targets = _METHOD_TARGETS["vwap"]  # [2026-11-27] VWAP_TARGET_CODES: new paper entries only on listed codes
@@ -8904,7 +8912,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     except Exception as exc:
         log(f"  [WARN        ] BUY_CONDITION_OFF 상태 확인 실패: {exc}")
     log(f"  [R003 MODE   ] RULE_BUY_ENABLED={RULE_BUY_ENABLED}" + ("" if RULE_BUY_ENABLED else " (규칙 매매 꺼짐 - 신규 매수 주문 없음)"))
-    log(f"  [R003 MODE   ] RULE_PAPER_MODE={RULE_PAPER_MODE} ({'규칙 실시간 가상매매 켜짐' if str(RULE_PAPER_MODE).lower() == 'paper' else '규칙 가상매매 꺼짐'})")
+    _rule_paper_on = str(RULE_PAPER_MODE).lower() == 'paper'
+    _rule_live_on = bool(RULE_BUY_ENABLED) and str(TRADING_STRATEGY_MODE).lower() != "edge"   # same test as _make_rule_paper_runner
+    log(f"  [R003 MODE   ] RULE_PAPER_MODE={RULE_PAPER_MODE} ("
+        + ('규칙 실전 매매 켜짐 - 가상 신규 매수 없음 (가상 or 실전)' if _rule_paper_on and _rule_live_on
+           else '규칙 실시간 가상매매 켜짐' if _rule_paper_on else '규칙 가상매매 꺼짐') + ")")
     for _m in ("rule", "edge", "vwap"):               # [2026-11-27] per-method target lists (new buys only)
         _t = _METHOD_TARGETS[_m]
         if _t:
@@ -9140,9 +9152,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     global _EDGE_SCORER_RUNNER
     _EDGE_SCORER_RUNNER = edge_only           # [2026-12-08] VWAP signal bars: Edge AI probability for the trace
     rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule trade live paper runner (r033)
-    vwap_paper = _make_vwap_paper_runner(date_str)   # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper"
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
+    # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper". [2026-12-13 Codex] after vwap_live: real VWAP
+    # orders refused by this run (dry-run / fills ledger) -> the paper book buys (가상 or 실전 by what really runs)
+    vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))
 
     _vw_paper_at: dict[str, datetime] = {}
     _vw_paper_wall: dict[str, datetime] = {}   # [2026-12-08 Codex] wall clock of each symbol's last paper step (stale deferred steps)
@@ -9396,7 +9410,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             edge_only = _make_edge_only_runner(date_str)  # [2026-11-12] Edge-AI-only paper state is per day
             _EDGE_SCORER_RUNNER = edge_only
             rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule paper state is per day
-            vwap_paper = _make_vwap_paper_runner(date_str)   # [2026-11-27] VWAP paper state is per day
+            vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))   # [2026-11-27] per day
             if exit_shadow is not None:  # [2026-11-15] previous day's open virtual copies end as INCOMPLETE
                 try:
                     exit_shadow.close(finalize_reason="DATE_CHANGE", timeout_s=0)  # never blocks the loop

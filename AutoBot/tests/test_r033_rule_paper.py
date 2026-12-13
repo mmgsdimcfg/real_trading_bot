@@ -299,9 +299,17 @@ class TestR033RulePaper(unittest.TestCase):
             (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").write_text(
                 '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "010060", "name": "x", "price": 10310.0, "qty": 10, '
                 '"session": "regular", "nxt": false}\n', encoding="utf-8")
-            closing = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None)
+            logs.clear()
+            closing = r033.make_runner(cfg, out_dir, "20261211", logs.append)
             self.assertIsNotNone(closing)
             self.assertTrue(closing.close_only)                  # METHOD_OFF_HOLDS is for OFF only: the open position is closed
+            self.assertFalse(any("rule paper off" in m for m in logs))      # live mode is not reported as "off"
+            # [2026-12-13 Codex] normal paper -> extended live with the normal book still open: that book is closed (not left alone)
+            cfg.RULE_TRADE_VARIANT = "extended"
+            other = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None)
+            self.assertIsNotNone(other)
+            self.assertEqual(other.variant, "normal")
+            self.assertTrue(other.close_only)
 
 
 if __name__ == "__main__":

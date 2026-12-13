@@ -929,11 +929,17 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         if mode != "paper":
             ledger = out_dir / f"{FILE_PREFIX}_{variant}_paper_{date_str}.jsonl"
             if not open_codes_in(ledger):
-                return None
+                if not other_open:
+                    return None
+                # [2026-12-13] (Codex review) the variant changed with the other book still open (e.g. normal paper -> extended
+                # live): that book is the one closed, it is not left without a runner
+                variant = other_variant
+                log(f"{TAG} 조건값 변경 - 이전 조건값({variant}) 가상 장부의 열린 보유만 청산")
             if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
                 log(f"{TAG} 규칙 가상 매매 꺼짐 ({variant}) - 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
                 return None
-            log(f"{TAG} rule paper off ({variant}) - closing today's open paper position(s) only")
+            if mode != "live":      # [2026-12-13] live mode already logged its own close-only line above
+                log(f"{TAG} rule paper off ({variant}) - closing today's open paper position(s) only")
             close_only = True
         import r022_edge_only as r022
 

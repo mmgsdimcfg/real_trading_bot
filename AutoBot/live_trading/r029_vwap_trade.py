@@ -27,6 +27,11 @@ app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-13] type=fix owner=claude
+    summary: (Codex / Antigravity 검토) close_only 러너는 남은 가상 지정가를 체결 평가하지 않는다 (취소 기록 실패 시 재시도만 - 새 가상
+      보유 없음). 실전 모드의 청산 전용 로그에 "VWAP trade off" 를 쓰지 않음
+    impact: live paper (r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-12] type=change owner=claude
     summary: 사용자 결정(가상 or 실전 하나만, Edge AI 와 같은 구성) - make_runner(live_on): VWAP 실주문이 실제로 켜져 있으면
       (r003 _vwap_live_config_ok, None = r001 VWAP_TRADE_LIVE_ORDERS) 가상 매매는 새로 사지 않는다 - 오늘 열린 가상 보유만 청산
@@ -535,7 +540,8 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                 for c, p in list(self.pending.items()):
                     if c != code and now >= p["until"] + timedelta(minutes=2):
                         self._expire_limit(c, now, "만료 (평가되지 않음)")
-        if code in self.pending:
+        # [2026-12-13] (Codex review) close-only: a resting limit whose cancel record failed is never filled (no new paper position)
+        if code in self.pending and not self.close_only:
             self._check_limit(code, name, now, frame_1m, float(price))
             if code in self.pending:
                 st = self.sym_state.setdefault(code, {"stage": "limit_wait", "prob": None, "bar": None, "bars": 0})
@@ -601,7 +607,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
                 log(f"{TAG} VWAP 매매 꺼짐 - 오늘 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
                 return None
-            log(f"{TAG} VWAP trade off - closing today's open paper position(s) only")
+            if mode != "live":      # [2026-12-13] live mode already logged its own close-only line above
+                log(f"{TAG} VWAP trade off - closing today's open paper position(s) only")
             close_only = True
         runner = VwapPaperRunner(
             out_dir, date_str, log, VwapParams.from_config(cfg), tick_feed_from_config(cfg).evaluate,
