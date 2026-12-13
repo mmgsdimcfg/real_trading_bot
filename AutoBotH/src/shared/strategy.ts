@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex / Antigravity 11th re-review) rulePaperModeLine: the trading method not known = '규칙 가상 매매 확인 안 됨
+ *   (매매 방식 확인 전)' (not '가상 매매 켜짐'), the running Edge AI-only mode before "the server does not know RULE_PAPER_MODE", a status
+ *   without its running field runs when running values were reported (as strategyModes)
  * - [2026-12-13] type=fix - (Codex / Antigravity 10th re-review) rulePaperModeLine: the bot's first seconds (applied_state_known false)
  *   = '확인 안 됨', the running Edge AI-only mode first (not the stored one), an older server without status runs when it reported
  *   running values (as strategyModes), the unknown key named (매매 방식 / 규칙 실전 매매)
@@ -269,25 +272,33 @@ export function rulePaperModeLine(
   c: Parameters<typeof strategyModes>[0],
 ): { text: string; on: boolean } {
   const pm = c.rulePaperMode;
-  if (!pm) return { text: '서버가 규칙 가상 매매 설정을 모릅니다 (서버 코드 갱신 필요)', on: false };
+  const noKey = { text: '서버가 규칙 가상 매매 설정을 모릅니다 (서버 코드 갱신 필요)', on: false };
   const st = c.status;
   const storedEdge = c.strategy?.effective === 'edge';
-  const stored = `저장된 설정: ${pm.effective === 'paper' ? '켜짐' : '꺼짐'}${pm.effective === 'paper' && storedEdge ? ' (Edge AI 단독 모드라 규칙 가상 매매는 돌지 않음)' : ''}`;
-  if (st?.running === false) return { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
+  const stored = !pm ? '' : `저장된 설정: ${pm.effective === 'paper' ? '켜짐' : '꺼짐'}${pm.effective === 'paper' && storedEdge ? ' (Edge AI 단독 모드라 규칙 가상 매매는 돌지 않음)' : ''}`;
+  if (st?.running === false) return !pm ? noKey : { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
   // (Codex / Antigravity 10th re-review) no status (an older server): the bot runs when it reported any running value - as
-  // strategyModes (anyRun), not "not running" beside a summary that says '확인 안 됨'
+  // strategyModes (anyRun), not "not running" beside a summary that says '확인 안 됨'. (Antigravity 11th re-review) also a status
+  // without its running field (strategyModes: not running only when it says false)
   const anyRun = [c.strategy, c.ruleBuy, c.rulePaperMode, c.paper, c.paperLogOnly, c.edgeLive, c.vwapMode, c.vwapLive, c.autoSell].some((m) => !!m && m.running !== null);
-  const botRun = st?.running === true || (!st && anyRun);
-  if (!botRun) return { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
+  const botRun = st?.running === true || anyRun;
+  if (!botRun) return !pm ? noKey : { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
   // (Codex / Antigravity 10th re-review) the running bot's own snapshot is not there yet (the first seconds after a start): its
   // running values may be the last run's - nothing is claimed (strategyModes says '확인 안 됨' too)
   if (st?.running === true && st.applied_state_known === false) {
-    return { text: `실행 중인 봇: 규칙 가상 매매 확인 안 됨 (실행 중인 봇의 설정 확인 전) · ${stored}`, on: false };
+    return !pm ? noKey : { text: `실행 중인 봇: 규칙 가상 매매 확인 안 됨 (실행 중인 봇의 설정 확인 전) · ${stored}`, on: false };
   }
   // (Codex / Antigravity 10th re-review) the Edge AI-only mode is settled first, from the running value only (r033 make_runner
-  // returns None before it reads RULE_PAPER_MODE); a stored 'edge' does not say what the running bot does
+  // returns None before it reads RULE_PAPER_MODE); a stored 'edge' does not say what the running bot does. (Codex 11th re-review)
+  // also before "the server does not know RULE_PAPER_MODE" (the summary says rule OFF then)
   if (c.strategy?.running === 'edge') {
     return { text: '실행 중인 봇: Edge AI 단독 모드 - 규칙 가상 매매 꺼짐 (규칙 가상 장부를 돌리지 않음)', on: false };
+  }
+  if (!pm) return noKey;
+  // (Codex 11th re-review) the running trading method not known: whether the rule paper book runs at all is not known (r033 stops
+  // in the Edge AI-only mode before RULE_PAPER_MODE) - not "가상 매매 켜짐"
+  if (c.strategy && c.strategy.running === null) {
+    return { text: `실행 중인 봇: 규칙 가상 매매 확인 안 됨 (매매 방식 확인 전) · ${stored}`, on: false };
   }
   if (pm.running === null) return { text: `실행 중인 봇: 규칙 가상 매매 확인 안 됨 (실행값 미보고) · ${stored}`, on: false };
   if (pm.running !== 'paper') return { text: '실행 중인 봇: 규칙 가상 매매 꺼짐', on: false };
@@ -302,10 +313,8 @@ export function rulePaperModeLine(
     };
   }
   if (rule.paper === null) {
-    // (Antigravity 10th re-review) the key that is not known: the trading method (TRADING_STRATEGY_MODE: the Edge AI-only mode
-    // runs no rule paper book) before the real rule buys
-    const why = c.strategy && c.strategy.running === null ? '매매 방식 확인 전' : '규칙 실전 매매 설정 확인 전';
-    return { text: `실행 중인 봇: 가상 매매 켜짐 · 신규 가상 매수 여부 확인 안 됨 (${why})`, on: false };
+    // (Codex 11th re-review) the trading method is known here (settled above): the real rule buys are what is not known
+    return { text: '실행 중인 봇: 가상 매매 켜짐 · 신규 가상 매수 여부 확인 안 됨 (규칙 실전 매매 설정 확인 전)', on: false };
   }
   return rule.paper
     ? { text: '실행 중인 봇: 가상 매매 진행 중 (주문 없음)', on: true }
