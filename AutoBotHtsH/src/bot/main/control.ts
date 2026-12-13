@@ -1381,6 +1381,8 @@ export function createControl(deps: ControlDeps) {
     /** start / stop / restart without the renderer (scheduler) - confirmations still apply unless skipConfirm */
     service,
     status: () => state.status,
+    /** [2026-12-13] (Codex 35th re-review) the connection the shown status was read on ('' before any) */
+    statusSid: () => (state.status ? lastOkHost : ''),
     /** [2026-12-13] the bot running / stopped / not known, read as the screens do (botRunningOf) */
     botRunning: () => botRunningOf(state),
     nxt: () => state.nxt,

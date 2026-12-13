@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 35th re-review) only the current client's close / error changes the shared connection state (an
+ *   older client closing after a reconnect no longer clears it or reports it lost)
  * - [2026-12-13] type=fix - (Codex 34th re-review) the current client closing by itself (link lost) also ends its session number and
  *   target: a decision taken over it no longer passes as the same connection before a reconnect
  * - [2026-12-13] type=fix - (Codex 32nd re-review) target: what the current session really connected to (host / port / user /
@@ -115,18 +117,18 @@ export class SshConnection extends EventEmitter implements FileHost {
             if (!settled) {
               settled = true;
               reject(err);
-            } else this.emit('lost', err);
+            } else if (this.client === client) this.emit('lost', err); // (Codex 35th re-review) not for an older client
           })
           .on('close', () => {
+            if (proxySock && this.proxySock === proxySock) this.destroyProxySock();
+            // (Codex 35th re-review) an older client closing late (after a reconnect) leaves the current connection alone
+            if (this.client !== client) return;
             const was = this.connected;
             this.connected = false;
             this.sftp = null;
-            if (this.client === client) {
-              this.client = null;
-              this.sessionSeq++; // (Codex 34th re-review) the session is gone even before any reconnect
-              this.target = '';
-            }
-            if (proxySock && this.proxySock === proxySock) this.destroyProxySock();
+            this.client = null;
+            this.sessionSeq++; // (Codex 34th re-review) the session is gone even before any reconnect
+            this.target = '';
             if (was) this.emit('lost', new Error('연결이 끊어졌습니다.'));
           })
           .connect(cfg);

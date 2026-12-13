@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 35th re-review) peer:role(role, sid): the other host's connection its shown status was read on -
+ *   the standby write is pinned to it, the primary switch refused when the other host is no longer on it
  * - [2026-12-13] type=fix - (Codex 34th re-review) peer:role: the other host's primary write and this host's undo also check both
  *   connections when they leave their queues (a refused one is reported as a partial switch)
  * - [2026-12-13] type=fix - (Codex 33rd re-review) guardStart: this host's primary write is refused once the other host's connection
@@ -269,7 +271,9 @@ export function createPeer(deps: PeerDeps) {
   ipcMain.handle('peer:status', wrap(peerStatus));
   ipcMain.handle(
     'peer:role',
-    wrap(async (role?: 'primary' | 'standby') => {
+    // sid [2026-12-13] (Codex 35th re-review): the other host's connection the screen's status was read on (peer:status sid)
+    wrap(async (role?: 'primary' | 'standby', sid?: string) => {
+      const shownSid = typeof sid === 'string' ? sid : undefined;
       if (role) {
         passed = null; // [2026-12-01] roles change: the next start checks the other host again
         if (role === 'primary') {
@@ -280,6 +284,7 @@ export function createPeer(deps: PeerDeps) {
           const pc0 = await peerClient();
           if (!pc0.client) return { ok: false, error: pc0.reason };
           const peerPin = pc0.client.sessionId();
+          if (shownSid !== undefined && peerPin !== shownSid) return { ok: false, error: `${peerLabel()} 상태를 읽은 뒤 연결이 바뀌었습니다. 다시 확인하세요.` };
           const go = await confirm(
             '역할 변경',
             `${peerLabel()}를 primary 로, 이 호스트를 standby 로 바꿉니다.`,
@@ -328,7 +333,7 @@ export function createPeer(deps: PeerDeps) {
             busyCount--;
           }
         }
-        return setPeerRole(role);
+        return setPeerRole(role, shownSid !== undefined ? { pin: shownSid } : {});
       }
       const pc = await peerClient();
       if (!pc.client) return { ok: false, error: pc.reason };

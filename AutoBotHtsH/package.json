@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.68_005: bot copy: (Codex 35th re-review) role buttons on the shown connection, scheduler status connection, late SSH close ignored",
     "type=fix - v1.1.68_004: bot copy: (Codex 34th re-review) role writes at their queues, lost SSH link session id, not-restarted message",
     "type=fix - v1.1.68_003: bot copy: (Codex 33rd re-review) role writes / copy / asked start / restart key / prune preview order",
     "type=fix - v1.1.68_002: bot copy: (Codex 32nd re-review) connection pinning follow-up (other host guard, role switch, collector, prune, post-close copy, session ids)",
@@ -439,7 +440,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "004",
+    "buildNumber": "005",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

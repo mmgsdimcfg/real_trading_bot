@@ -178,6 +178,7 @@ const scheduler = createScheduler({
   settings: () => getSettings(),
   client: () => localClient,
   status: () => control.status(),
+  statusSid: () => control.statusSid(), // [2026-12-13] (Codex 35th re-review)
   botRunning: () => control.botRunning(),
   meta: () => sharedSched.meta(getMeta()),
   setMeta: (p) => {

@@ -177,7 +177,8 @@ export const api = {
   // the other host (local mode: Raspberry Pi, remote mode: this PC)
   peerInfo: (): Promise<{ kind: 'remote' | 'local'; label: string }> => ipcRenderer.invoke('peer:info'),
   peerStatus: (): Promise<CtlResult<R016Status> & { notConfigured?: boolean }> => ipcRenderer.invoke('peer:status'),
-  peerRole: (role?: 'primary' | 'standby'): Promise<CtlResult<RoleInfo>> => ipcRenderer.invoke('peer:role', role),
+  // [2026-12-13] sid: the other host's connection the shown status was read on (peerStatus().sid) - Codex 35th re-review
+  peerRole: (role?: 'primary' | 'standby', sid?: string): Promise<CtlResult<RoleInfo>> => ipcRenderer.invoke('peer:role', role, sid),
   peerStop: (): Promise<CtlResult<unknown> & { stopUnconfirmed?: boolean }> => ipcRenderer.invoke('peer:stop'),
   peerDoctor: (): Promise<CtlResult<DoctorReport>> => ipcRenderer.invoke('peer:doctor'),
   peerSyncWatchlist: (): Promise<CtlResult<WatchlistSetResult> & { count?: number }> => ipcRenderer.invoke('peer:syncWatchlist'),

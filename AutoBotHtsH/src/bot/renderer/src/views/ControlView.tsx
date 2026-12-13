@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 35th re-review) HostPanel: the other host's role buttons send the connection its shown status was
+ *   read on (peerStatus sid) - acted on only there
  * - [2026-12-13] type=fix - (Codex 19th re-review) HostPanel: the other host's r003 stop says 정지 확인 / 정지 확인 불가 from peer:stop
  * - [2026-12-13] type=fix - (Codex 18th re-review) 비상 정지 runs shared emergencyLockChanges / runEmergencyStop (tested there); the stop line
  *   says 정지 확인 / 아직 실행 중 / 확인 불가 from the status after the stop
@@ -303,6 +305,8 @@ function HostPanel() {
   const selfRun = connected ? botRunningOf(control) : null;
   // [2026-11-18] last answers (dataCache) shown at once when the tab is opened again, then refreshed
   const [peer, setPeer] = useState<R016Status | null>(() => peek<R016Status>('control:peer') || null);
+  // [2026-12-13] (Codex 35th re-review) the other host's connection that status was read on - the role buttons act only there
+  const [peerSid, setPeerSid] = useState<string | undefined>(() => peek<string>('control:peerSid') || undefined);
   const [peerErr, setPeerErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -314,7 +318,10 @@ function HostPanel() {
     setPeerErr('');
     const r = await window.api.peerStatus();
     setBusy(false);
-    if (r.ok && r.data) setPeer(put('control:peer', r.data));
+    if (r.ok && r.data) {
+      setPeer(put('control:peer', r.data));
+      setPeerSid(put('control:peerSid', r.sid || '') || undefined);
+    }
     else {
       setPeer(null);
       setPeerErr(r.notConfigured ? `설정되지 않음 (${r.error})` : `상태 확인 실패: ${r.error}`);
@@ -489,10 +496,10 @@ function HostPanel() {
           <button className="mini" disabled={anyBusy || !peer || peer.running === false} onClick={() => void act(() => window.api.peerStop(), (r) => (r.stopUnconfirmed ? `${peerName} r003 정지 요청은 보냈지만 상태로 정지를 확인하지 못했습니다 - 상태를 다시 확인하세요.` : `${peerName} r003 을 정지했습니다 (정지 확인).`))}>
             r003 정지
           </button>
-          <button className="mini" disabled={anyBusy || !peer?.host || peerRole === 'standby' || peer.running !== false} onClick={() => void act(() => window.api.peerRole('standby'), `${peerName}를 standby 로 바꿨습니다.`)}>
+          <button className="mini" disabled={anyBusy || !peer?.host || peerRole === 'standby' || peer.running !== false} onClick={() => void act(() => window.api.peerRole('standby', peerSid), `${peerName}를 standby 로 바꿨습니다.`)}>
             standby 로
           </button>
-          <button className="mini" disabled={anyBusy || !peer?.host || peerRole !== 'standby'} onClick={() => void act(() => window.api.peerRole('primary'), `${peerName}를 primary 로 바꿨습니다.`)}>
+          <button className="mini" disabled={anyBusy || !peer?.host || peerRole !== 'standby'} onClick={() => void act(() => window.api.peerRole('primary', peerSid), `${peerName}를 primary 로 바꿨습니다.`)}>
             primary 로
           </button>
           <button className="mini" disabled={anyBusy || !peer} onClick={() => void act(() => window.api.peerSyncWatchlist(), `감시목록을 ${peerName}로 보냈습니다.`)}>
