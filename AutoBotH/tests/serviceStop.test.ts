@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 25th re-review) a restart that requires a running bot does not take an older read in flight
+ *   (running then, stopped now -> notRunning, nothing sent); an exit shown as the connection drops -> unconfirmed (not failed);
+ *   a host switch while the settle answer is applied -> unconfirmed without the 1 s wait; slow reads: no screen error, the last
+ *   read starts at the window end
  * - [2026-12-13] type=test - (Codex 24th re-review) every read taking 900 ms still confirms a normal start; the last read slower than
  *   1 s -> unconfirmed; a drop / host switch (clear) at the settle read -> unconfirmed
  * - [2026-12-13] type=test - (Codex 23rd re-review) the start check observes to the end of its window: an exit at 4.5 s is caught, a
@@ -43,7 +47,7 @@ import { createControl, R016Client } from '../src/main/control';
 
 type Handler = (args: string[]) => unknown;
 
-function host(h: Record<string, Handler>, opt: { honorTimeout?: boolean; connected?: () => boolean } = {}) {
+function host(h: Record<string, Handler>, opt: { honorTimeout?: boolean; connected?: () => boolean; onSend?: (d: Record<string, unknown>) => void } = {}) {
   const calls: string[][] = [];
   let last: { lastAction?: { message: string }; status?: { external_r003?: unknown[] }; error?: string } = {};
   const client = R016Client.local(async (args, t) => {
@@ -62,7 +66,10 @@ function host(h: Record<string, Handler>, opt: { honorTimeout?: boolean; connect
     pollMs: () => 1e9,
     hostLabel: () => '이 PC',
     send: (ch: string, d: unknown) => {
-      if (ch === 'control') last = d as typeof last;
+      if (ch === 'control') {
+        last = d as typeof last;
+        opt.onSend?.(d as Record<string, unknown>);
+      }
     },
     win: () => null,
     reloadConditions: async () => undefined,
@@ -349,12 +356,56 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
   });
   it('every status read takes 900 ms: a normal restart is still confirmed (Codex 24th)', async () => {
     vi.useFakeTimers();
-    const h = host({ status: () => new Promise((res) => setTimeout(() => res(running), 900)), restart: () => ({ ok: true }) });
+    let sent = false;
+    const times: number[] = [];
+    const h = host({
+      status: () => {
+        if (sent) times.push(Date.now());
+        return new Promise((res) => setTimeout(() => res(running), 900));
+      },
+      restart: () => ((sent = true), { ok: true }),
+    });
     const p = h.control.service('restart', {}, true);
     await vi.advanceTimersByTimeAsync(15_000);
     const r = await p;
     expect(r.ok).toBe(true);
     expect(r.startUnconfirmed).toBeUndefined();
+    expect(r.exitedAfterStart).toBeUndefined();
+    expect(h.last().error).toBeUndefined();                         // a read cut at the window end shows no error (Codex 25th)
+    expect(times.some((t) => t - times[0] >= 5_900 && t - times[0] < 5_950)).toBe(true); // the last read starts at the window end
+  });
+  it('a restart that requires a running bot does not take an older read in flight: running then, stopped now -> notRunning (Codex 25th)', async () => {
+    let k = 0;
+    const h = host({
+      status: () => (k++ === 0 ? new Promise((res) => setTimeout(() => res(running), 50)) : stopped),
+      restart: () => ({ ok: true }),
+    });
+    void h.control.refreshStatus(true);                             // a background read from before the dialog: says running, late
+    const r = await h.control.service('restart', {}, true, true);
+    expect(r.notRunning).toBe(true);
+    expect(h.sent('restart')).toBe(false);
+  });
+  it('an exit shown as the connection drops -> startUnconfirmed, not failed (Codex 25th)', async () => {
+    vi.useFakeTimers();
+    let sent = false;
+    let up = true;
+    const ended = { ...stopped, generated_at: '2026-12-13T20:00:40', last_exit: { at: '2026-12-13T20:00:30', reason: 'closed_day' } };
+    const h = host(
+      {
+        status: () => {
+          if (!sent) return running;
+          up = false;
+          return ended;
+        },
+        restart: () => ((sent = true), { ok: true }),
+      },
+      { connected: () => up },
+    );
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
     expect(r.exitedAfterStart).toBeUndefined();
   });
   it('the last read of the window takes more than 1 s -> startUnconfirmed (Codex 24th)', async () => {
@@ -390,22 +441,26 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     expect(r.ok).toBe(true);
     expect(r.startUnconfirmed).toBe(true);
   });
-  it('the host switches (clear) as the settle read answers, the connection stays -> startUnconfirmed (Codex 24th)', async () => {
+  it('the host switches (clear) as the settle answer is applied, the connection stays -> startUnconfirmed at once (Codex 24th / 25th)', async () => {
     vi.useFakeTimers();
     let sent = false;
+    let cleared = false;
     const hRef: { h?: ReturnType<typeof host> } = {};
-    const h = (hRef.h = host({
-      status: () => {
-        if (sent) {
-          sent = false;
-          setTimeout(() => hRef.h!.control.clear(), 0); // right after this answer is taken
-        }
-        return running;
+    const h = (hRef.h = host(
+      { status: () => running, restart: () => ((sent = true), { ok: true }) },
+      {
+        onSend: (d) => {
+          if (sent && !cleared && d.status) {
+            cleared = true;
+            hRef.h!.control.clear();                                // while the settle answer is applied
+          }
+        },
       },
-      restart: () => ((sent = true), { ok: true }),
-    }));
-    const p = h.control.service('restart', {}, true);
-    await vi.advanceTimersByTimeAsync(10_000);
+    ));
+    let done = false;
+    const p = h.control.service('restart', {}, true).then((r) => ((done = true), r));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(done).toBe(true);                                        // no start check loop entered
     const r = await p;
     expect(r.ok).toBe(true);
     expect(r.startUnconfirmed).toBe(true);

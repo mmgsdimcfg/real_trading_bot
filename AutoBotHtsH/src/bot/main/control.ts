@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 25th re-review) service() reads the bot before the verb with a read of its own (never one started
+ *   earlier: the watch-list restart behind its dialog must not restart a bot stopped meanwhile on an older running true); a
+ *   start whose reads lost the connection / host is unconfirmed even when the status shows an exit; the start check takes one
+ *   clock reading per step
  * - [2026-12-13] type=fix - (Codex 24th re-review) the start check: a read before the window end is bounded by the end (the last read
  *   keeps its 1 s); a disconnect / host switch right after the settle read leaves the start unconfirmed
  * - [2026-12-13] type=fix - (Codex 23rd re-review) ExecFn fromCall (a deadline read counts the SSH channel wait; any other command
@@ -553,7 +557,9 @@ export function createControl(deps: ControlDeps) {
     const myGen = gen;
     push({ busy: verb });
     try {
-      const cur = await refreshStatus();
+      // (Codex 25th re-review) a read of its own, never one started before (a poll / background read from before the dialog of the
+      // watch-list restart could say running for a bot stopped since)
+      const cur = await freshStatus(R016_TIMEOUT);
       // (Codex 17th re-review) a restart that needs a running bot and cannot read the status: not known (not "not running")
       if (requireRunning && !cur) return { ok: false, notKnown: true, error: state.error || '현재 상태를 읽지 못해 재시작하지 않았습니다.' };
       // (Codex 16th re-review) a stop is still sent when the status cannot be read (the emergency stop must not stop at a read error)
@@ -644,9 +650,10 @@ export function createControl(deps: ControlDeps) {
         const hard = end + SETTLE_POLL_MS;
         for (;;) {
           await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, end - Date.now())));
-          const last = Date.now() >= end;
+          const now = Date.now(); // (Codex 25th re-review) one clock reading for both
+          const last = now >= end;
           // (Codex 24th re-review) a read before the window end ends at it, so a slow read never takes the last read's time
-          const rest = (last ? hard : end) - Date.now();
+          const rest = (last ? hard : end) - now;
           if (!deps.isConnected() || myGen !== gen || rest <= 0) {
             lost = true;
             break;
@@ -662,7 +669,8 @@ export function createControl(deps: ControlDeps) {
       void refreshPaper(); // a (re)start applies a stored mode change: running / pending change with it
       const st = after?.service?.active_state || '?';
       // (Codex 16th re-review) the fresh status alone: the stored running values are the previous run's until refreshPaper
-      const ended = verb !== 'stop' ? exitAfterStart(cur, after, botRunningOf({ status: after })) : null;
+      // (Codex 25th re-review) reads that lost the connection / host prove nothing - an exit included: unconfirmed
+      const ended = verb !== 'stop' && !lost ? exitAfterStart(cur, after, botRunningOf({ status: after })) : null;
       let res: OpResult<ServiceResult>;
       if (unknown) res = { ok: false, error: `결과를 받지 못했습니다 (${unknown}). 상태를 다시 읽었습니다: ${st}` };
       else if (!r!.ok) res = { ok: false, error: r!.error, data: r!.data };

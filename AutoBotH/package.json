@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.85_023: (Codex 25th re-review) the read before a bot command is its own (a watch-list restart never runs on an older running true); an exit seen as the connection drops -> unconfirmed",
     "type=fix - v2.3.85_022: (Codex 24th re-review) start check: reads before the window end end at it (the last read keeps 1 s); a drop / host switch at the settle read -> unconfirmed",
     "type=fix - v2.3.85_021: (Codex 23rd re-review) SSH limit from the call only for deadline reads (start / stop timed from the channel); start check observes to the window end; peer:stop ignores answers past the deadline",
     "type=fix - v2.3.85_020: (Codex 22nd re-review) SSH exec time limit from the call; reads after a bot command not shared, not applied past the deadline; peer:stop reads carry the deadline; start check inside its window, disconnect -> unconfirmed",
@@ -383,7 +384,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "022",
+    "buildNumber": "023",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
