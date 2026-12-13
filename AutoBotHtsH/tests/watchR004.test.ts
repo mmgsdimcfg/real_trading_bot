@@ -86,6 +86,25 @@ describe('[2026-11-30] the scan selection tabs', () => {
     expect(c.groups.find((g) => g.name === 'VWAP')!.codes).toEqual(['000888']);
     expect(selectionEntries({ ...s3, select: null })).toEqual([]);
   });
+  it('[2026-12-14] SWING tab after VWAP: the server list as is, refreshed by the next scan, kept without a list, no method edits', () => {
+    const d = { ...doc(H3, ['000010']), selection: { ...sel(), swing: [{ code: '000501' }, { code: '000502' }] } };
+    const a = mergePicks([], {}, [...selectionEntries(d.selection).reverse(), r004Entry(d)!], id, 60, true);
+    expect(a.groups.map((g) => g.name)).toEqual(['12/01', 'Select', 'EdgeAI', 'VWAP', 'SWING']);
+    expect(a.groups.find((g) => g.name === 'SWING')!.codes).toEqual(['000501', '000502']);
+    // next scan: the server's 20-day list (new pick first, an old one may have left)
+    const s2 = { ...sel('2026-12-01T20:30:00'), scan_date: '20261201', swing: [{ code: '000503' }, { code: '000501' }] };
+    const b = mergePicks(a.groups, a.imported, selectionEntries(s2).reverse(), id, 60, true);
+    expect(b.groups.find((g) => g.name === 'SWING')!.codes).toEqual(['000503', '000501']);
+    expect(b.groups.filter((g) => g.name === 'SWING').length).toBe(1);
+    // an older server (no swing key) / none written yet (null): no SWING entry, the tab is left as it is
+    expect(selectionEntries({ ...s2, swing: null }).some((e) => e.name === 'SWING')).toBe(false);
+    expect(selectionEntries({ ...s2, swing: undefined }).some((e) => e.name === 'SWING')).toBe(false);
+    // a swing list without the Select list is still shown
+    expect(selectionEntries({ ...s2, select: null }).map((e) => e.name)).toEqual(['SWING']);
+    // the user editing the SWING tab is no method target edit
+    const edited = b.groups.map((g) => (g.name === 'SWING' ? { ...g, codes: [...g.codes, '000999'] } : g));
+    expect(selectionEdits(b.groups, edited)).toEqual([]);
+  });
   it('[2026-12-01] a failed save undoes only that edit (a later edit of the same tab stays)', () => {
     const t = [{ id: 'a', codes: ['1', 'A', 'B'] }, { id: 'b', codes: ['9'] }];
     const u = undoSelectionEdits(t, [{ id: 'a', add: ['A'], remove: ['2'] }]);

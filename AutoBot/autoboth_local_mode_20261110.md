@@ -800,6 +800,11 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     `{rule | edge | vwap: [code]}` 로 저장한다(2026-11-30).
   - [2026-11-30] `r016 watchlist get` 응답에 `selection{scan_date, select, vwap, edge, mtime}` (r004 header scan_date 의 선별 파일,
     없는 목록은 null) - AutoBotHtsH 관심종목 탭(날짜 / Select / EdgeAI / VWAP). r001 `ACTIVE_WATCHLIST_SIZE` 기본 90.
+  - [2026-12-14] (사용자) 스윙 선별: g002 가 g060 다음에 `g065_swing_selection.py` 를 실행해 `_D_swing_picks.txt`(머리줄
+    `# swing scan_date=D status=ok|empty n=K`, 최대 10종목, Select / EdgeAI / VWAP 와 겹쳐도 됨) / `_D_swing_selection.md` 를 쓴다.
+    `watchlist get` `selection.swing = [{code, name, picked}]` = scan_date 이하 최근 20개 데이터 날짜 폴더의 스윙 선별을 최신 선별 순으로,
+    같은 종목은 가장 최근 1개(파일이 하나도 없으면 null; picks 판과 무관). selection `mtime` 은 스윙 파일까지 포함.
+    AutoBotHtsH 관심종목 "SWING" 탭(VWAP 다음) = 그 목록 그대로 (누적, 20거래일 뒤 빠짐). 매매 대상 / 주문과 무관, 탭 편집은 저장 안 함.
   - [2026-12-01] r003 개장일 판정: KIS 휴장일 조회 실패 / 무응답이면 3회 재시도 뒤 r014 달력으로 판정(`last_exit` detail 의
     `source=calendar_fallback`), 달력도 못 읽을 때만 `source=fail_closed`. 앱은 fail_closed 를 "휴장일"이 아닌 "개장일 확인 실패"로
     표시하고, status 의 `snapshot`(pid / started_at) / `applied_state_known` 이 바뀌면 매매 방식 running 값을 다시 읽는다.

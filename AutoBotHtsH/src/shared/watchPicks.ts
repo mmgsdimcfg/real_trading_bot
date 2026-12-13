@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-14] type=feat (user 2026-12-14) "SWING" tab: the g065 swing picks of the last 20 trading days (r016 selection.swing,
+//   newest first, one per code - the server keeps the 20-day window), after the VWAP tab; refreshed with every new scan; no
+//   selection list of the bot behind it (an edit of the tab is not saved as a method target)
 // - [2026-11-19] type=feat (Selection files "<...>YYYYMMDD_picks.txt" in the watchlist folder become watchlist tabs named MMDD (user
 //   2026-11-19). A new or changed file (mtime) makes / refreshes its tab; a tab the user deleted is not made again until the file
 //   changes; codes are capped at the group limit)
@@ -40,8 +43,14 @@ type SelectionDoc = {
   select: { code: string }[] | null;
   vwap: { code: string }[] | null;
   edge: { code: string }[] | null;
+  /** [2026-12-14] g065 swing picks of the last 20 trading days (null: none written yet; missing: older server) */
+  swing?: { code: string; name?: string; picked?: string }[] | null;
   mtime: string | null;
 } | null | undefined;
+
+/** [2026-12-14] the SWING tab (g065 swing picks, cumulative over 20 trading days) */
+export const SWING_TAB = 'SWING';
+export const SWING_SRC = 'sel:SWING';
 
 /** [2026-11-30] trading method of a selection tab (PickGroup.src) - the bot's target lists r001 RULE_ / EDGE_ / VWAP_TARGET_CODES */
 export const SELECTION_METHOD: Record<string, 'rule' | 'edge' | 'vwap'> = { 'sel:Select': 'rule', 'sel:EdgeAI': 'edge', 'sel:VWAP': 'vwap' };
@@ -82,14 +91,16 @@ export function selectionEntries(sel: SelectionDoc): PicksEntry[] {
   if (!sel) return [];
   const mtime = sel.mtime ? Date.parse(sel.mtime) || 1 : 1;
   const out: PicksEntry[] = [];
+  // [2026-12-14] the cumulative swing list does not depend on the picks (g065 reads the daily bars) - shown whenever the server has one
+  const swing = sel.swing ? [{ file: SWING_SRC, date: sel.scan_date, mtime, codes: sel.swing.map((c) => c.code), name: SWING_TAB }] : [];
   // [2026-12-01 Codex review] with a selection (the Select list is there) an EdgeAI / VWAP list the bot does not give (missing,
   // empty, or made from older picks - null) empties its tab instead of leaving the previous scan's symbols in it
-  if (!sel.select || !sel.select.length) return out;
+  if (!sel.select || !sel.select.length) return swing;
   for (const [k, name] of SELECTION_TABS) {
     const list = sel[k];
     out.push({ file: `sel:${name}`, date: sel.scan_date, mtime, codes: (list || []).map((c) => c.code), name });
   }
-  return out;
+  return [...out, ...swing];
 }
 
 /** tab name of a picks file / r004: MM/DD of its date ([2026-11-24] was MMDD) */

@@ -24,6 +24,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-14] type=feat owner=claude
+    summary: (사용자 2026-12-14) g060 다음에 스윙 선별(g065_swing_selection.run)을 이어서 실행: _D_swing_picks.txt /
+      _D_swing_selection.md. 부가 산출물 - 실패해도 picks / 감시목록에는 영향 없음. --no-swing-selection 으로 끔.
+    impact: scanner (선별 파일 추가, 주문 없음)
+    compatibility: backward-compatible
 - [2026-12-06] type=fix owner=claude
     summary: 외부 검토 지적 반영(리포트만, 선정 불변) - s1 선정이면 _scanner_report.md 설정 절에 "s1 은 가격 범위 / S0 구조
       제외만 쓰고 아래 v0 설정은 선정에 영향 없음(선정 20 + 예비 10)" 을 적고, s1_funnel 에 rules(거래대금 / 이격 / RSI 기준)를
@@ -4284,6 +4289,11 @@ def parse_args():
         help="[2026-11-30] skip the per-method selection (g060: _D_vwap_picks.txt / _D_edgeai_picks.txt)",
     )
     parser.add_argument(
+        "--no-swing-selection",
+        action="store_true",
+        help="[2026-12-14] skip the swing selection (g065: _D_swing_picks.txt)",
+    )
+    parser.add_argument(
         "--notify-kakao",
         action="store_true",
         help="Send the pick list to KakaoTalk (talk_message '나에게 보내기') via g007_kakao_notify",
@@ -4530,6 +4540,15 @@ if __name__ == "__main__":
                               is_excluded_name=_is_preferred_or_spac_name)
         except Exception as exc:
             print(f"[WARN] 매매 방식별 선별(g060) 실패 - VWAP / EdgeAI 목록 없음 (스캔 결과에는 영향 없음): {exc}")
+
+    # [2026-12-14] 스윙 선별 (g065, 사용자 요청): 최대 4주 보유 대상 10종목 - AutoBotHtsH SWING 관심종목 탭(누적). 부가 산출물
+    if output_prefix and not args.no_swing_selection:
+        try:
+            from g065_swing_selection import run as _swing_selection
+
+            _swing_selection(output_prefix, data_root=data_root)
+        except Exception as exc:
+            print(f"[WARN] 스윙 선별(g065) 실패 - SWING 목록 없음 (스캔 결과에는 영향 없음): {exc}")
 
     all_scan_file = out_dir / all_scan_filename
     all_scan_file.write_text(render_all_scan_markdown(scan_result["all_rows"]), encoding="utf-8")

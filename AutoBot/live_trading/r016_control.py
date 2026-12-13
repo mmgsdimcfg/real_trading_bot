@@ -53,6 +53,12 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-14] type=feat owner=claude
+    summary: (사용자 2026-12-14) watchlist get selection.swing - g065 스윙 선별(_D_swing_picks.txt)을 scan_date 이전 최근
+      SWING_KEEP_DAYS(20)개 데이터 날짜 폴더에서 모아 최신 선별 순(같은 종목은 가장 최근 1개) [{code, name, picked}]. 파일이 하나도
+      없으면 null. AutoBotHtsH 관심종목 SWING 탭(누적, 20거래일 뒤 빠짐). 읽기 전용
+    impact: watchlist get 출력만
+    compatibility: backward-compatible (키 추가)
 - [2026-12-13] type=feat owner=claude
     summary: (Codex 3차 재검토) status.last_run - r003 이 실행 중 써 두고 끝난 뒤에도 남기는 live_runtime/r003_last_run.json (pid /
       started_at / dry_run / live_orders {edge, vwap, vwap_refused}). 봇이 멈춘 동안 앱이 "지난 실행에서 실전 주문이 켜지지 않음
@@ -1578,6 +1584,38 @@ def read_watchlist(paths: ControlPaths) -> dict:
             "header": header, "codes": codes}
 
 
+SWING_KEEP_DAYS = 20   # [2026-12-14] = g065 SWING_KEEP_DAYS (data day folders a swing pick stays listed)
+
+
+def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS) -> tuple[list[dict] | None, float]:
+    """[2026-12-14] (user 2026-12-14) the g065 swing picks of the last `keep` data day folders up to `day`, newest pick first, one
+    entry per code (its latest pick): ([{code, name, picked}], newest file mtime). None when no folder has a swing file."""
+    try:
+        days = sorted(p.name for p in data_root.iterdir() if p.is_dir() and len(p.name) == 8 and p.name.isdigit() and p.name <= day)
+    except OSError:
+        return None, 0.0
+    out: list[dict] = []
+    seen: set[str] = set()
+    found = False
+    mt = 0.0
+    for d in reversed(days[-keep:]):
+        f = data_root / d / f"_{d}_swing_picks.txt"
+        try:
+            text = f.read_text(encoding="utf-8-sig")
+        except OSError:
+            continue
+        found = True
+        mt = max(mt, _mtime(f) or 0.0)
+        for line in text.splitlines():
+            parts = [x.strip() for x in line.split(",", 1)]
+            code = parts[0]
+            if len(code) != 6 or not code.isalnum() or code in seen:
+                continue
+            seen.add(code)
+            out.append({"code": code, "name": parts[1] if len(parts) > 1 and parts[1] else code, "picked": d})
+    return (out if found else None), mt
+
+
 def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | None:
     """[2026-11-30] the selection lists of the scan r004 came from (header scan_date), for AutoBotHtsH's watchlist tabs (user
     2026-11-30: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists): {scan_date, select, vwap, edge,
@@ -1601,8 +1639,12 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
     # read once; the picks and their fingerprint of the same version)
     _p, sel, pk = _stable_read(lambda: (picks, r031.read_list_file(picks)), picks)
     lists = {m: r031.read_selection(p) for m, p in sf.items()}
+    # [2026-12-14] the cumulative swing list (not tied to the picks version - g065 reads the daily bars only)
+    swing, smt = swing_selection(paths.runtime_root / "data", day)
+    mt = max(mt, smt)
     return {"scan_date": day, "select": sel,
             **{m: (lst if lst is not None and r031.header_matches(h, pk) else None) for m, (lst, h) in lists.items()},
+            "swing": swing,
             "mtime": datetime.fromtimestamp(mt).isoformat(timespec="seconds") if mt else None}
 
 
