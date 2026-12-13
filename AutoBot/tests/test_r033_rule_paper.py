@@ -921,6 +921,57 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertFalse(cur.restore_failed)
             self.assertEqual(cur.positions, {})
 
+    def test_the_hold_logs_say_what_is_held_and_when_it_lifts(self):
+        """[2026-12-13] (Codex / Antigravity 9th re-review) the start log says the whole hold when the current book is not restored
+        (was "그 종목은 매수 금지"), "재개" is logged when the hold lifts - also when the current book is restored, or when the
+        other book is scanned while its runner is still not restored (was: only a book unscanned and fully restored); a status
+        file that cannot be read is said once in the log (the app shows the last status as stale)"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").unlink()
+            (out_dir / f"{r033.FILE_PREFIX}_extended_paper_status_20261211.json").write_text("{}", encoding="utf-8")
+            orig = Path.read_text
+            fail = {"on": True}
+
+            def flaky(path, *a, **k):
+                if fail["on"] and path.name.startswith(f"{r033.FILE_PREFIX}_extended_paper_status_"):
+                    raise OSError("locked")
+                return orig(path, *a, **k)
+            logs: list[str] = []
+            with mock.patch.object(Path, "read_text", flaky):
+                grp = r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=False)
+                cur = grp.runners[0]
+                self.assertTrue(cur.restore_failed)
+                self.assertTrue(any("현재 가상 장부(extended)를 아직 복원하지 못해 신규 가상 매수 보류" in m for m in logs))
+                self.assertFalse(any("매수 금지" in m for m in logs))
+                cur.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+                cur.write_status(datetime(2026, 12, 11, 10, 1), force=True)
+                self.assertEqual(sum("상태 기록을 건너뜀" in m for m in logs), 1)
+            fail["on"] = False
+            with mock.patch("time.monotonic", return_value=10**9):
+                self.assertEqual(cur.entry_hold(), "")
+            self.assertEqual(sum("신규 가상 매수 재개 (extended)" in m for m in logs), 1)
+            cur.write_status(datetime(2026, 12, 11, 10, 2), force=True)
+            self.assertFalse(cur._status_skip_warned)
+            # the other book not scanned at start; on the retry it is scanned but its runner is still not restored: the hold
+            # lifts (its codes stay blocked) - "재개" is said then, the book is not "다시 읽음" yet
+            cfg2 = self._two_books(out_dir)
+            fail2, flaky2 = self._unreadable_normal(out_dir)
+            logs2: list[str] = []
+            with mock.patch.object(Path, "read_text", flaky2):
+                grp2 = r033.make_runner(cfg2, out_dir, "20261211", logs2.append, live_on=False)
+                cur2 = grp2.runners[0]
+                self.assertTrue(any("가상 장부를 읽지 못해 신규 가상 매수 보류 (normal)" in m for m in logs2))
+                self.assertEqual(cur2.entry_hold(), "unread")
+            fail2["on"] = False
+            with mock.patch.object(r033.RulePaperRunner, "_read_restore", lambda self_: None):
+                with mock.patch("time.monotonic", return_value=10**9):
+                    self.assertEqual(cur2.entry_hold(), "")
+            self.assertEqual(cur2.other_book_codes(), {"010060"})
+            self.assertEqual(sum("신규 가상 매수 재개 (extended)" in m for m in logs2), 1)
+            self.assertFalse(any("normal 가상 장부 다시 읽음" in m for m in logs2))
+
 
 if __name__ == "__main__":
     unittest.main()

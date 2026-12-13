@@ -302,6 +302,7 @@ class RulePaperRunner:
         self.sym_state: dict[str, dict[str, Any]] = {}
         self._last_seen: dict[str, tuple[float, datetime, bool]] = {}
         self._last_status_at = 0.0
+        self._status_skip_warned = False     # (Codex 9th re-review) the skipped status write, logged once per streak
         self._entries_count = 0
         self._exits_count = 0
         self._quote_next: dict[str, datetime] = {}
@@ -941,7 +942,9 @@ class RulePaperRunner:
             # is being read again, not "the bot stopped"; an old file that cannot be read now: nothing is written
             try:
                 old = json.loads(self.status_path.read_text(encoding="utf-8", errors="replace")) if self.status_path.is_file() else {}
-            except OSError:
+            except OSError as exc:
+                # (Codex 9th re-review) said once in the log: the app shows the last status as stale, not "being read again"
+                self._status_skip(exc)
                 return
             except ValueError:
                 old = {}
@@ -952,8 +955,9 @@ class RulePaperRunner:
             try:
                 tmp.write_text(json.dumps(pending, ensure_ascii=False), encoding="utf-8")
                 os.replace(tmp, self.status_path)
-            except OSError:
-                pass
+                self._status_skip_warned = False
+            except OSError as exc:
+                self._status_skip(exc)
             return
         positions_state: dict[str, dict[str, Any]] = {}
         for code, pos in self.positions.items():
@@ -992,8 +996,18 @@ class RulePaperRunner:
         try:
             tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.status_path)
+            self._status_skip_warned = False
         except OSError:
             pass
+
+    def _status_skip(self, exc: BaseException) -> None:
+        """[2026-12-13] (Codex 9th re-review) the ledger is not restored and its status file cannot be read / written: the app
+        cannot show "being read again" (it shows the last status as stale) - said once in the log until a write succeeds"""
+        if self._status_skip_warned:
+            return
+        self._status_skip_warned = True
+        self._safe_log(f"{TAG} {self.variant} 상태 파일을 읽거나 쓰지 못해 상태 기록을 건너뜀 - 앱에는 마지막 상태가 '오래됨'으로 보임, "
+                       f"장부 복원은 1분마다 다시 시도: {type(exc).__name__}: {exc}")
 
 
 def _strategy_config_from_cfg(cfg) -> Any:
@@ -1284,9 +1298,15 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                     # status file not read): its positions / re-buy locks / hard stops are not known - nothing new
                     cur.entry_hold = lambda: "unread" if _recover() or cur.restore_failed else ""
 
+            def _held() -> bool:
+                """(Codex / Antigravity 9th re-review) every new buy of the current book is held: a book not even scanned, or the
+                buying current book not restored yet (its runner restore_failed / no runner) - the start and resume logs say this"""
+                return bool(buys) and (_unscanned() or variant in pending)
+
             names = ", ".join(sorted(pending))
-            if _unscanned():
-                log(f"{TAG} 가상 장부를 읽지 못해 신규 가상 매수 보류 ({names}) - 1분마다 다시 읽음")
+            if _held():
+                why = "가상 장부를 읽지 못해" if _unscanned() else f"현재 가상 장부({variant})를 아직 복원하지 못해"
+                log(f"{TAG} {why} 신규 가상 매수 보류 ({names}) - 1분마다 다시 읽음")
             else:
                 log(f"{TAG} 가상 장부의 열린 보유를 러너에 넣지 못함 ({names}) - 그 종목은 매수 금지, 1분마다 다시 읽음")
 
@@ -1300,8 +1320,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 if not force and mono < hold["next"]:
                     return _unscanned()
                 hold["next"] = mono + 60.0
+                held0 = _held()
                 for v, p in list(pending.items()):
-                    was_unscanned = p["codes"] is None
                     try:
                         codes = open_codes_in(p["path"], strict=True)
                     except Exception:
@@ -1331,10 +1351,12 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                         if v == variant:
                             _wire(r)
                     del pending[v]
-                    # (Antigravity 7th re-review) "재개" only when this read lifted the hold of a buying current book
-                    resumed = was_unscanned and not _unscanned() and any(x.variant == variant and not x.close_only for x in group.runners)
-                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리 (그 보유는 신규 가상 매수 금지)"
-                        + (", 신규 가상 매수 재개" if resumed else ""))
+                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리 (그 보유는 신규 가상 매수 금지)")
+                # (Antigravity 7th re-review) "재개" only when the hold of a buying current book lifted; (Codex / Antigravity 9th
+                # re-review) the hold as a whole, before vs after this pass: also the current book restored, or a book scanned
+                # whose runner is still not restored (was: only a book that was unscanned and fully restored)
+                if held0 and not _held() and any(x.variant == variant and not x.close_only for x in group.runners):
+                    log(f"{TAG} 신규 가상 매수 재개 ({variant})")
                 return _unscanned()
 
             object.__setattr__(group, "recover", _recover)
