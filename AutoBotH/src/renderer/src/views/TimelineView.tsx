@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (user 2026-12-13: loading a past day added the replay controls and moved the top row) the top row is a
+ *   grid: method picker on the left and the date menu on the right never move; the rule notes sit between them; the replay controls
+ *   (실시간으로, ⏮ ... 전체) take the middle when everything fits on one row (measured), else a row of their own below
  * - [2026-12-08] type=feat - (user 2026-12-08) price chart head: the source note sits on the right of the toggle row in two lines
  *   (source / bars, then the note) instead of a row of its own - the chart starts higher
  * - [2026-12-07] type=fix - (user 2026-12-07: buy dot green here, red on the price chart) fill marks in their own colours on every
@@ -403,6 +406,14 @@ const BLOCK_NOTE_FRESH_MS = 11 * 60 * 1000;
 /** [2026-12-08] left panel width (dragged on the splitter, kept in localStorage) */
 const SIDE_W_KEY = 'autoboth.tl.sideW';
 const SIDE_W_DEFAULT = 290;
+/** [2026-12-13] top row: horizontal padding (both sides), column gap; the replay controls: their gap, the separator, the slider's
+ *  least width to go on one row / to stay there (styles.css .tl-top .replay-ctl / .replay-sep / .tl-top.one-row .replay-track) */
+const TOP_PAD = 24;
+const TOP_GAP = 12;
+const TOP_CTL_GAP = 6;
+const TOP_SEP_W = 9;
+const TOP_TRACK_MIN = 220;
+const TOP_TRACK_KEEP = 120;
 const SIDE_W_MIN = 240;
 const SIDE_W_MAX = 520;
 type JumpKey = 'buy' | 'price' | 'osc' | 'sell';
@@ -455,6 +466,38 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
+  // [2026-12-13] (user 2026-12-13) top row: one row when the replay controls fit between the notes and the date menu
+  const topRow = useRef<HTMLDivElement>(null);
+  const [oneRow, setOneRow] = useState(false);
+  const fitTopRow = () => {
+    const el = topRow.current;
+    if (!el) return;
+    const w = (sel: string) => (el.querySelector(sel) as HTMLElement | null)?.offsetWidth ?? 0;
+    // the notes column stretches: add up its badges instead
+    const kids = Array.from(el.querySelector('.tl-top-notes')?.children ?? []) as HTMLElement[];
+    const notes = kids.reduce((s, k) => s + k.offsetWidth, 0) + Math.max(0, kids.length - 1) * TOP_GAP;
+    const ctl = el.querySelector('.replay-ctl');
+    if (!ctl) return setOneRow(false);
+    setOneRow((o) => {
+      // the controls on one line: their own widths, the slider at its least (less once on one row, so a longer time text or the
+      // "r003 로그 없음" note while playing does not flip the layout back and forth)
+      const items = Array.from(ctl.children) as HTMLElement[];
+      const ctlW = items.reduce(
+        (s, k) => s + (k.classList.contains('replay-track') ? (o ? TOP_TRACK_KEEP : TOP_TRACK_MIN) : k.classList.contains('replay-sep') ? TOP_SEP_W : k.offsetWidth),
+        Math.max(0, items.length - 1) * TOP_CTL_GAP,
+      );
+      const need = TOP_PAD + w('.tl-mpick') + (notes ? notes + TOP_GAP : 0) + TOP_GAP + w('.replay-date') + TOP_GAP + ctlW;
+      return el.clientWidth >= need;
+    });
+  };
+  useLayoutEffect(fitTopRow);
+  useEffect(() => {
+    const el = topRow.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => fitTopRow());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const scrollArea = useRef<HTMLDivElement>(null);
   const secBuy = useRef<HTMLElement>(null);
   const secPrice = useRef<HTMLElement>(null);
@@ -1112,9 +1155,9 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   ];
   return (
     <div className="timeline tl2">
-      <div className="tl-top">
+      <div ref={topRow} className={oneRow ? 'tl-top one-row' : 'tl-top'}>
         {methodSeg}
-        {topBadges}
+        <div className="tl-top-notes">{topBadges}</div>
         {showReplay && (
           <div className="tl-top-replay">
             <ReplayBar />

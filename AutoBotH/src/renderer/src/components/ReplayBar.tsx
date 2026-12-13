@@ -11,6 +11,10 @@
  *   "실시간으로" goes back to today's live view. While the live day is shown only this date menu is drawn
  * - [2026-11-07] type=feat - Log gaps (r003 not running, ReplayInfo.gaps) are shaded on the slider, the time shows "r003 로그 없음"
  *   inside one, and playback jumps over them
+ * - [2026-12-13] type=fix - (user 2026-12-13: changing the date added the replay menu and moved the timeline's top row) the bar is
+ *   two groups - .replay-date (the date menu: the same items live and replayed) and .replay-ctl (실시간으로 + the replay controls,
+ *   only while a day is replayed; also the load error). Above the tabs both groups are display: contents (the old one flex row);
+ *   the timeline places them itself. The mode pill and the load button keep one width (busy label "읽는 중…")
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -19,8 +23,9 @@ import { fmtKstTime, kstToEpoch, ymdDash } from '../../../shared/time';
 import { neighborDate, replayDates } from '../../../shared/replay';
 import { DatePicker, type DayMark } from './DatePicker';
 
-/** [2026-11-27] date menu: pick a day with logs and load the whole day for replay */
-function ReplayDateMenu({ date, live, onLoaded }: { date: string; live: boolean; onLoaded: () => void }) {
+/** [2026-11-27] date menu: pick a day with logs and load the whole day for replay.
+ *  [2026-12-13] returns the fixed menu, the 실시간으로 button (replay only) and the load error separately */
+function useReplayDateMenu(date: string, live: boolean, onLoaded: () => void) {
   const serverDate = useStore((s) => s.status.serverDate);
   const conn = useStore((s) => s.status.conn);
   const [dates, setDates] = useState<string[]>([]);
@@ -57,9 +62,9 @@ function ReplayDateMenu({ date, live, onLoaded }: { date: string; live: boolean;
   };
   const prev = neighborDate(dates, pick || date, -1);
   const next = neighborDate(dates, pick || date, 1);
-  return (
+  const menu = (
     <>
-      <b className={live ? 'pill live' : 'pill replay-pill'}>{live ? '리플레이' : '재현'}</b>
+      <b className={live ? 'pill live replay-mode' : 'pill replay-pill replay-mode'}>{live ? '리플레이' : '재현'}</b>
       <span className="muted">날짜</span>
       <DatePicker value={pick} onChange={setPick} today={today} max={today} marks={marks} dataLabel="로그 있음" title="리플레이할 날짜 (점 = 로그가 있는 날)" />
       <button className="mini" title="로그가 있는 이전 날을 불러옵니다" disabled={busy || !prev} onClick={() => prev && void load(prev, true)}>
@@ -69,21 +74,23 @@ function ReplayDateMenu({ date, live, onLoaded }: { date: string; live: boolean;
         다음날 ▶
       </button>
       <button
-        className="mini primary"
+        className="mini primary replay-load"
         disabled={busy || !pick}
         title="이 날의 로그 전체를 처음부터 다시 읽어 리플레이합니다 (오늘도 가능 - 불러온 시점까지)"
         onClick={() => void load(pick, true)}
       >
-        {busy ? '불러오는 중…' : '불러오기'}
+        {busy ? '읽는 중…' : '불러오기'}
       </button>
-      {!live && serverDate && (
-        <button className="mini" disabled={busy} title="오늘의 실시간 화면으로 돌아갑니다" onClick={() => void load(serverDate, false)}>
-          실시간으로
-        </button>
-      )}
-      {msg && <span className="err-text small">{msg}</span>}
     </>
   );
+  const back =
+    !live && serverDate ? (
+      <button className="mini" disabled={busy} title="오늘의 실시간 화면으로 돌아갑니다" onClick={() => void load(serverDate, false)}>
+        실시간으로
+      </button>
+    ) : null;
+  const err = msg ? <span className="err-text small">{msg}</span> : null;
+  return { menu, back, err };
 }
 
 const SPEEDS = [1, 10, 60, 300, 600];
@@ -160,8 +167,20 @@ export function ReplayBar() {
     return () => clearInterval(id);
   }, [playing, speed, first, last]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const dateMenu = <ReplayDateMenu date={date || ''} live={!!live} onLoaded={() => setPlaying(false)} />;
-  if (live || !replay || !last) return <div className="replaybar">{dateMenu}</div>;
+  const dm = useReplayDateMenu(date || '', !!live, () => setPlaying(false));
+  const dateMenu = <div className="replay-date">{dm.menu}</div>;
+  if (live || !replay || !last)
+    return (
+      <div className="replaybar">
+        {dateMenu}
+        {(dm.back || dm.err) && (
+          <div className="replay-ctl">
+            {dm.back}
+            {dm.err}
+          </div>
+        )}
+      </div>
+    );
 
   const shown = pos ?? last;
   const trades = replay.trades || [];
@@ -179,85 +198,89 @@ export function ReplayBar() {
   return (
     <div className="replaybar">
       {dateMenu}
-      <span className="replay-sep" />
-      <button className="mini" title="처음" onClick={() => moveTo(first)}>
-        ⏮
-      </button>
-      <button className="mini" title="이전 매매" disabled={prevTrade === undefined} onClick={() => prevTrade !== undefined && moveTo(prevTrade)}>
-        ◀매매
-      </button>
-      <button className="mini" title="1분 뒤로" onClick={() => moveTo(shown - MIN)}>
-        -1분
-      </button>
-      <button
-        className={playing ? 'mini on' : 'mini primary'}
-        onClick={() => {
-          if (!playing && (pos === null || pos >= last)) moveTo(first);
-          setPlaying(!playing);
-        }}
-      >
-        {playing ? '⏸ 일시정지' : '▶ 재생'}
-      </button>
-      <button className="mini" title="1분 앞으로" onClick={() => moveTo(shown + MIN)}>
-        +1분
-      </button>
-      <button className="mini" title="다음 매매" disabled={nextTrade === undefined} onClick={() => nextTrade !== undefined && moveTo(nextTrade)}>
-        매매▶
-      </button>
-      <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} title="재생 속도 (로그 시간 / 실제 시간)">
-        {SPEEDS.map((s) => (
-          <option key={s} value={s}>
-            {s}x
-          </option>
-        ))}
-      </select>
-      <div className="replay-track">
-        <input
-          type="range"
-          min={first}
-          max={last}
-          step={1000}
-          value={shown}
-          onChange={(e) => {
-            setPlaying(false);
-            moveTo(Number(e.target.value));
+      <div className="replay-ctl">
+        <span className="replay-sep" />
+        {dm.back}
+        <button className="mini" title="처음" onClick={() => moveTo(first)}>
+          ⏮
+        </button>
+        <button className="mini" title="이전 매매" disabled={prevTrade === undefined} onClick={() => prevTrade !== undefined && moveTo(prevTrade)}>
+          ◀매매
+        </button>
+        <button className="mini" title="1분 뒤로" onClick={() => moveTo(shown - MIN)}>
+          -1분
+        </button>
+        <button
+          className={playing ? 'mini on' : 'mini primary'}
+          onClick={() => {
+            if (!playing && (pos === null || pos >= last)) moveTo(first);
+            setPlaying(!playing);
           }}
-        />
-        {(replay.gaps || []).map(([a, b], i) => (
-          <i key={`g${i}`} className="replay-gap" style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} title={`r003 로그 없음 ${fmtKstTime(a)} ~ ${fmtKstTime(b)}`} />
-        ))}
-        {trades.map((t, i) => (
-          <i key={i} className="replay-mark" style={{ left: pct(t) }} title={`매매 ${fmtKstTime(t)}`} />
-        ))}
-      </div>
-      <span className="replay-time mono" title={`로그 범위 ${fmtKstTime(first)} ~ ${fmtKstTime(last)}`}>
-        {pos === null ? `전체 (~${fmtKstTime(last)})` : fmtKstTime(pos)}
-      </span>
-      {inGap && (
-        <span className="muted small" title="이 구간에는 r003 로그가 없습니다 (r003 정지). 재생하면 건너뜁니다.">
-          r003 로그 없음 ~{fmtKstTime(inGap[1])}
+        >
+          {playing ? '⏸ 일시정지' : '▶ 재생'}
+        </button>
+        <button className="mini" title="1분 앞으로" onClick={() => moveTo(shown + MIN)}>
+          +1분
+        </button>
+        <button className="mini" title="다음 매매" disabled={nextTrade === undefined} onClick={() => nextTrade !== undefined && moveTo(nextTrade)}>
+          매매▶
+        </button>
+        <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))} title="재생 속도 (로그 시간 / 실제 시간)">
+          {SPEEDS.map((s) => (
+            <option key={s} value={s}>
+              {s}x
+            </option>
+          ))}
+        </select>
+        <div className="replay-track">
+          <input
+            type="range"
+            min={first}
+            max={last}
+            step={1000}
+            value={shown}
+            onChange={(e) => {
+              setPlaying(false);
+              moveTo(Number(e.target.value));
+            }}
+          />
+          {(replay.gaps || []).map(([a, b], i) => (
+            <i key={`g${i}`} className="replay-gap" style={{ left: pct(a), width: `calc(${pct(b)} - ${pct(a)})` }} title={`r003 로그 없음 ${fmtKstTime(a)} ~ ${fmtKstTime(b)}`} />
+          ))}
+          {trades.map((t, i) => (
+            <i key={i} className="replay-mark" style={{ left: pct(t) }} title={`매매 ${fmtKstTime(t)}`} />
+          ))}
+        </div>
+        <span className="replay-time mono" title={`로그 범위 ${fmtKstTime(first)} ~ ${fmtKstTime(last)}`}>
+          {pos === null ? `전체 (~${fmtKstTime(last)})` : fmtKstTime(pos)}
         </span>
-      )}
-      <input
-        className="replay-jump mono"
-        placeholder="HH:MM"
-        value={jump}
-        onChange={(e) => setJump(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && doJump()}
-        title="이 시각으로 이동 (Enter)"
-      />
-      <button
-        className="mini"
-        title="재현을 끝내고 그날 전체를 봅니다"
-        disabled={pos === null}
-        onClick={() => {
-          setPlaying(false);
-          moveTo(null);
-        }}
-      >
-        전체
-      </button>
-      {error && <span className="err-text small">{error}</span>}
+        {inGap && (
+          <span className="muted small" title="이 구간에는 r003 로그가 없습니다 (r003 정지). 재생하면 건너뜁니다.">
+            r003 로그 없음 ~{fmtKstTime(inGap[1])}
+          </span>
+        )}
+        <input
+          className="replay-jump mono"
+          placeholder="HH:MM"
+          value={jump}
+          onChange={(e) => setJump(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && doJump()}
+          title="이 시각으로 이동 (Enter)"
+        />
+        <button
+          className="mini"
+          title="재현을 끝내고 그날 전체를 봅니다"
+          disabled={pos === null}
+          onClick={() => {
+            setPlaying(false);
+            moveTo(null);
+          }}
+        >
+          전체
+        </button>
+        {error && <span className="err-text small">{error}</span>}
+        {dm.err}
+      </div>
     </div>
   );
 }

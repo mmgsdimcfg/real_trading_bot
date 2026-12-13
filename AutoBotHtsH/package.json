@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.66_002: 타임라인 위 줄 고정 - 매매 방식 / 날짜 메뉴는 그대로, 재현 버튼은 아래 줄(넓으면 한 줄 가운데) (Timeline top row fixed: method picker and date menu stay put, replay controls go below or in the middle when wide)",
     "type=feat - v1.1.66_001: 규칙 매매 과열 확인 후 추세 이탈 트레일링 매도(RULE_TRAIL_CONFIG) 설정·실시간 상태 표시 및 중복주문/상태전이/스레드 동기화·r016 경량화 결함 수정 반영 (연결된 AutoBot 업데이트 필요)",
     "type=fix - v1.1.65_003: (Codex / Antigravity 재검토 5) Edge AI 도 봇이 알려 준 실주문 상태 우선, 서버가 아는 키의 실행값 미보고는 확인 안 됨(요약 포함), 이전 실행의 시작 로그가 현재 실행을 덮지 않음, 체결 장부 거부 시 실전 보유분 청산 안내 안 함, 꺼진 카드 안내의 dry-run, 저장 스위치 미확인 시 재시작 표시 없음, Edge 차단 사유 표시",
     "type=fix - v1.1.65_002: (Codex / Antigravity 재검토 4) 꺼진 방식 카드가 보유분 처리를 서버 설정(METHOD_OFF_HOLDS / *_LIVE_EXIT_WHEN_OFF)대로 표시, Edge AI 실전 판정에 자동 매도 방식 all / 한도, VWAP 실전 판정에 한도 / 청산값 반영, 봇 실행 중에는 실행값만 사용, 조건값 변경과 dry-run 사유의 재시작 대기 표시, 장부 확인 전 신규 매수 보류 단계 이름",
@@ -408,7 +409,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
