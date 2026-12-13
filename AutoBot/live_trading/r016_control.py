@@ -1615,7 +1615,7 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS, stri
             # (Codex 42nd re-review) a g001 daily file is a regular file (a folder named like one is no data)
             # (Codex 45th re-review) iterdir, not glob: glob may swallow a PermissionError of the folder (no data != not readable)
             if not (has_swing or (folder / f"_{d}_picks.txt").is_file()
-                    or any(p.name.endswith("_daily.csv") and p.is_file() for p in folder.iterdir())):
+                    or any(p.match("*_daily.csv") and p.is_file() for p in folder.iterdir())):  # (46th) glob's case rule
                 continue
         except OSError:
             if strict:
