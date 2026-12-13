@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 24th re-review) every read taking 900 ms still confirms a normal start; the last read slower than
+ *   1 s -> unconfirmed; a drop / host switch (clear) at the settle read -> unconfirmed
  * - [2026-12-13] type=test - (Codex 23rd re-review) the start check observes to the end of its window: an exit at 4.5 s is caught, a
  *   normal start ends by the hard deadline (window + 1 s), a disconnect at the last read -> unconfirmed
  * - [2026-12-13] type=test - (Codex 22nd re-review) a forced read is not joined (the next read gets its own answer); a forced read
@@ -344,6 +346,69 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     const r = await p;
     expect(r.ok).toBe(true);
     expect(r.exitedAfterStart).toContain('실행 중 아님');
+  });
+  it('every status read takes 900 ms: a normal restart is still confirmed (Codex 24th)', async () => {
+    vi.useFakeTimers();
+    const h = host({ status: () => new Promise((res) => setTimeout(() => res(running), 900)), restart: () => ({ ok: true }) });
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBeUndefined();
+    expect(r.exitedAfterStart).toBeUndefined();
+  });
+  it('the last read of the window takes more than 1 s -> startUnconfirmed (Codex 24th)', async () => {
+    vi.useFakeTimers();
+    let t0 = 0;
+    const h = host({
+      status: () => (t0 && Date.now() - t0 >= 4_900 ? new Promise((res) => setTimeout(() => res(running), 1_500)) : running),
+      restart: () => ((t0 = Date.now()), { ok: true }),
+    });
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(15_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
+  });
+  it('the connection drops as the settle read answers active -> startUnconfirmed (Codex 24th)', async () => {
+    vi.useFakeTimers();
+    let sent = false;
+    let up = true;
+    const h = host(
+      {
+        status: () => {
+          if (sent) up = false;
+          return running;
+        },
+        restart: () => ((sent = true), { ok: true }),
+      },
+      { connected: () => up },
+    );
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
+  });
+  it('the host switches (clear) as the settle read answers, the connection stays -> startUnconfirmed (Codex 24th)', async () => {
+    vi.useFakeTimers();
+    let sent = false;
+    const hRef: { h?: ReturnType<typeof host> } = {};
+    const h = (hRef.h = host({
+      status: () => {
+        if (sent) {
+          sent = false;
+          setTimeout(() => hRef.h!.control.clear(), 0); // right after this answer is taken
+        }
+        return running;
+      },
+      restart: () => ((sent = true), { ok: true }),
+    }));
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
   });
   it('the connection drops at the last read of the window -> startUnconfirmed (Codex 23rd)', async () => {
     vi.useFakeTimers();

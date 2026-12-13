@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 24th re-review) the start check: a read before the window end is bounded by the end (the last read
+ *   keeps its 1 s); a disconnect / host switch right after the settle read leaves the start unconfirmed
  * - [2026-12-13] type=fix - (Codex 23rd re-review) ExecFn fromCall (a deadline read counts the SSH channel wait; any other command
  *   keeps its limit from the channel); the start check observes to the end of its window (last read at the window end, bounded
  *   by SETTLE_POLL_MS more) and a disconnect / host switch at its last read leaves it unconfirmed
@@ -631,8 +633,9 @@ export function createControl(deps: ControlDeps) {
       // [2026-12-01] read every SETTLE_POLL_MS within START_CONFIRM_MS and stop at an exit (was one read after a fixed 5 s)
       // [2026-12-13] (Codex 21st re-review) startOutcome decides (active, not auto-restart; a transitional state is read again);
       // the last read of this check failing leaves the start unconfirmed (not the earlier "active")
-      let lost = false;
-      if (verb !== 'stop' && !unknown && r?.ok && startOutcome(after) === 'running' && deps.isConnected()) {
+      // (Codex 24th re-review) the settle read answered as the connection dropped / the host switched: not confirmed either
+      let lost = verb !== 'stop' && (!deps.isConnected() || myGen !== gen);
+      if (verb !== 'stop' && !lost && !unknown && r?.ok && startOutcome(after) === 'running') {
         // (Codex 22nd re-review) every read inside the window: a poll every SETTLE_POLL_MS, the last one gets what is left and
         // nothing is read after the window; a disconnect during it = not confirmed
         // (Codex 23rd re-review) the window is observed to its end: the last read starts at it (bounded by SETTLE_POLL_MS more,
@@ -642,7 +645,8 @@ export function createControl(deps: ControlDeps) {
         for (;;) {
           await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, end - Date.now())));
           const last = Date.now() >= end;
-          const rest = hard - Date.now();
+          // (Codex 24th re-review) a read before the window end ends at it, so a slow read never takes the last read's time
+          const rest = (last ? hard : end) - Date.now();
           if (!deps.isConnected() || myGen !== gen || rest <= 0) {
             lost = true;
             break;

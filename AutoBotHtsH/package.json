@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.67_009: bot copy: (Codex 24th re-review) start check read budget, drop at the settle read -> unconfirmed",
     "type=fix - v1.1.67_008: bot copy: (Codex 23rd re-review) SSH limit from the call only for deadline reads, start check to the window end",
     "type=fix - v1.1.67_007: bot copy: (Codex 22nd re-review) SSH exec limit from the call, bounded unshared reads after a bot command",
     "type=fix - v1.1.67_006: bot copy: (Codex 21st re-review) bounded reads after a bot command, start confirmed only by an active unit",
@@ -430,7 +431,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "008",
+    "buildNumber": "009",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
