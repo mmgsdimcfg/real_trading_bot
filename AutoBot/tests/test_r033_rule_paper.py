@@ -311,6 +311,49 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertEqual(other.variant, "normal")
             self.assertTrue(other.close_only)
 
+    def test_both_variant_books_open_get_a_runner_each(self):
+        """[2026-12-13] (Codex review) both of today's books hold positions: the current one and the other variant's are both run
+        (close-only with the real rule buys on); paper mode keeps buying in the current book only"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = type("Cfg", (), {"TRADING_STRATEGY_MODE": "normal", "RULE_TRADE_VARIANT": "extended", "RULE_PAPER_MODE": "paper",
+                                   "RULE_BUY_ENABLED": True, "DAY_CLOSE_ENABLED": True, "METHOD_OFF_HOLDS": True,
+                                   "MAX_ORDER_AMOUNT_KRW": 500_000, "TRADE_COOLDOWN_MINUTES": 0, "TICK_DATA_DIR": tmp})()
+            for v, code in (("normal", "010060"), ("extended", "005930")):
+                (out_dir / f"{r033.FILE_PREFIX}_{v}_paper_20261211.jsonl").write_text(
+                    '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "' + code + '", "name": "x", "price": 10310.0, '
+                    '"qty": 10, "session": "regular", "nxt": false}\n', encoding="utf-8")
+            logs: list[str] = []
+            grp = r033.make_runner(cfg, out_dir, "20261211", logs.append)
+            self.assertIsInstance(grp, r033.RulePaperGroup)
+            self.assertEqual([r.variant for r in grp.runners], ["extended", "normal"])
+            self.assertTrue(all(r.close_only for r in grp.runners))
+            self.assertTrue(grp.close_only)                                # reads: the current (first) runner
+            self.assertEqual(set(grp.positions), {"010060", "005930"})
+            grp.targets = {"005930"}                                      # writes reach every runner (r003 sets these)
+            self.assertTrue(all(r.targets == {"005930"} for r in grp.runners))
+            self.assertTrue(any("이전 조건값(normal)" in m for m in logs))
+            # a symbol reaches an extra runner only while it holds it
+            calls: list[tuple[str, str]] = []
+            for r in grp.runners:
+                r.on_symbol = (lambda v: (lambda code, *a, **k: calls.append((v, code))))(r.variant)
+                r.on_symbol_no_frame = (lambda v: (lambda code, *a, **k: calls.append((v + "_nf", code))))(r.variant)
+                r.session_close = (lambda v: (lambda now, final=False: calls.append((v + "_close", str(final))) or 1))(r.variant)
+            grp.on_symbol("010060", "x")
+            grp.on_symbol("000020", "y")
+            grp.on_symbol_no_frame("010060", "x")
+            self.assertEqual(calls, [("extended", "010060"), ("normal", "010060"), ("extended", "000020"), ("normal_nf", "010060")])
+            calls.clear()
+            self.assertEqual(grp.session_close(datetime(2026, 12, 11, 15, 20), final=True), 2)
+            self.assertEqual(calls, [("extended_close", "True"), ("normal_close", "True")])
+            # paper mode (real rule buys off): the current book buys, the other book only closes
+            paper = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+            self.assertIsInstance(paper, r033.RulePaperGroup)
+            self.assertEqual([(r.variant, r.close_only) for r in paper.runners], [("extended", False), ("normal", True)])
+            # OFF with METHOD_OFF_HOLDS: nothing is run, as before
+            cfg.RULE_PAPER_MODE = "off"
+            self.assertIsNone(r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False))
+
 
 if __name__ == "__main__":
     unittest.main()

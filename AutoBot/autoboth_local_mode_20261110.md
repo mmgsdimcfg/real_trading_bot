@@ -535,6 +535,11 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   새로 산다(r003 로그 `[VWAP LIVE   ] 신규 매수 켜짐/꺼짐 (사유)`). 2026-12-12 부터(사용자 "가상 or 실전 하나만") 켜져 있는 동안 VWAP 가상 매매는
   새로 사지 않고 오늘 열린 가상 보유만 청산한다 (2026-12-07~12-12 는 같은 신호로 병행). 규칙 매매도 같다: `RULE_BUY_ENABLED=true` 면 `RULE_PAPER_MODE=paper`
   여도 가상 신규 매수 없음 (r029 / r033 make_runner `live_on`, r003 이 전달). 앱 표시: 실전 = "실전 매매" (예전 "실전+가상").
+  (2026-12-13, Codex 검토) VWAP 의 `live_on` 은 r003 이 이 실행에서 실제로 켠 실주문(`_vwap_live_setup` "enabled": 설정 + dry-run +
+  체결 장부) - 실주문이 거부되면 VWAP 가상이 산다. r003 `r003_running.json`(= status `snapshot`) 에 `live_orders: {"edge": bool, "vwap": bool}`
+  (실주문 준비 뒤 스냅샷을 다시 씀, 그 전 / 옛 r003 은 `{}` / 없음). 앱(2.3.83_003 / 1.1.64_003): 봇 실행 중 `live_orders.vwap=false` 면
+  VWAP = 가상 매매, `AUTO_SELL_MODE` 가 all 이 아니어도 VWAP = 가상 매매 (실전 카드에 사유 표시), `AUTO_SELL_MODE` 실행값이 없으면 확인 불가.
+  규칙 가상: 오늘 다른 조건값 장부에 열린 보유가 있으면 그 장부도 청산 전용 러너로 같이 돈다(r033 `RulePaperGroup`).
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

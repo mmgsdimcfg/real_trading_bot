@@ -902,12 +902,72 @@ def _strategy_config_from_cfg(cfg) -> Any:
     )
 
 
+class RulePaperGroup:
+    """[2026-12-13] (Codex review) the day's rule paper books r003 runs together, as one runner: the current variant's runner first,
+    then a close-only runner per other variant book that still holds open positions (the variant changed during the day).
+    Reads go to the first runner (close_only, nxt, targets ...), attribute writes go to every runner (r003 sets the sessions, the
+    targets and the quote source); a symbol reaches the extra runners only while they hold it."""
+
+    def __init__(self, runners: list["RulePaperRunner"]) -> None:
+        object.__setattr__(self, "runners", list(runners))
+
+    def __getattr__(self, name: str):
+        return getattr(self.runners[0], name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        for r in self.runners:
+            setattr(r, name, value)
+
+    @property
+    def positions(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for r in reversed(self.runners):
+            out.update(r.positions)
+        return out
+
+    def _holder(self, code: str) -> "RulePaperRunner":
+        norm = str(code).zfill(6)
+        for r in self.runners:
+            if norm in r.positions:
+                return r
+        return self.runners[0]
+
+    def on_symbol(self, code: str, *args, **kwargs) -> None:
+        norm = str(code).zfill(6)
+        self.runners[0].on_symbol(code, *args, **kwargs)
+        for r in self.runners[1:]:
+            if norm in r.positions:
+                r.on_symbol(code, *args, **kwargs)
+
+    def on_symbol_no_frame(self, code: str, *args, **kwargs) -> None:
+        norm = str(code).zfill(6)
+        for r in self.runners:
+            if norm in r.positions:
+                r.on_symbol_no_frame(code, *args, **kwargs)
+
+    def _feed_price(self, code: str, now: datetime, nxt_tradeable: bool) -> float | None:
+        return self._holder(code)._feed_price(code, now, nxt_tradeable)
+
+    def poll_orphans(self, *args, **kwargs) -> None:
+        for r in self.runners:
+            r.poll_orphans(*args, **kwargs)
+
+    def session_close(self, now: datetime, final: bool = False) -> int:
+        return sum(int(r.session_close(now, final=final) or 0) for r in self.runners)
+
+    def write_status(self, now: datetime, force: bool = False) -> None:
+        for r in self.runners:
+            r.write_status(now, force=force)
+
+
 def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False, config: Any = None,
                 live_on: bool | None = None):
     """Create live RulePaperRunner for r003, or None when disabled and no open positions remain.
     [2026-12-12] (user: 가상 or 실전, one of the two as the Edge AI trade) live_on (r003: rule buys on, RULE_BUY_ENABLED; None = r001
     RULE_BUY_ENABLED): RULE_PAPER_MODE "paper" with live rule orders on -> no new paper buys, today's open paper positions are
-    only closed (close_only); none open -> None. Was (2026-12-11): 실전+가상 병행."""
+    only closed (close_only); none open -> None. Was (2026-12-11): 실전+가상 병행.
+    [2026-12-13] (Codex review) the other variant's book of today with open positions gets a close-only runner too: both -> a
+    RulePaperGroup (current first). Was: only a warning line, its positions had no runner."""
     try:
         strategy_mode = str(getattr(cfg, "TRADING_STRATEGY_MODE", "normal")).strip().lower()
         if strategy_mode == "edge":
@@ -915,62 +975,65 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         out_dir = Path(out_dir)
         variant = "extended" if str(getattr(cfg, "RULE_TRADE_VARIANT", "normal")).strip().lower() == "extended" else "normal"
         other_variant = "normal" if variant == "extended" else "extended"
+        cur_open = open_codes_in(out_dir / f"{FILE_PREFIX}_{variant}_paper_{date_str}.jsonl")
         other_open = open_codes_in(out_dir / f"{FILE_PREFIX}_{other_variant}_paper_{date_str}.jsonl")
-        if other_open:
-            log(f"{TAG} 주의: 다른 조건값({other_variant}) 가상 장부에 미청산 포지션 {len(other_open)}종목이 남아 있습니다 ({','.join(sorted(other_open))})")
         mode = str(getattr(cfg, "RULE_PAPER_MODE", "off")).strip().lower()
         day_close = bool(getattr(cfg, "DAY_CLOSE_ENABLED", True))
-        close_only = False
         if live_on is None:
             live_on = bool(getattr(cfg, "RULE_BUY_ENABLED", True))
         if mode == "paper" and live_on:
             mode = "live"       # [2026-12-12] the real rule trade runs: the paper book only closes what it holds (not METHOD_OFF_HOLDS)
             log(f"{TAG} 규칙 실전 매매 켜짐 ({variant}) - 가상 신규 매수 없음 (가상 or 실전), 오늘 열린 가상 보유만 청산")
-        if mode != "paper":
-            ledger = out_dir / f"{FILE_PREFIX}_{variant}_paper_{date_str}.jsonl"
-            if not open_codes_in(ledger):
-                if not other_open:
-                    return None
-                # [2026-12-13] (Codex review) the variant changed with the other book still open (e.g. normal paper -> extended
-                # live): that book is the one closed, it is not left without a runner
-                variant = other_variant
-                log(f"{TAG} 조건값 변경 - 이전 조건값({variant}) 가상 장부의 열린 보유만 청산")
-            if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
-                log(f"{TAG} 규칙 가상 매매 꺼짐 ({variant}) - 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
-                return None
-            if mode != "live":      # [2026-12-13] live mode already logged its own close-only line above
-                log(f"{TAG} rule paper off ({variant}) - closing today's open paper position(s) only")
-            close_only = True
+        buys = mode == "paper"
+        if not buys and not cur_open and not other_open:
+            return None
+        if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
+            log(f"{TAG} 규칙 가상 매매 꺼짐 ({variant}) - 열린 가상 보유도 청산하지 않음 (METHOD_OFF_HOLDS)")
+            return None
+        if not buys and cur_open and mode != "live":   # [2026-12-13] live mode already logged its own close-only line above
+            log(f"{TAG} rule paper off ({variant}) - closing today's open paper position(s) only")
         import r022_edge_only as r022
 
-        runner = RulePaperRunner(
-            out_dir=out_dir,
-            date_str=date_str,
-            variant=variant,
-            log=log,
-            config=config if config is not None else _strategy_config_from_cfg(cfg),
-            max_order_krw=float(getattr(cfg, "MAX_ORDER_AMOUNT_KRW", 500_000.0) or 500_000.0),
-            cooldown_minutes=float(getattr(cfg, "TRADE_COOLDOWN_MINUTES", 0.0) or 0.0),
-            day_close=day_close,
-            close_only=close_only,
-            nxt=bool(nxt),
-        )
-        tick_dir = Path(getattr(cfg, "TICK_DATA_DIR", Path(out_dir).parent / "ticks")) / date_str
-        runner.tick_feed = r022.CollectorTickFeed(tick_dir, date_str, confirm_delay_s)
-        runner.nxt_feed = (
-            r022.CollectorTickFeed(tick_dir / "nxt", date_str, confirm_delay_s, sessions=("pre", "regular", "post"))
-            if runner.nxt
-            else None
-        )
-        if not close_only:
+        def _build(v: str, close_only: bool) -> "RulePaperRunner":
+            r = RulePaperRunner(
+                out_dir=out_dir,
+                date_str=date_str,
+                variant=v,
+                log=log,
+                config=config if config is not None else _strategy_config_from_cfg(cfg),
+                max_order_krw=float(getattr(cfg, "MAX_ORDER_AMOUNT_KRW", 500_000.0) or 500_000.0),
+                cooldown_minutes=float(getattr(cfg, "TRADE_COOLDOWN_MINUTES", 0.0) or 0.0),
+                day_close=day_close,
+                close_only=close_only,
+                nxt=bool(nxt),
+            )
+            tick_dir = Path(getattr(cfg, "TICK_DATA_DIR", Path(out_dir).parent / "ticks")) / date_str
+            r.tick_feed = r022.CollectorTickFeed(tick_dir, date_str, confirm_delay_s)
+            r.nxt_feed = (
+                r022.CollectorTickFeed(tick_dir / "nxt", date_str, confirm_delay_s, sessions=("pre", "regular", "post"))
+                if r.nxt
+                else None
+            )
+            return r
+
+        runners: list[RulePaperRunner] = []
+        if buys or cur_open:
+            runners.append(_build(variant, close_only=not buys))
+        # [2026-12-13] (Codex review) the variant changed during the day with the other book still open: that book gets its own
+        # close-only runner (exits, orphan stops, day close), beside the current one - it is never left without a runner
+        if other_open:
+            log(f"{TAG} 조건값 변경 - 이전 조건값({other_variant}) 가상 장부의 열린 보유 {len(other_open)}종목은 청산만 "
+                f"({','.join(sorted(other_open))})")
+            runners.append(_build(other_variant, close_only=True))
+        if buys:
             log(
                 f"{TAG} paper mode enabled ({variant}, 가상 단독, 주문 없음) "
-                f"| out={runner.out_path}"
+                f"| out={runners[0].out_path}"
             )
-        return runner
+        return runners[0] if len(runners) == 1 else RulePaperGroup(runners)
     except Exception as exc:
         log(f"{TAG} init failed, rule paper disabled: {type(exc).__name__}: {exc}")
         return None
 
 
-__all__ = ["RulePaperRunner", "make_runner", "open_codes_in", "TAG", "FILE_PREFIX", "marketable_buy_fill", "marketable_sell_fill"]
+__all__ = ["RulePaperRunner", "RulePaperGroup", "make_runner", "open_codes_in", "TAG", "FILE_PREFIX", "marketable_buy_fill", "marketable_sell_fill"]

@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-13] type=feat owner=claude
+    summary: (Codex 재검토) r003_running.json 에 "live_orders": {"edge", "vwap"} - 이 실행이 실제로 켠 실주문 (설정 + dry-run +
+      체결 장부). Edge / VWAP 실주문 준비 뒤 스냅샷을 다시 쓴다. 앱이 VWAP 실전 / 가상 표시에 쓴다
+    impact: 기록만 (매매 무변경)
+    compatibility: backward-compatible (스냅샷 키 추가)
 - [2026-12-13] type=fix owner=claude
     summary: (Codex / Antigravity 검토) VWAP 가상 러너의 live_on = 이 실행의 실주문 상태(_vwap_live_setup()["enabled"]: dry-run /
       체결 장부 확인 포함) - 실주문이 거부되면 가상 매매가 산다 (시작, 날짜 전환). 시작 로그 RULE_PAPER_MODE 줄은 규칙 실전 매매가
@@ -8817,6 +8822,11 @@ def _buy_condition_state_snapshot() -> dict[str, str]:
         return {}
 
 
+# [2026-12-13] (Codex review) the real-order side strategies this run really started with (_edge_live_setup / _vwap_live_setup
+# "enabled": settings + dry-run + fills ledger) - written into r003_running.json "live_orders" once they are set up ({} before)
+_RUN_LIVE_ORDERS: dict[str, bool] = {}
+
+
 def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, code_count: int) -> None:
     """r003_running.json: what this process actually runs with (not what the editable files say now)."""
     try:
@@ -8843,6 +8853,8 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
             "watchlist_codes": int(code_count),
             "trading_strategy_mode": str(TRADING_STRATEGY_MODE),
             "entry_trigger_mode": str(ENTRY_TRIGGER_MODE),
+            # [2026-12-13] {"edge": bool, "vwap": bool} - the app shows VWAP paper (not live) when "vwap" is False here
+            "live_orders": dict(_RUN_LIVE_ORDERS),
         }
         tmp = R003_RUNNING_SNAPSHOT_PATH.with_suffix(f".json.{os.getpid()}.tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
@@ -9154,6 +9166,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule trade live paper runner (r033)
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
+    # [2026-12-13] (Codex review) what really runs, for the app (r003_running.json "live_orders" - rewritten now)
+    _RUN_LIVE_ORDERS.update(edge=bool(edge_live.get("enabled")), vwap=bool(vwap_live.get("enabled")))
+    _write_running_snapshot(dry_run=effective_dry, env_dv=effective_env, watch_file=watch_file, code_count=len(watch_map))
     # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper". [2026-12-13 Codex] after vwap_live: real VWAP
     # orders refused by this run (dry-run / fills ledger) -> the paper book buys (가상 or 실전 by what really runs)
     vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))

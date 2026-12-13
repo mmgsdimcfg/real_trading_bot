@@ -97,6 +97,10 @@ class SnapshotTests(unittest.TestCase):
                 self.assertAlmostEqual(data["watchlist_mtime"], wl.stat().st_mtime)
                 self.assertIsInstance(data["overrides_applied"], dict)
                 self.assertIn("risk_profile", data)
+                self.assertEqual(data["live_orders"], {})              # [2026-12-13] before the side strategies are set up
+                with mock.patch.dict(r003._RUN_LIVE_ORDERS, {"edge": False, "vwap": False}):
+                    r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1)
+                    self.assertEqual(json.loads(snap.read_text(encoding="utf-8"))["live_orders"], {"edge": False, "vwap": False})
                 # another pid's file is left alone
                 snap.write_text(json.dumps({"pid": 1}), encoding="utf-8")
                 r003._remove_running_snapshot()
