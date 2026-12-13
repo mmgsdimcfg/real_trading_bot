@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex / Antigravity 9th re-review) rulePaperModeLine: the 가상 매매 view's rule paper line - a running
+ *   bot that did not report RULE_PAPER_MODE = '확인 안 됨' (not "not running"), the Edge AI-only mode = rule paper off
  * - [2026-12-13] type=fix - (Antigravity 7th re-review) the Edge AI-only mode: Edge AI paper off whatever EDGE_ONLY_MODE says
  * - [2026-12-13] type=fix - (Codex 6th re-review) the paper side is settled first where the real side settles it (live_orders.edge
  *   true / the real rule buys on -> paper false); strategyModeKo: one side not known = '확인 안 됨' before any other wording
@@ -251,3 +253,46 @@ export function strategyModes(
 export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null || m.paper === null ? '확인 안 됨'
   : m.dryRun && !m.live ? (m.paper ? '가상 매매 (dry-run)' : '주문 안 함 (dry-run)') : m.live && m.paper ? '실제+가상 매매' : m.live ? '실제 매매'
     : m.paper ? '가상 매매' : 'OFF');
+
+/** [2026-12-13] (Codex / Antigravity 9th re-review) the rule paper mode line of the 가상 매매 view (PaperView), here so it is tested.
+ *  - stopped only when the status says so (status.running false): a running bot that did not report RULE_PAPER_MODE = '확인 안 됨'
+ *    (was "봇이 실행 중이 아닙니다"); no status at all (an older server) = as before
+ *  - the Edge AI-only mode (TRADING_STRATEGY_MODE=edge): r033 make_runner runs no rule paper book at all - off, whatever
+ *    RULE_PAPER_MODE says (was "가상 매매 진행 중")
+ *  - on (the badge lit) only while new paper buys really go on (strategyModes rule.paper true) */
+export function rulePaperModeLine(
+  c: Parameters<typeof strategyModes>[0],
+): { text: string; on: boolean } {
+  const pm = c.rulePaperMode;
+  if (!pm) return { text: '서버가 규칙 가상 매매 설정을 모릅니다 (서버 코드 갱신 필요)', on: false };
+  const st = c.status;
+  const storedEdge = c.strategy?.effective === 'edge';
+  const stored = `저장된 설정: ${pm.effective === 'paper' ? '켜짐' : '꺼짐'}${pm.effective === 'paper' && storedEdge ? ' (Edge AI 단독 모드라 규칙 가상 매매는 돌지 않음)' : ''}`;
+  if (st?.running === false) return { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
+  const botRun = st?.running === true;
+  if (pm.running === null) {
+    return botRun
+      ? { text: `실행 중인 봇: 규칙 가상 매매 확인 안 됨 (실행값 미보고) · ${stored}`, on: false }
+      : { text: `봇이 실행 중이 아닙니다 · ${stored}`, on: false };
+  }
+  // the running strategy mode (the stored one only without a status - an older server, as strategyModes)
+  const sm = !c.strategy ? null : botRun ? c.strategy.running : c.strategy.running ?? c.strategy.effective;
+  if (sm === 'edge') return { text: '실행 중인 봇: Edge AI 단독 모드 - 규칙 가상 매매 꺼짐 (규칙 가상 장부를 돌리지 않음)', on: false };
+  if (pm.running !== 'paper') return { text: '실행 중인 봇: 규칙 가상 매매 꺼짐', on: false };
+  const rule = strategyModes(c).rule;
+  // the real rule buys on: no new paper buy, only today's open paper holdings close (r033 make_runner live_on - also in a dry-run)
+  if (rule.paper === false && (rule.live === true || !!rule.dryRun)) {
+    return {
+      text: rule.dryRun
+        ? '실행 중인 봇: 규칙 실전 매매 켜짐 (dry-run, 주문 안 함) - 신규 가상 매수 없음, 오늘 열린 가상 보유만 청산'
+        : '실행 중인 봇: 규칙 실제 매매 중 - 신규 가상 매수 없음, 오늘 열린 가상 보유만 청산',
+      on: false,
+    };
+  }
+  if (rule.paper === null) {
+    return { text: '실행 중인 봇: 가상 매매 켜짐 · 신규 가상 매수 여부 확인 안 됨 (규칙 실전 매매 설정 확인 전)', on: false };
+  }
+  return rule.paper
+    ? { text: '실행 중인 봇: 가상 매매 진행 중 (주문 없음)', on: true }
+    : { text: '실행 중인 봇: 규칙 가상 매매 꺼짐', on: false };
+}
