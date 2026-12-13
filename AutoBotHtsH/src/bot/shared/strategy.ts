@@ -15,6 +15,9 @@
  *   unknown, not the stored one); Edge AI real orders also need AUTO_SELL_MODE=all and limits > 0, VWAP limits / exit values > 0
  *   (r003 _edge_live_config_ok / _vwap_live_config_ok); a dry-run blocks only real orders the settings would place (unknown
  *   settings stay unknown, not '주문 안 함')
+ * - [2026-12-13] type=fix - (Codex review 5) a key the server knows but did not report (running value missing) = unknown, apart from
+ *   a key an older server does not have (as before); Edge AI paper = off while its real orders run (the run's live_orders.edge or
+ *   the settings), unknown while its real orders are unknown
  * - [2026-12-07] type=feat - (user "실매수와 가상 병행") VWAP real orders on no longer turn the VWAP paper mode off (r029 runs
  *   the paper book beside them): vwap.paper = VWAP trade on; strategyModeKo says '실제+가상 매매' when both run
  */
@@ -151,6 +154,12 @@ export function strategyModes(
   const sm = val(c.strategy);
   const edgeOnly = sm === 'edge'; // TRADING_STRATEGY_MODE=edge: the Edge AI strategy places the real orders, no rule trade
   const normal = sm === null ? null : sm === 'normal';
+  // (Codex review 5) the server knows the key but the value is not known (the running bot did not report it): unknown - an older
+  // server without the key keeps the old default
+  // no status yet (a running view without it): a key without a running value beside others with one = not reported, unknown too
+  const anyRun = [c.strategy, c.ruleBuy, c.rulePaperMode, c.paper, c.paperLogOnly, c.edgeLive, c.vwapMode, c.vwapLive, c.autoSell].some((m) => !!m && m.running !== null);
+  const unk = (m: Mode): boolean => !!m && (val(m) === null || (!botRun && st?.running !== false && m.running === null && anyRun));
+  const smUnknown = unk(c.strategy);
   const pend = (...ms: Mode[]) => ms.some((m) => !!m?.pending);
   const run = (...ms: Mode[]) => ms.some((m) => !!m && m.running !== null);
   const ruleBuy = val(c.ruleBuy);
@@ -172,30 +181,37 @@ export function strategyModes(
   const autoSell = val(c.autoSell);
   // [2026-12-13, Codex re-review] the running bot reported the other keys but not AUTO_SELL_MODE: not known (not the stored one)
   // (re-review 3) only while the bot may run (a stopped bot's running values say nothing)
-  const autoSellUnknown = st?.running !== false && !!c.autoSell && c.autoSell.running === null && run(c.strategy, c.vwapMode, c.vwapLive, c.paper, c.edgeLive);
-  const autoSellOk = autoSellUnknown ? null : autoSell === null || autoSell === 'all';
+  // (review 5) val gives the running value only while the bot runs: an unreported one is null here (unk)
+  const autoSellOk = unk(c.autoSell) ? null : autoSell === null || autoSell === 'all';
+  const normalOk = smUnknown ? null : normal !== false;
   // [2026-12-13, Codex review 4] the limits (and the VWAP exit values) must be > 0 too (r003 *_live_config_ok)
   const edgeLimitsOk = allPositive([c.edgeLiveLimits], num);
   const vwapLimitsOk = allPositive([c.vwapLiveLimits, c.vwapExit], num);
   const and3 = (on: boolean, ...gates: (boolean | null)[]): boolean | null => (!on || gates.includes(false) ? false : gates.includes(null) ? null : true);
-  const edgeLiveCfg = edgeOnly ? true : edgeLive === null ? null
-    : and3(edgeLive === 'true' && normal !== false && paper !== 'off', autoSellOk, edgeLimitsOk);
+  // (Antigravity review 5) EDGE_ONLY_MODE must be 'paper' (r003 _edge_live_config_ok); not reported = unknown, an older server
+  // without the key = as before
+  const edgePaperOk = unk(c.paper) ? null : paper === null || paper === 'paper';
+  const edgeLiveCfg = edgeOnly ? true : edgeLive === null || smUnknown ? null
+    : and3(edgeLive === 'true', edgePaperOk, normalOk, autoSellOk, edgeLimitsOk);
   // [2026-12-13, Antigravity review 4] a dry-run blocks only real orders the settings (or the run) would place - not known stays null
   const edgeLiveRaw = !edgeOnly && typeof lo?.edge === 'boolean' ? lo.edge : edgeLiveCfg;
   const edgeLiveOn = dry && edgeLiveRaw !== null ? false : edgeLiveRaw;
   const vwapLiveCfg = vwapLive === null || vwapMode === null ? null
-    : and3(vwapLive === 'true' && vwapMode === 'paper' && normal !== false, autoSellOk, vwapLimitsOk);
+    : and3(vwapLive === 'true' && vwapMode === 'paper', normalOk, autoSellOk, vwapLimitsOk);
   // (re-review) a refusal the caller knows a restart keeps (methodUnits: fills ledger / settings limits of the run) - vwapOff
   const vwapLiveRaw = typeof lo?.vwap === 'boolean' ? lo.vwap : vwapLiveCfg !== null && opts.vwapOff ? false : vwapLiveCfg;
   const vwapLiveOn = dry && vwapLiveRaw !== null ? false : vwapLiveRaw;
-  const ruleLiveCfg = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
+  // (review 5) RULE_BUY_ENABLED the server has but did not report: unknown (not "on" from the mode alone)
+  const ruleLiveCfg = edgeOnly ? false : smUnknown || unk(c.ruleBuy) ? null : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
   const ruleLive = dry && ruleLiveCfg === true ? false : ruleLiveCfg;
   return {
     rule: {
       live: ruleLive,
       // [2026-12-12] (user) one of the two: with the real rule buys on the paper book buys nothing new (r033 make_runner live_on -
       // the setting, also in a dry-run)
-      paper: edgeOnly ? false : rulePaper === null ? false : rulePaper === 'paper' && ruleLiveCfg !== true,
+      // (Antigravity review 5) not known while the rule real orders are not known (an older server without RULE_PAPER_MODE: none)
+      paper: edgeOnly ? false : unk(c.rulePaperMode) || smUnknown ? null : c.rulePaperMode && rulePaper !== 'paper' ? false
+        : ruleLiveCfg === null ? null : rulePaper !== 'paper' ? false : ruleLiveCfg !== true,
       pending: pend(c.strategy, c.ruleBuy, c.rulePaperMode),
       fromRunning: run(c.strategy, c.ruleBuy, c.rulePaperMode),
       ...(dry && ruleLiveCfg === true ? { dryRun: true } : {}),
@@ -204,7 +220,10 @@ export function strategyModes(
       live: edgeLiveOn,
       // with real orders on (or log-only) the paper runner records candidates only: no new paper buys (r003: the setting
       // _edge_live_config_ok, also in a dry-run)
-      paper: paper === null ? null : paper === 'paper' && !edgeOnly && edgeLiveCfg !== true && !logOnly,
+      // (Codex review 5) off while the real Edge AI orders run (the run's word or the settings); not known while they are not known
+      paper: paper === null || smUnknown ? null : paper !== 'paper' || edgeOnly ? false
+        : edgeLiveCfg === true || edgeLiveOn === true ? false : edgeLiveCfg === null && !!c.edgeLive ? null
+          : unk(c.paperLogOnly) ? null : !logOnly,
       pending: pend(c.strategy, c.edgeLive, c.paper),
       fromRunning: run(c.strategy, c.edgeLive, c.paper),
       ...(dry && edgeLiveCfg === true ? { dryRun: true } : {}),
@@ -222,4 +241,6 @@ export function strategyModes(
 }
 
 export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null && m.paper === null ? '확인 안 됨'
-  : m.dryRun && !m.live ? (m.paper ? '가상 매매 (dry-run)' : '주문 안 함 (dry-run)') : m.live && m.paper ? '실제+가상 매매' : m.live ? '실제 매매' : m.paper ? '가상 매매' : 'OFF');
+  : m.dryRun && !m.live ? (m.paper ? '가상 매매 (dry-run)' : '주문 안 함 (dry-run)') : m.live && m.paper ? '실제+가상 매매' : m.live ? '실제 매매'
+    // (Codex review 5) one side not known: not "OFF" / "가상 매매" from the other side alone
+    : m.live === null || m.paper === null ? '확인 안 됨' : m.paper ? '가상 매매' : 'OFF');

@@ -5,6 +5,7 @@
  *   none); a unit that enters decides the mode before an unknown switch; the running bot's 조건값 / 후보 기록만 while it runs (a
  *   조건값 change waits for the restart too); idle reasons of a unit waiting for the restart; methodBannerArgs = the card's and the
  *   tests' one path from the units + control state to the banner
+ * - [2026-12-13] type=fix - (Codex review 5) offHoldNote: the note under an OFF switch says the next start's dry-run (no exit order)
  * - [2026-12-13] type=fix - (Codex / Antigravity re-review) the banner = methodCardMode: the RUNNING bot's mode (its switches and
  *   the units entering now: 실전 / 가상 / 실전·가상 without new entries / 꺼짐 / 확인 안 됨 - no order note before it is known),
  *   the restart note = the STORED mode when it differs ('재시작 후 꺼짐 / 가상 매매 (why) / 실전 매매 ...'); the bot stopped: the
@@ -159,7 +160,9 @@ export function methodCardMode(p: { method: TradeStrategy; units: UnitInfo[]; bo
     const side = (mode === 'live_idle' ? LIVE_KEYS : PAPER_KEYS)[m].map((k) => units.find((u) => u.key === k)).filter((u): u is UnitInfo => !!u);
     const u = side.find((x) => (which === 'running' ? x.switchRunning : x.switchOn) === true) || side[0];
     // (Antigravity review 4) a unit waiting for the restart that enters nothing now says why too (its own reason, not the restart)
-    if (u && ((u.state !== 'run' && u.state !== 'pending') || (u.state === 'pending' && u.entryRunning !== true))) {
+    // (Antigravity review 5) the unit's settings block first (AUTO_SELL_MODE / limits, with 후보 기록만), then its state
+    if (u?.liveBlocked && mode === 'live_idle') idleWhy = u.liveBlocked;
+    else if (u && ((u.state !== 'run' && u.state !== 'pending') || (u.state === 'pending' && u.entryRunning !== true))) {
       const why = u.stateKo.replace(/ · 재시작.*$/, '');
       if (why && why !== '적용 대기') idleWhy = why;
     }
@@ -192,6 +195,14 @@ export function offHoldingsKo(h: ReturnType<typeof offHoldings>): string {
   return `신규 매수 안 함 · ${real} · ${paperExit ? '가상 보유분은 청산 기준으로 정리' : '가상 보유분은 그대로'}`;
 }
 
+/** [2026-12-13, Codex review 4] the note under an OFF switch (the stored settings - the switch changes only while the bot is stopped);
+ *  (review 5) the next start's dry-run sends no exit order either, as the banner says */
+export function offHoldNote(h: ReturnType<typeof offHoldings>): string {
+  if (h.realExit === null) return '보유분 처리는 서버 설정을 확인하지 못했습니다.';
+  if (!h.realExit) return '실전 보유분은 직접 관리하세요.';
+  return h.dry ? '실전 보유분 청산 주문도 나가지 않습니다 (다음 시작 dry-run).' : '실전 보유분은 봇이 청산 기준으로 매도합니다.';
+}
+
 /** [2026-12-13, Codex review 4] the card's banner input from the units and the control state - the card and the tests use this one
  *  path (the running bot's 조건값 / 후보 기록만 / holdings settings while it runs, else the stored ones) */
 export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; botRunning: boolean | null; control: Pick<ControlState, 'paperLogOnly' | 'offHolds' | 'exitWhenOff' | 'status'> }): Parameters<typeof methodCardBanner>[0] | null {
@@ -215,7 +226,8 @@ export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; 
   const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : pick === 1 && !cm.liveBlocked ? ub : ua;
   // the eyebrow: a unit waiting for the restart first (the one still running, then the one to start), else the active unit
   const all = [ua, ub, rpNormal, rpExt].filter((x): x is UnitInfo => !!x);
-  const waiting = all.find((x) => x.state === 'pending' && x.entryRunning === true) || all.find((x) => x.state === 'pending');
+  // (Antigravity review 5) the stored switches not known: no unit's restart state (as no restart note)
+  const waiting = on === null ? undefined : all.find((x) => x.state === 'pending' && x.entryRunning === true) || all.find((x) => x.state === 'pending');
   const h = offHoldings(control, m, running);
   return {
     method: m,
@@ -330,8 +342,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
     const banner = methodCardBanner(args);
     // (Codex review 4) the note under an OFF switch: what the bot does with the real holdings (the stored settings - the switch
     // changes only while the bot is stopped)
-    const hn = offHoldings(control, m, false);
-    const holdNote = hn.realExit === null ? '보유분 처리는 서버 설정을 확인하지 못했습니다.' : hn.realExit ? '실전 보유분은 봇이 청산 기준으로 매도합니다.' : '실전 보유분은 직접 관리하세요.';
+    const holdNote = offHoldNote(offHoldings(control, m, false));
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
     return (
       <div key={m} className={`unit-card m-${m} method-card mc-tone-${banner.tone}${on ? ' on' : ''}${isLiveCard ? ' live' : ''}${banner.pending ? ' pending' : ''}`}>

@@ -4,8 +4,8 @@
  *   (method switches only while r003 is stopped)
  */
 import { describe, expect, it } from 'vitest';
-import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldings, offHoldingsKo, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
-import { runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../../src/bot/shared/methodUnits';
+import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, offHoldings, offHoldingsKo, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
+import { liveNotes, runStartMs, runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../../src/bot/shared/methodUnits';
 import { strategyModeKo, strategyModes } from '../../src/bot/shared/strategy';
 
 const u = (key: UnitKey, switchOn: boolean | null): UnitInfo =>
@@ -257,5 +257,79 @@ describe('[2026-12-13] review 4: holdings, limits, running values', () => {
     expect(sm.rule).toMatchObject({ live: null });
     expect(sm.rule.dryRun).toBeUndefined();
     expect(sm.vwap.dryRun).toBeUndefined();
+  });
+});
+
+// ---- [2026-12-13] Codex / Antigravity review 5: the card and the summary (strategyModes) from the same input ----
+describe('[2026-12-13] review 5: card and summary agree', () => {
+  const both = (c: Ctl, method: 'rule' | 'edge' | 'vwap', running?: boolean | null) => {
+    const r = card(c, method, running);
+    return { ...r, summary: strategyModeKo(strategyModes(c)[method]) };
+  };
+  it('(Codex 3) live_orders.edge=true with EDGE_LIVE_ORDERS unreported: live on the card and in the summary, no paper', () => {
+    const c = { ...vwapLiveDay, edgeLive: m('true', null), status: runSt({}, { edge: true, vwap: true, vwap_refused: '' }) };
+    const r = both(c, 'edge');
+    expect(r.cm.mode).toBe('live');
+    expect(r.summary).toBe('실제 매매');
+    expect(strategyModes(c).edge.paper).toBe(false);
+  });
+  it('(Codex 4) a running bot that did not report a key the server has: unknown, not the old default', () => {
+    const nulls = Object.fromEntries(Object.entries(vwapLiveDay).map(([k, v]) => [k, { ...v, running: null }]));
+    const r = both({ ...nulls, status: { running: true, dry_run: false } as never } as never, 'rule');
+    expect(r.cm.mode).toBe('unknown');
+    expect(r.summary).toBe('확인 안 됨');
+    // only the mode reported, RULE_BUY_ENABLED not: not "실전", and a dry-run does not make it "주문 안 함"
+    const partial = { ...vwapLiveDay, ruleBuy: m('true', null), status: runSt({ dry_run: true }) };
+    expect(strategyModes(partial).rule.live).toBeNull();
+    expect(strategyModeKo(strategyModes(partial).rule)).toBe('확인 안 됨');
+    // an older server without the key keeps the old default (rule on with the normal mode)
+    const old = { ...vwapLiveDay, ruleBuy: undefined, rulePaperMode: undefined, status: runSt() };
+    expect(strategyModes(old as never).rule.live).toBe(true);
+  });
+  it('(Codex 5) a start line of an earlier run does not override this run\u2019s live_orders; liveNotes keeps this run\u2019s lines', () => {
+    const c = { ...vwapLiveDay, edgeLive: m('true'), status: runSt({}, { edge: true, vwap: true, vwap_refused: '' }) };
+    const units = unitInfos(c, true, { liveNote: { edge: 'off' } });
+    expect(units.find((x) => x.key === 'edge_live')).toMatchObject({ entryRunning: true });
+    expect(units.find((x) => x.key === 'edge_live')!.stateKo).not.toMatch(/꺼짐/);
+    const notes = [{ strategy: 'edge' as const, mode: 'live', kind: 'off', lastTs: 1_000 }];
+    expect(liveNotes(notes, 2_000)).toEqual({ edge: 'off' });
+    expect(liveNotes(notes, 2_000, 1_500)).toEqual({});
+    expect(runStartMs({ running: true, snapshot: { started_at: '2026-12-14T09:00:00' } } as never)).toBe(Date.UTC(2026, 11, 14, 0, 0, 0));
+    expect(runStartMs({ running: false } as never)).toBe(0);
+  });
+  it('(Codex 6) the note under an OFF switch says the next start\u2019s dry-run', () => {
+    expect(offHoldNote(offHoldings({ ...holds('true', 'false', 'true'), status: { running: false, desired: { dry_run: true } } as never }, 'vwap', false)))
+      .toBe('실전 보유분 청산 주문도 나가지 않습니다 (다음 시작 dry-run).');
+    expect(offHoldNote(offHoldings({ ...holds('true', 'false', 'true'), status: { running: false, desired: { dry_run: false } } as never }, 'vwap', false)))
+      .toBe('실전 보유분은 봇이 청산 기준으로 매도합니다.');
+  });
+  it('(Antigravity 1) EDGE_ONLY_MODE / AUTO_SELL_MODE not reported: Edge AI unknown, no refusal claimed', () => {
+    const edgeDay = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), edgeLive: m('true') };
+    const noPaper = { ...edgeDay, paper: m('paper', null), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    expect(unitInfos(noPaper, true).find((x) => x.key === 'edge_live')!.stateKo).not.toMatch(/봇이 실전 주문을 켜지 않음/);
+    const noAuto = { ...edgeDay, autoSell: m('all', null), status: runSt({}, null) };
+    expect(strategyModes(noAuto).edge).toMatchObject({ live: null, paper: null });
+    expect(both(noAuto, 'edge').cm.mode).not.toBe('paper');
+  });
+  it('(Antigravity 2) stored switches not known: no unit restart state in the eyebrow', () => {
+    const r = card({ ...vwapLiveDay, vwapLive: undefined, status: runSt() } as never, 'vwap');
+    expect(r.banner.eyebrow).not.toMatch(/적용 대기|재시작/);
+    expect(r.banner.pending).toBe(false);
+  });
+  it('(Antigravity 3) nothing read yet: the rule summary is 확인 안 됨, not OFF', () => {
+    expect(strategyModeKo(strategyModes({ status: { running: false, desired: { dry_run: true } } as never }).rule)).toBe('확인 안 됨');
+    expect(strategyModes({ strategy: m('normal'), ruleBuy: m('false', null), rulePaperMode: m('paper'), status: runSt() }).rule.paper).toBeNull();
+  });
+  it('(Antigravity 4) a fills-ledger refusal does not promise exits of the real holdings', () => {
+    const r = card({ ...vwapLiveDay, status: runSt({}, { edge: false, vwap: false, vwap_refused: 'fills_ledger' }) }, 'vwap');
+    expect(r.cm.liveBlocked).toMatch(/체결 장부 이상 - 실전 보유분은 봇이 청산하지 못할 수 있음/);
+    expect(r.cm.liveBlocked).not.toMatch(/실제 주문으로 청산/);
+  });
+  it('(Antigravity 5) Edge AI live switch, 후보 기록만, AUTO_SELL_MODE stop_only running / all stored: the block reason on the card', () => {
+    const c = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), edgeLive: m('true'), paperLogOnly: m('true'), autoSell: m('all', 'stop_only'),
+      status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    const r = card(c, 'edge');
+    expect(r.cm.mode).toBe('live_idle');
+    expect(r.cm.idleWhy).toMatch(/^자동 매도 방식이 all 이 아님 \(실행 중\) · 신규 매수 없음 \(후보 기록만\)/);
   });
 });

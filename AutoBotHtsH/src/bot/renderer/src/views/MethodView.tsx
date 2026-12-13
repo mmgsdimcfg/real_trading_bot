@@ -60,7 +60,7 @@ import {
   type PaperTrade,
 } from '../../../shared/paper';
 import { METHOD_FILTER_KO, METHOD_SRC_KO, filterMethodRows, methodRows, methodTotals, type MethodRow, type MethodRowFilter, type MethodTotals } from '../../../shared/methodBoard';
-import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnitsKo, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes } from '../../../shared/methodUnits';
+import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnitsKo, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes, runStartMs } from '../../../shared/methodUnits';
 
 const REFRESH_MS = 15000;
 const FILTERS: MethodRowFilter[] = ['all', 'target', 'recorded', 'active', 'holding'];
@@ -174,7 +174,9 @@ export function MethodView() {
   const modes = useMemo(() => strategyModes(control), [control]);
   const botRunning = control.status ? !!control.status.running : null;
   // what the bot itself said about its real-order strategies today (start line / block line), newest per strategy
-  const liveNote = useMemo(() => liveNotes(snap?.strategyNotes, snap?.lastLineTs || 0), [snap]);
+  // [2026-12-13, Codex review 5] only this run's lines (an earlier run of the day said what IT started with)
+  const runStart = runStartMs(control.status);
+  const liveNote = useMemo(() => liveNotes(snap?.strategyNotes, snap?.lastLineTs || 0, runStart), [snap, runStart]);
   const units = useMemo(() => unitInfos(control, botRunning, liveNow ? { dryRun: !!control.status?.dry_run, liveNote } : {}), [control, botRunning, liveNow, liveNote]);
   const edge = useSideData('edge', day, replayX, tick, hostKey);
   const vwap = useSideData('vwap', day, replayX, tick, hostKey);

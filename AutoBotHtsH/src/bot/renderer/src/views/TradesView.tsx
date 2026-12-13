@@ -46,7 +46,7 @@ import type { Trade } from '../../../shared/types';
 import { RULE_VARIANTS, rulePaperFees, type RulePaperBooks, type RuleVariant } from '../../../shared/ruleReplay';
 import { peek, put } from '../dataCache';
 import { paperKrw, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
-import { liveNotes, unitInfos } from '../../../shared/methodUnits';
+import { liveNotes, runStartMs, unitInfos } from '../../../shared/methodUnits';
 import { completedTradeRows, hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 import { tradesRowsCsv } from '../../../shared/csvExport';
 
@@ -173,7 +173,7 @@ export function TradesView() {
   // what each run unit does now, from the running bot only (the same source as the method board)
   const currentNotes = useStore((s) => s.currentTradeNotes);
   const liveNote = useMemo(() => {
-    if (status.live) return liveNotes(daySnap?.strategyNotes, daySnap?.lastLineTs || 0);
+    if (status.live) return liveNotes(daySnap?.strategyNotes, daySnap?.lastLineTs || 0, runStartMs(control.status));   // [2026-12-13] this run's lines
     if (currentNotes?.date !== status.serverDate || !currentNotes) return {};
     const started = Date.parse(control.status?.snapshot?.started_at ?? '');
     const notes = currentNotes.strategyNotes?.filter((note) => !Number.isFinite(started) || note.lastTs >= started);
