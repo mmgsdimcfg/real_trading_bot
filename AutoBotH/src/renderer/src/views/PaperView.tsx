@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex / Antigravity 8th re-review) the rule paper mode line follows strategyModes (the real rule buys
+ *   on: no new paper buy, only the open paper holdings close - was "실제 + 가상 매매 진행 중"); the restore_pending badge on every tab
  * - [2026-12-13] type=fix - (Codex 7th re-review) rule paper status restore_pending: "가상 장부를 다시 읽는 중" (not "the bot stopped")
  * - [2026-12-12] type=feat - (user) Edge AI paper trailing exits: the status line shows the rule (server status trail), a trade
  *   with a part sold before shows "(50% <price> 선매도)" next to the exit reason
@@ -66,6 +68,7 @@ import { NxtTag } from '../components/NxtTag';
 import { fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { feeLabel, pnlKrw as calcPnlKrw, pnlPct as calcPnlPct } from '../../../shared/fees';
 import { fmtKstTime } from '../../../shared/time';
+import { strategyModes } from '../../../shared/strategy';
 import {
   PAPER_EXIT_KO,
   trailRuleText,
@@ -315,15 +318,21 @@ function RulePaperBookView({ pickBook }: { pickBook: (b: PaperViewBook) => void 
   }
   const closedMeanPct = closedBuyAmt > 0 ? (closedPnl / closedBuyAmt) * 100 : undefined;
   const rulePaperMode = control.rulePaperMode;
-  const ruleBuy = control.ruleBuy;
   const runningPaper = rulePaperMode?.running === 'paper';
-  const runningLive = ruleBuy?.running === 'true';
+  // [2026-12-13] (Codex 8th re-review) what r033 does, from the same reading as the cards / the summary (strategyModes): the real
+  // rule buys on = no new paper buy, only today's open paper holdings close (make_runner live_on - also in a dry-run)
+  const ruleMode = strategyModes(control).rule;
+  const paperCloseOnly = runningPaper && ruleMode.paper === false && (ruleMode.live === true || !!ruleMode.dryRun);
   const modeText = !rulePaperMode
     ? '서버가 규칙 가상 매매 설정을 모릅니다 (서버 코드 갱신 필요)'
     : runningPaper
-      ? runningLive
-        ? '실행 중인 봇: 실제 + 가상 매매 진행 중 (가상은 같은 조건 · 주문 없음)'
-        : '실행 중인 봇: 가상 매매 진행 중 (주문 없음)'
+      ? paperCloseOnly
+        ? ruleMode.dryRun
+          ? '실행 중인 봇: 규칙 실전 매매 켜짐 (dry-run, 주문 안 함) - 신규 가상 매수 없음, 오늘 열린 가상 보유만 청산'
+          : '실행 중인 봇: 규칙 실제 매매 중 - 신규 가상 매수 없음, 오늘 열린 가상 보유만 청산'
+        : ruleMode.paper === null
+          ? '실행 중인 봇: 가상 매매 켜짐 · 신규 가상 매수 여부 확인 안 됨 (규칙 실전 매매 설정 확인 전)'
+          : '실행 중인 봇: 가상 매매 진행 중 (주문 없음)'
       : rulePaperMode.running === null
         ? `봇이 실행 중이 아닙니다 · 저장된 설정: ${rulePaperMode.effective === 'paper' ? '켜짐' : '꺼짐'}`
         : '실행 중인 봇: 규칙 가상 매매 꺼짐';
@@ -338,11 +347,18 @@ function RulePaperBookView({ pickBook }: { pickBook: (b: PaperViewBook) => void 
             </button>
           ))}
         </div>
-        <span className={`badge-mode ${runningPaper ? 'on' : ''}`}>{modeText}</span>
+        <span className={`badge-mode ${runningPaper && !paperCloseOnly ? 'on' : ''}`}>{modeText}</span>
         {sourceBadge && <span className="chip">{sourceBadge}</span>}
         {pst?.closeOnly && !stale && (
           <span className="badge-warn" title="신규 가상 매수는 멈추고 기존에 열린 규칙 가상 보유만 조건대로 청산 중입니다">
             신규 가상 매수 꺼짐 (기존 보유만 청산)
+          </span>
+        )}
+        {/* [2026-12-13, Codex 7th re-review] r033 reads the ledger again (status restore_pending): not "the bot stopped".
+            (Antigravity 8th re-review) in the toolbar: every tab (보유 / 청산 too) shows it */}
+        {pst?.restorePending && !stale && (
+          <span className="badge-warn" title="봇이 이 가상 장부를 지금 읽지 못해 1분마다 다시 읽습니다. 그동안 이 장부의 신규 가상 매수는 보류하고(다른 장부는 그 장부가 가진 종목만 매수 금지), 보유 / 손익은 마지막으로 읽은 값입니다">
+            가상 장부를 다시 읽는 중 - 보유 / 손익은 마지막으로 읽은 값
           </span>
         )}
         {rulePaperMode?.pending && <span className="badge-warn">⚠ 설정이 바뀌었습니다 → r003 재시작 후 적용</span>}
@@ -417,12 +433,6 @@ function RulePaperBookView({ pickBook }: { pickBook: (b: PaperViewBook) => void 
           <h4>
             가상 매매 대상 ({stRows.length})
             {pst && Number.isFinite(pst.asof) && <span className="muted small"> · {fmtKstTime(pst.asof)} 기준{stale ? ' (오래됨 - 봇이 멈췄거나 장외)' : ''}</span>}
-            {/* [2026-12-13, Codex 7th re-review] r033 reads the ledger again (status restore_pending): not "the bot stopped" */}
-            {pst?.restorePending && !stale && (
-              <span className="badge-warn" title="봇이 이 가상 장부를 지금 읽지 못해 1분마다 다시 읽습니다. 그동안 신규 가상 매수를 보류하고, 보유 / 손익은 마지막으로 읽은 값입니다">
-                {' '}가상 장부를 다시 읽는 중 - 보유 / 손익은 마지막으로 읽은 값
-              </span>
-            )}
           </h4>
           <div className="table-wrap">
             <ColReset cols={symCols} />

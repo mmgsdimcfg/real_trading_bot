@@ -422,6 +422,37 @@ describe('[2026-12-13] review 7: what the run said, per method and per 조건값
   });
 });
 
+describe('[2026-12-13] review 8: the card, the summary and the totals agree', () => {
+  const dryLo = { edge: false, vwap: false, vwap_refused: 'dry_run' };
+  it('(Codex 8th M2) a rule dry-run with RULE_TRADE_VARIANT and RULE_PAPER_MODE both not reported: live_idle (dry-run), as the summary', () => {
+    const c = { ...vwapLiveDay, ruleBuy: m('true'), ruleVariant: m('normal', null), rulePaperMode: m('paper', null), status: runSt({ dry_run: true }, dryLo) };
+    const r = card(c, 'rule');
+    expect(r.cm.mode).toBe('live_idle');
+    expect(r.banner.sub).toMatch(/주문 안 함 \(dry-run\)/);
+    expect(strategyModeKo(strategyModes(c).rule)).toBe('주문 안 함 (dry-run)');
+  });
+  it('(Antigravity 8th 2) a rule dry-run with RULE_TRADE_VARIANT alone not reported: the banner says dry-run', () => {
+    const c = { ...vwapLiveDay, ruleBuy: m('true'), ruleVariant: m('normal', null), status: runSt({ dry_run: true }, dryLo) };
+    const r = card(c, 'rule');
+    expect(r.cm.mode).toBe('live_idle');
+    expect(r.banner.sub).toMatch(/주문 안 함 \(dry-run\)/);
+  });
+  it('(Codex 8th L2 / Antigravity 8th 4) the Edge AI-only mode in a dry-run with EDGE_ONLY_MODE not reported: live_idle (dry-run)', () => {
+    const c = { ...vwapLiveDay, strategy: m('edge'), paper: m('paper', null), status: runSt({ dry_run: true }, null) };
+    const r = card(c, 'edge');
+    expect(r.cm.mode).toBe('live_idle');
+    expect(r.banner.sub).toMatch(/주문 안 함 \(dry-run\)/);
+    expect(strategyModeKo(strategyModes(c).edge)).toBe('주문 안 함 (dry-run)');
+  });
+  it('(Codex 8th L1) the totals count the rule trade running with its 조건값 not reported', () => {
+    const c = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), ruleBuy: m('true'), ruleVariant: m('normal', null), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    expect(card(c, 'rule').cm.mode).toBe('live');
+    const units = unitInfos(c, true);
+    expect(units.filter((u) => u.entryRunning === true).map((u) => u.key)).toEqual(['edge_paper']);   // + the rule trade (조건값 not known)
+    expect(runningUnitsKo(units)).toBe('2 / 8 (조건값 확인 안 됨)');
+  });
+});
+
 describe('[2026-12-13] review 7: the rule paper status while r033 reads its ledger again', () => {
   it('restore_pending', async () => {
     const { parseRulePaperStatus } = await import('../src/shared/ruleReplay');

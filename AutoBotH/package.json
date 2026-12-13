@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.85_006: (재검토 8) 규칙 dry-run 조건값 / RULE_PAPER_MODE 미보고 카드 dry-run 표시, Edge 단독 dry-run 판단, 실행 중 합계에 조건값 미확인 규칙 매매 포함, 가상 매매 화면 규칙 모드 문구를 카드 / 요약 판단과 맞춤(실전 켜짐 = 신규 가상 매수 없음), 다시 읽는 중 배지 모든 탭",
     "type=fix - v2.3.85_005: (자체 점검 7) 실행 중인 봇이 조건값만 보고하지 않을 때 규칙 매매가 꺼짐이면 카드도 꺼짐(dry-run 이면 신규 주문 없음), Edge AI 단독 모드는 EDGE_ONLY_MODE 미보고여도 실전 - 요약과 같게",
     "type=fix - v2.3.85_004: 매매 방식 카드 재검토 7 반영 - 규칙 조건값 미보고 시 방식 단위 판단, 규칙 가상 실전 확정 시 없음, VWAP 장부 경고 유지, 가상 장부 다시 읽는 중 표시 (Method cards review 7: rule mode without the variant, rule paper off by real buys, VWAP ledger warning kept, rule paper book re-read note)",
     "type=fix - v2.3.85_003: 매매 방식 카드 재검토 6 반영 - VWAP 장부 거부 경고 우선, 실전 확인 시 가상 신규 매수 없음 확정, 반대쪽 미확인은 확인 안 됨, 현재 실행 로그만 (Method cards review 6: ledger refusal first, paper settled off by confirmed live orders, unknown other side, this run's lines only)",
@@ -366,7 +367,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "005",
+    "buildNumber": "006",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

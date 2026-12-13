@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex / Antigravity 8th re-review) a rule mode settled without the 조건값 (real buys on / dry-run) is
+ *   methodRunning false too; the dry-run reason of a rule live unit whose 조건값 was not reported; the Edge AI-only switches by
+ *   TRADING_STRATEGY_MODE alone; runningUnitsKo counts the rule trade running with its 조건값 not reported
  * - [2026-12-13] type=fix - (self-check 7) the Edge AI-only mode needs only TRADING_STRATEGY_MODE reported (its real orders / no
  *   paper whatever EDGE_ONLY_MODE says, as the summary); rule live units say a dry-run run (methodDryRun)
  * - [2026-12-13] type=fix - (Codex / Antigravity 7th re-review) rule units: methodRunning (the rule trade's mode in the running bot
@@ -295,13 +298,18 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
       const mKeys = keys.filter((k) => k !== 'ruleVariant');
       methodRunning = botRunning === true && runningKnown(c, mKeys) && (!lk || !!c[lk]) ? (mode === 'live' ? r.live : r.paper) : null;
       if (entryRunning === null && methodRunning === false) entryRunning = false;     // neither 조건값 enters
+      // (Codex / Antigravity 8th re-review) the mode settled without the 조건값 (the real rule buys on: no paper buy, also in a
+      // dry-run) is the method's answer too
+      if (methodRunning === null && entryRunning === false) methodRunning = false;
     }
     if (variant && entryRunning !== null) entryRunning = entryRunning && variantRunning === variant;
     // Edge AI real orders beside the rule trade need the Edge AI trade itself on in the running bot (r003 _edge_live_config_ok)
     // (review 5) not when the run itself said its real Edge AI orders are on (live_orders.edge)
     if (key === 'edge_live' && entryRunning && !edgeOnlyRunning && !loEdge && c.paper && c.paper.running !== 'paper') entryRunning = false;
     const { switchOn, locked } = sw[key];
-    const swKeys = variant && mode === 'paper' ? (['strategy', 'rulePaperMode', 'ruleVariant', 'ruleBuy'] as const) : switchKeys[method];
+    // (Antigravity 8th re-review) the Edge AI-only mode: its switches follow TRADING_STRATEGY_MODE alone (unitSwitches edgeOnly)
+    const swKeys: readonly ModeKey[] = variant && mode === 'paper' ? ['strategy', 'rulePaperMode', 'ruleVariant', 'ruleBuy']
+      : method === 'edge' && edgeOnlyRunning ? ['strategy'] : switchKeys[method];
     const switchRunning = swRun && runningKnown(c, swKeys) && swKeys.some((k) => !!c[k]) ? swRun[key].switchOn : null;
     let state: UnitState;
     if (botRunning === null) state = 'unknown';
@@ -324,7 +332,9 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     // [2026-12-13, Codex re-review] dry-run (strategyModes: no real order in any method): the live unit says so
     // (the VWAP live unit says it in liveBlocked)
     if (mode === 'live' && method !== 'vwap') {
-      const runDry = botRunning === true && !!r.dryRun && switchRunning === true;
+      // (Antigravity 8th re-review) the rule live unit whose 조건값 alone was not reported: the dry-run of its method (methodRunning
+      // false only by the dry-run here - r.dryRun = the real rule buys on)
+      const runDry = botRunning === true && !!r.dryRun && (switchRunning === true || (!!variant && switchRunning === null && methodRunning === false));
       const nextDry = !!s.dryRun && switchOn === true;
       if (state === 'stop' && (runDry || nextDry)) stateKo = runDry ? '주문 안 함 (dry-run)' : '주문 안 함 (다음 시작 dry-run)';
       else if (state === 'pending' && !entryRunning && runDry) stateKo = '주문 안 함 (dry-run) · 재시작 후 실제 주문';
@@ -438,8 +448,12 @@ export function activeRuleUnit(c: Pick<ControlState, 'ruleVariant'>, botRunning:
 export const runningUnits = (units: UnitInfo[]): number => units.filter((u) => u.entryRunning === true).length;
 /** [2026-12-13, Codex re-review] "n / total", or '확인 불가' when no unit's state is known (the running bot's snapshot is not there
  *  yet - 0 would read as "nothing runs") */
-export const runningUnitsKo = (units: UnitInfo[]): string =>
-  units.length && units.every((u) => u.state === 'unknown') ? '확인 불가' : `${runningUnits(units)} / ${units.length}`;
+/** (Codex 8th re-review) the rule trade running with its 조건값 not reported: one of its units enters, which one is not known */
+export const runningUnitsKo = (units: UnitInfo[]): string => {
+  if (units.length && units.every((u) => u.state === 'unknown' && u.methodRunning !== true)) return '확인 불가';
+  const vu = units.some((u) => u.entryRunning === null && u.methodRunning === true);
+  return vu ? `${runningUnits(units) + 1} / ${units.length} (조건값 확인 안 됨)` : `${runningUnits(units)} / ${units.length}`;
+};
 
 // ---- per-method target symbols ------------------------------------------------------------------------------------------------
 export const METHOD_TARGET_KEYS: Record<TradeStrategy, string> = { rule: 'RULE_TARGET_CODES', edge: 'EDGE_TARGET_CODES', vwap: 'VWAP_TARGET_CODES' };
