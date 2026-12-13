@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseRulePaperStatus, parseRuleReplay, rulePaperFees, rulePaperPositions } from '../src/shared/ruleReplay';
+import { RULE_PAPER_STAGE_KO, parseRulePaperStatus, parseRuleReplay, rulePaperFees, rulePaperPositions } from '../src/shared/ruleReplay';
 import { kstToEpoch } from '../src/shared/time';
 
 describe('rule paper replay ledgers', () => {
@@ -62,5 +62,12 @@ describe('rule paper replay ledgers', () => {
     expect(st).toMatchObject({ date: '20261211', variant: 'extended', closeOnly: true, open: 1, entries: 2, exits: 1, realizedPnlKrw: 1050 });
     expect(st?.symbols[0]).toMatchObject({ code: '005930', price: 10400, stage: 'held', position: true });
     expect(parseRulePaperStatus('not-json')).toBeNull();
+  });
+});
+
+describe('[2026-12-13] rule paper stages', () => {
+  it('names a symbol another paper book holds (r033 held_other_book) apart from a holding of this book', () => {
+    expect(RULE_PAPER_STAGE_KO.held_other_book).toBe('다른 가상 장부 보유 중');
+    expect(RULE_PAPER_STAGE_KO.held_other_book).not.toBe(RULE_PAPER_STAGE_KO.held);
   });
 });

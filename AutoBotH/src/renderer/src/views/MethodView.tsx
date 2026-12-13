@@ -60,7 +60,7 @@ import {
   type PaperTrade,
 } from '../../../shared/paper';
 import { METHOD_FILTER_KO, METHOD_SRC_KO, filterMethodRows, methodRows, methodTotals, type MethodRow, type MethodRowFilter, type MethodTotals } from '../../../shared/methodBoard';
-import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnits, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes } from '../../../shared/methodUnits';
+import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnitsKo, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes } from '../../../shared/methodUnits';
 
 const REFRESH_MS = 15000;
 const FILTERS: MethodRowFilter[] = ['all', 'target', 'recorded', 'active', 'holding'];
@@ -289,7 +289,7 @@ export function MethodView() {
             <b>종합 현황</b>
           </div>
           <p className="uc-state">
-            실행 중 {runningUnits(units)} / {units.length}
+            실행 중 {runningUnitsKo(units)}
           </p>
         </div>
         {units.map((u) => (
@@ -392,13 +392,13 @@ function CommonPanel(props: {
     const real = TRADE_STRATEGIES.reduce((a, s) => ({ buys: a.buys + tb[s].buys, sells: a.sells + tb[s].sells, pnl: a.pnl + tb[s].realizedKrw, hold: a.hold + tb[s].holding }), { buys: 0, sells: 0, pnl: 0, hold: 0 });
     const paper = (['edge', 'vwap'] as const).reduce((a, s) => ({ buys: a.buys + tb[s].paperBuys, sells: a.sells + tb[s].paperSells, hold: a.hold + tb[s].paperHolding, net: a.net + rowsBy[s].reduce((x, r) => x + r.paperNetPct, 0) }), { buys: 0, sells: 0, hold: 0, net: 0 });
     const lastTs = Math.max(0, ...TRADE_STRATEGIES.map((s) => props.lastTsBy[s]));
-    const nRun = runningUnits(props.units);
+    const nRun = runningUnitsKo(props.units);
     return (
       <div className="method-sum common">
         <div className="ms-box">
           <b>종합 현황 ({dayKo})</b>
           {item('모드', '여섯 방식 합계', '실제 매매와 가상 매매는 더하지 않고 따로 보여 줍니다')}
-          {item('상태', `실행 중 ${nRun} / ${props.units.length}`, '실행 중인 봇이 신규 진입을 확인해 준 방식 수')}
+          {item('상태', `실행 중 ${nRun}`, '실행 중인 봇이 신규 진입을 확인해 준 방식 수')}
           {item('대상', `감시 ${props.watched}종목`, 'r003 이 감시하는 종목 (방식이 겹쳐도 한 번만 셉니다)')}
           {item(`${dayKo} 실전`, <>매수 {real.buys} · 매도 {real.sells} · 보유 {real.hold}</>, '실제 체결 (봇 거래 로그 기준, 규칙 · Edge AI · VWAP 합)')}
           {item(`실현 손익 (실전${props.net ? ', 제세금 포함' : ''})`, <span className={pnlClass(real.sells ? real.pnl : undefined)}>{real.sells ? fmtKrw(real.pnl) : '-'}</span>, `실제 매매의 실현 손익 합 (가상 매매와 더하지 않습니다)${props.net ? ` - ${feeLabel()} 차감` : ''}`)}
@@ -515,7 +515,7 @@ function Overview(props: {
   const watched = all.filter((c) => c.watched).length;
   const real = TRADE_STRATEGIES.reduce((a, s) => ({ buys: a.buys + tb[s].buys, sells: a.sells + tb[s].sells, pnl: a.pnl + tb[s].realizedKrw, hold: a.hold + tb[s].holding }), { buys: 0, sells: 0, pnl: 0, hold: 0 });
   const paper = (['edge', 'vwap'] as const).reduce((a, s) => ({ buys: a.buys + tb[s].paperBuys, sells: a.sells + tb[s].paperSells, hold: a.hold + tb[s].paperHolding, net: a.net + rowsBy[s].reduce((x, r) => x + r.paperNetPct, 0) }), { buys: 0, sells: 0, hold: 0, net: 0 });
-  const nRun = runningUnits(props.units);
+  const nRun = runningUnitsKo(props.units);
   const th = (i: number, label: string, cls = '', title?: string) => (
     <th className={cls} title={title}>
       {label}
@@ -527,7 +527,7 @@ function Overview(props: {
       <div className="method-sum">
         <div className="ms-box run">
           <b title="실행 중인 봇이 신규 진입을 확인해 준 실행 단위 수">
-            실행 중인 매매 방식 {nRun} / {props.units.length}
+            실행 중인 매매 방식 {nRun}
           </b>
           {props.units.map((u) => (
             <span key={u.key} className={`run-chip ust-${u.state}`} title={u.stateKo}>

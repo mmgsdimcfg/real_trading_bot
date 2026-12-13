@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.65_001: (Codex / Antigravity 3차 재검토) 매매 방식 카드 배너 = 실행 중인 봇의 스위치와 신규 진입 기준 (확인 전 '확인 안 됨', 주문 안내 없음), 재시작 문구는 저장값 기준 ('재시작 후 꺼짐 / 가상 매매 (사유) / 실전 매매'), dry-run 은 규칙 / Edge AI / VWAP 공통 '주문 안 함', 봇이 알려 준 live_orders 참 / 거짓 우선, 봇 정지 중 지난 실행의 VWAP 실주문 거부(체결 장부 / 설정) 안내, VWAP 가상 전환 안내에 신규 매수(가상)와 실전 보유분 청산(실제 주문) 구분, 실행 중 단위 '확인 불가', 단계 '다른 가상 장부 보유 중'",
     "type=fix - v1.1.64_005: VWAP / 매매 방식 카드 재검토 반영 - 카드 배너의 실전 / 가상과 주문 안내는 실행 중인 봇 기준(저장 스위치와 다르면 '재시작 후 가상 / 실전 매매'), VWAP 실주문 거부 사유 표시(dry-run / 체결 장부 / 한도 설정), 다음 시작이 dry-run 이면 VWAP 가상으로 표시, 스냅샷 없는 실행 중 봇은 모든 방식 확인 불가 (연결된 AutoBot 업데이트 필요)",
     "type=fix - v1.1.64_004: VWAP 실전 / 가상 표시 재검토 반영 - 봇 실행 중에는 실행값으로 판정해 실주문이 나가는 동안 자동 매도 방식 저장값만 바꿔도 '실전'(재시작 대기) 유지, 설정으로 꺼진 실전을 다시 켜면 '재시작 후 켜짐' 표시, dry-run 사유는 실행 설정이 실전을 허용했을 때만, 자동 매도 방식 미보고 시 요약도 '확인 안 됨'",
     "type=fix - v1.1.64_003: VWAP 실전 / 가상 표시 재검토 반영 - 실전 스위치가 켜져 있어도 자동 매도 방식이 all 이 아니거나 봇이 실주문을 켜지 않았으면(dry-run / 체결 장부, r003 실행 스냅샷 live_orders) 제어 카드와 요약을 '가상 매매'로 표시하고 사유를 보여 줌, 자동 매도 방식 변경도 재시작 대기로 표시, 봇이 그 값을 보고하지 않으면 확인 불가 (연결된 AutoBot 업데이트 필요)",
@@ -350,7 +351,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.64",
+  "version": "1.1.65",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -404,7 +405,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "005",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

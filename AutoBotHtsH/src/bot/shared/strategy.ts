@@ -7,6 +7,10 @@
  * - [2026-12-01] type=fix - sideExitKo names a method's hand sale '직접 매도' (매매 결과: 매도 조건 "-", 조건별 손익 "알 수 없음")
  * - [2026-12-12] type=change - (user "가상 or 실전 하나만") rule / VWAP paper = off while their real orders are on (the server's paper
  *   books buy nothing new then, as Edge AI): rule.paper needs RULE_BUY_ENABLED off, vwap.paper needs the VWAP real orders off
+ * - [2026-12-13] type=fix - (Codex re-review) dry-run is decided here for all three methods (running: the snapshot's dry_run, stopped:
+ *   the next start's r003.env): no real order (live=false, dryRun) - the paper side keeps what the server's paper books do (they
+ *   follow the real-order settings, not the dry-run); the running r003's own live_orders.vwap / .edge (both values) win over
+ *   the settings; strategyModeKo says '주문 안 함 (dry-run)'
  * - [2026-12-07] type=feat - (user "실매수와 가상 병행") VWAP real orders on no longer turn the VWAP paper mode off (r029 runs
  *   the paper book beside them): vwap.paper = VWAP trade on; strategyModeKo says '실제+가상 매매' when both run
  */
@@ -102,6 +106,8 @@ export interface StrategyModeInfo {
   pending: boolean;
   /** from the running bot (false = the bot is not running / unknown: the stored settings) */
   fromRunning: boolean;
+  /** [2026-12-13] the settings would place real orders, but the run (or the next start) is a dry-run: no order at all */
+  dryRun?: boolean;
 }
 type Mode = { effective: string; running: string | null; pending: boolean } | undefined;
 const val = (m: Mode): string | null => (m ? m.running ?? m.effective : null);
@@ -132,50 +138,58 @@ export function strategyModes(
   const logOnly = val(c.paperLogOnly) === 'true';
   const vwapMode = val(c.vwapMode);
   const vwapLive = val(c.vwapLive);
+  // [2026-12-13, Codex re-review] dry-run, the same for every method: the running r003's own (snapshot dry_run; an older snapshot
+  // without live_orders too), else the next start's (r003.env, status.desired) - no real order goes out then
+  const dry = botRun ? st?.dry_run === true : st?.desired?.dry_run === true;
+  // the running r003's own word on its real side orders (snapshot.live_orders): both values win over the settings
+  const lo = botRun ? st?.snapshot?.live_orders : undefined;
   // [2026-11-28, Codex review] Edge AI real orders beside the rule trade need the Edge AI trade itself on (EDGE_ONLY_MODE
   // paper; r003 _edge_live_config_ok): a real-orders flag left stored while the method is off places no order
-  const edgeLiveOn = edgeOnly ? true : edgeLive === null ? null : edgeLive === 'true' && normal !== false && paper !== 'off';
+  const edgeLiveCfg = edgeOnly ? true : edgeLive === null ? null : edgeLive === 'true' && normal !== false && paper !== 'off';
+  const edgeLiveOn = dry ? false : !edgeOnly && typeof lo?.edge === 'boolean' ? lo.edge : edgeLiveCfg;
   // [2026-12-13, Codex review] new VWAP real buys also need AUTO_SELL_MODE=all (r003 _vwap_live_config_ok; `r016 unset` can leave
   // the switch on with the mode back at its default): otherwise the server buys on paper (unknown key = as before)
   const autoSell = val(c.autoSell);
   // [2026-12-13, Codex re-review] the running bot reported the other VWAP keys but not AUTO_SELL_MODE: not known (not the stored one)
-  const autoSellUnknown = !!c.autoSell && c.autoSell.running === null && run(c.strategy, c.vwapMode, c.vwapLive);
-  // [2026-12-13, Codex re-review] the running r003 said it did not start the real VWAP orders (dry-run / fills ledger:
-  // status.snapshot.live_orders.vwap=false) - the VWAP paper book buys then (r029 make_runner live_on)
-  // (re-review) a snapshot without live_orders (an older r003) of a dry-run run: no real order either
-  const lo = st?.snapshot?.live_orders;
-  const vwapRunRefused = botRun && (lo?.vwap === false || (typeof lo?.vwap !== 'boolean' && st?.dry_run === true));
-  // (re-review) the bot is stopped and its next start is a dry-run (r003.env R003_DRY_RUN): the real VWAP orders will not run
-  const nextDry = !botRun && st?.desired?.dry_run === true;
-  // (re-review) the bot's own word wins over an unreported AUTO_SELL_MODE; that unknown also leaves the paper side unknown
-  const vwapLiveOn = vwapLive === null || vwapMode === null ? null
-    : vwapRunRefused || nextDry || opts.vwapOff ? false
-      : autoSellUnknown ? null
-        : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all');
-  const ruleLive = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
+  // (re-review 3) only while the bot may run (a stopped bot's running values say nothing)
+  const autoSellUnknown = st?.running !== false && !!c.autoSell && c.autoSell.running === null && run(c.strategy, c.vwapMode, c.vwapLive);
+  const vwapLiveCfg = vwapLive === null || vwapMode === null ? null
+    : autoSellUnknown ? null
+      : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all');
+  // (re-review) a refusal the caller knows a restart keeps (methodUnits: fills ledger / settings limits of the run) - vwapOff
+  const vwapLiveOn = dry ? false : typeof lo?.vwap === 'boolean' ? lo.vwap : vwapLiveCfg !== null && opts.vwapOff ? false : vwapLiveCfg;
+  const ruleLiveCfg = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
+  const ruleLive = dry && ruleLiveCfg !== false ? false : ruleLiveCfg;
   return {
     rule: {
       live: ruleLive,
-      // [2026-12-12] (user) one of the two: with the real rule buys on the paper book buys nothing new (r033 make_runner live_on)
-      paper: edgeOnly ? false : rulePaper === null ? false : rulePaper === 'paper' && ruleLive !== true,
+      // [2026-12-12] (user) one of the two: with the real rule buys on the paper book buys nothing new (r033 make_runner live_on -
+      // the setting, also in a dry-run)
+      paper: edgeOnly ? false : rulePaper === null ? false : rulePaper === 'paper' && ruleLiveCfg !== true,
       pending: pend(c.strategy, c.ruleBuy, c.rulePaperMode),
       fromRunning: run(c.strategy, c.ruleBuy, c.rulePaperMode),
+      ...(dry && ruleLiveCfg !== false ? { dryRun: true } : {}),
     },
     edge: {
       live: edgeLiveOn,
-      // with real orders on (or log-only) the paper runner records candidates only: no new paper buys
-      paper: paper === null ? null : paper === 'paper' && !edgeOnly && edgeLiveOn !== true && !logOnly,
+      // with real orders on (or log-only) the paper runner records candidates only: no new paper buys (r003: the setting
+      // _edge_live_config_ok, also in a dry-run)
+      paper: paper === null ? null : paper === 'paper' && !edgeOnly && edgeLiveCfg !== true && !logOnly,
       pending: pend(c.strategy, c.edgeLive, c.paper),
       fromRunning: run(c.strategy, c.edgeLive, c.paper),
+      ...(dry && edgeLiveCfg !== false ? { dryRun: true } : {}),
     },
     vwap: {
       live: vwapLiveOn,
-      // [2026-12-12] (user "가상 or 실전 하나만") real VWAP orders on -> no new paper buys (r029 make_runner live_on; was 12-07 병행)
-      paper: vwapMode === null || (vwapLiveOn === null && autoSellUnknown) ? null : vwapMode === 'paper' && vwapLiveOn !== true,
+      // [2026-12-12] (user "가상 or 실전 하나만") real VWAP orders on -> no new paper buys (r029 make_runner live_on = what the run
+      // really started: a dry-run / refused run buys on paper)
+      paper: vwapLiveOn === true ? false : vwapMode === null || (vwapLiveOn === null && autoSellUnknown) ? null : vwapMode === 'paper',
       pending: pend(c.vwapMode, c.vwapLive, c.autoSell),
       fromRunning: run(c.vwapMode, c.vwapLive, c.autoSell),
+      ...(dry && vwapLiveCfg !== false ? { dryRun: true } : {}),
     },
   };
 }
 
-export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null && m.paper === null ? '확인 안 됨' : m.live && m.paper ? '실제+가상 매매' : m.live ? '실제 매매' : m.paper ? '가상 매매' : 'OFF');
+export const strategyModeKo = (m: StrategyModeInfo): string => (m.live === null && m.paper === null ? '확인 안 됨'
+  : m.dryRun && !m.live ? (m.paper ? '가상 매매 (dry-run)' : '주문 안 함 (dry-run)') : m.live && m.paper ? '실제+가상 매매' : m.live ? '실제 매매' : m.paper ? '가상 매매' : 'OFF');

@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex / Antigravity re-review) the banner = methodCardMode: the RUNNING bot's mode (its switches and
+ *   the units entering now: 실전 / 가상 / 실전·가상 without new entries / 꺼짐 / 확인 안 됨 - no order note before it is known),
+ *   the restart note = the STORED mode when it differs ('재시작 후 꺼짐 / 가상 매매 (why) / 실전 매매 ...'); the bot stopped: the
+ *   stored mode (+ the last run's refusal of the real VWAP orders); the eyebrow names a unit waiting for the restart first
  * - [2026-12-12] type=change - (user "가상 or 실전 하나만", as the Edge AI trade) rule / VWAP 실전 = real orders only (the server's
  *   paper book buys nothing new then): '실전+가상' -> '실전', headline 실전 매매; the rule card shows 매매 above 조건값
  * - [2026-12-11] type=style - B안 카드 상단 모드 배너(실전 주황 · 가상 파랑 · 꺼짐 회색 빗금) + 자동매매 필 스위치 + 2열 라디오 선택 버튼으로 개편
@@ -23,6 +27,10 @@ const PAIR_KO: Record<TradeStrategy, [string, string]> = { rule: ['Normal', 'Ext
 const PAIR_LABEL: Record<TradeStrategy, string> = { rule: '조건값', edge: '매매', vwap: '매매' };
 
 export type MethodBannerTone = 'live' | 'paper' | 'off';
+/** what a method does: real orders / paper buys / its live or paper switch on without new entries (dry-run, log-only, the bot
+ *  said it stopped buying ...) / off / the running bot did not report (unknown) / not read yet (loading) */
+export type MethodRunMode = 'live' | 'paper' | 'live_idle' | 'paper_idle' | 'off' | 'unknown' | 'loading';
+const AFTER_KO: Record<MethodRunMode, string> = { live: '실전 매매', paper: '가상 매매', live_idle: '실전 (신규 주문 없음)', paper_idle: '가상 (신규 매수 없음)', off: '꺼짐', unknown: '', loading: '' };
 
 export interface MethodCardBanner {
   tone: MethodBannerTone;
@@ -32,104 +40,133 @@ export interface MethodCardBanner {
   pending: boolean;
 }
 
-/** [2026-12-11] derive the top banner copy and tone for a method card */
+/** [2026-12-11] derive the top banner copy and tone for a method card ([2026-12-13] from methodCardMode) */
 export function methodCardBanner(params: {
   method: TradeStrategy;
-  on: boolean | null;
-  isLive: boolean;
+  mode: MethodRunMode;
+  /** the mode is the running bot's (' 중' on the headline) */
+  running: boolean;
   isExt: boolean;
-  rulePaperOn: boolean;
   paperLogOnly: boolean;
+  /** the unit whose state the eyebrow shows */
   state: UnitInfo | null;
   unitLock: string;
-  /** [2026-12-13] the real-order switch is on but the method buys on paper (why) */
+  /** [2026-12-13] the real-order switch is on but the method buys on paper (why, and what happens to the orders) */
   liveBlocked?: string;
-  /** [2026-12-13] the running bot trades the other mode than the stored switches: what the restart turns it to ('실전' / '가상') */
+  /** [2026-12-13] the stored mode when the restart changes it ('가상 매매 (why)' / '실전 매매' / '꺼짐' ...) */
   afterRestart?: string;
+  /** [2026-12-13] bot stopped: the last run refused the real orders */
+  lastRun?: string;
+  /** [2026-12-13] live_idle / paper_idle: why no new entries (the unit's state: '주문 안 함 (dry-run)' ...) */
+  idleWhy?: string;
 }): MethodCardBanner {
-  const { method, on, isLive, isExt, paperLogOnly, state, unitLock, liveBlocked, afterRestart } = params;
-  const tone: MethodBannerTone = !on ? 'off' : isLive ? 'live' : 'paper';
-  const pending = state?.state === 'pending';
-  const statusText =
-    on === null
-      ? '확인 중'
-      : on === false
-        ? pending && state
-          ? state.stateKo
-          : '정지'
-        : state
-          ? state.stateKo
-          : '실행 중';
+  const { method, mode, running, isExt, paperLogOnly, state, unitLock, liveBlocked, afterRestart, lastRun, idleWhy } = params;
+  const tone: MethodBannerTone = mode === 'live' || mode === 'live_idle' ? 'live' : mode === 'paper' || mode === 'paper_idle' ? 'paper' : 'off';
+  const pending = state?.state === 'pending' || !!afterRestart;
+  // a restart change: the eyebrow says it waits (the sub says to what) - not one unit's own "재시작 후 꺼짐" beside it
+  const statusText = mode === 'loading' ? '확인 중' : mode === 'unknown' ? '확인 안 됨'
+    : afterRestart ? `${mode === 'off' ? '정지' : '실행 중'} · 재시작 대기` : state ? state.stateKo : mode === 'off' ? '정지' : '실행 중';
   const eyebrow = `${METHOD_KO[method]} · ${statusText}${unitLock ? ` · ${unitLock}` : ''}`;
-
-  if (on === null) {
-    return { tone, eyebrow, headline: '확인 중', sub: '서버 상태를 불러오는 중입니다', pending };
-  }
-  if (on === false) {
-    return { tone, eyebrow, headline: '꺼짐', sub: '신규 매수도, 보유분 매도도 하지 않음', pending };
-  }
-
-  const runningSuffix = !state || state.state === 'run' ? ' 중' : '';
-  // [2026-12-12] (user) one of the two: 실전 runs no paper buys beside it (rulePaperOn kept in the params for callers)
-  const headline = isLive ? `실전 매매${runningSuffix}` : `가상 매매${runningSuffix}`;
-
+  const after = afterRestart ? ` · 재시작 후 ${afterRestart}` : '';
+  if (mode === 'loading') return { tone, eyebrow, headline: '확인 중', sub: '서버 상태를 불러오는 중입니다', pending };
+  // [2026-12-13, Codex re-review] the bot runs but did not report its settings: nothing is claimed, no order note
+  if (mode === 'unknown') return { tone, eyebrow, headline: '확인 안 됨', sub: '실행 중인 봇의 설정을 아직 확인하지 못했습니다 (주문 여부 확인 전)', pending };
+  if (mode === 'off') return { tone, eyebrow, headline: '꺼짐', sub: `신규 매수도, 보유분 매도도 하지 않음${after}`, pending };
   const variantSuffix = method === 'rule' ? ` · 조건값 ${isExt ? 'Extended' : 'Normal'}` : '';
-  const sub = isLive
+  const suffix = running && (mode === 'live' || mode === 'paper') ? ' 중' : '';
+  // [2026-12-12] (user) one of the two: 실전 runs no paper buys beside it
+  const headline = mode === 'live' || mode === 'live_idle' ? `실전 매매${suffix}` : `가상 매매${suffix}`;
+  const logOnly = method === 'edge' && paperLogOnly;
+  const sub = mode === 'live'
     ? `실제 계좌로 주문합니다${variantSuffix}`
-    : liveBlocked
-      ? `실전 스위치 켜짐 · ${liveBlocked}`
-      : method === 'edge' && paperLogOnly
-      ? '신호 후보만 기록합니다'
-      : `실제 주문 없이 기록만 합니다${variantSuffix}`;
-
-  return { tone, eyebrow, headline, sub: afterRestart ? `${sub} · 재시작 후 ${afterRestart} 매매` : sub, pending };
+    : mode === 'live_idle'
+      ? `실전 스위치 켜짐 · ${idleWhy || '신규 실제 주문 없음'}${variantSuffix}`
+      : liveBlocked
+        ? `실전 스위치 켜짐 · ${liveBlocked}`
+        : logOnly
+          ? '신호 후보만 기록합니다'
+          : mode === 'paper_idle'
+            ? `${idleWhy || '가상 신규 매수 없음'}${variantSuffix}`
+            : `실제 주문 없이 기록만 합니다${variantSuffix}`;
+  return { tone, eyebrow, headline, sub: `${sub}${lastRun ? ` · ${lastRun}` : ''}${after}`, pending };
 }
 
-/** [2026-12-13, Codex re-review] the banner's mode: what the RUNNING bot does (a unit entering new positions now), else the stored
- *  switches; afterRestart = the stored mode when it differs ('실전' / '가상'); liveBlocked = VWAP / Edge live switch on but paper */
-export function methodCardMode(p: {
-  method: TradeStrategy;
-  on: boolean | null;
-  pick: 0 | 1 | null;
-  ruleMode: 'live' | 'paper' | null;
-  botRunning: boolean | null;
-  ua: UnitInfo;
-  ub: UnitInfo;
-  rpNormal?: UnitInfo;
-  rpExt?: UnitInfo;
-}): { isLive: boolean; afterRestart?: string; liveBlocked?: string } {
-  const { method: m, on, pick, ruleMode, botRunning, ua, ub, rpNormal, rpExt } = p;
-  const liveBlocked = m !== 'rule' && pick === 1 ? ub.liveBlocked : undefined;
-  const runLive = (m === 'rule' ? [ua, ub] : [ub]).some((u) => u.entryRunning === true);
-  const runPaper = (m === 'rule' ? [rpNormal, rpExt] : [ua]).some((u) => u?.entryRunning === true);
-  const storedLive = m === 'rule' ? ruleMode === 'live' : pick === 1 && !liveBlocked;
-  const runKnown = botRunning === true && (runLive || runPaper);
-  const isLive = runKnown ? runLive : storedLive;
-  const afterRestart = on && runKnown && isLive !== storedLive ? (storedLive ? '실전' : '가상') : undefined;
-  return { isLive, ...(afterRestart ? { afterRestart } : {}), ...(liveBlocked ? { liveBlocked } : {}) };
+const LIVE_KEYS: Record<TradeStrategy, UnitKey[]> = { rule: ['rule_normal', 'rule_ext'], edge: ['edge_live'], vwap: ['vwap_live'] };
+const PAPER_KEYS: Record<TradeStrategy, UnitKey[]> = { rule: ['rule_normal_paper', 'rule_ext_paper'], edge: ['edge_paper'], vwap: ['vwap_paper'] };
+
+/** [2026-12-13, Codex / Antigravity re-review] a method's mode from one side of the units: 'stored' (switchOn / entryStored - what
+ *  the next start does) or 'running' (switchRunning / entryRunning - what the running bot does) */
+export function methodRunMode(units: UnitInfo[], m: TradeStrategy, which: 'stored' | 'running'): MethodRunMode {
+  const { on, pick } = methodState(units, m, which);
+  if (on === null) return which === 'running' ? 'unknown' : 'loading';
+  const pickU = (keys: UnitKey[]) => keys.map((k) => units.find((u) => u.key === k)).filter((u): u is UnitInfo => !!u);
+  const L = pickU(LIVE_KEYS[m]);
+  const P = pickU(PAPER_KEYS[m]);
+  const ent = (u: UnitInfo) => (which === 'stored' ? u.entryStored : u.entryRunning);
+  if (L.some((u) => ent(u) === true)) return 'live';
+  if (P.some((u) => ent(u) === true)) return 'paper';
+  if (!on) return 'off';
+  const liveSide = m === 'rule' ? ruleModeOf(units, which) === 'live' : pick === 1;
+  const side = liveSide ? L : P;
+  // the switch side did not say whether it enters: the running bot = unknown, the stored one = the switch (as before)
+  if (side.some((u) => ent(u) === null)) return which === 'running' ? 'unknown' : liveSide ? 'live' : 'paper';
+  return liveSide ? 'live_idle' : 'paper_idle';
 }
 
-/** the method's on state and which of its two units is on (null = not known) */
-export function methodState(units: UnitInfo[], m: TradeStrategy): { on: boolean | null; pick: 0 | 1 | null } {
+/** [2026-12-13, Codex re-review] the banner's mode: what the RUNNING bot does while it runs, else the stored mode; afterRestart = the
+ *  stored mode when it differs (with why the next start buys VWAP on paper); liveBlocked = VWAP live switch on but paper now */
+export function methodCardMode(p: { method: TradeStrategy; units: UnitInfo[]; botRunning: boolean | null }): {
+  mode: MethodRunMode;
+  running: boolean;
+  afterRestart?: string;
+  liveBlocked?: string;
+  lastRun?: string;
+  idleWhy?: string;
+} {
+  const { method: m, units, botRunning } = p;
+  const lu = m === 'rule' ? undefined : units.find((u) => u.key === LIVE_KEYS[m][0]);
+  const stored = methodRunMode(units, m, 'stored');
+  const running = botRunning === true;
+  const mode = running ? methodRunMode(units, m, 'running') : stored;
+  const changes = running && mode !== 'unknown' && stored !== 'loading' && mode !== stored;
+  const afterRestart = changes ? `${AFTER_KO[stored]}${stored === 'paper' && lu?.liveBlockedNext ? ` (${lu.liveBlockedNext})` : ''}` : undefined;
+  const liveBlocked = mode === 'paper' ? lu?.liveBlocked : undefined;
+  const lastRun = !running && mode === 'live' ? lu?.lastRunNote : undefined;
+  // live_idle / paper_idle: the switch side's unit says why it enters nothing (dry-run, the bot's own block line ...)
+  let idleWhy: string | undefined;
+  if (mode === 'live_idle' || mode === 'paper_idle') {
+    const which = running ? 'running' : 'stored';
+    const side = (mode === 'live_idle' ? LIVE_KEYS : PAPER_KEYS)[m].map((k) => units.find((u) => u.key === k)).filter((u): u is UnitInfo => !!u);
+    const u = side.find((x) => (which === 'running' ? x.switchRunning : x.switchOn) === true) || side[0];
+    if (u && u.state !== 'run' && u.state !== 'pending') idleWhy = u.stateKo;
+  }
+  return { mode, running, ...(afterRestart ? { afterRestart } : {}), ...(liveBlocked ? { liveBlocked } : {}), ...(lastRun ? { lastRun } : {}), ...(idleWhy ? { idleWhy } : {}) };
+}
+
+const sw = (u: UnitInfo | undefined, which: 'stored' | 'running'): boolean | null | undefined =>
+  !u ? undefined : which === 'stored' ? u.switchOn : u.switchRunning ?? null;
+
+/** the method's on state and which of its two units is on (null = not known) - the stored switches, or the running bot's */
+export function methodState(units: UnitInfo[], m: TradeStrategy, which: 'stored' | 'running' = 'stored'): { on: boolean | null; pick: 0 | 1 | null } {
   if (m === 'rule') {
     const rl = [units.find((u) => u.key === 'rule_normal'), units.find((u) => u.key === 'rule_ext')];
     const rp = [units.find((u) => u.key === 'rule_normal_paper'), units.find((u) => u.key === 'rule_ext_paper')];
-    if (rl[0]?.switchOn || rp[0]?.switchOn) return { on: true, pick: 0 };
-    if (rl[1]?.switchOn || rp[1]?.switchOn) return { on: true, pick: 1 };
-    if ((!rl[0] || rl[0].switchOn === null) && (!rp[0] || rp[0].switchOn === null)) return { on: null, pick: null };
+    if (sw(rl[0], which) || sw(rp[0], which)) return { on: true, pick: 0 };
+    if (sw(rl[1], which) || sw(rp[1], which)) return { on: true, pick: 1 };
+    if ((!rl[0] || sw(rl[0], which) === null) && (!rp[0] || sw(rp[0], which) === null)) return { on: null, pick: null };
     return { on: false, pick: null };
   }
   const [a, b] = PAIR[m].map((k) => units.find((u) => u.key === k));
-  if (!a || !b || a.switchOn === null || b.switchOn === null) return { on: null, pick: null };
-  if (a.switchOn) return { on: true, pick: 0 };
-  if (b.switchOn) return { on: true, pick: 1 };
+  if (!a || !b || sw(a, which) === null || sw(b, which) === null) return { on: null, pick: null };
+  if (sw(a, which)) return { on: true, pick: 0 };
+  if (sw(b, which)) return { on: true, pick: 1 };
   return { on: false, pick: null };
 }
 
 /** [2026-12-11] whether the rule method is currently set to paper-only or live(+paper) */
-export function ruleModeOf(units: UnitInfo[]): 'paper' | 'live' | null {
-  if (units.some((u) => (u.key === 'rule_normal' || u.key === 'rule_ext') && u.switchOn === true)) return 'live';
-  if (units.some((u) => (u.key === 'rule_normal_paper' || u.key === 'rule_ext_paper') && u.switchOn === true)) return 'paper';
+export function ruleModeOf(units: UnitInfo[], which: 'stored' | 'running' = 'stored'): 'paper' | 'live' | null {
+  if (units.some((u) => (u.key === 'rule_normal' || u.key === 'rule_ext') && sw(u, which) === true)) return 'live';
+  if (units.some((u) => (u.key === 'rule_normal_paper' || u.key === 'rule_ext_paper') && sw(u, which) === true)) return 'paper';
   return null;
 }
 
@@ -183,8 +220,10 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
     const rpCur = m === 'rule' ? (isExt ? rpExt : rpNormal) : undefined;
     const unitLock = ua.locked || ub.locked;
     const off = disabled || !!lock || on === null;
-    // [2026-12-13] VWAP real-order switch on, but the VWAP trade buys on paper (AUTO_SELL_MODE / the bot refused): the paper unit
-    const { isLive: isLiveCard, afterRestart, liveBlocked } = methodCardMode({ method: m, on, pick, ruleMode, botRunning, ua, ub, rpNormal, rpExt });
+    // [2026-12-13, Codex / Antigravity re-review] the banner: the running bot's mode, the restart note from the stored one
+    const cm = methodCardMode({ method: m, units, botRunning });
+    const { liveBlocked } = cm;
+    const isLiveCard = cm.mode === 'live' || cm.mode === 'live_idle';
     const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : isExt && !liveBlocked ? ub : ua;
     // ON from OFF: rule starts safely in paper when supported (else live fallback); Edge AI / VWAP in paper first
     const turnOn = () => {
@@ -195,37 +234,22 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
       } else setUnit(ua, true);
     };
     const turnOff = () => setUnit(m === 'rule' ? active : ua, false);
-    // When 실전 turns back to 가상, show pending state of the live unit if it is still shutting down until restart
-    const state = on
-      ? m === 'rule'
-        ? ruleMode === 'paper' && rlCur.state === 'pending'
-          ? rlCur
-          : active
-        : pick === 0 && ub.state === 'pending'
-          ? ub
-          : active
-      : ua.state === 'pending'
-        ? ua
-        : ub.state === 'pending'
-          ? ub
-          : rpNormal?.state === 'pending'
-            ? rpNormal
-            : rpExt?.state === 'pending'
-              ? rpExt
-              : null;
-    // [2026-12-13, Codex re-review] the banner (live / paper, "실제 계좌로 주문합니다") says what the RUNNING bot does (isLiveCard
-    // above); the switches and the restart note what is stored - real orders going out never look like paper (or the other way)
+    // the eyebrow: a unit waiting for the restart first (the one still running, then the one to start), else the active unit
+    const all = [ua, ub, rpNormal, rpExt].filter((x): x is UnitInfo => !!x);
+    const waiting = all.find((x) => x.state === 'pending' && x.entryRunning === true) || all.find((x) => x.state === 'pending');
+    const state = waiting || (on ? active : null);
     const banner = methodCardBanner({
       method: m,
-      on,
-      isLive: isLiveCard,
+      mode: cm.mode,
+      running: cm.running,
       isExt,
-      rulePaperOn: m === 'rule' && control.rulePaperMode?.effective === 'paper',
       paperLogOnly: control.paperLogOnly?.effective === 'true',
       state,
       unitLock,
       liveBlocked,
-      afterRestart,
+      afterRestart: cm.afterRestart,
+      lastRun: cm.lastRun,
+      idleWhy: cm.idleWhy,
     });
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
     return (

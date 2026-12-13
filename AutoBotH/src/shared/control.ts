@@ -151,8 +151,11 @@ export interface R016Status {
     started_at?: string | null;
     /** [2026-12-13] the real-order side strategies this run really started (settings + dry-run + fills ledger); {} before they are
      *  set up, absent on an older r003 */
-    live_orders?: { edge?: boolean; vwap?: boolean; vwap_refused?: '' | 'config' | 'dry_run' | 'fills_ledger' } | null;
+    live_orders?: LiveOrders | null;
   } | null;
+  /** [2026-12-13] the last r003 run's real-order state (r003_last_run.json, written with its snapshot; kept after it ends) - the
+   *  app reads it while the bot is stopped. null / absent: none, or an older server */
+  last_run?: { pid?: number | null; started_at?: string | null; dry_run?: boolean; live_orders?: LiveOrders | null } | null;
   /** [2026-12-01] the running r003's settings are known (its snapshot is there) */
   applied_state_known?: boolean;
   dry_run: boolean;
@@ -168,6 +171,11 @@ export interface R016Status {
   /** [2026-11-28] why the last r003 start ended before the trading loop (null / missing: none, or an older server) */
   last_exit?: LastExit | null;
 }
+
+/** [2026-12-13] r003_running.json "live_orders": the real side orders a run really started. vwap_refused: "" = on, "off" = the
+ *  switches (VWAP live / VWAP trade / normal mode) were off, "config" = AUTO_SELL_MODE / limits / exit values, "dry_run",
+ *  "fills_ledger" (none / broken) */
+export interface LiveOrders { edge?: boolean; vwap?: boolean; vwap_refused?: '' | 'off' | 'config' | 'dry_run' | 'fills_ledger' }
 
 export interface LastExit {
   /** host time, ISO seconds */
