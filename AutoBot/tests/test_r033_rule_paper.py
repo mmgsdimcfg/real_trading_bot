@@ -410,9 +410,14 @@ class TestR033RulePaper(unittest.TestCase):
             logs.clear()
             with mock.patch.object(r033, "RulePaperRunner", picky):
                 only = r033.make_runner(cfg, out_dir, "20261211", logs.append)
-            self.assertIsInstance(only, real)
+            # (Antigravity 6th re-review) the book that could not be opened is retried: a group of the one runner for now
+            self.assertIsInstance(only, r033.RulePaperGroup)
+            self.assertEqual([r.variant for r in only.runners], ["normal"])
             self.assertEqual(only.variant, "normal")
             self.assertTrue(any("init failed (extended)" in m for m in logs))
+            self.assertTrue(only.recover(True) is False)        # opened now: its runner is added (it holds 005930)
+            self.assertEqual([r.variant for r in only.runners], ["normal", "extended"])
+            self.assertIn("005930", only.runners[1].positions)
             # (Codex re-review) the other book cannot be opened: the codes found open in it are still not bought by this one
             def picky_other(*a, **k):
                 if k.get("variant") == "normal":
@@ -421,8 +426,13 @@ class TestR033RulePaper(unittest.TestCase):
 
             with mock.patch.object(r033, "RulePaperRunner", picky_other):
                 cur = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
-            self.assertEqual((cur.variant, cur.close_only), ("extended", False))
-            self.assertEqual(cur.other_book_codes(), {"010060"})
+                self.assertEqual((cur.variant, cur.close_only), ("extended", False))
+                self.assertEqual(cur.other_book_codes(), {"010060"})
+                cur.recover(True)                               # still cannot be opened: stays blocked
+                self.assertEqual(cur.runners[0].other_book_codes(), {"010060"})
+            cur.recover(True)                                   # opened now: its holding is in its runner, still not bought here
+            self.assertEqual([r.variant for r in cur.runners], ["extended", "normal"])
+            self.assertEqual(cur.runners[0].other_book_codes(), {"010060"})
 
     def test_other_book_symbol_is_not_bought_but_still_tracked(self):
         """[2026-12-13] (Codex re-review) a symbol another book holds: no new paper buy, but the price / cross state / stage go on"""
@@ -509,9 +519,14 @@ class TestR033RulePaper(unittest.TestCase):
 
             with mock.patch.object(Path, "read_text", flaky_cur):
                 only = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
-            self.assertIsInstance(only, r033.RulePaperRunner)
-            self.assertEqual((only.variant, only.close_only, only.positions), ("extended", False, {}))
-            self.assertEqual(only.other_book_codes(), {"005930"})
+                # (Antigravity 6th re-review) a group of one, so the book is read again later
+                self.assertIsInstance(only, r033.RulePaperGroup)
+                self.assertEqual((only.variant, only.close_only, only.positions), ("extended", False, {}))
+                self.assertEqual(only.runners[0].other_book_codes(), {"005930"})
+                self.assertEqual(only.runners[0].entry_hold(), "")      # the codes are known: only they are held back
+            only.recover(True)
+            self.assertIn("005930", only.runners[0].positions)
+            self.assertEqual(only.runners[0].other_book_codes(), set())
 
     def test_a_book_that_cannot_be_scanned_holds_new_buys_until_it_is_read(self):
         """[2026-12-13] (Codex 4th re-review) the first scan of a ledger fails: not an empty book - its runner tries to restore it; read
@@ -665,6 +680,107 @@ class TestR033RulePaper(unittest.TestCase):
                 self.assertEqual(cur.entry_hold(), "")
             self.assertIn("010060", cur.positions)
             self.assertEqual(cur.other_book_codes(), set())
+
+    def _runner(self, out_dir: Path, variant: str = "normal", log=None):
+        return r033.RulePaperRunner(out_dir=out_dir, date_str="20261211", variant=variant, log=log or (lambda _m: None),
+                                    config=r033._strategy_config_from_cfg(r001), max_order_krw=500_000.0)
+
+    def test_restore_skips_values_that_are_not_finite_and_a_retry_replaces(self):
+        """[2026-12-13] (Codex 6th re-review) a price 1e309 (inf) / a quantity 1e309 line is skipped, a status highest_price beyond
+        float range is ignored (no OverflowError half way), and reading the ledger again replaces the state - never adds to it"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            ledger = out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl"
+            ledger.write_text(
+                '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "010060", "name": "x", "price": 10000.0, "qty": 10}\n'
+                '{"action": "BUY", "ts": "2026-12-11T09:31:05", "code": "010060", "name": "x", "price": 1e309, "qty": 10}\n'
+                '{"action": "BUY", "ts": "2026-12-11T09:32:05", "code": "010060", "name": "x", "price": 10000.0, "qty": 1e309}\n'
+                '{"action": "SELL", "ts": "2026-12-11T09:40:05", "code": "000020", "name": "y", "price": 5000.0, "qty": 1, "pnl_krw": 1e309}\n',
+                encoding="utf-8")
+            status = out_dir / f"{r033.FILE_PREFIX}_normal_paper_status_20261211.json"
+            status.write_text('{"positions_state": {"010060": {"highest_price": ' + "9" * 400 + ', "stage_n": ' + "9" * 400
+                              + ', "note": "ok"}}}', encoding="utf-8")
+            r = self._runner(out_dir)
+            self.assertFalse(r.restore_failed)
+            pos = r.positions["010060"]
+            self.assertEqual((pos["quantity"], pos["buy_price"], pos["highest_price"]), (10, 10000.0, 10000.0))
+            self.assertNotIn("stage_n", pos)
+            self.assertEqual(pos["note"], "ok")
+            self.assertEqual(r.api.live_state["realized_pnl_krw"], 0.0)
+            self.assertEqual((r._entries_count, r._exits_count), (1, 1))
+            # a higher price seen in memory stays, the ledger state is not added twice
+            pos["highest_price"] = 10_500.0
+            r._restore()
+            r._restore()
+            pos = r.positions["010060"]
+            self.assertEqual((pos["quantity"], pos["entry_quantity"], pos["highest_price"]), (10, 10, 10_500.0))
+            self.assertEqual((r._entries_count, r._exits_count), (1, 1))
+
+    def test_a_failed_restore_changes_nothing_and_writes_no_status(self):
+        """[2026-12-13] (Codex 6th re-review) an error while restoring leaves the runner as it was (restore_failed); while the ledger
+        is not read, write_status does not overwrite the status file (its highest prices are needed when the read succeeds)"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            self._two_books(out_dir)
+            r = self._runner(out_dir)
+            self.assertEqual(r.positions["010060"]["quantity"], 10)
+            with mock.patch.object(r033.RulePaperRunner, "_read_restore", side_effect=RuntimeError("bad")):
+                r._restore()
+            self.assertTrue(r.restore_failed)
+            self.assertEqual(r.positions["010060"]["quantity"], 10)
+            status = r.status_path
+            status.write_text('{"positions_state": {"010060": {"highest_price": 12000.0}}}', encoding="utf-8")
+            r.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+            self.assertIn("12000.0", status.read_text(encoding="utf-8"))
+            r.restore_failed = False
+            r._restore()
+            self.assertEqual(r.positions["010060"]["highest_price"], 12000.0)
+            r.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+            self.assertEqual(json.loads(status.read_text(encoding="utf-8"))["open"], 1)
+            # a ledger the runner cannot read at start: no status file is written either
+            fail, flaky = self._unreadable_normal(out_dir)
+            status.unlink()
+            with mock.patch.object(Path, "read_text", flaky):
+                r2 = self._runner(out_dir)
+                r2.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+            self.assertTrue(r2.restore_failed)
+            self.assertFalse(status.exists())
+
+    def test_group_status_retries_and_a_failed_build_is_not_logged_as_managed(self):
+        """[2026-12-13] (Antigravity 6th re-review) write_status runs the retry like every other group call; a runner that still
+        cannot be built leaves the holding blocked and pending (one warning), not the "청산 관리" line"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            fail, flaky = self._unreadable_normal(out_dir)
+            real_init = r033.RulePaperRunner.__init__
+            build = {"fail": True}
+
+            def init(self_, *a, **k):
+                if k.get("variant") == "normal" and build["fail"]:
+                    raise OSError("locked")
+                real_init(self_, *a, **k)
+            logs: list[str] = []
+            with mock.patch.object(r033.RulePaperRunner, "__init__", init):
+                with mock.patch.object(Path, "read_text", flaky):
+                    grp = r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=False)
+                fail["on"] = False
+                logs.clear()
+                with mock.patch("time.monotonic", return_value=10**9):
+                    grp.write_status(datetime(2026, 12, 11, 10, 0), force=True)      # the retry: readable, the build fails
+                with mock.patch("time.monotonic", return_value=10**10):
+                    grp.write_status(datetime(2026, 12, 11, 10, 1), force=True)
+                self.assertEqual(len(grp.runners), 1)
+                self.assertEqual(grp.runners[0].entry_hold(), "")                     # the codes are known now: no hold
+                self.assertEqual(grp.runners[0].other_book_codes(), {"010060"})
+                self.assertEqual(sum("러너를 만들지 못함" in m for m in logs), 1)
+                self.assertFalse(any("청산 관리" in m for m in logs))
+            build["fail"] = False
+            with mock.patch("time.monotonic", return_value=10**11):
+                grp.write_status(datetime(2026, 12, 11, 10, 2), force=True)
+            self.assertEqual([r.variant for r in grp.runners], ["extended", "normal"])
+            self.assertIn("010060", grp.runners[1].positions)
+            self.assertTrue(any("청산 관리" in m for m in logs))
 
 
 if __name__ == "__main__":

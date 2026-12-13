@@ -310,15 +310,49 @@ class RulePaperRunner:
             self._safe_log(f"{TAG} write failed ({self.out_path}): {type(exc).__name__}: {exc}")
             return False
 
+    @staticmethod
+    def _num(v: Any) -> float | None:
+        """[2026-12-13] (Codex 6th re-review) a finite float of a ledger / status value, else None (1e309 -> inf, a huge int ->
+        OverflowError, a bool)"""
+        if isinstance(v, bool):
+            return None
+        try:
+            f = float(v)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return f if math.isfinite(f) else None
+
     def _restore(self) -> None:
-        restored = 0
+        """Today's ledger (+ the status file's per-position state) back into this runner.
+        [2026-12-13] (Codex 6th re-review) the whole state is built first and applied in one step: an error on the way (a bad
+        value, an unreadable ledger) leaves the runner as it was (restore_failed, retried by make_runner), and a retry replaces -
+        never adds to - what an earlier read gave. Prices / quantities / P&L that are not finite numbers are skipped"""
+        try:
+            st = self._read_restore()
+        except Exception as exc:
+            self._safe_log(f"{TAG} restore failed ({self.variant}): {type(exc).__name__}: {exc}")
+            st = None
+        if st is None:
+            self.restore_failed = True
+            return
+        self._apply_restore(st)
+
+    def _read_restore(self) -> dict[str, Any] | None:
+        """the state of the ledger + status file, nothing applied; None = the ledger exists but could not be read"""
+        num = self._num
+        positions: dict[str, dict[str, Any]] = {}
+        traded: set[str] = set()
+        hard_stop: set[str] = set()
+        last_sell: dict[str, float] = {}
+        locks: dict[str, datetime] = {}
+        realized = 0.0
+        entries = exits = restored = 0
         if self.out_path.is_file():
             try:
                 lines = self.out_path.read_text(encoding="utf-8", errors="replace").splitlines()
             except OSError as exc:
                 self._safe_log(f"{TAG} restore read failed: {type(exc).__name__}: {exc}")
-                self.restore_failed = True
-                lines = []
+                return None
             for line in lines:
                 if not line.strip():
                     continue
@@ -332,21 +366,19 @@ class RulePaperRunner:
                 if not code or not code.isdigit():
                     continue
                 action = str(rec.get("action") or "").upper()
-                try:
-                    price = float(rec.get("price") or 0.0)
-                    qty = int(rec.get("qty") or 0)
-                except (TypeError, ValueError):
+                price = num(rec.get("price") or 0.0)
+                qty_f = num(rec.get("qty") or 0)
+                if price is None or qty_f is None or price <= 0 or qty_f < 1 or qty_f > 1e12:
                     continue
-                if price <= 0 or qty <= 0:
-                    continue
+                qty = int(qty_f)
                 try:
                     ts_dt = datetime.fromisoformat(str(rec.get("ts") or ""))
                 except ValueError:
                     ts_dt = datetime.now()
                 if action == "BUY":
-                    cur = self.positions.get(code)
+                    cur = positions.get(code)
                     if cur is None:
-                        self.positions[code] = {
+                        positions[code] = {
                             "name": str(rec.get("name") or code),
                             "buy_price": price,
                             "quantity": qty,
@@ -363,28 +395,24 @@ class RulePaperRunner:
                         cur["buy_price"] = (float(cur["buy_price"]) * old_q + price * qty) / new_q
                         cur["quantity"] = new_q
                         cur["entry_quantity"] = int(cur.get("entry_quantity", 0) or 0) + qty
-                    self.traded_today.add(code)
-                    self._entries_count += 1
+                    traded.add(code)
+                    entries += 1
                     restored += 1
                 elif action == "SELL":
-                    pos = self.positions.get(code)
+                    pos = positions.get(code)
                     if pos is not None:
                         rem = int(pos.get("quantity", 0) or 0) - qty
                         if rem <= 0:
-                            self.positions.pop(code, None)
-                            self.traded_today.discard(code)
+                            positions.pop(code, None)
+                            traded.discard(code)
                         else:
                             pos["quantity"] = rem
-                    try:
-                        pnl = float(rec.get("pnl_krw") or 0.0)
-                    except (TypeError, ValueError):
-                        pnl = 0.0
-                    self.api.live_state["realized_pnl_krw"] = float(self.api.live_state.get("realized_pnl_krw", 0.0)) + pnl
-                    self.api.last_sell_fill_price[code] = price
+                    realized += num(rec.get("pnl_krw") or 0.0) or 0.0
+                    last_sell[code] = price
                     reason = str(rec.get("reason") or "")
                     if "HARD_STOP" in reason or "NET_STOP" in reason or "ADAPTIVE_STOP" in reason:
-                        self.hard_stop_today_codes.add(code)
-                    self._exits_count += 1
+                        hard_stop.add(code)
+                    exits += 1
         if self.status_path.is_file():
             try:
                 snap = json.loads(self.status_path.read_text(encoding="utf-8", errors="replace"))
@@ -395,32 +423,58 @@ class RulePaperRunner:
                 if isinstance(pos_meta, dict):
                     for code, meta in pos_meta.items():
                         norm = str(code).zfill(6)
-                        pos = self.positions.get(norm)
+                        pos = positions.get(norm)
                         if pos is None or not isinstance(meta, dict):
                             continue
-                        if isinstance(meta.get("highest_price"), (int, float)) and math.isfinite(float(meta["highest_price"])):
-                            pos["highest_price"] = max(float(pos.get("highest_price", 0.0) or 0.0), float(meta["highest_price"]))
-                        if isinstance(meta.get("entry_quantity"), int) and meta["entry_quantity"] > 0:
-                            pos["entry_quantity"] = max(int(pos.get("entry_quantity", 0) or 0), int(meta["entry_quantity"]))
+                        hp = num(meta.get("highest_price")) if isinstance(meta.get("highest_price"), (int, float)) else None
+                        if hp is not None:
+                            pos["highest_price"] = max(float(pos.get("highest_price", 0.0) or 0.0), hp)
+                        eq = meta.get("entry_quantity")
+                        if isinstance(eq, int) and not isinstance(eq, bool) and 0 < eq <= 10**12:
+                            pos["entry_quantity"] = max(int(pos.get("entry_quantity", 0) or 0), eq)
                         for k, v in meta.items():
                             if k in ("name", "buy_price", "quantity", "buy_time", "highest_price", "entry_quantity"):
                                 continue
-                            if isinstance(v, (int, float, bool, str)) and v is not None:
-                                if isinstance(v, float) and not math.isfinite(v):
-                                    continue
+                            if isinstance(v, (int, float)) and not isinstance(v, bool) and num(v) is None:
+                                continue                # not a finite number (inf, a huge int)
+                            if isinstance(v, (int, float, bool, str)):
                                 pos[k] = v
-                locks = snap.get("trade_lock_until")
-                if isinstance(locks, dict):
-                    for code, raw_until in locks.items():
+                raw_locks = snap.get("trade_lock_until")
+                if isinstance(raw_locks, dict):
+                    for code, raw_until in raw_locks.items():
                         norm = str(code).zfill(6)
                         if not norm.isdigit():
                             continue
                         try:
-                            until_dt = datetime.fromisoformat(str(raw_until))
+                            locks[norm] = datetime.fromisoformat(str(raw_until))
                         except ValueError:
                             continue
-                        self.api.trade_lock_until[norm] = until_dt
-        if restored or self.positions:
+        return {"positions": positions, "traded": traded, "hard_stop": hard_stop, "last_sell": last_sell, "locks": locks,
+                "realized": realized, "entries": entries, "exits": exits, "restored": restored}
+
+    def _apply_restore(self, st: dict[str, Any]) -> None:
+        """apply a _read_restore state. The ledger is the book: its holdings / counts / P&L replace what this runner had; a holding
+        only in memory (its ledger line could not be written) is kept, a kept holding's higher in-memory highest price too.
+        The shared sets / dicts are changed in place (BuyState / SellState / the api hold them)"""
+        new_pos: dict[str, dict[str, Any]] = st["positions"]
+        for code, pos in self.positions.items():
+            cur = new_pos.get(code)
+            if cur is None:
+                new_pos[code] = pos
+                continue
+            hp = self._num(pos.get("highest_price"))
+            if hp is not None and hp > float(cur.get("highest_price", 0.0) or 0.0):
+                cur["highest_price"] = hp
+        self.positions.clear()
+        self.positions.update(new_pos)
+        self.traded_today.update(st["traded"])
+        self.hard_stop_today_codes.update(st["hard_stop"])
+        self.api.last_sell_fill_price.update(st["last_sell"])
+        self.api.trade_lock_until.update(st["locks"])
+        self.api.live_state["realized_pnl_krw"] = float(st["realized"])
+        self._entries_count = int(st["entries"])
+        self._exits_count = int(st["exits"])
+        if st["restored"] or self.positions:
             self._safe_log(
                 f"{TAG} restored ({self.variant}) | entries={self._entries_count} exits={self._exits_count} "
                 f"open={len(self.positions)}"
@@ -865,6 +919,10 @@ class RulePaperRunner:
     def write_status(self, now: datetime, force: bool = False) -> None:
         import time as _time
 
+        if self.restore_failed:
+            # [2026-12-13] (Codex 6th re-review) the ledger is not read yet: an empty positions_state would overwrite the status
+            # file's highest prices / exit states that the retry restores - nothing is written until a read succeeds
+            return
         mono = _time.monotonic()
         if not force and mono - self._last_status_at < STATUS_EVERY_S:
             return
@@ -1032,6 +1090,7 @@ class RulePaperGroup:
         return sum(int(n or 0) for n in self._each("session close", lambda r: r.session_close(now, final=final)))
 
     def write_status(self, now: datetime, force: bool = False) -> None:
+        self._recover()     # [2026-12-13] (Antigravity 6th re-review) like every other call
         self._each("write status", lambda r: r.write_status(now, force=force))
 
 
@@ -1104,31 +1163,26 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             return r
 
         runners: list[RulePaperRunner] = []
-        # [2026-12-13] (Codex re-review) codes found open in a book whose runner could not be built or could not read the ledger
-        # again: still not bought by the current book (one paper exposure per symbol) - for this run (a restart reads again)
-        unread: set[str] = set()
+        # [2026-12-13] books whose holdings are not in a runner yet, retried (once a minute): variant -> {"path", "codes": the open
+        # codes its scan found (None = not even scanned: the current book buys nothing new until then), "warned"}. The known codes
+        # are not bought by the current book meanwhile (one paper exposure per symbol). (Codex re-review) a runner that could not be
+        # built / could not read the ledger again; (Antigravity 6th re-review) such a scanned book is retried too - was: only a
+        # book whose scan failed, a scanned one kept its codes blocked but its holdings never came back to a runner
+        pending: dict[str, dict[str, Any]] = {}
 
-        def _add(v: str, close_only: bool, scanned: set[str]) -> None:
+        def _add_book(v: str, close_only: bool, scan: set[str] | None, path: Path) -> None:
             # [2026-12-13 Codex re-review] one book that cannot be opened does not take the other book down with it
             try:
                 r = _build(v, close_only)
             except Exception as exc:
                 log(f"{TAG} init failed ({v}), that book is not run: {type(exc).__name__}: {exc}")
-                unread.update(scanned)
-                return
-            if r.restore_failed and scanned:
-                log(f"{TAG} {v} 가상 장부를 다시 읽지 못함 - 열린 보유 {len(scanned)}종목은 새로 사지 않음 ({','.join(sorted(scanned))})")
-                unread.update(scanned)
-            runners.append(r)
-
-        # books whose open codes are not known (scan failed): known once their runner restores them
-        unknown: dict[str, Path] = {}
-
-        def _add_book(v: str, close_only: bool, scan: set[str] | None, path: Path) -> None:
-            before = len(runners)
-            _add(v, close_only, scan or set())
-            if scan is None and (len(runners) == before or runners[-1].restore_failed):
-                unknown[v] = path
+                r = None
+            if r is not None:
+                runners.append(r)
+            if r is None or r.restore_failed:
+                if r is not None and scan:
+                    log(f"{TAG} {v} 가상 장부를 다시 읽지 못함 - 열린 보유 {len(scan)}종목은 새로 사지 않음 ({','.join(sorted(scan))})")
+                pending[v] = {"path": path, "codes": None if scan is None else set(scan), "warned": False}
 
         if buys or cur_open or cur_scan is None:
             _add_book(variant, not buys, cur_scan, cur_path)
@@ -1143,37 +1197,44 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             _add_book(other_variant, True, other_scan, other_path)
         if not runners:
             return None
-        # (Codex 5th re-review) a book not read at all: always a group, so a retry can give its holdings a runner later
-        out = runners[0] if len(runners) == 1 and not unknown else RulePaperGroup(runners)
-        if unread or unknown:
-            # (Codex re-review) the codes of a book that could not be opened / read stay blocked beside the open ones of the others
-            blocked = set(unread)
-            group = out if isinstance(out, RulePaperGroup) else None
-            extra = runners[1:]
-            runners[0].other_book_codes = (lambda: {c for r in group.runners[1:] for c in r.positions} | blocked) if group is not None \
-                else (lambda: {c for r in extra for c in r.positions} | blocked)
-        if unknown:
-            # (Codex 4th re-review) a book not read at all: its holdings are unknown - no new paper buy until a retry reads it.
-            # (5th re-review) the retry runs on every group call (not only on a new entry; a close-only first runner too) and gives
-            # the holdings back to a runner: its runner restores the ledger, or a close-only runner is built for it
+        # (Codex 5th re-review) a book not read: always a group, so a retry can give its holdings a runner later
+        out = runners[0] if len(runners) == 1 and not pending else RulePaperGroup(runners)
+        if pending:
             import time as _time
 
-            hold = {"paths": dict(unknown), "next": 0.0}
-            log(f"{TAG} 가상 장부를 읽지 못해 신규 가상 매수 보류 ({', '.join(sorted(unknown))}) - 1분마다 다시 읽음")
+            group = out
+            hold = {"next": 0.0}
+
+            def _blocked() -> set[str]:
+                return {c for p in pending.values() for c in (p["codes"] or ())}
+
+            def _unscanned() -> bool:
+                return any(p["codes"] is None for p in pending.values())
+
+            # (Codex re-review) the known codes of a book not in a runner stay blocked beside the open ones of the other runners
+            runners[0].other_book_codes = lambda: {c for r in group.runners[1:] for c in r.positions} | _blocked()
+            names = ", ".join(sorted(pending))
+            if _unscanned():
+                log(f"{TAG} 가상 장부를 읽지 못해 신규 가상 매수 보류 ({names}) - 1분마다 다시 읽음")
+            else:
+                log(f"{TAG} 가상 장부의 열린 보유를 러너에 넣지 못함 ({names}) - 그 종목은 매수 금지, 1분마다 다시 읽음")
 
             def _recover(force: bool = False) -> bool:
-                """True while a book is still not read"""
-                if not hold["paths"]:
+                """(Codex 4th / 5th re-review) run before every group call (a close-only first runner too): a pending book read again
+                goes back to a runner - its runner restores the ledger, or a close-only runner is built for its holdings.
+                True while a book's holdings are not known at all (not even scanned)"""
+                if not pending:
                     return False
                 mono = _time.monotonic()
                 if not force and mono < hold["next"]:
-                    return True
+                    return _unscanned()
                 hold["next"] = mono + 60.0
-                for v, path in list(hold["paths"].items()):
+                for v, p in list(pending.items()):
                     try:
-                        codes = open_codes_in(path, strict=True)
+                        codes = open_codes_in(p["path"], strict=True)
                     except OSError:
                         continue
+                    p["codes"] = codes          # known now: these stay blocked until a runner holds them
                     r = next((x for x in group.runners if x.variant == v), None)
                     if r is not None:
                         r.restore_failed = False
@@ -1184,16 +1245,19 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                         try:
                             r = _build(v, True)
                         except Exception as exc:
-                            log(f"{TAG} {v} 가상 장부 러너를 만들지 못함 - 열린 보유는 매수 금지만: {type(exc).__name__}: {exc}")
-                            blocked.update(codes)
-                            r = None
-                        if r is not None and r.restore_failed:
+                            # (Antigravity 6th re-review) no runner: the codes stay blocked and pending (tried again), not "managed"
+                            if not p["warned"]:
+                                p["warned"] = True
+                                log(f"{TAG} {v} 가상 장부 러너를 만들지 못함 - 열린 보유 {len(codes)}종목은 매수 금지, 1분마다 다시 시도: "
+                                    f"{type(exc).__name__}: {exc}")
                             continue
-                        if r is not None:
-                            group.add_runner(r)
-                    del hold["paths"][v]
-                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리, 신규 가상 매수 재개 (그 보유는 매수 금지)")
-                return bool(hold["paths"])
+                        if r.restore_failed:
+                            continue
+                        group.add_runner(r)
+                    del pending[v]
+                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리 (그 보유는 신규 가상 매수 금지)"
+                        + ("" if _unscanned() else ", 신규 가상 매수 재개"))
+                return _unscanned()
 
             object.__setattr__(group, "recover", _recover)
             if not runners[0].close_only:
