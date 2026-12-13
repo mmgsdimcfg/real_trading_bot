@@ -472,7 +472,9 @@ describe('[2026-12-13] review 9: the rule paper line of the 가상 매매 view',
   });
   it('stopped only when the status says so; no status (an older server) and no running value = as before', () => {
     expect(rulePaperModeLine({ ...day, status: { ...(runSt() as object), running: false } as never }).text).toBe('봇이 실행 중이 아닙니다 · 저장된 설정: 켜짐');
-    expect(rulePaperModeLine({ ...day, rulePaperMode: m('paper', null) }).text).toBe('봇이 실행 중이 아닙니다 · 저장된 설정: 켜짐');
+    // (Antigravity 10th re-review) no status and no running value at all: not running; with other running values: see review 10
+    const none = Object.fromEntries(Object.entries(day).map(([k, v]) => [k, { ...(v as object), running: null, pending: false }]));
+    expect(rulePaperModeLine(none as never).text).toBe('봇이 실행 중이 아닙니다 · 저장된 설정: 켜짐');
   });
   it('(Antigravity 9th M) the Edge AI-only mode: rule paper off (r033 runs no rule paper book), the badge not lit', () => {
     const l = rulePaperModeLine({ ...day, strategy: m('edge'), status: runSt() });
@@ -489,5 +491,35 @@ describe('[2026-12-13] review 9: the rule paper line of the 가상 매매 view',
     expect(rulePaperModeLine({ ...day, rulePaperMode: m('off'), status: runSt() })).toEqual({ text: '실행 중인 봇: 규칙 가상 매매 꺼짐', on: false });
     expect(rulePaperModeLine({ ...day, ruleBuy: m('true', null), status: runSt() }).text).toMatch(/신규 가상 매수 여부 확인 안 됨/);
     expect(rulePaperModeLine({ ...day, rulePaperMode: undefined } as never).text).toMatch(/서버 코드 갱신 필요/);
+  });
+});
+
+describe('[2026-12-13] review 10: the rule paper line agrees with the summary', () => {
+  const day = { ...vwapLiveDay, rulePaperMode: m('paper') };
+  it('(Codex 10th M1 / Antigravity 10th 2) the first seconds after a start (applied_state_known false): 확인 안 됨, not the last run off / edge', () => {
+    for (const c of [{ ...day, rulePaperMode: m('paper', 'off') }, { ...day, strategy: m('normal', 'edge') }]) {
+      const l = rulePaperModeLine({ ...c, status: runSt({ applied_state_known: false, snapshot: null }) });
+      expect(l.text).toBe('실행 중인 봇: 규칙 가상 매매 확인 안 됨 (실행 중인 봇의 설정 확인 전) · 저장된 설정: 켜짐');
+      expect(l.on).toBe(false);
+    }
+  });
+  it('(Codex 10th M2) the running Edge AI-only mode is settled before RULE_PAPER_MODE (also unreported, also a dry-run)', () => {
+    for (const st of [runSt({}, null), runSt({ dry_run: true }, null)]) {
+      const c = { ...day, strategy: m('edge'), rulePaperMode: m('paper', null), status: st };
+      expect(rulePaperModeLine(c)).toEqual({ text: '실행 중인 봇: Edge AI 단독 모드 - 규칙 가상 매매 꺼짐 (규칙 가상 장부를 돌리지 않음)', on: false });
+      expect(strategyModes(c).rule.paper).toBe(false);
+    }
+  });
+  it('(Codex 10th L1 / Antigravity 10th 1) an older server without status: running when it reported running values, edge only from the running value', () => {
+    const unrep = rulePaperModeLine({ ...day, rulePaperMode: m('paper', null) });
+    expect(unrep.text).toMatch(/^실행 중인 봇: 규칙 가상 매매 확인 안 됨 \(실행값 미보고\)/);
+    expect(strategyModeKo(strategyModes({ ...day, rulePaperMode: m('paper', null) }).rule)).toBe('확인 안 됨');
+    const c = { ...day, strategy: m('edge', null) };
+    expect(rulePaperModeLine(c).text).toBe('실행 중인 봇: 가상 매매 켜짐 · 신규 가상 매수 여부 확인 안 됨 (매매 방식 확인 전)');
+    expect(strategyModes(c).rule.paper).toBeNull();
+  });
+  it('(Antigravity 10th 3) the unknown key is named: the trading method vs the real rule buys', () => {
+    expect(rulePaperModeLine({ ...day, strategy: m('normal', null), status: runSt() }).text).toMatch(/\(매매 방식 확인 전\)$/);
+    expect(rulePaperModeLine({ ...day, ruleBuy: m('false', null), status: runSt() }).text).toMatch(/\(규칙 실전 매매 설정 확인 전\)$/);
   });
 });
