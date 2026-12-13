@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-14] type=fix - (Codex 40th re-review) leaving the view (unmount) drops its other-host reads and the reread after an action
  * - [2026-12-13] type=fix - (Codex 39th re-review) an action that ends after a disconnect / connection or mode change does not read
  *   the other host again (peerEpoch)
  * - [2026-12-13] type=fix - (Codex 38th re-review) an older other-host read leaves the busy flag to the newer one; a disconnect clears
@@ -343,6 +344,14 @@ function HostPanel() {
   // before the new read (not on mount - the cached answer is shown at once there)
   const peerKey = useRef(`${connected}|${mode}`);
   const peerEpoch = useRef(0); // (Codex 39th re-review) +1 on each connection / mode change
+  // (Codex 40th re-review) the view closed (another tab): an action / read still running applies nothing and reads nothing again
+  useEffect(
+    () => () => {
+      peerEpoch.current++;
+      peerSeq.current++;
+    },
+    [],
+  );
   useEffect(() => {
     const key = `${connected}|${mode}`;
     const changed = key !== peerKey.current;

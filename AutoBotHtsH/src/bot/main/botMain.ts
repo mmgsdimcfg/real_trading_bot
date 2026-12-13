@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-14] type=fix - (Codex 40th re-review) day:open checks the connection where the date read and its failure meet (an
+ *   automatic SSH reconnect too); checkDate also compares the host's session id; the remote session id is marked stale when the
+ *   open link is not the target of the current SSH settings
  * - [2026-12-13] type=fix - (Codex 16th re-review) keep-awake follows every control state sent (status and running values alike),
  *   so running values that arrive after the status switch it without waiting for the next status
  * - [2026-12-13] type=fix - (Codex 15th re-review) keep-awake and the scheduler read the bot through control.botRunning()
@@ -124,7 +127,13 @@ const localClient = R016Client.local(
 // stored target, or this PC's paths - JSON of the parts, no two different targets can spell the same text [Codex review]
 // (Codex 32nd re-review) the target the SSH session really connected to (not the stored one) + remote root / Python; this PC's
 // resolved paths
-remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target);
+/** (Codex 39th / 40th re-review) the open SSH link goes to the target of the current settings */
+function sshTargetOkNow(): boolean {
+  return ssh.target === sshTarget({ ...getSettings(), proxy: getProxyConfig() });
+}
+// (Codex 40th re-review) an open link whose target is not the one the current settings ask for (SSH settings saved while connected)
+// is another connection: every write pinned to / guard checked against the old one is refused, the other-host checks read again
+remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target) + (ssh.target && !sshTargetOkNow() ? '|stale' : '');
 // (Codex 38th re-review) + the connect / disconnect request number: a write queued before a disconnect / reconnect on the same paths
 // is not sent after it (the SSH session number does this for the remote client)
 localClient.session = () => `${connGen}|${localSessionId()}`;
@@ -166,10 +175,7 @@ const peer = createPeer({
   connectSsh: () => connectSsh(),
   remoteConfigured: () => !!getSettings().host,
   // (Codex 39th re-review) the open SSH link is the one the current settings ask for
-  sshTargetOk: () => {
-    const s = getSettings();
-    return ssh.target === sshTarget({ ...s, proxy: getProxyConfig() });
-  },
+  sshTargetOk: () => sshTargetOkNow(),
   localProblem: () => localProblem(),
   remoteClient,
   localClient,
@@ -417,11 +423,12 @@ async function checkDate(force = false): Promise<boolean> {
   // (Codex 39th re-review) the connection / day this check was made for: an answer after a disconnect / reconnect / day change is dropped
   const myConn = connGen;
   const cur0 = session;
+  const hostAt = activeClient().sessionId(); // (Codex 40th re-review) + an automatic SSH reconnect in between
   try {
     lastDateCheck = Date.now();
     const prev = status.serverDate;
     const d = await serverDate();
-    if (myConn !== connGen || session !== cur0) return false;
+    if (myConn !== connGen || session !== cur0 || activeClient().sessionId() !== hostAt) return false;
     if (d !== prev) setStatus({ serverDate: d });
     const cur = session;
     // a folder opened by hand (openLocal) is not a day of this host - never moved
@@ -595,16 +602,22 @@ ipcMain.handle('conn:disconnect', () => {
 ipcMain.handle('day:open', async (_e, ymd: string, replay?: boolean) => {
   if (!/^\d{8}$/.test(ymd)) return { ok: false, error: '날짜 형식 오류' };
   // [2026-11-12] today is asked again here: with a stale host date the new day opened as a past day (no polling)
+  // (Codex 39th / 40th re-review) a date answered - or failed - for a connection that is gone opens nothing: the request number and
+  // the host's connection (SSH session number of an automatic reconnect too) are checked where both paths meet
+  const myConn = connGen;
+  const hostAt = activeClient().sessionId();
+  let d: string | null = null;
   if (files.connected) {
-    const myConn = connGen; // (Codex 39th re-review) a date answered for a connection that is gone opens nothing
     try {
-      const d = await serverDate();
-      if (myConn !== connGen) return { ok: false, error: '연결이 바뀌어 날짜를 열지 않았습니다. 다시 선택하세요.' };
-      lastDateCheck = Date.now();
-      if (d !== status.serverDate) setStatus({ serverDate: d });
+      d = await serverDate();
     } catch {
       /* keep the last known date */
     }
+  }
+  if (myConn !== connGen || activeClient().sessionId() !== hostAt) return { ok: false, error: '연결이 바뀌어 날짜를 열지 않았습니다. 다시 선택하세요.' };
+  if (d !== null) {
+    lastDateCheck = Date.now();
+    if (d !== status.serverDate) setStatus({ serverDate: d });
   }
   // [2026-11-27] replay = true: today is opened like a past day (read once, whole day -> the replay bar works on it)
   const live = files.connected && ymd === (status.serverDate || '') && !replay;

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-14] type=fix - (Codex 40th re-review) sshTarget() keeps only a digest of the proxy settings (no proxy password in a
+ *   session id that reaches the renderer)
  * - [2026-12-13] type=feat - (Codex 39th re-review) sshTarget(): the target string a connect with these parameters sets (a reused
  *   connection is checked against the current settings with it)
  * - [2026-12-13] type=fix - (Codex 38th re-review) a proxy / handshake / SFTP failure of an attempt already replaced fails superseded
@@ -35,6 +37,7 @@ import { Client, type ClientChannel, type SFTPWrapper, type ConnectConfig } from
 import { existsSync, readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import type { Duplex } from 'node:stream';
+import { createHash } from 'node:crypto';
 import { openProxySocket, type ProxyConfig } from './proxy';
 import type { FileHost, RemoteEntry } from './host';
 import { shellQuote } from '../shared/shell';
@@ -61,7 +64,10 @@ export interface SshParams {
 
 /** [2026-12-13] (Codex 39th re-review) the target a connect with these parameters sets (SshConnection.target) */
 export function sshTarget(p: Pick<SshParams, 'host' | 'port' | 'username' | 'proxy'>): string {
-  return JSON.stringify([p.host, p.port || 22, p.username, p.proxy ?? null]);
+  // (Codex 40th re-review) the proxy only as a digest: the target is part of the session id the renderer gets (peer:status sid) and
+  // a proxy config may hold its password
+  const proxy = p.proxy ? createHash('sha256').update(JSON.stringify(p.proxy)).digest('hex').slice(0, 16) : null;
+  return JSON.stringify([p.host, p.port || 22, p.username, proxy]);
 }
 
 /** [2026-12-13] a connect attempt replaced by a newer connect() / close() - not a connection failure of its own */

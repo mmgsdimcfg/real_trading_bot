@@ -186,3 +186,14 @@ describe('SFTP failure of a replaced attempt (Codex 39th re-review)', () => {
     expect((c as unknown as { sftp: { from: number } }).sftp.from).toBe(made.length - 1);
   });
 });
+
+describe('sshTarget keeps no proxy secret (Codex 40th re-review)', () => {
+  it('the proxy is a digest: no password in the text, the same settings in two objects give the same target', () => {
+    const a = { host: 'pi', port: 22, username: 'u', proxy: { type: 'socks5', host: 'p', port: 1080, username: 'pu', password: 'S3cret!' } } as never;
+    const b = { host: 'pi', port: 22, username: 'u', proxy: { type: 'socks5', host: 'p', port: 1080, username: 'pu', password: 'S3cret!' } } as never;
+    expect(sshTarget(a)).not.toContain('S3cret');
+    expect(sshTarget(a)).toBe(sshTarget(b));
+    expect(sshTarget({ ...(a as object), proxy: { type: 'socks5', host: 'p', port: 1080, username: 'pu', password: 'other' } } as never)).not.toBe(sshTarget(a));
+    expect(sshTarget({ host: 'pi', port: 0, username: 'u' })).toBe(JSON.stringify(['pi', 22, 'u', null]));
+  });
+});
