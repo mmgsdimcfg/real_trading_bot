@@ -64,6 +64,11 @@ describe('mode of each method', () => {
     expect([off.vwap.live, off.vwap.paper]).toEqual([false, false]);
     const paper = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('false') });
     expect([paper.vwap.live, paper.vwap.paper]).toEqual([false, true]);
+    // [2026-12-13, Codex review] new VWAP real buys need AUTO_SELL_MODE=all (r003 _vwap_live_config_ok): else paper buys
+    const stopOnly = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'), autoSell: mode('stop_only') });
+    expect([stopOnly.vwap.live, stopOnly.vwap.paper]).toEqual([false, true]);
+    const all = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true'), autoSell: mode('all') });
+    expect([all.vwap.live, all.vwap.paper]).toEqual([true, false]);
   });
   it('the running bot wins over the stored setting, and the difference is "pending"', () => {
     const m = strategyModes({ strategy: mode('normal'), vwapMode: mode('paper'), vwapLive: mode('true', 'false') });

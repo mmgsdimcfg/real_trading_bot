@@ -30,6 +30,13 @@ describe('unitInfos', () => {
     expect(unreported.vwap_live).toMatchObject({ state: 'unknown', entryRunning: null });
     expect(unreported.vwap_paper).toMatchObject({ state: 'unknown', entryRunning: null }); // [2026-12-12] buys only with real orders off
     expect(unreported.edge_paper.state).toBe('run'); // the other methods are not affected
+    // [2026-12-13, Codex review] the real-order key missing altogether (not only running=null): the paper unit is unknown too
+    const { vwapLive: _gone, ...noLive } = today;
+    expect(by(unitInfos(noLive, true)).vwap_paper).toMatchObject({ state: 'unknown', entryRunning: null });
+    // AUTO_SELL_MODE not "all": the server buys VWAP on paper even with the switch on
+    const stopOnly = by(unitInfos({ ...today, autoSell: m('stop_only') }, true));
+    expect(stopOnly.vwap_paper).toMatchObject({ state: 'run', entryRunning: true });
+    expect(stopOnly.vwap_live.entryRunning).toBe(false);
   });
 
   it('stored differs from running: pending, both ways', () => {

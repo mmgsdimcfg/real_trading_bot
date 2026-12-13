@@ -107,7 +107,7 @@ type Mode = { effective: string; running: string | null; pending: boolean } | un
 const val = (m: Mode): string | null => (m ? m.running ?? m.effective : null);
 
 /** the mode of each method from the control state (r016 settings: running value when the bot runs, else the stored one) */
-export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive'>): Record<TradeStrategy, StrategyModeInfo> {
+export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>): Record<TradeStrategy, StrategyModeInfo> {
   const sm = val(c.strategy);
   const edgeOnly = sm === 'edge'; // TRADING_STRATEGY_MODE=edge: the Edge AI strategy places the real orders, no rule trade
   const normal = sm === null ? null : sm === 'normal';
@@ -123,7 +123,11 @@ export function strategyModes(c: Pick<ControlState, 'strategy' | 'ruleBuy' | 'ru
   // [2026-11-28, Codex review] Edge AI real orders beside the rule trade need the Edge AI trade itself on (EDGE_ONLY_MODE
   // paper; r003 _edge_live_config_ok): a real-orders flag left stored while the method is off places no order
   const edgeLiveOn = edgeOnly ? true : edgeLive === null ? null : edgeLive === 'true' && normal !== false && paper !== 'off';
-  const vwapLiveOn = vwapLive === null || vwapMode === null ? null : vwapLive === 'true' && vwapMode === 'paper' && normal !== false;
+  // [2026-12-13, Codex review] new VWAP real buys also need AUTO_SELL_MODE=all (r003 _vwap_live_config_ok; `r016 unset` can leave
+  // the switch on with the mode back at its default): otherwise the server buys on paper (unknown key = as before)
+  const autoSell = val(c.autoSell);
+  const vwapLiveOn = vwapLive === null || vwapMode === null ? null
+    : vwapLive === 'true' && vwapMode === 'paper' && normal !== false && (autoSell === null || autoSell === 'all');
   const ruleLive = edgeOnly ? false : ruleBuy === null ? (sm === null ? null : true) : ruleBuy === 'true';
   return {
     rule: {

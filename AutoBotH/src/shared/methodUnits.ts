@@ -55,8 +55,8 @@ export interface UnitInfo {
   stateKo: string;
 }
 
-type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive'>;
-const KEYS: (keyof Modes)[] = ['strategy', 'ruleBuy', 'rulePaperMode', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive'];
+type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>;
+const KEYS: (keyof Modes)[] = ['strategy', 'ruleBuy', 'rulePaperMode', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive', 'autoSell'];
 /** the same state with every running value dropped (what the next start would do) / required (what the running bot does) */
 function view(c: Modes, which: 'stored' | 'running'): Modes {
   const out: Modes = {};
@@ -108,7 +108,9 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
   // [2026-11-29] the rule trade's two units: the stored / running RULE_TRADE_VARIANT picks one (a server without the key: normal)
   const variantStored: RuleVariant = ruleVariantOf(c.ruleVariant?.effective);
   const variantRunning: RuleVariant = ruleVariantOf(c.ruleVariant ? c.ruleVariant.running : 'normal');
-  const methodKeys: Record<TradeStrategy, (keyof Modes)[]> = { rule: ['strategy', 'ruleBuy', 'ruleVariant'], edge: ['strategy', 'paper', 'edgeLive', 'paperLogOnly'], vwap: ['strategy', 'vwapMode', 'vwapLive'] };
+  const methodKeys: Record<TradeStrategy, (keyof Modes)[]> = { rule: ['strategy', 'ruleBuy', 'ruleVariant'], edge: ['strategy', 'paper', 'edgeLive', 'paperLogOnly'], vwap: ['strategy', 'vwapMode', 'vwapLive', 'autoSell'] };
+  // [2026-12-13, Codex review] the real-order switch a paper unit waits on: not reported (key missing) = unknown, not "run"
+  const liveKey: Partial<Record<TradeStrategy, keyof Modes>> = { rule: 'ruleBuy', vwap: 'vwapLive' };
   const rulePaperStored = c.rulePaperMode ? c.rulePaperMode.effective === 'paper' : false;
   const methodOn: Record<TradeStrategy, boolean | null> = {
     rule: c.ruleBuy ? c.ruleBuy.effective === 'true' : c.strategy ? true : null,
@@ -125,7 +127,8 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     if (variant && entryStored !== null) entryStored = entryStored && variantStored === variant;
     // [2026-12-12] a paper unit runs only while its method's real orders are off: their switch must be reported too
     const keys = variant && mode === 'paper' ? (['strategy', 'rulePaperMode', 'ruleVariant', 'ruleBuy'] as const) : methodKeys[method];
-    const known = botRunning === true && runningKnown(c, keys);
+    const lk = mode === 'paper' ? liveKey[method] : undefined;
+    const known = botRunning === true && runningKnown(c, keys) && (!lk || !!c[lk]);
     let entryRunning = known ? (mode === 'live' ? r.live : r.paper) : null;
     if (variant && entryRunning !== null) entryRunning = entryRunning && variantRunning === variant;
     // Edge AI real orders beside the rule trade need the Edge AI trade itself on in the running bot (r003 _edge_live_config_ok)

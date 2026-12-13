@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.83_002: 가상 or 실전 검토 반영 - 자동 매도 방식(AUTO_SELL_MODE)이 all 이 아니면 VWAP 실전 대신 가상 매매로 표시(서버와 같은 판정), 실전 스위치 값을 받지 못한 가상 카드는 '실행 중' 대신 '확인 불가'",
     "type=change - v2.3.83_001: 규칙 / VWAP 매매도 가상 또는 실전 중 하나만 (Edge AI 와 같은 구성) - '실전+가상' 표시를 '실전' 으로, 실전 중에는 가상 카드가 '신규 진입 중지 · 실전 우선', 제어 창 규칙 매매 카드 순서 매매 -> 조건값, 실전 켜기 확인 문구 갱신 (연결된 AutoBot 업데이트 필요)",
     "type=feat - v2.3.82_004: Edge AI 가상매매 익절 / 손절 직접 설정 표시 - 설정에 가상 매매 익절 % / 손절 % 추가(서버 기본 +6 / -3.5, 0 = 모델 라벨), 매매 방식 화면 청산 칸에 '가상 매매: 익절 +6% · 손절 -3.5% (직접 설정) · 실주문: 학습 값' 표시, 제어 창 툴팁의 트레일링 안내 정정 (연결된 AutoBot 업데이트 필요)",
     "type=fix - v2.3.82_003: 가상 보유 평가에서 시세가 0 / 없음일 때 선매도가 절반 가격으로 계산되어 허위 손실이 보이던 경우를 '-' 로 표시",
@@ -353,7 +354,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
