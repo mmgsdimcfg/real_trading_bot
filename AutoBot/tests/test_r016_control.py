@@ -360,6 +360,23 @@ class ServiceTests(Base):
         rc, out = self.run_cli("status")
         self.assertIsNone(out["last_exit"])
 
+    def test_status_reports_the_last_runs_real_orders(self):
+        """[2026-12-13] (Codex 3rd re-review) status.last_run = live_runtime/r003_last_run.json (kept after the run; null without it /
+        when it is not valid); only the known live_orders keys pass"""
+        rc, out = self.run_cli("status")
+        self.assertIsNone(out["last_run"])
+        f = self.paths.running_snapshot.parent / "r003_last_run.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"pid": 7, "started_at": "2026-12-14T08:00:00", "dry_run": False,
+                                 "live_orders": {"edge": False, "vwap": False, "vwap_refused": "fills_ledger", "x": [1]}}), encoding="utf-8")
+        rc, out = self.run_cli("status")
+        self.assertEqual(out["last_run"], {"pid": 7, "started_at": "2026-12-14T08:00:00", "dry_run": False,
+                                           "live_orders": {"edge": False, "vwap": False, "vwap_refused": "fills_ledger"}})
+        for bad in ("{broken", json.dumps({"pid": 7}), json.dumps([1])):
+            f.write_text(bad, encoding="utf-8")
+            rc, out = self.run_cli("status")
+            self.assertIsNone(out["last_run"])
+
     def test_status_pending_from_snapshot(self):
         self.sysctl.active, self.sysctl.pid = True, 999
         self.write_snapshot(overrides_applied={"MAX_OPEN_POSITIONS": 1, "ENABLE_SPREAD_GATE": False})

@@ -21,6 +21,13 @@ Update log format (append only):
 
 Update log:
 - [2026-12-13] type=feat owner=claude
+    summary: (Codex / Antigravity 3차 재검토) live_orders.vwap_refused 에 "off" (VWAP 실전 / VWAP 매매 스위치 꺼짐, normal 아님) 를
+      "config" (AUTO_SELL_MODE / 한도 / 청산값) 와 나눔. 스냅샷을 쓸 때 live_runtime/r003_last_run.json (pid / started_at / dry_run /
+      live_orders) 도 같이 써서 실행이 끝난 뒤에도 남김 - r016 status.last_run, 봇 정지 중 앱이 "지난 실행에서 실전 주문이 켜지지
+      않음" 을 보여 준다. _RUN_LIVE_ORDERS 타입 dict[str, bool | str]
+    impact: 기록만 (매매 무변경)
+    compatibility: backward-compatible (값 / 파일 추가)
+- [2026-12-13] type=feat owner=claude
     summary: (Codex 재검토) r003_running.json 에 "live_orders": {"edge", "vwap"} - 이 실행이 실제로 켠 실주문 (설정 + dry-run +
       체결 장부). Edge / VWAP 실주문 준비 뒤 스냅샷을 다시 쓴다. 앱이 VWAP 실전 / 가상 표시에 쓴다. 다시 써도 started_at 은 그 실행의
       첫 값, 쓰기 실패는 매 턴 다시 시도 (_retry_running_snapshot, 루프 맨 앞). live_orders.vwap_refused = 실주문 거부 사유
@@ -7979,6 +7986,11 @@ def _vwap_live_setup(api: TradingAPI) -> dict:
     # [2026-12-13] (Codex re-review) why the run refused the real VWAP orders, for the app (r003_running.json live_orders.vwap_refused):
     # "config" = the settings (off / limits / exits), "dry_run", "fills_ledger"; "" = on
     refused = "" if ok else "config"
+    # (3rd re-review) "off" = the switches themselves (VWAP live / VWAP trade off, not the normal mode): says nothing about the next
+    # start of a switch turned on since; "config" = AUTO_SELL_MODE / limits / exit values
+    if not ok and (not bool(getattr(_c, "VWAP_TRADE_LIVE_ORDERS", False)) or str(TRADING_STRATEGY_MODE).lower() != "normal"
+                   or str(getattr(_c, "VWAP_TRADE_MODE", "off")).lower() != "paper"):
+        refused = "off"
     if ok and api.dry_run:
         ok, why, refused = False, "dry-run", "dry_run"
     if ok and (getattr(api, "_fills", None) is None or getattr(api, "_fills_broken", False)):
@@ -8740,6 +8752,8 @@ R003_INSTANCE_LOCK_PATH = LIVE_RUNTIME_DIR / ".r003.lock"
 R003_RUNNING_SNAPSHOT_PATH = LIVE_RUNTIME_DIR / "r003_running.json"
 # [2026-11-28] why the last start ended before the trading loop (r016 status.last_exit -> the app); removed once the loop is reached
 R003_LAST_EXIT_PATH = LIVE_RUNTIME_DIR / "r003_last_exit.json"
+# [2026-12-13] (Codex 3rd re-review) the last run's real-order state, kept after it ends (r016 status.last_run -> the app, bot stopped)
+R003_LAST_RUN_PATH = LIVE_RUNTIME_DIR / "r003_last_run.json"
 _R003_LOCK_FH = None
 # [2026-11-10] graceful stop request (r016 stop / r020 supervisor on Windows, where SIGTERM cannot run handlers): the main loop
 # checks this file every turn, saves live_state and ends like Ctrl+C. A leftover file is removed at start.
@@ -8829,7 +8843,7 @@ def _buy_condition_state_snapshot() -> dict[str, str]:
 
 # [2026-12-13] (Codex review) the real-order side strategies this run really started with (_edge_live_setup / _vwap_live_setup
 # "enabled": settings + dry-run + fills ledger) - written into r003_running.json "live_orders" once they are set up ({} before)
-_RUN_LIVE_ORDERS: dict[str, bool] = {}
+_RUN_LIVE_ORDERS: dict[str, bool | str] = {}
 # [2026-12-13] (Codex re-review) one started_at per run (a rewrite keeps it - TradesView cuts the day's log at it), and a failed
 # write is tried again each loop turn (_retry_running_snapshot) with the last arguments
 _RUN_SNAPSHOT: dict = {"started_at": None, "args": None, "retry": False}
@@ -8880,7 +8894,24 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
     if _RUN_SNAPSHOT["retry"]:
         log("  [R003 SNAP   ] running snapshot written (after a failed write)")
     _RUN_SNAPSHOT["retry"] = False
+    _write_last_run(dry_run)
     return True
+
+
+def _write_last_run(dry_run: bool) -> None:
+    """[2026-12-13] (Codex 3rd re-review) r003_last_run.json: the run's real-order state (live_orders), kept after the run ends -
+    r016 status.last_run; the app says "지난 실행에서 실전 주문이 켜지지 않음" while the bot is stopped. Only once live_orders are set
+    up. Bookkeeping only - a failure to write is ignored."""
+    if not _RUN_LIVE_ORDERS:
+        return
+    try:
+        payload = {"pid": os.getpid(), "started_at": _RUN_SNAPSHOT["started_at"], "dry_run": bool(dry_run),
+                   "live_orders": dict(_RUN_LIVE_ORDERS)}
+        tmp = R003_LAST_RUN_PATH.with_suffix(f".json.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, R003_LAST_RUN_PATH)
+    except Exception:
+        pass
 
 
 def _retry_running_snapshot() -> None:

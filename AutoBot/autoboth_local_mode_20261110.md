@@ -550,6 +550,14 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   막음(단계 `held_other_book`), 다른 장부를 못 열면 스캔한 보유 종목을 매수 금지로 유지. 앱(2.3.83_005 / 1.1.64_005): 카드 배너의 실전 / 가상과
   주문 안내는 실행 중인 봇 기준(저장 스위치와 다르면 "재시작 후 가상 / 실전 매매"), 거부 사유 표시(dry-run 은 r003.env 의 다음 dry_run 으로
   재시작 후 판정 - 양방향, 봇 정지 중 다음 시작이 dry-run 이면 VWAP = 가상), 스냅샷 없는 실행 중 봇(`applied_state_known=false`) = 모든 방식 확인 불가.
+  (2026-12-13 재검토 3) `vwap_refused` 에 `"off"` 추가 - VWAP 실전 / VWAP 매매 스위치가 꺼졌거나 normal 이 아님 (`"config"` 는 이제
+  `AUTO_SELL_MODE` / 한도 / 청산값만). r016 `status.last_run` = r003 이 스냅샷과 함께 쓰고 실행이 끝나도 남기는 `live_runtime/r003_last_run.json`
+  `{pid, started_at, dry_run, live_orders}` 또는 null (실주문 준비 전 / 옛 r003 은 파일 없음). 앱(2.3.84_001 / 1.1.65_001): 봇 정지 중 지난 실행이
+  `fills_ledger` / `config` 로 VWAP 실주문을 거부했으면 실전 카드에 "지난 실행에서 실전 주문이 켜지지 않음 (...)" 표시. dry-run 은 세 방식 공통
+  (실행 중 = 스냅샷 `dry_run`, 정지 중 = 다음 시작 `desired.dry_run`): 실전 = 주문 안 함, 요약 "주문 안 함 (dry-run)"; `live_orders.vwap` /
+  `.edge` 의 참 / 거짓은 설정보다 우선. 카드 배너 = 실행 중인 봇의 스위치와 신규 진입(확인 전이면 "확인 안 됨", 주문 안내 없음), 재시작 문구 =
+  저장값 기준("재시작 후 꺼짐 / 가상 매매 (사유) / 실전 매매"), VWAP 가상 전환 안내는 신규 매수(가상)와 실전 보유분 청산(실제 주문)을 나눠 씀.
+  r033: 장부를 스캔한 뒤 다시 읽기에 실패한 장부(`restore_failed`)의 열린 종목도 이번 실행 동안 현재 장부가 새로 사지 않음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

@@ -53,6 +53,12 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-13] type=feat owner=claude
+    summary: (Codex 3차 재검토) status.last_run - r003 이 실행 중 써 두고 끝난 뒤에도 남기는 live_runtime/r003_last_run.json (pid /
+      started_at / dry_run / live_orders {edge, vwap, vwap_refused}). 봇이 멈춘 동안 앱이 "지난 실행에서 실전 주문이 켜지지 않음
+      (체결 장부 / 설정)" 을 보여 준다. 파일 없음 / 깨짐 = null. 읽기 전용
+    impact: status 출력만
+    compatibility: backward-compatible (키 추가)
 - [2026-12-12] type=fix owner=claude
     summary: (Codex 검토) set 의 범위 검사에 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT (0..30, 0 = 모델 라벨) 추가 - 음수 / 100 이상 손절 거부.
     impact: set 검증만
@@ -706,6 +712,22 @@ def read_last_exit(paths: ControlPaths) -> dict | None:
     return {"at": data["at"], "reason": data["reason"], "detail": str(data.get("detail") or ""),
             "code": data.get("code") if isinstance(data.get("code"), int) else None,
             "pid": data.get("pid") if isinstance(data.get("pid"), int) else None}
+
+
+def read_last_run(paths: ControlPaths) -> dict | None:
+    """[2026-12-13] r003_last_run.json - the real-order state of the last r003 run (kept after it ends; the running one's while it
+    runs). None: no such file / unreadable / not the expected shape."""
+    try:
+        data = _json_loads((paths.running_snapshot.parent / "r003_last_run.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    lo = data.get("live_orders") if isinstance(data, dict) else None
+    if not isinstance(lo, dict):
+        return None
+    return {"pid": data["pid"] if isinstance(data.get("pid"), int) else None,
+            "started_at": data["started_at"] if isinstance(data.get("started_at"), str) else None,
+            "dry_run": bool(data.get("dry_run")),
+            "live_orders": {k: v for k, v in lo.items() if k in ("edge", "vwap", "vwap_refused") and isinstance(v, (bool, str))}}
 
 
 def desired_overrides(paths: ControlPaths) -> tuple[dict, dict]:
@@ -1404,6 +1426,7 @@ def status(paths: ControlPaths, runner: Runner = _run) -> dict:
         "edge_live": edge_live_summary(paths),
         "vwap_live": edge_live_summary(paths, "vwap"),   # [2026-11-27] VWAP trade live orders, the same shape
         "last_exit": read_last_exit(paths),   # [2026-11-28] why the last start ended before trading (null: none)
+        "last_run": read_last_run(paths),     # [2026-12-13] the last run's real-order state (null: none)
     }
 
 

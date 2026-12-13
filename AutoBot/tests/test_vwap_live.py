@@ -117,6 +117,15 @@ class VwapLiveTest(unittest.TestCase):
         self.assertEqual(r003._vwap_live_setup(dry)["refused"], "dry_run")
         with mock.patch.object(r001, "VWAP_LIVE_ORDER_KRW", 0):
             self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "config")
+        with mock.patch.object(r003, "auto_sell_mode", return_value="stop_only"):
+            self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "config")
+        # [2026-12-13] (3rd re-review) the switches themselves off: "off" (says nothing about a switch turned on since)
+        with mock.patch.object(r001, "VWAP_TRADE_LIVE_ORDERS", False):
+            self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "off")
+        with mock.patch.object(r001, "VWAP_TRADE_MODE", "off"):
+            self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "off")
+        with mock.patch.object(r003, "TRADING_STRATEGY_MODE", "edge"):
+            self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "off")
         self.assertEqual(r001.VWAP_TRADE_LIVE_ORDERS, True)       # patched here; the shipped default is checked below
 
     def test_the_vwap_limits_are_its_own(self):

@@ -438,6 +438,80 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertEqual(runner.sym_state["005930"]["stage"], "held_other_book")
             self.assertIn("005930", runner._last_seen)
             self.assertNotIn("005930", runner.positions)
+            # (Codex 3rd re-review) the BB cross state goes on while blocked: a later poll below the middle band updates it
+            self.assertIn("005930", runner.cross_state)
+            first = dict(runner.cross_state["005930"])
+            later = now.replace(second=30)
+            with mock.patch.object(r033, "check_buy_conditions", side_effect=AssertionError("no buy check")):
+                runner.on_symbol("005930", "x", later, frame, frame, cur, bar_time, 9_800.0, "live", False, bs, ss)   # below BB middle 9_900
+            self.assertNotEqual(runner.cross_state["005930"], first)
+            self.assertEqual(runner._last_seen["005930"][0], 9_800.0)
+
+    def _two_books(self, out_dir: Path):
+        cfg = type("Cfg", (), {"TRADING_STRATEGY_MODE": "normal", "RULE_TRADE_VARIANT": "extended", "RULE_PAPER_MODE": "paper",
+                               "RULE_BUY_ENABLED": True, "DAY_CLOSE_ENABLED": True, "METHOD_OFF_HOLDS": True,
+                               "MAX_ORDER_AMOUNT_KRW": 500_000, "TRADE_COOLDOWN_MINUTES": 0, "TICK_DATA_DIR": str(out_dir)})()
+        (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").write_text(
+            '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "010060", "name": "x", "price": 10310.0, "qty": 10, '
+            '"session": "regular", "nxt": false}' + chr(10), encoding="utf-8")
+        return cfg
+
+    def test_other_book_closed_unblocks_the_symbol(self):
+        """[2026-12-13] (Codex 3rd re-review) once the other book has closed the symbol, the current book may buy it again"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            grp = r033.make_runner(self._two_books(out_dir), out_dir, "20261211", lambda _m: None, live_on=False)
+            self.assertIsInstance(grp, r033.RulePaperGroup)
+            cur, other = grp.runners
+            self.assertEqual(cur.other_book_codes(), {"010060"})
+            self.assertEqual(other.session_close(datetime(2026, 12, 11, 15, 21), final=True), 1)
+            self.assertEqual(other.positions, {})
+            self.assertEqual(cur.other_book_codes(), set())
+
+    def test_a_book_that_cannot_be_read_again_keeps_its_scanned_codes_blocked(self):
+        """[2026-12-13] (Codex 3rd re-review) the scan found an open position, the runner's own read of that ledger failed: its
+        positions are empty, but the scanned code is still not bought by the current book (the failure is not swallowed)"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            orig = Path.read_text
+            reads: dict[str, int] = {}
+
+            def flaky(path, *a, **k):
+                if path.name.startswith(f"{r033.FILE_PREFIX}_normal_paper_"):
+                    reads[path.name] = reads.get(path.name, 0) + 1
+                    if reads[path.name] >= 2:          # the scan (open_codes_in) reads it, the runner's restore does not
+                        raise OSError("busy")
+                return orig(path, *a, **k)
+
+            logs: list[str] = []
+            with mock.patch.object(Path, "read_text", flaky):
+                grp = r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=False)
+            self.assertIsInstance(grp, r033.RulePaperGroup)
+            cur, other = grp.runners
+            self.assertTrue(other.restore_failed)
+            self.assertEqual(other.positions, {})
+            self.assertEqual(cur.other_book_codes(), {"010060"})
+            self.assertTrue(any("normal 가상 장부를 다시 읽지 못함" in m and "010060" in m for m in logs))
+            # the current book's own ledger read failing: its own scanned codes are not bought again either
+            (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").unlink()
+            (out_dir / f"{r033.FILE_PREFIX}_extended_paper_20261211.jsonl").write_text(
+                '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "005930", "name": "x", "price": 10310.0, "qty": 10, '
+                '"session": "regular", "nxt": false}' + chr(10), encoding="utf-8")
+            reads.clear()
+
+            def flaky_cur(path, *a, **k):
+                if path.name.startswith(f"{r033.FILE_PREFIX}_extended_paper_"):
+                    reads[path.name] = reads.get(path.name, 0) + 1
+                    if reads[path.name] >= 2:
+                        raise OSError("busy")
+                return orig(path, *a, **k)
+
+            with mock.patch.object(Path, "read_text", flaky_cur):
+                only = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+            self.assertIsInstance(only, r033.RulePaperRunner)
+            self.assertEqual((only.variant, only.close_only, only.positions), ("extended", False, {}))
+            self.assertEqual(only.other_book_codes(), {"005930"})
 
 
 if __name__ == "__main__":

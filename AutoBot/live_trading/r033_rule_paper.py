@@ -229,6 +229,9 @@ class RulePaperRunner:
         # [2026-12-13] (Codex re-review) symbols another rule paper book of the day still holds: no new paper buy of them here
         # (prices / cross state / stage still go on). A callable (RulePaperGroup: the other runners' positions) or None
         self.other_book_codes: Callable[[], set[str]] | None = None
+        # [2026-12-13] (Codex re-review) the ledger exists but could not be read: its open positions are not in self.positions
+        # (make_runner keeps the codes it scanned there from being bought again)
+        self.restore_failed = False
         self.nxt = bool(nxt)
         self.nxt_close = bool(nxt)
         self.entry_sessions: set[str] = {"regular"}
@@ -308,6 +311,7 @@ class RulePaperRunner:
                 lines = self.out_path.read_text(encoding="utf-8", errors="replace").splitlines()
             except OSError as exc:
                 self._safe_log(f"{TAG} restore read failed: {type(exc).__name__}: {exc}")
+                self.restore_failed = True
                 lines = []
             for line in lines:
                 if not line.strip():
@@ -1049,16 +1053,25 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             return r
 
         runners: list[RulePaperRunner] = []
+        # [2026-12-13] (Codex re-review) codes found open in a book whose runner could not be built or could not read the ledger
+        # again: still not bought by the current book (one paper exposure per symbol) - for this run (a restart reads again)
+        unread: set[str] = set()
 
-        def _add(v: str, close_only: bool) -> None:
+        def _add(v: str, close_only: bool, scanned: set[str]) -> None:
             # [2026-12-13 Codex re-review] one book that cannot be opened does not take the other book down with it
             try:
-                runners.append(_build(v, close_only))
+                r = _build(v, close_only)
             except Exception as exc:
                 log(f"{TAG} init failed ({v}), that book is not run: {type(exc).__name__}: {exc}")
+                unread.update(scanned)
+                return
+            if r.restore_failed and scanned:
+                log(f"{TAG} {v} 가상 장부를 다시 읽지 못함 - 열린 보유 {len(scanned)}종목은 새로 사지 않음 ({','.join(sorted(scanned))})")
+                unread.update(scanned)
+            runners.append(r)
 
         if buys or cur_open:
-            _add(variant, close_only=not buys)
+            _add(variant, close_only=not buys, scanned=cur_open)
             if buys and runners:
                 log(f"{TAG} paper mode enabled ({variant}, 가상 단독, 주문 없음) | out={runners[0].out_path}")
         # [2026-12-13] (Codex review) the variant changed during the day with the other book still open: that book gets its own
@@ -1066,15 +1079,16 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         if other_open:
             log(f"{TAG} 조건값 변경 - 이전 조건값({other_variant}) 가상 장부의 열린 보유 {len(other_open)}종목은 청산만 "
                 f"({','.join(sorted(other_open))})")
-            before = len(runners)
-            _add(other_variant, close_only=True)
-            if len(runners) == before and runners:
-                # (Codex re-review) that book could not be opened: the codes found open in it are still not bought here
-                frozen = frozenset(other_open)
-                runners[0].other_book_codes = lambda: set(frozen)
+            _add(other_variant, close_only=True, scanned=other_open)
         if not runners:
             return None
-        return runners[0] if len(runners) == 1 else RulePaperGroup(runners)
+        out = runners[0] if len(runners) == 1 else RulePaperGroup(runners)
+        if unread:
+            # (Codex re-review) the codes of a book that could not be opened / read stay blocked beside the open ones of the others
+            frozen = frozenset(unread)
+            extra = runners[1:]
+            runners[0].other_book_codes = lambda: {c for r in extra for c in r.positions} | set(frozen)
+        return out
     except Exception as exc:
         log(f"{TAG} init failed, rule paper disabled: {type(exc).__name__}: {exc}")
         return None

@@ -109,9 +109,11 @@ class SnapshotTests(unittest.TestCase):
             wl = Path(td) / "r004.txt"
             wl.write_text("005930,x\n", encoding="utf-8")
             state = {"started_at": "2026-12-14T08:00:00", "args": None, "retry": False}
+            last = Path(td) / "r003_last_run.json"
             with mock.patch.object(r003, "R003_RUNNING_SNAPSHOT_PATH", snap), mock.patch.dict(r003._RUN_SNAPSHOT, state), \
-                    mock.patch.dict(r003._RUN_LIVE_ORDERS, {}, clear=True):
+                    mock.patch.object(r003, "R003_LAST_RUN_PATH", last), mock.patch.dict(r003._RUN_LIVE_ORDERS, {}, clear=True):
                 self.assertTrue(r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1))
+                self.assertFalse(last.exists())             # [2026-12-13] no last_run before the real orders are set up
                 r003._RUN_LIVE_ORDERS.update(edge=False, vwap=False)
                 with mock.patch.object(r003.os, "replace", side_effect=OSError("locked")):
                     self.assertFalse(r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1))
@@ -122,6 +124,10 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual(data["live_orders"], {"edge": False, "vwap": False})
                 self.assertEqual(data["started_at"], "2026-12-14T08:00:00")
                 self.assertFalse(r003._RUN_SNAPSHOT["retry"])
+                # [2026-12-13] (Codex 3rd re-review) the last run's real-order state, written with the snapshot, kept after the run
+                self.assertEqual(json.loads(last.read_text(encoding="utf-8")),
+                                 {"pid": os.getpid(), "started_at": "2026-12-14T08:00:00", "dry_run": True,
+                                  "live_orders": {"edge": False, "vwap": False}})
                 # another pid's file is left alone
                 snap.write_text(json.dumps({"pid": 1}), encoding="utf-8")
                 r003._remove_running_snapshot()
@@ -129,6 +135,21 @@ class SnapshotTests(unittest.TestCase):
                 snap.write_text(json.dumps({"pid": os.getpid()}), encoding="utf-8")
                 r003._remove_running_snapshot()
                 self.assertFalse(snap.exists())
+                self.assertTrue(last.exists())             # the run ended: its last_run stays for the app
+
+    def test_snapshot_retry_comes_before_every_early_continue_of_the_loop(self):
+        """[2026-12-13] (Codex 3rd re-review) the retry runs each turn - before the pre-open / auction / NXT branches that
+        `continue` early (none of them skips it)"""
+        import inspect
+        import re
+        src = inspect.getsource(r003.run)
+        loop = src.index(chr(10) + "    while True:")
+        retry = src.index("_retry_running_snapshot()", loop)
+        first_continue = loop + min(m.start() for m in re.finditer(r"^\s+continue\b", src[loop:], re.M))   # statements, not the word in a comment
+        self.assertLess(retry, first_continue)
+        # and it is in the loop body itself (8 spaces), not inside a branch
+        line_start = src.rindex(chr(10), 0, retry) + 1
+        self.assertEqual(src[line_start:retry], " " * 8)
 
 
 class StopRequestAndRoleTests(unittest.TestCase):
