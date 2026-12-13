@@ -561,6 +561,111 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertIsNone(cur2.entry_hold)
             self.assertEqual(cur2.other_book_codes(), {"010060"})
 
+    def _unreadable_normal(self, out_dir: Path):
+        """a read_text patch: the normal ledger fails while fail["on"]"""
+        orig = Path.read_text
+        fail = {"on": True}
+
+        def flaky(path, *a, **k):
+            if path.name.startswith(f"{r033.FILE_PREFIX}_normal_paper_") and fail["on"]:
+                raise OSError("busy")
+            return orig(path, *a, **k)
+        return fail, flaky
+
+    def test_the_tick_that_reads_the_book_again_does_not_buy_its_symbol(self):
+        """[2026-12-13] (Codex 5th re-review) the retry runs before the other-book check: the very tick that reads the other ledger
+        again already refuses its open symbol (no buy check), and the holding is back in that book's runner"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            fail, flaky = self._unreadable_normal(out_dir)
+            with mock.patch.object(Path, "read_text", flaky):
+                grp = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+            cur, other = grp.runners
+            self.assertEqual(other.positions, {})
+            fail["on"] = False
+            bs, ss, _l = _services("regular")
+            now = datetime(2026, 12, 11, 10, 0, 0)
+            frame, row, bar_time = _sample_frames(now, 10_000.0)
+            with mock.patch("time.monotonic", return_value=10**9),                     mock.patch.object(r033, "check_buy_conditions", side_effect=AssertionError("no buy check")):
+                cur.on_symbol("010060", "x", now, frame, frame, row, bar_time, 10_000.0, "live", False, bs, ss)
+            self.assertEqual(cur.sym_state["010060"]["stage"], "held_other_book")
+            self.assertIn("010060", other.positions)
+            self.assertFalse(other.restore_failed)
+
+    def test_recovered_holdings_get_their_exits_with_a_close_only_first_runner(self):
+        """[2026-12-13] (Codex 5th re-review) rule real orders on (the current book only closes): no entry path at all - the group's
+        own calls retry, the other book's holdings come back to its runner and the day close closes them"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            fail, flaky = self._unreadable_normal(out_dir)
+            with mock.patch.object(Path, "read_text", flaky):
+                grp = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=True)
+            self.assertIsInstance(grp, r033.RulePaperGroup)
+            self.assertTrue(grp.runners[0].close_only)
+            self.assertIsNone(grp.runners[0].entry_hold)
+            other = next(r for r in grp.runners if r.variant == "normal")
+            self.assertEqual(other.positions, {})
+            fail["on"] = False
+            # the day's last close reads it once more (no wait) and closes the holding
+            self.assertEqual(grp.session_close(datetime(2026, 12, 11, 15, 21, 0), final=True), 1)
+            self.assertNotIn("010060", other.positions)
+            recs = [json.loads(x) for x in other.out_path.read_text(encoding="utf-8").splitlines() if x.strip()]
+            self.assertEqual([r["action"] for r in recs], ["BUY", "SELL"])
+
+    def test_a_runner_made_after_a_late_read_gets_the_group_settings(self):
+        """[2026-12-13] (5th re-review) the other book's runner could not even be built: once its ledger is read, a close-only runner
+        is added - with the sessions / targets / quote source r003 set on the group before"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            fail, flaky = self._unreadable_normal(out_dir)
+            real_init = r033.RulePaperRunner.__init__
+
+            def init(self_, *a, **k):
+                if k.get("variant") == "normal" and fail["on"]:
+                    raise OSError("locked")
+                real_init(self_, *a, **k)
+            with mock.patch.object(Path, "read_text", flaky), mock.patch.object(r033.RulePaperRunner, "__init__", init):
+                grp = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+                self.assertIsInstance(grp, r033.RulePaperGroup)
+                self.assertEqual(len(grp.runners), 1)
+                quote = lambda _c: 10_000.0
+                grp.entry_sessions = {"regular", "nxt_pre"}
+                grp.targets = frozenset({"010060"})
+                grp.quote_source = quote
+                self.assertEqual(grp.runners[0].entry_hold(), "unread")
+            fail["on"] = False
+            with mock.patch("time.monotonic", return_value=10**9):
+                self.assertEqual(grp.runners[0].entry_hold(), "")
+            self.assertEqual(len(grp.runners), 2)
+            added = grp.runners[1]
+            self.assertEqual((added.variant, added.close_only, sorted(added.positions)), ("normal", True, ["010060"]))
+            self.assertEqual((added.entry_sessions, added.targets, added.quote_source), ({"regular", "nxt_pre"}, frozenset({"010060"}), quote))
+            self.assertEqual(grp.runners[0].other_book_codes(), {"010060"})
+
+    def test_a_single_book_that_cannot_be_read_is_retried_too(self):
+        """[2026-12-13] (Codex 5th re-review) only the current book (its own ledger unreadable): a group of one, retried, its own
+        holdings restored into it (no entry until then)"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            cfg.RULE_TRADE_VARIANT = "normal"
+            fail, flaky = self._unreadable_normal(out_dir)
+            with mock.patch.object(Path, "read_text", flaky):
+                grp = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+                self.assertIsInstance(grp, r033.RulePaperGroup)
+                self.assertEqual(len(grp.runners), 1)
+                cur = grp.runners[0]
+                self.assertEqual(cur.entry_hold(), "unread")
+                self.assertEqual(cur.positions, {})
+            fail["on"] = False
+            with mock.patch("time.monotonic", return_value=10**9):
+                self.assertEqual(cur.entry_hold(), "")
+            self.assertIn("010060", cur.positions)
+            self.assertEqual(cur.other_book_codes(), set())
+
 
 if __name__ == "__main__":
     unittest.main()

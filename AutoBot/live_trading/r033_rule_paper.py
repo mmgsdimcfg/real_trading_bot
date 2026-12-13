@@ -670,14 +670,7 @@ class RulePaperRunner:
 
         if self.close_only:
             return
-        if self.other_book_codes is not None:
-            try:
-                held_elsewhere = norm in self.other_book_codes()
-            except Exception:
-                held_elsewhere = False
-            if held_elsewhere:
-                self._stage(norm, name, px, "held_other_book", now)   # one paper exposure per symbol
-                return
+        # (Codex 5th re-review) the hold first: a retry that reads the other book now restores its holdings before the check below
         if self.entry_hold is not None:
             try:
                 hold = self.entry_hold()
@@ -685,6 +678,14 @@ class RulePaperRunner:
                 hold = "error"
             if hold:
                 self._stage(norm, name, px, "entry_hold", now)        # a book of the day is not read yet: its holdings are unknown
+                return
+        if self.other_book_codes is not None:
+            try:
+                held_elsewhere = norm in self.other_book_codes()
+            except Exception:
+                held_elsewhere = False
+            if held_elsewhere:
+                self._stage(norm, name, px, "held_other_book", now)   # one paper exposure per symbol
                 return
         if self.targets and norm not in self.targets:
             self._stage(norm, name, px, "not_target", now)
@@ -941,22 +942,42 @@ class RulePaperGroup:
     Reads go to the first runner (close_only, nxt, targets ...), attribute writes go to every runner (r003 sets the sessions, the
     targets and the quote source); a symbol reaches the extra runners only while they hold it.
     [2026-12-13] (Codex / Antigravity re-review) each runner's call is isolated (an error is logged, the next book still gets its
-    exits / day close), and the first runner does not buy a symbol another book still holds (one paper exposure per symbol)."""
+    exits / day close), and the first runner does not buy a symbol another book still holds (one paper exposure per symbol).
+    [2026-12-13] (Codex 5th re-review) recover: make_runner's retry of a book that could not be read (restores its holdings into its
+    runner, or adds a close-only runner for it) - run before every call, so the holdings get their exits without a new entry."""
+
+    recover: Callable[..., Any] | None = None
 
     def __init__(self, runners: list["RulePaperRunner"]) -> None:
         object.__setattr__(self, "runners", list(runners))
-        extra = self.runners[1:]
-        # (re-review) the first runner keeps its prices / cross state / stages for these symbols - only its new buy is refused
-        self.runners[0].other_book_codes = lambda: {c for r in extra for c in r.positions}
+        object.__setattr__(self, "_shared", {})     # what r003 set on the group (sessions, targets, quote source): for an added runner
+        # (re-review) the first runner keeps its prices / cross state / stages for these symbols - only its new buy is refused.
+        # (5th re-review) the runners of now (recover may add one)
+        self.runners[0].other_book_codes = lambda: {c for r in self.runners[1:] for c in r.positions}
+
+    def _recover(self, force: bool = False) -> None:
+        if self.recover is None:
+            return
+        try:
+            self.recover(force)
+        except Exception as exc:
+            self.runners[0]._safe_log(f"{TAG} ledger retry error: {type(exc).__name__}: {exc}")
 
     def __getattr__(self, name: str):
-        if name == "runners":                 # not set yet (copy / pickle): no recursion through __getattr__
+        if name in ("runners", "_shared"):    # not set yet (copy / pickle): no recursion through __getattr__
             raise AttributeError(name)
         return getattr(self.runners[0], name)
 
     def __setattr__(self, name: str, value: Any) -> None:
+        self._shared[name] = value
         for r in self.runners:
             setattr(r, name, value)
+
+    def add_runner(self, runner: "RulePaperRunner") -> None:
+        """[2026-12-13] (5th re-review) a runner made later (a ledger read again): it gets what r003 already set on the group"""
+        for name, value in self._shared.items():
+            setattr(runner, name, value)
+        self.runners.append(runner)
 
     @property
     def positions(self) -> dict[str, dict[str, Any]]:
@@ -975,6 +996,7 @@ class RulePaperGroup:
         return out
 
     def on_symbol(self, code: str, *args, **kwargs) -> None:
+        self._recover()
         norm = str(code).zfill(6)
         for r in self.runners:
             if r is not self.runners[0] and norm not in r.positions:
@@ -985,6 +1007,7 @@ class RulePaperGroup:
                 r._safe_log(f"{TAG} {norm} on_symbol error ({r.variant}): {type(exc).__name__}: {exc}")
 
     def on_symbol_no_frame(self, code: str, *args, **kwargs) -> None:
+        self._recover()
         norm = str(code).zfill(6)
         self._each("on_symbol_no_frame", lambda r: r.on_symbol_no_frame(code, *args, **kwargs) if norm in r.positions else None)
 
@@ -1000,9 +1023,11 @@ class RulePaperGroup:
         return None
 
     def poll_orphans(self, *args, **kwargs) -> None:
+        self._recover()
         self._each("orphan poll", lambda r: r.poll_orphans(*args, **kwargs))
 
     def session_close(self, now: datetime, final: bool = False) -> int:
+        self._recover(force=final)      # the day's last close: one more read now, so a readable book's holdings are closed too
         return sum(int(n or 0) for n in self._each("session close", lambda r: r.session_close(now, final=final)))
 
     def write_status(self, now: datetime, force: bool = False) -> None:
@@ -1117,36 +1142,61 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             _add_book(other_variant, True, other_scan, other_path)
         if not runners:
             return None
-        out = runners[0] if len(runners) == 1 else RulePaperGroup(runners)
+        # (Codex 5th re-review) a book not read at all: always a group, so a retry can give its holdings a runner later
+        out = runners[0] if len(runners) == 1 and not unknown else RulePaperGroup(runners)
         if unread or unknown:
             # (Codex re-review) the codes of a book that could not be opened / read stay blocked beside the open ones of the others
             blocked = set(unread)
+            group = out if isinstance(out, RulePaperGroup) else None
             extra = runners[1:]
-            runners[0].other_book_codes = lambda: {c for r in extra for c in r.positions} | blocked
-        if unknown and not runners[0].close_only:
-            # (Codex 4th re-review) a book not read at all: its holdings are unknown - no new paper buy until a retry reads it
+            runners[0].other_book_codes = (lambda: {c for r in group.runners[1:] for c in r.positions} | blocked) if group is not None \
+                else (lambda: {c for r in extra for c in r.positions} | blocked)
+        if unknown:
+            # (Codex 4th re-review) a book not read at all: its holdings are unknown - no new paper buy until a retry reads it.
+            # (5th re-review) the retry runs on every group call (not only on a new entry; a close-only first runner too) and gives
+            # the holdings back to a runner: its runner restores the ledger, or a close-only runner is built for it
             import time as _time
 
             hold = {"paths": dict(unknown), "next": 0.0}
             log(f"{TAG} 가상 장부를 읽지 못해 신규 가상 매수 보류 ({', '.join(sorted(unknown))}) - 1분마다 다시 읽음")
 
-            def _entry_hold() -> str:
+            def _recover(force: bool = False) -> bool:
+                """True while a book is still not read"""
                 if not hold["paths"]:
-                    return ""
+                    return False
                 mono = _time.monotonic()
-                if mono < hold["next"]:
-                    return "unread"
+                if not force and mono < hold["next"]:
+                    return True
                 hold["next"] = mono + 60.0
                 for v, path in list(hold["paths"].items()):
                     try:
-                        blocked.update(open_codes_in(path, strict=True))
+                        codes = open_codes_in(path, strict=True)
                     except OSError:
                         continue
+                    r = next((x for x in group.runners if x.variant == v), None)
+                    if r is not None:
+                        r.restore_failed = False
+                        r._restore()
+                        if r.restore_failed:
+                            continue
+                    elif codes:
+                        try:
+                            r = _build(v, True)
+                        except Exception as exc:
+                            log(f"{TAG} {v} 가상 장부 러너를 만들지 못함 - 열린 보유는 매수 금지만: {type(exc).__name__}: {exc}")
+                            blocked.update(codes)
+                            r = None
+                        if r is not None and r.restore_failed:
+                            continue
+                        if r is not None:
+                            group.add_runner(r)
                     del hold["paths"][v]
-                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 신규 가상 매수 재개 (열린 보유는 매수 금지)")
-                return "unread" if hold["paths"] else ""
+                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 열린 보유 {len(codes)}종목 청산 관리, 신규 가상 매수 재개 (그 보유는 매수 금지)")
+                return bool(hold["paths"])
 
-            runners[0].entry_hold = _entry_hold
+            object.__setattr__(group, "recover", _recover)
+            if not runners[0].close_only:
+                runners[0].entry_hold = lambda: "unread" if _recover() else ""
         return out
     except Exception as exc:
         log(f"{TAG} init failed, rule paper disabled: {type(exc).__name__}: {exc}")
