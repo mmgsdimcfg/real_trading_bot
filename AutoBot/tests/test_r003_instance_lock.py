@@ -88,7 +88,9 @@ class SnapshotTests(unittest.TestCase):
             snap = Path(td) / "r003_running.json"
             wl = Path(td) / "r004.txt"
             wl.write_text("005930,x\n", encoding="utf-8")
-            with mock.patch.object(r003, "R003_RUNNING_SNAPSHOT_PATH", snap):
+            last = Path(td) / "r003_last_run.json"
+            # [2026-12-13] (Codex 4th re-review) both files in the temp folder - never the runtime's own last_run
+            with mock.patch.object(r003, "R003_RUNNING_SNAPSHOT_PATH", snap), mock.patch.object(r003, "R003_LAST_RUN_PATH", last):
                 r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1)
                 data = json.loads(snap.read_text(encoding="utf-8"))
                 self.assertEqual(data["pid"], os.getpid())
@@ -101,6 +103,12 @@ class SnapshotTests(unittest.TestCase):
                 with mock.patch.dict(r003._RUN_LIVE_ORDERS, {"edge": False, "vwap": False}):
                     r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1)
                     self.assertEqual(json.loads(snap.read_text(encoding="utf-8"))["live_orders"], {"edge": False, "vwap": False})
+                    self.assertTrue(last.exists())
+                    # a last_run that cannot be written does not fail the snapshot (bookkeeping only)
+                    last.unlink()
+                    with mock.patch.object(r003, "R003_LAST_RUN_PATH", Path(td) / "missing_dir" / "r003_last_run.json"):
+                        self.assertTrue(r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1))
+                    self.assertFalse(r003._RUN_SNAPSHOT["retry"])
 
     def test_snapshot_rewrite_keeps_started_at_and_a_failed_write_is_retried(self):
         """[2026-12-13] (Codex re-review) one started_at per run; a failed write is tried again by the loop"""

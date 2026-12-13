@@ -92,8 +92,9 @@ def _paper_sell_conditions():
     return _with_common_exit(BASIC_SELL_CONDITIONS if mode == "basic" else SELL_CONDITIONS)
 
 
-def open_codes_in(path: Path) -> set[str]:
-    """Return symbol codes with an unclosed BUY quantity in a rule paper ledger."""
+def open_codes_in(path: Path, strict: bool = False) -> set[str]:
+    """Return symbol codes with an unclosed BUY quantity in a rule paper ledger.
+    [2026-12-13] (Codex 4th re-review) strict: a ledger that exists but cannot be read raises OSError (not an empty book)."""
     if not path.is_file():
         return set()
     qty_by_code: dict[str, int] = {}
@@ -126,6 +127,8 @@ def open_codes_in(path: Path) -> set[str]:
                 else:
                     qty_by_code[code] = rem
     except OSError:
+        if strict:
+            raise
         return set()
     return set(qty_by_code)
 
@@ -232,6 +235,9 @@ class RulePaperRunner:
         # [2026-12-13] (Codex re-review) the ledger exists but could not be read: its open positions are not in self.positions
         # (make_runner keeps the codes it scanned there from being bought again)
         self.restore_failed = False
+        # [2026-12-13] (Codex 4th re-review) a book of the day could not be read at all (scan and restore): "" = buy as usual, else
+        # no new paper buy until a retry reads it (make_runner; retried at most once a minute)
+        self.entry_hold: Callable[[], str] | None = None
         self.nxt = bool(nxt)
         self.nxt_close = bool(nxt)
         self.entry_sessions: set[str] = {"regular"}
@@ -672,6 +678,14 @@ class RulePaperRunner:
             if held_elsewhere:
                 self._stage(norm, name, px, "held_other_book", now)   # one paper exposure per symbol
                 return
+        if self.entry_hold is not None:
+            try:
+                hold = self.entry_hold()
+            except Exception:
+                hold = "error"
+            if hold:
+                self._stage(norm, name, px, "entry_hold", now)        # a book of the day is not read yet: its holdings are unknown
+                return
         if self.targets and norm not in self.targets:
             self._stage(norm, name, px, "not_target", now)
             return
@@ -1010,8 +1024,19 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         out_dir = Path(out_dir)
         variant = "extended" if str(getattr(cfg, "RULE_TRADE_VARIANT", "normal")).strip().lower() == "extended" else "normal"
         other_variant = "normal" if variant == "extended" else "extended"
-        cur_open = open_codes_in(out_dir / f"{FILE_PREFIX}_{variant}_paper_{date_str}.jsonl")
-        other_open = open_codes_in(out_dir / f"{FILE_PREFIX}_{other_variant}_paper_{date_str}.jsonl")
+        cur_path = out_dir / f"{FILE_PREFIX}_{variant}_paper_{date_str}.jsonl"
+        other_path = out_dir / f"{FILE_PREFIX}_{other_variant}_paper_{date_str}.jsonl"
+
+        def _scan(path: Path) -> set[str] | None:
+            # [2026-12-13] (Codex 4th re-review) a ledger that cannot be read is not an empty book: None
+            try:
+                return open_codes_in(path, strict=True)
+            except OSError as exc:
+                log(f"{TAG} {path.name} 읽기 실패 - 열린 가상 보유를 확인하지 못함: {type(exc).__name__}: {exc}")
+                return None
+
+        cur_scan, other_scan = _scan(cur_path), _scan(other_path)
+        cur_open, other_open = cur_scan or set(), other_scan or set()
         mode = str(getattr(cfg, "RULE_PAPER_MODE", "off")).strip().lower()
         day_close = bool(getattr(cfg, "DAY_CLOSE_ENABLED", True))
         if live_on is None:
@@ -1020,7 +1045,7 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             mode = "live"       # [2026-12-12] the real rule trade runs: the paper book only closes what it holds (not METHOD_OFF_HOLDS)
             log(f"{TAG} 규칙 실전 매매 켜짐 ({variant}) - 가상 신규 매수 없음 (가상 or 실전), 오늘 열린 가상 보유만 청산")
         buys = mode == "paper"
-        if not buys and not cur_open and not other_open:
+        if not buys and not cur_open and not other_open and cur_scan is not None and other_scan is not None:
             return None
         if mode == "off" and bool(getattr(cfg, "METHOD_OFF_HOLDS", False)):
             held = ", ".join(f"{v} {len(c)}종목" for v, c in ((variant, cur_open), (other_variant, other_open)) if c)
@@ -1070,24 +1095,58 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 unread.update(scanned)
             runners.append(r)
 
-        if buys or cur_open:
-            _add(variant, close_only=not buys, scanned=cur_open)
+        # books whose open codes are not known (scan failed): known once their runner restores them
+        unknown: dict[str, Path] = {}
+
+        def _add_book(v: str, close_only: bool, scan: set[str] | None, path: Path) -> None:
+            before = len(runners)
+            _add(v, close_only, scan or set())
+            if scan is None and (len(runners) == before or runners[-1].restore_failed):
+                unknown[v] = path
+
+        if buys or cur_open or cur_scan is None:
+            _add_book(variant, not buys, cur_scan, cur_path)
             if buys and runners:
                 log(f"{TAG} paper mode enabled ({variant}, 가상 단독, 주문 없음) | out={runners[0].out_path}")
         # [2026-12-13] (Codex review) the variant changed during the day with the other book still open: that book gets its own
         # close-only runner (exits, orphan stops, day close), beside the current one - it is never left without a runner
-        if other_open:
-            log(f"{TAG} 조건값 변경 - 이전 조건값({other_variant}) 가상 장부의 열린 보유 {len(other_open)}종목은 청산만 "
-                f"({','.join(sorted(other_open))})")
-            _add(other_variant, close_only=True, scanned=other_open)
+        if other_open or other_scan is None:
+            if other_open:
+                log(f"{TAG} 조건값 변경 - 이전 조건값({other_variant}) 가상 장부의 열린 보유 {len(other_open)}종목은 청산만 "
+                    f"({','.join(sorted(other_open))})")
+            _add_book(other_variant, True, other_scan, other_path)
         if not runners:
             return None
         out = runners[0] if len(runners) == 1 else RulePaperGroup(runners)
-        if unread:
+        if unread or unknown:
             # (Codex re-review) the codes of a book that could not be opened / read stay blocked beside the open ones of the others
-            frozen = frozenset(unread)
+            blocked = set(unread)
             extra = runners[1:]
-            runners[0].other_book_codes = lambda: {c for r in extra for c in r.positions} | set(frozen)
+            runners[0].other_book_codes = lambda: {c for r in extra for c in r.positions} | blocked
+        if unknown and not runners[0].close_only:
+            # (Codex 4th re-review) a book not read at all: its holdings are unknown - no new paper buy until a retry reads it
+            import time as _time
+
+            hold = {"paths": dict(unknown), "next": 0.0}
+            log(f"{TAG} 가상 장부를 읽지 못해 신규 가상 매수 보류 ({', '.join(sorted(unknown))}) - 1분마다 다시 읽음")
+
+            def _entry_hold() -> str:
+                if not hold["paths"]:
+                    return ""
+                mono = _time.monotonic()
+                if mono < hold["next"]:
+                    return "unread"
+                hold["next"] = mono + 60.0
+                for v, path in list(hold["paths"].items()):
+                    try:
+                        blocked.update(open_codes_in(path, strict=True))
+                    except OSError:
+                        continue
+                    del hold["paths"][v]
+                    log(f"{TAG} {v} 가상 장부 다시 읽음 - 신규 가상 매수 재개 (열린 보유는 매수 금지)")
+                return "unread" if hold["paths"] else ""
+
+            runners[0].entry_hold = _entry_hold
         return out
     except Exception as exc:
         log(f"{TAG} init failed, rule paper disabled: {type(exc).__name__}: {exc}")
