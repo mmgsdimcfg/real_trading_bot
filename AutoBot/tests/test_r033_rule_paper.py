@@ -413,7 +413,8 @@ class TestR033RulePaper(unittest.TestCase):
             # (Antigravity 6th re-review) the book that could not be opened is retried: a group of the one runner for now
             self.assertIsInstance(only, r033.RulePaperGroup)
             self.assertEqual([r.variant for r in only.runners], ["normal"])
-            self.assertEqual(only.variant, "normal")
+            # (Antigravity 8th re-review) the group reads as the current book meanwhile (close-only here: real rule buys on)
+            self.assertEqual((only.variant, only.close_only), ("extended", True))
             self.assertTrue(any("init failed (extended)" in m for m in logs))
             self.assertTrue(only.recover(True) is False)        # opened now: its runner is added (it holds 005930)
             # (Codex 7th re-review) the current book, built late, goes first in its own mode (here close-only: the real rule buys
@@ -821,6 +822,9 @@ class TestR033RulePaper(unittest.TestCase):
             with led.open("a", encoding="utf-8") as fh:
                 fh.write('{"action": "BUY", "ts": "2026-12-11T09:31:05", "code": "000020", "name": "y", "price": 5000.0, "qty": 1e309}\n')
                 fh.write('{"action": "SELL", "ts": "2026-12-11T09:40:05", "code": "010060", "name": "x", "price": 1e309, "qty": 10}\n')
+                # (Codex 8th re-review) no code / an empty code: not "000000"
+                fh.write('{"action": "BUY", "ts": "2026-12-11T09:41:05", "code": "", "name": "z", "price": 5000.0, "qty": 3}\n')
+                fh.write('{"action": "BUY", "ts": "2026-12-11T09:42:05", "name": "z", "price": 5000.0, "qty": 3}\n')
             self.assertEqual(r033.open_codes_in(led, strict=True), {"010060"})
             grp = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
             self.assertIsInstance(grp, r033.RulePaperGroup)
@@ -872,12 +876,50 @@ class TestR033RulePaper(unittest.TestCase):
             with mock.patch.object(r033.RulePaperRunner, "__init__", init):
                 grp2 = r033.make_runner(cfg2, out_dir, "20261211", lambda _m: None, live_on=False)
                 self.assertEqual([(r.variant, r.close_only) for r in grp2.runners], [("normal", True)])
+                # (Antigravity 8th re-review) the group's reads are the current book's meanwhile (r003 picks the rule targets by
+                # close_only), not the close-only other book's in front
+                self.assertEqual((grp2.close_only, grp2.variant, grp2.nxt), (False, "extended", False))
             build["fail"] = False
             with mock.patch("time.monotonic", return_value=10**9):
                 grp2.write_status(datetime(2026, 12, 11, 10, 1), force=True)
             self.assertEqual([(r.variant, r.close_only) for r in grp2.runners], [("extended", False), ("normal", True)])
             self.assertEqual(grp2.runners[0].other_book_codes(), {"010060"})
             self.assertEqual(grp2.runners[0].entry_hold(), "")
+            self.assertEqual((grp2.close_only, grp2.variant), (False, "extended"))
+
+    def test_the_current_book_not_restored_buys_nothing_new(self):
+        """[2026-12-13] (Codex / Antigravity 8th re-review) the current book's ledger scans but its status file cannot be read
+        (its re-buy locks / hard stops / positions are not known): nothing new is bought until it is restored - was: entry_hold ''
+        because its codes were scanned"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").unlink()
+            (out_dir / f"{r033.FILE_PREFIX}_extended_paper_20261211.jsonl").write_text(
+                '{"action": "BUY", "ts": "2026-12-11T09:30:05", "code": "000020", "name": "y", "price": 5000.0, "qty": 10}\n'
+                '{"action": "SELL", "ts": "2026-12-11T09:40:05", "code": "000020", "name": "y", "price": 5100.0, "qty": 10}\n',
+                encoding="utf-8")
+            (out_dir / f"{r033.FILE_PREFIX}_extended_paper_status_20261211.json").write_text("{}", encoding="utf-8")
+            orig = Path.read_text
+            fail = {"on": True}
+
+            def flaky(path, *a, **k):
+                if fail["on"] and path.name.startswith(f"{r033.FILE_PREFIX}_extended_paper_status_"):
+                    raise OSError("locked")
+                return orig(path, *a, **k)
+            with mock.patch.object(Path, "read_text", flaky):
+                grp = r033.make_runner(cfg, out_dir, "20261211", lambda _m: None, live_on=False)
+                self.assertIsInstance(grp, r033.RulePaperGroup)
+                cur = grp.runners[0]
+                self.assertEqual((cur.variant, cur.close_only, cur.restore_failed), ("extended", False, True))
+                self.assertEqual(cur.entry_hold(), "unread")
+                with mock.patch("time.monotonic", return_value=10**9):
+                    self.assertEqual(cur.entry_hold(), "unread")     # the retry fails again
+            fail["on"] = False
+            with mock.patch("time.monotonic", return_value=10**10):
+                self.assertEqual(cur.entry_hold(), "")
+            self.assertFalse(cur.restore_failed)
+            self.assertEqual(cur.positions, {})
 
 
 if __name__ == "__main__":

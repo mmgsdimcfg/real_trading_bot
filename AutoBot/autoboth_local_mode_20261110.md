@@ -588,6 +588,12 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   표시. 앱(2.3.85_004 / 1.1.66_004): 규칙 조건값(`RULE_TRADE_VARIANT`)만 미보고면 카드는 방식 단위로 실전 / 가상 판단(조건값 확인 안 됨),
   규칙 실전 매수 켜짐(dry-run 포함)이면 규칙 가상 유닛도 신규 매수 없음, VWAP 체결 장부 거부는 방식이 확인 안 됨이어도 경고(가상 여부를
   모르면 "신규 가상 매수 여부 확인 안 됨"), Edge 단독 모드는 `EDGE_ONLY_MODE` 미보고여도 가상 없음.
+  (2026-12-13 재검토 8) r033: 현재 장부가 스캔은 됐지만 복원(상태 파일 읽기)이 안 된 동안에도 신규 가상 매수 보류(`entry_hold` "unread" -
+  재매수 잠금 / 손절 / 쿨다운을 모르는 상태로 사지 않음). 종목 코드가 비었거나 없는 체결 줄은 건너뜀("000000" 보유가 생기지 않음). 현재 장부
+  러너가 아직 없는 동안 묶음의 `close_only` / `nxt` / `variant` 는 현재 장부 값(앞에 있는 이전 장부 값이 아님). 앱(2.3.85_006 / 1.1.66_006):
+  규칙 dry-run 에서 조건값 / `RULE_PAPER_MODE` 미보고여도 카드는 "주문 안 함 (dry-run)", Edge 단독 모드는 `TRADING_STRATEGY_MODE` 만으로 스위치
+  판단(dry-run 포함), 실행 중 합계는 조건값 미확인 규칙 매매를 1로 셈, 가상 매매 화면의 규칙 모드 문구는 카드 / 요약과 같은 판단(규칙 실전 매수
+  켜짐 = "신규 가상 매수 없음, 오늘 열린 가상 보유만 청산"), "다시 읽는 중" 배지는 모든 탭에 표시.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

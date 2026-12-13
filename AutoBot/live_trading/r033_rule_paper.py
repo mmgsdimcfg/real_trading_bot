@@ -110,9 +110,11 @@ def _ledger_fill(rec: Any) -> tuple[str, str, float, int] | None:
     same way - was: the scan read qty with int() (1e309 -> OverflowError, rule paper off) and never looked at the price"""
     if not isinstance(rec, dict):
         return None
-    code = str(rec.get("code") or "").zfill(6)
-    if not code or not code.isdigit():
+    # (Codex 8th re-review) a missing / empty code is not a fill (was: "" -> zfill -> "000000", a holding that does not exist)
+    raw = str(rec.get("code") or "").strip()
+    if not raw or not raw.isdigit():
         return None
+    code = raw.zfill(6)
     price = _finite(rec.get("price") or 0.0)
     qty_f = _finite(rec.get("qty") or 0)
     if price is None or qty_f is None or price <= 0 or qty_f < 1 or qty_f > 1e12:
@@ -1074,6 +1076,11 @@ class RulePaperGroup:
             if name in self._empty:
                 return self._empty[name]
             raise AttributeError(name)
+        # (Antigravity 8th re-review) the current book not in a runner yet (built on a retry): close_only / nxt / variant are the
+        # current book's (r003 picks the rule targets by close_only) - not the other book's close-only runner in front
+        cur = self._empty.get("variant")
+        if name in self._empty and cur is not None and not any(getattr(r, "variant", None) == cur for r in self.runners):
+            return self._shared.get(name, self._empty[name])
         return getattr(self.runners[0], name)
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -1273,7 +1280,9 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 # in a runner yet; (4th re-review) nothing new while a book is not even scanned
                 cur.other_book_codes = lambda: {c for r in group.runners if r is not cur for c in r.positions} | _blocked()
                 if not cur.close_only:
-                    cur.entry_hold = lambda: "unread" if _recover() else ""
+                    # (Codex / Antigravity 8th re-review) also while its own ledger / status file is not restored (scanned, the
+                    # status file not read): its positions / re-buy locks / hard stops are not known - nothing new
+                    cur.entry_hold = lambda: "unread" if _recover() or cur.restore_failed else ""
 
             names = ", ".join(sorted(pending))
             if _unscanned():
