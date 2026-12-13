@@ -61,6 +61,7 @@
 import { DayEngine } from '../shared/engine';
 import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
+import { parseVwapTrail, type VwapTrailResponse } from '../../shared/vwapTrail';
 import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf, type PaperStatus } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
@@ -611,6 +612,20 @@ ipcMain.handle('price:get', (_e, req: PriceRequest): Promise<PriceResponse> | Pr
   return p;
 });
 // [2026-11-12] Edge-AI-only paper trades of a day (server r022 file runtime/data/live_runtime/edge_only_<date>.jsonl)
+ipcMain.handle('rebound:vwapTrail', async (_event, day: string, code: string): Promise<VwapTrailResponse> => {
+  if (typeof day !== 'string' || typeof code !== 'string' || !/^\d{8}$/.test(day) || !/^\d{6}$/.test(code))
+    return { ok: false, position: null, error: '날짜 또는 종목 코드가 올바르지 않습니다.' };
+  if (!files.connected) return { ok: false, position: null, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
+  const g = hostGen;
+  try {
+    const log = await pricesFor(mode).paperLog(day, PAPER_BOOK_PREFIX.vwap);
+    if (g !== hostGen) return { ok: false, position: null, error: '실행 위치가 바뀌었습니다.' };
+    return { ok: true, position: log ? parseVwapTrail(log, code) : null };
+  } catch (e) {
+    return { ok: false, position: null, error: errMsg(e) };
+  }
+});
+
 ipcMain.handle('paper:get', async (_e, date: string, book?: string) => {
   if (!files.connected) return { ok: false, trades: [], error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;

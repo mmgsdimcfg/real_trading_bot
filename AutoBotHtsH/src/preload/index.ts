@@ -16,6 +16,7 @@ import type { Balance, Buyable, Fill, OpenOrder, OrderReq, OrderResult, OrderSta
 import type { KisClientStats } from '../main/kisClient';
 import type { KisWsStats } from '../main/realtime';
 import type { PickGroup, PicksEntry } from '../shared/watchPicks';
+import type { VwapTrailResponse } from '../shared/vwapTrail';
 import type { ReboundConfig } from '../shared/rebound';
 import type { HistoryItem } from '../main/reboundHistory';
 import type { KakaoState as KakaoStateT } from '../main/reboundKakao';
@@ -127,6 +128,7 @@ const hts = {
   reboundSaveConfig: (cfg: ReboundConfig): Promise<{ config: ReboundConfig; status: ReboundStatus }> => ipcRenderer.invoke('rebound:saveConfig', cfg),
   reboundRefresh: (): Promise<void> => ipcRenderer.invoke('rebound:refresh'),
   // [2026-11-22] alert history (ids = null: all) and the number of unread alerts
+  reboundVwapTrail: (day: string, code: string): Promise<VwapTrailResponse> => ipcRenderer.invoke('rebound:vwapTrail', day, code),
   reboundHistory: (): Promise<ReboundHistoryItem[]> => ipcRenderer.invoke('rebound:history'),
   reboundUnread: (): Promise<number> => ipcRenderer.invoke('rebound:unread'),
   reboundHistoryRead: (ids: string[] | null): Promise<void> => ipcRenderer.invoke('rebound:historyRead', ids),

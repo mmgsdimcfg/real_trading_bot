@@ -16,6 +16,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SYMBOL_WINS, useStore } from '../store';
+import { VwapTrailPanel } from './VwapTrailPanel';
 import { PriceChart } from './PriceChart';
 import { normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import type { Bar } from '../../../shared/price';
@@ -404,6 +405,7 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
                 </ul>
               </>
             )}
+            <VwapTrailPanel key={`${cur.code}/${kstDay0(cur.at)}`} day={new Date(cur.at + KST).toISOString().slice(0, 10).replaceAll('-', '')} code={cur.code} />
             <h4>지표</h4>
             <p className="rb-hist-ind">
               RSI {num(cur.res.snap.rsi)} / {num(cur.res.snap.rsiSignal)} · MACD {num(cur.res.snap.macd)} / {num(cur.res.snap.macdSignal)} · DI+ {num(cur.res.snap.diPlus)} / DI- {num(cur.res.snap.diMinus)} / ADX {num(cur.res.snap.adx)}
