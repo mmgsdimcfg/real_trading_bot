@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (self-check 7) methodRunMode: methodRunning only for a unit whose 조건값 is not known; the rule trade off
+ *   in the run with its 조건값 not reported = off (a dry-run = live_idle), as the summary
  * - [2026-12-13] type=fix - (Codex 7th re-review) the rule card follows methodRunning (조건값 확인 안 됨 in the banner); an unknown
  *   card still shows what the run said itself (the VWAP fills-ledger refusal)
  * - [2026-12-13] type=fix - (Antigravity 6th re-review) methodRunMode: the running bot with nothing entering on the switch side and
@@ -127,9 +129,14 @@ export function methodRunMode(units: UnitInfo[], m: TradeStrategy, which: 'store
   const ent = (u: UnitInfo) => (which === 'stored' ? u.entryStored : u.entryRunning);
   // (Codex review 4) a unit that enters says the mode even when a switch key was not reported (live_orders.vwap: the run's word)
   // (Codex 7th re-review) the running rule trade's mode while its 조건값 alone is not reported (methodRunning)
-  const meth = (u: UnitInfo) => which === 'running' && u.methodRunning === true;
+  // only while its 조건값 is not known (a 조건값 known not to enter keeps its own answer: e.g. idle by the bot's note)
+  const meth = (u: UnitInfo) => which === 'running' && u.entryRunning === null && u.methodRunning === true;
   if (L.some((u) => ent(u) === true || meth(u))) return 'live';
   if (P.some((u) => ent(u) === true || meth(u))) return 'paper';
+  // (self-check 7) the running rule trade off in both modes (RULE_TRADE_VARIANT alone not reported): off, or idle in a dry-run
+  const vu = [...L, ...P].filter((u) => u.methodRunning !== undefined);
+  if (on === null && which === 'running' && vu.length > 0 && vu.every((u) => u.methodRunning === false && u.entryRunning === false))
+    return L.some((u) => u.methodDryRun) ? 'live_idle' : 'off';
   if (on === null) return which === 'running' ? 'unknown' : 'loading';
   if (!on) return 'off';
   const liveSide = m === 'rule' ? ruleModeOf(units, which) === 'live' : pick === 1;

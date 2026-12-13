@@ -410,6 +410,16 @@ describe('[2026-12-13] review 7: what the run said, per method and per 조건값
     expect(strategyModes(c).edge.paper).toBe(false);
     expect(strategyModeKo(strategyModes(c).edge)).not.toBe('확인 안 됨');
   });
+  it('(self-check 7) the card follows the summary: the rule trade off with its 조건값 not reported, the Edge AI-only mode', () => {
+    const off = { ...vwapLiveDay, ruleVariant: m('normal', null), status: runSt() };
+    expect(card(off, 'rule').cm.mode).toBe('off');
+    expect(strategyModeKo(strategyModes(off).rule)).toBe('OFF');
+    const dry = { ...vwapLiveDay, ruleBuy: m('true'), ruleVariant: m('normal', null), status: runSt({ dry_run: true }, { edge: false, vwap: false, vwap_refused: 'dry_run' }) };
+    expect(card(dry, 'rule').cm.mode).toBe('live_idle');
+    const eo = { ...vwapLiveDay, strategy: m('edge'), paper: m('paper', null), status: runSt({}, null) };
+    expect(card(eo, 'edge').cm.mode).toBe('live');
+    expect(strategyModeKo(strategyModes(eo).edge)).toBe('실제 매매');
+  });
 });
 
 describe('[2026-12-13] review 7: the rule paper status while r033 reads its ledger again', () => {

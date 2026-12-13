@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (self-check 7) the Edge AI-only mode needs only TRADING_STRATEGY_MODE reported (its real orders / no
+ *   paper whatever EDGE_ONLY_MODE says, as the summary); rule live units say a dry-run run (methodDryRun)
  * - [2026-12-13] type=fix - (Codex / Antigravity 7th re-review) rule units: methodRunning (the rule trade's mode in the running bot
  *   whichever 조건값 - RULE_TRADE_VARIANT alone not reported); the rule paper units are off when the real rule buys are (also in a
  *   dry-run); the VWAP fills-ledger warning does not claim paper buys the run did not report
@@ -83,6 +85,8 @@ export interface UnitInfo {
   /** [2026-12-13, Codex 7th re-review] rule units: whether the running bot's rule trade enters in this mode at all, whichever
    *  조건값 (null = not known) - known while RULE_TRADE_VARIANT is not reported */
   methodRunning?: boolean | null;
+  /** [2026-12-13] rule live units: the running bot's real rule buys are on but it runs as a dry-run (no order) */
+  methodDryRun?: boolean;
 }
 
 type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>
@@ -272,7 +276,9 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     const loVwap = method === 'vwap' && typeof lo?.vwap === 'boolean';
     // (Codex review 5) the same for the Edge AI units (live_orders.edge; not the Edge AI-only mode, where it is the main trade)
     const loEdge = method === 'edge' && typeof lo?.edge === 'boolean' && !edgeOnlyRunning;
-    const keys: readonly ModeKey[] = loVwap ? (mode === 'live' ? [] : ['vwapMode'])
+    // (self-check 7) the Edge AI-only mode: the main trade's real orders whatever EDGE_ONLY_MODE says, no paper (r003
+    // _make_edge_only_runner / strategyModes edgeOnly) - only TRADING_STRATEGY_MODE needs to be reported
+    const keys: readonly ModeKey[] = method === 'edge' && edgeOnlyRunning ? ['strategy'] : loVwap ? (mode === 'live' ? [] : ['vwapMode'])
       : loEdge ? (mode === 'live' ? [] : ['strategy', 'paper', 'paperLogOnly'])
       : variant && mode === 'paper' ? ['strategy', 'rulePaperMode', 'ruleVariant', 'ruleBuy'] : methodKeys[method];
     const lk = mode === 'paper' && !loVwap && !loEdge ? liveKey[method] : undefined;
@@ -416,7 +422,7 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     return {
       key, method, mode, switchOn, locked, entryStored, entryRunning, state, stateKo, switchRunning,
       ...(liveBlocked ? { liveBlocked } : {}), ...(liveBlockedNext ? { liveBlockedNext } : {}), ...(lastRunNote ? { lastRunNote } : {}),
-      ...(variant ? { methodRunning } : {}),
+      ...(variant ? { methodRunning } : {}), ...(variant && mode === 'live' && methodRunning === false && r.dryRun ? { methodDryRun: true } : {}),
     };
   });
 }
