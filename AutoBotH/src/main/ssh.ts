@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 37th re-review) SshSupersededError: an attempt replaced by a newer connect / close fails with it (the
+ *   caller leaves the connection state alone); the proxy tunnel is checked right after it opens and each attempt cleans only its
+ *   own tunnel
  * - [2026-12-13] type=fix - (Codex 36th re-review) a connect attempt number: an older attempt that gets ready / its SFTP after a newer
  *   connect() or close() no longer sets the client, SFTP or connected (it ends its client and fails)
  * - [2026-12-13] type=fix - (Codex 35th re-review) only the current client's close / error changes the shared connection state (an
@@ -53,6 +56,14 @@ export interface SshParams {
   proxy?: ProxyConfig;
 }
 
+/** [2026-12-13] a connect attempt replaced by a newer connect() / close() - not a connection failure of its own */
+export class SshSupersededError extends Error {
+  constructor() {
+    super('다른 연결 시도로 바뀌어 이 연결을 닫았습니다.');
+    this.name = 'SshSupersededError';
+  }
+}
+
 export class SshConnection extends EventEmitter implements FileHost {
   readonly kind = 'remote' as const;
   private client: Client | null = null;
@@ -101,16 +112,26 @@ export class SshConnection extends EventEmitter implements FileHost {
       cfg.privateKey = readFileSync(privateKeyPath(p.keyPath));
       if (p.secret) cfg.passphrase = p.secret;
     }
+    let proxySock: Duplex | null = null; // this attempt's own tunnel
     if (p.proxy) {
       // Via proxy: the proxy (or the ProxyCommand program) resolves and reaches the target; ssh2 runs over the tunnel unchanged
       const sock = await openProxySocket(p.proxy, { host: p.host, port: cfg.port!, username: p.username }, (_code, message) =>
         this.emit('log', message ? `[proxy] ${message}` : '[proxy] 터널 연결됨'),
       );
+      // (Codex 37th re-review) a newer attempt meanwhile: this tunnel is closed here, the newer one's is left alone
+      if (superseded()) {
+        try {
+          sock.destroy();
+        } catch {
+          /* ignore */
+        }
+        throw new SshSupersededError();
+      }
       this.proxySock = sock;
+      proxySock = sock;
       cfg.sock = sock;
     }
     const client = new Client();
-    const proxySock = this.proxySock;
     try {
       await new Promise<void>((resolve, reject) => {
         let settled = false;
@@ -150,7 +171,8 @@ export class SshConnection extends EventEmitter implements FileHost {
         /* ignore */
       }
       if (proxySock && this.proxySock === proxySock) this.destroyProxySock();
-      return new Error('다른 연결 시도로 바뀌어 이 연결을 닫았습니다.');
+      else proxySock?.destroy();
+      return new SshSupersededError();
     };
     if (superseded()) throw drop(); // (Codex 36th re-review) a newer connect / close came while this one got ready
     this.client = client;

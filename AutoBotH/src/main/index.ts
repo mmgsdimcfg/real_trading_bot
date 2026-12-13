@@ -64,7 +64,7 @@ import { basename, join } from 'node:path';
 import type { AppStatus, ConditionsDoc, RunMode, Settings, Snapshot } from '../shared/types';
 import { getMeta, getProxyConfig, getSecret, getSettings, localPaths, localProblem, localSessionId, saveSettings, setMeta, sshSessionId } from './settings';
 import { killAllProxyChildren } from './proxy';
-import { SshConnection, shellPath, shellQuote } from './ssh';
+import { SshConnection, SshSupersededError, shellPath, shellQuote } from './ssh';
 import { parseRulePaperStatus, parseRuleReplay, type RulePaperBooks } from '../shared/ruleReplay';
 import { serverCodeDir } from '../shared/control';
 import { LocalHost, HostSwitch } from './host';
@@ -107,6 +107,8 @@ let backoffMs = 0;
 let lastDateCheck = 0;
 let loadedOnce = false;
 let wantConnected = false;
+/** [2026-12-13] (Codex 37th re-review) the latest connect / disconnect request */
+let connGen = 0;
 
 const by = writerName(userInfo().username);
 const remoteClient = new R016Client(
@@ -444,6 +446,8 @@ function openLocal(dir: string): void {
 async function connectAndOpenToday(ymd?: string): Promise<{ ok: boolean; error?: string }> {
   // a start/stop/restart in progress is bound to the current host - never switch the host under it
   if (control.busy() || peer.busy()) return { ok: false, error: '실행/정지 또는 역할 변경이 진행 중입니다. 끝난 뒤 다시 연결하세요.' };
+  // [2026-12-13] (Codex 37th re-review) this request's number: a newer connect / a disconnect makes it leave the state alone
+  const myConn = ++connGen;
   wantConnected = true;
   stopSession();
   control.stopPolling();
@@ -468,6 +472,7 @@ async function connectAndOpenToday(ymd?: string): Promise<{ ok: boolean; error?:
     } else {
       localHost.connected = false;
       await connectSsh();
+      if (myConn !== connGen) return { ok: false, error: '다른 연결 요청으로 바뀌었습니다.' };
     }
     setStatus({ conn: 'connected' });
     const d = await serverDate();
@@ -476,6 +481,7 @@ async function connectAndOpenToday(ymd?: string): Promise<{ ok: boolean; error?:
     await refreshConditions();
     await control.refreshNxt(); // funnel start time (auto) before the first parse of the day
     void control.refreshPaper();
+    if (myConn !== connGen) return { ok: false, error: '다른 연결 요청으로 바뀌었습니다.' }; // (Codex 37th re-review)
     const want = ymd && /^\d{8}$/.test(ymd) ? ymd : d;
     openDay(want, want === d);
     control.startPolling();
@@ -484,6 +490,8 @@ async function connectAndOpenToday(ymd?: string): Promise<{ ok: boolean; error?:
     if (mode === 'local') scheduler.start();
     return { ok: true };
   } catch (e) {
+    // (Codex 37th re-review) replaced by a newer connect / a disconnect: its connection and status are not this request's
+    if (myConn !== connGen || e instanceof SshSupersededError) return { ok: false, error: errMsg(e) };
     if (mode === 'remote') ssh.close();
     localHost.connected = false;
     setStatus({ conn: 'error', message: errMsg(e) });
@@ -573,6 +581,7 @@ ipcMain.handle('dialog:pickFile', async (_e, title?: string) => {
 });
 ipcMain.handle('conn:connect', (_e, ymd?: string) => connectAndOpenToday(ymd));
 ipcMain.handle('conn:disconnect', () => {
+  connGen++; // [2026-12-13] a connect still running leaves the state alone
   wantConnected = false;
   if (timer) clearTimeout(timer);
   timer = null;

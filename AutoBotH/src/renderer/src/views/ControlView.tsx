@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 37th re-review) an other-host read answered after a disconnect / mode change is dropped; the role
+ *   buttons also need a connection
  * - [2026-12-13] type=fix - (Codex 36th re-review) the other host's role buttons need its status's connection (sid) - cleared with the
  *   status on a failed read
  * - [2026-12-13] type=fix - (Codex 35th re-review) HostPanel: the other host's role buttons send the connection its shown status was
@@ -105,7 +107,7 @@
  * - [2026-11-25] type=fix - the tiles of a row have the same height; 반등 알림 narrow / 매도 설정 wide like the mock (user)
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
@@ -315,11 +317,14 @@ function HostPanel() {
   const [msg, setMsg] = useState('');
   const ctlBusy = !!control.busy;
 
+  const peerSeq = useRef(0); // [2026-12-13] (Codex 37th re-review) the latest other-host read (a disconnect / mode change drops older)
   const loadPeer = async () => {
+    const my = ++peerSeq.current;
     setBusy(true);
     setPeerErr('');
     const r = await window.api.peerStatus();
     setBusy(false);
+    if (my !== peerSeq.current) return;
     if (r.ok && r.data) {
       setPeer(put('control:peer', r.data));
       setPeerSid(put('control:peerSid', r.sid || '') || undefined);
@@ -333,6 +338,7 @@ function HostPanel() {
   useEffect(() => {
     if (connected) void loadPeer();
     else {
+      peerSeq.current++;
       setPeer(null);
       setPeerSid(undefined);
       setPeerErr('');
@@ -500,10 +506,10 @@ function HostPanel() {
           <button className="mini" disabled={anyBusy || !peer || peer.running === false} onClick={() => void act(() => window.api.peerStop(), (r) => (r.stopUnconfirmed ? `${peerName} r003 정지 요청은 보냈지만 상태로 정지를 확인하지 못했습니다 - 상태를 다시 확인하세요.` : `${peerName} r003 을 정지했습니다 (정지 확인).`))}>
             r003 정지
           </button>
-          <button className="mini" disabled={anyBusy || !peer?.host || !peerSid || peerRole === 'standby' || peer.running !== false} onClick={() => void act(() => window.api.peerRole('standby', peerSid), `${peerName}를 standby 로 바꿨습니다.`)}>
+          <button className="mini" disabled={anyBusy || !connected || !peer?.host || !peerSid || peerRole === 'standby' || peer.running !== false} onClick={() => void act(() => window.api.peerRole('standby', peerSid), `${peerName}를 standby 로 바꿨습니다.`)}>
             standby 로
           </button>
-          <button className="mini" disabled={anyBusy || !peer?.host || !peerSid || peerRole !== 'standby'} onClick={() => void act(() => window.api.peerRole('primary', peerSid), `${peerName}를 primary 로 바꿨습니다.`)}>
+          <button className="mini" disabled={anyBusy || !connected || !peer?.host || !peerSid || peerRole !== 'standby'} onClick={() => void act(() => window.api.peerRole('primary', peerSid), `${peerName}를 primary 로 바꿨습니다.`)}>
             primary 로
           </button>
           <button className="mini" disabled={anyBusy || !peer} onClick={() => void act(() => window.api.peerSyncWatchlist(), `감시목록을 ${peerName}로 보냈습니다.`)}>

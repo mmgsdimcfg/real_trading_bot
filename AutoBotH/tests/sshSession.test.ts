@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 37th re-review) tunnels opening in reverse order: the older attempt fails superseded and closes
+ *   only its own tunnel, the newer keeps its own; the superseded error class
  * - [2026-12-13] type=test - (Codex 36th re-review) an older attempt's late SFTP does not take over a newer connection
  * - [2026-12-13] type=test - (Codex 35th re-review) an older client's late close / error after a reconnect changes nothing
  * - [2026-12-13] type=test - (Codex 34th re-review) the SSH client closing by itself (link lost, no reconnect yet) ends its session
@@ -33,7 +35,12 @@ vi.mock('ssh2', () => ({
   },
 }));
 
-import { SshConnection } from '../src/main/ssh';
+const proxyWait: ((s: unknown) => void)[] = [];
+vi.mock('../src/main/proxy', () => ({
+  openProxySocket: () => new Promise((res) => proxyWait.push(res)), // each tunnel opens when the test says
+}));
+
+import { SshConnection, SshSupersededError } from '../src/main/ssh';
 
 describe('SshConnection session identity (Codex 34th re-review)', () => {
   it('a lost link changes sessionSeq and clears target before any reconnect', async () => {
@@ -76,9 +83,35 @@ describe('SshConnection session identity (Codex 34th re-review)', () => {
     const seq = c.sessionSeq;
     heldSftp.shift()!(); // the first attempt's SFTP opens now
     expect(await firstDone).toContain('다른 연결 시도');
+    await expect(first).rejects.toBeInstanceOf(SshSupersededError); // the caller leaves the state alone on this
     expect(c.connected).toBe(true);
     expect(c.sessionSeq).toBe(seq);
     expect(c.target).toBe(JSON.stringify(['pi2', 22, 'u', null]));
     expect((c as unknown as { sftp: { from: number } }).sftp.from).toBe(made.length - 1); // the newer client's SFTP
+  });
+});
+
+describe('proxy tunnels opening in reverse order (Codex 37th re-review)', () => {
+  it('the older attempt closes only its own tunnel and fails superseded; the newer keeps its tunnel', async () => {
+    const c = new SshConnection();
+    c.on('lost', () => undefined);
+    c.on('log', () => undefined);
+    const mk = (n: string) => ({ n, destroyed: false, destroy() { this.destroyed = true; } });
+    const proxy = { kind: 'socks5', host: 'p', port: 1080 } as never;
+    const a = c.connect({ host: 'pi', port: 22, username: 'u', authMethod: 'password', secret: 'x', proxy } as never);
+    const aDone = a.then(() => 'ok', (e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 1));
+    const b = c.connect({ host: 'pi', port: 22, username: 'u', authMethod: 'password', secret: 'x', proxy } as never);
+    await new Promise((r) => setTimeout(r, 1));
+    const sockA = mk('A');
+    const sockB = mk('B');
+    proxyWait[1](sockB); // the newer tunnel opens first
+    await b;
+    proxyWait[0](sockA); // then the older one
+    expect(await aDone).toBeInstanceOf(SshSupersededError);
+    expect(sockA.destroyed).toBe(true);
+    expect(sockB.destroyed).toBe(false);
+    expect((c as unknown as { proxySock: unknown }).proxySock).toBe(sockB);
+    expect(c.connected).toBe(true);
   });
 });

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 37th re-review) the connection and its status changing during the collector command -> no post-close
+ *   job that tick
  * - [2026-12-13] type=test - (Codex 36th re-review) role writes without the shown sid refused (setup gives both hosts a connection id;
  *   the role tests pass the shown sid); the scheduler waiting for its status keeps its 5-min check; no post-close job after a
  *   reconnect while the collector command waited
@@ -953,6 +955,36 @@ describe('[2026-12-13] (Codex 36th re-review) role writes need the shown sid; th
       statusSid: () => statusSid,
       botRunning: () => false,
       nxtOn: () => true,
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(h.calls.some((c) => c[0] === 'collector')).toBe(true);
+    expect(h.calls.some((c) => c[0] === 'job')).toBe(false);
+    expect(sc.state().lastPostcloseMsg).toContain('상태를 아직 읽지 않음');
+    vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] (Codex 37th re-review) the scheduler post-close after a connection change in the tick', () => {
+  it('the connection and its status both change while the collector command waits -> no post-close job this tick', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 15, 33));
+    let sid = 'local#A';
+    let statusSid = 'local#A';
+    const h = fakeHost({ 'collector start': () => ((sid = 'local#B'), (statusSid = 'local#B'), { ok: true, started: true, pid: 3 }), 'job start': () => ({ ok: true }) });
+    h.client.session = () => sid;
+    const status = { ...st(false, null), host: { platform: 'windows', hostname: 'pc', backend: 'process', role: { role: 'primary', set: true }, runtime_root: 'x' } } as unknown as R016Status;
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: true, postcloseTime: '20:05', postcloseTimeRegular: '15:30', syncWatchlistToPeer: false, postcloseEdgeAi: false }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      statusSid: () => statusSid,
+      botRunning: () => false,
+      nxtOn: () => false,
       meta: () => ({}),
       setMeta: () => undefined,
       syncToPeer: async () => ({ ok: true }),

@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 37th re-review) a connection changed during the tick -> the post-close job waits for the next tick
  * - [2026-12-13] type=fix - (Codex 36th re-review) waiting for this connection's status does not use up the 5-min collector check
  *   (the next tick looks again); the post-close branch reads the connection / status again right before its job start
  * - [2026-12-13] type=fix - (Codex 35th re-review) deps.statusSid: a status read over another connection (local root changed, not
@@ -164,7 +165,9 @@ export function createScheduler(deps: SchedDeps) {
       if (s.autoPostclose && deps.active() && postcloseDue(now, postcloseAt(s, nxtOn), meta.lastPostcloseYmd)) {
         // (Codex 36th re-review) read again here: the collector command above may have waited across a reconnect / clear
         const hereP = deps.client().sessionId();
-        const statusHereP = !deps.statusSid || deps.statusSid() === hereP;
+        // (Codex 37th re-review) another connection than at the tick's start: its time / options were judged for the old one -
+        // the next tick decides again with the new connection's status and settings
+        const statusHereP = hereP === here && (!deps.statusSid || deps.statusSid() === hereP);
         if (!statusHereP) {
           push({ lastPostcloseMsg: `${hm()} 장 마감 작업 대기 - 이 연결의 상태를 아직 읽지 않음 (다음 분에 다시 확인)` });
         } else if ((deps.botRunning ? deps.botRunning() : botRunningOf({ status: deps.status() })) === true) {
