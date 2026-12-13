@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 34th re-review) a restart answered ok without restarted shows its note / window (not "재시작")
  * - [2026-12-13] type=fix - (Codex 33rd re-review) the missed-codes restart key only when the server says restarted (an old g011 that
  *   did not exit in time answers ok without it)
  * - [2026-12-13] type=fix - (Codex 32nd re-review) the missed-codes restart key is kept only after a restart that ran (a refused /
@@ -125,10 +126,14 @@ export function createScheduler(deps: SchedDeps) {
               // (Codex 32nd / 33rd re-review) only a collector really started again counts (refused / failed / an old one that did
               // not exit in time -> tried again next time)
               if (r.ok && r.data?.restarted === true) lastRestartKey = missKey;
+              // (Codex 34th re-review) an ok answer without restarted is no restart: its note / window is shown
+              const rd = r.data as { restarted?: boolean; pid?: number; window?: string; note?: string } | null;
               push({
-                lastCollectorMsg: r.ok
-                  ? `${hm()} 틱 수집기 재시작 - 구독 누락 ${missing.length}종목 (${missing.join(', ')})${r.data?.restarted ? ` -> pid ${r.data.pid}` : r.data?.window ? ` - 다시 시작 안 함: ${r.data.window}` : ''}`
-                  : `${hm()} 틱 수집기 재시작 실패: ${r.error}`,
+                lastCollectorMsg: !r.ok
+                  ? `${hm()} 틱 수집기 재시작 실패: ${r.error}`
+                  : rd?.restarted
+                    ? `${hm()} 틱 수집기 재시작 - 구독 누락 ${missing.length}종목 (${missing.join(', ')}) -> pid ${rd.pid}`
+                    : `${hm()} 틱 수집기 재시작 안 됨 - ${rd?.note || (rd?.window ? `다시 시작 안 함: ${rd.window}` : '서버가 재시작하지 않았습니다')} (다음 확인 때 다시 시도)`,
               });
             } else {
               const r = await deps.client().run<{ already_running?: boolean; started?: boolean; pid?: number }>(['collector', 'start']);

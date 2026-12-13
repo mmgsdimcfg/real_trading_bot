@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 34th re-review) peer:role: the other host's primary write and this host's undo also check both
+ *   connections when they leave their queues (a refused one is reported as a partial switch)
  * - [2026-12-13] type=fix - (Codex 33rd re-review) guardStart: this host's primary write is refused once the other host's connection
  *   changed too; an asked start whose other host reconnected meanwhile checks it again once (was refused); peer:role checks both
  *   connections right after the dialog and before each write (none written when the other host changed in the dialog); the
@@ -300,7 +302,8 @@ export function createPeer(deps: PeerDeps) {
             // roles stay exclusive: this host first (r016 refuses while its r003 runs), then the other one
             const s = await setRoleOn(self, 'standby', '이 호스트', { pin: selfPin, guard: bothMoved });
             if (!s.ok && !s.oldServer) return { ok: false, error: `이 호스트를 standby 로 바꾸지 못했습니다: ${s.error}` };
-            const p = await setRoleOn(peer, 'primary', label, { pin: peerPin });
+            // (Codex 34th re-review) both connections also when each write leaves its queue
+            const p = await setRoleOn(peer, 'primary', label, { pin: peerPin, guard: bothMoved });
             if (p.ok) return p;
             // the answer may be lost although the switch happened: undo only when the other host is confirmed NOT primary
             // (a read over another connection of it proves nothing - unknown)
@@ -313,10 +316,11 @@ export function createPeer(deps: PeerDeps) {
             }
             if (peerRole === 'primary') return { ok: true, data: null };
             if (peerRole === 'standby' && s.ok) {
-              const u = await setRoleOn(self, 'primary', '이 호스트', { pin: selfPin });
+              const u = await setRoleOn(self, 'primary', '이 호스트', { pin: selfPin, guard: bothMoved });
               // (Codex 32nd re-review) the undo's own failure is reported: both hosts may be standby now
               if (!u.ok) return { ok: false, error: `${label}를 primary 로 바꾸지 못했고(${p.error}) 이 호스트를 primary 로 되돌리지도 못했습니다(${u.error}). 두 호스트가 모두 standby 일 수 있습니다 - 역할을 확인하세요.` };
             } else if (peerRole === undefined) {
+              // this host was switched to standby and the other host's role is not known (a refused / lost write) - a partial switch
               return { ok: false, error: `${label} 결과를 확인하지 못했습니다 (${p.error}). 이 호스트는 standby 로 두었습니다 - ${label} 역할을 확인하세요.` };
             }
             return p;

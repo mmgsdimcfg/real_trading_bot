@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 34th re-review) peer:role writes refused when the other side changes while they wait in a queue;
+ *   asked twice on a still-unknown new connection; the copy not written after the source changed during the SSH connect; the
+ *   not-restarted message
  * - [2026-12-13] type=test - (Codex 33rd re-review) peer:role: the other host reconnecting in the dialog writes nothing; guardStart: this
  *   host not made primary after the other host reconnected; an asked start rechecks a reconnected other host once; the copy not
  *   written after the source changed in the other host queue; a restart answered ok but not restarted is tried again
@@ -72,7 +75,7 @@ const st = (running: boolean, role: 'primary' | 'standby' | null): R016Status =>
     host: role ? { platform: 'linux', hostname: 'pi', backend: 'systemd', role: { role, set: true }, runtime_root: '/r' } : undefined,
   }) as R016Status;
 
-function setup(opts: { mode?: 'local' | 'remote'; peer: Record<string, Handler>; self?: Record<string, Handler>; sshFails?: boolean; localProblem?: string; everUsed?: boolean }) {
+function setup(opts: { mode?: 'local' | 'remote'; peer: Record<string, Handler>; self?: Record<string, Handler>; sshFails?: boolean; localProblem?: string; everUsed?: boolean; sshConnected?: boolean; onConnect?: () => void }) {
   const peer = fakeHost(opts.peer);
   let selfRole: { role: string; set: boolean } = { role: 'primary', set: false };
   const self = fakeHost(
@@ -85,12 +88,13 @@ function setup(opts: { mode?: 'local' | 'remote'; peer: Record<string, Handler>;
     },
   );
   const mode = opts.mode || 'local';
-  const ssh = { connected: !opts.sshFails } as unknown as SshConnection;
+  const ssh = { connected: opts.sshConnected ?? !opts.sshFails } as unknown as SshConnection;
   const p = createPeer({
     mode: () => mode,
     ssh,
     connectSsh: async () => {
       if (opts.sshFails) throw new Error('ECONNREFUSED');
+      opts.onConnect?.();
     },
     remoteConfigured: () => true,
     localProblem: () => opts.localProblem || '',
@@ -733,9 +737,68 @@ describe('[2026-12-13] (Codex 33rd re-review) both connections through the role 
       send: () => undefined,
     });
     await sc.tick();
+    expect(sc.state().lastCollectorMsg).toContain('재시작 안 됨 - did not exit'); // (Codex 34th) not shown as a restart
     vi.setSystemTime(new Date(2026, 10, 10, 10, 6));
     await sc.tick();
     expect(h.calls.filter((c) => c[0] === 'collector' && c[1] === 'restart').length).toBe(2);
     vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] (Codex 34th re-review) each role write checks both connections when it leaves its queue', () => {
+  const roleHandler = async () => {
+    const { ipcMain } = await import('electron');
+    const calls = (ipcMain.handle as unknown as { mock: { calls: [string, (...a: unknown[]) => Promise<unknown>][] } }).mock.calls;
+    return calls.filter((c) => c[0] === 'peer:role').pop()![1];
+  };
+  it("this host changes while the other host's primary write waits -> not sent; the undo is refused too and reported", async () => {
+    dialogAnswer.response = 0;
+    let me = 'pc#1';
+    let release: (() => void) | null = null;
+    let piRole = 'standby';
+    const s = setup({
+      peer: {
+        history: () => new Promise((res) => (release = () => ((me = 'pc#2'), res({ ok: true })))),
+        'role set': (a) => ((piRole = a[2]), { ok: true, role: a[2], set: true }),
+        'role get': () => ({ ok: true, role: piRole, set: true }),
+      },
+    });
+    s.self.client.session = () => me;
+    const busy = s.peer.client.run(['history']); // the other host's queue is busy when its write comes
+    const p = (await roleHandler())({}, 'primary') as Promise<{ ok: boolean; error?: string }>;
+    await new Promise((r) => setTimeout(r, 5));
+    release!();
+    await busy;
+    const r = await p;
+    expect(r.ok).toBe(false);
+    expect(piRole).toBe('standby');                      // the other host was not made primary
+    expect(s.selfRole().role).toBe('standby');           // this host was, and the undo could not be sent
+    expect(r.error).toContain('되돌리지도 못했습니다');
+  });
+  it('asked twice when the other host is still unknown on its new connection (the second question is about it)', async () => {
+    const { dialog } = await import('electron');
+    let n = 1;
+    const s = setup({ peer: { status: () => ({ ok: false, error: 'timeout' }) } });
+    s.peer.client.session = () => `pi#${n}`;
+    const box = dialog.showMessageBox as unknown as { mockImplementationOnce: (f: () => Promise<unknown>) => void };
+    box.mockImplementationOnce(async () => ((n = 2), { response: 0 }));
+    box.mockImplementationOnce(async () => ({ response: 0 }));
+    const r = await s.p.guardStart(s.self.client);
+    expect(r.ok).toBe(true);
+    expect(s.peer.calls.filter((c) => c[0] === 'status').length).toBe(2);
+    expect(r.peerGuard?.()).toBeNull();
+  });
+  it('syncWatchlist: this host changes while the other host is being connected -> not written there', async () => {
+    let me = 'pc#1';
+    const s = setup({
+      sshConnected: false,
+      onConnect: () => (me = 'pc#2'),
+      peer: { 'watchlist set': () => ({ ok: true, count: 1 }) },
+      self: { 'watchlist get': () => ({ ok: true, codes: [{ code: '005930', name: 'a' }] }) },
+    });
+    s.self.client.session = () => me;
+    const r = await s.p.syncWatchlist({ src: 'pc#1' });
+    expect(r.ok).toBe(false);
+    expect(s.peer.calls.length).toBe(0);
   });
 });

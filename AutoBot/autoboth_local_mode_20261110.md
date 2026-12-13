@@ -679,6 +679,8 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (2026-12-13 재검토 31) 앱(2.3.86_003 / 1.1.68_003): 이 호스트 primary 쓰기와 다른 호스트 standby 쓰기도 다른 호스트 연결이 확인한 그대로일 때만.
   역할 변경은 확인창 직후와 각 쓰기에서 두 연결을 확인(확인창 중 바뀌면 어느 쪽에도 쓰지 않음). 감시목록 복사는 원본 연결을 상대 쓰기가 큐에서 나갈
   때까지 확인. 확인창 중 다른 호스트가 재접속하면 한 번 다시 확인. 스케줄러의 누락 종목 재시작은 `restarted: true` 일 때만 완료로 본다. 서버 변경 없음.
+  (2026-12-13 재검토 32) 앱(2.3.86_004 / 1.1.68_004): 역할 변경의 상대 primary 쓰기와 되돌리기 쓰기도 큐를 떠날 때 두 연결 확인(거부되면 부분 전환으로 보고).
+  SSH 연결이 스스로 끊기면 재접속 전에도 그 세션 식별자가 끝난다. `ok` 이지만 `restarted` 없는 수집기 재시작은 그 `note` / `window` 로 표시. 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 34th re-review) the current client closing by itself (link lost) also ends its session number and
+ *   target: a decision taken over it no longer passes as the same connection before a reconnect
  * - [2026-12-13] type=fix - (Codex 32nd re-review) target: what the current session really connected to (host / port / user /
  *   proxy), set with the client - a changed stored target does not rename a session still on the old one
  * - [2026-12-13] type=fix - (Codex 22nd / 23rd re-review) exec(..., fromCall): a read bounded by its caller's deadline counts the wait
@@ -119,7 +121,11 @@ export class SshConnection extends EventEmitter implements FileHost {
             const was = this.connected;
             this.connected = false;
             this.sftp = null;
-            if (this.client === client) this.client = null;
+            if (this.client === client) {
+              this.client = null;
+              this.sessionSeq++; // (Codex 34th re-review) the session is gone even before any reconnect
+              this.target = '';
+            }
             if (proxySock && this.proxySock === proxySock) this.destroyProxySock();
             if (was) this.emit('lost', new Error('연결이 끊어졌습니다.'));
           })

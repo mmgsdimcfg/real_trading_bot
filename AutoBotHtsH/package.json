@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.68_004: bot copy: (Codex 34th re-review) role writes at their queues, lost SSH link session id, not-restarted message",
     "type=fix - v1.1.68_003: bot copy: (Codex 33rd re-review) role writes / copy / asked start / restart key / prune preview order",
     "type=fix - v1.1.68_002: bot copy: (Codex 32nd re-review) connection pinning follow-up (other host guard, role switch, collector, prune, post-close copy, session ids)",
     "type=fix - v1.1.68_001: bot copy: (Codex 29th re-review, user A) connection pinning of r016 writes, status answers, guardStart reuse, standby write, role switch",
@@ -438,7 +439,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "004",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
