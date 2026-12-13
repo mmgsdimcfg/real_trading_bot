@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
+ *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-11-04] type=feat - Top status bar: connection, day (live/past), last receive time, files/bytes, lines, parse warnings,
  *   market regime, watch-list split, condition source
  * - [2026-11-06] type=feat - The status bar is now the window's title bar (TermH style, frame:false): app icon + "AutoBotH", a gap,
@@ -24,6 +26,7 @@ import { useStore } from '../store';
 import { fmtBytes, fmtInt } from '../lib';
 import { fmtKstTime, ymdDash } from '../../../shared/time';
 import { botSummary, pendingCount } from '../../../shared/control';
+import { botRunningOf } from '../../../shared/strategy';
 import { BOT_LABEL } from '../views/ControlView';
 import { applyTheme, loadTheme, THEME_ICON, THEME_LABEL, THEME_NEXT, type ThemeChoice } from '../theme';
 
@@ -108,8 +111,9 @@ export function StatusBar({ embedded = false, part }: { embedded?: boolean; part
   const bytes = snap?.files.reduce((a, f) => a + f.offset, 0) || 0;
   const retry = status.nextRetryAt ? Math.max(0, Math.round((status.nextRetryAt - now) / 1000)) : null;
   const ago = status.lastReceivedAt ? Math.round((now - status.lastReceivedAt) / 1000) : null;
-  const bot = botSummary(control.status);
-  const nPend = control.status?.running ? pendingCount(control.status) : 0;
+  const botRun = botRunningOf(control);
+  const bot = botSummary(control.status, botRun);
+  const nPend = botRun === true ? pendingCount(control.status) : 0;
 
   // Left: what is connected, the bot and the day. Right: the day's details as one "a · b · c" line (secondary information)
   const connText = `${status.conn !== 'idle' && status.conn !== 'local' ? (status.mode === 'local' ? '이 PC · ' : '라즈베리파이 · ') : ''}${CONN_LABEL[status.conn] || status.conn}${retry !== null && status.conn === 'reconnecting' ? ` (${retry}s)` : ''}`;
@@ -126,7 +130,7 @@ export function StatusBar({ embedded = false, part }: { embedded?: boolean; part
             title={control.error ? `상태 조회 오류: ${control.error}` : '제어 탭 열기'}
           >
             봇 {control.busy ? `${control.busy}…` : BOT_LABEL[bot]}
-            {control.status?.running && control.status.dry_run ? ' (dry-run)' : ''}
+            {botRun === true && control.status?.dry_run ? ' (dry-run)' : ''}
             {nPend > 0 && <b className="pill pend">미적용 변경 {nPend}</b>}
           </button>
         )}

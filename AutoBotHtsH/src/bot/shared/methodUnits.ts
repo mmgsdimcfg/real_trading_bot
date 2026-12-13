@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 14th re-review) runStartMs: a status without its running field is a running bot's (not 0)
  * - [2026-12-13] type=fix - (Codex / Antigravity 8th re-review) a rule mode settled without the 조건값 (real buys on / dry-run) is
  *   methodRunning false too; the dry-run reason of a rule live unit whose 조건값 was not reported; the Edge AI-only switches by
  *   TRADING_STRATEGY_MODE alone; runningUnitsKo counts the rule trade running with its 조건값 not reported
@@ -131,7 +132,9 @@ export interface UnitHints {
 /** [2026-12-13, Codex review 5] the running r003's start (its snapshot started_at, host time = KST) for liveNotes' `since`; 0 when
  *  the bot is not running / the start is not known */
 export function runStartMs(st: ControlState['status'] | undefined): number {
-  if (!st?.running) return 0;
+  // (Codex 14th re-review) not "!st.running": a status without its running field is a running bot's (botRunningOf); its snapshot
+  // start, when there is one, is this run's
+  if (!st || st.running === false) return 0;
   const t = kstDateTimeToEpoch(st.snapshot?.started_at ?? '');
   return Number.isFinite(t) ? t : 0;
 }
@@ -226,7 +229,8 @@ const blockedKo = (reason: string, dry: boolean, paperBuys: boolean | null = tru
  *  say which) */
 const EDGE_REFUSED_KO = '봇이 실전 주문을 켜지 않음 (dry-run / 체결 장부 / 설정)';
 
-/** `botRunning`: r016 status.running (null = no status yet / unreachable) */
+/** `botRunning`: botRunningOf (shared/strategy) - r016 status.running, a status without it beside reported running values = true (null =
+ *  no status yet / unreachable / not known) */
 export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints = {}): UnitInfo[] {
   // [2026-12-13] status: the running r003's own word on its real VWAP orders (snapshot.live_orders) - the running view.
   // (Codex / Antigravity re-review) the stored view takes it only for a refusal by the run itself (its settings allowed the real

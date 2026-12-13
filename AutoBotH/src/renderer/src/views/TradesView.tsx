@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
+ *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-08] type=fix - VWAP bands: the sell is matched to a signal row up to 15 min before the buy fill (was 5 - a resting
  *   limit buy fills up to 10 min after its signal)
  * - [2026-12-08] type=feat - (user 2026-12-08: VWAP 매매 탭에도 매수 확률 구간별) above the fills: the VWAP real sells by the Edge AI
@@ -40,7 +42,7 @@ import { fmtKstTime, ymdDash } from '../../../shared/time';
 import { feeLabel, pnlKrw as netKrw, pnlPct as netPct } from '../../../shared/fees';
 import { cumByMethod, kpiByMethod, type CumPoint, type MethodKpi } from '../../../shared/cumPnl';
 import { textWidth } from '../../../shared/labelLanes';
-import { fillAmount, sideExitKo, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
+import { botRunningOf, fillAmount, sideExitKo, strategyOfTrade, strategySummary, TRADE_STRATEGIES, TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, type TradeStrategy } from '../../../shared/strategy';
 import { edgeProbAt, PAPER_EXIT_KO, paperAsOf, paperTradesFor, probBuckets, type PaperBook, type PaperTrade } from '../../../shared/paper';
 import type { Trade } from '../../../shared/types';
 import { RULE_VARIANTS, rulePaperFees, type RulePaperBooks, type RuleVariant } from '../../../shared/ruleReplay';
@@ -179,7 +181,7 @@ export function TradesView() {
     return liveNotes(runNotes(currentNotes.strategyNotes, runStartMs(control.status)), Date.now());
   }, [currentNotes, status.live, status.serverDate, daySnap, control.status]);
   const units = useMemo(
-    () => unitInfos(control, status.conn === 'connected' ? control.status?.running ?? null : null, { dryRun: !!control.status?.dry_run, liveNote }),
+    () => unitInfos(control, status.conn === 'connected' ? botRunningOf(control) : null, { dryRun: !!control.status?.dry_run, liveNote }),
     [control, liveNote, status.conn],
   );
   const [orderMode, setOrderMode] = useState<Mode | 'all'>('live');

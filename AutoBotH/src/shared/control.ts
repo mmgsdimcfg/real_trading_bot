@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 14th re-review) botSummary(s, running): without a service state the caller's botRunningOf reading
  * - [2026-12-09] type=feat - (user 2026-12-09: 설정 창과 제어 창의 중복 정리) managedKeyNote(): the keys the control tab (and 설정 > 운용
  *   시간) store with their own confirmations / r003-running locks are read-only in 설정 > 고급: 전체 설정값, with where to change them
  * - [2026-12-09] type=feat - 매매 시간 = 프리 | 정규장 | 애프터 each (user 2026-12-09): NxtState.pre / .regular = r001 *_NXT_PRE_TRADING /
@@ -746,7 +747,7 @@ export function isNxtOnlyHours(serverIso: string | undefined): boolean {
 
 export type BotSummary = 'unknown' | 'running' | 'starting' | 'stopping' | 'stopped' | 'failed' | 'external';
 
-export function botSummary(s: R016Status | null): BotSummary {
+export function botSummary(s: R016Status | null, running?: boolean | null): BotSummary {
   if (!s) return 'unknown';
   const st = s.service?.active_state;
   if (st === 'active') return 'running';
@@ -754,6 +755,10 @@ export function botSummary(s: R016Status | null): BotSummary {
   if (st === 'deactivating') return 'stopping';
   if (s.external_r003?.length) return 'external';
   if (st === 'failed') return 'failed';
+  // [2026-12-13] (Codex 14th re-review) no service state: the caller's shared reading (botRunningOf) when it gives one - a running
+  // bot's status is not "stopped", a status that says nothing is not known (no argument: as before)
+  if (!st && running === true) return 'running';
+  if (!st && running === null) return 'unknown';
   return 'stopped';
 }
 

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.85_012: (Codex 14th re-review) every screen reads the bot through botRunningOf: status line / control summary / pending count / dry-run / stop confirm / jobs / NXT / trades units / stop alert / run start - a status without its running field next to reported running values is the running bot (was !!status.running = stopped)",
     "type=fix - v2.3.85_011: (사용자 A안, Codex 13th re-review) 매매 방식 카드 / 타임라인 / 요약이 같은 실행 판단(botRunningOf: 실행 중 / 정지 / 모름) - running 필드 없는 봇 상태는 실행 중인 봇의 것으로 읽고(카드가 '봇 꺼짐'으로 보이지 않음), 미보고 실전 한도는 저장값 대신 '확인 안 됨'",
     "type=fix - v2.3.85_010: (Codex 12th re-review) running 필드 없는 봇 상태도 실행 중인 봇의 것으로 읽음 (runningStatusOf, 요약 / 가상 매매 화면 공통): 시작 직후(설정 확인 전) = 확인 안 됨, 실행 중 dry-run 반영",
     "type=fix - v2.3.85_009: (Codex / Antigravity 11th re-review) 가상 매매 화면 규칙 가상 매매 문구: 매매 방식 미보고 = '규칙 가상 매매 확인 안 됨 (매매 방식 확인 전)' ('가상 매매 켜짐' 아님), RULE_PAPER_MODE 모르는 서버도 실행 중 Edge AI 단독 모드면 꺼짐, running 필드 없는 상태도 실행값으로 실행 판단",
@@ -372,7 +373,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "011",
+    "buildNumber": "012",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

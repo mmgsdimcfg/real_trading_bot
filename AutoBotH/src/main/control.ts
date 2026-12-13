@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
+ *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-09] type=feat - refreshNxt / refreshPaper read NXT_ALL_KEYS (+ *_NXT_PRE_TRADING / *_REGULAR_TRADING, user 2026-12-09)
  * - [2026-12-07] type=feat - ctl:jobStart unarchive -> r016 job start unarchive --since A --date B (raw data restore, g063)
  * - [2026-12-06] type=feat - refreshPaper no longer reads EDGE_ONLY_TP_PCT / SL_PCT / HORIZON_MIN (deleted on the server, user 2026-12-06)
@@ -68,6 +70,7 @@
  */
 
 import { METHOD_TARGET_KEYS, parseMethodTargets, type TargetsDoc } from '../shared/methodUnits';
+import { botRunningOf } from '../shared/strategy';
 import { dialog, ipcMain, type BrowserWindow } from 'electron';
 import { RULE_VARIANT_KEY, parseRuleVariant, RULE_PAPER_MODE_KEY, parseRulePaperMode, VWAP_MODE_KEY, VWAP_EXIT_KEYS, parseVwapMode, parseVwapExit, VWAP_LIVE_KEY, VWAP_LIVE_LIMIT_KEYS, parseVwapLive, parseVwapLiveLimits, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_KEY, STRATEGY_KEY, parseAutoSell, parseAutoSellScope, parseModes, parsePaperLogOnly, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, parseRuleBuy, EDGE_LIVE_KEY, EDGE_LIVE_LIMIT_KEYS, parseEdgeLive, parseEdgeLiveLimits, RULE_EXIT_KEYS, parseRuleExit, EXIT_WHEN_OFF_KEYS, parseExitWhenOff, DAY_CLOSE_KEY, parseDayClose, OFF_HOLDS_KEY, parseOffHolds } from '../shared/paper';
 import type { ArgvRunner } from './localRunner';
@@ -988,7 +991,8 @@ export function createControl(deps: ControlDeps) {
     for (const k of ['collect', 'scan', 'apply'] as const) if (!stepOn(k)) args.push(`--no-${k}`);
     // [2026-11-11] the scan step mails its picks (g002 --notify-email) - nothing to send without the scan step
     if (o.email && stepOn('scan') && (name === 'postclose' || name === 'scan')) args.push('--email');
-    if (!o.noConfirm && state.status?.running) {
+    // [2026-12-13] (Codex 14th re-review) the same reading of the bot as the app (a status without its running field = running)
+    if (!o.noConfirm && botRunningOf(state) === true) {
       const notes: string[] = [];
       if (name === 'backfill') notes.push('미수집일 수집(g001)은 날짜마다 KIS API를 많이 호출해 r003의 시세 조회와 호출 한도를 나눠 씁니다.');
       if ((name === 'collect' || name === 'postclose') && stepOn('collect')) notes.push('① 데이터 수집(g001)은 KIS API를 많이 호출해 r003의 시세 조회와 호출 한도를 나눠 씁니다.');

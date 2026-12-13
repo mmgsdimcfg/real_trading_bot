@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
+ *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-07] type=feat - (user) sum row on top of the last run's step table: steps, count per state, steps with rc != 0,
  *   summed step time (the run's wall time in the 명령 cell and the tooltip)
  * - [2026-12-07] type=feat - (user 2026-12-07: 원본은 최근 120거래일 유지, 그 이전은 압축) jobs 원본 데이터 압축 (r021 archive / g063) and
@@ -84,6 +86,7 @@ import { useStore } from '../store';
 import { staysHere, syncCode } from '../showCode';
 import { peek, put } from '../dataCache';
 import { DatePicker, type DayMark } from '../components/DatePicker';
+import { botRunningOf } from '../../../shared/strategy';
 import { JOB_STATE_LABEL, localYmd, nxtSessionOn, postcloseAt, type JobDataInfo, type JobList, type JobLog, type JobMissingInfo, type JobRun } from '../../../shared/control';
 import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from '../components/useColWidths';
 
@@ -189,7 +192,7 @@ export function JobsView() {
   const settings = useStore((s) => s.settings);
   const setTab = useStore((s) => s.setTab);
   const openChart = useStore((s) => s.openChart);
-  const r003Running = useStore((s) => !!s.control.status?.running);
+  const r003Running = useStore((s) => botRunningOf(s.control) === true);
   // [2026-11-18] last answers (dataCache) are shown at once when the tab is opened again, then refreshed
   const [list, setList] = useState<JobList | null>(() => peek<JobList>('jobs:list') || null);
   const [err, setErr] = useState('');

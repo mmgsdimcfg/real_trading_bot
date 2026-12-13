@@ -612,6 +612,10 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (2026-12-13 재검토 13, 사용자 A안) 앱(2.3.85_011 / 1.1.66_011): 매매 방식 카드(MethodView / ControlView) / 타임라인 종목 소속 / 요약이 같은 실행 판단
   `botRunningOf` (`status.running` false = 정지, 실행 중인 봇의 `status`(running true 또는 running 필드 없음 + 실행값 보고) = 실행 중, 그 밖 = 모름). 요약은
   그런 `status` 의 미보고 값(실전 한도 포함)을 저장값 대신 모름으로 둔다. 서버 변경 없음.
+  (2026-12-13 재검토 14) 앱(2.3.85_012 / 1.1.66_012): 남은 화면도 같은 `botRunningOf` 로 읽는다 - 상단 상태 줄 / 제어 탭 봇 요약
+  (`botSummary(status, running)`: 서비스 상태가 없으면 이 판단) / 미적용 변경 수 / dry-run 표시 / 정지 확인 / 작업 탭 / NXT 설정 /
+  매매 내역 단위 / 정지 알림(직전 `status` 가 running 필드 없는 실행 중일 때도) / 실행 시작 시각(`runStartMs`: running 필드 없음은
+  스냅샷 시작 시각). 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.66_012: (AutoBotH 2.3.85_012) every bot view reads the bot through botRunningOf: status line / control summary / pending count / dry-run / stop confirm / jobs / NXT / trades units / stop alert / run start (a status without its running field = running when running values are reported)",
     "type=fix - v1.1.66_011: AutoBotH 2.3.85_011 반영: 매매 방식 카드 / 타임라인 / 요약의 실행 판단 통일 (botRunningOf)",
     "type=fix - v1.1.66_010: AutoBotH 2.3.85_010 반영: running 필드 없는 봇 상태의 실행 판단 (시작 직후 확인 안 됨, 실행 중 dry-run)",
     "type=fix - v1.1.66_009: AutoBotH 2.3.85_009 반영: 가상 매매 화면 규칙 가상 매매 문구 (매매 방식 미보고 확인 안 됨, Edge AI 단독 모드 우선)",
@@ -418,7 +419,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "011",
+    "buildNumber": "012",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

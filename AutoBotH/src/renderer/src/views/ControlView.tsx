@@ -548,6 +548,9 @@ export function ControlView() {
   // [2026-11-27] rule-trade card "세부 설정": its own window (window event 'rule-settings' - a dialog here, an MDI window in AutoBotHtsH)
   const condDoc = useStore((s) => s.conditions);
   const st = control.status;
+  // [2026-12-13] (Codex 14th re-review) one reading of the bot for the whole tab (the cards, the locks, the notes, the buttons):
+  // botRunningOf - a status without its running field beside reported running values is the running bot's
+  const botRun = botRunningOf(control);
   const [mode, setMode] = useState<{ dryRun: boolean; profile: RiskProfile } | null>(null);
   const [history, setHistory] = useState<HistoryRow[]>(() => peek<HistoryRow[]>('control:history') || []);
   const [histErr, setHistErr] = useState('');
@@ -669,7 +672,7 @@ export function ControlView() {
   // [2026-11-29] the six units: what is stored (the switch) and what the running bot does (the state line)
   const units = useMemo(() => unitInfos(control, botRunningOf(control), { dryRun: !!st?.dry_run }), [control, st]);
   // [2026-12-02] (user 2026-12-02) every method on / off switch of this tab is usable only while r003 is stopped
-  const methodLocked = !!methodLock(st ? !!st.running : null);
+  const methodLocked = !!methodLock(botRun);
   // [2026-11-29] 매매 시간: orders in the NXT sessions too (ENABLE_NXT_TRADING, needs the monitoring hours ENABLE_NXT_SESSION)
   // [2026-12-04] (user 2026-12-04) per method (RULE_ / EDGE_ / VWAP_NXT_TRADING) - the top row applies one choice to all three
   const nxt = control.nxt;
@@ -681,7 +684,7 @@ export function ControlView() {
     [nxt],
   );
   const sessionsSame = (all: Record<NxtMethod, MethodSessions>) => HOURS_METHODS.every((m) => sameSessions(all[m], all[HOURS_METHODS[0]]));
-  const hoursRunningOf = (m: NxtMethod) => (nxt && st?.running ? methodSessionsRunning(nxt, m) : null);
+  const hoursRunningOf = (m: NxtMethod) => (nxt && botRun === true ? methodSessionsRunning(nxt, m) : null);
   const hoursPendingOf = (m: NxtMethod) => {
     const r = hoursRunningOf(m);
     return r !== null && !sameSessions(r, storedSessions[m]);
@@ -697,7 +700,7 @@ export function ControlView() {
   // [2026-12-03] (user 2026-12-03) 당일 청산 (server DAY_CLOSE_ENABLED): with 매매 시간 it decides when / whether holdings close for the day
   const dayCloseSt = control.dayClose;
   const dayCloseOn = dayCloseSt ? dayCloseSt.effective !== 'false' : true;
-  const dayClosePending = !!dayCloseSt && !!st?.running && dayCloseSt.running !== null && (dayCloseSt.running !== 'false') !== dayCloseOn;
+  const dayClosePending = !!dayCloseSt && botRun === true && dayCloseSt.running !== null && (dayCloseSt.running !== 'false') !== dayCloseOn;
   const [hoursDraft, setHoursDraft] = useState<HoursDraft | null>(null);
   const view: HoursDraft = hoursDraft ?? { mode: storedMode, sessions: storedSessions };
   const hoursMode = view.mode;
@@ -907,7 +910,7 @@ export function ControlView() {
     return {
       checked: unit?.switchOn === true,
       disabled,
-      title: methodLock(st ? !!st.running : null) || reason || undefined,
+      title: methodLock(botRun) || reason || undefined,
       onSelect: () => {
         if (unit && unit.switchOn === false && !disabled) setUnit(unit, true);
       },
@@ -935,7 +938,7 @@ export function ControlView() {
   };
   const profile = mode?.profile ?? ((st?.risk_profile as RiskProfile) || 'neutral');
   const btn = serviceButtons(st, busy || !connected);
-  const summary = botSummary(st);
+  const summary = botSummary(st, botRun);
   const svc = st?.service;
   const nPending = pendingCount(st);
   const hostName = isLocal ? '이 PC' : '라즈베리파이';
@@ -1051,7 +1054,7 @@ export function ControlView() {
       !window.confirm(
         '비상 정지를 실행합니다.\n\n' +
           `- 신규 실전 매수 잠금: ${changeNames.length ? changeNames.join(', ') : '이미 모두 꺼짐'}\n` +
-          `- r003 봇: ${st?.running ? '즉시 정지 요청' : '현재 정지 상태'}\n` +
+          `- r003 봇: ${botRun === true ? '즉시 정지 요청' : '현재 정지 상태'}\n` +
           '- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 주문 창에서 직접 정리).\n\n' +
           '계속할까요?',
       )
@@ -1071,7 +1074,7 @@ export function ControlView() {
         setModeBusy(false);
       }
     }
-    if (st?.running) {
+    if (botRun === true) {
       const stopRes = await window.api.ctlService('stop', {});
       if (stopRes.cancelled) {
         setMsg('실전 매수 스위치는 껐으나 r003 정지는 취소되었습니다.');
@@ -1143,8 +1146,8 @@ export function ControlView() {
     ) : st?.dry_run === false ? (
       <span className="live-mode">실주문</span>
     ) : (
-      <span className="muted" title={st?.running ? '실행 스냅샷이 없어 실행 모드를 확인할 수 없습니다 (재시작 후 정확)' : '정지 중 - 다음 실행 모드는 아래 dry-run 체크'}>
-        {st?.running ? '확인 불가' : '-'}
+      <span className="muted" title={botRun === true ? '실행 스냅샷이 없어 실행 모드를 확인할 수 없습니다 (재시작 후 정확)' : '정지 중 - 다음 실행 모드는 아래 dry-run 체크'}>
+        {botRun === true ? '확인 불가' : '-'}
       </span>
     );
   const noteRight = [
@@ -1199,7 +1202,7 @@ export function ControlView() {
             <button disabled={!btn.restart} onClick={() => void run('restart')}>
               재시작
             </button>
-            <button className={st?.running ? 'danger-text' : ''} disabled={!btn.stop} onClick={() => void run('stop')}>
+            <button className={botRun === true ? 'danger-text' : ''} disabled={!btn.stop} onClick={() => void run('stop')}>
               정지
             </button>
             <button type="button" className="danger-text" disabled={busy || !connected || modeBusy} title="신규 실전 매수 스위치를 모두 끄고 r003 정지를 요청합니다 (자동 시장가 청산 없음)" onClick={() => void emergencyStop()}>
@@ -1278,7 +1281,7 @@ export function ControlView() {
         </div>
         <div className="card-row">
           {edgeModel !== undefined && <EdgeModelLine m={edgeModel} tradeMode={tradeMode} filterOn={!condDoc || condDoc.buy.some((c) => c.func === '_020_edge_ai_meta_filter')} />}
-          {nPending > 0 && st?.running && (
+          {nPending > 0 && botRun === true && (
             <span className="badge-warn" title="서비스 시작 이후 바뀐 파일이 있습니다">
               ⚠ 미적용 변경 {nPending}건 → 재시작 필요
             </span>
@@ -1287,11 +1290,11 @@ export function ControlView() {
             {noteRight}
           </span>
         </div>
-        {(msg || (control.lastAction && !busy) || control.error || st?.external_r003?.length || (st && !st.running && (st.override_count > 0 || st.last_exit))) && (
+        {(msg || (control.lastAction && !busy) || control.error || st?.external_r003?.length || (botRun === false && st && (st.override_count > 0 || st.last_exit))) && (
           <div className="card-body notes">
             {msg && <p className="err-text">{msg}</p>}
             {control.lastAction && !busy && <p className={control.lastAction.ok ? 'muted small' : 'err-text small'}>마지막 동작: {control.lastAction.message}</p>}
-            {st && !st.running && st.last_exit && !busy && (
+            {botRun === false && st && st.last_exit && !busy && (
               <div className="callout">
                 <b>마지막 실행 종료</b> ({isoShow(st.last_exit.at)}) - {lastExitText(st.last_exit)}
               </div>
@@ -1310,7 +1313,7 @@ export function ControlView() {
                 </ul>
               </div>
             )}
-            {st && !st.running && st.override_count > 0 && <p className="callout small">봇이 꺼져 있습니다. 저장된 오버라이드 {st.override_count}건은 다음 실행 때 적용됩니다.</p>}
+            {botRun === false && st && st.override_count > 0 && <p className="callout small">봇이 꺼져 있습니다. 저장된 오버라이드 {st.override_count}건은 다음 실행 때 적용됩니다.</p>}
             {svc?.sub_state === 'auto-restart' && <p className="warn-text small">크래시 후 재시작 대기 중</p>}
             {svc?.active_state === 'failed' && <p className="warn-text small">마지막 실행 실패 (result={svc.result})</p>}
           </div>
@@ -1329,7 +1332,7 @@ export function ControlView() {
                 <span className="sub">각 방식에 청산 규칙이 한 쌍으로 묶입니다</span>
               </div>
               {/* [2026-12-04] (user 2026-12-04) the lock line moved from under the cards to under the title */}
-              {methodLock(st ? !!st.running : null) && <p className="muted small mc-lock">매매 방식 설정: {methodLock(st ? !!st.running : null)}</p>}
+              {methodLock(botRun) && <p className="muted small mc-lock">매매 방식 설정: {methodLock(botRun)}</p>}
             </div>
           </div>
           <div className="card-actions">
@@ -1847,7 +1850,7 @@ export function ControlView() {
               <tbody>
                 {pendingRows.map((r) => (
                   <tr key={r.k} className="nohover">
-                    <td>{r.pending ? <i className="pend-dot">미적용</i> : <i className="ovr-mark">{st?.running ? '◆ 적용 중' : '◆ 저장됨'}</i>}</td>
+                    <td>{r.pending ? <i className="pend-dot">미적용</i> : <i className="ovr-mark">{botRun === true ? '◆ 적용 중' : '◆ 저장됨'}</i>}</td>
                     <td className="mono wrap">{r.text}</td>
                     <td>
                       {r.key && (

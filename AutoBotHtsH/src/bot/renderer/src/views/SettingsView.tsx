@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
+ *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-09] type=feat - (user 2026-12-09: 설정 창과 제어 창의 중복 정리) 운용 시간: 자동매매 시간 (ENABLE_NXT_TRADING) is no longer
  *   switched here - it shows each method's 매매 시간 (프리 / 정규장 / 애프터) read-only with a link to the control tab, where 적용 derives
  *   ENABLE_NXT_TRADING from them (two writers had overwritten each other and hidden values were wiped on the next 적용). 모니터링 정규장만
@@ -39,6 +41,7 @@ import { peek, put } from '../dataCache';
 import type { Settings } from '../../../shared/types';
 import { fmtInt } from '../lib';
 import { ymdDash } from '../../../shared/time';
+import { botRunningOf } from '../../../shared/strategy';
 import {
   managedKeyNote,
   methodSessionsOf,
@@ -541,7 +544,8 @@ const HOURS_METHOD_KO: Record<NxtMethod, string> = { rule: '규칙 매매', edge
 function NxtSection() {
   const connected = useStore((s) => s.status.conn === 'connected');
   const nxt = useStore((s) => s.control.nxt);
-  const running = useStore((s) => !!s.control.status?.running);
+  const botRun = useStore((s) => botRunningOf(s.control));
+  const running = botRun === true;
   const bumpHistory = useStore((s) => s.bumpHistory);
   const setTab = useStore((s) => s.setTab);
   const [busy, setBusy] = useState(false);
@@ -599,7 +603,7 @@ function NxtSection() {
   const note = (f: NxtFlag) => (
     <span className="muted small">
       저장값 {onOff(f.effective)}
-      {f.has_override ? ` (r001 기본 ${onOff(f.base)}에서 변경)` : ' (r001 기본값)'} · 실행 중 r003 {running ? onOff(f.running) : '정지'}
+      {f.has_override ? ` (r001 기본 ${onOff(f.base)}에서 변경)` : ' (r001 기본값)'} · 실행 중 r003 {running ? onOff(f.running) : botRun === null ? '확인 안 됨' : '정지'}
       {f.pending && running && <b className="pill pend">재시작 필요</b>}
     </span>
   );
