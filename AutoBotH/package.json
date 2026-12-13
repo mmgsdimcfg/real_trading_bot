@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.86_008: 재검토 36: 연결 해제/새 연결 뒤 재접속, 조건, 서버 날짜를 쓰지 않음, 로컬 연결 식별자에 연결 번호, 교체된 SSH 시도 실패는 교체로 처리, 제어 탭 이전 상태 정리",
     "type=fix - v2.3.86_007: (Codex 37th re-review) superseded connect requests leave the connection alone, per-attempt proxy tunnels, post-close waits after a connection change in the tick, stale other-host reads dropped",
     "type=fix - v2.3.86_006: (Codex 36th re-review) role writes need the shown sid, scheduler keeps its collector check while waiting and rechecks before the post-close job, SSH connect attempt number",
     "type=fix - v2.3.86_005: (Codex 35th re-review) other-host role buttons on the shown connection, scheduler acts on a status of its connection, a late close of an old SSH client ignored",
@@ -394,7 +395,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "007",
+    "buildNumber": "008",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

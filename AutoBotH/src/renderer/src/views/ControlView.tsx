@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 38th re-review) an older other-host read leaves the busy flag to the newer one; a disconnect clears
+ *   it; a connection / mode change clears the shown status and its connection before the new read
  * - [2026-12-13] type=fix - (Codex 37th re-review) an other-host read answered after a disconnect / mode change is dropped; the role
  *   buttons also need a connection
  * - [2026-12-13] type=fix - (Codex 36th re-review) the other host's role buttons need its status's connection (sid) - cleared with the
@@ -323,8 +325,8 @@ function HostPanel() {
     setBusy(true);
     setPeerErr('');
     const r = await window.api.peerStatus();
+    if (my !== peerSeq.current) return; // (Codex 38th re-review) a newer read / the disconnect owns the busy flag now
     setBusy(false);
-    if (my !== peerSeq.current) return;
     if (r.ok && r.data) {
       setPeer(put('control:peer', r.data));
       setPeerSid(put('control:peerSid', r.sid || '') || undefined);
@@ -335,10 +337,21 @@ function HostPanel() {
       setPeerErr(r.notConfigured ? `설정되지 않음 (${r.error})` : `상태 확인 실패: ${r.error}`);
     }
   };
+  // (Codex 38th re-review) the connection / mode the shown other-host status belongs to: on a change the old one is cleared
+  // before the new read (not on mount - the cached answer is shown at once there)
+  const peerKey = useRef(`${connected}|${mode}`);
   useEffect(() => {
+    const key = `${connected}|${mode}`;
+    const changed = key !== peerKey.current;
+    peerKey.current = key;
+    if (changed) {
+      setPeer(null);
+      setPeerSid(put('control:peerSid', '') || undefined);
+    }
     if (connected) void loadPeer();
     else {
       peerSeq.current++;
+      setBusy(false);
       setPeer(null);
       setPeerSid(undefined);
       setPeerErr('');

@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 38th re-review) a handshake / proxy failure of an attempt already replaced fails superseded
  * - [2026-12-13] type=test - (Codex 37th re-review) tunnels opening in reverse order: the older attempt fails superseded and closes
  *   only its own tunnel, the newer keeps its own; the superseded error class
  * - [2026-12-13] type=test - (Codex 36th re-review) an older attempt's late SFTP does not take over a newer connection
@@ -13,6 +14,7 @@ import { EventEmitter } from 'node:events';
 const made: EventEmitter[] = [];
 let lateClose = false; // end() does not close at once (the close event comes later)
 let holdSftp = false; // the SFTP callback waits until released
+let failHandshake = false; // the next client's handshake fails
 const heldSftp: (() => void)[] = [];
 vi.mock('ssh2', () => ({
   Client: class extends EventEmitter {
@@ -21,7 +23,8 @@ vi.mock('ssh2', () => ({
       made.push(this);
     }
     connect() {
-      setTimeout(() => this.emit('ready'), 0);
+      const fail = failHandshake;
+      setTimeout(() => (fail ? this.emit('error', new Error('auth failed')) : this.emit('ready')), 0);
       return this;
     }
     sftp(cb: (e: Error | undefined, s: unknown) => void) {
@@ -36,8 +39,14 @@ vi.mock('ssh2', () => ({
 }));
 
 const proxyWait: ((s: unknown) => void)[] = [];
+const proxyFail: ((e: Error) => void)[] = [];
 vi.mock('../src/main/proxy', () => ({
-  openProxySocket: () => new Promise((res) => proxyWait.push(res)), // each tunnel opens when the test says
+  // each tunnel opens (or fails) when the test says
+  openProxySocket: () =>
+    new Promise((res, rej) => {
+      proxyWait.push(res);
+      proxyFail.push(rej);
+    }),
 }));
 
 import { SshConnection, SshSupersededError } from '../src/main/ssh';
@@ -112,6 +121,48 @@ describe('proxy tunnels opening in reverse order (Codex 37th re-review)', () => 
     expect(sockA.destroyed).toBe(true);
     expect(sockB.destroyed).toBe(false);
     expect((c as unknown as { proxySock: unknown }).proxySock).toBe(sockB);
+    expect(c.connected).toBe(true);
+  });
+});
+
+describe('failures of a replaced attempt (Codex 38th re-review)', () => {
+  const params = (host: string, proxy?: unknown) => ({ host, port: 22, username: 'u', authMethod: 'password', secret: 'x', proxy }) as never;
+  it('a handshake failing after a newer connect fails superseded, the newer connects', async () => {
+    const c = new SshConnection();
+    c.on('lost', () => undefined);
+    failHandshake = true;
+    const a = c.connect(params('pi'));
+    const aDone = a.then(() => 'ok', (e: unknown) => e);
+    failHandshake = false;
+    await c.connect(params('pi2'));
+    const e = await aDone;
+    expect(e).toBeInstanceOf(SshSupersededError);
+    expect(c.connected).toBe(true);
+    expect(c.target).toBe(JSON.stringify(['pi2', 22, 'u', null]));
+  });
+  it('a handshake failing with no newer attempt is its own error', async () => {
+    const c = new SshConnection();
+    failHandshake = true;
+    const e = await c.connect(params('pi')).then(() => 'ok', (x: unknown) => x);
+    failHandshake = false;
+    expect(e).not.toBeInstanceOf(SshSupersededError);
+    expect((e as Error).message).toBe('auth failed');
+  });
+  it('a proxy failing after a newer connect fails superseded', async () => {
+    const c = new SshConnection();
+    c.on('lost', () => undefined);
+    c.on('log', () => undefined);
+    const proxy = { kind: 'socks5', host: 'p', port: 1080 };
+    const base = proxyWait.length;
+    const a = c.connect(params('pi', proxy));
+    const aDone = a.then(() => 'ok', (e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 1));
+    const b = c.connect(params('pi', proxy));
+    await new Promise((r) => setTimeout(r, 1));
+    proxyFail[base](new Error('proxy refused')); // the older tunnel fails now
+    expect(await aDone).toBeInstanceOf(SshSupersededError);
+    proxyWait[base + 1]({ destroy() {} });
+    await b;
     expect(c.connected).toBe(true);
   });
 });

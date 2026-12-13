@@ -107,7 +107,9 @@ let backoffMs = 0;
 let lastDateCheck = 0;
 let loadedOnce = false;
 let wantConnected = false;
-/** [2026-12-13] (Codex 37th re-review) the latest connect / disconnect request */
+/** [2026-12-13] (Codex 37th re-review) the latest connect / disconnect request
+ *  (Codex 38th re-review) also guards the timer's reconnect, the condition read and the server date of a connect, and is part of the
+ *  local session id */
 let connGen = 0;
 
 const by = writerName(userInfo().username);
@@ -126,7 +128,9 @@ const localClient = R016Client.local(
 // (Codex 32nd re-review) the target the SSH session really connected to (not the stored one) + remote root / Python; this PC's
 // resolved paths
 remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target);
-localClient.session = () => localSessionId();
+// (Codex 38th re-review) + the connect / disconnect request number: a write queued before a disconnect / reconnect on the same paths
+// is not sent after it (the SSH session number does this for the remote client)
+localClient.session = () => `${connGen}|${localSessionId()}`;
 const activeClient = () => (mode === 'local' ? localClient : remoteClient);
 const hostLabel = () => (mode === 'local' ? '이 PC' : '라즈베리파이');
 
@@ -294,9 +298,11 @@ let condSeq = 0;
 let condApplied = 0;
 async function refreshConditions(bg = false): Promise<{ ok: boolean; error?: string; live?: boolean }> {
   const mySeq = ++condSeq;
+  const myConn = connGen; // [2026-12-13] (Codex 38th re-review) an answer for a connection that is gone is not shown
   try {
     const s = getSettings();
     const fresh = await fetchConditions(bg ? activeClient().bg() : activeClient(), mode === 'remote' ? r015Fallback(ssh, s.remoteRoot, s.pythonPath) : undefined);
+    if (myConn !== connGen) return { ok: false, error: '연결이 바뀌어 조건을 쓰지 않았습니다.' };
     if (mySeq < condApplied) return { ok: true, live: (fresh.buy || []).some((r) => 'apply_running' in r) }; // a newer read is shown
     condApplied = mySeq;
     conditions = fresh;
@@ -307,6 +313,7 @@ async function refreshConditions(bg = false): Promise<{ ok: boolean; error?: str
     // r015 / cached fallback - the caller that just stored a setting says so instead of "saved and shown"
     return { ok: true, live: (conditions.buy || []).some((r) => 'apply_running' in r) };
   } catch (e) {
+    if (myConn !== connGen) return { ok: false, error: errMsg(e) };
     setStatus({ conditionsSource: conditions.source, message: `조건 JSON: ${errMsg(e)} (캐시/내장본 사용)` });
     return { ok: false, error: errMsg(e) };
   }
@@ -343,10 +350,15 @@ async function tick(): Promise<void> {
   const cur = session;
   if (!cur) return;
   const s = getSettings();
+  // [2026-12-13] (Codex 38th re-review) a disconnect / newer connect during this step: no status, no reschedule
+  const myConn = connGen;
+  const gone = () => myConn !== connGen || !wantConnected;
   try {
     if (cur.source.kind === 'remote' && !ssh.connected) {
+      if (gone()) return;
       setStatus({ conn: 'reconnecting', nextRetryAt: undefined });
       await connectSsh();
+      if (gone()) return;
       backoffMs = 0;
       setStatus({ conn: 'connected', message: undefined });
     }
@@ -362,6 +374,7 @@ async function tick(): Promise<void> {
     if (status.live && liveHere && (await checkDate())) return;
   } catch (e) {
     if (cur !== session) return;
+    if (cur.source.kind === 'remote' && (gone() || e instanceof SshSupersededError)) return;
     if (cur.source.kind === 'remote' && !ssh.connected) {
       backoffMs = backoffMs ? Math.min(BACKOFF_MAX, backoffMs * 2) : BACKOFF_MIN;
       setStatus({ conn: 'reconnecting', message: errMsg(e), nextRetryAt: Date.now() + backoffMs });
@@ -476,9 +489,11 @@ async function connectAndOpenToday(ymd?: string): Promise<{ ok: boolean; error?:
     }
     setStatus({ conn: 'connected' });
     const d = await serverDate();
+    if (myConn !== connGen) return { ok: false, error: '다른 연결 요청으로 바뀌었습니다.' }; // (Codex 38th re-review) before using its date
     lastDateCheck = Date.now();
     setStatus({ serverDate: d });
     await refreshConditions();
+    if (myConn !== connGen) return { ok: false, error: '다른 연결 요청으로 바뀌었습니다.' };
     await control.refreshNxt(); // funnel start time (auto) before the first parse of the day
     void control.refreshPaper();
     if (myConn !== connGen) return { ok: false, error: '다른 연결 요청으로 바뀌었습니다.' }; // (Codex 37th re-review)

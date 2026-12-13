@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 38th re-review) a proxy / handshake / SFTP failure of an attempt already replaced fails superseded
  * - [2026-12-13] type=fix - (Codex 37th re-review) SshSupersededError: an attempt replaced by a newer connect / close fails with it (the
  *   caller leaves the connection state alone); the proxy tunnel is checked right after it opens and each attempt cleans only its
  *   own tunnel
@@ -115,9 +116,16 @@ export class SshConnection extends EventEmitter implements FileHost {
     let proxySock: Duplex | null = null; // this attempt's own tunnel
     if (p.proxy) {
       // Via proxy: the proxy (or the ProxyCommand program) resolves and reaches the target; ssh2 runs over the tunnel unchanged
-      const sock = await openProxySocket(p.proxy, { host: p.host, port: cfg.port!, username: p.username }, (_code, message) =>
-        this.emit('log', message ? `[proxy] ${message}` : '[proxy] 터널 연결됨'),
-      );
+      let sock: Duplex;
+      try {
+        sock = await openProxySocket(p.proxy, { host: p.host, port: cfg.port!, username: p.username }, (_code, message) =>
+          this.emit('log', message ? `[proxy] ${message}` : '[proxy] 터널 연결됨'),
+        );
+      } catch (e) {
+        // (Codex 38th re-review) a failure of an attempt already replaced is not this connection's failure
+        if (superseded()) throw new SshSupersededError();
+        throw e;
+      }
       // (Codex 37th re-review) a newer attempt meanwhile: this tunnel is closed here, the newer one's is left alone
       if (superseded()) {
         try {
@@ -162,6 +170,8 @@ export class SshConnection extends EventEmitter implements FileHost {
       });
     } catch (e) {
       if (proxySock && this.proxySock === proxySock) this.destroyProxySock();
+      else proxySock?.destroy();
+      if (superseded()) throw new SshSupersededError(); // (Codex 38th re-review) handshake failure after a newer connect / close
       throw e;
     }
     const drop = () => {
@@ -178,7 +188,13 @@ export class SshConnection extends EventEmitter implements FileHost {
     this.client = client;
     this.target = JSON.stringify([p.host, cfg.port, p.username, p.proxy ?? null]);
     this.sessionSeq++; // the client that runs commands from here on [Codex review]
-    const sftp = await new Promise<SFTPWrapper>((resolve, reject) => client.sftp((e, s) => (e ? reject(e) : resolve(s))));
+    let sftp: SFTPWrapper;
+    try {
+      sftp = await new Promise<SFTPWrapper>((resolve, reject) => client.sftp((e, s) => (e ? reject(e) : resolve(s))));
+    } catch (e) {
+      if (superseded()) throw drop(); // (Codex 38th re-review) SFTP failure after a newer connect / close
+      throw e;
+    }
     if (superseded()) throw drop(); // ... or while its SFTP was opened: the newer one owns the state
     this.sftp = sftp;
     this.connected = true;
