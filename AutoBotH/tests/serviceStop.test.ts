@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 21st re-review) the fake host ends a call at its timeout (as the real exec); a read past the settle
+ *   time is not joined by the next read; a start confirmed by startOutcome: active -> read fails / never answers -> startUnconfirmed,
+ *   process backend activating -> active = started, transitional to the end / auto-restart -> unconfirmed, an older server without
+ *   running = started; a newer error is not cleared by an older success
  * - [2026-12-13] type=test - (Codex 20th re-review) a background read that never answers does not hold the stop's result and its
  *   late answer is not shown over the newer one; a restart the status then shows failed (no new last_exit) -> r003Restart failed;
  *   the status not read after the restart -> unconfirmed (not started)
@@ -35,12 +39,15 @@ type Handler = (args: string[]) => unknown;
 
 function host(h: Record<string, Handler>) {
   const calls: string[][] = [];
-  let last: { lastAction?: { message: string }; status?: { external_r003?: unknown[] } } = {};
-  const client = R016Client.local(async (args) => {
+  let last: { lastAction?: { message: string }; status?: { external_r003?: unknown[] }; error?: string } = {};
+  const client = R016Client.local(async (args, t) => {
     calls.push(args);
     const fn = h[args.slice(0, 2).join(' ')] || h[args[0]];
     if (!fn) return { out: JSON.stringify({ ok: false, error: `invalid choice: ${args[0]}` }), err: '', code: 2 };
-    const v = (await fn(args)) as { ok?: boolean };
+    // [2026-12-13] a call ends at its timeout, as the real exec does
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const v = (await Promise.race([fn(args), new Promise((res) => (timer = setTimeout(() => res({ ok: false, error: 'timeout' }), t)))])) as { ok?: boolean };
+    clearTimeout(timer);
     return { out: JSON.stringify(v), err: '', code: v.ok === false ? 3 : 0 };
   });
   const control = createControl({
@@ -228,5 +235,80 @@ describe('[2026-12-13] main service() and the bot status read', () => {
     expect(h.sent('restart')).toBe(true);
     expect(r.r003Restart).toBe('unconfirmed');
     expect(h.last().lastAction?.message).toContain('실행 확인 불가');
+  });
+});
+
+describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded by the settle time', () => {
+  const never = () => new Promise(() => undefined);
+  /** status answers per phase: before the restart, then the list after it (the last one repeats) */
+  function restartHost(afterReads: (() => unknown)[]) {
+    let sent = false;
+    let i = 0;
+    const h = host({
+      status: () => (!sent ? running : afterReads[Math.min(i++, afterReads.length - 1)]()),
+      restart: () => {
+        sent = true;
+        return { ok: true };
+      },
+    });
+    return h;
+  }
+  async function run(h: ReturnType<typeof host>, ms = 60_000) {
+    vi.useFakeTimers();
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(ms);
+    return p;
+  }
+  it('active, then the next read never answers -> startUnconfirmed; right after it a status read does not join the old read', async () => {
+    let tail: () => unknown = never;
+    const h = restartHost([() => running, () => tail()]);
+    const r = await run(h);
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
+    expect(h.last().lastAction?.message).toContain('실행 확인 불가');
+    tail = () => stopped;
+    let got: unknown = 'pending';
+    void h.control.refreshStatus().then((s) => (got = s));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(got).toMatchObject({ running: false });
+  });
+  it('active, then the reads fail -> startUnconfirmed (not started)', async () => {
+    const r = await run(restartHost([() => running, () => fail]));
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
+  });
+  it('process backend activating -> active -> started', async () => {
+    const act = { ...running, service: { available: true, active_state: 'activating', backend: 'process' } };
+    const r = await run(restartHost([() => act, () => act, () => ({ ...running, service: { available: true, active_state: 'active', backend: 'process' } })]));
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBeUndefined();
+    expect(r.exitedAfterStart).toBeUndefined();
+  });
+  it('activating to the end of the settle time -> startUnconfirmed', async () => {
+    const r = await run(restartHost([() => ({ ...running, service: { available: true, active_state: 'activating' } })]));
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
+  });
+  it('active, then auto-restart -> startUnconfirmed', async () => {
+    const r = await run(restartHost([() => running, () => ({ ...running, service: { available: true, active_state: 'active', sub_state: 'auto-restart' } })]));
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
+  });
+  it('an older server without the running field, active -> started', async () => {
+    const r = await run(restartHost([() => noField]));
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBeUndefined();
+    expect(r.exitedAfterStart).toBeUndefined();
+  });
+  it('a newer read fails, an older one answers later -> the error stays shown', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    let k = 0;
+    const h = host({ status: () => (k++ === 0 ? new Promise((res) => (release = res)) : fail) });
+    void h.control.refreshStatus(true);                             // older (background lane), answered later
+    await h.control.refreshStatus(false, true);                     // newer, fails
+    expect(h.last().error).toBe('status 실패');
+    release(running);
+    await new Promise((res) => setTimeout(res, 20));
+    expect(h.last().error).toBe('status 실패');
   });
 });

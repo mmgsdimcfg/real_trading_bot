@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 21st re-review) R016RunOpts.deadline: a call past it is not run (checked when it leaves the queue)
+ *   and its timeout ends at it - the reads after a verb leave no read running past the settle time, and one past it is no longer
+ *   joined by the next caller; a start is confirmed by startOutcome (active, not auto-restart) - transitional to the end or the last
+ *   check read failing -> startUnconfirmed; an error shown counts in the read order too (an older success does not clear it)
  * - [2026-12-13] type=fix - (Codex 20th re-review) the reads after a verb start their own status call (refreshStatus force) instead of
  *   waiting behind one queued in the background lane, each bounded by the settle deadline; an answer older than one already shown is
  *   not applied. A start / restart is judged by the status after it: up -> started, proven stopped -> exitedAfterStart, not known ->
@@ -101,6 +105,7 @@ import {
   isMarketHours,
   kstNowIso,
   knownStopped,
+  startOutcome,
   stopOutcome,
   NXT_KEY,
   NXT_ALL_KEYS,
@@ -170,6 +175,8 @@ export interface R016RunOpts {
   guard?: () => string | null;
   /** [2026-12-01] 'bg' = the background lane (read-only re-reads only) */
   lane?: 'bg';
+  /** [2026-12-13] (Codex 21st re-review) epoch ms: past it when the call leaves the queue -> not run; the timeout ends at it */
+  deadline?: number;
 }
 /** a client whose calls all go to one lane (fetchConditions takes this or the client itself) */
 export interface R016Runner {
@@ -238,7 +245,13 @@ export class R016Client {
     const work = async () => {
       const refused = opts.guard ? opts.guard() : null;
       if (refused) return { ok: false, rc: null, data: null, stderr: '', error: refused } as R016Result<T>;
-      const r = await call(opts.timeoutMs ?? R016_TIMEOUT, opts.stdin);
+      let timeout = opts.timeoutMs ?? R016_TIMEOUT;
+      if (opts.deadline !== undefined) {
+        const rest = opts.deadline - Date.now();
+        if (rest <= 0) return { ok: false, rc: null, data: null, stderr: '', error: '기한이 지나 실행하지 않았습니다.' } as R016Result<T>;
+        timeout = Math.min(timeout, rest);
+      }
+      const r = await call(timeout, opts.stdin);
       if (r.err.trim()) {
         this.stderrLog.push(`[${new Date().toISOString()}] ${args[0]}: ${r.err.trim().slice(0, 2000)}`);
         if (this.stderrLog.length > 50) this.stderrLog.shift();
@@ -371,7 +384,7 @@ export function createControl(deps: ControlDeps) {
 
   /** `status` (coalesced: concurrent callers share one call). force [2026-12-13]: a call of its own, started now (the reads after a
    *  service verb must not take or wait for one started before it) */
-  function refreshStatus(bg = false, force = false): Promise<R016Status | null> {
+  function refreshStatus(bg = false, force = false, deadline?: number): Promise<R016Status | null> {
     if (statusInFlight && !force) return statusInFlight;
     const myGen = gen;
     const mySeq = ++statusSeq;
@@ -381,10 +394,16 @@ export function createControl(deps: ControlDeps) {
         return null;
       }
       try {
-        const r = await (bg ? cl().bg() : cl()).run<R016Status>(['status']);
+        const r = await (bg ? cl().bg() : cl()).run<R016Status>(['status'], deadline !== undefined ? { deadline } : {});
         if (myGen !== gen) return null; // asked before a disconnect / host switch: the answer is about the old host
         if (!r.ok || !r.data) {
-          if (mySeq >= statusShown) push({ error: r.error || 'status 실패' });
+          // (Codex 21st re-review) a read that ran out of its caller's time is the caller's to report; a shown error counts in the
+          // read order (an older success arriving later does not clear it)
+          if (deadline !== undefined && Date.now() >= deadline) return null;
+          if (mySeq >= statusShown) {
+            statusShown = mySeq;
+            push({ error: r.error || 'status 실패' });
+          }
           return null;
         }
         const prev = state.status;
@@ -412,7 +431,10 @@ export function createControl(deps: ControlDeps) {
         }
         return s;
       } catch (e) {
-        if (myGen === gen && mySeq >= statusShown) push({ error: errMsg(e) });
+        if (myGen === gen && mySeq >= statusShown && !(deadline !== undefined && Date.now() >= deadline)) {
+          statusShown = mySeq;
+          push({ error: errMsg(e) });
+        }
         return null;
       }
     })().finally(() => {
@@ -484,7 +506,19 @@ export function createControl(deps: ControlDeps) {
    *  reload started before the verb, maybe queued behind other background reads) describes the bot before the verb and is neither
    *  used nor waited for; the read is bounded by ms (queue wait included): null past it */
   function freshStatus(ms: number): Promise<R016Status | null> {
-    return Promise.race([refreshStatus(false, true), sleep(Math.max(0, ms)).then(() => null)]);
+    const wait = Math.max(0, ms);
+    // (Codex 21st re-review) the read itself ends at the deadline too (R016RunOpts.deadline), and past it no later caller joins it
+    const p = refreshStatus(false, true, Date.now() + wait);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => {
+        if (statusInFlight === p) statusInFlight = null;
+        resolve(null);
+      }, wait);
+      void p.then((s) => {
+        clearTimeout(t);
+        resolve(s);
+      });
+    });
   }
 
   async function settle(verb: ServiceVerb): Promise<R016Status | null> {
@@ -588,12 +622,17 @@ export function createControl(deps: ControlDeps) {
       // [2026-11-28] r003 ends by itself within seconds on a closed day / empty watchlist / failed login: the unit is still
       // "active" right after systemctl start, so look once more before saying it runs
       // [2026-12-01] read every SETTLE_POLL_MS within START_CONFIRM_MS and stop at an exit (was one read after a fixed 5 s)
-      if (verb !== 'stop' && !unknown && r?.ok && after?.service?.active_state === 'active' && deps.isConnected()) {
+      // [2026-12-13] (Codex 21st re-review) startOutcome decides (active, not auto-restart; a transitional state is read again);
+      // the last read of this check failing leaves the start unconfirmed (not the earlier "active")
+      let lost = false;
+      if (verb !== 'stop' && !unknown && r?.ok && startOutcome(after) === 'running' && deps.isConnected()) {
         const until = Date.now() + START_CONFIRM_MS;
         while (Date.now() < until && deps.isConnected()) {
           await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, until - Date.now())));
-          after = (await freshStatus(Math.max(SETTLE_POLL_MS, until - Date.now()))) || after;
-          if (after?.service?.active_state !== 'active' || exitAfterStart(cur, after, botRunningOf({ status: after }))) break;
+          const s = await freshStatus(Math.max(SETTLE_POLL_MS, until - Date.now()));
+          lost = !s;
+          if (s) after = s;
+          if (startOutcome(after) === 'stopped' || exitAfterStart(cur, after, botRunningOf({ status: after }))) break;
         }
       }
       void refreshPaper(); // a (re)start applies a stored mode change: running / pending change with it
@@ -612,7 +651,7 @@ export function createControl(deps: ControlDeps) {
       }
       // (Codex 20th re-review) a start / restart without a new last_exit is judged by the status too: up -> started, proven
       // stopped (inactive / failed) -> not running, not known -> unconfirmed (the command succeeding is not the bot running)
-      const upAfter = verb !== 'stop' && res.ok && !ended ? stopOutcome(after) : null;
+      const upAfter = verb !== 'stop' && res.ok && !ended ? (lost ? 'unknown' : startOutcome(after)) : null;
       const notUp = upAfter === 'stopped' ? `봇이 실행 중이 아닙니다 (현재 ${st})` : null;
       if (verb !== 'stop' && (!res.ok || ended || notUp)) deps.forgetGuard?.(); // [2026-12-01] check the other host again next time
       const message = !res.ok

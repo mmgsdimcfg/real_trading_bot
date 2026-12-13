@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 21st re-review) startOutcome: active = running (an older server without running too), auto-restart /
+ *   activating / not readable = unknown, inactive / failed = stopped
  * - [2026-12-13] type=test - (Codex 19th re-review) stopOutcome needs proof for stopped (partial status / unit not readable / unknown
  *   state = not known), auto-restart = up
  * - [2026-12-13] type=test - (Codex 18th re-review) runEmergencyStop always stops (nothing to lock / lock failure / lock throws) and
@@ -25,6 +27,7 @@ import {
   peerDecision,
   runEmergencyStop,
   serviceButtons,
+  startOutcome,
   stopOutcome,
   watchlistRestartNote,
   type ControlState,
@@ -165,6 +168,16 @@ describe('[2026-12-13] Codex 18th re-review: the emergency stop flow / the stop 
   });
   it('emergencyLockText: ok true with only rejected keys says the refusal', () => {
     expect(emergencyLockText({ ok: true, data: { accepted: {}, rejected: { VWAP_LIVE_ORDERS: 'unknown key' } } })).toBe('신규 실전 매수 거부 VWAP_LIVE_ORDERS (unknown key)');
+  });
+  it('startOutcome: active = running; transitional / auto-restart / unreadable = unknown; down = stopped (Codex 21st)', () => {
+    const svc = (active_state: string, x: Record<string, unknown> = {}) => ({ service: { available: true, active_state, ...x } });
+    expect(startOutcome({ ...svc('active'), running: true } as never)).toBe('running');
+    expect(startOutcome(svc('active') as never)).toBe('running');
+    expect(startOutcome({ ...svc('active', { sub_state: 'auto-restart' }), running: true } as never)).toBe('unknown');
+    expect(startOutcome({ ...svc('activating'), running: true } as never)).toBe('unknown');
+    expect(startOutcome({ ...svc('active', { available: false }), running: true } as never)).toBe('unknown');
+    expect(startOutcome({ ...svc('failed'), running: false } as never)).toBe('stopped');
+    expect(startOutcome(null)).toBe('unknown');
   });
   it('stopOutcome / knownStopped: an r003 outside the service or a unit still up is still running; no status is not known', () => {
     const down = { running: false, service: { active_state: 'inactive' }, external_r003: [] };

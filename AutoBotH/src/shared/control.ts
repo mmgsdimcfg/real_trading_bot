@@ -7,6 +7,7 @@
  *   the unit or an r003 outside it / not known); emergencyLockChanges + runEmergencyStop: the 비상 정지 flow (lock every live switch
  *   on or not read, then always the stop; result per part); watchlistRestartNote: what happened to r003 after a watch-list save
  *   ([2026-12-13] Codex 20th re-review: + 'unconfirmed' = the restart sent, the status after it not read)
+ * - [2026-12-13] type=fix - (Codex 21st re-review) startOutcome(after): running / stopped / unknown after a start or restart
  * - [2026-12-13] type=feat - (Codex 17th re-review) emergencyLockText(res): the 비상 정지 lock result per key - locked (accepted) /
  *   refused (rejected with the reason) / failed - instead of one ok / failed for the whole write
  * - [2026-12-13] type=fix - (Codex 16th re-review) serviceButtons: stop / restart without a service state only for a running bot of an
@@ -721,6 +722,16 @@ export function stopOutcome(after: R016Status | null | undefined): StopOutcome {
 /** the status proves the bot stopped (stopOutcome 'stopped') */
 export function knownStopped(s: R016Status | null | undefined): boolean {
   return stopOutcome(s) === 'stopped';
+}
+/** [2026-12-13] (Codex 21st re-review) what the status after a start / restart proves: running = a readable service that is active
+ *  (not waiting to restart) and running not false; stopped = stopOutcome 'stopped'; anything else (transitional / partial) unknown */
+export function startOutcome(after: R016Status | null | undefined): 'running' | 'stopped' | 'unknown' {
+  if (!after) return 'unknown';
+  if (stopOutcome(after) === 'stopped') return 'stopped';
+  const svc = after.service;
+  // bot-running-read: an older server without the running field still answers active for a running unit
+  const up = !!svc && svc.available !== false && svc.active_state === 'active' && svc.sub_state !== 'auto-restart' && after.running !== false;
+  return up ? 'running' : 'unknown';
 }
 
 /** [2026-12-13] (Codex 16th / 18th re-review) the 비상 정지 lock: every live switch that is on, or not read yet (writing off only locks
