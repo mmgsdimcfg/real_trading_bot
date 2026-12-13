@@ -221,7 +221,10 @@ class R016SwingTest(unittest.TestCase):
             self.assertIsNone(sel["select"])
             self.assertIsNotNone(sel["mtime"])
             (rt / "data" / d / f"_{d}_swing_picks.txt").unlink()
-            self.assertIsNone(r016.watchlist_selection(paths, {"header": [], "codes": []}))
+            # (Codex 43rd re-review) the last file left: an explicit swing null (the app empties the tab), not selection null
+            sel = r016.watchlist_selection(paths, {"header": [], "codes": []})
+            self.assertIsNone(sel["scan_date"])
+            self.assertIsNone(sel["swing"])
 
 
 if __name__ == "__main__":

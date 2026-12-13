@@ -1651,10 +1651,8 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
             day = d if len(d) == 8 and d.isdigit() else None
     if not day:
         # [2026-12-14] (Codex 42nd re-review) no r004 scan date: the swing list still goes out (up to today) - the method lists stay
-        # empty (no scan they belong to); scan_date null
+        # empty (no scan they belong to); scan_date null. (Codex 43rd) swing null when no file is left: the app empties its tab
         swing, smt = swing_selection(paths.runtime_root / "data", datetime.now().strftime("%Y%m%d"))
-        if swing is None:
-            return None
         return {"scan_date": None, "select": None, "vwap": None, "edge": None, "swing": swing,
                 "mtime": datetime.fromtimestamp(smt).isoformat(timespec="seconds") if smt else None}
     data = paths.runtime_root / "data" / day

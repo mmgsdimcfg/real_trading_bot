@@ -1,6 +1,6 @@
 // [2026-11-23] bot r004 -> watchlist tab of the trading day it is for, at the front
 import { describe, expect, it } from 'vitest';
-import { mergePicks, r004Entry, r004Src, renamePickTabs, selectionEdits, selectionEntries, undoSelectionEdits } from '../src/shared/watchPicks';
+import { legacySwingHash, mergePicks, r004Entry, r004Src, renamePickTabs, selectionEdits, selectionEntries, undoSelectionEdits } from '../src/shared/watchPicks';
 
 const doc = (header: string[], codes: string[], mtime = '2026-11-23T16:22:22') => ({ mtime, header, codes: codes.map((code) => ({ code })) });
 const H = ['# scan_date=20261123', '# for_trading_day=20261124 (r014 next trading day)', '# [r016] applied from picks by autoboth@x at 2026-11-23T16:22:22'];
@@ -72,6 +72,32 @@ describe('[2026-11-30] the scan selection tabs', () => {
     const n0 = selectionEntries({ scan_date: null, select: null, vwap: null, edge: null, swing: [{ code: '000501' }], mtime: null });
     expect(n0.map((e) => e.name)).toEqual(['SWING']);
     expect(mergePicks([], {}, n0, id, 60, true).groups.map((g) => [g.name, g.codes.join()])).toEqual([['SWING', '000501']]);
+    // (Codex 43rd re-review) the last swing file left (no scan date): swing null empties the tab
+    const n1 = selectionEntries({ scan_date: null, select: null, vwap: null, edge: null, swing: null, mtime: null });
+    const m0 = mergePicks([], {}, n0, id, 60, true);
+    expect(mergePicks(m0.groups, m0.imported, n1, id, 60, true).groups.find((g) => g.name === 'SWING')!.codes).toEqual([]);
+  });
+  it('(Codex 43rd re-review) SWING is placed after the tabs made in the same call; an older numeric version is converted without touching the tab', () => {
+    // only Select exists; VWAP and SWING arrive together: SWING right after the new VWAP
+    const s = { scan_date: '20261130', mtime: '2026-11-30T20:30:00', select: [{ code: '1' }], edge: [], vwap: [{ code: '2' }], swing: [{ code: '000501' }] };
+    const g0 = [{ id: 's', name: 'Select', codes: ['1'], src: 'sel:Select' }];
+    const imp0 = { 'sel:Select': Date.parse(s.mtime) };
+    const r = mergePicks(g0, imp0, selectionEntries(s).reverse(), id, 60, true);
+    const names = r.groups.map((g) => g.name);
+    expect(names[names.indexOf('VWAP') + 1]).toBe('SWING');
+    // 1.1.69_004 stored the hash of the same list; the user had added a code: the edit stays, only the version changes
+    const edited = [{ id: 'w', name: 'SWING', codes: ['000501', '000999'], src: 'sel:SWING' }];
+    const sw = selectionEntries({ ...s, select: null }).filter((e) => e.name === 'SWING');
+    const a = mergePicks(edited, { 'sel:SWING': legacySwingHash(['000501']) }, sw, id, 60, true);
+    expect(a.groups).toEqual(edited);
+    expect(a.imported['sel:SWING']).toBe('codes:000501');
+    // deleted by the user under the old version: not made again
+    expect(mergePicks([], { 'sel:SWING': legacySwingHash(['000501']) }, sw, id, 60, true).groups).toEqual([]);
+    // an older build's selection mtime with the tab already holding the list: converted, nothing else
+    const same = [{ id: 'w', name: 'SWING', codes: ['000501'], src: 'sel:SWING' }];
+    expect(mergePicks(same, { 'sel:SWING': 1797190000000 }, sw, id, 60, true).groups).toEqual(same);
+    // a different list under an old number: refreshed as before
+    expect(mergePicks(edited, { 'sel:SWING': 1797190000000 }, sw, id, 60, true).groups[0].codes).toEqual(['000501']);
   });
   it('the date tab shows the picks, not r004 (the union of the three methods)', () => {
     const e = r004Entry({ ...doc(H3, ['000010', '000110', '000210']), selection: sel() });

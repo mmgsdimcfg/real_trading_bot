@@ -64,6 +64,14 @@ export const SWING_SRC = 'sel:SWING';
  *  A new SWING tab goes after the VWAP / EdgeAI / Select tab, else after the date tab */
 export const SWING_AFTER = ['sel:VWAP', 'sel:EdgeAI', 'sel:Select', 'r004:'];
 
+/** [2026-12-14] (Codex 43rd re-review) the number 1.1.69_004 stored as the SWING version (a hash of the server's full list): read only
+ *  to carry an unchanged list over to the list version without touching the tab (a user edit / deleted tab stays) */
+export function legacySwingHash(codes: string[]): number {
+  let h = 5381;
+  for (const ch of codes.join(',')) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+  return h + 1;
+}
+
 /** [2026-11-30] trading method of a selection tab (PickGroup.src) - the bot's target lists r001 RULE_ / EDGE_ / VWAP_TARGET_CODES */
 export const SELECTION_METHOD: Record<string, 'rule' | 'edge' | 'vwap'> = { 'sel:Select': 'rule', 'sel:EdgeAI': 'edge', 'sel:VWAP': 'vwap' };
 
@@ -169,9 +177,21 @@ export function mergePicks(
   const imp = { ...imported };
   let changed = false;
   const added: string[] = [];
-  for (const p of picks) {
+  // (Codex 43rd re-review) an entry placed after another tab goes once every other tab of the same call is made
+  const ordered = [...picks.filter((p) => !p.after), ...picks.filter((p) => p.after)];
+  for (const p of ordered) {
     const version = p.byCodes ? `codes:${p.codes.slice(0, max).join(',')}` : p.mtime;
     if (imp[p.file] === version) continue;
+    // (Codex 43rd re-review) a list version stored as a number by an older build: the same list (1.1.69_004 hash) or the tab already
+    // holding it -> only the version is converted
+    const old = imp[p.file];
+    const tab = out.find((g) => g.src === p.file);
+    const listCodes = p.codes.slice(0, max);
+    if (p.byCodes && typeof old === 'number' && (old === legacySwingHash(p.codes) || (tab && tab.codes.length === listCodes.length && tab.codes.every((c, i) => c === listCodes[i])))) {
+      imp[p.file] = version;
+      changed = true;
+      continue;
+    }
     imp[p.file] = version;
     changed = true;
     if (!p.codes.length) {
