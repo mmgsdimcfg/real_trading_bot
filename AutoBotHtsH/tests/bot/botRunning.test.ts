@@ -59,6 +59,11 @@ describe('[2026-12-13] Codex 15th re-review: buttons / start check / other host 
     expect(serviceButtons(noService, false, false)).toMatchObject({ start: true, stop: false, restart: false });
     expect(serviceButtons(noService, false, null)).toMatchObject({ start: true, stop: false, restart: false });
     expect(serviceButtons(noService, true, true)).toMatchObject({ start: false, stop: false, restart: false });   // busy
+    // (Codex 16th re-review) no service state + an r003 outside the service / no service: not through the service buttons
+    expect(serviceButtons({ external_r003: [{ pid: 9 }] } as never, false, true)).toMatchObject({ start: false, stop: false, restart: false });
+    expect(serviceButtons({ service: { available: false }, external_r003: [] } as never, false, true)).toMatchObject({ stop: false, restart: false });
+    const procExt = { service: { backend: 'process' }, external_r003: [{ pid: 9 }] } as never;
+    expect(serviceButtons(procExt, false, true).stop).toBe(true);      // Windows: the supervisor's stop ends an outside r003 (as before)
   });
   it('exitAfterStart: an exit written after the start is not reported while the bot is read as running', () => {
     const before = { generated_at: '2026-12-14T09:00:00' } as never;
@@ -87,6 +92,23 @@ describe('[2026-12-13] Codex 15th re-review: buttons / start check / other host 
     const runNoHost = ctl({ running: true, service: {}, external_r003: [] });
     expect(botAlertBase(runNoHost, gap)).toBe(gap);                   // unknown host: the gap resets the base (as before)
     expect(botAlertBase(run, stoppedSame)).toBe(stoppedSame);
+    // (Codex 16th re-review) a stopped status without host info, or of a host of the same name elsewhere, does not alert
+    const stoppedNoHost = ctl({ running: false, service: {}, external_r003: [] });
+    expect(detectBotStatusAlerts(base, stoppedNoHost, 50_000)).toEqual([]);
+    const sameNameWin = ctl({ running: false, service: {}, external_r003: [], host: { ...host('pi'), platform: 'windows', backend: 'process', runtime_root: 'D:/r' } });
+    expect(detectBotStatusAlerts(base, sameNameWin, 50_000)).toEqual([]);
+    // a base without host info compares as before (no host check)
+    expect(detectBotStatusAlerts(runNoHost, stoppedSame, 50_000).map((a) => a.kind)).toEqual(['botStop']);
+  });
+});
+
+describe('[2026-12-13] Codex 16th re-review: right after a service verb only the fresh status proves a run', () => {
+  it('botRunningOf({ status }) ignores running values of a stopped run: a status without its running field is not known', () => {
+    expect(botRunningOf({ status: { external_r003: [] } as never })).toBeNull();
+    expect(botRunningOf({ status: { running: true } as never })).toBe(true);
+    expect(botRunningOf({ status: { running: false } as never })).toBe(false);
+    // the same status beside a stopped run's values would read as running - the main process does not pass them after a verb
+    expect(botRunningOf(ctl({ external_r003: [] }))).toBe(true);
   });
 });
 

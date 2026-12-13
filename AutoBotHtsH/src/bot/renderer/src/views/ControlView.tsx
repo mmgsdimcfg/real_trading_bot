@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 16th re-review) 비상 정지: a live switch not read yet is switched off too (marked 확인 안 됨), a failed
+ *   lock no longer skips the stop, the result line says lock / stop each as it happened
  * - [2026-12-13] type=fix - (Codex 15th re-review) 비상 정지 sends the stop unless the bot is known stopped (a status that says
  *   nothing was "현재 정지 상태" and the stop was skipped); the mode cell tooltip says 확인 안 됨 then; serviceButtons gets botRun;
  *   HostPanel: this host's standby button reads botRunningOf, the other host's buttons treat a status without running as not known
@@ -1050,11 +1052,18 @@ export function ControlView() {
   };
 
   const emergencyStop = async () => {
+    // (Codex 16th re-review) a live switch not read yet (no value from the server) is switched off too - writing off only locks new
+    // live buys; a failed lock does not skip the stop, and the result says what really happened to each part
     const liveChanges: Record<string, boolean> = {};
-    if (rulesOn && ruleBuy) liveChanges[RULE_BUY_KEY] = false;
-    if (liveOn && edgeLive) liveChanges[EDGE_LIVE_KEY] = false;
-    if (vwapLiveOn && vwapLive) liveChanges[VWAP_LIVE_KEY] = false;
-    const changeNames = Object.keys(liveChanges);
+    const unread: string[] = [];
+    const lock = (key: string, on: boolean, read: boolean) => {
+      if (!read) unread.push(key);
+      if (on || !read) liveChanges[key] = false;
+    };
+    lock(RULE_BUY_KEY, rulesOn, !!ruleBuy);
+    lock(EDGE_LIVE_KEY, liveOn, !!edgeLive);
+    lock(VWAP_LIVE_KEY, vwapLiveOn, !!vwapLive);
+    const changeNames = Object.keys(liveChanges).map((k) => (unread.includes(k) ? `${k}(확인 안 됨)` : k));
     if (
       !window.confirm(
         '비상 정지를 실행합니다.\n\n' +
@@ -1067,33 +1076,25 @@ export function ControlView() {
       return;
     if (!window.confirm('한 번 더 확인합니다.\n\n지금 비상 정지를 실행할까요?')) return;
     setMsg('');
+    let lockText = '신규 실전 매수 스위치는 이미 모두 꺼짐';
     if (changeNames.length) {
       setModeBusy(true);
       try {
         const res = await window.api.ctlSet(liveChanges, { quick: true });
-        if (!res.ok) {
-          setMsg(`비상 정지 스위치 잠금 실패: ${res.error || '알 수 없는 오류'}`);
-          return;
-        }
+        lockText = res.ok ? '신규 실전 매수 잠금 완료' : `신규 실전 매수 잠금 실패 (${res.error || '알 수 없는 오류'})`;
+      } catch (e) {
+        lockText = `신규 실전 매수 잠금 실패 (${e instanceof Error ? e.message : String(e)})`;
       } finally {
         setModeBusy(false);
       }
     }
+    let stopText = 'r003 은 이미 정지 상태';
     // (Codex 15th re-review) not known is not stopped: the stop is sent unless the bot is known stopped
     if (botRun !== false) {
       const stopRes = await window.api.ctlService('stop', {});
-      if (stopRes.cancelled) {
-        setMsg('실전 매수 스위치는 껐으나 r003 정지는 취소되었습니다.');
-        bumpHistory();
-        return;
-      }
-      if (!stopRes.ok) {
-        setMsg(`실전 매수 스위치는 껐으나 봇 정지 실패: ${stopRes.error}`);
-        bumpHistory();
-        return;
-      }
+      stopText = stopRes.cancelled ? 'r003 정지는 취소됨' : !stopRes.ok ? `r003 정지 실패: ${stopRes.error}` : 'r003 정지 요청 완료';
     }
-    setMsg(`비상 정지 완료: 신규 실전 매수 잠금${botRun !== false ? ' + 봇 정지 요청' : ' (봇은 이미 정지)'}. 미체결 주문은 주문 창에서 확인하세요.`);
+    setMsg(`비상 정지: ${lockText} · ${stopText}. 미체결 주문은 주문 창에서 확인하세요.`);
     bumpHistory();
   };
 

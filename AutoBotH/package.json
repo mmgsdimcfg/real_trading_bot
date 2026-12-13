@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.85_014: (Codex 16th re-review) right after a service verb only the fresh status proves a run (watch-list restart / start check); a stop is sent when the status read fails; emergency stop locks unread live switches and keeps going after a lock failure; service buttons without a service state need an available service and no outside r003; stop alert host = platform/hostname/runtime_root/backend; keep-awake follows every control state",
     "type=fix - v2.3.85_013: (Codex 15th re-review) emergency stop sends the stop unless the bot is known stopped; service buttons / start check / restart after a watch-list change / post-close wait / keep-awake read botRunningOf; the other host without a running field is asked about; the stop alert keeps the base over a status-less gap on the same host",
     "type=fix - v2.3.85_012: (Codex 14th re-review) every screen reads the bot through botRunningOf: status line / control summary / pending count / dry-run / stop confirm / jobs / NXT / trades units / stop alert / run start - a status without its running field next to reported running values is the running bot (was !!status.running = stopped)",
     "type=fix - v2.3.85_011: (사용자 A안, Codex 13th re-review) 매매 방식 카드 / 타임라인 / 요약이 같은 실행 판단(botRunningOf: 실행 중 / 정지 / 모름) - running 필드 없는 봇 상태는 실행 중인 봇의 것으로 읽고(카드가 '봇 꺼짐'으로 보이지 않음), 미보고 실전 한도는 저장값 대신 '확인 안 됨'",
@@ -374,7 +375,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "013",
+    "buildNumber": "014",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 16th re-review) the host is told by platform / hostname / runtime_root / backend together, and a base
+ *   with a known host alerts only on a status of that same host (a status without host info or of another host does not)
  * - [2026-12-13] type=fix - (Codex 15th re-review) botAlertBase(prev, next): a state without a status (disconnect / run-mode switch)
  *   keeps the last status of a known host as the base, so running -> (no status) -> stopped still alerts; the stop alert needs the
  *   same host (hostname) when both are known, so a switch to another host that is stopped does not
@@ -98,15 +100,22 @@ const tradeKey = (t: Trade): string => `${t.ts}|${t.code}|${t.side}|${t.price}|$
  *  stopped still alerts; with an unknown host the gap resets the base as before */
 export function botAlertBase(prev: ControlState | null, next: ControlState): ControlState | null {
   if (next.status) return next;
-  return prev?.status?.host?.hostname ? prev : next;
+  return hostIdOf(prev) ? prev : next;
+}
+
+/** [2026-12-13] (Codex 16th re-review) which host a status is from: platform / hostname / runtime_root / backend (two hosts of one
+ *  name differ in the rest); null when the status does not say */
+function hostIdOf(c: ControlState | null): string | null {
+  const h = c?.status?.host;
+  return h?.hostname ? JSON.stringify([h.platform, h.hostname, h.runtime_root ?? null, h.backend]) : null;
 }
 
 export function detectBotStatusAlerts(prev: ControlState | null, next: ControlState, now = Date.now()): BotAlertEvent[] {
   const out: BotAlertEvent[] = [];
-  // (Codex 15th re-review) the same host only: a base carried over a gap and a status of another host (run-mode switch) never alert
-  const prevHost = prev?.status?.host?.hostname;
-  const nextHost = next.status?.host?.hostname;
-  const sameHost = !prevHost || !nextHost || prevHost === nextHost;
+  // (Codex 15th / 16th re-review) the same host only: a base of a known host alerts only on a status of that host (a status without
+  // host info or of another host - a run-mode switch - never alerts); a base without host info compares as before
+  const prevHost = hostIdOf(prev);
+  const sameHost = !prevHost || prevHost === hostIdOf(next);
   // [2026-12-13] (Codex 14th re-review) the previous state read as the cards do (a status without its running field = running)
   if (prev && sameHost && botRunningOf(prev) === true && next.status?.running === false) {
     const manualStop = next.lastAction?.verb === 'stop' && Math.abs(now - next.lastAction.at) < 45_000;

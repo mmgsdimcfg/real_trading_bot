@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 16th re-review) keep-awake follows every control state sent (status and running values alike),
+ *   so running values that arrive after the status switch it without waiting for the next status
  * - [2026-12-13] type=fix - (Codex 15th re-review) keep-awake and the scheduler read the bot through control.botRunning()
  *   (botRunningOf, as the screens): a status without its running field beside reported running values is the running bot
  * - [2026-11-04] type=feat - v2 main process: r003 condition pipeline viewer (read-only). Start: settings -> SSH -> server date
@@ -76,7 +78,8 @@ import { createSharedSched } from './sharedSched';
 import { PriceService } from './prices';
 import { PriceFileCache, prunePriceCache } from './priceCache';
 import type { MarketQuote, PriceRequest, PriceResponse } from '../shared/price';
-import { CHART_CACHE_MS, dayRollTarget, localYmd, quoteCacheMs, nxtSessionOn, resolveSessionOpen, statusPollMs, writerName, type R016Status } from '../shared/control';
+import { CHART_CACHE_MS, dayRollTarget, localYmd, quoteCacheMs, nxtSessionOn, resolveSessionOpen, statusPollMs, writerName, type ControlState, type R016Status } from '../shared/control';
+import { botRunningOf } from '../shared/strategy';
 import { LocalDirSource, RemoteDaySource, cacheDirFor, cachedDates, pruneCache } from './sources';
 
 const TASKBAR_TITLE_PAD = '⠀'.repeat(40);
@@ -137,11 +140,14 @@ const control = createControl({
     // JSON of the parts: no two different targets can spell the same text [Codex review]
     return JSON.stringify(mode === 'local' ? ['local', s.localRoot, s.localPython] : ['ssh', ssh.sessionSeq, s.host, s.port, s.username, s.remoteRoot]);
   },
-  send: (ch, data) => send(ch, data),
+  send: (ch, data) => {
+    send(ch, data);
+    // (Codex 16th re-review) the running values come after the status (refreshPaper): follow every control state
+    if (ch === 'control') updateKeepAwake(botRunningOf(data as ControlState));
+  },
   win: () => win,
   reloadConditions: (bg?: boolean) => refreshConditions(bg),
   onNxt: () => void applyFunnelOpen(),
-  onStatus: () => updateKeepAwake(control.botRunning()),
   beforeStart: (_verb, client) => peer.guardStart(client),
   forgetGuard: () => peer.forgetGuard(),
 });

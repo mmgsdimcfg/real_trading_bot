@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 16th re-review) serviceButtons: stop / restart without a service state only for a running bot of an
+ *   available service with no r003 outside it (a systemd stop would leave that one running; restart is refused by the server)
  * - [2026-12-13] type=fix - (Codex 15th re-review) serviceButtons(s, busy, running): start / stop / restart from the caller's
  *   botRunningOf reading (a running bot without its running field: no start; without a service state: stop / restart allowed);
  *   exitAfterStart(before, after, running) the same; peerDecision asks when the other host's status has no running field
@@ -710,9 +712,10 @@ export function serviceButtons(s: R016Status | null, busy: boolean, running?: bo
   return {
     start: avail && !ext && !run,
     // Windows (process backend): stop also ends an r003 started outside the supervisor (there is no other manager there);
-    // a running bot without its service state (an older server) can still be stopped / restarted
-    stop: st === 'active' || st === 'activating' || (processBackend && ext) || (!st && run),
-    restart: st === 'active' || (!st && run),
+    // a running bot without its service state (an older server) can still be stopped / restarted - only through an available
+    // service with no r003 outside it (Codex 16th re-review: a systemd stop leaves an outside r003 running, the restart is refused)
+    stop: st === 'active' || st === 'activating' || (processBackend && ext) || (!st && run && avail && !ext),
+    restart: st === 'active' || (!st && run && avail && !ext),
     startReason,
   };
 }

@@ -621,6 +621,11 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   예약 장 마감 작업 대기 / 절전 방지도 `botRunningOf` 로 읽는다. 다른 호스트 `status` 에 running 필드가 없으면 시작 전 확인을 묻는다
   (`peerDecision` ask). 정지 알림은 status 없는 사이(연결 끊김 / 실행 위치 전환)를 넘어 같은 호스트(hostname)의 마지막 status 와
   비교한다(`botAlertBase`). 서버 변경 없음.
+  (2026-12-13 재검토 16) 앱(2.3.85_014 / 1.1.66_014): 서비스 명령 직후(감시목록 반영 뒤 재시작 / 시작 직후 종료 확인)는 실행값이 이전 실행의
+  값일 수 있어 새 `status` 만으로 판단한다(running true 만 실행 증거, 필드 없음은 모름 -> 재시작 안 함). 정지는 `status` 조회가 실패해도
+  보낸다(장중 확인은 PC 의 KST 시각). 비상 정지는 아직 읽지 못한 실전 스위치도 끄고, 잠금 실패가 정지를 막지 않으며 결과를 각각 표시한다.
+  `status` 서비스 상태 없음 + 실행 중의 정지 / 재시작 버튼은 서비스 사용 가능 + 외부 r003 없음일 때만. 정지 알림의 호스트 비교는
+  platform / hostname / runtime_root / backend. 절전 방지는 control 상태가 바뀔 때마다 따른다. 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

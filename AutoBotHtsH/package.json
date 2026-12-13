@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.66_014: (AutoBotH 2.3.85_014) fresh status only right after a service verb; stop sent on a status read failure; emergency stop locks unread switches and continues after a lock failure; service buttons / stop alert host identity / keep-awake fixes",
     "type=fix - v1.1.66_013: (AutoBotH 2.3.85_013) emergency stop unless known stopped; service buttons / start check / watch-list restart / post-close wait / keep-awake read botRunningOf; other host without running field -> ask; bot stop alert keeps the base over a status-less gap on the same host",
     "type=fix - v1.1.66_012: (AutoBotH 2.3.85_012) every bot view reads the bot through botRunningOf: status line / control summary / pending count / dry-run / stop confirm / jobs / NXT / trades units / stop alert / run start (a status without its running field = running when running values are reported)",
     "type=fix - v1.1.66_011: AutoBotH 2.3.85_011 반영: 매매 방식 카드 / 타임라인 / 요약의 실행 판단 통일 (botRunningOf)",
@@ -420,7 +421,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "013",
+    "buildNumber": "014",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

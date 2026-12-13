@@ -2,6 +2,8 @@
  * Update log
  * - [2026-12-13] type=test - (Codex 15th re-review) the post-close wait reads deps.botRunning (a status without its running field
  *   beside running values waits); without the dep botRunningOf(status)
+ * - [2026-12-13] type=test - (Codex 16th re-review) guardStart: the other host's status without its running field asks (cancel stops,
+ *   OK goes on without switching it to standby, the next start asks again)
  * - [2026-11-10] type=feat - The cross-host start guard (peer.ts guardStart) and the local-mode scheduler with fake r016 hosts:
  *   unreachable / failing other host -> confirmation, other host trading -> refused, primary -> standby before the start, broken
  *   local settings after the local mode was used -> confirmation (not "no local bot"), exclusive role switch, collector only on an
@@ -353,5 +355,19 @@ describe('[2026-12-13] scheduler post-close wait (Codex 15th re-review)', () => 
     await sc.tick();
     expect(h.calls.filter((c) => c[0] === 'job' && c[1] === 'start')).toEqual([]);
     vi.useRealTimers();
+  });
+});
+
+describe('[2026-12-13] guardStart: the other host status without its running field (Codex 16th re-review)', () => {
+  it('asks; cancel = cancelled, OK = go on without touching the other host, and the next start asks again', async () => {
+    const noField = { ...st(false, 'primary') } as Partial<R016Status>;
+    delete noField.running;
+    const s = setup({ peer: { status: () => noField, 'role set': () => ({ ok: true, role: 'standby', set: true }) } });
+    expect((await s.p.guardStart(s.self.client)).cancelled).toBe(true);
+    dialogAnswer.response = 0;
+    expect((await s.p.guardStart(s.self.client)).ok).toBe(true);
+    expect(s.peer.calls.some((c) => c[0] === 'role')).toBe(false);
+    dialogAnswer.response = 1;
+    expect((await s.p.guardStart(s.self.client)).cancelled).toBe(true);   // an answer to a question is not kept
   });
 });

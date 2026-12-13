@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 16th re-review) keep-awake follows every control state sent (status and running values alike),
+ *   so running values that arrive after the status switch it without waiting for the next status
  * - [2026-12-13] type=fix - (Codex 15th re-review) keep-awake and the scheduler read the bot through control.botRunning()
  *   (botRunningOf, as the screens): a status without its running field beside reported running values is the running bot
  * - [2026-12-08] type=feat - (user 2026-12-08: 반등감시 매수 확률 구간별) edgeProbNow(code): the Edge AI probability the paper runner
@@ -59,6 +61,7 @@
 import { DayEngine } from '../shared/engine';
 import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
+import { parseVwapTrail, type VwapTrailResponse } from '../../shared/vwapTrail';
 import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf, type PaperStatus } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
@@ -82,7 +85,8 @@ import { createSharedSched } from './sharedSched';
 import { PriceService } from './prices';
 import { PriceFileCache, prunePriceCache } from './priceCache';
 import type { MarketQuote, PriceRequest, PriceResponse } from '../shared/price';
-import { CHART_CACHE_MS, dayRollTarget, localYmd, quoteCacheMs, nxtSessionOn, resolveSessionOpen, statusPollMs, writerName, type R016Status } from '../shared/control';
+import { CHART_CACHE_MS, dayRollTarget, localYmd, quoteCacheMs, nxtSessionOn, resolveSessionOpen, statusPollMs, writerName, type ControlState, type R016Status } from '../shared/control';
+import { botRunningOf } from '../shared/strategy';
 import { LocalDirSource, RemoteDaySource, cacheDirFor, cachedDates, pruneCache } from './sources';
 
 let win: BrowserWindow | null = null;
@@ -133,11 +137,14 @@ const control = createControl({
     // JSON of the parts: no two different targets can spell the same text [Codex review]
     return JSON.stringify(mode === 'local' ? ['local', s.localRoot, s.localPython] : ['ssh', ssh.sessionSeq, s.host, s.port, s.username, s.remoteRoot]);
   },
-  send: (ch, data) => send(ch, data),
+  send: (ch, data) => {
+    send(ch, data);
+    // (Codex 16th re-review) the running values come after the status (refreshPaper): follow every control state
+    if (ch === 'control') updateKeepAwake(botRunningOf(data as ControlState));
+  },
   win: () => win,
   reloadConditions: (bg?: boolean) => refreshConditions(bg),
   onNxt: () => void applyFunnelOpen(),
-  onStatus: () => updateKeepAwake(control.botRunning()),
   beforeStart: (_verb, client) => peer.guardStart(client),
   forgetGuard: () => peer.forgetGuard(),
 });
@@ -605,6 +612,20 @@ ipcMain.handle('price:get', (_e, req: PriceRequest): Promise<PriceResponse> | Pr
   return p;
 });
 // [2026-11-12] Edge-AI-only paper trades of a day (server r022 file runtime/data/live_runtime/edge_only_<date>.jsonl)
+ipcMain.handle('rebound:vwapTrail', async (_event, day: string, code: string): Promise<VwapTrailResponse> => {
+  if (typeof day !== 'string' || typeof code !== 'string' || !/^\d{8}$/.test(day) || !/^\d{6}$/.test(code))
+    return { ok: false, position: null, error: '날짜 또는 종목 코드가 올바르지 않습니다.' };
+  if (!files.connected) return { ok: false, position: null, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
+  const g = hostGen;
+  try {
+    const log = await pricesFor(mode).paperLog(day, PAPER_BOOK_PREFIX.vwap);
+    if (g !== hostGen) return { ok: false, position: null, error: '실행 위치가 바뀌었습니다.' };
+    return { ok: true, position: log ? parseVwapTrail(log, code) : null };
+  } catch (e) {
+    return { ok: false, position: null, error: errMsg(e) };
+  }
+});
+
 ipcMain.handle('paper:get', async (_e, date: string, book?: string) => {
   if (!files.connected) return { ok: false, trades: [], error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;

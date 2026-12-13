@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 16th re-review) right after a service verb the stored running values may be the previous run's, so
+ *   the restart guard (requireRunning), the watch-list restart offer and the start check (exitAfterStart) read the fresh status alone
+ *   (botRunningOf({ status }): only running true proves a run; was state's values beside it). A stop goes on when the status read
+ *   fails (emergency stop): the market-hours confirmation then uses this PC's KST clock
  * - [2026-12-13] type=fix - (Codex 15th re-review) the restart after a watch-list change and its result read the bot through
  *   botRunningOf (state's running values + the fresh status): a status without its running field beside reported running values is
  *   running (was not_running); a status that says nothing is 'unknown'. botRunning() for the scheduler / keep-awake; the start check
@@ -83,6 +87,7 @@ import {
   argProblem,
   buildR016Command,
   isMarketHours,
+  kstNowIso,
   NXT_KEY,
   NXT_ALL_KEYS,
   parseNxt,
@@ -478,13 +483,15 @@ export function createControl(deps: ControlDeps) {
     push({ busy: verb });
     try {
       const cur = await refreshStatus();
-      if (!cur) return { ok: false, error: state.error || '현재 상태를 읽지 못했습니다.' };
-      if (requireRunning && botRunningOf({ ...state, status: cur }) !== true) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
-      if (verb === 'start' && cur.external_r003?.length) {
+      // (Codex 16th re-review) a stop is still sent when the status cannot be read (the emergency stop must not stop at a read error)
+      if (!cur && verb !== 'stop') return { ok: false, error: state.error || '현재 상태를 읽지 못했습니다.' };
+      // (Codex 16th re-review) only the fresh status proves a run here: the stored running values may be a stopped run's
+      if (requireRunning && botRunningOf({ status: cur }) !== true) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
+      if (verb === 'start' && cur?.external_r003?.length) {
         return {
           ok: false,
           error:
-            cur.host?.platform === 'windows'
+            cur?.host?.platform === 'windows'
               ? '이 PC에서 감시 프로세스 밖으로 실행된 r003이 있습니다 (콘솔 등). [정지]로 먼저 끝낸 뒤 실행하세요.'
               : '서비스 밖(screen/터미널)에서 r003이 실행 중입니다. 서버의 screen 세션에서 r003을 종료한 뒤 앱에서 실행하세요.',
         };
@@ -492,16 +499,16 @@ export function createControl(deps: ControlDeps) {
       const args: string[] = [verb];
       if (verb !== 'stop') {
         // flags only when they change the stored env (r003.env); none = keep the previous settings
-        if (opts.dryRun !== undefined && opts.dryRun !== cur.dry_run) args.push(opts.dryRun ? '--dry-run' : '--live');
-        if (opts.profile && opts.profile !== cur.risk_profile) args.push('--profile', opts.profile);
+        if (opts.dryRun !== undefined && opts.dryRun !== cur?.dry_run) args.push(opts.dryRun ? '--dry-run' : '--live');
+        if (opts.profile && opts.profile !== cur?.risk_profile) args.push('--profile', opts.profile);
       }
-      const dryRun = opts.dryRun ?? cur.dry_run;
+      const dryRun = opts.dryRun ?? cur?.dry_run;
       const live = verb !== 'stop' && !dryRun; // real orders
-      const market = verb !== 'start' && isMarketHours(cur.generated_at); // sell evaluation pauses while stopped
+      const market = verb !== 'start' && isMarketHours(cur?.generated_at ?? kstNowIso()); // sell evaluation pauses while stopped
       if ((live || market) && !skipConfirm) {
         const label = verb === 'start' ? '실행' : verb === 'stop' ? '정지' : '재시작';
-        const prof = opts.profile || cur.risk_profile;
-        const where = `${deps.hostLabel()}${cur.host?.hostname ? ` · ${cur.host.hostname}` : ''}`;
+        const prof = opts.profile || cur?.risk_profile;
+        const where = `${deps.hostLabel()}${cur?.host?.hostname ? ` · ${cur.host.hostname}` : ''}`;
         const rows: ConfirmRow[] = [];
         if (verb !== 'stop') {
           rows.push({ k: '모드', v: dryRun ? 'dry-run (주문 안 냄)' : '실주문 (dry-run 꺼짐)', tone: live ? 'live' : undefined }, { k: '프로파일', v: String(prof || '-') });
@@ -550,12 +557,13 @@ export function createControl(deps: ControlDeps) {
         while (Date.now() < until && deps.isConnected()) {
           await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, until - Date.now())));
           after = (await refreshStatus()) || after;
-          if (after?.service?.active_state !== 'active' || exitAfterStart(cur, after, botRunningOf({ ...state, status: after }))) break;
+          if (after?.service?.active_state !== 'active' || exitAfterStart(cur, after, botRunningOf({ status: after }))) break;
         }
       }
       void refreshPaper(); // a (re)start applies a stored mode change: running / pending change with it
       const st = after?.service?.active_state || '?';
-      const ended = verb !== 'stop' ? exitAfterStart(cur, after, after ? botRunningOf({ ...state, status: after }) : null) : null;
+      // (Codex 16th re-review) the fresh status alone: the stored running values are the previous run's until refreshPaper
+      const ended = verb !== 'stop' ? exitAfterStart(cur, after, botRunningOf({ status: after })) : null;
       let res: OpResult<ServiceResult>;
       if (unknown) res = { ok: false, error: `결과를 받지 못했습니다 (${unknown}). 상태를 다시 읽었습니다: ${st}` };
       else if (!r!.ok) res = { ok: false, error: r!.error, data: r!.data };
@@ -713,8 +721,9 @@ export function createControl(deps: ControlDeps) {
     // restart path raced this one and could start a bot that was stopped on purpose)
     let r003Restart: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed' | undefined;
     let r003RestartError: string | undefined;
-    // (Codex 15th re-review) the same reading as the screens (state's running values beside the fresh status)
-    const curRun = cur ? botRunningOf({ ...state, status: cur }) : null;
+    // (Codex 16th re-review) the fresh status alone decides a restart (a stopped run's values must not restart a stopped bot);
+    // running true -> offer the restart, false -> not_running, a status that does not say -> unknown (no restart)
+    const curRun = cur ? botRunningOf({ status: cur }) : null;
     if (r.ok) r003Restart = !cur || curRun === null ? 'unknown' : curRun === false ? 'not_running' : state.busy ? 'busy' : 'declined';
     if (r.ok && curRun === true && !state.busy) {
       if (await confirm('감시 다시 시작', '새 감시목록을 바로 감시하려면 r003을 재시작해야 합니다.', '지금 재시작할까요? (보유 종목은 재시작 후에도 계속 매도 평가합니다)', '재시작')) {
