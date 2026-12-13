@@ -626,6 +626,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   보낸다(장중 확인은 PC 의 KST 시각). 비상 정지는 아직 읽지 못한 실전 스위치도 끄고, 잠금 실패가 정지를 막지 않으며 결과를 각각 표시한다.
   `status` 서비스 상태 없음 + 실행 중의 정지 / 재시작 버튼은 서비스 사용 가능 + 외부 r003 없음일 때만. 정지 알림의 호스트 비교는
   platform / hostname / runtime_root / backend. 절전 방지는 control 상태가 바뀔 때마다 따른다. 서버 변경 없음.
+  (2026-12-13 재검토 17) 앱(2.3.85_015 / 1.1.67_002): 비상 정지는 마지막 상태와 상관없이 항상 정지 요청을 보낸다(마지막 상태가 오래됐을 수
+  있음). 잠금 결과는 키별로 표시(`set` 의 accepted / rejected). 감시목록 반영 뒤 재시작은 `status` 조회 실패나 running 필드 없음이면
+  `r003Restart: 'unknown'`(정지 확인 'not_running' 과 구분). 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

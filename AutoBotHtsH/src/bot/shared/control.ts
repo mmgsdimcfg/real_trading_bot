@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=feat - (Codex 17th re-review) emergencyLockText(res): the 비상 정지 lock result per key - locked (accepted) /
+ *   refused (rejected with the reason) / failed - instead of one ok / failed for the whole write
  * - [2026-12-13] type=fix - (Codex 16th re-review) serviceButtons: stop / restart without a service state only for a running bot of an
  *   available service with no r003 outside it (a systemd stop would leave that one running; restart is refused by the server)
  * - [2026-12-13] type=fix - (Codex 15th re-review) serviceButtons(s, busy, running): start / stop / restart from the caller's
@@ -678,6 +680,19 @@ export function parseR016Output<T = unknown>(out: string, err: string, code: num
       `exit=${code}`;
   }
   return { ok, rc: code, data: data as T, stderr, error };
+}
+
+/** [2026-12-13] (Codex 17th re-review) what the 비상 정지 lock write did, key by key: an older server may store some keys and
+ *  refuse another (accepted + rejected in one answer) */
+export function emergencyLockText(res: { ok: boolean; error?: string; data?: Partial<SetResult> | null }): string {
+  const acc = Object.keys(res.data?.accepted || {});
+  const rej = Object.entries(res.data?.rejected || {});
+  const parts: string[] = [];
+  if (acc.length) parts.push(`잠금 완료 ${acc.join(', ')}`);
+  if (rej.length) parts.push(`거부 ${rej.map(([k, why]) => `${k} (${why})`).join(', ')}`);
+  if (!res.ok && !rej.length) parts.push(`잠금 실패 (${res.error || '알 수 없는 오류'})`);
+  if (res.ok && !acc.length && !rej.length) parts.push('잠금 완료');
+  return `신규 실전 매수 ${parts.join(' · ')}`;
 }
 
 // ---- service buttons / time ------------------------------------------------------------------

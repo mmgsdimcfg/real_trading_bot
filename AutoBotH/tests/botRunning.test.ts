@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 17th re-review) emergencyLockText: locked / refused / failed per key
  * - [2026-12-13] type=test - (Codex 15th re-review) serviceButtons / exitAfterStart with the caller's reading, peerDecision with a
  *   status without its running field, botAlertBase over a status-less gap (same host / another host / unknown host); the source
  *   scan also catches s / cur / after / self / peer / prev / next receivers, `status()?.running`, destructuring and ['running'],
@@ -11,7 +12,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { botAlertBase, detectBotStatusAlerts } from '../src/shared/botAlerts';
-import { botSummary, exitAfterStart, peerDecision, serviceButtons, type ControlState } from '../src/shared/control';
+import { botSummary, emergencyLockText, exitAfterStart, peerDecision, serviceButtons, type ControlState } from '../src/shared/control';
 import { runStartMs } from '../src/shared/methodUnits';
 import { botRunningOf } from '../src/shared/strategy';
 
@@ -99,6 +100,16 @@ describe('[2026-12-13] Codex 15th re-review: buttons / start check / other host 
     expect(detectBotStatusAlerts(base, sameNameWin, 50_000)).toEqual([]);
     // a base without host info compares as before (no host check)
     expect(detectBotStatusAlerts(runNoHost, stoppedSame, 50_000).map((a) => a.kind)).toEqual(['botStop']);
+  });
+});
+
+describe('[2026-12-13] Codex 17th re-review: the emergency stop lock result per key', () => {
+  it('emergencyLockText: locked / refused with the reason / failed - an older server may store some keys and refuse another', () => {
+    expect(emergencyLockText({ ok: true, data: { accepted: { RULE_LIVE_BUY: false, EDGE_LIVE_ORDERS: false }, rejected: {} } })).toBe('신규 실전 매수 잠금 완료 RULE_LIVE_BUY, EDGE_LIVE_ORDERS');
+    const partial = emergencyLockText({ ok: false, error: 'rejected', data: { accepted: { RULE_LIVE_BUY: false }, rejected: { VWAP_LIVE_ORDERS: 'unknown key' } } });
+    expect(partial).toBe('신규 실전 매수 잠금 완료 RULE_LIVE_BUY · 거부 VWAP_LIVE_ORDERS (unknown key)');
+    expect(emergencyLockText({ ok: false, error: '연결 끊김' })).toBe('신규 실전 매수 잠금 실패 (연결 끊김)');
+    expect(emergencyLockText({ ok: true })).toBe('신규 실전 매수 잠금 완료');
   });
 });
 

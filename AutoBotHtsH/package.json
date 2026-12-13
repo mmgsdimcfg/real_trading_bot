@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.67_002: (AutoBotH 2.3.85_015) emergency stop always sends the stop; lock result per key; watch-list restart unknown vs not_running",
     "type=feat - v1.1.67_001: 반등 분석 이력에 KRX VWAP 가상매매 트레일링 청산 판단 표시 (새 판정 상세는 AutoBot 업데이트 필요)",
     "type=fix - v1.1.66_015: rebuild of 1.1.66_014 without another task's uncommitted files (VwapTrail panel) that the 014 build picked up from the working tree; same bot-status fixes",
     "type=fix - v1.1.66_014: (AutoBotH 2.3.85_014) fresh status only right after a service verb; stop sent on a status read failure; emergency stop locks unread switches and continues after a lock failure; service buttons / stop alert host identity / keep-awake fixes",
@@ -423,7 +424,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

@@ -1,12 +1,26 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 17th re-review) the market-hours confirmation of a stop without a status (this PC's KST clock:
+ *   cancel sends nothing, OK sends the stop), a stop whose status reads keep failing afterwards, requireRunning: running false =
+ *   notRunning / no status or no running field = notKnown, and the watch-list save -> restart offer -> the status loses its running
+ *   field -> r003Restart 'unknown' (no restart sent) through the real IPC handler
  * - [2026-12-13] type=test - (Codex 16th re-review) main service(): a stop is sent even when the status read fails (the emergency
  *   stop must not end at a read error); a start / a restart still needs the status; the restart after a watch-list change
  *   (requireRunning) needs the fresh status to say running (a status without its running field is not proof)
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ dialog: {}, ipcMain: { handle: vi.fn() } }));
+const ui = vi.hoisted(() => ({ answers: [] as number[], asked: [] as string[], handlers: new Map<string, (...a: unknown[]) => unknown>() }));
+
+vi.mock('electron', () => ({
+  dialog: {
+    showMessageBox: vi.fn(async (o: { message: string }) => {
+      ui.asked.push(o.message);
+      return { response: ui.answers.length ? ui.answers.shift() : 1 };
+    }),
+  },
+  ipcMain: { handle: (ch: string, fn: (...a: unknown[]) => unknown) => ui.handlers.set(ch, fn), on: vi.fn() },
+}));
 
 import { createControl, R016Client } from '../src/main/control';
 
@@ -16,7 +30,7 @@ function host(h: Record<string, Handler>) {
   const calls: string[][] = [];
   const client = R016Client.local(async (args) => {
     calls.push(args);
-    const fn = h[args[0]];
+    const fn = h[args.slice(0, 2).join(' ')] || h[args[0]];
     if (!fn) return { out: JSON.stringify({ ok: false, error: `invalid choice: ${args[0]}` }), err: '', code: 2 };
     const v = fn(args) as { ok?: boolean };
     return { out: JSON.stringify(v), err: '', code: v.ok === false ? 3 : 0 };
@@ -30,31 +44,82 @@ function host(h: Record<string, Handler>) {
     win: () => null,
     reloadConditions: async () => undefined,
   });
-  return { calls, control };
+  return { calls, control, sent: (verb: string) => calls.some((c) => c[0] === verb) };
 }
 
 const stopped = { generated_at: '2026-12-13T20:00:00', service: { available: true, active_state: 'inactive' }, running: false, external_r003: [] };
+const running = { ...stopped, service: { available: true, active_state: 'active' }, running: true };
+const noField = (() => {
+  const o = { ...running } as Record<string, unknown>;
+  delete o.running;
+  return o;
+})();
+const fail = { ok: false, error: 'status 실패' };
+
+beforeEach(() => {
+  ui.answers.length = 0;
+  ui.asked.length = 0;
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('[2026-12-13] main service() and the bot status read', () => {
   it('stop: the status read fails -> the stop is still sent', async () => {
     let n = 0;
-    const h = host({ status: () => (n++ === 0 ? { ok: false, error: 'status 실패' } : stopped), stop: () => ({ ok: true }) });
+    const h = host({ status: () => (n++ === 0 ? fail : stopped), stop: () => ({ ok: true }) });
     const r = await h.control.service('stop', {}, true);
-    expect(h.calls.some((c) => c[0] === 'stop')).toBe(true);
+    expect(h.sent('stop')).toBe(true);
+    expect(r.ok).toBe(true);
+  });
+  it('stop without a status during market hours (this PC\'s KST clock): cancel sends nothing, OK sends the stop', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-14T01:00:00Z')); // Mon 10:00 KST
+    let n = 0;
+    const h = host({ status: () => (n++ % 2 === 0 ? fail : stopped), stop: () => ({ ok: true }) });
+    ui.answers.push(1);
+    const r1 = await h.control.service('stop', {});
+    expect(r1.cancelled).toBe(true);
+    expect(ui.asked.join()).toContain('장중에 정지');
+    expect(h.sent('stop')).toBe(false);
+    n = 0;
+    ui.answers.push(0);
+    const r2 = await h.control.service('stop', {});
+    expect(r2.ok).toBe(true);
+    expect(h.sent('stop')).toBe(true);
+  });
+  it('stop: the status reads keep failing after the stop -> the stop was sent and the call ends (no hang)', async () => {
+    vi.useFakeTimers();
+    const h = host({ status: () => fail, stop: () => ({ ok: true }) });
+    const p = h.control.service('stop', {}, true);
+    await vi.advanceTimersByTimeAsync(120_000);
+    const r = await p;
+    expect(h.sent('stop')).toBe(true);
     expect(r.ok).toBe(true);
   });
   it('start: the status read fails -> nothing is sent', async () => {
-    const h = host({ status: () => ({ ok: false, error: 'status 실패' }), start: () => ({ ok: true }) });
+    const h = host({ status: () => fail, start: () => ({ ok: true }) });
     const r = await h.control.service('start', {}, true);
     expect(r.ok).toBe(false);
-    expect(h.calls.some((c) => c[0] === 'start')).toBe(false);
+    expect(h.sent('start')).toBe(false);
   });
-  it('restart that requires a running bot: a status without its running field is not proof -> no restart', async () => {
-    const noField = { ...stopped, service: { available: true, active_state: 'active' } } as Record<string, unknown>;
-    delete noField.running;
-    const h = host({ status: () => noField, restart: () => ({ ok: true }) });
-    const r = await h.control.service('restart', {}, true, true);
-    expect(r.notRunning).toBe(true);
-    expect(h.calls.some((c) => c[0] === 'restart')).toBe(false);
+  it('restart that requires a running bot: running false = notRunning; no running field / no status = notKnown; nothing sent', async () => {
+    for (const [st, want] of [[stopped, 'notRunning'], [noField, 'notKnown'], [fail, 'notKnown']] as const) {
+      const h = host({ status: () => st, restart: () => ({ ok: true }) });
+      const r = await h.control.service('restart', {}, true, true);
+      expect(r[want]).toBe(true);
+      expect(r[want === 'notRunning' ? 'notKnown' : 'notRunning']).toBeFalsy();
+      expect(h.sent('restart')).toBe(false);
+    }
+  });
+  it('watch-list save -> restart offered while running -> the next status has no running field -> unknown, no restart', async () => {
+    let n = 0;
+    const h = host({ status: () => (n++ === 0 ? running : noField), 'watchlist set': () => ({ ok: true, count: 1 }), restart: () => ({ ok: true }) });
+    ui.answers.push(0, 0); // 저장, 재시작
+    const r = (await ui.handlers.get('ctl:watchlistSet')!({}, [{ code: '005930', name: '삼성전자' }])) as { ok: boolean; r003Restart?: string; r003RestartError?: string };
+    expect(r.ok).toBe(true);
+    expect(r.r003Restart).toBe('unknown');
+    expect(r.r003RestartError).toBeUndefined();
+    expect(h.sent('restart')).toBe(false);
   });
 });

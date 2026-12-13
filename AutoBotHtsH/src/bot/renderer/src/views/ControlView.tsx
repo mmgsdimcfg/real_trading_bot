@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 17th re-review) 비상 정지 always sends the stop (the last status may be old: a bot started since
+ *   then with a failed status read was left running); the lock result per key (emergencyLockText: locked / refused / failed)
  * - [2026-12-13] type=fix - (Codex 16th re-review) 비상 정지: a live switch not read yet is switched off too (marked 확인 안 됨), a failed
  *   lock no longer skips the stop, the result line says lock / stop each as it happened
  * - [2026-12-13] type=fix - (Codex 15th re-review) 비상 정지 sends the stop unless the bot is known stopped (a status that says
@@ -115,6 +117,7 @@ import {
 import { fmtInt, fmtKrw, pnlClass } from '../lib';
 import type { RunMode } from '../../../shared/types';
 import {
+  emergencyLockText,
   collectorReasonKo,
   dailyLossGauge,
   botSummary,
@@ -1068,7 +1071,7 @@ export function ControlView() {
       !window.confirm(
         '비상 정지를 실행합니다.\n\n' +
           `- 신규 실전 매수 잠금: ${changeNames.length ? changeNames.join(', ') : '이미 모두 꺼짐'}\n` +
-          `- r003 봇: ${botRun === true ? '즉시 정지 요청' : botRun === null ? '실행 상태 확인 안 됨 - 정지 요청' : '현재 정지 상태'}\n` +
+          `- r003 봇: 정지 요청 (마지막 상태: ${botRun === true ? '실행 중' : botRun === null ? '확인 안 됨' : '정지'})\n` +
           '- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 주문 창에서 직접 정리).\n\n' +
           '계속할까요?',
       )
@@ -1080,20 +1083,17 @@ export function ControlView() {
     if (changeNames.length) {
       setModeBusy(true);
       try {
-        const res = await window.api.ctlSet(liveChanges, { quick: true });
-        lockText = res.ok ? '신규 실전 매수 잠금 완료' : `신규 실전 매수 잠금 실패 (${res.error || '알 수 없는 오류'})`;
+        lockText = emergencyLockText(await window.api.ctlSet(liveChanges, { quick: true }));
       } catch (e) {
         lockText = `신규 실전 매수 잠금 실패 (${e instanceof Error ? e.message : String(e)})`;
       } finally {
         setModeBusy(false);
       }
     }
-    let stopText = 'r003 은 이미 정지 상태';
-    // (Codex 15th re-review) not known is not stopped: the stop is sent unless the bot is known stopped
-    if (botRun !== false) {
-      const stopRes = await window.api.ctlService('stop', {});
-      stopText = stopRes.cancelled ? 'r003 정지는 취소됨' : !stopRes.ok ? `r003 정지 실패: ${stopRes.error}` : 'r003 정지 요청 완료';
-    }
+    // (Codex 17th re-review) always sent: the last status may be old (a start since then + a failed read); the main process reads the
+    // status again, and a stop of a stopped bot changes nothing
+    const stopRes = await window.api.ctlService('stop', {});
+    const stopText = stopRes.cancelled ? 'r003 정지는 취소됨' : !stopRes.ok ? `r003 정지 실패: ${stopRes.error}` : 'r003 정지 요청 완료';
     setMsg(`비상 정지: ${lockText} · ${stopText}. 미체결 주문은 주문 창에서 확인하세요.`);
     bumpHistory();
   };

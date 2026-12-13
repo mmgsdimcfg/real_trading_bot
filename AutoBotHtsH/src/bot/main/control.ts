@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 17th re-review) requireRunning tells "not running" (status.running false) from "not known" (no
+ *   status / no running field): notKnown -> the watch-list result says r003Restart 'unknown' (was not_running)
  * - [2026-12-13] type=fix - (Codex 16th re-review) right after a service verb the stored running values may be the previous run's, so
  *   the restart guard (requireRunning), the watch-list restart offer and the start check (exitAfterStart) read the fresh status alone
  *   (botRunningOf({ status }): only running true proves a run; was state's values beside it). A stop goes on when the status read
@@ -474,7 +476,7 @@ export function createControl(deps: ControlDeps) {
   }
 
   /** requireRunning [2026-12-01]: a restart only of an r003 that runs right now (read inside the busy section) - never a start */
-  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean }> {
+  async function service(verb: ServiceVerb, opts: ServiceOpts, skipConfirm = false, requireRunning = false): Promise<OpResult<ServiceResult> & { notRunning?: boolean; notKnown?: boolean }> {
     if (state.busy) return { ok: false, error: `다른 작업(${state.busy}) 진행 중입니다.` };
     if (!deps.isConnected()) return { ok: false, error: notConnected() };
     // the host this operation acts on, fixed for its whole duration (connect refuses to switch the run mode while busy)
@@ -483,10 +485,16 @@ export function createControl(deps: ControlDeps) {
     push({ busy: verb });
     try {
       const cur = await refreshStatus();
+      // (Codex 17th re-review) a restart that needs a running bot and cannot read the status: not known (not "not running")
+      if (requireRunning && !cur) return { ok: false, notKnown: true, error: state.error || '현재 상태를 읽지 못해 재시작하지 않았습니다.' };
       // (Codex 16th re-review) a stop is still sent when the status cannot be read (the emergency stop must not stop at a read error)
       if (!cur && verb !== 'stop') return { ok: false, error: state.error || '현재 상태를 읽지 못했습니다.' };
       // (Codex 16th re-review) only the fresh status proves a run here: the stored running values may be a stopped run's
-      if (requireRunning && botRunningOf({ status: cur }) !== true) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
+      if (requireRunning) {
+        const run = botRunningOf({ status: cur });
+        if (run === false) return { ok: false, notRunning: true, error: 'r003 이 실행 중이 아니라 재시작하지 않았습니다.' };
+        if (run === null) return { ok: false, notKnown: true, error: 'r003 실행 여부를 확인하지 못해 재시작하지 않았습니다.' };
+      }
       if (verb === 'start' && cur?.external_r003?.length) {
         return {
           ok: false,
@@ -732,8 +740,8 @@ export function createControl(deps: ControlDeps) {
         if (state.busy) r003Restart = 'busy';
         else {
           const s = await service('restart', {}, true, true);
-          r003Restart = s.ok ? 'started' : s.notRunning ? 'not_running' : s.cancelled ? 'declined' : 'failed';
-          if (!s.ok && !s.cancelled && !s.notRunning) r003RestartError = s.error;
+          r003Restart = s.ok ? 'started' : s.notRunning ? 'not_running' : s.notKnown ? 'unknown' : s.cancelled ? 'declined' : 'failed';
+          if (!s.ok && !s.cancelled && !s.notRunning && !s.notKnown) r003RestartError = s.error;
         }
       }
     }
