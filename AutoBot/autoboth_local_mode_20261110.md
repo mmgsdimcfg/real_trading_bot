@@ -606,6 +606,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (2026-12-13 재검토 11) r033 로그: 청산만(현재 장부 매수 안 함)일 때 러너 재생성 실패 / 이전 장부 복원 로그에 "매수 금지" 문구 없음, 상태 기록 실패 경고는
   단계(복원 대기 / 복원됨)마다 한 번. 앱(2.3.85_009 / 1.1.66_009): 실행 중 매매 방식 미보고면 "규칙 가상 매매 확인 안 됨 (매매 방식 확인 전)",
   `RULE_PAPER_MODE` 를 모르는 서버도 실행 중 Edge 단독이면 꺼짐, `running` 필드 없는 `status` 도 실행값이 있으면 실행 중.
+  (2026-12-13 재검토 12) r033 로그: 매수하는 현재 장부의 러너 재생성 실패는 "현재 가상 장부 러너를 만들지 못함 - 신규 가상 매수 보류". 앱(2.3.85_010 /
+  1.1.66_010): `running` 필드 없는 `status` 도 실행값이 있으면 실행 중인 봇의 것으로 읽어 `applied_state_known` / `dry_run` / `snapshot` 을 적용(요약과
+  가상 매매 화면 공통, `runningStatusOf`).
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

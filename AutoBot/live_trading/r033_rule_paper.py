@@ -1362,9 +1362,13 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                                 p["warned"] = True
                                 # (Codex / Antigravity 11th re-review) "매수 금지" only for another book's codes while the current
                                 # book buys; close-only / the current book itself: the retry is for its holdings
-                                block = "은 매수 금지" if v != variant and buys else " 청산 관리를 위해"
-                                log(f"{TAG} {v} 가상 장부 러너를 만들지 못함 - 열린 보유 {len(codes)}종목{block}, 1분마다 다시 시도: "
-                                    f"{type(exc).__name__}: {exc}")
+                                # (Codex / Antigravity 12th re-review) the buying current book: the retry is to lift its hold
+                                if v == variant and not p["close_only"]:
+                                    what = f"현재 가상 장부 러너를 만들지 못함 - 신규 가상 매수 보류 (열린 보유 {len(codes)}종목)"
+                                else:
+                                    block = "은 매수 금지" if v != variant and buys else " 청산 관리를 위해"
+                                    what = f"가상 장부 러너를 만들지 못함 - 열린 보유 {len(codes)}종목{block}"
+                                log(f"{TAG} {v} {what}, 1분마다 다시 시도: {type(exc).__name__}: {exc}")
                             continue
                         if r.restore_failed:
                             continue

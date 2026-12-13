@@ -1114,5 +1114,39 @@ class TestR033RulePaper(unittest.TestCase):
             self.assertEqual(sum("상태 기록을 건너뜀" in m for m in logs2), 1)
             self.assertEqual(sum("상태 파일을 쓰지 못함" in m and "장부는 복원됨" in m for m in logs2), 1)
 
+    def test_buying_current_book_rebuild_failure_and_close_only_restore_failure_logs(self):
+        """[2026-12-13] (Codex / Antigravity 12th re-review) the buying current book with nothing open that cannot be built: the retry
+        log says its new paper buys are held (was "0종목 청산 관리를 위해"); close-only with the other book scanned but not restored:
+        no "새로 사지 않음" (Codex 12th test gap)"""
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            (out_dir / f"{r033.FILE_PREFIX}_normal_paper_20261211.jsonl").unlink()
+            real_init = r033.RulePaperRunner.__init__
+
+            def init(self_, *a, **k):
+                if k.get("variant") == "extended":
+                    raise OSError("locked")
+                real_init(self_, *a, **k)
+            logs: list[str] = []
+            with mock.patch.object(r033.RulePaperRunner, "__init__", init):
+                grp = r033.make_runner(cfg, out_dir, "20261211", logs.append, live_on=False)
+                with mock.patch("time.monotonic", return_value=10**9):
+                    grp.write_status(datetime(2026, 12, 11, 10, 0), force=True)
+                with mock.patch("time.monotonic", return_value=10**10):
+                    grp.write_status(datetime(2026, 12, 11, 10, 1), force=True)
+            self.assertEqual(grp.runners, [])
+            self.assertEqual(sum("extended 현재 가상 장부 러너를 만들지 못함 - 신규 가상 매수 보류 (열린 보유 0종목)" in m for m in logs), 1)
+            self.assertFalse(any("청산 관리를 위해" in m for m in logs))
+        with TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cfg = self._two_books(out_dir)
+            logs2: list[str] = []
+            with mock.patch.object(r033.RulePaperRunner, "_read_restore", lambda self_: None):
+                grp2 = r033.make_runner(cfg, out_dir, "20261211", logs2.append, live_on=True)
+            self.assertEqual([(r.variant, r.close_only, r.restore_failed) for r in grp2.runners], [("normal", True, True)])
+            self.assertTrue(any("normal 가상 장부를 다시 읽지 못함 - 열린 보유 1종목 (010060)" in m for m in logs2))
+            self.assertFalse(any("새로 사지 않음" in m or "매수 금지" in m for m in logs2))
+
 if __name__ == "__main__":
     unittest.main()
