@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """g065 swing selection (2026-12-14): required conditions, score parts, 분야 strength, files; r016 selection.swing accumulation."""
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -105,6 +107,28 @@ class EvaluateTest(unittest.TestCase):
             self.assertTrue(np.isnan(g._f(float("inf"))))   # inf -> nan
             with self.assertRaises(ValueError):
                 g.run("2026121", data_root=Path(t))
+
+    def test_a_day_that_is_not_on_the_calendar_writes_nothing(self):
+        # Codex verification 1: --date 20260231 with a daily file in the folder exited 0 and wrote a swing file
+        with tempfile.TemporaryDirectory() as t:
+            day = Path(t) / "20260231"
+            day.mkdir()
+            _daily(_uptrend()).to_csv(day / "000001_S_daily.csv", index=False)
+            for bad in ("20260231", "20261301", "２０２６１２１１"):
+                with self.assertRaises(ValueError):
+                    g.run(bad, data_root=Path(t), log=lambda *_: None)
+            self.assertEqual(sorted(p.name for p in day.iterdir()), ["000001_S_daily.csv"])
+            argv = sys.argv
+            sys.argv = ["g065", "--date", "20260231", "--data-dir", t]
+            try:
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as cm:
+                    g.main()
+            finally:
+                sys.argv = argv
+            self.assertEqual(cm.exception.code, 2)
+            self.assertEqual(sorted(p.name for p in day.iterdir()), ["000001_S_daily.csv"])
+            self.assertTrue(g.valid_day("20240229"))
+            self.assertFalse(g.valid_day("20230229"))
 
 
 class SectorTest(unittest.TestCase):

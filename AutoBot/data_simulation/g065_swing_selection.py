@@ -40,6 +40,7 @@ import re
 import sys
 import time
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -320,10 +321,21 @@ def write_picks(path: Path, rows: list[tuple[str, str]], header: str) -> None:
     os.replace(tmp, path)
 
 
+def valid_day(date: str) -> bool:
+    """8 ASCII digits naming a real calendar day (Codex verification 1: 20260231 used to write a swing file)."""
+    if not (isinstance(date, str) and len(date) == 8 and date.isascii() and date.isdigit()):
+        return False
+    try:
+        datetime.strptime(date, "%Y%m%d")
+    except ValueError:
+        return False
+    return True
+
+
 def run(date: str, data_root: Path | None = None, log=print) -> dict:
     started = time.time()
-    if not (len(date) == 8 and date.isdigit()):
-        raise ValueError(f"date must be YYYYMMDD: {date!r}")
+    if not valid_day(date):
+        raise ValueError(f"date must be a real YYYYMMDD day: {date!r}")
     root = Path(data_root or DATA_ROOT)
     day = root / date
     files = index_dailies(day)
@@ -413,8 +425,8 @@ def main() -> None:
     ap.add_argument("--date", required=True)
     ap.add_argument("--data-dir", default=None)
     a = ap.parse_args()
-    if not (len(a.date) == 8 and a.date.isdigit()):
-        ap.error("--date: YYYYMMDD")
+    if not valid_day(a.date):
+        ap.error("--date: a real calendar day YYYYMMDD")
     run(a.date, Path(a.data_dir) if a.data_dir else None)
 
 
