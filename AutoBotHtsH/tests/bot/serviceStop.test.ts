@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 22nd re-review) a forced read is not joined (the next read gets its own answer); a forced read
+ *   answering past its deadline is not applied; the start check ends inside its window; a disconnect during it -> unconfirmed
  * - [2026-12-13] type=test - (Codex 21st re-review) the fake host ends a call at its timeout (as the real exec); a read past the settle
  *   time is not joined by the next read; a start confirmed by startOutcome: active -> read fails / never answers -> startUnconfirmed,
  *   process backend activating -> active = started, transitional to the end / auto-restart -> unconfirmed, an older server without
@@ -37,7 +39,7 @@ import { createControl, R016Client } from '../../src/bot/main/control';
 
 type Handler = (args: string[]) => unknown;
 
-function host(h: Record<string, Handler>) {
+function host(h: Record<string, Handler>, opt: { honorTimeout?: boolean; connected?: () => boolean } = {}) {
   const calls: string[][] = [];
   let last: { lastAction?: { message: string }; status?: { external_r003?: unknown[] }; error?: string } = {};
   const client = R016Client.local(async (args, t) => {
@@ -46,13 +48,13 @@ function host(h: Record<string, Handler>) {
     if (!fn) return { out: JSON.stringify({ ok: false, error: `invalid choice: ${args[0]}` }), err: '', code: 2 };
     // [2026-12-13] a call ends at its timeout, as the real exec does
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const v = (await Promise.race([fn(args), new Promise((res) => (timer = setTimeout(() => res({ ok: false, error: 'timeout' }), t)))])) as { ok?: boolean };
+    const v = (await Promise.race([fn(args), ...(opt.honorTimeout === false ? [] : [new Promise((res) => (timer = setTimeout(() => res({ ok: false, error: 'timeout' }), t)))])])) as { ok?: boolean };
     clearTimeout(timer);
     return { out: JSON.stringify(v), err: '', code: v.ok === false ? 3 : 0 };
   });
   const control = createControl({
     client: () => client,
-    isConnected: () => true,
+    isConnected: () => (opt.connected ? opt.connected() : true),
     pollMs: () => 1e9,
     hostLabel: () => '이 PC',
     send: (ch: string, d: unknown) => {
@@ -299,6 +301,52 @@ describe('[2026-12-13] (Codex 21st re-review) the start check and reads bounded 
     expect(r.ok).toBe(true);
     expect(r.startUnconfirmed).toBeUndefined();
     expect(r.exitedAfterStart).toBeUndefined();
+  });
+  it('a forced read is not joined: a read asked while it hangs gets its own answer (Codex 22nd)', async () => {
+    let k = 0;
+    const h = host({ status: () => (k++ === 0 ? never() : stopped) });
+    void h.control.refreshStatus(false, true, Date.now() + 50);    // the verb's own read: hangs, ends at its deadline
+    const s = await h.control.refreshStatus();
+    expect(s).toMatchObject({ running: false });
+  });
+  it('a forced read answering past its deadline is not applied (Codex 22nd)', async () => {
+    let release: (v: unknown) => void = () => undefined;
+    const h = host({ status: () => new Promise((res) => (release = res)) }, { honorTimeout: false });
+    const p = h.control.refreshStatus(false, true, Date.now() + 30);
+    await new Promise((res) => setTimeout(res, 60));
+    release(running);
+    expect(await p).toBeNull();
+    expect(h.last().status).toBeUndefined();
+  });
+  it('the start check ends inside its window (no read after it)', async () => {
+    vi.useFakeTimers();
+    const h = restartHost([() => running]);
+    let done = false;
+    const p = h.control.service('restart', {}, true).then((r) => ((done = true), r));
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(done).toBe(true);
+    expect((await p).startUnconfirmed).toBeUndefined();
+  });
+  it('a disconnect during the start check -> startUnconfirmed', async () => {
+    vi.useFakeTimers();
+    let up = true;
+    let sent = false;
+    let n = 0;
+    const h = host(
+      {
+        status: () => {
+          if (sent && ++n >= 2) up = false; // the connection drops after the first check read
+          return running;
+        },
+        restart: () => ((sent = true), { ok: true }),
+      },
+      { connected: () => up },
+    );
+    const p = h.control.service('restart', {}, true);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.startUnconfirmed).toBe(true);
   });
   it('a newer read fails, an older one answers later -> the error stays shown', async () => {
     let release: (v: unknown) => void = () => undefined;

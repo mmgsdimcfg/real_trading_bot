@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.67_007: bot copy: (Codex 22nd re-review) SSH exec limit from the call, bounded unshared reads after a bot command",
     "type=fix - v1.1.67_006: bot copy: (Codex 21st re-review) bounded reads after a bot command, start confirmed only by an active unit",
     "type=fix - v1.1.67_005: bot copy: (Codex 20th re-review) fresh bounded reads after a bot command, start / restart judged by the status after it; 구성 적용 shows r003Restart unconfirmed",
     "type=fix - v1.1.67_004: (AutoBotH 2.3.85_017) stopped only with proof; no stale read for the stop check; peer stop judged by the status after it; watch-list restart that ended right away = failed",
@@ -428,7 +429,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "006",
+    "buildNumber": "007",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

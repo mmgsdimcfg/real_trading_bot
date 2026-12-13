@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 22nd re-review) a forced read (after a verb) is never shared - later callers start their own;
+ *   its answer arriving past its deadline is not applied; the start check plans its reads inside the window (the last one gets
+ *   what is left, none after it), a disconnect during it leaves the start unconfirmed
  * - [2026-12-13] type=fix - (Codex 21st re-review) R016RunOpts.deadline: a call past it is not run (checked when it leaves the queue)
  *   and its timeout ends at it - the reads after a verb leave no read running past the settle time, and one past it is no longer
  *   joined by the next caller; a start is confirmed by startOutcome (active, not auto-restart) - transitional to the end or the last
@@ -408,6 +411,8 @@ export function createControl(deps: ControlDeps) {
         }
         const prev = state.status;
         const s = r.data;
+        // (Codex 22nd re-review) past its caller's deadline the caller has reported "not known" already: not applied either
+        if (deadline !== undefined && Date.now() >= deadline) return null;
         if (mySeq < statusShown) return s; // a newer read was shown already: this older answer is not applied
         statusShown = mySeq;
         push({ status: s, statusAt: Date.now(), error: undefined });
@@ -440,7 +445,8 @@ export function createControl(deps: ControlDeps) {
     })().finally(() => {
       if (statusInFlight === p) statusInFlight = null;
     });
-    statusInFlight = p;
+    // (Codex 22nd re-review) a forced read is the verb's own (bounded by its deadline): nobody joins it
+    if (!force) statusInFlight = p;
     return p;
   }
 
@@ -510,10 +516,7 @@ export function createControl(deps: ControlDeps) {
     // (Codex 21st re-review) the read itself ends at the deadline too (R016RunOpts.deadline), and past it no later caller joins it
     const p = refreshStatus(false, true, Date.now() + wait);
     return new Promise((resolve) => {
-      const t = setTimeout(() => {
-        if (statusInFlight === p) statusInFlight = null;
-        resolve(null);
-      }, wait);
+      const t = setTimeout(() => resolve(null), wait);
       void p.then((s) => {
         clearTimeout(t);
         resolve(s);
@@ -626,13 +629,22 @@ export function createControl(deps: ControlDeps) {
       // the last read of this check failing leaves the start unconfirmed (not the earlier "active")
       let lost = false;
       if (verb !== 'stop' && !unknown && r?.ok && startOutcome(after) === 'running' && deps.isConnected()) {
-        const until = Date.now() + START_CONFIRM_MS;
-        while (Date.now() < until && deps.isConnected()) {
-          await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, until - Date.now())));
-          const s = await freshStatus(Math.max(SETTLE_POLL_MS, until - Date.now()));
+        // (Codex 22nd re-review) every read inside the window: a poll every SETTLE_POLL_MS, the last one gets what is left and
+        // nothing is read after the window; a disconnect during it = not confirmed
+        const end = Date.now() + START_CONFIRM_MS;
+        for (;;) {
+          await sleep(Math.min(SETTLE_POLL_MS, Math.max(0, end - Date.now() - SETTLE_POLL_MS)));
+          const rest = end - Date.now();
+          if (!deps.isConnected()) {
+            lost = true;
+            break;
+          }
+          if (rest <= 0) break;
+          const s = await freshStatus(rest);
           lost = !s;
           if (s) after = s;
           if (startOutcome(after) === 'stopped' || exitAfterStart(cur, after, botRunningOf({ status: after }))) break;
+          if (rest <= SETTLE_POLL_MS) break; // that was the last read of the window
         }
       }
       void refreshPaper(); // a (re)start applies a stored mode change: running / pending change with it

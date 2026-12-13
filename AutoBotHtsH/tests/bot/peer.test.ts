@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=test - (Codex 22nd re-review) peer:stop: a status read still queued at the deadline is never run
  * - [2026-12-13] type=test - (Codex 20th re-review) peer:stop: a status read that never answers ends at the settle time (stopUnconfirmed)
  * - [2026-12-13] type=test - (Codex 19th re-review) peer:stop judged by the other host's status after it: an r003 outside its service
  *   left -> not ok; the status not read -> ok + stopUnconfirmed; stopped for sure -> ok
@@ -411,6 +412,32 @@ describe('[2026-12-13] peer:stop judges the stop by the other host status after 
       expect(done).toEqual(expect.objectContaining({ ok: true }));
       expect((done as { stopUnconfirmed?: boolean }).stopUnconfirmed).toBeUndefined();
       expect(reads).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('the control queue of the other host blocked past the deadline: the status read queued behind it is never run (Codex 22nd)', async () => {
+    vi.useFakeTimers();
+    try {
+      const s = setup({ peer: { stop: () => ({ ok: true }), status: () => down, doctor: () => new Promise((res) => setTimeout(() => res({ ok: true }), 40_000)) } });
+      const orig = s.peer.client.run.bind(s.peer.client);
+      let blocked = false;
+      s.peer.client.run = ((args: string[], o?: object) => {
+        if (args[0] === 'stop' && !blocked) {
+          blocked = true;
+          const r = orig(args, o);
+          void orig(['doctor']);                                     // queued right behind the stop: holds the lane 40 s
+          return r;
+        }
+        return orig(args, o);
+      }) as typeof s.peer.client.run;
+      dialogAnswer.response = 0;
+      let done: unknown;
+      void peerStop()({}).then((r) => (done = r));
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(done).toMatchObject({ ok: true, stopUnconfirmed: true });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(s.peer.calls.some((c) => c[0] === 'status')).toBe(false);
     } finally {
       vi.useRealTimers();
     }

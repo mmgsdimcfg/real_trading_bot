@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 22nd re-review) peer:stop: the reads after the stop carry the absolute deadline (not run past it)
  * - [2026-12-13] type=fix - (Codex 20th re-review) peer:stop: each status read after the stop is bounded by the settle time left
  * - [2026-12-13] type=fix - (Codex 19th re-review) peer:stop judges the stop by the other host's status after it (stopOutcome): an r003
  *   outside its service / the unit still up -> not ok "아직 실행 중"; the status not read or without proof -> ok + stopUnconfirmed
@@ -294,7 +295,8 @@ export function createPeer(deps: PeerDeps) {
         const rest = until - Date.now();
         if (rest <= 0) break;
         try {
-          const s = await Promise.race([pc.client.run<R016Status>(['status'], { timeoutMs: rest }), sleep(rest).then(() => null)]);
+          // (Codex 22nd re-review) the absolute deadline: a read still queued past it is not run at all
+          const s = await Promise.race([pc.client.run<R016Status>(['status'], { deadline: until }), sleep(rest).then(() => null)]);
           after = s && s.ok && s.data ? s.data : null;
         } catch {
           after = null;

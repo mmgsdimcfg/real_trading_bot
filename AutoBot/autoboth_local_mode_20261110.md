@@ -644,6 +644,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   제한 시간도 기한까지), 기한이 지난 조회에 다음 조회가 합류하지 않는다. 실행 확인은 서비스 active(auto-restart 아님, running false 아님)일
   때만 - 전이 상태가 끝까지 이어지거나 확인 중 마지막 조회를 못 읽으면 실행 확인 불가. 표시한 조회 오류도 순서에 들어가 옛 성공 응답이
   지우지 않는다. 서버 변경 없음.
+  (2026-12-13 재검토 22) 앱(2.3.85_020 / 1.1.67_007): SSH 명령 제한 시간은 채널이 열리기 전부터 센다(늦게 열린 채널은 바로 닫음).
+  명령 뒤 조회는 다른 호출과 공유하지 않고, 기한 뒤 도착한 응답은 적용하지 않는다. 상대 호스트 정지 뒤 조회도 절대 기한을 넘기면 실행하지
+  않는다. 실행 확인 조회는 확인 창 안에서 끝나고, 확인 중 연결이 끊기면 실행 확인 불가. 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.

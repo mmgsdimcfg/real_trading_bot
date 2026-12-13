@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-13] type=fix - (Codex 22nd re-review) exec: the time limit starts at the call (the wait for the channel included); a
+ *   channel opened after it is closed at once
  * - [2026-11-04] type=feat - Read-only SSH access for the viewer: SFTP readdir / ranged read (byte offsets) and exec of fixed
  *   commands (date, r015_export_conditions.py). There is deliberately no write/delete/kill method in this class
  * - [2026-11-05] type=feat - SSH proxy option (same as TermH): when SshParams.proxy is set ('command' ProxyCommand / 'socks5' / 'http'),
@@ -216,18 +218,35 @@ export class SshConnection extends EventEmitter implements FileHost {
     const client = this.client;
     if (!client || !this.connected) return Promise.reject(new Error('SSH가 연결되어 있지 않습니다.'));
     return new Promise((resolve, reject) => {
+      // [2026-12-13] (Codex 22nd re-review) the time limit starts at the call, not when the channel opens: a channel that opens
+      // after it is closed at once (a read past its caller's deadline must not hold the control lane)
+      let done = false;
+      let open: { close: () => void } | null = null;
+      const timer = setTimeout(() => {
+        done = true;
+        try {
+          open?.close();
+        } catch {
+          /* ignore */
+        }
+        reject(new Error(`원격 명령 시간 초과 (${timeoutMs / 1000}s)`));
+      }, timeoutMs);
       client.exec(cmd, (err, stream) => {
-        if (err) return reject(err);
-        let out = '';
-        let errOut = '';
-        const timer = setTimeout(() => {
+        if (err) {
+          clearTimeout(timer);
+          return reject(err);
+        }
+        if (done) {
           try {
             stream.close();
           } catch {
             /* ignore */
           }
-          reject(new Error(`원격 명령 시간 초과 (${timeoutMs / 1000}s)`));
-        }, timeoutMs);
+          return;
+        }
+        open = stream;
+        let out = '';
+        let errOut = '';
         stream.on('data', (d: Buffer) => (out += d.toString('utf8')));
         stream.stderr.on('data', (d: Buffer) => (errOut += d.toString('utf8')));
         stream.on('close', (code: number | null) => {
