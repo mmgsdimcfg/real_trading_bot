@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import inspect
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -359,6 +360,51 @@ class GoneInflightTest(unittest.TestCase):
             self._sync(api, {})                       # empty answer: previous positions kept (existing rule)
         self.assertEqual(api.buy_inflight_codes, {"000001", "000002"})
         self.assertEqual(self._open(api), 2)
+
+
+
+@unittest.skipIf(r003 is None, "r003 import failed")
+class BuySubmitWatchTest(unittest.TestCase):
+    """[Codex 58th] the real place_buy_order: at the broker call the symbol is already exposure and its old watch is gone."""
+    NOW = datetime(2026, 11, 25, 10, 0, 0)
+
+    def test_the_watch_is_cleared_before_the_broker_call(self):
+        import r023_bot_holdings as r023
+        api = object.__new__(r003.TradingAPI)
+        api.env_dv, api.dry_run = "real", False
+        api.cano, api.acnt_prdt_cd = "00000000", "01"
+        api.live_state = {"positions_meta": {}, "traded_today": set()}
+        api.positions, api.pending_orders, api.buy_inflight_codes = {}, {}, set()
+        api.trade_lock_until, api.order_holds, api.holds_all, api.stopping = {}, {}, False, False
+        api._submit_intents, api._holds_signature = {}, None
+        api._bot_order_window, api.bot_ledger = {"buy": {}, "sell": {}}, {}
+        api._fills, api._fills_broken, api._fills_dirty, api._fills_next_query = r023.new_fill_state(), False, False, None
+        api.last_sell_fill_price, api.last_sell_confirm, api.startup_position_codes = {}, {}, set()
+        api._gone_exposure_watch = {"005930": 1, "000002": 1}
+        seen = []
+
+        def order(**kw):
+            seen.append(("005930" in api.buy_inflight_codes, dict(api._gone_exposure_watch)))
+            return {"rt_cd": "0", "odno": "0000201", "krx_fwdg_ord_orgno": "91"}
+        with tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(r003, "LIVE_RUNTIME_DIR", Path(t)), \
+                mock.patch.object(r003, "_stop_requested", return_value=False), \
+                mock.patch.object(r003, "log_trade"), mock.patch.object(r003, "_entry_note"), \
+                mock.patch.object(r003, "_log_trade_event_banner"), mock.patch.object(r003, "log", lambda *_: None), \
+                mock.patch.object(r003, "EDGE_ONLY_MODE", "paper"), mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), \
+                mock.patch.object(r003, "RULE_BUY_ENABLED", True), mock.patch.object(r003, "EDGE_LIVE_ORDERS", True), \
+                mock.patch.object(r003, "EDGE_LIVE_ORDER_KRW", 100_000), mock.patch.object(r003, "EDGE_LIVE_MAX_POSITIONS", 1), \
+                mock.patch.object(r003, "EDGE_LIVE_MAX_ENTRIES_PER_DAY", 1), \
+                mock.patch.object(r003, "EDGE_LIVE_DAILY_LOSS_KRW", 10_000), \
+                mock.patch.object(r003, "_wall_now", return_value=self.NOW), \
+                mock.patch.object(api, "get_affordable_buy_qty", return_value=50), \
+                mock.patch.object(r003, "get_order_spec", return_value={"exchange": "KRX"}), \
+                mock.patch.object(r003, "_fetch_bid_ask_price", return_value=(10_000.0, 10_050.0)), \
+                mock.patch.object(api, "_order_cash", side_effect=order), mock.patch.object(api, "persist_live_state"):
+            ok = api.place_buy_order("005930", 10_020.0, 50, self.NOW, False, "regular", buy_detail="EDGE_LIVE x",
+                                     code_name="S", strategy=r023.EDGE)
+        self.assertTrue(ok)
+        self.assertEqual(seen, [(True, {"000002": 1})])                     # exposure on, its old watch gone, others kept
 
 
 if __name__ == "__main__":
