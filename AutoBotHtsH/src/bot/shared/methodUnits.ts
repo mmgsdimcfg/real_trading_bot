@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-14] type=feat - (user 2026-12-14) liveNotes: r003's "신규 매수 재개" line ends a stop at once (was shown up to 11 min longer)
  * - [2026-12-13] type=fix - (Codex 14th re-review) runStartMs: a status without its running field is a running bot's (not 0)
  * - [2026-12-13] type=fix - (Codex / Antigravity 8th re-review) a rule mode settled without the 조건값 (real buys on / dry-run) is
  *   methodRunning false too; the dry-run reason of a rule live unit whose 조건값 was not reported; the Edge AI-only switches by
@@ -162,6 +163,8 @@ export function liveNotes(
     if (Number.isFinite(since) && since > 0 && n.lastTs < since) continue;
     if (n.kind === 'on' || n.kind === 'off') out[n.strategy] = n.kind;
     else if (n.kind === 'blocked') out[n.strategy] = ref - n.lastTs <= BLOCK_NOTE_FRESH_MS ? 'blocked' : out[n.strategy] === 'blocked' ? 'on' : out[n.strategy];
+    // [2026-12-14] r003 says when the stop is over: not "stopped" until the 11 minutes run out
+    else if (n.kind === 'resumed' && out[n.strategy] === 'blocked') out[n.strategy] = 'on';
   }
   return out;
 }

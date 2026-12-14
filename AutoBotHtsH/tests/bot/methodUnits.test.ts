@@ -220,10 +220,16 @@ describe('liveNotes', () => {
     expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - 1000), n('edge', 'off', 0), n('edge', 'on', 0, 'paper')], ref)).toEqual({ vwap: 'blocked', edge: 'off' });
     expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - BLOCK_NOTE_FRESH_MS - 1)], ref)).toEqual({ vwap: 'on' });
     expect(liveNotes(undefined, ref)).toEqual({});
+    // [2026-12-14] r003's "신규 매수 재개" ends the stop at once (not 11 minutes later); a resume without a stop changes nothing
+    expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - 2000), n('vwap', 'resumed', ref - 1000)], ref)).toEqual({ vwap: 'on' });
+    expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'resumed', ref - 3000), n('vwap', 'blocked', ref - 1000)], ref)).toEqual({ vwap: 'blocked' });
+    expect(liveNotes([n('edge', 'off', 0), n('edge', 'resumed', ref - 1000)], ref)).toEqual({ edge: 'off' });
+    expect(parseStrategyNote('신규 매수 재개 | UNRESOLVED_ORDER_HOLD 풀림')).toEqual({ kind: 'resumed', text: 'UNRESOLVED_ORDER_HOLD 풀림' });
   });
 });
 
 import { methodMembership } from '../../src/bot/shared/methodUnits';
+import { parseStrategyNote } from '../../src/bot/shared/strategyEvents';
 
 describe('[2026-11-30] methodMembership (타임라인 매매 방식 탭)', () => {
   it('no list / unknown = every symbol; a list = its codes; no code = false', () => {

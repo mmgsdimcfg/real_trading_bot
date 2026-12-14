@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-14] type=feat - (user 2026-12-14) "신규 매수 재개 | <why> 풀림" (r003 from 2026-12-14) = kind 'resumed'
  * - [2026-11-27] type=feat - What the side strategies (Edge AI / VWAP; real orders and paper) wrote about a symbol, read from the
  *   r003 main log lines "[VWAP LIVE]" / "[EDGE LIVE]" / "[VWAP PAPER]" / "[EDGE ONLY]" and from the per-bar evaluation trace
  *   (server strategy_eval_<strategy>_<date>.jsonl) - for the timeline's method tabs (user 2026-11-27). Display only: nothing is
@@ -56,8 +57,9 @@ export interface StrategyNote {
   lastTs: number;
   strategy: SideStrategy;
   mode: StrategyRunMode;
-  /** 'blocked' = new buys stopped (why), 'on' / 'off' = the start line, 'info' = other */
-  kind: 'blocked' | 'on' | 'off' | 'info';
+  /** 'blocked' = new buys stopped (why), 'resumed' = [2026-12-14] that stop is over ("신규 매수 재개 | <why> 풀림"), 'on' / 'off' =
+   *  the start line, 'info' = other */
+  kind: 'blocked' | 'resumed' | 'on' | 'off' | 'info';
   text: string;
 }
 
@@ -134,6 +136,7 @@ export function parseHandSale(text: string): { qty: number; price?: number; cost
 export function parseStrategyNote(body: string): Pick<StrategyNote, 'kind' | 'text'> {
   const text = body.trim();
   if (/^신규 매수 중단/.test(text)) return { kind: 'blocked', text: seg(text, 1) || text };
+  if (/^신규 매수 재개/.test(text)) return { kind: 'resumed', text: seg(text, 1) || text }; // [2026-12-14] r003 from 2026-12-14
   if (/^신규 매수 켜짐/.test(text)) return { kind: 'on', text: seg(text, 1) };
   if (/^신규 매수 꺼짐/.test(text)) return { kind: 'off', text: (/\((.*)\)/.exec(text)?.[1] || '').trim() };
   return { kind: 'info', text };

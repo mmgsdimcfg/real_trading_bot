@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.70_003: r003 \"신규 매수 재개\" 줄을 읽어 VWAP / Edge 신규 매수 중단 표시를 바로 해제 (전에는 마지막 중단 줄 뒤 최대 11분 남음)",
     "type=fix - v1.1.70_002: Codex 66차 검토 반영: 급락 바로 다음 봉 꼬리도 돌출로 판정(급락 봉은 이웃으로 안 봄), 추가 유형 알림의 추세 노트에 \"알림 안 보냄\" 대신 \"추가 유형이라 알림\", 감시기 저점 낮아짐 테스트",
     "type=feat - v1.1.70_001: 바닥 반등 감시: 급락 뒤 현재 고점·저점에서 한 봉 돌출 꼬리 제외(기본 켬), 저점 낮아짐(L1 > L2 > 현재 저점)이면 알림 안 보냄(기본 켬, 기록만) - 팝업 / CSV / 기록 / 설정 표시",
     "type=fix - v1.1.69_008: Codex 65차 검토 반영: rule_variant 는 Buy 줄 마지막 단어만 읽음 (앞쪽 다른 값이 이기지 않게), 테스트 보강",
@@ -454,7 +455,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
