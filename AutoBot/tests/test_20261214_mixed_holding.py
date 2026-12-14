@@ -135,10 +135,38 @@ class MixedHoldingNoBlockTest(unittest.TestCase):
         self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
         self.assertEqual(self._notes(), [])
 
-    def test_a_failing_note_does_not_change_the_answer(self):
+    def test_a_failing_note_does_not_change_the_answer_and_is_tried_again(self):
+        """[Codex 61st] the real log fails once: the answer stays "", the next check writes the note"""
         api = _api(_state(r023.VWAP))
-        with mock.patch.object(r003, "_edge_note", side_effect=RuntimeError("log")):
+        calls = []
+
+        def flaky(m, *a, **k):
+            calls.append(str(m))
+            if len(calls) == 1:
+                raise RuntimeError("log")
+            self.lines.append(str(m))
+        with mock.patch.object(r003, "log", side_effect=flaky):
             self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+            self.assertEqual(self._notes(), [])
+            self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+            self.assertEqual(len(self._notes()), 1)
+            self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+        self.assertEqual(len(self._notes()), 1)
+
+    def test_the_day_of_the_note_is_the_checks_own_time_and_one_entry_per_symbol(self):
+        """[Codex 61st] `now` (the time of the check, also the day's book) decides the day, not the wall clock; one entry per
+        (strategy, symbol) whatever the number of days"""
+        api = _api(_state(r023.VWAP))
+        next_day = NOW + timedelta(days=1, hours=-1)
+        with mock.patch.object(r003, "_wall_now", return_value=next_day):             # wall clock already on the next day
+            self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+            self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+        self.assertEqual(len(self._notes()), 1)
+        self.assertEqual(api._mixed_noted, {(r023.VWAP, "354320"): DAY})
+        with mock.patch.object(r003, "_wall_now", return_value=next_day):
+            self.assertEqual(api.edge_live_block_reason("005930", next_day, r023.VWAP), "")
+        self.assertEqual(len(self._notes()), 2)
+        self.assertEqual(api._mixed_noted, {(r023.VWAP, "354320"): next_day.strftime("%Y%m%d")})
 
 
 @unittest.skipIf(r003 is None, "r003 import failed (broker SDK not available)")
