@@ -100,6 +100,10 @@ class MixedHoldingNoBlockTest(unittest.TestCase):
         api = _api(_state(r023.VWAP))
         with mock.patch.object(r001, "VWAP_LIVE_MAX_POSITIONS", 1):
             self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "MAX_POSITIONS_1/1")
+        # [Codex 62nd] at the limit (default 1 for Edge / VWAP) the mix is still noted, and the note claims no buy decision
+        self.assertEqual(len(self._notes()), 1)
+        self.assertNotIn("신규 매수 계속", self._notes()[0])
+        self.assertIn("섞여도 신규 매수를 막지 않음", self._notes()[0])
         api._fills_broken = True
         self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "NO_FILL_LEDGER")
 

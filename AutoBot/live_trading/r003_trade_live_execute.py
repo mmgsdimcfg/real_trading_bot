@@ -5661,6 +5661,22 @@ class TradingAPI:
         norm = str(code).zfill(6)
         today = (now or datetime.now()).strftime("%Y%m%d")   # [Codex 61st] one date per call: the day's book and the mixed note
         day = r023.edge_day(st, today, strategy)
+        # [2026-12-14] (user 2026-12-14 "직접 산 종목의 수량은 관여하지 않고 진행") shares bought by hand on a symbol the side
+        # strategy holds no longer stop its new buys (was MIXED_HOLDING_<code>): it sells and prices only its own fills
+        # (edge_quantity / edge_avg_price, "직접 보유분은 팔지 않음") - the mix is only noted, once a day per symbol.
+        # [Codex 62nd] noted before the day's limits (a strategy at its MAX_POSITIONS still notes it), worded as a fact only
+        for c in r023.edge_codes(st, strategy):
+            if r023.edge_quantity(st, c, strategy) > 0 and int(((st.get("codes") or {}).get(c) or {}).get("manual_qty") or 0) > 0:
+                # [Codex 60th / 61st] once per trading day: (strategy, symbol) -> the day it was noted (one entry per pair, no
+                # growth over days), marked only after log() returned; a note never changes the answer
+                noted = self.__dict__.setdefault("_mixed_noted", {})
+                if noted.get((strategy, c)) != today:
+                    try:
+                        log(f"{_sp.tag} {_sym_label(c)} | 직접 매수분 섞임 - {_sp.ko} 는 자기 몫만 관리 (직접 보유분은 팔지 않음, "
+                            f"섞여도 신규 매수를 막지 않음)")
+                        noted[(strategy, c)] = today
+                    except Exception:
+                        pass
         if int(day.get("entries", 0)) >= _sp.max_entries:
             return f"MAX_ENTRIES_PER_DAY_{int(day.get('entries', 0))}/{_sp.max_entries}"
         if int(day.get("unpriced_sells", 0)) > 0:
@@ -5673,21 +5689,6 @@ class TradingAPI:
             return f"MAX_POSITIONS_{len(held)}/{_sp.max_positions}"
         if norm in (day.get("sl_codes") or []):
             return "STOPPED_OUT_TODAY"
-        # [2026-12-14] (user 2026-12-14 "직접 산 종목의 수량은 관여하지 않고 진행") shares bought by hand on a symbol the side
-        # strategy holds no longer stop its new buys (was MIXED_HOLDING_<code>): it sells and prices only its own fills
-        # (edge_quantity / edge_avg_price, "직접 보유분은 팔지 않음") - the mix is only noted, once a day per symbol
-        for c in r023.edge_codes(st, strategy):
-            if r023.edge_quantity(st, c, strategy) > 0 and int(((st.get("codes") or {}).get(c) or {}).get("manual_qty") or 0) > 0:
-                # [Codex 60th / 61st] once per trading day: (strategy, symbol) -> the day it was noted (one entry per pair, no
-                # growth over days), marked only after the line went out; a note never changes the answer
-                noted = self.__dict__.setdefault("_mixed_noted", {})
-                if noted.get((strategy, c)) != today:
-                    try:
-                        log(f"{_sp.tag} {_sym_label(c)} | 직접 매수분 섞임 - {_sp.ko} 는 자기 몫만 관리 (직접 보유분은 팔지 않음), "
-                            f"신규 매수 계속")
-                        noted[(strategy, c)] = today
-                    except Exception:
-                        pass
         return ""
 
     def _apply_edge_status(self, code: str, side: str, pending: dict, status: dict, now: datetime) -> None:
