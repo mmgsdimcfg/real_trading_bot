@@ -164,4 +164,25 @@ describe('[2026-12-14] rule variant of a real rule trade (user 2026-12-14: "규�
       ['222222', 'BUY', 'rule', undefined], // not a word of its own
     ]);
   });
+
+  it('(Codex 65) the last word wins, a longer value or a side strategy gets none, the "|" form still works, a sell keeps the buy\'s', () => {
+    const e = new DayEngine('20261214', { buy: [], sell: [] } as never);
+    const blk = (t: string, code: string, side: string, tail: string) => [`2026-12-14 ${t} [INFO] >>> ${code}_X ${side} - ${tail}`, `2026-12-14 ${t} [INFO] *** 매수시각=2026-12-14 ${t} | 매수가격=1,000 | 매수수량=1`];
+    e.feedBuySellLines([
+      ...blk('10:00:00', '111111', 'Buy', 'reason=TRIPLE_CROSS signal=None note=rule_variant=normal rule_variant=extended'),
+      ...blk('10:01:00', '222222', 'Buy', 'reason=TRIPLE_CROSS signal=None rule_variant=extended_extra'),
+      ...blk('10:02:00', '333333', 'Buy', 'reason=TRIPLE_CROSS | rule_variant=normal'),
+      ...blk('10:03:00', '444444', 'Buy', 'reason=TRIPLE_CROSS signal=None rule_variant=extended'),
+      ...blk('10:04:00', '444444', 'Buy', 'VWAP_LIVE VWAP_SIGNAL_gap=+0.40% rule_variant=extended'),
+      ...blk('10:05:00', '333333', 'Sell', '수익금액=0원 | 수익율=0.00% | reason=HARD_STOP_LOSS rule_variant=extended exch=KRX'),
+    ]);
+    expect(e.getTrades().map((x) => [x.code, x.side, x.strategy, x.ruleVariant])).toEqual([
+      ['111111', 'BUY', 'rule', 'extended'],
+      ['222222', 'BUY', 'rule', undefined],
+      ['333333', 'BUY', 'rule', 'normal'],
+      ['444444', 'BUY', 'rule', 'extended'],
+      ['444444', 'BUY', 'vwap', undefined],
+      ['333333', 'SELL', 'rule', 'normal'],
+    ]);
+  });
 });

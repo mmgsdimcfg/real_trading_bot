@@ -503,8 +503,9 @@ export class DayEngine {
         t.blockTs = p.ts; // [2026-12-01] when the block was written (after the fill); its 매수시각 below is the decision time
         t.strategy = buyStrategyOf(tail);
         this.lastBuyStrategy.set(code, t.strategy);
-        // [2026-12-14] r003: "{buy_detail} rule_variant={variant}" - one word of the line, not a "|" field
-        const variant = kv.rule_variant || /(?:^|[\s|])rule_variant=(normal|extended)(?=[\s|]|$)/.exec(tail)?.[1];
+        // [2026-12-14] r003: "{buy_detail} rule_variant={variant}" - the last word of the line, not a "|" field (Codex 65: anchored
+        // to the end, so an earlier word of the detail can not win)
+        const variant = kv.rule_variant || /(?:^|[\s|])rule_variant=(normal|extended)\s*$/.exec(tail)?.[1];
         this.lastRuleVariant.delete(code);
         if (t.strategy === 'rule' && (variant === 'normal' || variant === 'extended')) {
           t.ruleVariant = variant;
