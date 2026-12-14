@@ -646,17 +646,7 @@ def open_position_count(api, traded_today, exclude: str = "") -> int:
     condition review #2, was not counted so two waits could both pass at MAX_OPEN_POSITIONS - 1). Long-term holdings in the same
     account are not counted. `exclude` = the symbol being judged."""
     excl = str(exclude).zfill(6) if exclude else ""
-
-    def _hand_only(c) -> bool:
-        # [2026-12-14] (user 2026-12-14) a symbol the account now holds by hand alone (the bot's part sold) holds no slot -
-        # r003 TradingAPI.holds_only_hand_shares, False whenever anything is uncertain; any error -> counted as before
-        f = getattr(api, "holds_only_hand_shares", None)
-        try:
-            return callable(f) and f(c) is True
-        except Exception:
-            return False
-    codes = {str(c).zfill(6) for c in traded_today
-             if str(c).zfill(6) != excl and api.has_buy_exposure(c) and not _hand_only(c)}
+    codes = {str(c).zfill(6) for c in traded_today if str(c).zfill(6) != excl and api.has_buy_exposure(c)}
     waits = getattr(api, "buy_flow_waits", None)
     if isinstance(waits, dict):
         codes |= {str(c).zfill(6) for c in waits if str(c).zfill(6) != excl}
