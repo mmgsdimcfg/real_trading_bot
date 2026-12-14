@@ -6,8 +6,9 @@ open=10 max=10 with 5 real holdings - every rule buy was skipped from 10:14.
 order of it; a row that cannot be read counts as present; an order that ends later still lets it go.
 [Codex 50th] only an explicit whole 0 is sold (a missing / fractional quantity is unsure); an unreadable row resets the count
 but keeps watching; a symbol bought today that shows up in the account again is backed again.
-[Codex 51st] an unsure row keeps the previous position (no misread 0 for the pending-sell check); an unsure reappearance is
-backed too; the quantity is parsed exactly (Decimal); the bot's real exit / buy submission entry points.
+[Codex 51st / 52nd] positions are read exactly as before (ledger / sell confirmation unchanged); an unsure row only keeps the
+exposure watched; an unsure reappearance is backed and watched; the quantity for the watch is parsed exactly (Decimal); the
+bot's real exit / buy submission entry points.
 """
 from __future__ import annotations
 
@@ -170,8 +171,10 @@ class GoneInflightTest(unittest.TestCase):
 
     def test_an_unreadable_row_then_two_misses_releases_it(self):
         api = self._api({"000001": 5, "000002": 3})
-        self._sync(api, {"000001": 5, "000002": "bad"})    # the previous position is kept
-        self.assertEqual(api.positions["000002"]["quantity"], 3)
+        self._sync(api, {"000001": 5, "000002": "bad"})    # positions as before (dropped); the exposure is watched at 0
+        self.assertNotIn("000002", api.positions)
+        self.assertEqual(api._gone_exposure_watch.get("000002"), 0)
+        self.assertIn("000002", api.buy_inflight_codes)
         self._sync(api, {"000001": 5})
         self.assertIn("000002", api.buy_inflight_codes)
         self._sync(api, {"000001": 5})
@@ -211,15 +214,16 @@ class GoneInflightTest(unittest.TestCase):
         self._sync(api, {"000001": 5})
         self.assertNotIn("000002", api.buy_inflight_codes)
 
-    def test_an_unsure_row_keeps_the_previous_position(self):
+    def test_positions_are_read_as_before_and_the_exposure_stays(self):
         api = self._api({"000001": 5, "000002": 3})
-        self._sync(api, {"000001": 5, "000002": 2}, avg={"000002": ""})     # quantity readable, price not
+        for rows, avg in (({"000001": 5, "000002": 2}, {"000002": ""}), ({"000001": 5, "000002": "x"}, None),
+                          ({"000001": 5, "000002": "1e-400"}, None), ({"000001": 5, "000002": MISSING}, None)):
+            self._sync(api, rows, avg)
+            self.assertNotIn("000002", api.positions)                       # dropped, as before this change
+            self.assertIn("000002", api.buy_inflight_codes)
+            self.assertEqual(self._open(api), 2)
+        self._sync(api, {"000001": 5, "000002": "2.5"})                     # as before: int(float()) -> 2 shares
         self.assertEqual(api.positions["000002"]["quantity"], 2)
-        self._sync(api, {"000001": 5, "000002": "x"})                       # quantity not readable: last known kept
-        self.assertEqual(api.positions["000002"]["quantity"], 2)
-        self._sync(api, {"000001": 5, "000002": "1e-400"})                  # not an exact 0
-        self.assertIn("000002", api.positions)
-        self.assertEqual(self._open(api), 2)
 
     def test_the_quantity_is_parsed_exactly(self):
         q = r003.TradingAPI._holding_qty
@@ -234,6 +238,11 @@ class GoneInflightTest(unittest.TestCase):
         self._sync(api, {"000001": 5, "000002": 3}, avg={"000002": 0.0})   # back, average price not readable
         self.assertIn("000002", api.buy_inflight_codes)
         self.assertEqual(self._open(api), 2)
+        self._sync(api, {"000001": 5})                                      # gone again: two misses free it again
+        self.assertIn("000002", api.buy_inflight_codes)
+        self._sync(api, {"000001": 5})
+        self.assertNotIn("000002", api.buy_inflight_codes)
+        self.assertEqual(self._open(api), 1)
 
     def test_the_bot_exit_path_clears_the_watch_and_a_late_row_does_not_back_it(self):
         api = self._api({"000001": 5, "000002": 2})
@@ -245,7 +254,7 @@ class GoneInflightTest(unittest.TestCase):
         api._gone_exposure_watch = {"000002": 1}
         pending = {"side": "sell", "quantity": 2, "pre_submit_qty": 2, "reason": "X", "buy_price": 1000.0,
                    "requested_price": 1010.0, "exchange": "KRX"}
-        with mock.patch.object(r003, "log", lambda *_: None):
+        with mock.patch.object(r003, "log", lambda *_: None), mock.patch.object(r003, "_log_trade_block", lambda *a, **k: None):
             api._confirm_pending_sell("000002", pending, {"filled_qty": 2, "avg_price": 1010.0}, 0)
         self.assertNotIn("000002", api.buy_inflight_codes)
         self.assertNotIn("000002", api.live_state["traded_today"])

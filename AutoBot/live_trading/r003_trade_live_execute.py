@@ -5304,25 +5304,21 @@ class TradingAPI:
                     acct_today[code] = (int(_tb), int(_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
                 pass
-            # [2026-12-14 Codex 49th-51st] only an explicit whole-number 0 is a sold symbol. A missing / blank / fractional /
-            # unreadable quantity, or a held row without a readable average price, is "unsure": the symbol is still there,
-            # so its previous position is kept (the quantity updated when it is readable) - dropping it read as 0 shares in
-            # the pending-sell check (a sell confirmed by a misread row) and lost the position's management
-            qty = self._holding_qty(row.get("hldg_qty"))
-            if qty == 0:
+            # [2026-12-14 Codex 49th-52nd] positions are read exactly as before. For the direct-sell exposure watch only, a
+            # row that is not taken as a position and is not an exact whole 0 (_holding_qty) is "unsure": the symbol may still
+            # be held (missing / blank / fractional / unreadable quantity, no readable average price)
+            _qobs = self._holding_qty(row.get("hldg_qty"))
+            try:
+                qty = int(float(row.get("hldg_qty", 0)))
+                avg_price = float(row.get("pchs_avg_pric", 0))
+                current_price = float(row.get("prpr", avg_price))
+            except (TypeError, ValueError, OverflowError):
+                if _qobs != 0:
+                    unsure.add(code)
                 continue
-            avg_price = None
-            if qty is not None:
-                try:
-                    avg_price = float(row.get("pchs_avg_pric", 0))
-                    current_price = float(row.get("prpr", avg_price))
-                except (TypeError, ValueError, OverflowError):
-                    avg_price = None
-            if qty is None or avg_price is None or not avg_price > 0:
-                unsure.add(code)
-                _prev_u = self.positions.get(code)
-                if _prev_u and int(_prev_u.get("quantity", 0) or 0) > 0:
-                    updated[code] = dict(_prev_u) if qty is None else {**_prev_u, "quantity": qty}
+            if qty <= 0 or avg_price <= 0:
+                if _qobs != 0:
+                    unsure.add(code)
                 continue
 
             holding_name = str(row.get("prdt_name", "") or "").strip()
@@ -5362,7 +5358,7 @@ class TradingAPI:
 
         gone = [c for c, p in self.positions.items() if c not in updated and int((p or {}).get("quantity", 0) or 0) > 0]
         self.positions = updated
-        self._release_gone_inflight(gone, set(updated) - unsure, unsure)
+        self._release_gone_inflight(gone, set(updated), unsure)
         self._acct_today = acct_today
         self._acct_seq = int(getattr(self, "_acct_seq", 0)) + 1   # [Codex 16th] a fresh account read (not a failed / empty one)
         self.__dict__.pop("_acct_stale_since", None)              # [Codex 17th] any fresh read ends the "no account" wait
@@ -5400,9 +5396,10 @@ class TradingAPI:
         reaches its full-exit cleanup) stayed in buy_inflight_codes, so has_buy_exposure kept counting it and MAX_OPEN_POSITIONS
         (open_position_count over traded_today) counted 5 sold VWAP symbols on 12-14 - every rule buy was skipped from 10:14.
         [Codex 49th / 50th] On each fresh account read (an empty or failed read returns before this, the counts are kept):
-        - `held` (a readable row with shares): watching ends. A symbol bought today (traded_today) with a held or `unsure`
-          row is backed by the account again (buy_inflight_codes), so after a release, a reappearing row or a row missed by
-          the start-up read, the next disappearance again needs the full confirmation.
+        - `held` (a readable row with shares, a position): watching ends. A symbol bought today (traded_today) with a held
+          or `unsure` row is backed by the account again (buy_inflight_codes), so after a release, a reappearing row or a
+          row missed by the start-up read, the next disappearance again needs the full confirmation. An `unsure` row is no
+          position (positions are read as before), so its symbol is watched with the count at 0.
         - `gone_codes` (held before, not held now: no row, an explicit 0 or an unreadable row) start being watched
           (_gone_exposure_watch).
         - a watched symbol: an unreadable row (`unsure`) or an open / unresolved order of it (has_pending_order: pending /
@@ -5421,6 +5418,8 @@ class TradingAPI:
                 watch.pop(norm, None)
             if norm in traded:
                 inflight.add(norm)                # [Codex 51st] an unsure row is a row too: the symbol bought today is held
+            if norm not in held and norm in inflight:
+                watch.setdefault(norm, 0)         # [Codex 52nd] not a position: watched, so a later disappearance frees it
         for code in gone_codes:
             watch.setdefault(str(code).zfill(6), 0)
         for norm in list(watch):
