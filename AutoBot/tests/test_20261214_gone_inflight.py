@@ -256,14 +256,32 @@ class GoneInflightTest(unittest.TestCase):
         self.assertEqual([z(None), z(""), z("2.5"), z("1e-400"), z("-1"), z("nan"), z("inf"), z(True), z("x"),
                           z("1e10000000")], [False] * 10)
 
-    def test_a_huge_exponent_row_does_not_hold_up_the_sync(self):
+    def test_an_out_of_range_row_is_a_failed_read(self):
+        # [Codex 53rd / 56th] quick, and nothing changes: positions, the working sell, ledger / reconcile, the watch counts
         import time
-        api = self._api({"000001": 5, "000002": 3})
+        api = self._api({"000001": 5, "000002": 3, "000004": 2}, pending={"000002": {"side": "sell", "quantity": 3}})
+        calls: list[str] = []
+        api._reconcile_pending_positions = lambda: calls.append("reconcile")
+        api._update_bot_ledger = lambda positions: calls.append("ledger")
+        self._sync(api, {"000001": 5, "000002": 3})                         # 000004 missing once
+        calls.clear()
+        before = {c: dict(p) for c, p in api.positions.items()}
+        last = api._last_sync_at
+        logs: list[str] = []
         t0 = time.perf_counter()
-        self._sync(api, {"000001": 5, "000002": "1e10000000", "000003": 4})
+        with mock.patch.object(r003.dsf, "inquire_balance_rlz_pl",
+                               lambda **_: (_rows({"000001": 5, "000002": "1e10000000", "000003": 4}), None), create=True), \
+                mock.patch.object(r003, "log", logs.append):
+            api.sync_positions_from_account(force=True)
         self.assertLess(time.perf_counter() - t0, 2.0)
-        self.assertEqual(set(api.positions), {"000001", "000003"})        # the sync finished, the other rows are in
-        self.assertIn("000002", api.buy_inflight_codes)                     # unsure: still counted
+        self.assertTrue([x for x in logs if "sync failed" in x], logs)
+        self.assertEqual(api.positions, before)
+        self.assertIn("000002", api.pending_orders)
+        self.assertEqual(calls, [])
+        self.assertEqual(api._last_sync_at, last)
+        self.assertEqual(api._gone_exposure_watch, {"000004": 1})
+        self._sync(api, {"000001": 5, "000002": 3})                         # the next good read: second miss
+        self.assertNotIn("000004", api.buy_inflight_codes)
 
     def test_an_order_or_an_unsure_row_after_one_miss_restarts_the_count(self):
         for between in ("order", "unsure"):

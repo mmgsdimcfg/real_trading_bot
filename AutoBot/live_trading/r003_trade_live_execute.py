@@ -5276,6 +5276,7 @@ class TradingAPI:
             log(f"  [WARN        ] holdings sync failed: {exc}")
             return
 
+        _prev_sync_at = self._last_sync_at
         self._last_sync_at = datetime.now()
         self._note_account_columns(df_holdings)   # [Codex 8th] before the empty-answer return below
 
@@ -5311,7 +5312,14 @@ class TradingAPI:
                 qty = int(float(row.get("hldg_qty", 0)))
                 avg_price = float(row.get("pchs_avg_pric", 0))
                 current_price = float(row.get("prpr", avg_price))
-            except (TypeError, ValueError, OverflowError):
+            except OverflowError:
+                # [2026-12-14 Codex 56th] an out-of-range number: the whole answer is a failed read (positions, ledger, the
+                # pending-sell check and the exposure watch stay as they were) - skipping only the row would read the symbol
+                # as 0 shares and could confirm a working sell
+                self._last_sync_at = _prev_sync_at
+                log(f"  [WARN        ] holdings sync failed: {code} 수량·가격 범위 밖 - 이번 계좌 응답 무시")
+                return
+            except (TypeError, ValueError):
                 if not self._exact_zero(row.get("hldg_qty")):
                     unsure.add(code)
                 continue
