@@ -5295,6 +5295,7 @@ class TradingAPI:
 
         updated: dict[str, dict] = {}
         acct_today: dict[str, tuple[int, int]] = {}
+        unsure: set[str] = set()
         for _, row in df_holdings.iterrows():
             code = str(row.get("pdno", "")).zfill(6)
             try:    # [Codex 15th] bought / sold today per symbol - compared with the listing before a bot_only sell
@@ -5307,9 +5308,12 @@ class TradingAPI:
                 qty = int(float(row.get("hldg_qty", 0)))
                 avg_price = float(row.get("pchs_avg_pric", 0))
                 current_price = float(row.get("prpr", avg_price))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
+                unsure.add(code)                  # [2026-12-14 Codex 49th] a row that cannot be read is not a 0-share answer
                 continue
             if qty <= 0 or avg_price <= 0:
+                if qty > 0:
+                    unsure.add(code)
                 continue
 
             holding_name = str(row.get("prdt_name", "") or "").strip()
@@ -5349,7 +5353,7 @@ class TradingAPI:
 
         gone = [c for c, p in self.positions.items() if c not in updated and int((p or {}).get("quantity", 0) or 0) > 0]
         self.positions = updated
-        self._release_gone_inflight(gone)
+        self._release_gone_inflight(gone, set(updated) | unsure)
         self._acct_today = acct_today
         self._acct_seq = int(getattr(self, "_acct_seq", 0)) + 1   # [Codex 16th] a fresh account read (not a failed / empty one)
         self.__dict__.pop("_acct_stale_since", None)              # [Codex 17th] any fresh read ends the "no account" wait
@@ -5358,20 +5362,36 @@ class TradingAPI:
         self._bot_ledger_empty_syncs = 0
         self._update_bot_ledger(self.positions)
 
-    def _release_gone_inflight(self, gone_codes) -> None:
+    GONE_EXPOSURE_CONFIRM_SYNCS = 2
+
+    def _release_gone_inflight(self, gone_codes, present) -> None:
         """[2026-12-14] (user) A held symbol that left the account outside the bot's own sell path (a direct sell: r003 never
         reaches its full-exit cleanup) stayed in buy_inflight_codes, so has_buy_exposure kept counting it and MAX_OPEN_POSITIONS
         (open_position_count over traded_today) counted 5 sold VWAP symbols on 12-14 - every rule buy was skipped from 10:14.
-        Released only when no order of the symbol is open or unresolved (has_pending_order: pending / order hold / hold-all);
-        traded_today (the same-day re-buy rule) is not touched."""
+        [Codex 49th] Such a symbol is watched (_gone_exposure_watch) from the fresh account read where it went missing and is
+        released only after GONE_EXPOSURE_CONFIRM_SYNCS consecutive fresh reads without it while no order of it is open or
+        unresolved (has_pending_order: pending / order hold / hold-all) - one missing row does not free it, an order that is
+        still working resets the count, and a symbol whose order ends later is still released. `present` = the codes of
+        this read's rows (a row that could not be read counts as present). A buy that was never seen in the account is not
+        watched. traded_today (the same-day re-buy rule) is not touched. Not covered: an empty account answer keeps the
+        previous positions (existing rule above, the account keeps non-bot holdings), so nothing is released there."""
         inflight = getattr(self, "buy_inflight_codes", None)
-        if not inflight:
-            return
+        watch = self.__dict__.setdefault("_gone_exposure_watch", {})
         for code in gone_codes:
-            norm = str(code).zfill(6)
-            if norm in inflight and not self.has_pending_order(norm):
+            watch.setdefault(str(code).zfill(6), 0)
+        for norm in list(watch):
+            if not inflight or norm not in inflight or norm in present:
+                watch.pop(norm, None)             # released by the bot's own exit, or back in the account
+                continue
+            if self.has_pending_order(norm):
+                watch[norm] = 0                   # an order of it is working / unresolved: count again once it ends
+                continue
+            watch[norm] += 1
+            if watch[norm] >= self.GONE_EXPOSURE_CONFIRM_SYNCS:
+                watch.pop(norm, None)
                 inflight.discard(norm)
-                log(f"  [EXPOSURE    ] {_sym_label(norm)} | 계좌 0주 (봇 청산 경로 밖 매도) - 열린 주문 없음, 보유 수에서 뺌")
+                log(f"  [EXPOSURE    ] {_sym_label(norm)} | 계좌 0주 {self.GONE_EXPOSURE_CONFIRM_SYNCS}회 연속 (봇 청산 경로 밖 매도) "
+                    f"- 열린 주문 없음, 보유 수에서 뺌")
 
     def _mark_bot_order_windows(self) -> None:
         """[2026-11-13] 대기 중인 봇 주문이 있는 종목 표시 - 그 주문이 사라진 뒤 동기화 2회까지 수량 변화를 봇 것으로 본다."""

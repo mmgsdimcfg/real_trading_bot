@@ -2,6 +2,8 @@
 
 12-14: five VWAP symbols were sold directly (account 0), stayed in buy_inflight_codes, and open_position_count reported
 open=10 max=10 with 5 real holdings - every rule buy was skipped from 10:14.
+[Codex 49th] released only after 2 consecutive fresh account reads without the symbol and without an open / unresolved
+order of it; a row that cannot be read counts as present; an order that ends later still lets it go.
 """
 from __future__ import annotations
 
@@ -18,24 +20,26 @@ sys.path.insert(0, str(ROOT / "live_trading"))
 try:
     import r003_trade_live_execute as r003  # noqa: E402
     import r005_buy_conditions as r005  # noqa: E402
-except Exception:  # broker SDK missing
+except ImportError:  # broker SDK missing
     r003 = None
 
 
-def _rows(holdings: dict[str, int]) -> pd.DataFrame:
-    return pd.DataFrame([{"pdno": c, "hldg_qty": q, "pchs_avg_pric": 1000.0, "prpr": 1000.0, "prdt_name": f"S{c}",
-                          "thdt_buyqty": q, "thdt_sll_qty": 0} for c, q in holdings.items()])
+def _rows(holdings: dict[str, object], avg: dict[str, object] | None = None) -> pd.DataFrame:
+    avg = avg or {}
+    return pd.DataFrame([{"pdno": c, "hldg_qty": q, "pchs_avg_pric": avg.get(c, 1000.0), "prpr": 1000.0,
+                          "prdt_name": f"S{c}", "thdt_buyqty": 0, "thdt_sll_qty": 0} for c, q in holdings.items()])
 
 
 @unittest.skipIf(r003 is None, "r003 import failed")
 class GoneInflightTest(unittest.TestCase):
-    def _api(self, held: dict[str, int], pending=None, holds=None):
+    def _api(self, held: dict[str, int], pending=None, holds=None, holds_all=False):
         api = object.__new__(r003.TradingAPI)
         api.positions = {c: {"quantity": q, "buy_price": 1000.0} for c, q in held.items()}
-        api.pending_orders = pending or {}
-        api.order_holds = holds or {}
-        api.holds_all = False
+        api.pending_orders = pending if pending is not None else {}
+        api.order_holds = holds if holds is not None else {}
+        api.holds_all = holds_all
         api.buy_inflight_codes = set(held)
+        api.startup_position_codes = set()
         api.live_state = {"positions_meta": {}, "traded_today": set(held)}
         api._last_sync_at = None
         api.cano, api.acnt_prdt_cd = "0", "01"
@@ -46,41 +50,102 @@ class GoneInflightTest(unittest.TestCase):
         api._record_position_meta = lambda code, pos: None
         return api
 
-    def _sync(self, api, holdings):
-        with mock.patch.object(r003.dsf, "inquire_balance_rlz_pl", lambda **_: (_rows(holdings), None), create=True), \
-                mock.patch.object(r003, "log", lambda *_: None):
+    def _sync(self, api, holdings, avg=None):
+        logs: list[str] = []
+        with mock.patch.object(r003.dsf, "inquire_balance_rlz_pl", lambda **_: (_rows(holdings, avg), None), create=True), \
+                mock.patch.object(r003, "log", logs.append):
             api.sync_positions_from_account(force=True)
+        self.assertFalse([x for x in logs if "sync failed" in x], logs)
+        return logs
 
-    def test_a_directly_sold_symbol_leaves_the_open_count(self):
+    def _open(self, api) -> int:
+        return r005.open_position_count(api, api.live_state["traded_today"])
+
+    def test_two_reads_without_a_directly_sold_symbol_release_it(self):
         api = self._api({"000001": 5, "000002": 3, "000003": 7})
-        self.assertEqual(r005.open_position_count(api, api.live_state["traded_today"]), 3)
-        self._sync(api, {"000001": 5})                 # 000002 / 000003 sold by hand: account 0
+        self.assertEqual(self._open(api), 3)
+        self._sync(api, {"000001": 5})                 # 000002 / 000003 sold by hand
+        self.assertEqual(set(api.positions), {"000001"})
+        self.assertEqual(self._open(api), 3)           # one read is not enough
+        logs = self._sync(api, {"000001": 5})
         self.assertEqual(api.buy_inflight_codes, {"000001"})
-        self.assertEqual(r005.open_position_count(api, api.live_state["traded_today"]), 1)
+        self.assertEqual(self._open(api), 1)
+        self.assertEqual(len([x for x in logs if "[EXPOSURE" in x]), 2)
         self.assertEqual(api.live_state["traded_today"], {"000001", "000002", "000003"})   # same-day re-buy rule unchanged
+        self.assertEqual(api._gone_exposure_watch, {})
 
-    def test_an_open_or_unresolved_order_keeps_the_symbol_counted(self):
+    def test_a_row_missing_once_is_not_released(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5})                 # 000002's row missing once
+        self._sync(api, {"000001": 5, "000002": 3})    # back
+        self._sync(api, {"000001": 5})                 # missing once more: the count starts over
+        self.assertIn("000002", api.buy_inflight_codes)
+        self.assertEqual(self._open(api), 2)
+
+    def test_a_row_that_cannot_be_read_counts_as_present(self):
+        api = self._api({"000001": 5, "000002": 3})
+        for _ in range(3):
+            self._sync(api, {"000001": 5, "000002": 3}, avg={"000002": 0.0})   # average price 0: not readable
+        self.assertIn("000002", api.buy_inflight_codes)
+        for _ in range(3):
+            self._sync(api, {"000001": 5, "000002": "x"})                      # quantity not a number
+        self.assertIn("000002", api.buy_inflight_codes)
+        self.assertEqual(self._open(api), 2)
+
+    def test_a_zero_quantity_row_is_a_sold_symbol(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5, "000002": 0})
+        self._sync(api, {"000001": 5, "000002": 0})
+        self.assertEqual(api.buy_inflight_codes, {"000001"})
+
+    def test_an_open_order_holds_it_and_its_end_lets_it_go(self):
         api = self._api({"000001": 5, "000002": 3, "000003": 7}, pending={"000002": {"side": "sell"}},
                         holds={"000003": {"side": "buy"}})
-        self._sync(api, {"000001": 5})
-        self.assertEqual(set(api.positions), {"000001"})   # the sync ran: the two left the account
+        for _ in range(3):
+            self._sync(api, {"000001": 5})
+        self.assertEqual(set(api.positions), {"000001"})
         self.assertEqual(api.buy_inflight_codes, {"000001", "000002", "000003"})
-        self.assertEqual(r005.open_position_count(api, api.live_state["traded_today"]), 3)
+        self.assertEqual(self._open(api), 3)
+        api.pending_orders.clear()                     # the orders end after the symbols left the account
+        api.order_holds.clear()
+        self._sync(api, {"000001": 5})
+        self.assertEqual(self._open(api), 3)
+        self._sync(api, {"000001": 5})
+        self.assertEqual(api.buy_inflight_codes, {"000001"})
+        self.assertEqual(self._open(api), 1)
+
+    def test_hold_all_keeps_everything_until_it_ends(self):
+        api = self._api({"000001": 5, "000002": 3}, holds_all=True)
+        for _ in range(3):
+            self._sync(api, {"000001": 5})
+        self.assertIn("000002", api.buy_inflight_codes)
+        api.holds_all = False
+        self._sync(api, {"000001": 5})
+        self._sync(api, {"000001": 5})
+        self.assertNotIn("000002", api.buy_inflight_codes)
 
     def test_a_buy_in_flight_that_never_was_held_stays_counted(self):
         api = self._api({"000001": 5})
         api.buy_inflight_codes.add("000009")           # submitted, not yet in the account, no pending row yet
         api.live_state["traded_today"].add("000009")
-        self._sync(api, {"000001": 5})
-        self.assertEqual(set(api.positions), {"000001"})
+        for _ in range(3):
+            self._sync(api, {"000001": 5})
         self.assertIn("000009", api.buy_inflight_codes)
-        self.assertEqual(r005.open_position_count(api, api.live_state["traded_today"]), 2)
+        self.assertEqual(self._open(api), 2)
+
+    def test_a_symbol_the_bot_exits_itself_leaves_the_watch(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5})
+        api.buy_inflight_codes.discard("000002")       # the bot's own full exit (pending path) cleared it meanwhile
+        self._sync(api, {"000001": 5})
+        self.assertEqual(api._gone_exposure_watch, {})
 
     def test_an_empty_account_answer_keeps_everything(self):
         api = self._api({"000001": 5, "000002": 3})
-        self._sync(api, {})                           # empty answer: previous positions kept (existing rule)
+        for _ in range(3):
+            self._sync(api, {})                       # empty answer: previous positions kept (existing rule)
         self.assertEqual(api.buy_inflight_codes, {"000001", "000002"})
-        self.assertEqual(r005.open_position_count(api, api.live_state["traded_today"]), 2)
+        self.assertEqual(self._open(api), 2)
 
 
 if __name__ == "__main__":
