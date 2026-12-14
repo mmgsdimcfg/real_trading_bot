@@ -163,6 +163,18 @@ class GoneInflightTest(unittest.TestCase):
         self.assertEqual(self._open(api), 2)
         self.assertEqual(api._gone_exposure_watch, {})
 
+    def test_a_holding_from_before_today_keeps_its_exposure(self):
+        # [Codex 55th] start-up holding (not traded_today): never released, so a misread row cannot open a second buy
+        api = self._api({"000001": 5, "000007": 4})
+        api.live_state["traded_today"].discard("000007")
+        for _ in range(3):
+            self._sync(api, {"000001": 5})
+        self.assertIn("000007", api.buy_inflight_codes)
+        self._sync(api, {"000001": 5, "000007": 4}, avg={"000007": 0.0})   # back as an unsure row
+        self.assertTrue(api.has_buy_exposure("000007"))
+        self.assertEqual(self._open(api), 1)                                # it never held a slot
+        self.assertEqual(api._gone_exposure_watch, {})
+
     def test_a_symbol_the_bot_exits_itself_leaves_the_watch(self):
         api = self._api({"000001": 5, "000002": 3})
         self._sync(api, {"000001": 5})

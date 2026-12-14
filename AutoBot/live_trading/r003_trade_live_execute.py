@@ -5403,6 +5403,9 @@ class TradingAPI:
         - a watched symbol: an unreadable row (`unsure`) or an open / unresolved order of it (has_pending_order: pending /
           order hold / hold-all) sets its count back to 0; otherwise the count grows and at GONE_EXPOSURE_CONFIRM_SYNCS
           consecutive reads it leaves buy_inflight_codes. Released by the bot's own exit -> no longer watched.
+        Only symbols bought today (traded_today, what open_position_count counts) are watched and released: a holding
+        from before today keeps its start-up exposure (it holds no MAX_OPEN_POSITIONS slot, and releasing it could let a
+        misread row open a second buy of a symbol already held) [Codex 55th].
         traded_today (the same-day re-buy rule) is not touched. Not covered: an empty account answer keeps the previous
         positions (existing rule above, the account keeps non-bot holdings), so nothing is released there."""
         inflight = getattr(self, "buy_inflight_codes", None)
@@ -5422,10 +5425,11 @@ class TradingAPI:
                     # its exposure stays until a position of it disappears or the bot's own paths end it
                     watch.setdefault(norm, 0)
         for code in gone_codes:
-            watch.setdefault(str(code).zfill(6), 0)
+            if str(code).zfill(6) in traded:      # [Codex 55th] only symbols MAX_OPEN_POSITIONS counts (bought today)
+                watch.setdefault(str(code).zfill(6), 0)
         for norm in list(watch):
-            if norm not in inflight:
-                watch.pop(norm, None)             # released by the bot's own exit
+            if norm not in inflight or norm not in traded:
+                watch.pop(norm, None)             # released / ended by the bot's own exit (it leaves traded_today too)
                 continue
             if norm in unsure or self.has_pending_order(norm):
                 watch[norm] = 0                   # unreadable row / working order: count again once it is clear
