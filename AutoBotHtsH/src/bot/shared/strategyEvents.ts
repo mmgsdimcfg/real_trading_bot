@@ -1,6 +1,8 @@
 /*
  * Update log
  * - [2026-12-14] type=feat - (user 2026-12-14) "신규 매수 재개 | <why> 풀림" (r003 from 2026-12-14) = kind 'resumed'
+ * - [2026-12-14] type=feat - (user 2026-12-14: VWAP showed "신규 매수 중단" after 14:30 like a fault) blockShortKo: the board's short
+ *   label of a stop (the closed buy window: "매수 시간 끝 (14:30) · 장후 15:35부터"); 'on' notes keep the NXT after-session start
  * - [2026-11-27] type=feat - What the side strategies (Edge AI / VWAP; real orders and paper) wrote about a symbol, read from the
  *   r003 main log lines "[VWAP LIVE]" / "[EDGE LIVE]" / "[VWAP PAPER]" / "[EDGE ONLY]" and from the per-bar evaluation trace
  *   (server strategy_eval_<strategy>_<date>.jsonl) - for the timeline's method tabs (user 2026-11-27). Display only: nothing is
@@ -61,6 +63,8 @@ export interface StrategyNote {
    *  the start line, 'info' = other */
   kind: 'blocked' | 'resumed' | 'on' | 'off' | 'info';
   text: string;
+  /** [2026-12-14] 'on' only: the NXT after-session buy start its start line names ("장후 15:35~19:30 매수" -> "15:35") */
+  after?: string;
 }
 
 /** [2026-12-07] (user 2026-12-07) the new-buy close time of a side method today from its "신규 매수 중단 | ENTRY_WINDOW_CLOSED_HH:MM"
@@ -133,11 +137,14 @@ export function parseHandSale(text: string): { qty: number; price?: number; cost
 }
 
 /** a strategy line without a symbol */
-export function parseStrategyNote(body: string): Pick<StrategyNote, 'kind' | 'text'> {
+export function parseStrategyNote(body: string): Pick<StrategyNote, 'kind' | 'text' | 'after'> {
   const text = body.trim();
   if (/^신규 매수 중단/.test(text)) return { kind: 'blocked', text: seg(text, 1) || text };
   if (/^신규 매수 재개/.test(text)) return { kind: 'resumed', text: seg(text, 1) || text }; // [2026-12-14] r003 from 2026-12-14
-  if (/^신규 매수 켜짐/.test(text)) return { kind: 'on', text: seg(text, 1) };
+  if (/^신규 매수 켜짐/.test(text)) {
+    const after = /장후\s*(\d{2}:\d{2})~/.exec(text)?.[1];
+    return { kind: 'on', text: seg(text, 1), ...(after ? { after } : {}) };
+  }
   if (/^신규 매수 꺼짐/.test(text)) return { kind: 'off', text: (/\((.*)\)/.exec(text)?.[1] || '').trim() };
   return { kind: 'info', text };
 }
@@ -155,6 +162,7 @@ export function blockReasonKo(why: string): string {
     [/^STOPPING/, () => '봇이 종료 중입니다'],
     [/^UNRESOLVED_ORDER_HOLD/, () => '확인되지 않은 이전 주문이 있어 새로 사지 않습니다 (브로커 확인 대기)'],
     [/^LEDGER_BASELINE_PENDING/, () => '체결 장부를 계좌와 맞추는 중입니다 (끝나면 다시 삽니다)'],
+    [/^NO_FILL_LEDGER/, () => '체결 장부를 읽지 못해 봇 보유분을 확인할 수 없습니다'], // (Codex 70) r003 edge_live_block_reason
     [/^REALIZED_PNL_UNKNOWN/, () => '오늘 매도 가격을 확인하지 못한 거래가 있어 손실 한도를 계산할 수 없습니다'],
   ];
   for (const [re, f] of rules) {
@@ -162,6 +170,27 @@ export function blockReasonKo(why: string): string {
     if (m) return `${f(m)} (${w})`;
   }
   return w;
+}
+
+/** [2026-12-14] (user 2026-12-14) the short label of a stop of new buys for the method board: the buy window that closed is the
+ *  day's schedule, not a fault (`scheduled`; with the NXT after-session start of the start line when that comes later) */
+export function blockShortKo(why: string, after?: string): { label: string; scheduled: boolean } {
+  const w = why.trim();
+  const m = /^ENTRY_WINDOW_CLOSED_(\d{2}:\d{2})/.exec(w);
+  if (m) return { label: `매수 시간 끝 (${m[1]})${after && after > m[1] ? ` · 장후 ${after}부터` : ''}`, scheduled: true };
+  const rules: [RegExp, string][] = [
+    [/^MIXED_HOLDING_/, '직접 매수분 섞임'],
+    [/^DAILY_LOSS_/, '하루 손실 한도'],
+    [/^MAX_ENTRIES_PER_DAY_/, '하루 매수 횟수 한도'],
+    [/^MAX_POSITIONS_/, '동시 보유 한도'],
+    [/^UNRESOLVED_ORDER_HOLD/, '확인 안 된 주문 대기'],
+    [/^LEDGER_BASELINE_PENDING/, '장부 맞추는 중'],
+    [/^NO_FILL_LEDGER/, '체결 장부 없음'],
+    [/^REALIZED_PNL_UNKNOWN/, '매도가 모르는 거래'],
+    [/^STOPPING/, '봇 종료 중'],
+  ];
+  for (const [re, ko] of rules) if (re.test(w)) return { label: `신규 매수 중단 · ${ko}`, scheduled: false };
+  return { label: '신규 매수 중단', scheduled: false };
 }
 
 // ---- per-bar evaluation trace (server strategy_eval_<strategy>_<date>.jsonl) ------------------------------------------------

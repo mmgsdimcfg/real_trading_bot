@@ -230,6 +230,47 @@ describe('liveNotes', () => {
 
 import { methodMembership } from '../../src/bot/shared/methodUnits';
 import { parseStrategyNote } from '../../src/bot/shared/strategyEvents';
+import { liveBlocks } from '../../src/bot/shared/methodUnits';
+import { blockShortKo } from '../../src/bot/shared/strategyEvents';
+import { DayEngine } from '../../src/bot/shared/engine';
+import type { ConditionsDoc } from '../../src/bot/shared/types';
+
+describe('[2026-12-14] liveBlocks / blockShortKo (매매 결과 비교판의 중단 이유)', () => {
+  const ref = 100 * 60_000;
+  const on = parseStrategyNote('신규 매수 켜짐 | 1회 600,000원 동시 5 하루 20회 손실 한도 50,000원 | NXT 장전 08:00~08:40 / 장후 15:35~19:30 매수 | VWAP 보유·주문 중: 141000 (청산은 계속)');
+  const blk = (text: string, lastTs: number) => ({ strategy: 'vwap' as const, mode: 'live', kind: 'blocked', text, lastTs });
+  it('the start line keeps the NXT after-session start', () => {
+    expect(on).toMatchObject({ kind: 'on', after: '15:35' });
+    expect(parseStrategyNote('신규 매수 켜짐 | 1회 600,000원')).toEqual({ kind: 'on', text: '1회 600,000원' });
+  });
+  it('why the strategy is stopped now: the newest fresh block line, with the after-session start', () => {
+    const notes = [{ strategy: 'vwap' as const, mode: 'live', lastTs: 0, ...on }, blk('ENTRY_WINDOW_CLOSED_14:30', ref - 1000)];
+    expect(liveBlocks(notes, ref)).toEqual({ vwap: { why: 'ENTRY_WINDOW_CLOSED_14:30', after: '15:35' } });
+    expect(liveBlocks([...notes, { strategy: 'vwap', mode: 'live', kind: 'resumed', text: 'x 풀림', lastTs: ref - 500 }], ref)).toEqual({});
+    expect(liveBlocks([notes[0], blk('ENTRY_WINDOW_CLOSED_14:30', ref - 15 * 60_000)], ref)).toEqual({});   // stale
+    expect(liveBlocks([notes[0], blk('UNRESOLVED_ORDER_HOLD', ref - 3000), blk('ENTRY_WINDOW_CLOSED_14:30', ref - 1000)], ref).vwap?.why).toBe('ENTRY_WINDOW_CLOSED_14:30');
+  });
+  it('the closed buy window is the schedule (with the later after-session start only); other reasons stay a stop', () => {
+    expect(blockShortKo('ENTRY_WINDOW_CLOSED_14:30', '15:35')).toEqual({ label: '매수 시간 끝 (14:30) · 장후 15:35부터', scheduled: true });
+    expect(blockShortKo('ENTRY_WINDOW_CLOSED_19:30', '15:35')).toEqual({ label: '매수 시간 끝 (19:30)', scheduled: true });
+    expect(blockShortKo('ENTRY_WINDOW_CLOSED_14:30')).toEqual({ label: '매수 시간 끝 (14:30)', scheduled: true });
+    expect(blockShortKo('UNRESOLVED_ORDER_HOLD')).toEqual({ label: '신규 매수 중단 · 확인 안 된 주문 대기', scheduled: false });
+    expect(blockShortKo('SOMETHING_NEW')).toEqual({ label: '신규 매수 중단', scheduled: false });
+    expect(blockShortKo('NO_FILL_LEDGER').label).toBe('신규 매수 중단 · 체결 장부 없음');   // (Codex 70)
+  });
+  it('(Codex 70) a start line with another after-session start is a new note (not merged into the old one)', () => {
+    const e = new DayEngine('20261214', { buy: [], sell: [] } as unknown as ConditionsDoc);
+    e.feedMainLines([
+      '2026-12-14 09:00:00,000 [INFO]   [VWAP LIVE   ] 신규 매수 켜짐 | 1회 600,000원 | NXT 장전 08:00~08:40 / 장후 15:35~19:30 매수',
+      '2026-12-14 15:00:00,000 [INFO]   [VWAP LIVE   ] 신규 매수 켜짐 | 1회 600,000원',
+    ]);
+    const on = (e.snapshot().strategyNotes || []).filter((n) => n.kind === 'on');
+    expect(on.map((n) => n.after)).toEqual(['15:35', undefined]);
+    const t = Date.parse('2026-12-14T15:00:00+09:00');
+    expect(liveBlocks([...on, { strategy: 'vwap', mode: 'live', kind: 'blocked', text: 'ENTRY_WINDOW_CLOSED_14:30', lastTs: t + 60_000 }], t + 120_000, t - 1000))
+      .toEqual({ vwap: { why: 'ENTRY_WINDOW_CLOSED_14:30' } });
+  });
+});
 
 describe('[2026-11-30] methodMembership (타임라인 매매 방식 탭)', () => {
   it('no list / unknown = every symbol; a list = its codes; no code = false', () => {

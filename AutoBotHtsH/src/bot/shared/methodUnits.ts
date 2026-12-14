@@ -1,6 +1,7 @@
 /*
  * Update log
  * - [2026-12-14] type=feat - (user 2026-12-14) liveNotes: r003's "신규 매수 재개" line ends a stop at once (was shown up to 11 min longer)
+ * - [2026-12-14] type=feat - (user 2026-12-14) liveBlocks: why a real-order strategy is stopped now (the board's label)
  * - [2026-12-13] type=fix - (Codex 14th re-review) runStartMs: a status without its running field is a running bot's (not 0)
  * - [2026-12-13] type=fix - (Codex / Antigravity 8th re-review) a rule mode settled without the 조건값 (real buys on / dry-run) is
  *   methodRunning false too; the dry-run reason of a rule live unit whose 조건값 was not reported; the Edge AI-only switches by
@@ -165,6 +166,30 @@ export function liveNotes(
     else if (n.kind === 'blocked') out[n.strategy] = ref - n.lastTs <= BLOCK_NOTE_FRESH_MS ? 'blocked' : out[n.strategy] === 'blocked' ? 'on' : out[n.strategy];
     // [2026-12-14] r003 says when the stop is over: not "stopped" until the 11 minutes run out
     else if (n.kind === 'resumed' && out[n.strategy] === 'blocked') out[n.strategy] = 'on';
+  }
+  return out;
+}
+
+/** [2026-12-14] (user 2026-12-14) why each real-order strategy liveNotes calls 'blocked' is stopped: the text of its newest fresh
+ *  block line, and the NXT after-session start of the run's last start line (blockShortKo) */
+export function liveBlocks(
+  notes: { strategy: 'edge' | 'vwap'; mode: string; kind: string; lastTs: number; text?: string; after?: string }[] | undefined,
+  ref: number,
+  since = 0,
+): Partial<Record<'edge' | 'vwap', { why: string; after?: string }>> {
+  const state = liveNotes(notes, ref, since);
+  const why: Partial<Record<'edge' | 'vwap', string>> = {};
+  const after: Partial<Record<'edge' | 'vwap', string | undefined>> = {};
+  for (const n of notes || []) {
+    if (n.mode !== 'live') continue;
+    if (Number.isFinite(since) && since > 0 && n.lastTs < since) continue;
+    if (n.kind === 'on' || n.kind === 'off') after[n.strategy] = n.kind === 'on' ? n.after : undefined;
+    else if (n.kind === 'blocked' && ref - n.lastTs <= BLOCK_NOTE_FRESH_MS && n.text) why[n.strategy] = n.text;
+  }
+  const out: Partial<Record<'edge' | 'vwap', { why: string; after?: string }>> = {};
+  for (const s of ['edge', 'vwap'] as const) {
+    const w = why[s];
+    if (state[s] === 'blocked' && w) out[s] = { why: w, ...(after[s] ? { after: after[s] } : {}) };
   }
   return out;
 }

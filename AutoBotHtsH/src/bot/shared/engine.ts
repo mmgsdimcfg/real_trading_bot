@@ -202,7 +202,8 @@ export class DayEngine {
         const n = parseStrategyNote(p.body);
         // the same note repeats every 10 minutes while it holds: keep the first time it was said and the last
         const last = this.strategyNotes[this.strategyNotes.length - 1];
-        if (last && last.strategy === st.strategy && last.mode === st.mode && last.kind === n.kind && last.text === n.text) last.lastTs = p.ts;
+        // (Codex 70) the NXT after-session start too: a start line with a changed schedule is a new note
+        if (last && last.strategy === st.strategy && last.mode === st.mode && last.kind === n.kind && last.text === n.text && last.after === n.after) last.lastTs = p.ts;
         else {
           this.strategyNotes.push({ ts: p.ts, lastTs: p.ts, ...st, ...n });
           if (this.strategyNotes.length > STRATEGY_NOTE_CAP) this.strategyNotes.shift();
