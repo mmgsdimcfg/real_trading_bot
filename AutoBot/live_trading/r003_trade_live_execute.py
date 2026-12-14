@@ -5347,7 +5347,9 @@ class TradingAPI:
             }
             self._record_position_meta(code, updated[code])
 
+        gone = [c for c, p in self.positions.items() if c not in updated and int((p or {}).get("quantity", 0) or 0) > 0]
         self.positions = updated
+        self._release_gone_inflight(gone)
         self._acct_today = acct_today
         self._acct_seq = int(getattr(self, "_acct_seq", 0)) + 1   # [Codex 16th] a fresh account read (not a failed / empty one)
         self.__dict__.pop("_acct_stale_since", None)              # [Codex 17th] any fresh read ends the "no account" wait
@@ -5355,6 +5357,21 @@ class TradingAPI:
         self._reconcile_pending_positions()
         self._bot_ledger_empty_syncs = 0
         self._update_bot_ledger(self.positions)
+
+    def _release_gone_inflight(self, gone_codes) -> None:
+        """[2026-12-14] (user) A held symbol that left the account outside the bot's own sell path (a direct sell: r003 never
+        reaches its full-exit cleanup) stayed in buy_inflight_codes, so has_buy_exposure kept counting it and MAX_OPEN_POSITIONS
+        (open_position_count over traded_today) counted 5 sold VWAP symbols on 12-14 - every rule buy was skipped from 10:14.
+        Released only when no order of the symbol is open or unresolved (has_pending_order: pending / order hold / hold-all);
+        traded_today (the same-day re-buy rule) is not touched."""
+        inflight = getattr(self, "buy_inflight_codes", None)
+        if not inflight:
+            return
+        for code in gone_codes:
+            norm = str(code).zfill(6)
+            if norm in inflight and not self.has_pending_order(norm):
+                inflight.discard(norm)
+                log(f"  [EXPOSURE    ] {_sym_label(norm)} | 계좌 0주 (봇 청산 경로 밖 매도) - 열린 주문 없음, 보유 수에서 뺌")
 
     def _mark_bot_order_windows(self) -> None:
         """[2026-11-13] 대기 중인 봇 주문이 있는 종목 표시 - 그 주문이 사라진 뒤 동기화 2회까지 수량 변화를 봇 것으로 본다."""
