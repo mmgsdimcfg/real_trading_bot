@@ -256,8 +256,9 @@ class GoneInflightTest(unittest.TestCase):
         self.assertEqual([z(None), z(""), z("2.5"), z("1e-400"), z("-1"), z("nan"), z("inf"), z(True), z("x"),
                           z("1e10000000")], [False] * 10)
 
-    def test_an_out_of_range_row_is_a_failed_read(self):
-        # [Codex 53rd / 56th] quick, and nothing changes: positions, the working sell, ledger / reconcile, the watch counts
+    def test_an_out_of_range_row_raises_as_before(self):
+        # [Codex 53rd / 56th / 57th] as before this task the OverflowError propagates (the caller's order path stops there);
+        # quick, and positions, the working sell, ledger / reconcile, the watch counts are untouched
         import time
         api = self._api({"000001": 5, "000002": 3, "000004": 2}, pending={"000002": {"side": "sell", "quantity": 3}})
         calls: list[str] = []
@@ -271,14 +272,13 @@ class GoneInflightTest(unittest.TestCase):
         t0 = time.perf_counter()
         with mock.patch.object(r003.dsf, "inquire_balance_rlz_pl",
                                lambda **_: (_rows({"000001": 5, "000002": "1e10000000", "000003": 4}), None), create=True), \
-                mock.patch.object(r003, "log", logs.append):
+                mock.patch.object(r003, "log", logs.append), self.assertRaises(OverflowError):
             api.sync_positions_from_account(force=True)
         self.assertLess(time.perf_counter() - t0, 2.0)
-        self.assertTrue([x for x in logs if "sync failed" in x], logs)
         self.assertEqual(api.positions, before)
         self.assertIn("000002", api.pending_orders)
         self.assertEqual(calls, [])
-        self.assertEqual(api._last_sync_at, last)
+        self.assertIsNot(api._last_sync_at, last)                           # stamped before the rows, as before
         self.assertEqual(api._gone_exposure_watch, {"000004": 1})
         self._sync(api, {"000001": 5, "000002": 3})                         # the next good read: second miss
         self.assertNotIn("000004", api.buy_inflight_codes)
