@@ -39,6 +39,7 @@ describe('trade method of a real trade', () => {
     ]);
     const t = e.getTrades();
     expect(t.map((x) => x.strategy)).toEqual(['rule', 'vwap', 'vwap', 'edge', 'edge', 'rule']);
+    expect(t.map((x) => x.ruleVariant)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
     const s = strategySummary(t);
     expect(s.vwap).toEqual({ buys: 1, sells: 1, wins: 1, pnlKrw: 300, unknown: 0, turnover: 20300, unknownAmount: 0 });
     expect(s.edge).toEqual({ buys: 1, sells: 1, wins: 0, pnlKrw: -90, unknown: 0, turnover: 17910, unknownAmount: 0 });
@@ -139,3 +140,28 @@ describe('the paper book at a replay cursor', () => {
   });
 });
 
+
+describe('[2026-12-14] rule variant of a real rule trade (user 2026-12-14: "규칙 매매 (미분류)")', () => {
+  it('is read from the word r003 appends to the Buy line, and the sell takes it', () => {
+    const e = new DayEngine('20261214', { buy: [], sell: [] } as never);
+    e.feedBuySellLines([
+      // 232680 2026-12-14, as r003 wrote it
+      '2026-12-14 09:37:23 [INFO] >>> 232680_라온로보틱스 Buy - reason=TRIPLE_CROSS_1MIN_MA5_ABOVE_MA20+TICK60_GOLDEN_CROSS+HYBRID_3MIN_CTX_SCORE_10 signal=None live=15,510 bb_mid=15567.0 bar_close=15,530 ma5=15428.0 VOL=7,520 VOLMA=7,585 vol_ratio=0.9915 rule_variant=extended',
+      '2026-12-14 09:37:23 [INFO] *** 매수시각=2026-12-14 09:34:20 | 매수가격=15,515 | 매수수량=18',
+      '2026-12-14 09:54:45 [INFO] >>> 232680_라온로보틱스 Sell - 수익금액=-270원 | 수익율=-0.10% | reason=ADAPTIVE_TIME_STOP_20MIN exch=KRX',
+      '2026-12-14 09:54:45 [INFO] *** 매수시각=2026-12-14 09:34:20 | 매수가격=15,515 | 매수수량=18',
+      '2026-12-14 09:54:45 [INFO] *** 매도시각=2026-12-14 09:54:45 | 매도가격=15,500 | 매도수량=18',
+      '2026-12-14 10:00:00 [INFO] >>> 111111_X Buy - reason=TRIPLE_CROSS_1MIN_MA5_ABOVE_MA20 signal=None rule_variant=normal',
+      '2026-12-14 10:00:00 [INFO] *** 매수시각=2026-12-14 10:00:00 | 매수가격=1,000 | 매수수량=1',
+      '2026-12-14 10:05:00 [INFO] >>> 222222_X Buy - reason=TRIPLE_CROSS_1MIN_MA5_ABOVE_MA20 note=xrule_variant=extended',
+      '2026-12-14 10:05:00 [INFO] *** 매수시각=2026-12-14 10:05:00 | 매수가격=1,000 | 매수수량=1',
+    ]);
+    const t = e.getTrades();
+    expect(t.map((x) => [x.code, x.side, x.strategy, x.ruleVariant])).toEqual([
+      ['232680', 'BUY', 'rule', 'extended'],
+      ['232680', 'SELL', 'rule', 'extended'],
+      ['111111', 'BUY', 'rule', 'normal'],
+      ['222222', 'BUY', 'rule', undefined], // not a word of its own
+    ]);
+  });
+});

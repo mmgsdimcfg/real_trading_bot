@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-14] type=fix - (user 2026-12-14: 매매 결과 listed "규칙 매매 (미분류)") r003 writes the rule variant at the end of the
+ *   Buy block line separated by a space ("... vol_ratio=0.99 rule_variant=extended"), not by "|": parseKv never saw it, so every
+ *   real rule buy / sell had no ruleVariant. It is now read as its own word anywhere in the line
  * - [2026-12-01] type=fix - (user 2026-12-01) a side-strategy buy was counted twice (fill block + an approx row from its SUBMIT
  *   line): the block's 매수시각 is the decision time, 40 ~ 90 s before the SUBMIT, outside the 15 s match. An order now belongs to
  *   a block submitted between that time and the block line (Trade.blockTs) ± 15 s
@@ -500,7 +503,8 @@ export class DayEngine {
         t.blockTs = p.ts; // [2026-12-01] when the block was written (after the fill); its 매수시각 below is the decision time
         t.strategy = buyStrategyOf(tail);
         this.lastBuyStrategy.set(code, t.strategy);
-        const variant = kv.rule_variant;
+        // [2026-12-14] r003: "{buy_detail} rule_variant={variant}" - one word of the line, not a "|" field
+        const variant = kv.rule_variant || /(?:^|[\s|])rule_variant=(normal|extended)(?=[\s|]|$)/.exec(tail)?.[1];
         this.lastRuleVariant.delete(code);
         if (t.strategy === 'rule' && (variant === 'normal' || variant === 'extended')) {
           t.ruleVariant = variant;
