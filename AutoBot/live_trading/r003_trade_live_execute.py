@@ -1984,6 +1984,9 @@ ORDER_HOLD_WARN_SECONDS = 300.0
 # [2026-12-14] (user 2026-12-14) a bot order sent without a usable answer: an order of the day's listing placed from 5 s before to
 # this many seconds after the submission (same symbol / side / quantity, the only one) is taken as that order (_adopt_unknown_submits)
 UNKNOWN_SUBMIT_ADOPT_SECONDS = 60
+# [2026-12-14 Codex 67] a hold with such a sell not found yet is not released within this many seconds of the submission (the order
+# may show in the listing a little later than in the open-order list)
+UNKNOWN_SUBMIT_SETTLE_SECONDS = 180
 STOP_ORDER_SETTLE_SECONDS = 40.0   # r003 stop: cancel the bot's open orders and wait for them (r020 / systemd kill after 90 s)
 _ORDER_BLOCKED = {"rt_cd": "1", "msg_cd": "R003HOLD", "msg1": "r003 order blocked (stopping / unresolved order of this symbol)"}
 
@@ -4996,13 +4999,17 @@ class TradingAPI:
         UNKNOWN_SUBMIT_ADOPT_SECONDS after it was sent is that order - it is registered with the submission's strategy, so its fills
         are the bot's (and the strategy's) from this listing on, and the hold knows its number (it is released when that order is
         finished; the "assumed filled" deduction of a numberless sell no longer counts it). Two or more candidates: none is taken.
-        Fills an earlier listing already counted as by hand stay so (logged)."""
+        Fills an earlier listing already counted as by hand stay so (logged).
+        (Codex 67) SELLS only: a hand order taken for the bot's sell can only make the bot part smaller (it sells less - the same side
+        as the "assumed filled" deduction it replaces); a hand BUY taken for the bot's would let bot_only sells sell the user's shares,
+        so a numberless buy stays unresolved as before. The pending sell of the same submission (exception path) is pointed at the
+        same order."""
         holds = getattr(self, "order_holds", None) or {}
         changed = False
         taken: set[str] = set()
         for code, hold in holds.items():
             for u in hold.get("unknown_submits") or []:
-                if u.get("order_no") or u.get("side") not in ("buy", "sell"):
+                if u.get("order_no") or u.get("side") != "sell":
                     continue
                 try:
                     t0 = datetime.fromisoformat(str(u.get("submitted_at") or ""))
@@ -5046,6 +5053,12 @@ class TradingAPI:
                     **({"strategy": strategy, "order_org_no": str(r.get("ord_gno_brno") or ""),
                         "exchange": str(r.get("excg_id_dvsn_Cd") or r.get("excg_id_dvsn_cd") or "KRX")} if strategy else {})}}
                 changed = True
+                pend = (getattr(self, "pending_orders", None) or {}).get(code)
+                if (isinstance(pend, dict) and pend.get("side") == "sell" and pend.get("submission_unknown")
+                        and not str(pend.get("order_no") or "").strip() and int(pend.get("quantity", 0) or 0) == qty):
+                    # (Codex 67) the exception path also left a pending sell waiting for _reconcile_unknown_sell: the same order
+                    pend.update({"submission_unknown": False, "order_no": no, "order_org_no": str(r.get("ord_gno_brno") or "").strip()})
+                    log(f"  [SEL RSUB ERR] {_sym_label(code)} | 접수 확인 - order_no={no} 추적 재개 (보류 항목과 같은 주문)")
                 prev = int((state.get("applied") or {}).get(key, 0) or 0)
                 log(f"  [ORDER HOLD  ] {_sym_label(code)} | 응답 없던 봇 {u['side']} {qty}주 = 주문 {key} (주문시각 "
                     f"{str(r.get('ord_tmd', '')).strip()}) - 봇 주문으로 등록" + (f" [{strategy}]" if strategy else "")
@@ -5679,7 +5692,18 @@ class TradingAPI:
         return max(0, int(hold_side_qty(hold).get("sell", 0)) - known)
 
     def _hold_orders_finished(self, hold: dict) -> bool:
-        """[2026-11-25] every registered order of the hold is finished in the fill ledger (its last fills are applied)"""
+        """[2026-11-25] every registered order of the hold is finished in the fill ledger (its last fills are applied)
+        [2026-12-14 Codex 67] and no numberless sell of it is younger than UNKNOWN_SUBMIT_SETTLE_SECONDS without its order found (the
+        listing may show it later than the open-order list; after that the existing "assumed filled" deduction applies)"""
+        _now = datetime.now()
+        for u in hold.get("unknown_submits") or []:
+            if u.get("side") != "sell" or u.get("order_no"):
+                continue
+            try:
+                if (_now - datetime.fromisoformat(str(u.get("submitted_at") or ""))).total_seconds() < UNKNOWN_SUBMIT_SETTLE_SECONDS:
+                    return False
+            except ValueError:
+                pass
         for day, no, _side, _qty in self._hold_orders(hold, datetime.now().strftime("%Y%m%d")):
             e = self._fills["registry"].get(r023.fill_key(day, no))
             if e is not None and (not e.get("terminal") or e.get("baseline")):
@@ -7273,6 +7297,10 @@ class TradingAPI:
                     rows = rows[rows["orgn_odno"].astype(str).str.strip().str.lstrip("0") == ""]
                 if "odno" in rows.columns:
                     rows = rows[~rows["odno"].astype(str).str.strip().isin(exclude)]
+                if "ord_qty" in rows.columns and int(pending.get("quantity", 0) or 0) > 0:
+                    # [2026-12-14 Codex 67] only an order of the quantity this sell asked for (a hand sell of the symbol is not it)
+                    _oq = pd.to_numeric(rows["ord_qty"], errors="coerce").fillna(-1).astype(int)
+                    rows = rows[_oq == int(pending.get("quantity", 0) or 0)]
                 if not rows.empty:
                     found = rows.sort_values([c for c in ("ord_tmd", "odno") if c in rows.columns]).iloc[-1].to_dict()
         if found is not None:
@@ -8432,10 +8460,11 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
                                           f"1회 한도 {_cap:,.0f}원", 3600.0)
         return False
     why = api.edge_live_block_reason(norm, current_dt, strategy)
-    if why == "STOPPED_OUT_TODAY":
-        # [2026-12-14] one symbol's reason, not a stop of the method's new buys (it was written as "신규 매수 중단")
-        _edge_note(api, norm, f"stopped_{strategy}", f"{_sp.tag} {symbol_label} | 매수 안 함 | STOPPED_OUT_TODAY (오늘 손절한 종목)", 3600.0)
-        return False
+    # [2026-12-14] STOPPED_OUT_TODAY is one symbol's reason, not a stop of the method's new buys (it was written as "신규 매수
+    # 중단"); it comes after every method-wide check, so the method is not stopped (Codex 67: the resume line is still written)
+    _stopped_out = why == "STOPPED_OUT_TODAY"
+    if _stopped_out:
+        why = ""
     # [2026-12-14] (user 2026-12-14: the board said "신규 매수 중단" for 11 minutes after it was over) the block line is per method
     # (it shared one key for Edge and VWAP), a new reason is written at once, and the end of a block is written too
     _blocks = api.__dict__.setdefault("_buy_block_why", {})
@@ -8450,6 +8479,9 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
     if _was:
         api.__dict__.setdefault("_edge_notes", {}).pop(_bkey, None)
         log(f"{_sp.tag} 신규 매수 재개 | {_was} 풀림")
+    if _stopped_out:
+        _edge_note(api, norm, f"stopped_{strategy}", f"{_sp.tag} {symbol_label} | 매수 안 함 | STOPPED_OUT_TODAY (오늘 손절한 종목)", 3600.0)
+        return False
     try:
         from r011_edge_ai import is_fund_product
         if _sp.exclude_funds and is_fund_product(name):

@@ -207,6 +207,57 @@ class UnknownSubmitTest(unittest.TestCase):
         out = r023.apply_fill_rows(st, [_row("13537300", "sell", 19, 17)], datetime(2026, 12, 14, 13, 57))
         self.assertEqual([(side, d) for _c, side, d, _k in out], [("sell", 16)])
 
+    # ---- Codex 67 ----
+    def test_a_numberless_buy_is_never_adopted(self):
+        """a hand buy taken for the bot's would let bot_only sells sell the user's shares"""
+        hold = {"340570": {"side": "buy", "order_nos": [], "quantity": 19, "qty_by_side": {"buy": 19}, "submission_unknown": True,
+                           "order_detail": {}, "unknown_submits": [{"side": "buy", "qty": 19, "submitted_at": "2026-12-14T13:43:27",
+                                                                    "strategy": "vwap"}]}}
+        api = _api(hold)
+        st = _vwap_state()
+        api._adopt_unknown_submits(st, [_row("13537300", "buy", 19, 0)], DAY)
+        self.assertNotIn(r023.fill_key(DAY, "13537300"), st["registry"])
+        self.assertEqual(api.order_holds["340570"]["order_nos"], [])
+
+    def test_the_pending_sell_of_the_same_submission_follows_the_adopted_order(self):
+        api = _api(_unknown_hold())
+        api.pending_orders = {"340570": {"side": "sell", "quantity": 19, "order_no": "", "submission_unknown": True,
+                                         "unknown_since": NOW, "strategy": "vwap"}}
+        api._adopt_unknown_submits(_vwap_state(), [_row("13537300", "sell", 19, 0)], DAY)
+        self.assertEqual((api.pending_orders["340570"]["order_no"], api.pending_orders["340570"]["submission_unknown"]),
+                         ("13537300", False))
+        # another quantity: not that pending sell
+        api = _api(_unknown_hold())
+        api.pending_orders = {"340570": {"side": "sell", "quantity": 5, "order_no": "", "submission_unknown": True}}
+        api._adopt_unknown_submits(_vwap_state(), [_row("13537300", "sell", 19, 0)], DAY)
+        self.assertEqual(api.pending_orders["340570"]["order_no"], "")
+
+    def test_a_hold_with_a_sell_not_found_yet_waits_three_minutes(self):
+        api = _api(_unknown_hold())
+        api._fills = _vwap_state()
+        hold = api.order_holds["340570"]
+        for t, done in ((datetime(2026, 12, 14, 13, 44, 0), False), (datetime(2026, 12, 14, 13, 46, 26), False),
+                        (datetime(2026, 12, 14, 13, 46, 28), True)):
+            class _T(datetime):
+                @classmethod
+                def now(cls, tz=None, _t=t):
+                    return _t
+            with mock.patch.object(r003, "datetime", _T):
+                self.assertEqual(api._hold_orders_finished(hold), done, t)
+        hold["unknown_submits"][0]["order_no"] = "13537300"      # found: its registry entry decides (not registered here)
+        with mock.patch.object(r003, "datetime", _FixedNow):
+            self.assertTrue(api._hold_orders_finished(hold))
+
+    def test_the_unknown_sell_reconcile_takes_only_an_order_of_its_quantity(self):
+        api = _api()
+        pending = {"side": "sell", "quantity": 19, "order_no": "", "submission_unknown": True, "unknown_since": NOW,
+                   "unknown_exclude_order_nos": [], "requested_price": 30250.0}
+        df = pd.DataFrame([{**_row("13537300", "sell", 19, 0), "ord_unpr": "30250"},
+                           {**_row("13540000", "sell", 5, 0, tmd="134400"), "ord_unpr": "30300"}])   # a newer hand sell of 5
+        with mock.patch.object(r003.dsf, "inquire_daily_ccld", create=True, return_value=(df, None)):
+            api._reconcile_unknown_sell("340570", pending, NOW)
+        self.assertEqual((pending["order_no"], pending["submission_unknown"]), ("13537300", False))
+
 
 @unittest.skipIf(r003 is None, "r003 import failed (broker SDK not available)")
 class BuyResumeLineTest(unittest.TestCase):
@@ -251,6 +302,15 @@ class BuyResumeLineTest(unittest.TestCase):
         self._try(api, "", logs=logs)
         self.assertFalse(any("신규 매수" in x for x in logs))
         self.assertTrue(any("340570_비아트론 | 매수 안 함 | STOPPED_OUT_TODAY" in x for x in logs))
+
+    def test_a_stopped_out_symbol_after_a_stop_still_writes_the_resume_line(self):
+        """(Codex 67) STOPPED_OUT_TODAY means the method-wide checks passed"""
+        api, logs = self._api(), []
+        self._try(api, "UNRESOLVED_ORDER_HOLD", logs=logs)
+        self._try(api, "STOPPED_OUT_TODAY", code="340570", logs=logs)
+        self.assertEqual([x.strip() for x in logs if "신규 매수" in x],
+                         ["[VWAP LIVE   ] 신규 매수 중단 | UNRESOLVED_ORDER_HOLD", "[VWAP LIVE   ] 신규 매수 재개 | UNRESOLVED_ORDER_HOLD 풀림"])
+        self.assertTrue(any("매수 안 함 | STOPPED_OUT_TODAY" in x for x in logs))
 
     def test_edge_and_vwap_blocks_are_said_apart(self):
         api, logs = self._api(), []
