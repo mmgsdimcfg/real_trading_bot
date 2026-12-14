@@ -9,6 +9,8 @@
 //   falls back); refreshTab(): the tab is read again at the next pass (its symbols were edited in the dialog))
 // - [2026-11-24] type=feat (lowerHigh.block (default off): a detection whose res.lowerHigh.blocked is set is written to the CSV
 //   (alerted 0, suppressed "lower_high") without a popup / KakaoTalk message and without starting the symbol's cooldown)
+// - [2026-12-14] type=feat (lowerLow.block (default on, user 2026-12-14): a detection whose res.lowerLow.blocked is set is written to the
+//   CSV (alerted 0, suppressed "lower_low") without a popup / KakaoTalk message and without starting the symbol's cooldown)
 // - [2026-11-25] type=fix (switched off while a pass was running - the control tab's 반등 알림 checkbox, Codex review: the pass
 //   stops, a detection is recorded with suppressed "disabled" and not alerted, the pass does not publish enabled again)
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs';
@@ -204,6 +206,16 @@ export class ReboundWatcher {
         this.d.log(`[rebound] 감지 기록 실패: ${(e as Error).message}`);
       }
       this.d.log(`[rebound] 감지 ${name}(${code}) 봉 ${hhmm(res.snap.t)} 점수 ${res.score} - 고점 낮아짐, 알림 안 보냄 (${res.lowerHigh.note})`);
+      return;
+    }
+    // [2026-12-14] lowerLow.block: the same for a detection while the lows are still falling (L1 > L2 > current low)
+    if (res.lowerLow?.blocked) {
+      try {
+        logDetection(info, false, 'lower_low');
+      } catch (e) {
+        this.d.log(`[rebound] 감지 기록 실패: ${(e as Error).message}`);
+      }
+      this.d.log(`[rebound] 감지 ${name}(${code}) 봉 ${hhmm(res.snap.t)} 점수 ${res.score} - 저점 낮아짐, 알림 안 보냄 (${res.lowerLow.note})`);
       return;
     }
     // [2026-11-25] switched off while this pass was running (control tab 반등 알림 / settings, Codex review): recorded, not alerted

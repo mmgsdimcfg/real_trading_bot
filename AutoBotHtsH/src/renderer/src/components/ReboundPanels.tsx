@@ -21,7 +21,7 @@ import { PriceChart } from './PriceChart';
 import { normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
 import type { Bar } from '../../../shared/price';
 import type { ChartRes } from '../../../shared/market';
-import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel } from '../../../shared/rebound';
+import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, lowerLowLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel } from '../../../shared/rebound';
 import type { KakaoState, ReboundHistoryItem } from '../../../preload/index';
 import type { Quote } from '../../../shared/kis';
 import { probBuckets } from '../../../bot/shared/paper';
@@ -381,14 +381,23 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
                 classic
               );
             })()}
-            {cur.res.lowerHigh && (
+            {(cur.res.lowerHigh || cur.res.lowerLow) && (
               <>
                 <h4>추세 구조</h4>
                 <ul>
-                  <li className={cur.res.lowerHigh.state === 'lh' ? 'warn' : cur.res.lowerHigh.state === 'no' ? 'ok' : 'no'}>
-                    <b>{cur.res.lowerHigh.state === 'lh' ? '!' : cur.res.lowerHigh.state === 'no' ? '✓' : '·'}</b> {lowerHighLabel(cur.res.lowerHigh)}{' '}
-                    <span className="muted">{cur.res.lowerHigh.note}</span>
-                  </li>
+                  {cur.res.lowerHigh && (
+                    <li className={cur.res.lowerHigh.state === 'lh' ? 'warn' : cur.res.lowerHigh.state === 'no' ? 'ok' : 'no'}>
+                      <b>{cur.res.lowerHigh.state === 'lh' ? '!' : cur.res.lowerHigh.state === 'no' ? '✓' : '·'}</b> {lowerHighLabel(cur.res.lowerHigh)}{' '}
+                      <span className="muted">{cur.res.lowerHigh.note}</span>
+                    </li>
+                  )}
+                  {/* [2026-12-14] lower lows (missing in items from before it) */}
+                  {cur.res.lowerLow && (
+                    <li className={cur.res.lowerLow.state === 'll' ? 'warn' : cur.res.lowerLow.state === 'no' ? 'ok' : 'no'}>
+                      <b>{cur.res.lowerLow.state === 'll' ? '!' : cur.res.lowerLow.state === 'no' ? '✓' : '·'}</b> {lowerLowLabel(cur.res.lowerLow)}{' '}
+                      <span className="muted">{cur.res.lowerLow.note}</span>
+                    </li>
+                  )}
                 </ul>
               </>
             )}

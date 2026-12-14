@@ -169,6 +169,13 @@ export interface ReboundConfig {
     minDropPct: number;
     /** ... and at least this many KRX ticks lower */
     minTicks: number;
+    /** [2026-12-14] a single bar's wick sticking out above its own body and both neighbours is cut (cutSpikes) before the highs
+     *  (and the lows of lowerLow) are compared */
+    spikeCut: boolean;
+  };
+  /** [2026-12-14] lower lows check (same swing rule, window and steps as lowerHigh): block = no alert for 'll' (detection logged) */
+  lowerLow: {
+    block: boolean;
   };
   /** [2026-11-25] the extra setups (see the update log); enabled = master switch, each has its own `on` */
   setups: {
@@ -295,7 +302,8 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   macd: { oscRising: 3 },
   angle: { lag: 3, k: 10, min: 14 },
   bonus: { minScore: 2, adxTroughBars: 4, adxDropMin: 2, maNearPct: 0.2, macdZeroPct: 0.05, macdZeroBars: 3 },
-  lowerHigh: { block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2 },
+  lowerHigh: { block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2, spikeCut: true },
+  lowerLow: { block: true }, // [2026-12-14] (user 2026-12-14) lower lows -> no rebound alert
   poll: { delaySec: 2, days: 2, gapMs: 150, tabReloadSec: 300, retries: 3, backoffMs: 500 },
   setups: {
     enabled: true, // [2026-12-04] (user 2026-12-04) the extra setups on; of the kinds only V자 반전 is off by default
@@ -442,6 +450,22 @@ export interface LowerHigh {
   note: string;
 }
 
+/** [2026-12-14] lower lows check of a detection */
+export interface LowerLow {
+  /** 'll' L1 > L2 > Lc (lows still falling), 'no' not lower, 'na' not judged (fewer than two swing lows, no plunge) */
+  state: 'll' | 'no' | 'na';
+  /** epoch ms / price of the two swing lows before the plunge (older first) */
+  l1t?: number;
+  l1?: number;
+  l2t?: number;
+  l2?: number;
+  /** lowest low from the plunge bar to the judged bar */
+  lc?: number;
+  /** lowerLow.block is on and this one is not alerted ('ll') */
+  blocked: boolean;
+  note: string;
+}
+
 export interface ReboundResult {
   /** every required condition holds, the score reaches bonus.minScore and the bar is not in a session edge */
   hit: boolean;
@@ -455,6 +479,8 @@ export interface ReboundResult {
   snap: ReboundSnapshot;
   /** [2026-11-24] lower highs check (missing in history items from before it) */
   lowerHigh?: LowerHigh;
+  /** [2026-12-14] lower lows check (missing in history items from before it) */
+  lowerLow?: LowerLow;
   /** [2026-12-04] 단계 판단 (missing in older history items / when stage.on is off) */
   stages?: Record<StageKey, Check>;
   /** [2026-11-25] the extra setups' checks (missing in older history items) */
@@ -714,51 +740,132 @@ export function lowerHighLabel(x: LowerHigh | undefined): string {
   return x.state === 'lh' ? '고점 낮아짐 (우하향)' : x.state === 'no' ? '고점 낮아짐 아님' : '고점 판정 불가';
 }
 
+export function lowerLowLabel(x: LowerLow | undefined): string {
+  if (!x) return '-';
+  return x.state === 'll' ? '저점 낮아짐 (우하향)' : x.state === 'no' ? '저점 낮아짐 아님' : '저점 판정 불가';
+}
+
+/**
+ * [2026-12-14] (user 2026-12-14, 129920 12:59: "현재 10,890" was one bar's wick) Highs / lows with single-bar spikes cut, for
+ * bars[0..i]: a bar whose high is above its own body (max(open, close)) and above the highs of the bar before and after it (bars[i]:
+ * the bar before only - the next one is not there yet) counts with the highest of those instead; the same downwards for lows. No
+ * threshold: only a lone wick sticking out of its neighbours is cut, a move that two bars make is kept.
+ */
+export function cutSpikes(bars: Bar[], i: number): { hi: number[]; lo: number[] } {
+  const hi: number[] = [];
+  const lo: number[] = [];
+  for (let k = 0; k <= i; k++) {
+    const b = bars[k];
+    const nh = [Math.max(b.o, b.c)];
+    const nl = [Math.min(b.o, b.c)];
+    if (k > 0) {
+      nh.push(bars[k - 1].h);
+      nl.push(bars[k - 1].l);
+    }
+    if (k < i) {
+      nh.push(bars[k + 1].h);
+      nl.push(bars[k + 1].l);
+    }
+    const mh = Math.max(...nh);
+    const ml = Math.min(...nl);
+    hi.push(k > 0 && b.h > mh ? mh : b.h);
+    lo.push(k > 0 && b.l < ml ? ml : b.l);
+  }
+  return { hi, lo };
+}
+
+/** the swing points of the judged bar's own day and session window before the plunge (shared by lowerHighs / lowerLows): indices of
+ *  runs of equal values (the last bar stands for it) above (`up`) / below the pivotBars bars on each side, centred within rangeBars */
+function swings(bars: Bar[], v: number[], i: number, pj: number, cfg: ReboundConfig, up: boolean): number[] | string {
+  const c = cfg.lowerHigh;
+  const L = Math.max(1, Math.round(c.pivotBars));
+  const day = kstDayOf(bars[i].t);
+  const ses = sessionIdx(cfg, bars[i].t);
+  if (ses < 0) return '운영 시간 밖 봉'; // (Codex 2026-11-24) bars between the windows are not one session
+  let s0 = i;
+  while (s0 > 0 && kstDayOf(bars[s0 - 1].t) === day && sessionIdx(cfg, bars[s0 - 1].t) === ses) s0--;
+  const piv: number[] = [];
+  const lo = Math.max(s0, i - Math.max(1, Math.round(c.rangeBars)));
+  const beyond = (x: number, ref: number) => (up ? x < ref : x > ref);
+  for (let a = s0 + L; a < pj; a++) {
+    let b = a;
+    while (b + 1 < pj && v[b + 1] === v[a]) b++;
+    const h = v[a];
+    let ok = b >= lo && b + L <= i;
+    for (let k = a - L; ok && k < a; k++) ok = beyond(v[k], h);
+    for (let k = b + 1; ok && k <= b + L; k++) ok = beyond(v[k], h);
+    if (ok) piv.push(b);
+    a = b;
+  }
+  return piv;
+}
+
 /**
  * [2026-11-24] Lower highs before a rebound (see the update log): bars[i] = the judged bar, pj = the plunge bar, rsiS = RSI series.
+ * [2026-12-14] with lowerHigh.spikeCut the current high (after the plunge) is taken from cutSpikes - a lone wick does not make it;
+ *   H1 / H2 stay the raw swing highs (pivotBars on each side already make them a structure, and a swing high is often one bar)
  */
 export function lowerHighs(bars: Bar[], i: number, pj: number, cfg: ReboundConfig, rsiS: Series): LowerHigh {
   const c = cfg.lowerHigh;
   const na = (note: string): LowerHigh => ({ state: 'na', div: false, blocked: false, note });
   if (pj < 0) return na('급락 없음 - 판정 안 함');
   if (i < 1 || pj >= i) return na('급락 뒤 봉 없음');
-  const L = Math.max(1, Math.round(c.pivotBars));
-  // the judged bar's own day and session window
-  const day = kstDayOf(bars[i].t);
-  const ses = sessionIdx(cfg, bars[i].t);
-  if (ses < 0) return na('운영 시간 밖 봉'); // (Codex 2026-11-24) bars between the windows are not one session
-  let s0 = i;
-  while (s0 > 0 && kstDayOf(bars[s0 - 1].t) === day && sessionIdx(cfg, bars[s0 - 1].t) === ses) s0--;
-  const piv: number[] = [];
-  const lo = Math.max(s0, i - Math.max(1, Math.round(c.rangeBars)));
-  for (let a = s0 + L; a < pj; a++) {
-    // a run of equal highs a..b (the last bar stands for it)
-    let b = a;
-    while (b + 1 < pj && bars[b + 1].h === bars[a].h) b++;
-    const h = bars[a].h;
-    let ok = b >= lo && b + L <= i;
-    for (let k = a - L; ok && k < a; k++) ok = bars[k].h < h;
-    for (let k = b + 1; ok && k <= b + L; k++) ok = bars[k].h < h;
-    if (ok) piv.push(b);
-    a = b;
-  }
+  const H = bars.slice(0, i + 1).map((b) => b.h);
+  const Hc = c.spikeCut ? cutSpikes(bars, i).hi : H;
+  const piv = swings(bars, H, i, pj, cfg, true);
+  if (typeof piv === 'string') return na(piv);
   if (piv.length < 2) return na(`급락 전 전고점 ${piv.length}개 (2개 필요)`);
   const k1 = piv[piv.length - 2];
   const k2 = piv[piv.length - 1];
-  const h1 = bars[k1].h;
-  const h2 = bars[k2].h;
+  const h1 = H[k1];
+  const h2 = H[k2];
   let hc = -Infinity;
-  for (let k = pj + 1; k <= i; k++) hc = Math.max(hc, bars[k].h);
+  for (let k = pj + 1; k <= i; k++) hc = Math.max(hc, Hc[k]);
   const lower = (a: number, b: number) => a > b && ((a - b) / a) * 100 >= c.minDropPct && b <= ticksDown(a, c.minTicks);
   const lh = lower(h1, h2) && lower(h2, hc);
   let sl = -1;
   for (let k = k1 + 1; k < k2; k++) if (sl < 0 || bars[k].l < bars[sl].l) sl = k;
   const div = sl >= 0 && bars[pj].l < bars[sl].l && isNum(rsiS[pj]) && isNum(rsiS[sl]) && rsiS[pj] > rsiS[sl];
   const blocked = c.block && lh && !(c.divExempt && div);
-  const seq = `${hhmm(bars[k1].t)} ${won(h1)} → ${hhmm(bars[k2].t)} ${won(h2)} → 현재 ${won(hc)}`;
+  let kr = pj + 1; // the raw highest high after the plunge: named when the cut left it out
+  for (let k = pj + 1; k <= i; k++) if (bars[k].h > bars[kr].h) kr = k;
+  const cut = bars[kr].h > hc ? ` (${hhmm(bars[kr].t)} 돌출 고가 ${won(bars[kr].h)} 제외)` : '';
+  const seq = `${hhmm(bars[k1].t)} ${won(h1)} → ${hhmm(bars[k2].t)} ${won(h2)} → 현재 ${won(hc)}${cut}`;
   const dv = div ? `, RSI 상승 다이버전스 (${f1(rsiS[sl])} → ${f1(rsiS[pj])})` : '';
   const tail = blocked ? ' - 알림 안 보냄' : lh && c.block && div && c.divExempt ? ' - 다이버전스라 알림' : '';
   return { state: lh ? 'lh' : 'no', h1t: bars[k1].t, h1, h2t: bars[k2].t, h2, hc, div, blocked, note: `${seq}${dv}${tail}` };
+}
+
+/**
+ * [2026-12-14] (user 2026-12-14) Lower lows before a rebound - the same structure as lowerHighs, downwards: the last two swing lows
+ * before the plunge bar (L1, L2; same pivotBars / rangeBars / day and session window) and the lowest low from the plunge bar to the
+ * judged bar (Lc). L1 > L2 > Lc, each step at least lowerHigh.minDropPct % and minTicks KRX ticks lower = 'll' (the lows are still
+ * falling). With lowerHigh.spikeCut Lc is taken from cutSpikes (L1 / L2 stay raw, as in lowerHighs). blocked = lowerLow.block and 'll'.
+ */
+export function lowerLows(bars: Bar[], i: number, pj: number, cfg: ReboundConfig): LowerLow {
+  const c = cfg.lowerHigh;
+  const na = (note: string): LowerLow => ({ state: 'na', blocked: false, note });
+  if (pj < 0) return na('급락 없음 - 판정 안 함');
+  if (i < 1 || pj >= i) return na('급락 뒤 봉 없음');
+  const Lw = bars.slice(0, i + 1).map((b) => b.l);
+  const Lc = c.spikeCut ? cutSpikes(bars, i).lo : Lw;
+  const piv = swings(bars, Lw, i, pj, cfg, false);
+  if (typeof piv === 'string') return na(piv);
+  if (piv.length < 2) return na(`급락 전 전저점 ${piv.length}개 (2개 필요)`);
+  const k1 = piv[piv.length - 2];
+  const k2 = piv[piv.length - 1];
+  const l1 = Lw[k1];
+  const l2 = Lw[k2];
+  let lc = Infinity;
+  for (let k = pj; k <= i; k++) lc = Math.min(lc, Lc[k]);
+  const lower = (a: number, b: number) => a > b && ((a - b) / a) * 100 >= c.minDropPct && b <= ticksDown(a, c.minTicks);
+  const ll = lower(l1, l2) && lower(l2, lc);
+  const blocked = cfg.lowerLow.block && ll;
+  let kr = pj;
+  for (let k = pj; k <= i; k++) if (bars[k].l < bars[kr].l) kr = k;
+  const cut = bars[kr].l < lc ? ` (${hhmm(bars[kr].t)} 돌출 저가 ${won(bars[kr].l)} 제외)` : '';
+  const seq = `${hhmm(bars[k1].t)} ${won(l1)} → ${hhmm(bars[k2].t)} ${won(l2)} → 현재 ${won(lc)}${cut}`;
+  return { state: ll ? 'll' : 'no', l1t: bars[k1].t, l1, l2t: bars[k2].t, l2, lc, blocked, note: `${seq}${blocked ? ' - 알림 안 보냄' : ''}` };
 }
 
 /**
@@ -1230,6 +1337,7 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
   const required = COND_KEYS.every((k) => conds[k].ok);
   const score = BONUS_KEYS.filter((k) => bonus[k].ok).length;
   const lowerHigh = lowerHighs(bars, i, pj, cfg, R.rsi);
+  const lowerLow = lowerLows(bars, i, pj, cfg);
   const stages = cfg.stage.on && i >= 1 ? detectStages(bars, cfg, R, M, ma5, ma20, V) : undefined;
   const stageOk = !!stages && STAGE_KEYS.every((k) => stages[k].ok);
   // [2026-12-04] stage.require: the classic detection needs all three stages too
@@ -1247,6 +1355,7 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     bonus,
     snap,
     lowerHigh: setup ? { ...lowerHigh, blocked: false } : lowerHigh, // the lower-highs block belongs to the classic plunge
+    lowerLow: setup ? { ...lowerLow, blocked: false } : lowerLow, // [2026-12-14] so does the lower-lows block
     ...(setups ? { setups } : {}),
     ...(setup ? { setup } : {}),
     ...(stages ? { stages } : {}),

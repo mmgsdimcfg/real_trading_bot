@@ -3,6 +3,8 @@
  * - [2026-11-24] type=test - Lower highs (downtrend) check of the rebound detector (shared/rebound.ts lowerHighs, user 2026-11-24):
  *   H1 > H2 > Hc with the % and tick thresholds, equal-high runs, the day / session limit, the RSI divergence, block / divExempt, and
  *   the reference case 448900 2026-11-20 14:55 (a real rebound under lower highs, kept by the divergence exemption)
+ * - [2026-12-14] type=test - the synthetic scenes test the structure with lowerHigh.spikeCut off (their current high is one bar);
+ *   448900: the current high is 38,550 now - 14:46's 38,700 is a lone wick (body 38,550, neighbours 38,350 / 38,450)
  */
 
 import { describe, expect, it } from 'vitest';
@@ -29,7 +31,8 @@ function scene(o: { h1?: number; h2?: number; hc?: number; t0?: number; h1Run?: 
   bars[44].h = o.hc ?? 10200;
   return bars;
 }
-const cfgOf = (lh: Partial<ReboundConfig['lowerHigh']> = {}) => mergeConfig({ ...REBOUND_DEFAULTS, lowerHigh: { ...REBOUND_DEFAULTS.lowerHigh, ...lh } });
+const cfgOf = (lh: Partial<ReboundConfig['lowerHigh']> = {}) =>
+  mergeConfig({ ...REBOUND_DEFAULTS, lowerHigh: { ...REBOUND_DEFAULTS.lowerHigh, spikeCut: false, ...lh } });
 const flatRsi = (n: number) => Array.from({ length: n }, () => 50);
 
 describe('lowerHighs', () => {
@@ -151,7 +154,7 @@ describe('lowerHighs', () => {
   });
 
   it('the defaults: shown only, divergence exempt, 5 bars, 150 bars, 0.2 %, 2 ticks', () => {
-    expect(REBOUND_DEFAULTS.lowerHigh).toEqual({ block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2 });
+    expect(REBOUND_DEFAULTS.lowerHigh).toEqual({ block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2, spikeCut: true });
   });
 });
 
@@ -162,7 +165,8 @@ describe('reference case 448900 2026-11-20 14:55 (a real rebound)', () => {
   it('is under lower highs but has the RSI divergence', () => {
     const r = replay(ref, REBOUND_DEFAULTS, T('14:55'), T('14:55'))[0];
     expect(r.res.hit).toBe(true);
-    expect(r.res.lowerHigh).toMatchObject({ state: 'lh', h1: 39050, h2: 38800, hc: 38700, div: true, blocked: false });
+    expect(r.res.lowerHigh).toMatchObject({ state: 'lh', h1: 39050, h2: 38800, hc: 38550, div: true, blocked: false });
+    expect(r.res.lowerHigh?.note).toContain('14:46 돌출 고가 38,700 제외');
   });
 
   it('block on: still alerted thanks to the divergence; without the exemption it is held back', () => {

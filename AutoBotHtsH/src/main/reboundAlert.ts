@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-14] type=feat (lower lows check (user 2026-12-14): the popup's "추세 구조" also lists 저점 낮아짐 / 아님 / 판정 불가 with
+//   L1 -> L2 -> current low; CSV columns lower_low, ll_l1_time, ll_l1, ll_l2_time, ll_l2, ll_lc at the end - a day file written by
+//   the older layout goes on in detections_YYYYMMDD_2.csv)
 // - [2026-12-04] type=feat (the setup list of a popup shows the kinds the detection has checks for - 모멘텀 전환 (참고) is new)
 // - [2026-11-21] type=feat (Rebound alerts (user 2026-11-21): a small always-on-top window per detection, stacked from the bottom-right
 //   corner of the primary screen (a new column to the left when a column is full), shown without taking the focus. The page is plain
@@ -14,7 +17,7 @@
 import { app, BrowserWindow, screen, shell } from 'electron';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'fs';
 import { join } from 'path';
-import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel, type ReboundConfig, type ReboundResult } from '../shared/rebound';
+import { BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, lowerLowLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel, type ReboundConfig, type ReboundResult } from '../shared/rebound';
 
 export interface AlertInfo {
   code: string;
@@ -40,12 +43,15 @@ const CSV_HEAD = [
   'kind', 'setup_note',
   // [2026-11-27] bars in a row on the same side of VWAP up to the judged bar (+ above / - below)
   'vwap_hold_bars',
+  // [2026-12-14] lower lows check: state ll / no / na, L1 / L2 / Lc
+  'lower_low', 'll_l1_time', 'll_l1', 'll_l2_time', 'll_l2', 'll_lc',
 ];
 const n = (x: number | undefined, d = 2) => (x === undefined || !Number.isFinite(x) ? '' : Number(x.toFixed(d)).toString());
 
 export function csvRow(a: AlertInfo, alerted: boolean, suppressed = ''): string {
   const s = a.res.snap;
   const lh = a.res.lowerHigh;
+  const ll = a.res.lowerLow;
   const f = [
     kst(a.at).slice(0, 19).replace('T', ' '), hhmm(s.t), a.code, a.name.replace(/[",\r\n]/g, ' '), alerted ? '1' : '0', String(a.res.score),
     COND_KEYS.filter((k) => a.res.conds[k].ok).join(' '), BONUS_KEYS.filter((k) => a.res.bonus[k].ok).join(' '),
@@ -55,6 +61,7 @@ export function csvRow(a: AlertInfo, alerted: boolean, suppressed = ''): string 
     lh ? (lh.div ? '1' : '0') : '', suppressed,
     a.res.setup ?? 'classic', a.res.setup ? (a.res.setups?.[a.res.setup]?.note ?? '').replace(/[",\r\n]/g, ' ') : '',
     n(s.vwapHold, 0),
+    ll?.state ?? '', ll?.l1t === undefined ? '' : hhmm(ll.l1t), n(ll?.l1, 0), ll?.l2t === undefined ? '' : hhmm(ll.l2t), n(ll?.l2, 0), n(ll?.lc, 0),
   ];
   return f.join(',');
 }
@@ -129,7 +136,7 @@ footer{padding:3px 8px;color:#737985;font-size:11px;border-top:1px solid #2c3038
 ${a.res.setups ? `<h2>추가 유형${a.res.setup ? ` - 감지: ${esc(SETUP_LABEL[a.res.setup])}` : ''}</h2><ul>${setupKeysOf(a.res.setups).map((k) => `<li class="wrap ${a.res.setups![k].ok ? 'ok' : 'no'}" title="${esc(a.res.setups![k].note)}"><b>${a.res.setups![k].ok ? '✓' : '·'}</b> ${esc(SETUP_LABEL[k])}<i>${esc(a.res.setups![k].note)}</i></li>`).join('')}</ul>` : ''}
 ${a.res.setup ? '<details><summary>바닥 반등 초입 조건 (이번 감지에 쓰이지 않음)</summary>' : ''}<h2>필수 조건</h2><ul>${COND_KEYS.map((k) => li(a.res.conds[k].ok, COND_LABEL[k], a.res.conds[k].note)).join('')}</ul>
 <h2>가점 ${a.res.score}점 (기준 ${Math.min(minScore, BONUS_KEYS.length)}점)</h2><ul>${BONUS_KEYS.map((k) => li(a.res.bonus[k].ok, BONUS_LABEL[k], a.res.bonus[k].note)).join('')}</ul>${a.res.setup ? '</details>' : ''}
-${a.res.lowerHigh ? `<h2>추세 구조</h2><ul><li class="wrap ${a.res.lowerHigh.state === 'lh' ? 'warn' : a.res.lowerHigh.state === 'no' ? 'ok' : 'no'}" title="${esc(a.res.lowerHigh.note)}"><b>${a.res.lowerHigh.state === 'lh' ? '!' : a.res.lowerHigh.state === 'no' ? '✓' : '·'}</b> ${esc(lowerHighLabel(a.res.lowerHigh))}<i>${esc(a.res.lowerHigh.note)}</i></li></ul>` : ''}
+${a.res.lowerHigh || a.res.lowerLow ? `<h2>추세 구조</h2><ul>${a.res.lowerHigh ? `<li class="wrap ${a.res.lowerHigh.state === 'lh' ? 'warn' : a.res.lowerHigh.state === 'no' ? 'ok' : 'no'}" title="${esc(a.res.lowerHigh.note)}"><b>${a.res.lowerHigh.state === 'lh' ? '!' : a.res.lowerHigh.state === 'no' ? '✓' : '·'}</b> ${esc(lowerHighLabel(a.res.lowerHigh))}<i>${esc(a.res.lowerHigh.note)}</i></li>` : ''}${a.res.lowerLow ? `<li class="wrap ${a.res.lowerLow.state === 'll' ? 'warn' : a.res.lowerLow.state === 'no' ? 'ok' : 'no'}" title="${esc(a.res.lowerLow.note)}"><b>${a.res.lowerLow.state === 'll' ? '!' : a.res.lowerLow.state === 'no' ? '✓' : '·'}</b> ${esc(lowerLowLabel(a.res.lowerLow))}<i>${esc(a.res.lowerLow.note)}</i></li>` : ''}</ul>` : ''}
 ${a.res.stages ? `<h2>단계 판단 (낌새 → 확인 → 추세) ${esc(stageSummary(a.res.stages))}</h2><ul>${STAGE_KEYS.map((k) => `<li class="wrap ${a.res.stages![k].ok ? 'ok' : 'no'}" title="${esc(a.res.stages![k].note)}"><b>${a.res.stages![k].ok ? '✓' : '·'}</b> ${esc(STAGE_LABEL[k])}<i>${esc(a.res.stages![k].note)}</i></li>`).join('')}</ul>` : ''}
 <h2>지표</h2><table>
 ${row('RSI / 시그널', `${num(s.rsi)} / ${num(s.rsiSignal)}`)}

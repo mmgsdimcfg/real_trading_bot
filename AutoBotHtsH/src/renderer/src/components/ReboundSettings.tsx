@@ -182,7 +182,7 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
   },
   {
     // [2026-11-24] lower highs (downtrend) check
-    title: '추세 구조 (고점 낮아짐 확인)',
+    title: '추세 구조 (고점·저점 낮아짐 확인)',
     note: '급락 전 두 전고점(H1, H2)과 반등 고점이 차례로 낮으면(H1 > H2 > 현재) "고점 낮아짐"으로 팝업·히스토리·감지 기록에 표시합니다. "알림 안 보냄"을 켜면 이 경우 알림을 보내지 않고 감지 기록에만 남깁니다 (재알림 대기 시간도 쓰지 않음).',
     sections: [{ title: '고점 낮아짐', desc: 'H1 > H2 > 현재 고점이면 표시', fields: [
         { path: 'lowerHigh.block', label: '고점 낮아짐이면 알림 안 보냄', kind: 'bool', hint: '끄면 표시만 합니다 (기본)' },
@@ -191,6 +191,10 @@ const GROUPS: { title: string; note?: string; sections: Section[] }[] = [
         { path: 'lowerHigh.rangeBars', label: '전고점 찾는 범위', unit: '봉 (같은 날·같은 장)' },
         { path: 'lowerHigh.minDropPct', label: '낮아짐으로 보는 최소 차이', unit: '% 이상', hint: 'H1 -> H2, H2 -> 현재 고점 각각' },
         { path: 'lowerHigh.minTicks', label: '그리고 최소 호가 차이', unit: '틱 이상' },
+        // [2026-12-14] (user 2026-12-14) a lone wick is not a high / low
+        { path: 'lowerHigh.spikeCut', label: '한 봉만 튄 꼬리(돌출)는 고점·저점에서 제외', kind: 'bool', hint: '꼬리가 자기 몸통과 앞뒤 봉의 고가(저가)를 모두 넘으면 그 셋 중 가장 높은(낮은) 값으로 봅니다' },
+    ] }, { title: '저점 낮아짐', desc: '급락 전 두 전저점(L1, L2)과 급락 뒤 저점이 차례로 낮으면(L1 > L2 > 현재) 표시 - 전저점 판정·범위·최소 차이는 위와 같음', fields: [
+        { path: 'lowerLow.block', label: '저점 낮아짐이면 알림 안 보냄', kind: 'bool', hint: '켜면 감지 기록에만 남깁니다 (기본, 재알림 대기 시간도 쓰지 않음)' },
     ] }],
   },
   {

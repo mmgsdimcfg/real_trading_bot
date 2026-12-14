@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v1.1.70_001: 바닥 반등 감시: 급락 뒤 현재 고점·저점에서 한 봉 돌출 꼬리 제외(기본 켬), 저점 낮아짐(L1 > L2 > 현재 저점)이면 알림 안 보냄(기본 켬, 기록만) - 팝업 / CSV / 기록 / 설정 표시",
     "type=fix - v1.1.69_008: Codex 65차 검토 반영: rule_variant 는 Buy 줄 마지막 단어만 읽음 (앞쪽 다른 값이 이기지 않게), 테스트 보강",
     "type=fix - v1.1.69_007: 매매 결과 \"규칙 매매 (미분류)\" 수정: r003 이 Buy 줄 끝에 공백으로 붙이는 rule_variant 를 읽지 못해 실전 규칙 매매가 Normal / Extended 로 나뉘지 않던 문제",
     "type=fix - v1.1.69_006: Codex 43차 검토 반영: scan_date 없을 때 swing null 로 SWING 탭 비움, 이전 숫자 버전 이관(편집 / 삭제 유지), 같은 응답에서 SWING 위치를 다른 탭 생성 뒤 결정",
@@ -398,7 +399,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.69",
+  "version": "1.1.70",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -452,7 +453,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "008",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

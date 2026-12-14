@@ -6,6 +6,7 @@
  *   detected bar re-computed here from their definitions; plunge / crossing / angle / session helpers; config merge; the watcher's
  *   pass with a fake backend and clock (completed bars only, cooldown, CSV, a failing symbol does not stop the pass)
  * - [2026-11-24] type=test - CSV with the lower highs columns (38), an old-layout day file left alone (rows go to _2.csv)
+ * - [2026-12-14] type=test - CSV with the lower lows columns (47)
  */
 
 import { describe, expect, it, vi, beforeAll, afterAll } from 'vitest';
@@ -304,11 +305,14 @@ describe('alert text', () => {
     // [2026-11-24] 30 -> 38: lower_high, lh_h1_time, lh_h1, lh_h2_time, lh_h2, lh_hc, lh_div, suppressed
     // [2026-11-25] 38 -> 40: kind, setup_note
     // [2026-11-27] 40 -> 41: vwap_hold_bars
-    expect(csvRow(a, true).split(',')).toHaveLength(41);
-    expect(csvRow(a, true).split(',').slice(-3, -1)).toEqual(['classic', '']);
+    // [2026-12-14] 41 -> 47: lower_low, ll_l1_time, ll_l1, ll_l2_time, ll_l2, ll_lc
+    expect(csvRow(a, true).split(',')).toHaveLength(47);
+    expect(csvRow(a, true).split(',').slice(38, 40)).toEqual(['classic', '']);
     expect(csvRow(a, false).split(',')[4]).toBe('0');
     const lh: AlertInfo = { ...a, res: { ...a.res, lowerHigh: { state: 'lh', h1t: a.res.snap.t - 1800000, h1: 39050, h2t: a.res.snap.t - 900000, h2: 38800, hc: 38700, div: false, blocked: true, note: 'x' } } };
     expect(csvRow(lh, false, 'lower_high').split(',').slice(30, 38)).toEqual(['lh', hm(a.res.snap.t - 1800000), '39050', hm(a.res.snap.t - 900000), '38800', '38700', '0', 'lower_high']);
+    const ll: AlertInfo = { ...a, res: { ...a.res, lowerLow: { state: 'll', l1t: a.res.snap.t - 1800000, l1: 38500, l2t: a.res.snap.t - 900000, l2: 38300, lc: 38000, blocked: true, note: 'x' } } };
+    expect(csvRow(ll, false, 'lower_low').split(',').slice(37)).toEqual(['lower_low', 'classic', '', '', 'll', hm(a.res.snap.t - 1800000), '38500', hm(a.res.snap.t - 900000), '38300', '38000']);
   });
 
   it('[2026-11-24] a day file in the old layout is left alone - new rows go to detections_YYYYMMDD_2.csv', () => {
@@ -323,8 +327,8 @@ describe('alert text', () => {
     expect(readFileSync(old, 'utf8')).toBe(oldText);
     const rows = readFileSync(join(dir, 'detections_20261121_2.csv'), 'utf8').trim().split('\r\n');
     expect(rows).toHaveLength(3);
-    expect(rows[0].replace(/^﻿/, '').split(',').slice(-5)).toEqual(['lh_div', 'suppressed', 'kind', 'setup_note', 'vwap_hold_bars']);
-    expect(rows[2].split(',').at(-4)).toBe('lower_high');
+    expect(rows[0].replace(/^﻿/, '').split(',').slice(-11)).toEqual(['lh_div', 'suppressed', 'kind', 'setup_note', 'vwap_hold_bars', 'lower_low', 'll_l1_time', 'll_l1', 'll_l2_time', 'll_l2', 'll_lc']);
+    expect(rows[2].split(',').at(-10)).toBe('lower_high');
     // (Codex) _2 in another layout too -> _3; an empty _2 gets the header
     writeFileSync(join(dir, 'detections_20261122.csv'), oldText, 'utf8');
     writeFileSync(join(dir, 'detections_20261122_2.csv'), oldText, 'utf8');
