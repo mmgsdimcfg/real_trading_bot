@@ -5677,8 +5677,12 @@ class TradingAPI:
         # (edge_quantity / edge_avg_price, "직접 보유분은 팔지 않음") - the mix is only noted, once a day per symbol
         for c in r023.edge_codes(st, strategy):
             if r023.edge_quantity(st, c, strategy) > 0 and int(((st.get("codes") or {}).get(c) or {}).get("manual_qty") or 0) > 0:
-                _edge_note(self, c, f"mixed_{strategy}", f"{_sp.tag} {_sym_label(c)} | 직접 매수분 섞임 - {_sp.ko} 는 자기 몫만 "
-                                                         f"관리 (직접 보유분은 팔지 않음), 신규 매수 계속", 86400.0)
+                try:                              # [Codex 60th] once per trading day; a note never changes the answer
+                    _edge_note(self, c, f"mixed_{strategy}_{(now or datetime.now()):%Y%m%d}",
+                               f"{_sp.tag} {_sym_label(c)} | 직접 매수분 섞임 - {_sp.ko} 는 자기 몫만 관리 (직접 보유분은 팔지 않음), "
+                               f"신규 매수 계속", float("inf"))
+                except Exception:
+                    pass
         return ""
 
     def _apply_edge_status(self, code: str, side: str, pending: dict, status: dict, now: datetime) -> None:

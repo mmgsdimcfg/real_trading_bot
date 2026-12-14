@@ -5,8 +5,9 @@ only its own fills; the mix is noted once a day per symbol. No broker call, no f
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -116,9 +117,84 @@ class MixedHoldingNoBlockTest(unittest.TestCase):
         self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.EDGE), "")
         self.assertEqual(self._notes(), [])
 
-    def test_the_block_reason_is_gone_from_the_source(self):
-        src = Path(r003.__file__).read_text(encoding="utf-8")
-        self.assertNotIn('return f"MIXED_HOLDING_', src)
+    def test_noted_once_per_trading_day(self):
+        """[Codex 60th] once per trading day, not once per 24 hours"""
+        api = _api(_state(r023.VWAP))
+        self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+        later = NOW.replace(hour=14, minute=20)
+        with mock.patch.object(r003, "_wall_now", return_value=later):
+            self.assertEqual(api.edge_live_block_reason("005930", later, r023.VWAP), "")
+        self.assertEqual(len(self._notes()), 1)
+        next_day = NOW + timedelta(days=1, hours=-1)                                         # 09:50 the next day
+        with mock.patch.object(r003, "_wall_now", return_value=next_day):
+            self.assertEqual(api.edge_live_block_reason("005930", next_day, r023.VWAP), "")
+        self.assertEqual(len(self._notes()), 2)
+
+    def test_an_unconfirmed_hand_part_neither_blocks_nor_notes(self):
+        api = _api(_state(r023.VWAP, manual=None))
+        self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+        self.assertEqual(self._notes(), [])
+
+    def test_a_failing_note_does_not_change_the_answer(self):
+        api = _api(_state(r023.VWAP))
+        with mock.patch.object(r003, "_edge_note", side_effect=RuntimeError("log")):
+            self.assertEqual(api.edge_live_block_reason("005930", NOW, r023.VWAP), "")
+
+
+@unittest.skipIf(r003 is None, "r003 import failed (broker SDK not available)")
+class MixedHoldingBuyPathTest(unittest.TestCase):
+    """[Codex 60th] the real place_buy_order (the order-time check) with VWAP holding 354320 mixed with 3 shares by hand: another
+    symbol is ordered; 354320 itself is not bought again (the account holds it - has_buy_exposure, unchanged)."""
+
+    def _api(self):
+        api = _api(_state(r023.VWAP))
+        api.cano, api.acnt_prdt_cd = "00000000", "01"
+        api.live_state = {"positions_meta": {}, "traded_today": {"354320"}}
+        api.positions = {"354320": {"quantity": 14, "buy_price": 53_400.0, "current_price": 53_500.0}}
+        api.buy_inflight_codes = set()
+        api.trade_lock_until = {}
+        api._holds_signature = None
+        api._bot_order_window = {"buy": {}, "sell": {}}
+        api.bot_ledger = {}
+        api._fills_dirty, api._fills_next_query = False, None
+        api.last_sell_fill_price, api.last_sell_confirm, api.startup_position_codes = {}, {}, set()
+        return api
+
+    def _buy(self, api, code):
+        lines, sent = [], []
+        with tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(r003, "LIVE_RUNTIME_DIR", Path(t)), \
+                mock.patch.object(r003, "_stop_requested", return_value=False), \
+                mock.patch.object(r003, "log_trade"), mock.patch.object(r003, "_entry_note"), \
+                mock.patch.object(r003, "_log_trade_event_banner"), \
+                mock.patch.object(r003, "log", side_effect=lambda m, *a, **k: lines.append(str(m))), \
+                mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), \
+                mock.patch.object(r001, "VWAP_LIVE_ORDER_KRW", 600_000), mock.patch.object(r001, "VWAP_LIVE_MAX_POSITIONS", 5), \
+                mock.patch.object(r001, "VWAP_LIVE_MAX_ENTRIES_PER_DAY", 20), \
+                mock.patch.object(r001, "VWAP_LIVE_DAILY_LOSS_KRW", 50_000), \
+                mock.patch.object(r003, "_wall_now", return_value=NOW), \
+                mock.patch.object(api, "get_affordable_buy_qty", return_value=50), \
+                mock.patch.object(r003, "get_order_spec", return_value={"exchange": "KRX"}), \
+                mock.patch.object(r003, "_fetch_bid_ask_price", return_value=(10_000.0, 10_050.0)), \
+                mock.patch.object(api, "_order_cash", side_effect=lambda **kw: sent.append(kw) or
+                                  {"rt_cd": "0", "odno": "0000301", "krx_fwdg_ord_orgno": "91"}), \
+                mock.patch.object(api, "persist_live_state"):
+            ok = api.place_buy_order(code, 10_020.0, 50, NOW, False, "regular", buy_detail="VWAP_LIVE x", code_name="S",
+                                     strategy=r023.VWAP)
+        return ok, sent, lines
+
+    def test_another_symbol_is_ordered_while_a_holding_is_mixed(self):
+        ok, sent, lines = self._buy(self._api(), "005930")
+        self.assertTrue(ok)
+        self.assertEqual(len(sent), 1)
+        self.assertFalse([m for m in lines if "MIXED_HOLDING" in m or "매수 안 함" in m])
+        self.assertEqual(sum("직접 매수분 섞임" in m for m in lines), 1)
+
+    def test_the_mixed_symbol_itself_is_not_bought_again(self):
+        ok, sent, lines = self._buy(self._api(), "354320")
+        self.assertFalse(ok)
+        self.assertEqual(sent, [])
+        self.assertTrue(any("BUY_EXPOSURE_ACTIVE" in m for m in lines))
 
 
 if __name__ == "__main__":
