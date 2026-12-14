@@ -4,6 +4,8 @@
 open=10 max=10 with 5 real holdings - every rule buy was skipped from 10:14.
 [Codex 49th] released only after 2 consecutive fresh account reads without the symbol and without an open / unresolved
 order of it; a row that cannot be read counts as present; an order that ends later still lets it go.
+[Codex 50th] only an explicit whole 0 is sold (a missing / fractional quantity is unsure); an unreadable row resets the count
+but keeps watching; a symbol bought today that shows up in the account again is backed again.
 """
 from __future__ import annotations
 
@@ -20,14 +22,24 @@ sys.path.insert(0, str(ROOT / "live_trading"))
 try:
     import r003_trade_live_execute as r003  # noqa: E402
     import r005_buy_conditions as r005  # noqa: E402
-except ImportError:  # broker SDK missing
+except ModuleNotFoundError as _e:  # only the broker SDK may be missing; any other import error fails the run
+    if _e.name not in ("kis_auth", "domestic_stock_functions"):
+        raise
     r003 = None
+
+MISSING = object()
 
 
 def _rows(holdings: dict[str, object], avg: dict[str, object] | None = None) -> pd.DataFrame:
     avg = avg or {}
-    return pd.DataFrame([{"pdno": c, "hldg_qty": q, "pchs_avg_pric": avg.get(c, 1000.0), "prpr": 1000.0,
-                          "prdt_name": f"S{c}", "thdt_buyqty": 0, "thdt_sll_qty": 0} for c, q in holdings.items()])
+    rows = []
+    for c, q in holdings.items():
+        r = {"pdno": c, "hldg_qty": q, "pchs_avg_pric": avg.get(c, 1000.0), "prpr": 1000.0, "prdt_name": f"S{c}",
+             "thdt_buyqty": 0, "thdt_sll_qty": 0}
+        if q is MISSING:
+            r.pop("hldg_qty")
+        rows.append(r)
+    return pd.DataFrame(rows)
 
 
 @unittest.skipIf(r003 is None, "r003 import failed")
@@ -139,6 +151,62 @@ class GoneInflightTest(unittest.TestCase):
         api.buy_inflight_codes.discard("000002")       # the bot's own full exit (pending path) cleared it meanwhile
         self._sync(api, {"000001": 5})
         self.assertEqual(api._gone_exposure_watch, {})
+
+    def test_a_missing_or_fractional_quantity_is_not_zero(self):
+        api = self._api({"000001": 5, "000002": 3})
+        for _ in range(3):
+            self._sync(api, {"000001": 5, "000002": MISSING})                  # pdno without hldg_qty
+        self.assertIn("000002", api.buy_inflight_codes)
+        for _ in range(3):
+            self._sync(api, {"000001": 5, "000002": "2.5"})
+        for _ in range(3):
+            self._sync(api, {"000001": 5, "000002": ""})
+        self.assertIn("000002", api.buy_inflight_codes)
+        self.assertEqual(self._open(api), 2)
+
+    def test_an_unreadable_row_then_two_misses_releases_it(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5, "000002": "bad"})    # positions lose it, the watch starts at 0
+        self.assertNotIn("000002", api.positions)
+        self.assertIn("000002", api._gone_exposure_watch)
+        self._sync(api, {"000001": 5})
+        self.assertIn("000002", api.buy_inflight_codes)
+        self._sync(api, {"000001": 5})
+        self.assertEqual(api.buy_inflight_codes, {"000001"})
+
+    def test_a_reappearing_symbol_needs_two_misses_again(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5})
+        self._sync(api, {"000001": 5})
+        self.assertNotIn("000002", api.buy_inflight_codes)                  # released
+        self._sync(api, {"000001": 5, "000002": 3})                         # back (bought again by hand / a late row)
+        self.assertIn("000002", api.buy_inflight_codes)
+        self._sync(api, {"000001": 5})                                      # one miss
+        self.assertIn("000002", api.buy_inflight_codes)
+        self.assertEqual(self._open(api), 2)
+        self._sync(api, {"000001": 5})
+        self.assertNotIn("000002", api.buy_inflight_codes)
+
+    def test_a_row_missed_by_the_start_up_read_is_backed_when_it_shows(self):
+        api = self._api({"000001": 5})
+        api.live_state["traded_today"].add("000002")                        # bought earlier today, not in the first read
+        self._sync(api, {"000001": 5, "000002": 3})
+        self.assertIn("000002", api.buy_inflight_codes)
+        self._sync(api, {"000001": 5})
+        self.assertEqual(self._open(api), 2)                               # one miss does not free it
+
+    def test_a_holding_not_bought_today_is_not_added(self):
+        api = self._api({"000001": 5})
+        self._sync(api, {"000001": 5, "005930": 19})                        # a long-term holding
+        self.assertNotIn("005930", api.buy_inflight_codes)
+
+    def test_empty_or_failed_reads_between_misses_keep_the_count(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5})
+        self._sync(api, {})                                                 # empty answer: returns before the watch
+        self.assertEqual(api._gone_exposure_watch.get("000002"), 1)
+        self._sync(api, {"000001": 5})
+        self.assertNotIn("000002", api.buy_inflight_codes)
 
     def test_an_empty_account_answer_keeps_everything(self):
         api = self._api({"000001": 5, "000002": 3})

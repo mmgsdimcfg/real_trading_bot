@@ -5304,16 +5304,27 @@ class TradingAPI:
                     acct_today[code] = (int(_tb), int(_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
                 pass
+            # [2026-12-14 Codex 49th / 50th] only an explicit whole-number 0 is a sold symbol; a missing / blank / fractional /
+            # unreadable quantity, or a held row without a readable average price, is "unsure" (present), not 0 shares
+            _q = row.get("hldg_qty")
             try:
-                qty = int(float(row.get("hldg_qty", 0)))
+                _qf = float(_q) if _q is not None and str(_q).strip() != "" else float("nan")
+            except (TypeError, ValueError, OverflowError):
+                _qf = float("nan")
+            if _qf != _qf or _qf in (float("inf"), float("-inf")) or _qf < 0 or _qf != int(_qf):
+                unsure.add(code)
+                continue
+            qty = int(_qf)
+            if qty == 0:
+                continue
+            try:
                 avg_price = float(row.get("pchs_avg_pric", 0))
                 current_price = float(row.get("prpr", avg_price))
             except (TypeError, ValueError, OverflowError):
-                unsure.add(code)                  # [2026-12-14 Codex 49th] a row that cannot be read is not a 0-share answer
+                unsure.add(code)
                 continue
-            if qty <= 0 or avg_price <= 0:
-                if qty > 0:
-                    unsure.add(code)
+            if not avg_price > 0:
+                unsure.add(code)
                 continue
 
             holding_name = str(row.get("prdt_name", "") or "").strip()
@@ -5353,7 +5364,7 @@ class TradingAPI:
 
         gone = [c for c, p in self.positions.items() if c not in updated and int((p or {}).get("quantity", 0) or 0) > 0]
         self.positions = updated
-        self._release_gone_inflight(gone, set(updated) | unsure)
+        self._release_gone_inflight(gone, set(updated), unsure)
         self._acct_today = acct_today
         self._acct_seq = int(getattr(self, "_acct_seq", 0)) + 1   # [Codex 16th] a fresh account read (not a failed / empty one)
         self.__dict__.pop("_acct_stale_since", None)              # [Codex 17th] any fresh read ends the "no account" wait
@@ -5364,27 +5375,39 @@ class TradingAPI:
 
     GONE_EXPOSURE_CONFIRM_SYNCS = 2
 
-    def _release_gone_inflight(self, gone_codes, present) -> None:
+    def _release_gone_inflight(self, gone_codes, held, unsure) -> None:
         """[2026-12-14] (user) A held symbol that left the account outside the bot's own sell path (a direct sell: r003 never
         reaches its full-exit cleanup) stayed in buy_inflight_codes, so has_buy_exposure kept counting it and MAX_OPEN_POSITIONS
         (open_position_count over traded_today) counted 5 sold VWAP symbols on 12-14 - every rule buy was skipped from 10:14.
-        [Codex 49th] Such a symbol is watched (_gone_exposure_watch) from the fresh account read where it went missing and is
-        released only after GONE_EXPOSURE_CONFIRM_SYNCS consecutive fresh reads without it while no order of it is open or
-        unresolved (has_pending_order: pending / order hold / hold-all) - one missing row does not free it, an order that is
-        still working resets the count, and a symbol whose order ends later is still released. `present` = the codes of
-        this read's rows (a row that could not be read counts as present). A buy that was never seen in the account is not
-        watched. traded_today (the same-day re-buy rule) is not touched. Not covered: an empty account answer keeps the
-        previous positions (existing rule above, the account keeps non-bot holdings), so nothing is released there."""
+        [Codex 49th / 50th] On each fresh account read (an empty or failed read returns before this, the counts are kept):
+        - `held` (a readable row with shares): watching ends; a symbol bought today (traded_today) is backed by the account
+          again (buy_inflight_codes), so after a release, a reappearing row or a row missed by the start-up read, the next
+          disappearance again needs the full confirmation.
+        - `gone_codes` (held before, not held now: no row, an explicit 0 or an unreadable row) start being watched
+          (_gone_exposure_watch).
+        - a watched symbol: an unreadable row (`unsure`) or an open / unresolved order of it (has_pending_order: pending /
+          order hold / hold-all) sets its count back to 0; otherwise the count grows and at GONE_EXPOSURE_CONFIRM_SYNCS
+          consecutive reads it leaves buy_inflight_codes. Released by the bot's own exit -> no longer watched.
+        traded_today (the same-day re-buy rule) is not touched. Not covered: an empty account answer keeps the previous
+        positions (existing rule above, the account keeps non-bot holdings), so nothing is released there."""
         inflight = getattr(self, "buy_inflight_codes", None)
+        if inflight is None:
+            return
         watch = self.__dict__.setdefault("_gone_exposure_watch", {})
+        traded = {str(c).zfill(6) for c in ((getattr(self, "live_state", None) or {}).get("traded_today") or ())}
+        for code in held:
+            norm = str(code).zfill(6)
+            watch.pop(norm, None)
+            if norm in traded:
+                inflight.add(norm)
         for code in gone_codes:
             watch.setdefault(str(code).zfill(6), 0)
         for norm in list(watch):
-            if not inflight or norm not in inflight or norm in present:
-                watch.pop(norm, None)             # released by the bot's own exit, or back in the account
+            if norm not in inflight:
+                watch.pop(norm, None)             # released by the bot's own exit
                 continue
-            if self.has_pending_order(norm):
-                watch[norm] = 0                   # an order of it is working / unresolved: count again once it ends
+            if norm in unsure or self.has_pending_order(norm):
+                watch[norm] = 0                   # unreadable row / working order: count again once it is clear
                 continue
             watch[norm] += 1
             if watch[norm] >= self.GONE_EXPOSURE_CONFIRM_SYNCS:
@@ -6282,6 +6305,7 @@ class TradingAPI:
                     f"limit={_reentry_limit(_re_st)} used={int(_re_st.get('used', 0) or 0)}")
         if remaining_qty <= 0:
             self.buy_inflight_codes.discard(str(code).zfill(6))
+            self.__dict__.get("_gone_exposure_watch", {}).pop(str(code).zfill(6), None)   # [Codex 50th] the bot's own exit
             self.startup_position_codes.discard(str(code).zfill(6))
             self.positions.pop(code, None)
             (self.live_state.get("positions_meta") or {}).pop(str(code).zfill(6), None)
@@ -7452,6 +7476,7 @@ class TradingAPI:
             log(f"  [BUY SKIP    ] {_sym_label(code)} | ENTRY_WINDOW_CLOSED_AT_SUBMIT {datetime.now():%H:%M:%S}")
             return False
         self.buy_inflight_codes.add(norm_code)
+        self.__dict__.get("_gone_exposure_watch", {}).pop(norm_code, None)   # [Codex 50th] a new buy starts a new count
         legs: list[dict] = []
         _answer_unknown = False
         for role, leg_qty in legs_spec:
