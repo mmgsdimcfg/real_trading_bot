@@ -1981,12 +1981,6 @@ def _is_today_buy_position(code: str, pos: dict, date_str: str, today_buy_codes:
 # happened in between are taken from the account sync (no order-level confirm - nothing is counted twice).
 ORDER_HOLD_CHECK_SECONDS = 10.0
 ORDER_HOLD_WARN_SECONDS = 300.0
-# [2026-12-14] (user 2026-12-14) a bot order sent without a usable answer: an order of the day's listing placed from 5 s before to
-# this many seconds after the submission (same symbol / side / quantity, the only one) is taken as that order (_adopt_unknown_submits)
-UNKNOWN_SUBMIT_ADOPT_SECONDS = 60
-# [2026-12-14 Codex 67] a hold with such a sell not found yet is not released within this many seconds of the submission (the order
-# may show in the listing a little later than in the open-order list)
-UNKNOWN_SUBMIT_SETTLE_SECONDS = 180
 STOP_ORDER_SETTLE_SECONDS = 40.0   # r003 stop: cancel the bot's open orders and wait for them (r020 / systemd kill after 90 s)
 _ORDER_BLOCKED = {"rt_cd": "1", "msg_cd": "R003HOLD", "msg1": "r003 order blocked (stopping / unresolved order of this symbol)"}
 
@@ -2110,15 +2104,6 @@ def _intent_detail(it: dict) -> dict[str, dict]:
                                       "exchange": str(it.get("exchange") or "KRX")} if it.get("strategy") else {})}}
 
 
-def _unknown_submit(it: dict) -> list[dict]:
-    """[2026-12-14] (user 2026-12-14) a submission without an order number (no usable answer): what finding it in the day's order
-    listing needs - side, quantity, the time it was sent and its strategy ([] when the order number is known)"""
-    if str(it.get("order_no") or "").strip().lstrip("0"):
-        return []
-    return [{"side": it["side"], "qty": int(it.get("quantity", 0) or 0), "submitted_at": str(it.get("submitted_at") or ""),
-             **({"strategy": str(it["strategy"])} if it.get("strategy") else {})}]
-
-
 def _intent_entries(intents: dict[str, dict], pending_orders: dict) -> dict[str, dict]:
     """[2026-11-25] per-code hold entries of the submissions not yet covered by pending_orders (one record per submission)"""
     covered = _pending_order_nos(pending_orders)
@@ -2131,8 +2116,7 @@ def _intent_entries(intents: dict[str, dict], pending_orders: dict) -> dict[str,
         e = {"side": it["side"], "order_nos": [it["order_no"]] if it.get("order_no") else [], "quantity": int(it["quantity"]),
              "qty_by_side": {it["side"]: int(it["quantity"])}, "submitted_at": it.get("submitted_at", ""),
              "submission_unknown": it.get("state") != "accepted",
-             "order_detail": _intent_detail(it),
-             **({"unknown_submits": _unknown_submit(it)} if _unknown_submit(it) else {})}
+             "order_detail": _intent_detail(it)}
         out = _merge_hold_entries(out, {code: e})
     return out
 
@@ -2145,8 +2129,7 @@ def _merge_hold_entries(*sources: dict[str, dict]) -> dict[str, dict]:
         for code, e in (src or {}).items():
             cur = out.get(code)
             if cur is None:
-                out[code] = {**e, "order_nos": list(e.get("order_nos") or []), "qty_by_side": hold_side_qty(e),
-                             **({"unknown_submits": [dict(u) for u in e["unknown_submits"]]} if e.get("unknown_submits") else {})}
+                out[code] = {**e, "order_nos": list(e.get("order_nos") or []), "qty_by_side": hold_side_qty(e)}
                 continue
             if cur.get("side") != e.get("side"):
                 cur["side"] = "both"
@@ -2158,8 +2141,6 @@ def _merge_hold_entries(*sources: dict[str, dict]) -> dict[str, dict]:
             cur["order_nos"] = sorted(set(cur.get("order_nos") or []) | set(e.get("order_nos") or []))
             cur["order_detail"] = {**(cur.get("order_detail") or {}), **(e.get("order_detail") or {})}
             cur["submission_unknown"] = bool(cur.get("submission_unknown") or e.get("submission_unknown"))
-            if e.get("unknown_submits"):          # [2026-12-14] one record per submission, joined
-                cur["unknown_submits"] = list(cur.get("unknown_submits") or []) + [dict(u) for u in e["unknown_submits"]]
     return out
 
 
@@ -4992,81 +4973,6 @@ class TradingAPI:
                 log(f"  [ORDER HOLD  ] {_sym_label(code)} | 체결 장부 저장 실패 - 주문번호 {order_no} 보류 기록, 이 종목 주문 보류")
                 self.save_order_holds_if_changed(today, force=True)
 
-    def _adopt_unknown_submits(self, state: dict, rows: list[dict], today: str) -> None:
-        """[2026-12-14] (user 2026-12-14: 340570 13:43 VWAP 청산 매도 19주가 응답 없이 접수돼 1 / 16 / 2주 체결 -> 셋 다 "직접 매도"로
-        기록돼 VWAP 실현 손익·한도에서 빠짐) a held submission that got no order number: the ONE order of today's listing with the same
-        symbol, side and quantity, no original order (not a modify / cancel), not registered yet and placed from 5 s before to
-        UNKNOWN_SUBMIT_ADOPT_SECONDS after it was sent is that order - it is registered with the submission's strategy, so its fills
-        are the bot's (and the strategy's) from this listing on, and the hold knows its number (it is released when that order is
-        finished; the "assumed filled" deduction of a numberless sell no longer counts it). Two or more candidates: none is taken.
-        Fills an earlier listing already counted as by hand stay so (logged).
-        (Codex 67) SELLS only: a hand order taken for the bot's sell can only make the bot part smaller (it sells less - the same side
-        as the "assumed filled" deduction it replaces); a hand BUY taken for the bot's would let bot_only sells sell the user's shares,
-        so a numberless buy stays unresolved as before. The pending sell of the same submission (exception path) is pointed at the
-        same order."""
-        holds = getattr(self, "order_holds", None) or {}
-        changed = False
-        taken: set[str] = set()
-        for code, hold in holds.items():
-            for u in hold.get("unknown_submits") or []:
-                if u.get("order_no") or u.get("side") != "sell":
-                    continue
-                try:
-                    t0 = datetime.fromisoformat(str(u.get("submitted_at") or ""))
-                except ValueError:
-                    continue
-                if t0.strftime("%Y%m%d") != today:
-                    continue
-                lo = (t0 - timedelta(seconds=5)).strftime("%H%M%S")
-                hi = (t0 + timedelta(seconds=UNKNOWN_SUBMIT_ADOPT_SECONDS)).strftime("%H%M%S")
-                side_cd = "01" if u["side"] == "sell" else "02"
-                qty = int(u.get("qty", 0) or 0)
-                cands = []
-                for r in rows or []:
-                    key = r023.fill_key(r.get("ord_dt", ""), r.get("odno", ""))
-                    if (str(r.get("ord_dt", "")).strip() != today or key in state["registry"] or key in taken
-                            or not str(r.get("odno", "")).strip().lstrip("0")
-                            or str(r.get("pdno", "")).strip().zfill(6) != code
-                            or str(r.get("sll_buy_dvsn_cd", "")).strip() != side_cd
-                            or str(r.get("orgn_odno") or "").strip().lstrip("0")
-                            or qty <= 0 or r023._row_int(r, "ord_qty") != qty):
-                        continue
-                    if lo <= str(r.get("ord_tmd", "")).strip().zfill(6) <= hi:
-                        cands.append((key, r))
-                if len(cands) != 1:
-                    if len(cands) > 1 and not u.get("ambiguous_logged"):
-                        u["ambiguous_logged"] = True
-                        log(f"  [ORDER HOLD  ] {_sym_label(code)} | 응답 없던 봇 {u['side']} {qty}주 - 같은 조건 주문 {len(cands)}건이라 "
-                            f"어느 것인지 몰라 봇 주문으로 잡지 않음 ({', '.join(k for k, _ in cands)})")
-                    continue
-                key, r = cands[0]
-                no = str(r.get("odno", "")).strip()
-                strategy = str(u.get("strategy") or "")
-                if not r023.register_order(state, today, no, code, u["side"], qty, str(u.get("submitted_at") or ""),
-                                           strategy=strategy):
-                    continue
-                taken.add(key)
-                u["order_no"] = no
-                hold["order_nos"] = sorted(set(hold.get("order_nos") or []) | {no})
-                hold["order_detail"] = {**(hold.get("order_detail") or {}), no: {
-                    "date": today, "side": u["side"], "qty": qty,
-                    **({"strategy": strategy, "order_org_no": str(r.get("ord_gno_brno") or ""),
-                        "exchange": str(r.get("excg_id_dvsn_Cd") or r.get("excg_id_dvsn_cd") or "KRX")} if strategy else {})}}
-                changed = True
-                pend = (getattr(self, "pending_orders", None) or {}).get(code)
-                if (isinstance(pend, dict) and pend.get("side") == "sell" and pend.get("submission_unknown")
-                        and not str(pend.get("order_no") or "").strip() and int(pend.get("quantity", 0) or 0) == qty):
-                    # (Codex 67) the exception path also left a pending sell waiting for _reconcile_unknown_sell: the same order
-                    pend.update({"submission_unknown": False, "order_no": no, "order_org_no": str(r.get("ord_gno_brno") or "").strip()})
-                    log(f"  [SEL RSUB ERR] {_sym_label(code)} | 접수 확인 - order_no={no} 추적 재개 (보류 항목과 같은 주문)")
-                prev = int((state.get("applied") or {}).get(key, 0) or 0)
-                log(f"  [ORDER HOLD  ] {_sym_label(code)} | 응답 없던 봇 {u['side']} {qty}주 = 주문 {key} (주문시각 "
-                    f"{str(r.get('ord_tmd', '')).strip()}) - 봇 주문으로 등록" + (f" [{strategy}]" if strategy else "")
-                    + (f", 앞서 직접 체결로 반영된 {prev}주는 그대로" if prev else ""))
-        if changed:
-            self._fills_dirty = True
-            self.save_order_holds_if_changed(today, force=True)
-
     def _refresh_bot_fills(self, now: datetime, force: bool = False, want: bool = False) -> bool:
         """[2026-11-25] apply the day's fills (the bot's orders and, v3, the orders by hand) - while bot orders are unfinished or
         `want` (the account differs from bot + manual), at most every ORDER_HOLD_CHECK_SECONDS unless force. False when the listing
@@ -5091,7 +4997,6 @@ class TradingAPI:
         if rows is None:
             return False
         before = json.dumps(state, sort_keys=True, default=str)
-        self._adopt_unknown_submits(state, rows, today)   # [2026-12-14] before the listing is applied: its fills are the bot's
         early: list = []
         _hand_notes: list = []                  # [2026-11-27] side-strategy shares sold by hand in this listing (record only)
         if (state.get("day_anchor") or {}).get("date") != today:   # [Codex 12th] the ledger before today's fills
@@ -5692,18 +5597,7 @@ class TradingAPI:
         return max(0, int(hold_side_qty(hold).get("sell", 0)) - known)
 
     def _hold_orders_finished(self, hold: dict) -> bool:
-        """[2026-11-25] every registered order of the hold is finished in the fill ledger (its last fills are applied)
-        [2026-12-14 Codex 67] and no numberless sell of it is younger than UNKNOWN_SUBMIT_SETTLE_SECONDS without its order found (the
-        listing may show it later than the open-order list; after that the existing "assumed filled" deduction applies)"""
-        _now = datetime.now()
-        for u in hold.get("unknown_submits") or []:
-            if u.get("side") != "sell" or u.get("order_no"):
-                continue
-            try:
-                if (_now - datetime.fromisoformat(str(u.get("submitted_at") or ""))).total_seconds() < UNKNOWN_SUBMIT_SETTLE_SECONDS:
-                    return False
-            except ValueError:
-                pass
+        """[2026-11-25] every registered order of the hold is finished in the fill ledger (its last fills are applied)"""
         for day, no, _side, _qty in self._hold_orders(hold, datetime.now().strftime("%Y%m%d")):
             e = self._fills["registry"].get(r023.fill_key(day, no))
             if e is not None and (not e.get("terminal") or e.get("baseline")):
@@ -5999,8 +5893,7 @@ class TradingAPI:
         e = {"side": intent["side"], "order_nos": [intent["order_no"]] if intent.get("order_no") else [],
              "quantity": int(intent["quantity"]), "qty_by_side": {intent["side"]: int(intent["quantity"])},
              "submitted_at": intent.get("submitted_at", ""), "submission_unknown": intent.get("state") != "accepted",
-             "order_detail": _intent_detail(intent),
-             **({"unknown_submits": _unknown_submit(intent)} if _unknown_submit(intent) else {})}
+             "order_detail": _intent_detail(intent)}
         self.order_holds[code] = _merge_hold_entries({code: self.order_holds[code]} if code in self.order_holds else {},
                                                      {code: e})[code]
         win = getattr(self, "_bot_order_window", None)
@@ -7297,10 +7190,6 @@ class TradingAPI:
                     rows = rows[rows["orgn_odno"].astype(str).str.strip().str.lstrip("0") == ""]
                 if "odno" in rows.columns:
                     rows = rows[~rows["odno"].astype(str).str.strip().isin(exclude)]
-                if "ord_qty" in rows.columns and int(pending.get("quantity", 0) or 0) > 0:
-                    # [2026-12-14 Codex 67] only an order of the quantity this sell asked for (a hand sell of the symbol is not it)
-                    _oq = pd.to_numeric(rows["ord_qty"], errors="coerce").fillna(-1).astype(int)
-                    rows = rows[_oq == int(pending.get("quantity", 0) or 0)]
                 if not rows.empty:
                     found = rows.sort_values([c for c in ("ord_tmd", "odno") if c in rows.columns]).iloc[-1].to_dict()
         if found is not None:
