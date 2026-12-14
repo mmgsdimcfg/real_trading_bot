@@ -5304,20 +5304,19 @@ class TradingAPI:
                     acct_today[code] = (int(_tb), int(_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
                 pass
-            # [2026-12-14 Codex 49th-52nd] positions are read exactly as before. For the direct-sell exposure watch only, a
-            # row that is not taken as a position and is not an exact whole 0 (_holding_qty) is "unsure": the symbol may still
-            # be held (missing / blank / fractional / unreadable quantity, no readable average price)
-            _qobs = self._holding_qty(row.get("hldg_qty"))
+            # [2026-12-14 Codex 49th-53rd] positions are read exactly as before. For the direct-sell exposure watch only, a
+            # row that is not taken as a position and whose quantity is not an exact 0 (_exact_zero) is "unsure": the symbol
+            # may still be held (missing / blank / fractional / unreadable quantity, no readable average price)
             try:
                 qty = int(float(row.get("hldg_qty", 0)))
                 avg_price = float(row.get("pchs_avg_pric", 0))
                 current_price = float(row.get("prpr", avg_price))
             except (TypeError, ValueError, OverflowError):
-                if _qobs != 0:
+                if not self._exact_zero(row.get("hldg_qty")):
                     unsure.add(code)
                 continue
             if qty <= 0 or avg_price <= 0:
-                if _qobs != 0:
+                if not self._exact_zero(row.get("hldg_qty")):
                     unsure.add(code)
                 continue
 
@@ -5370,19 +5369,17 @@ class TradingAPI:
     GONE_EXPOSURE_CONFIRM_SYNCS = 2
 
     @staticmethod
-    def _holding_qty(raw) -> int | None:
-        """[2026-12-14 Codex 51st] hldg_qty as a whole number >= 0, or None (missing / blank / fractional / unreadable).
-        Parsed as Decimal: a float would turn "1e-400" into 0.0, an explicit 0 it is not."""
+    def _exact_zero(raw) -> bool:
+        """[2026-12-14 Codex 51st / 53rd] hldg_qty is exactly 0 (a sold symbol). Decimal, no float (which turns "1e-400" into
+        0.0) and no integer conversion (a huge exponent such as "1e10000000" must not hold up the account sync)."""
         from decimal import Decimal, InvalidOperation
         if raw is None or isinstance(raw, bool):
-            return None
+            return False
         try:
             d = Decimal(str(raw).strip())
         except (InvalidOperation, ValueError):
-            return None
-        if not d.is_finite() or d < 0 or d != d.to_integral_value():
-            return None
-        return int(d)
+            return False
+        return d.is_finite() and d.is_zero()
 
     def _mark_buy_inflight(self, code: str) -> None:
         """A buy is being submitted: exposure from now on; an old direct-sell watch count does not carry over [Codex 50th]."""

@@ -225,10 +225,35 @@ class GoneInflightTest(unittest.TestCase):
         self._sync(api, {"000001": 5, "000002": "2.5"})                     # as before: int(float()) -> 2 shares
         self.assertEqual(api.positions["000002"]["quantity"], 2)
 
-    def test_the_quantity_is_parsed_exactly(self):
-        q = r003.TradingAPI._holding_qty
-        self.assertEqual([q("19"), q(" 7 "), q("3.0"), q(0), q("0")], [19, 7, 3, 0, 0])
-        self.assertEqual([q(None), q(""), q("2.5"), q("1e-400"), q("-1"), q("nan"), q("inf"), q(True)], [None] * 8)
+    def test_only_an_exact_zero_is_zero(self):
+        z = r003.TradingAPI._exact_zero
+        self.assertEqual([z(0), z("0"), z(" 0 "), z("0.0"), z(0.0)], [True] * 5)
+        self.assertEqual([z(None), z(""), z("2.5"), z("1e-400"), z("-1"), z("nan"), z("inf"), z(True), z("x"),
+                          z("1e10000000")], [False] * 10)
+
+    def test_a_huge_exponent_row_does_not_hold_up_the_sync(self):
+        import time
+        api = self._api({"000001": 5, "000002": 3})
+        t0 = time.perf_counter()
+        self._sync(api, {"000001": 5, "000002": "1e10000000", "000003": 4})
+        self.assertLess(time.perf_counter() - t0, 2.0)
+        self.assertEqual(set(api.positions), {"000001", "000003"})        # the sync finished, the other rows are in
+        self.assertIn("000002", api.buy_inflight_codes)                     # unsure: still counted
+
+    def test_an_order_or_an_unsure_row_after_one_miss_restarts_the_count(self):
+        for between in ("order", "unsure"):
+            api = self._api({"000001": 5, "000002": 3})
+            self._sync(api, {"000001": 5})                                  # miss 1
+            if between == "order":
+                api.pending_orders["000002"] = {"side": "sell"}
+                self._sync(api, {"000001": 5})
+                api.pending_orders.clear()
+            else:
+                self._sync(api, {"000001": 5, "000002": "x"})
+            self._sync(api, {"000001": 5})                                  # miss 1 again (count restarted)
+            self.assertIn("000002", api.buy_inflight_codes, between)
+            self._sync(api, {"000001": 5})                                  # miss 2
+            self.assertNotIn("000002", api.buy_inflight_codes, between)
 
     def test_a_released_symbol_back_as_an_unsure_row_is_backed(self):
         api = self._api({"000001": 5, "000002": 3})
