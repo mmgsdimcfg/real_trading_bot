@@ -750,15 +750,22 @@ export function lowerLowLabel(x: LowerLow | undefined): string {
  * bars[0..i]: a bar whose high is above its own body (max(open, close)) and above the highs of the bar before and after it (bars[i]:
  * the bar before only - the next one is not there yet) counts with the highest of those instead; the same downwards for lows. No
  * threshold: only a lone wick sticking out of its neighbours is cut, a move that two bars make is kept.
+ * (Codex 66) `from`: the first bar of the window looked at - its neighbours are taken inside the window only (the plunge bar's high
+ * must not shield the first rebound bar's wick); bars before `from` are left raw, a bar with no neighbour in the window is not cut.
  */
-export function cutSpikes(bars: Bar[], i: number): { hi: number[]; lo: number[] } {
+export function cutSpikes(bars: Bar[], i: number, from = 0): { hi: number[]; lo: number[] } {
   const hi: number[] = [];
   const lo: number[] = [];
   for (let k = 0; k <= i; k++) {
     const b = bars[k];
+    if (k < from || (k === from && k === i)) {
+      hi.push(b.h);
+      lo.push(b.l);
+      continue;
+    }
     const nh = [Math.max(b.o, b.c)];
     const nl = [Math.min(b.o, b.c)];
-    if (k > 0) {
+    if (k > from) {
       nh.push(bars[k - 1].h);
       nl.push(bars[k - 1].l);
     }
@@ -768,8 +775,8 @@ export function cutSpikes(bars: Bar[], i: number): { hi: number[]; lo: number[] 
     }
     const mh = Math.max(...nh);
     const ml = Math.min(...nl);
-    hi.push(k > 0 && b.h > mh ? mh : b.h);
-    lo.push(k > 0 && b.l < ml ? ml : b.l);
+    hi.push(b.h > mh ? mh : b.h);
+    lo.push(b.l < ml ? ml : b.l);
   }
   return { hi, lo };
 }
@@ -811,7 +818,7 @@ export function lowerHighs(bars: Bar[], i: number, pj: number, cfg: ReboundConfi
   if (pj < 0) return na('급락 없음 - 판정 안 함');
   if (i < 1 || pj >= i) return na('급락 뒤 봉 없음');
   const H = bars.slice(0, i + 1).map((b) => b.h);
-  const Hc = c.spikeCut ? cutSpikes(bars, i).hi : H;
+  const Hc = c.spikeCut ? cutSpikes(bars, i, pj + 1).hi : H;
   const piv = swings(bars, H, i, pj, cfg, true);
   if (typeof piv === 'string') return na(piv);
   if (piv.length < 2) return na(`급락 전 전고점 ${piv.length}개 (2개 필요)`);
@@ -836,6 +843,11 @@ export function lowerHighs(bars: Bar[], i: number, pj: number, cfg: ReboundConfi
   return { state: lh ? 'lh' : 'no', h1t: bars[k1].t, h1, h2t: bars[k2].t, h2, hc, div, blocked, note: `${seq}${dv}${tail}` };
 }
 
+/** (Codex 66) the trend note of a setup hit: the classic-only " - 알림 안 보냄" becomes what happened */
+export function setupNote(note: string, blocked: boolean): string {
+  return blocked ? note.replace(/ - 알림 안 보냄$/, ' - 추가 유형이라 알림') : note;
+}
+
 /**
  * [2026-12-14] (user 2026-12-14) Lower lows before a rebound - the same structure as lowerHighs, downwards: the last two swing lows
  * before the plunge bar (L1, L2; same pivotBars / rangeBars / day and session window) and the lowest low from the plunge bar to the
@@ -848,7 +860,7 @@ export function lowerLows(bars: Bar[], i: number, pj: number, cfg: ReboundConfig
   if (pj < 0) return na('급락 없음 - 판정 안 함');
   if (i < 1 || pj >= i) return na('급락 뒤 봉 없음');
   const Lw = bars.slice(0, i + 1).map((b) => b.l);
-  const Lc = c.spikeCut ? cutSpikes(bars, i).lo : Lw;
+  const Lc = c.spikeCut ? cutSpikes(bars, i, pj).lo : Lw;
   const piv = swings(bars, Lw, i, pj, cfg, false);
   if (typeof piv === 'string') return na(piv);
   if (piv.length < 2) return na(`급락 전 전저점 ${piv.length}개 (2개 필요)`);
@@ -1354,8 +1366,9 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
     conds,
     bonus,
     snap,
-    lowerHigh: setup ? { ...lowerHigh, blocked: false } : lowerHigh, // the lower-highs block belongs to the classic plunge
-    lowerLow: setup ? { ...lowerLow, blocked: false } : lowerLow, // [2026-12-14] so does the lower-lows block
+    // the lower-highs block belongs to the classic plunge; (Codex 66) the note of a setup hit does not say it was held back
+    lowerHigh: setup ? { ...lowerHigh, blocked: false, note: setupNote(lowerHigh.note, lowerHigh.blocked) } : lowerHigh,
+    lowerLow: setup ? { ...lowerLow, blocked: false, note: setupNote(lowerLow.note, lowerLow.blocked) } : lowerLow, // [2026-12-14] so does the lower-lows block
     ...(setups ? { setups } : {}),
     ...(setup ? { setup } : {}),
     ...(stages ? { stages } : {}),

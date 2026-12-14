@@ -7,6 +7,8 @@
  *   pass with a fake backend and clock (completed bars only, cooldown, CSV, a failing symbol does not stop the pass)
  * - [2026-11-24] type=test - CSV with the lower highs columns (38), an old-layout day file left alone (rows go to _2.csv)
  * - [2026-12-14] type=test - CSV with the lower lows columns (47)
+ * - [2026-12-14] type=test - (Codex 66) lowerLow.block in the live watcher: 465480 2026-12-11 12:31 (tests/rebound_465480_20261211.csv)
+ *   logged with alerted 0 / suppressed lower_low and no popup; it starts no cooldown - 12:32 with the block off is alerted
  */
 
 import { describe, expect, it, vi, beforeAll, afterAll } from 'vitest';
@@ -552,5 +554,48 @@ describe('watcher pass - lower highs blocked', () => {
     expect(alerts[0].res.lowerHigh).toMatchObject({ state: 'na', blocked: false });
     const f = rows().at(-1)!.split(',');
     expect([f[1], f[4], f[30], f[37]]).toEqual(['14:55', '1', 'na', '']);
+  });
+});
+
+// [2026-12-14] (Codex 66) lowerLow.block in the live watcher - the same contract as lowerHigh.block above
+describe('watcher pass - lower lows blocked', () => {
+  const ll = parseBars(readFileSync(join(__dirname, 'rebound_465480_20261211.csv'), 'utf8'));
+  let clock = at('12:32', '20261211') + 2000;
+  const alerts: AlertInfo[] = [];
+  const backend = {
+    kind: 'kis',
+    chart: async () => ({ bars: ll.filter((b) => b.t <= clock), name: '인스피언' }),
+    quote: async () => ({ code: '465480', price: 7000, change: 0, changePct: 0, sign: '3' }), // above VWAP: the VWAP gate passes
+  } as unknown as MarketBackend;
+  const watcher = new ReboundWatcher({ backend: () => backend, master: { get: () => undefined, nxtKnown: false }, log: () => undefined, alert: (a) => alerts.push(a), status: () => undefined, now: () => clock });
+  let stamp = Math.floor(Date.now() / 1000) + 20000;
+  const setLl = (block: boolean) => {
+    const cfg = mergeConfig({ ...REBOUND_DEFAULTS, poll: { ...REBOUND_DEFAULTS.poll, gapMs: 0, backoffMs: 1, tabReloadSec: 0 }, lowerLow: { block } });
+    mkdirSync(join(userData, 'rebound'), { recursive: true });
+    writeFileSync(configPath(), JSON.stringify(cfg));
+    stamp += 10;
+    utimesSync(configPath(), stamp, stamp);
+  };
+  const rows = () => {
+    const f = join(userData, 'rebound', 'detections_20261211.csv');
+    return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\r\n').slice(1) : [];
+  };
+
+  it('12:31 under lower lows: logged only (alerted 0, lower_low); 12:32 with the block off: alerted (no cooldown from 12:31)', async () => {
+    mkdirSync(join(userData, 'watchlist'), { recursive: true });
+    writeFileSync(join(userData, 'watchlist', 'watchlist.json'), JSON.stringify({ groups: [{ id: 'g1', name: 'TEST', codes: ['465480'] }], imported: {} }));
+    setLl(true);
+    await watcher.tick();
+    expect(alerts).toHaveLength(0);
+    const r = rows();
+    expect(r).toHaveLength(1);
+    const f = r[0].split(',');
+    expect([f[1], f[4], f[37], f[41], f[46]]).toEqual(['12:31', '0', 'lower_low', 'll', '6110']);
+    setLl(false);
+    clock = at('12:33', '20261211') + 2000;
+    await watcher.tick();
+    expect(alerts.map((a) => hm(a.res.snap.t))).toEqual(['12:32']);
+    expect(alerts[0].res.lowerLow).toMatchObject({ state: 'll', blocked: false });
+    expect(rows().at(-1)!.split(',')[4]).toBe('1');
   });
 });

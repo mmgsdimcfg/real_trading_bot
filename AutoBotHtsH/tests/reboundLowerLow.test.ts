@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cutSpikes, lowerLows, lowerHighs, lowerLowLabel, mergeConfig, REBOUND_DEFAULTS, type ReboundConfig } from '../src/shared/rebound';
+import { cutSpikes, lowerLows, lowerHighs, lowerLowLabel, mergeConfig, REBOUND_DEFAULTS, setupNote, type ReboundConfig } from '../src/shared/rebound';
 import { parseBars, replay } from '../src/shared/reboundReplay';
 import type { Bar } from '../src/shared/price';
 
@@ -38,11 +38,18 @@ describe('cutSpikes', () => {
     const bars = [b(101, 99), b(110, 90, 100, 102), b(103, 98)];
     expect(cutSpikes(bars, 2)).toEqual({ hi: [101, 103, 103], lo: [99, 98, 98] });
   });
-  it('a high two bars share is kept, the first bar is never cut, the last bar has no next bar', () => {
+  it('a high two bars share is kept; the first bar of the window has its next bar only, the last its previous bar only', () => {
     const bars = [b(120, 80), b(110, 99), b(110, 99), b(101, 99), b(115, 85)];
     const r = cutSpikes(bars, 4);
-    expect(r.hi).toEqual([120, 110, 110, 101, 101]);
-    expect(r.lo).toEqual([80, 99, 99, 99, 99]);
+    expect(r.hi).toEqual([110, 110, 110, 101, 101]);
+    expect(r.lo).toEqual([99, 99, 99, 99, 99]);
+  });
+  it('(Codex 66) from: bars before it stay raw, the bar before it is no neighbour, a window of one bar is not cut', () => {
+    // the plunge bar (high 120) must not shield the first rebound bar's wick (115)
+    const bars = [b(120, 80), b(115, 99, 100, 102), b(103, 99)];
+    expect(cutSpikes(bars, 2, 1).hi).toEqual([120, 103, 103]);
+    expect(cutSpikes(bars, 2).hi[1]).toBe(115);   // with the plunge bar as its neighbour it was kept
+    expect(cutSpikes(bars, 2, 2).hi).toEqual([120, 115, 103]);
   });
   it('a wick on the body side of the bar is not cut below the body', () => {
     const bars = [b(101, 99), b(110, 99, 100, 108), b(103, 99)];
@@ -89,6 +96,10 @@ describe('lowerLows', () => {
     expect(lowerLows(b, 45, 35, cfgOf()).note).toContain('09:40 돌출 저가 9,400 제외');
     expect(lowerLows(b, 45, 35, cfgOf({}, { spikeCut: false })).state).toBe('ll');
   });
+  it('(Codex 66) a setup hit is not held back by the trend checks, and its note does not say so', () => {
+    expect(setupNote('09:10 9,800 → 09:25 9,700 → 현재 9,530 - 알림 안 보냄', true)).toBe('09:10 9,800 → 09:25 9,700 → 현재 9,530 - 추가 유형이라 알림');
+    expect(setupNote('09:10 9,800 → 09:25 9,700 → 현재 9,530', false)).toBe('09:10 9,800 → 09:25 9,700 → 현재 9,530');
+  });
   it('the defaults: lower lows block the alert, spikes are cut', () => {
     expect(REBOUND_DEFAULTS.lowerLow).toEqual({ block: true });
     expect(REBOUND_DEFAULTS.lowerHigh.spikeCut).toBe(true);
@@ -97,6 +108,18 @@ describe('lowerLows', () => {
 });
 
 describe('lowerHighs with spikeCut', () => {
+  it('(Codex 66) a wick on the first bar after the plunge is cut too (the plunge bar is not its neighbour)', () => {
+    const bars = scene();
+    bars[10].h = 10500;
+    bars[25].h = 10300;
+    bars[35].h = 10600; // the plunge bar opened high
+    bars[36].h = 10450; // the first rebound bar's lone wick (body 10,050, next 10,100)
+    const flat = Array.from({ length: 46 }, () => 50);
+    const r = lowerHighs(bars, 45, 35, cfgOf(), flat);
+    expect([r.state, r.hc]).toEqual(['lh', 10100]);
+    expect(r.note).toContain('09:36 돌출 고가 10,450 제외');
+  });
+
   it('a lone wick after the plunge is not the current high; H1 / H2 stay raw', () => {
     const bars = scene();
     bars[10].h = 10500;
