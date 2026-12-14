@@ -150,6 +150,19 @@ class GoneInflightTest(unittest.TestCase):
         self.assertIn("000009", api.buy_inflight_codes)
         self.assertEqual(self._open(api), 2)
 
+    def test_a_new_buy_seen_first_as_an_unsure_row_stays_counted(self):
+        # [Codex 54th] filled, its pending closed by the fill ledger, the account row late / unreadable
+        api = self._api({"000001": 5}, pending={"000009": {"side": "buy"}})
+        api.buy_inflight_codes.add("000009")
+        api.live_state["traded_today"].add("000009")
+        self._sync(api, {"000001": 5, "000009": 3}, avg={"000009": 0.0})   # unsure row while the buy is pending
+        api.pending_orders.clear()                                          # the fill closes the pending order
+        for _ in range(3):
+            self._sync(api, {"000001": 5})                                  # the row is late
+        self.assertIn("000009", api.buy_inflight_codes)
+        self.assertEqual(self._open(api), 2)
+        self.assertEqual(api._gone_exposure_watch, {})
+
     def test_a_symbol_the_bot_exits_itself_leaves_the_watch(self):
         api = self._api({"000001": 5, "000002": 3})
         self._sync(api, {"000001": 5})

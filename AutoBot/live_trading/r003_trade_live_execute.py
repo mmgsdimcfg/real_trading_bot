@@ -5395,8 +5395,9 @@ class TradingAPI:
         [Codex 49th / 50th] On each fresh account read (an empty or failed read returns before this, the counts are kept):
         - `held` (a readable row with shares, a position): watching ends. A symbol bought today (traded_today) with a held
           or `unsure` row is backed by the account again (buy_inflight_codes), so after a release, a reappearing row or a
-          row missed by the start-up read, the next disappearance again needs the full confirmation. An `unsure` row is no
-          position (positions are read as before), so its symbol is watched with the count at 0.
+          row missed by the start-up read, the next disappearance again needs the full confirmation. Backed by an `unsure`
+          row (no position: positions are read as before), it is watched with the count at 0; a symbol already in
+          buy_inflight_codes (a new buy) is not.
         - `gone_codes` (held before, not held now: no row, an explicit 0 or an unreadable row) start being watched
           (_gone_exposure_watch).
         - a watched symbol: an unreadable row (`unsure`) or an open / unresolved order of it (has_pending_order: pending /
@@ -5413,10 +5414,13 @@ class TradingAPI:
             norm = str(code).zfill(6)
             if norm in held:
                 watch.pop(norm, None)
-            if norm in traded:
+            if norm in traded and norm not in inflight:
                 inflight.add(norm)                # [Codex 51st] an unsure row is a row too: the symbol bought today is held
-            if norm not in held and norm in inflight:
-                watch.setdefault(norm, 0)         # [Codex 52nd] not a position: watched, so a later disappearance frees it
+                if norm not in held:
+                    # [Codex 52nd / 54th] backed again by an unsure row (no position): watched so a later disappearance
+                    # frees it. A symbol already in buy_inflight_codes (a new buy not yet a position) is not watched here:
+                    # its exposure stays until a position of it disappears or the bot's own paths end it
+                    watch.setdefault(norm, 0)
         for code in gone_codes:
             watch.setdefault(str(code).zfill(6), 0)
         for norm in list(watch):
