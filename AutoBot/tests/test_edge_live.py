@@ -232,7 +232,7 @@ class EdgeLiveTest(unittest.TestCase):
             with mock.patch.object(r003, "EDGE_LIVE_MAX_POSITIONS", 3):
                 self.assertEqual(held.edge_live_block_reason("000660", NOW), "")
                 held._fills["codes"]["005930"]["manual_qty"] = 2                              # bought by hand on top
-                self.assertEqual(held.edge_live_block_reason("000660", NOW), "MIXED_HOLDING_005930")
+                self.assertEqual(held.edge_live_block_reason("000660", NOW), "")    # [2026-12-14] a hand buy no longer blocks
         broken = _api(r023.new_fill_state())
         broken._fills_broken = True
         self.assertEqual(broken.edge_live_block_reason("005930", NOW), "NO_FILL_LEDGER")

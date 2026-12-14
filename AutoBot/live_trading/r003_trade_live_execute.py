@@ -5672,9 +5672,13 @@ class TradingAPI:
             return f"MAX_POSITIONS_{len(held)}/{_sp.max_positions}"
         if norm in (day.get("sl_codes") or []):
             return "STOPPED_OUT_TODAY"
-        for c in r023.edge_codes(st, strategy):   # shares bought by hand on a symbol the edge strategy holds: stop and tell
+        # [2026-12-14] (user 2026-12-14 "직접 산 종목의 수량은 관여하지 않고 진행") shares bought by hand on a symbol the side
+        # strategy holds no longer stop its new buys (was MIXED_HOLDING_<code>): it sells and prices only its own fills
+        # (edge_quantity / edge_avg_price, "직접 보유분은 팔지 않음") - the mix is only noted, once a day per symbol
+        for c in r023.edge_codes(st, strategy):
             if r023.edge_quantity(st, c, strategy) > 0 and int(((st.get("codes") or {}).get(c) or {}).get("manual_qty") or 0) > 0:
-                return f"MIXED_HOLDING_{c}"
+                _edge_note(self, c, f"mixed_{strategy}", f"{_sp.tag} {_sym_label(c)} | 직접 매수분 섞임 - {_sp.ko} 는 자기 몫만 "
+                                                         f"관리 (직접 보유분은 팔지 않음), 신규 매수 계속", 86400.0)
         return ""
 
     def _apply_edge_status(self, code: str, side: str, pending: dict, status: dict, now: datetime) -> None:
