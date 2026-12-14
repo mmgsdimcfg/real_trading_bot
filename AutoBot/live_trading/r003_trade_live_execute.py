@@ -5304,27 +5304,25 @@ class TradingAPI:
                     acct_today[code] = (int(_tb), int(_ts))
             except (KeyError, TypeError, ValueError, OverflowError):
                 pass
-            # [2026-12-14 Codex 49th / 50th] only an explicit whole-number 0 is a sold symbol; a missing / blank / fractional /
-            # unreadable quantity, or a held row without a readable average price, is "unsure" (present), not 0 shares
-            _q = row.get("hldg_qty")
-            try:
-                _qf = float(_q) if _q is not None and str(_q).strip() != "" else float("nan")
-            except (TypeError, ValueError, OverflowError):
-                _qf = float("nan")
-            if _qf != _qf or _qf in (float("inf"), float("-inf")) or _qf < 0 or _qf != int(_qf):
-                unsure.add(code)
-                continue
-            qty = int(_qf)
+            # [2026-12-14 Codex 49th-51st] only an explicit whole-number 0 is a sold symbol. A missing / blank / fractional /
+            # unreadable quantity, or a held row without a readable average price, is "unsure": the symbol is still there,
+            # so its previous position is kept (the quantity updated when it is readable) - dropping it read as 0 shares in
+            # the pending-sell check (a sell confirmed by a misread row) and lost the position's management
+            qty = self._holding_qty(row.get("hldg_qty"))
             if qty == 0:
                 continue
-            try:
-                avg_price = float(row.get("pchs_avg_pric", 0))
-                current_price = float(row.get("prpr", avg_price))
-            except (TypeError, ValueError, OverflowError):
+            avg_price = None
+            if qty is not None:
+                try:
+                    avg_price = float(row.get("pchs_avg_pric", 0))
+                    current_price = float(row.get("prpr", avg_price))
+                except (TypeError, ValueError, OverflowError):
+                    avg_price = None
+            if qty is None or avg_price is None or not avg_price > 0:
                 unsure.add(code)
-                continue
-            if not avg_price > 0:
-                unsure.add(code)
+                _prev_u = self.positions.get(code)
+                if _prev_u and int(_prev_u.get("quantity", 0) or 0) > 0:
+                    updated[code] = dict(_prev_u) if qty is None else {**_prev_u, "quantity": qty}
                 continue
 
             holding_name = str(row.get("prdt_name", "") or "").strip()
@@ -5364,7 +5362,7 @@ class TradingAPI:
 
         gone = [c for c, p in self.positions.items() if c not in updated and int((p or {}).get("quantity", 0) or 0) > 0]
         self.positions = updated
-        self._release_gone_inflight(gone, set(updated), unsure)
+        self._release_gone_inflight(gone, set(updated) - unsure, unsure)
         self._acct_today = acct_today
         self._acct_seq = int(getattr(self, "_acct_seq", 0)) + 1   # [Codex 16th] a fresh account read (not a failed / empty one)
         self.__dict__.pop("_acct_stale_since", None)              # [Codex 17th] any fresh read ends the "no account" wait
@@ -5375,14 +5373,36 @@ class TradingAPI:
 
     GONE_EXPOSURE_CONFIRM_SYNCS = 2
 
+    @staticmethod
+    def _holding_qty(raw) -> int | None:
+        """[2026-12-14 Codex 51st] hldg_qty as a whole number >= 0, or None (missing / blank / fractional / unreadable).
+        Parsed as Decimal: a float would turn "1e-400" into 0.0, an explicit 0 it is not."""
+        from decimal import Decimal, InvalidOperation
+        if raw is None or isinstance(raw, bool):
+            return None
+        try:
+            d = Decimal(str(raw).strip())
+        except (InvalidOperation, ValueError):
+            return None
+        if not d.is_finite() or d < 0 or d != d.to_integral_value():
+            return None
+        return int(d)
+
+    def _mark_buy_inflight(self, code: str) -> None:
+        """A buy is being submitted: exposure from now on; an old direct-sell watch count does not carry over [Codex 50th]."""
+        norm = str(code).zfill(6)
+        self.buy_inflight_codes.add(norm)
+        self.__dict__.get("_gone_exposure_watch", {}).pop(norm, None)
+
+
     def _release_gone_inflight(self, gone_codes, held, unsure) -> None:
         """[2026-12-14] (user) A held symbol that left the account outside the bot's own sell path (a direct sell: r003 never
         reaches its full-exit cleanup) stayed in buy_inflight_codes, so has_buy_exposure kept counting it and MAX_OPEN_POSITIONS
         (open_position_count over traded_today) counted 5 sold VWAP symbols on 12-14 - every rule buy was skipped from 10:14.
         [Codex 49th / 50th] On each fresh account read (an empty or failed read returns before this, the counts are kept):
-        - `held` (a readable row with shares): watching ends; a symbol bought today (traded_today) is backed by the account
-          again (buy_inflight_codes), so after a release, a reappearing row or a row missed by the start-up read, the next
-          disappearance again needs the full confirmation.
+        - `held` (a readable row with shares): watching ends. A symbol bought today (traded_today) with a held or `unsure`
+          row is backed by the account again (buy_inflight_codes), so after a release, a reappearing row or a row missed by
+          the start-up read, the next disappearance again needs the full confirmation.
         - `gone_codes` (held before, not held now: no row, an explicit 0 or an unreadable row) start being watched
           (_gone_exposure_watch).
         - a watched symbol: an unreadable row (`unsure`) or an open / unresolved order of it (has_pending_order: pending /
@@ -5395,11 +5415,12 @@ class TradingAPI:
             return
         watch = self.__dict__.setdefault("_gone_exposure_watch", {})
         traded = {str(c).zfill(6) for c in ((getattr(self, "live_state", None) or {}).get("traded_today") or ())}
-        for code in held:
+        for code in set(held) | set(unsure):
             norm = str(code).zfill(6)
-            watch.pop(norm, None)
+            if norm in held:
+                watch.pop(norm, None)
             if norm in traded:
-                inflight.add(norm)
+                inflight.add(norm)                # [Codex 51st] an unsure row is a row too: the symbol bought today is held
         for code in gone_codes:
             watch.setdefault(str(code).zfill(6), 0)
         for norm in list(watch):
@@ -7475,8 +7496,7 @@ class TradingAPI:
         if SYMBOL_OWN_CLOCK and not edge and not pyramid and not is_new_entry_allowed(datetime.now(), nxt_tradeable):
             log(f"  [BUY SKIP    ] {_sym_label(code)} | ENTRY_WINDOW_CLOSED_AT_SUBMIT {datetime.now():%H:%M:%S}")
             return False
-        self.buy_inflight_codes.add(norm_code)
-        self.__dict__.get("_gone_exposure_watch", {}).pop(norm_code, None)   # [Codex 50th] a new buy starts a new count
+        self._mark_buy_inflight(norm_code)
         legs: list[dict] = []
         _answer_unknown = False
         for role, leg_qty in legs_spec:

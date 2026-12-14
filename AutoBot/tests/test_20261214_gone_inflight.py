@@ -6,11 +6,15 @@ open=10 max=10 with 5 real holdings - every rule buy was skipped from 10:14.
 order of it; a row that cannot be read counts as present; an order that ends later still lets it go.
 [Codex 50th] only an explicit whole 0 is sold (a missing / fractional quantity is unsure); an unreadable row resets the count
 but keeps watching; a symbol bought today that shows up in the account again is backed again.
+[Codex 51st] an unsure row keeps the previous position (no misread 0 for the pending-sell check); an unsure reappearance is
+backed too; the quantity is parsed exactly (Decimal); the bot's real exit / buy submission entry points.
 """
 from __future__ import annotations
 
+import inspect
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -166,9 +170,8 @@ class GoneInflightTest(unittest.TestCase):
 
     def test_an_unreadable_row_then_two_misses_releases_it(self):
         api = self._api({"000001": 5, "000002": 3})
-        self._sync(api, {"000001": 5, "000002": "bad"})    # positions lose it, the watch starts at 0
-        self.assertNotIn("000002", api.positions)
-        self.assertIn("000002", api._gone_exposure_watch)
+        self._sync(api, {"000001": 5, "000002": "bad"})    # the previous position is kept
+        self.assertEqual(api.positions["000002"]["quantity"], 3)
         self._sync(api, {"000001": 5})
         self.assertIn("000002", api.buy_inflight_codes)
         self._sync(api, {"000001": 5})
@@ -204,6 +207,71 @@ class GoneInflightTest(unittest.TestCase):
         api = self._api({"000001": 5, "000002": 3})
         self._sync(api, {"000001": 5})
         self._sync(api, {})                                                 # empty answer: returns before the watch
+        self.assertEqual(api._gone_exposure_watch.get("000002"), 1)
+        self._sync(api, {"000001": 5})
+        self.assertNotIn("000002", api.buy_inflight_codes)
+
+    def test_an_unsure_row_keeps_the_previous_position(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5, "000002": 2}, avg={"000002": ""})     # quantity readable, price not
+        self.assertEqual(api.positions["000002"]["quantity"], 2)
+        self._sync(api, {"000001": 5, "000002": "x"})                       # quantity not readable: last known kept
+        self.assertEqual(api.positions["000002"]["quantity"], 2)
+        self._sync(api, {"000001": 5, "000002": "1e-400"})                  # not an exact 0
+        self.assertIn("000002", api.positions)
+        self.assertEqual(self._open(api), 2)
+
+    def test_the_quantity_is_parsed_exactly(self):
+        q = r003.TradingAPI._holding_qty
+        self.assertEqual([q("19"), q(" 7 "), q("3.0"), q(0), q("0")], [19, 7, 3, 0, 0])
+        self.assertEqual([q(None), q(""), q("2.5"), q("1e-400"), q("-1"), q("nan"), q("inf"), q(True)], [None] * 8)
+
+    def test_a_released_symbol_back_as_an_unsure_row_is_backed(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5})
+        self._sync(api, {"000001": 5})
+        self.assertNotIn("000002", api.buy_inflight_codes)
+        self._sync(api, {"000001": 5, "000002": 3}, avg={"000002": 0.0})   # back, average price not readable
+        self.assertIn("000002", api.buy_inflight_codes)
+        self.assertEqual(self._open(api), 2)
+
+    def test_the_bot_exit_path_clears_the_watch_and_a_late_row_does_not_back_it(self):
+        api = self._api({"000001": 5, "000002": 2})
+        api.env_dv, api.dry_run = "real", True
+        api.live_state["reentry"] = {}
+        api.trade_lock_until, api.last_sell_fill_price = {}, {}
+        api.persist_live_state = lambda *a, **k: None
+        api.positions["000002"]["buy_time"] = datetime(2026, 12, 14, 9, 30)
+        api._gone_exposure_watch = {"000002": 1}
+        pending = {"side": "sell", "quantity": 2, "pre_submit_qty": 2, "reason": "X", "buy_price": 1000.0,
+                   "requested_price": 1010.0, "exchange": "KRX"}
+        with mock.patch.object(r003, "log", lambda *_: None):
+            api._confirm_pending_sell("000002", pending, {"filled_qty": 2, "avg_price": 1010.0}, 0)
+        self.assertNotIn("000002", api.buy_inflight_codes)
+        self.assertNotIn("000002", api.live_state["traded_today"])
+        self.assertEqual(api._gone_exposure_watch, {})
+        self._sync(api, {"000001": 5, "000002": 2})                         # the account still shows the sold shares
+        self.assertNotIn("000002", api.buy_inflight_codes)                  # not bought today any more: not backed
+        self.assertIn("000002", api.positions)                              # (the holding check still sees the row)
+        self._sync(api, {"000001": 5})
+        self.assertEqual(self._open(api), 1)
+
+    def test_a_buy_submission_starts_a_new_count(self):
+        api = self._api({"000001": 5})
+        api._gone_exposure_watch = {"000002": 1}
+        api._mark_buy_inflight("2")
+        self.assertIn("000002", api.buy_inflight_codes)
+        self.assertEqual(api._gone_exposure_watch, {})
+        self.assertIn("self._mark_buy_inflight(norm_code)", inspect.getsource(r003.TradingAPI.place_buy_order))
+
+    def test_a_failed_read_between_misses_keeps_the_count(self):
+        api = self._api({"000001": 5, "000002": 3})
+        self._sync(api, {"000001": 5})
+
+        def _boom(**_):
+            raise RuntimeError("timeout")
+        with mock.patch.object(r003.dsf, "inquire_balance_rlz_pl", _boom, create=True), mock.patch.object(r003, "log", lambda *_: None):
+            api.sync_positions_from_account(force=True)
         self.assertEqual(api._gone_exposure_watch.get("000002"), 1)
         self._sync(api, {"000001": 5})
         self.assertNotIn("000002", api.buy_inflight_codes)
