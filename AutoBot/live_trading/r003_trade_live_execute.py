@@ -6091,6 +6091,34 @@ class TradingAPI:
             return True
         return False
 
+    def holds_only_hand_shares(self, code: str) -> bool:
+        """[2026-12-14] (user 2026-12-14 "직접 보유분 공통 보유 한도 제외") True only when the account holds the symbol by hand alone
+        and nothing of the bot is moving on it: the fill ledger (r023) is sound, its bot part is 0, its hand part is known and is
+        exactly the account quantity, and there is no open order, order hold, submit intent, unfinished registered buy, baseline
+        still to set, hand increase still waiting for its listing row or recent bot order window. Such a symbol holds no
+        MAX_OPEN_POSITIONS slot (r005 open_position_count); has_buy_exposure still keeps the bot from buying it again.
+        Anything uncertain -> False (the slot stays counted, as before)."""
+        norm = str(code).zfill(6)
+        st = getattr(self, "_fills", None)
+        if not isinstance(st, dict) or getattr(self, "_fills_broken", False):
+            return False
+        if self.has_pending_order(norm) or getattr(self, "holds_all", False) or norm in (getattr(self, "order_holds", None) or {}):
+            return False
+        if any(str((it or {}).get("code", "")).zfill(6) == norm for it in (getattr(self, "_submit_intents", None) or {}).values()):
+            return False
+        if any(str(e.get("code", "")).zfill(6) == norm and (e.get("baseline") or (e.get("side") == "buy" and not e.get("terminal")))
+               for e in (st.get("registry") or {}).values()):
+            return False
+        if int(((st.get("pending_up") or {}).get(norm) or {}).get("qty", 0) or 0) > 0:
+            return False
+        if int(((getattr(self, "_bot_order_window", None) or {}).get("buy") or {}).get(norm, 0) or 0) > 0:
+            return False
+        row = (st.get("codes") or {}).get(norm) or {}
+        manual = row.get("manual_qty")
+        if manual is None or int(row.get("bot_qty", 0) or 0) != 0 or int(manual) <= 0:
+            return False
+        return int(((getattr(self, "positions", None) or {}).get(norm) or {}).get("quantity", 0) or 0) == int(manual)
+
     def get_pending_order(self, code: str) -> dict | None:
         return self.pending_orders.get(str(code).zfill(6))
 
