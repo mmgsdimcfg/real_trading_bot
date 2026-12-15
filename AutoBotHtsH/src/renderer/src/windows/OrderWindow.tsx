@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-15] type=feat (user 2026-12-15) "제세금 포함" on: 평균단가 of the 잔고 rows and the sell form is the average with the
+//   costs in (bot/shared/fees breakEvenPrice - selling at it nets 0), the KIS average stays in the tooltip
 // - [2026-12-08] type=feat (user 2026-12-08) order book and the 체결 / 잔고 / 미체결 lists: columns move / resize / hide (MovableHead)
 // - [2026-12-01] type=feat (user 2026-12-01: 잔고 rows too) a holding's row goes to its symbol on the sell side (the [매도] button of
 //   the row also fills the current price, as before)
@@ -36,7 +38,7 @@ import { useStore as useBotStore } from '../../../bot/renderer/src/store';
 import { peek as peekBot, put as putBot } from '../../../bot/renderer/src/dataCache';
 import type { HoldingsDoc } from '../../../bot/shared/control';
 import { fillsRowsCsv } from '../../../bot/shared/csvExport';
-import { feeLabel, tradeCosts } from '../../../bot/shared/fees';
+import { breakEvenPrice, feeLabel, tradeCosts } from '../../../bot/shared/fees';
 import { SymbolSearch } from '../components/SymbolSearch';
 import type { OrderBook, Quote } from '../../../shared/kis';
 import { ORDER_TYPE_KO, orderNeedsPrice, orderProblem, reviseProblem, stepPrice, tickSize, type Balance, type Buyable, type Fill, type OpenOrder, type OrderSide, type OrderState, type OrderType } from '../../../shared/order';
@@ -395,7 +397,7 @@ export function OrderWindow({ win }: { win: Win }) {
     name: { label: '종목' },
     qty: { label: '보유', num: true },
     sellable: { label: '매도가능', num: true },
-    avg: { label: '평균단가', num: true },
+    avg: { label: `평균단가${net ? ' (순)' : ''}`, num: true },
     price: { label: '현재가', num: true },
     value: { label: '평가금액', num: true },
     pnl: { label: `평가손익${net ? ' (순)' : ''}`, num: true },
@@ -406,6 +408,12 @@ export function OrderWindow({ win }: { win: Win }) {
   const hShown = useCols<HCol>(win, 'hcols', HOLD_ORDER).shown;
   const oShown = useCols<OpCol>(win, 'ocols', OPEN_ORDER).shown;
   const setNet = useBotStore((s) => s.setFeesIncluded);
+  // [2026-12-15] "제세금 포함": the average with the buy commission and the sell commission + tax in (selling at it nets 0)
+  const avgOf = useCallback((h: { avgPrice: number }) => (net ? Math.round(breakEvenPrice(h.avgPrice)) : h.avgPrice), [net]);
+  const avgTitle = useCallback(
+    (h: { avgPrice: number }) => (net ? `제세금 포함 평균단가 - 이 가격에 팔면 ${feeLabel()} 뒤 손익 0 (증권사 평균단가 ${fmtInt(h.avgPrice)}원)` : undefined),
+    [net],
+  );
   const pnlOf = useCallback((h: { pnl: number; avgPrice: number; price: number; qty: number }) => (net ? h.pnl - tradeCosts(h.avgPrice, h.price, h.qty) : h.pnl), [net]);
   const pctOf = useCallback(
     (h: { pnl: number; pnlPct: number; avgPrice: number; price: number; qty: number }) => (net && h.avgPrice > 0 && h.qty > 0 ? (pnlOf(h) / (h.avgPrice * h.qty)) * 100 : h.pnlPct),
@@ -698,8 +706,8 @@ export function OrderWindow({ win }: { win: Win }) {
                 <b>{bal ? `${fmtInt(holding?.qty ?? 0)}주` : '-'}</b>
                 <span>매도가능수량</span>
                 <b>{bal ? `${fmtInt(holding?.sellable ?? 0)}주` : '-'}</b>
-                <span>평균단가</span>
-                <b>{holding ? `${fmtInt(holding.avgPrice)}원` : '-'}</b>
+                <span>평균단가{net ? ' (순)' : ''}</span>
+                <b title={holding ? avgTitle(holding) : undefined}>{holding ? `${fmtInt(avgOf(holding))}원` : '-'}</b>
                 <span>평가손익{net ? ' (순)' : ''}</span>
                 <b className={holding ? upDown(Math.sign(pnlOf(holding))) : ''}>{holding ? `${fmtInt(pnlOf(holding))}원 (${fmtPct(pctOf(holding))})` : '-'}</b>
               </>
@@ -855,7 +863,11 @@ export function OrderWindow({ win }: { win: Win }) {
                       case 'sellable':
                         return <td key={k} className="num">{fmtInt(h.sellable)}</td>;
                       case 'avg':
-                        return <td key={k} className="num">{fmtInt(h.avgPrice)}</td>;
+                        return (
+                          <td key={k} className="num" title={avgTitle(h)}>
+                            {fmtInt(avgOf(h))}
+                          </td>
+                        );
                       case 'price':
                         // [2026-12-08] (user 2026-12-08) coloured by 전일 대비 like a quote (was: vs the average price)
                         return (

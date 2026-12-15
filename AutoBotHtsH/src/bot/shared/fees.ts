@@ -6,6 +6,8 @@
  *   net figure is gross minus these costs
  * - [2026-11-30] type=feat - netTrades(): the day's trades with each SELL's P&L net of the estimated costs (매매 방식 현황 "제세금 포함")
  * - [2026-11-30] type=feat - realizedByCode(): realized P&L per symbol of (netted) trades (종목 보드 / 파이프라인 "제세금 포함")
+ * - [2026-12-15] type=feat - breakEvenPrice(): the average price with the costs in (user 2026-12-15: 주문 창 잔고 "제세금 포함" 평균단가) -
+ *   the sell price at which the round trip nets 0: avg x (1 + commission) / (1 - commission - sell tax)
  */
 
 /** commission per side, percent of the traded value (KIS non-face-to-face ~0.014% + exchange fees) - r001 V2_COMMISSION_PCT */
@@ -17,6 +19,12 @@ export const FEE_SELL_TAX_PCT = 0.2;
 export function tradeCosts(buyPrice: number, sellPrice: number, qty: number): number {
   if (!(buyPrice > 0) || !(sellPrice > 0) || !(qty > 0)) return 0;
   return (buyPrice * qty * FEE_COMMISSION_PCT + sellPrice * qty * (FEE_COMMISSION_PCT + FEE_SELL_TAX_PCT)) / 100;
+}
+
+/** the average price with the estimated costs in: selling at it nets 0 after the buy commission and the sell commission + tax */
+export function breakEvenPrice(avgPrice: number): number {
+  if (!(avgPrice > 0)) return 0;
+  return (avgPrice * (1 + FEE_COMMISSION_PCT / 100)) / (1 - (FEE_COMMISSION_PCT + FEE_SELL_TAX_PCT) / 100);
 }
 
 /** gross P&L of a position (KRW) */

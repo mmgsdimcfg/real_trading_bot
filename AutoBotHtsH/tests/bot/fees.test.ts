@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { FEE_COMMISSION_PCT, FEE_SELL_TAX_PCT, grossPnl, pnlKrw, pnlPct, tradeCosts } from '../../src/bot/shared/fees';
+import { breakEvenPrice, FEE_COMMISSION_PCT, FEE_SELL_TAX_PCT, grossPnl, pnlKrw, pnlPct, tradeCosts } from '../../src/bot/shared/fees';
 
 describe('fees', () => {
   it('matches the bot rates (r001 V2_COMMISSION_PCT / V2_SELL_TAX_PCT)', () => {
@@ -61,5 +61,16 @@ describe('[2026-11-30] realizedByCode (종목 보드 / 파이프라인 제세금
     expect(realizedByCode(tr).get('A')).toBe(9500);
     expect(realizedByCode(tr).has('B')).toBe(false);
     expect(realizedByCode(netTrades(tr, true)).get('A')).toBeCloseTo(pnlKrw(10000, 11000, 10, true) - 500, 6);
+  });
+});
+
+describe('breakEvenPrice (제세금 포함 평균단가)', () => {
+  it('selling at it nets 0 after the costs', () => {
+    const be = breakEvenPrice(104214);
+    expect(pnlKrw(104214, be, 7, true)).toBeCloseTo(0, 6);
+    expect(Math.round(be)).toBe(104454);
+  });
+  it('no average -> 0', () => {
+    expect(breakEvenPrice(0)).toBe(0);
   });
 });
