@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v1.1.72_003: 데이터 작업 장 마감 파이프라인에 새 단계 \"Edge AI 분할 청산 비교(g070)\" 표시 (Edge AI 가상 매수를 분할 익절 / 손절로 다시 계산해 현행 6/3.5 와 비교하는 보고서, 주문 없음)",
     "type=feat - v1.1.72_002: 로컬 모드 사전 필수 도구(Git·Python 3.12+) 미설치 안내·명령 복사 및 보안 수동 준비 파일(kis_devlp.yaml·과거 데이터·standby 역할) 별도 알림 추가",
     "type=feat - v1.1.72_001: 다른 PC 로컬 AutoBot 자동 설치·GitHub 동기화(설정·연결 탭 로컬 환경 점검/업데이트/부트스트랩, standby 기본 역할, 일회성 Read-only PAT, requirements.txt 해시 기반 pip 설치) 및 PowerShell 부트스트랩 스크립트 추가",
     "type=feat - v1.1.71_003: 주문 창 잔고 / 매도 칸: 제세금 포함을 켜면 평균단가를 제세금 포함 평균단가 (이 가격에 팔면 수수료 0.015% x 2 + 거래세 0.20% 뒤 손익 0) 로 표시, 증권사 평균단가는 마우스를 올리면 보임",
@@ -464,7 +465,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

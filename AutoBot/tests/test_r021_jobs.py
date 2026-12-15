@@ -41,12 +41,12 @@ class TestStepsAndArgv(unittest.TestCase):
 
     def test_step_combinations(self):
         names = lambda **kw: [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261110", **kw))]  # noqa: E731
-        self.assertEqual(names(), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log", "apply"])
+        self.assertEqual(names(), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "apply"])
         self.assertEqual(names(collect=False), ["scan", "picklog", "s1log", "apply"])
         self.assertEqual(names(collect=False, scan=False), ["apply"])
-        self.assertEqual(names(apply=False), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log"])
+        self.assertEqual(names(apply=False), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log"])
         self.assertEqual(names(edge_ai=True, apply=False),
-                         ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log", "exit_search", "edge_dataset", "edge_train", "edge_check", "trade_dataset", "trade_train"])
+                         ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "exit_search", "edge_dataset", "edge_train", "edge_check", "trade_dataset", "trade_train"])
         self.assertEqual([s.name for s in r021.job_steps("scan", r021.JobArgs(date="20261110", apply=False))], ["scan"])
         self.assertEqual([s.name for s in r021.job_steps("collect", r021.JobArgs(date="20261110", scan=False, apply=False))], ["collect"])
 
@@ -103,6 +103,15 @@ class TestStepsAndArgv(unittest.TestCase):
         self.assertTrue(argv[0].endswith("g055_vwap_reclaim_log.py"), argv)
         self.assertEqual(argv[1:], ["--date", "20261127"])
         self.assertNotIn("vwaplog", [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261127", collect=False))])
+
+    def test_edgesplit_step_runs_g070_for_the_job_date(self):
+        """[2026-12-16] edgesplit = g070 --date D, not required, after vwaplog / before scan, on and off with collect."""
+        st = r021.STEPS["edgesplit"]
+        self.assertFalse(st.required)
+        argv = st.build(r021.JobArgs(date="20261216"), {})
+        self.assertTrue(argv[0].endswith("g070_edge_split_shadow.py"), argv)
+        self.assertEqual(argv[1:], ["--date", "20261216"])
+        self.assertNotIn("edgesplit", [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261216", collect=False))])
 
     def test_hi52acct_step_runs_g049_for_the_job_date(self):
         """[2026-11-21] hi52acct = g049 --date D, not required, after gh52 / before scan, follows the collect switch."""
@@ -268,11 +277,11 @@ class TestHistoryAfterFailedCollect(unittest.TestCase):
         from unittest import mock
 
         self.assertTrue(r021.STEPS["history"].after_failure)
-        self.assertFalse(any(r021.STEPS[n].after_failure for n in ("collect", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "apply")))
+        self.assertFalse(any(r021.STEPS[n].after_failure for n in ("collect", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "apply")))
         with tempfile.TemporaryDirectory() as tmp:
             steps = {n: r021.Step(n, (lambda a, rc, n=n: ["-c", "raise SystemExit(1)" if n == "collect" else f"print('{n}')"]),
                                   required=r021.STEPS[n].required, after_failure=r021.STEPS[n].after_failure)
-                     for n in ("collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log", "apply")}
+                     for n in ("collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "apply")}
             with mock.patch.dict(r021.STEPS, steps):
                 rc = r021.run_detached_entry("postclose", r021.JobArgs(date="20261118"), "t", r021.Paths(Path(tmp)))
             st = r021.read_state(r021.Paths(Path(tmp)), "postclose")
@@ -280,7 +289,7 @@ class TestHistoryAfterFailedCollect(unittest.TestCase):
         self.assertEqual(st["state"], "failed")
         self.assertIn("collect failed", st["error"])
         self.assertEqual([(s["name"], s["state"]) for s in st["steps"]],
-                         [("collect", "failed"), ("history", "done"), ("hi52", "skipped"), ("gh52", "skipped"), ("hi52acct", "skipped"), ("vwaplog", "skipped"), ("scan", "skipped"), ("picklog", "skipped"), ("s1log", "skipped"), ("apply", "skipped")])
+                         [("collect", "failed"), ("history", "done"), ("hi52", "skipped"), ("gh52", "skipped"), ("hi52acct", "skipped"), ("vwaplog", "skipped"), ("edgesplit", "skipped"), ("scan", "skipped"), ("picklog", "skipped"), ("s1log", "skipped"), ("apply", "skipped")])
         self.assertEqual(st["steps"][2]["note"], "collect failed")
 
 

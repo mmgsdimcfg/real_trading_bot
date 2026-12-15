@@ -72,6 +72,11 @@ CPU 를 많이 쓰는 일이다.
 파일: <runtime>/data/jobs/<NAME>.json (상태), <NAME>.stop (정지 요청), <runtime>/log/jobs/<YYYYMMDD>/<NAME>_<HHMMSS>.log
 
 Update log:
+- [2026-12-16] type=feat owner=claude
+    summary: (사용자 결정) postclose 새 단계 edgesplit = g070_edge_split_shadow.py --date D (vwaplog 다음, scan 앞, required=False,
+      collect 스위치) - Edge AI 가상 매수의 분할 익절 / 손절 병행 비교 보고서. 주문 / 가상 장부 무변경
+    impact: ops (장 마감 파이프라인 단계 추가, 보고서만)
+    compatibility: backward-compatible (steps 목록에 이름 추가 - 앱 라벨 JobsView STEP_LABEL)
 - [2026-12-07] type=feat owner=claude
     summary: 사용자 결정(원본 120거래일 유지, 그 이전 압축) - 작업 archive(g063) / unarchive(g063 --restore --since --date).
       job dates / data 에 archived, missing 은 압축된 날을 수집된 날로 친다(archived 목록).
@@ -264,6 +269,9 @@ STEPS: dict[str, Step] = {
     "hi52acct": Step("hi52acct", lambda a, rc: _py("g049_hi52_paper_account.py", "--date", a.date), required=False),
     # [2026-11-27] "plunge, VWAP reclaimed and held" forward log (rule fixed in g055; no orders, no KIS call)
     "vwaplog": Step("vwaplog", lambda a, rc: _py("g055_vwap_reclaim_log.py", "--date", a.date), required=False),
+    # [2026-12-16] (user) Edge AI paper buys of D replayed with the split take-profit / stop beside the paper's 6 / 3.5 (g070, needs
+    # the day's 10 s bars of collect; research report only, no orders); a failure never stops the pipeline
+    "edgesplit": Step("edgesplit", lambda a, rc: _py("g070_edge_split_shadow.py", "--date", a.date), required=False),
     "scan": Step("scan", lambda a, rc: _py("g002_data_scan_trade_candidates.py", "--date", a.date, "--no-export-watchlist",
                                            *(["--notify-email"] if a.email else []))),
     # r004 <- <runtime>/data/D/_D_picks.txt through r016 (write lock, backup, history, for_trading_day header, collector note)
@@ -309,7 +317,8 @@ JOBS: dict[str, dict] = {
                                                                        "trade_dataset", "trade_train"]},
     "universe": {"title": "유니버스 갱신 (g010)", "steps": ["universe"]},
     "postclose": {"title": "장 마감 파이프라인 (데이터 수집(g001) -> 종목 선별(g002) -> 감시목록 반영(r004))",
-                  "steps": ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "scan", "picklog", "s1log", "apply"]},
+                  "steps": ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log",
+                            "apply"]},
     # [2026-12-07] raw data archive / restore (g063)
     "archive": {"title": "원본 데이터 압축 (g063)", "steps": ["archive"]},
     "unarchive": {"title": "압축 해제 (g063 --restore)", "steps": ["unarchive"]},
@@ -319,7 +328,7 @@ JOBS: dict[str, dict] = {
 
 BACKFILL_MAX_DAYS = 400  # KIS minute bars reach about a year back
 
-STEP_SWITCH = {"collect": "collect", "history": "collect", "hi52": "collect", "gh52": "collect", "hi52acct": "collect", "vwaplog": "collect", "scan": "scan", "picklog": "scan", "s1log": "scan", "apply": "apply"}  # step -> JobArgs flag
+STEP_SWITCH = {"collect": "collect", "history": "collect", "hi52": "collect", "gh52": "collect", "hi52acct": "collect", "vwaplog": "collect", "edgesplit": "collect", "scan": "scan", "picklog": "scan", "s1log": "scan", "apply": "apply"}  # step -> JobArgs flag
 
 
 def job_steps(name: str, args: JobArgs) -> list[Step]:

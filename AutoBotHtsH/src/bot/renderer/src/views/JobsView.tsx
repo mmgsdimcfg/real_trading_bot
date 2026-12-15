@@ -63,6 +63,8 @@
  *   orders): label 'HI52 모의계좌(g049)'; the ① tooltip and the postclose hint mention it
  * - [2026-11-27] type=feat - New pipeline step vwaplog (r021: g055 "plunge, VWAP reclaimed and held" forward log, no orders) after
  *   hi52acct: label 'VWAP 재돌파 기록(g055)'; the ① tooltip and the postclose hint mention it
+ * - [2026-12-16] type=feat - New pipeline step edgesplit (r021: g070 Edge AI paper buys with the split take-profit / stop beside
+ *   the paper's 6 / 3.5, report only, no orders) after vwaplog: label "Edge AI 분할 청산 비교(g070)"
  * - [2026-11-28] type=feat - New pipeline step s1log (r021: g061 shadow log of the g002 simple profile s1 after picklog, no
  *   picks file / r004 / order change): label '선정 병행 기록(g061)' (the profile that is not live: v0 since s1 became the
  *   g002 default on 2026-11-28)
@@ -171,7 +173,7 @@ const logProgress = (lines: string[] | undefined): { i: number; n: number } | nu
 /** dot kind of a job state (left list) */
 const dotKind = (st: string | undefined) => (st === 'running' ? 'run' : st === 'done' ? 'ok' : st === 'failed' || st === 'done_with_errors' ? 'fail' : 'none');
 
-const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', exit_search: 'Edge AI 청산값 탐색(g062)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)', edge_codes: 'Edge AI 대상 종목(g013)', collect_codes: 'Edge AI 종목 수집(g001)', archive: '원본 압축(g063)', unarchive: '압축 해제(g063)' };
+const STEP_LABEL: Record<string, string> = { collect: '데이터 수집(g001)', history: '일봉 이력(g025)', hi52: 'HI52 기록(g042)', gh52: '52주 고점 기록(g048)', hi52acct: 'HI52 모의계좌(g049)', vwaplog: 'VWAP 재돌파 기록(g055)', edgesplit: 'Edge AI 분할 청산 비교(g070)', scan: '종목 선별(g002)', picklog: '선정 성과 기록(g047)', s1log: '선정 병행 기록(g061)', apply: '감시목록 반영(r004)', exit_search: 'Edge AI 청산값 탐색(g062)', edge_dataset: 'Edge AI 데이터셋(g013)', edge_train: 'Edge AI 학습(g014)', edge_check: 'Edge AI 점검(g024)', trade_dataset: 'Edge AI 매매 모델 데이터셋(g013)', trade_train: 'Edge AI 매매 모델 학습(g014)', universe: '유니버스(g010)', edge_codes: 'Edge AI 대상 종목(g013)', collect_codes: 'Edge AI 종목 수집(g001)', archive: '원본 압축(g063)', unarchive: '압축 해제(g063)' };
 
 /** state as a dot + text (.st), colored by kind */
 function stateClass(st: string | undefined) {
