@@ -2,7 +2,7 @@
 
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import type { LocalEnvStatus, LocalSyncOptions, LocalSyncResult, LocalSyncStep } from '../shared/control';
@@ -130,6 +130,16 @@ function readHostRole(runtimeDir: string): string {
   }
 }
 
+export function hasRuntimeData(runtimeDir: string): boolean {
+  try {
+    const dataDir = join(runtimeDir, 'data');
+    if (!existsSync(dataDir)) return false;
+    return readdirSync(dataDir, { withFileTypes: true }).some((d) => d.isDirectory() && /^\d{8}$/.test(d.name));
+  } catch {
+    return false;
+  }
+}
+
 function venvPythonPath(root: string, customPython?: string): string {
   const custom = (customPython || '').trim();
   return custom || join(root, 'venv', 'Scripts', 'python.exe');
@@ -205,7 +215,11 @@ export async function inspectLocalEnv(
     repo: { exists: repoExists, isGit, branch, commit, dirty, remote },
     kisRepo: { exists: kisExists, commit: kisCommit },
     venv: { exists: venvExists, python: venvPy, reqSynced },
-    runtime: { exists: !!runtimeDir && existsSync(runtimeDir), role: runtimeDir ? readHostRole(runtimeDir) : '없음' },
+    runtime: {
+      exists: !!runtimeDir && existsSync(runtimeDir),
+      role: runtimeDir ? readHostRole(runtimeDir) : '없음',
+      hasData: runtimeDir ? hasRuntimeData(runtimeDir) : false,
+    },
     kisConfig: { exists: existsSync(kisYaml), path: kisYaml },
     r003Running,
   };

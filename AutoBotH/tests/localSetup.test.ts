@@ -6,12 +6,14 @@ import {
   bootstrapLocalEnv,
   buildGitAuthArgs,
   fileSha256,
+  hasRuntimeData,
   redactToken,
   updateLocalEnv,
   validateBranch,
   validateRepoUrl,
   type CmdRunner,
 } from '../src/main/localSetup';
+import { localManualNotices, localSetupPrereqs, type LocalEnvStatus } from '../src/shared/control';
 
 const temps: string[] = [];
 function makeTemp(): string {
@@ -149,5 +151,48 @@ describe('updateLocalEnv & bootstrapLocalEnv', () => {
     const res2 = await bootstrapLocalEnv({ root }, async () => false, runner);
     expect(res2.ok).toBe(true);
     expect(JSON.parse(readFileSync(rolePath, 'utf8')).role).toBe('primary');
+  });
+
+  it('detects runtime historical data folders accurately', () => {
+    const rt = join(makeTemp(), 'runtime');
+    expect(hasRuntimeData(rt)).toBe(false);
+    mkdirSync(join(rt, 'data', 'live_runtime'), { recursive: true });
+    expect(hasRuntimeData(rt)).toBe(false);
+    mkdirSync(join(rt, 'data', '20261215'), { recursive: true });
+    expect(hasRuntimeData(rt)).toBe(true);
+  });
+
+  it('builds missing prerequisite and security manual-file notices', () => {
+    const base: LocalEnvStatus = {
+      root: 'D:\\Trading',
+      rootExists: true,
+      gitAvailable: false,
+      pythonSpec: '',
+      repo: { exists: false, isGit: false, branch: '', commit: '', dirty: false, remote: '' },
+      kisRepo: { exists: false, commit: '' },
+      venv: { exists: false, python: '', reqSynced: false },
+      runtime: { exists: true, role: 'standby', hasData: false },
+      kisConfig: { exists: false, path: 'C:\\Users\\test\\KIS\\config\\kis_devlp.yaml' },
+      r003Running: false,
+    };
+    const prereqs = localSetupPrereqs(base);
+    expect(prereqs.map((p) => p.id)).toEqual(['git', 'python']);
+    expect(prereqs[0].installCmd).toContain('Git.Git');
+    expect(prereqs[1].installCmd).toContain('Python.Python.3.12');
+
+    const notices = localManualNotices(base);
+    expect(notices.map((n) => n.id)).toEqual(['kis_config', 'runtime_data', 'standby_role']);
+    expect(notices[0].severity).toBe('warn');
+    expect(notices[0].path).toContain('kis_devlp.yaml');
+
+    const clean: LocalEnvStatus = {
+      ...base,
+      gitAvailable: true,
+      pythonSpec: '3.12 (py -3.12)',
+      runtime: { exists: true, role: 'primary', hasData: true },
+      kisConfig: { exists: true, path: 'C:\\Users\\test\\KIS\\config\\kis_devlp.yaml' },
+    };
+    expect(localSetupPrereqs(clean)).toEqual([]);
+    expect(localManualNotices(clean)).toEqual([]);
   });
 });

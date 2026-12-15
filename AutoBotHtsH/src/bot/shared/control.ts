@@ -1506,6 +1506,7 @@ export interface LocalEnvStatus {
   runtime: {
     exists: boolean;
     role: string;
+    hasData: boolean;
   };
   kisConfig: {
     exists: boolean;
@@ -1540,4 +1541,70 @@ export interface LocalSyncResult {
   pipRan?: boolean;
   error?: string;
   status?: LocalEnvStatus;
+}
+
+export interface LocalPrereqMissing {
+  id: 'git' | 'python';
+  label: string;
+  installCmd: string;
+  detail: string;
+}
+
+export interface LocalManualNotice {
+  id: 'kis_config' | 'runtime_data' | 'standby_role';
+  severity: 'warn' | 'info';
+  title: string;
+  detail: string;
+  path?: string;
+}
+
+export function localSetupPrereqs(status: LocalEnvStatus): LocalPrereqMissing[] {
+  const out: LocalPrereqMissing[] = [];
+  if (!status.gitAvailable) {
+    out.push({
+      id: 'git',
+      label: 'Git 미설치',
+      installCmd: 'winget install Git.Git',
+      detail: 'GitHub 코드 동기화·클론에 필요합니다. 설치 후 [다시 확인]을 누르세요.',
+    });
+  }
+  if (!status.pythonSpec) {
+    out.push({
+      id: 'python',
+      label: 'Python 3.12+ 미설치',
+      installCmd: 'winget install Python.Python.3.12',
+      detail: 'r003 봇 실행 및 venv 생성에 Python 3.12 이상이 필요합니다.',
+    });
+  }
+  return out;
+}
+
+export function localManualNotices(status: LocalEnvStatus): LocalManualNotice[] {
+  const out: LocalManualNotice[] = [];
+  if (!status.kisConfig.exists) {
+    out.push({
+      id: 'kis_config',
+      severity: 'warn',
+      title: 'KIS 인증 파일 수동 준비 필요 (kis_devlp.yaml)',
+      detail: '보안상 설치파일과 GitHub에 포함되지 않습니다. 기존 PC에서 복사하거나 [KIS 설정 가져오기]를 실행하세요.',
+      path: status.kisConfig.path,
+    });
+  }
+  if (status.runtime.exists && !status.runtime.hasData) {
+    out.push({
+      id: 'runtime_data',
+      severity: 'info',
+      title: '과거 데이터 폴더(runtime/data) 비어 있음',
+      detail: '종목 선별(g002)을 이 PC에서 실행하려면 이전 거래일 데이터가 필요합니다. [데이터 작업] 탭에서 수집하거나 기존 PC에서 복사하세요.',
+    });
+  }
+  if (status.runtime.exists && status.runtime.role === 'standby') {
+    out.push({
+      id: 'standby_role',
+      severity: 'info',
+      title: '호스트 역할이 대기(standby) 상태입니다',
+      detail: '다중 PC 동시 실주문 방지를 위한 기본값입니다. 이 PC에서 실거래할 때만 주 호스트(primary)로 전환하세요.',
+    });
+  }
+  return out;
 }

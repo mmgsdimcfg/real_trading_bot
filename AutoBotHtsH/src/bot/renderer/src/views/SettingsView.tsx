@@ -43,6 +43,8 @@ import { fmtInt } from '../lib';
 import { ymdDash } from '../../../shared/time';
 import { botRunningOf } from '../../../shared/strategy';
 import {
+  localManualNotices,
+  localSetupPrereqs,
   managedKeyNote,
   methodSessionsOf,
   NXT_KEY,
@@ -348,7 +350,17 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
   const [doc, setDoc] = useState<{ self?: DoctorReport | null; peer?: DoctorReport | null; selfErr?: string; peerErr?: string; peerLabel?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [kisMsg, setKisMsg] = useState('');
+  const [copiedId, setCopiedId] = useState('');
   const local = form.runMode === 'local';
+  const prereqs = envStatus ? localSetupPrereqs(envStatus) : [];
+  const manualNotices = envStatus ? localManualNotices(envStatus) : [];
+
+  const copyText = (id: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((cur) => (cur === id ? '' : cur)), 1500);
+    }).catch(() => undefined);
+  };
 
   const refreshLocalStatus = async (aliveCheck?: () => boolean) => {
     const [chk, env] = await Promise.all([
@@ -387,6 +399,15 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
       setSyncRes(res);
       if (res.status) setEnvStatus(res.status);
       setCheck(await window.api.localCheck(form));
+      if (kind === 'bootstrap' && res.ok && res.status) {
+        const postNotices = localManualNotices(res.status).filter((n) => n.id === 'kis_config' || n.id === 'runtime_data');
+        if (postNotices.length > 0) {
+          window.alert(
+            '로컬 환경 설치가 완료되었습니다.\n\n보안상 자동 복사되지 않는 항목을 확인해 주세요:\n'
+            + postNotices.map((n) => `- ${n.title}${n.path ? ` (${n.path})` : ''}`).join('\n'),
+          );
+        }
+      }
     } catch (err) {
       setSyncRes({ ok: false, action: kind, steps: [], error: String(err) });
     } finally {
@@ -458,6 +479,25 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
           {check?.problem ? <p className="err-text small">{check.problem}</p> : <p className="muted small">로컬 실행 준비됨 · 런타임 {check?.paths.runtime}</p>}
 
           <h3>로컬 AutoBot · GitHub 동기화</h3>
+          {prereqs.length > 0 && (
+            <div className="small" role="alert" style={{ border: '1px solid #d97706', borderRadius: 6, padding: '8px 10px', margin: '6px 0' }}>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <b className="err-text">사전 필수 도구 설치 필요 (최초 1회)</b>
+                <button disabled={syncBusy} onClick={() => void refreshLocalStatus()}>다시 확인</button>
+              </div>
+              <ul style={{ margin: '4px 0 0 18px' }}>
+                {prereqs.map((p) => (
+                  <li key={p.id}>
+                    <b>{p.label}</b> — {p.detail}{' '}
+                    <code>{p.installCmd}</code>{' '}
+                    <button onClick={() => copyText(p.id, p.installCmd)}>
+                      {copiedId === p.id ? '복사됨' : '명령 복사'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {envStatus && (
             <p className="small muted">
               AutoBot: <b>{envStatus.repo.isGit ? `${envStatus.repo.branch || 'HEAD'}@${envStatus.repo.commit || '-'}` : '미설치'}</b>
@@ -480,13 +520,49 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
               GitHub에서 AutoBot 업데이트
             </button>
             <button
-              disabled={syncBusy || !form.localRoot.trim() || !!envStatus?.r003Running}
+              disabled={syncBusy || !form.localRoot.trim() || !!envStatus?.r003Running || prereqs.length > 0}
+              title={prereqs.length > 0 ? `사전 도구(${prereqs.map((p) => p.label).join(', ')})를 먼저 설치하세요` : undefined}
               onClick={() => void runLocalSync('bootstrap')}
             >
               로컬 환경 자동 설치 / 보완
             </button>
             {syncBusy && <i className="spinner" />}
           </div>
+          {manualNotices.length > 0 && (
+            <div
+              className="small"
+              role="alert"
+              style={{
+                border: `1px solid ${manualNotices.some((n) => n.severity === 'warn') ? '#d97706' : '#3b82f6'}`,
+                borderRadius: 6,
+                padding: '8px 10px',
+                margin: '6px 0',
+              }}
+            >
+              <b>보안 · 수동 준비 알림</b>
+              <ul style={{ margin: '4px 0 0 18px' }}>
+                {manualNotices.map((n) => (
+                  <li key={n.id} className={n.severity === 'warn' ? undefined : 'muted'}>
+                    <b>[{n.severity === 'warn' ? '!' : 'i'}] {n.title}</b> — {n.detail}
+                    {n.path && (
+                      <>
+                        {' '}<code>{n.path}</code>{' '}
+                        <button onClick={() => copyText(n.id, n.path!)}>
+                          {copiedId === n.id ? '복사됨' : '경로 복사'}
+                        </button>
+                      </>
+                    )}
+                    {n.id === 'kis_config' && form.host && (
+                      <>
+                        {' '}
+                        <button onClick={() => void importKis()}>KIS 설정 가져오기</button>
+                      </>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <details className="small">
             <summary>GitHub 연동 옵션 (Private 저장소 · 선택)</summary>
             <div className="form" style={{ marginTop: 6 }}>
