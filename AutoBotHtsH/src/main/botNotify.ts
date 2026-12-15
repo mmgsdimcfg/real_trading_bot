@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-15] type=feat - latestLiveSnapshot(now) for the profit alert (main/index.ts profitTick): only a snapshot of today (KST)
+ *   received within LIVE_SNAPSHOT_MAX_AGE_MS (polling stops on a disconnect - an old one is not used)
  * - [2026-12-13] type=fix - (Codex 15th re-review) onControl keeps the base over a state without a status (botAlertBase): running ->
  *   (no status) -> stopped on the same host still alerts
  * - [2026-12-12] type=feat - Bot & order event notifier: opt-in desktop popups + optional KakaoTalk alerts with dedup & secret scrubbing (#3)
@@ -33,6 +35,9 @@ const POPUP_LIFE_MS = 10_000;
 const HISTORY_LIMIT = 80;
 const SEEN_LIMIT = 800;
 
+const LIVE_SNAPSHOT_MAX_AGE_MS = 90_000;
+const kstYmd = (t: number) => new Date(t + 9 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '');
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export class BotNotifier {
@@ -43,6 +48,7 @@ export class BotNotifier {
   private onOpen?: (code?: string) => void;
   private prevControl: ControlState | null = null;
   private prevSnapshot: Snapshot | null = null;
+  private prevSnapshotAt = 0;
   private lossEnabled = true;
   private lossLimitKrw = 150_000;
   private seenKeys = new Set<string>();
@@ -90,6 +96,13 @@ export class BotNotifier {
     return this.history;
   }
 
+  /** [2026-12-15] the last snapshot of a live session if it is of today (KST) and fresh - the profit alert watches its holdings */
+  latestLiveSnapshot(now = Date.now()): Snapshot | null {
+    const s = this.prevSnapshot;
+    if (!s || now - this.prevSnapshotAt > LIVE_SNAPSHOT_MAX_AGE_MS || s.date !== kstYmd(now)) return null;
+    return s;
+  }
+
   onControl(next: ControlState): void {
     const prev = this.prevControl;
     this.prevControl = botAlertBase(prev, next);
@@ -105,6 +118,7 @@ export class BotNotifier {
     }
     const prev = this.prevSnapshot;
     this.prevSnapshot = next;
+    this.prevSnapshotAt = Date.now();
     if (!this.cfg.enabled) return;
     const events = detectSnapshotAlerts(prev, next, {
       lossEnabled: this.lossEnabled,

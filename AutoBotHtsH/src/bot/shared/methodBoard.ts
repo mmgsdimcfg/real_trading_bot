@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-15] type=feat - SideSymSummary.gone: the last bot-part-to-0 ledger event since the method's last buy fill (bot alerts)
  * - [2026-11-27] type=feat - "매매 방식 현황" (user 2026-11-27: which symbols does the VWAP trade look at, and one place per method for
  *   its symbols / state / results): the rows of one method's symbol table. Display only - a row says where the symbol comes from
  *   (watched / tick collector / only held or traded) and the LAST thing the bot wrote about it for that method (rule: the last
@@ -25,6 +26,9 @@ export interface SideSymSummary {
    *  sell order may not fill (2026-11-27: the 15:20 close order of 237690 was not filled); `exitAt` says a decision was written */
   holding?: StrategyEvent;
   exitAt?: number;
+  /** [2026-12-15] the last "bot part went to 0" ledger event since the method's last buy fill (kept apart from `last`, which the
+   *  next line of the method overwrites) - the bot alerts read it */
+  gone?: StrategyEvent;
   signals: number;
   orders: number;
   nobuys: number;
@@ -50,6 +54,8 @@ export function sideSummaries(events: StrategyEvent[]): Partial<Record<SideStrat
       s.holding = undefined;
       s.exitAt = undefined;
     }
+    if (e.kind === 'gone') s.gone = e;
+    else if (e.kind === 'fill' && e.reason === 'buy') s.gone = undefined; // a new purchase of the method
   }
   return out;
 }

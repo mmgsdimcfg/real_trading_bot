@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-15] type=feat - "[BOT LEDGER] 주문번호 없는 봇 매도 N주 - 체결된 것으로 보고 봇 몫 a->b" kept as SymbolSummary.assumedSells (every line, id each)
+ *   (bot alert: the user checks whether the shares are still in the account)
  * - [2026-12-14] type=fix - (user 2026-12-14: 매매 결과 listed "규칙 매매 (미분류)") r003 writes the rule variant at the end of the
  *   Buy block line separated by a space ("... vol_ratio=0.99 rule_variant=extended"), not by "|": parseKv never saw it, so every
  *   real rule buy / sell had no ruleVariant. It is now read as its own word anywhere in the line
@@ -95,6 +97,8 @@ interface SymState {
   /** [2026-11-13] the account no longer holds the symbol although the trade log has no sell for it (sold by hand): time of the
    *  last "[ACT REENTER]" (r003 saw the bot's position gone and put the symbol back on watch) or "[BOT LEDGER] ... account=N->0" */
   closedTs?: number;
+  /** [2026-12-15] the unanswered bot sells r003 took as filled (the last ASSUMED_SELL_CAP) */
+  assumedSells?: { id: number; ts: number; qty: number; from: number; to: number }[];
 }
 
 export interface EngineOptions {
@@ -257,6 +261,10 @@ export class DayEngine {
     }
 
     if (p.tag === 'ACT REENTER' || (p.tag === 'BOT LEDGER' && /\baccount=\d+->0\b/.test(p.rest))) s.closedTs = p.ts;
+    if (p.tag === 'BOT LEDGER') {
+      const a = /주문번호 없는 봇 매도 (\d+)주 - 체결된 것으로 보고 봇 몫 (\d+)->(\d+)/.exec(p.rest);
+      if (a) s.assumedSells = [...(s.assumedSells || []), { id: this.nextId++, ts: p.ts, qty: +a[1], from: +a[2], to: +a[3] }].slice(-20);
+    }
     // [2026-11-27] the bot's own quantity of the symbol went to 0 (2026-11-27 18:25: the 5 VWAP shares of 237690 were sold by hand -
     // no line of the strategy says so, its last one still read "잔량 5주"): the side strategy that held it holds nothing now
     if (p.tag === 'BOT LEDGER' && s.side.length) {
@@ -641,6 +649,7 @@ export class DayEngine {
     for (const [code, s] of this.syms) {
       const sum: SymbolSummary = { ...s.summary, realizedKrw: realized.get(code) || 0 };
       if (s.side.length) sum.side = sideSummaries(s.side); // [2026-11-27] per-method state for the method board
+      if (s.assumedSells?.length) sum.assumedSells = s.assumedSells.map((x) => ({ ...x }));
       const p = pos.get(code);
       sum.position = p && p.qty > 0 ? { ...p } : undefined;
       sum.held = sum.position

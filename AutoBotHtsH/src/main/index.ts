@@ -1,4 +1,8 @@
 // Update log
+// - [2026-12-15] type=feat (user 2026-12-15: VWAP 매수 후 직접 익절) profitTick: every PROFIT_TICK_MS while the bot is live, today's
+//   bot holdings of the alert's scope (VWAP by default) are priced with this app's own quote and a holding that reached a profitPcts
+//   level over its buy price gives one profitReach alert per level (popup / KakaoTalk by the bot alert settings) - notification only.
+//   Codex 82: KIS backend only, fresh snapshot of today, realtime prices reused, 6 REST quotes per 20 s in turn, keys kept for the day
 // - [2026-12-08] type=feat (user 2026-12-08: 반등감시 매수 확률 구간별) an alert also keeps the Edge AI probability of its symbol
 //   (edgeProbNow of the bot main, filled in after the history entry is added)
 // - [2026-12-04] type=feat (rebound: a reference detection (모멘텀 전환, user 2026-12-04) goes to the history only - a popup without
@@ -55,6 +59,8 @@ import { isCode, toKrxRecord, WS_COMBINED, type KisEnv, type WsTr } from '../sha
 import { KIS_SPEC_COMMIT } from '../shared/kisSpec.generated';
 import { attachBotWindow, botQuit, edgeProbNow, setBotAlertHook } from '../bot/main/botMain';
 import { BotNotifier } from './botNotify';
+import { detectProfitAlerts, pickProfitPrice, profitCandidates, profitKey } from '../bot/shared/botAlerts';
+import { kstSecondOfDay } from '../shared/time';
 import { PriceAlertStore } from './priceAlertStore';
 import type { PriceAlertDir } from '../shared/priceAlerts';
 import { localCollectorPid } from './collectorGuard';
@@ -125,6 +131,7 @@ function authState() {
 let rtBuf: RtData[] = [];
 let rtTimer: NodeJS.Timeout | null = null;
 const lastRtPriceAt = new Map<string, number>();
+const lastRtPrice = new Map<string, number>(); // [2026-12-15] the price itself, reused by the profit alert while fresh
 function checkPriceAlerts(prices: Record<string, number>): void {
   const hit = priceAlerts.evaluate(prices);
   if (!hit.length) return;
@@ -138,6 +145,7 @@ function onRt(raw: RtData) {
     const px = Number(String(d.rec.STCK_PRPR).replace(/,/g, ''));
     if (Number.isFinite(px) && px > 0) {
       lastRtPriceAt.set(d.code, Date.now());
+      lastRtPrice.set(d.code, px);
       checkPriceAlerts({ [d.code]: px });
     }
   }
@@ -748,7 +756,7 @@ ipcMain.handle('botAlert:notify', (_e, ev: unknown) => {
   botNotifier.notifyExternal({
     id: r.id,
     key: r.key,
-    kind: r.kind === 'botStop' || r.kind === 'dailyLossWarn' || r.kind === 'orderFail' ? r.kind : 'tradeFill',
+    kind: r.kind === 'botStop' || r.kind === 'dailyLossWarn' || r.kind === 'orderFail' || r.kind === 'profitReach' ? r.kind : 'tradeFill',
     at: Number.isFinite(Number(r.at)) ? Number(r.at) : Date.now(),
     code: typeof r.code === 'string' && /^[0-9A-Z]{6}$/.test(r.code) ? r.code : undefined,
     title: r.title.slice(0, 120),
@@ -790,6 +798,118 @@ async function pollPriceAlerts(): Promise<void> {
     }
   }
   checkPriceAlerts(prices);
+}
+
+// ---- [2026-12-15] bot holding profit alerts (user 2026-12-15: take small profits of the bot's VWAP buys by hand) ----
+// KIS only (demo prices are made up), a fresh live snapshot of today, realtime prices first, at most PROFIT_QUOTES_PER_TICK REST quotes
+// per tick in turn (a holding whose levels all alerted is not asked), the alerted keys kept for the day (a restart does not repeat)
+const PROFIT_TICK_MS = 20_000;
+const PROFIT_QUOTES_PER_TICK = 6;
+const PROFIT_RT_FRESH_MS = 20_000;
+const PROFIT_FROM_SEC = 8 * 3600; // KST 08:00 - 20:00 (NXT hours included)
+const PROFIT_TO_SEC = 20 * 3600;
+let profitTimer: NodeJS.Timeout | null = null;
+let profitBusy = false;
+let profitTurn = 0;
+let profitFired: { date: string; keys: Set<string> } = { date: '', keys: new Set() };
+const profitFiredPath = () => join(app.getPath('userData'), 'profit-alerts-fired.json');
+function profitFiredFor(date: string): Set<string> {
+  if (profitFired.date === date) return profitFired.keys;
+  let keys = new Set<string>();
+  try {
+    const raw = JSON.parse(readFileSync(profitFiredPath(), 'utf8')) as { date?: string; keys?: unknown };
+    if (raw.date === date && Array.isArray(raw.keys)) keys = new Set(raw.keys.map(String));
+  } catch {
+    /* none yet */
+  }
+  profitFired = { date, keys };
+  return keys;
+}
+function saveProfitFired(): void {
+  try {
+    writeFileSync(profitFiredPath(), JSON.stringify({ date: profitFired.date, keys: [...profitFired.keys] }), 'utf8');
+  } catch (e) {
+    log(`[profit-alert] 기록 저장 실패: ${errMsg(e)}`);
+  }
+}
+async function profitTick(): Promise<void> {
+  const be = backend;
+  if (profitBusy || !be || be.kind !== 'kis') return;
+  const cfg = botNotifier.getConfig();
+  if (!cfg.enabled || !cfg.kinds.profitReach || !cfg.profitPcts.length) return;
+  const sec = kstSecondOfDay(Date.now());
+  if (sec < PROFIT_FROM_SEC || sec >= PROFIT_TO_SEC) return;
+  const snap = botNotifier.latestLiveSnapshot();
+  if (!snap) return;
+  const fired = profitFiredFor(snap.date);
+  const open = profitCandidates(snap, cfg.profitScope).filter((c) => cfg.profitPcts.some((l) => !fired.has(profitKey(snap.date, c, l))));
+  if (!open.length) return;
+  const cfgSig = JSON.stringify([cfg.enabled, cfg.kinds.profitReach, cfg.profitScope, cfg.profitPcts]);
+  profitBusy = true;
+  try {
+    // (Codex 83) a price belongs to the holding it was asked for (code + its first buy): a holding sold and bought again while the
+    // quotes came in is not priced with it; a realtime price counts only when it came after that buy
+    const got: Map<string, { buyTs: number; lastBuyTs: number; buyPrice: number; qty: number; px: number; at: number }> = new Map();
+    const lotOf = (c: (typeof open)[number]) => ({ buyTs: c.buyTs, lastBuyTs: c.lastBuyTs, buyPrice: c.buyPrice, qty: c.qty });
+    const now = Date.now();
+    const rest: typeof open = [];
+    for (const c of open) {
+      const rt = lastRtPrice.get(c.code);
+      const at = lastRtPriceAt.get(c.code) || 0;
+      if (rt && now - at < PROFIT_RT_FRESH_MS && at >= c.lastBuyTs) got.set(c.code, { ...lotOf(c), px: rt, at });
+      else rest.push(c);
+    }
+    type Got = Map<string, { buyTs: number; lastBuyTs: number; buyPrice: number; qty: number; px: number; at: number }>;
+    // decide on the state of now: same day, same settings (a change while asking drops the rest of this turn), the same holdings.
+    // (Codex 87) called for the realtime prices and then right after each REST answer, so no price waits for the later quotes
+    const decide = (part: Got): boolean => {
+      const cur = botNotifier.latestLiveSnapshot();
+      const cfgNow = botNotifier.getConfig();
+      if (!cur || cur.date !== snap.date || backend !== be) return false;
+      if (!cfgNow.enabled || JSON.stringify([cfgNow.enabled, cfgNow.kinds.profitReach, cfgNow.profitScope, cfgNow.profitPcts]) !== cfgSig) return false;
+      const cands = profitCandidates(cur, cfgNow.profitScope);
+      // (Codex 85/86) every price is checked again now: a newer realtime price (after the lot's last buy) replaces it, and a price
+      // older than PROFIT_RT_FRESH_MS is not used (asked again next turn)
+      const at = Date.now();
+      for (const [code, g] of part) {
+        const px = pickProfitPrice(g, lastRtPrice.get(code), lastRtPriceAt.get(code) || 0, at, PROFIT_RT_FRESH_MS);
+        if (px == null) part.delete(code);
+        else g.px = px;
+      }
+      const prices: Record<string, number> = {};
+      for (const c of cands) {
+        const g = part.get(c.code);
+        // the same lot as when asked: first and last buy, cost and quantity (a buy or a sell in between: asked again next turn)
+        if (g && g.buyTs === c.buyTs && g.lastBuyTs === c.lastBuyTs && g.buyPrice === c.buyPrice && g.qty === c.qty) prices[c.code] = g.px;
+      }
+      if (!Object.keys(prices).length) return true;
+      const events = detectProfitAlerts(cur.date, cands.filter((c) => c.code in prices), prices, cfgNow.profitPcts, fired);
+      if (events.length) saveProfitFired();
+      for (const ev of events) botNotifier.notifyExternal(ev);
+      return true;
+    };
+    if (got.size && !decide(got)) return;
+    const start = rest.length ? profitTurn % rest.length : 0;
+    const ask = [...rest.slice(start), ...rest.slice(0, start)].slice(0, PROFIT_QUOTES_PER_TICK);
+    profitTurn += ask.length;
+    for (const c of ask) {
+      // (Codex 88) a REST price is as old as its request: a realtime price that came while it was asked is newer, and an answer
+      // that took PROFIT_RT_FRESH_MS or longer is not used. (Codex 89) a failed / empty answer still lets a realtime price that came
+      // during the request be judged (px 0 is never used by itself)
+      const askedAt = Date.now();
+      let px = 0;
+      try {
+        const q = await be.quote(c.code);
+        if (q && q.price > 0) px = q.price;
+      } catch {
+        /* a failing quote - asked again in a later turn */
+      }
+      if (backend !== be) return; // logged out / switched while asking: the answers are not used
+      if (!decide(new Map([[c.code, { ...lotOf(c), px, at: askedAt }]]))) return;
+    }
+  } finally {
+    profitBusy = false;
+  }
 }
 
 // ---- window ----
@@ -913,6 +1033,8 @@ void app.whenReady().then(() => {
   rebound.start();
   if (priceAlertTimer) clearInterval(priceAlertTimer);
   priceAlertTimer = setInterval(() => void pollPriceAlerts(), 30_000);
+  if (profitTimer) clearInterval(profitTimer);
+  profitTimer = setInterval(() => void profitTick(), PROFIT_TICK_MS);
   void applyGuestHost();
   // HTSH_DEMO=1: start in demo mode (screen tests)
   if (process.env.HTSH_DEMO === '1') {
@@ -926,6 +1048,10 @@ app.on('window-all-closed', () => {
   if (priceAlertTimer) {
     clearInterval(priceAlertTimer);
     priceAlertTimer = null;
+  }
+  if (profitTimer) {
+    clearInterval(profitTimer);
+    profitTimer = null;
   }
   void guestHost.stop();
   closeSession();

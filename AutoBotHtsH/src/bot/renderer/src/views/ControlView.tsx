@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-15] type=feat - (user 2026-12-15) 봇 · 주문 알림: 봇 보유분 수익률 도달 (직접 익절 알림) - levels (%) and VWAP only / every bot buy
  * - [2026-12-14] type=fix - (Codex 40th re-review) leaving the view (unmount) drops its other-host reads and the reread after an action
  * - [2026-12-13] type=fix - (Codex 39th re-review) an action that ends after a disconnect / connection or mode change does not read
  *   the other host again (peerEpoch)
@@ -124,6 +125,7 @@ import { pnlKrw } from '../../../shared/fees';
 import {
   BOT_ALERT_KINDS,
   BOT_ALERT_KIND_KO,
+  normalizeProfitPcts,
   type BotAlertConfig,
   type BotAlertEvent,
   type BotAlertKind,
@@ -2035,6 +2037,9 @@ export function ControlView() {
                 </label>
               ))}
             </div>
+            {alertCfg.kinds.profitReach && (
+              <ProfitAlertFields cfg={alertCfg} disabled={alertBusy || !alertCfg.enabled} onSave={(c) => void saveAlertCfg(c)} />
+            )}
             <p className="muted small" style={{ marginTop: 8 }}>
               최근 세션 알림 {alertHist.length}건
               {alertHist[0] ? ` · 최신: ${alertHist[0].title} (${new Date(alertHist[0].at).toLocaleTimeString('ko-KR', { hour12: false })})` : ''}
@@ -2084,6 +2089,45 @@ export function ControlView() {
 const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`;
 
 /** [2026-11-12] one line: which Edge AI model the bot uses now, what it was trained on and how it did out of sample */
+/** [2026-12-15] (user 2026-12-15) the profit alert's levels and scope - a bot holding of today that reached +N% over its buy price
+ *  gives one alert per level (to take the profit by hand; the app never orders) */
+function ProfitAlertFields({ cfg, disabled, onSave }: { cfg: BotAlertConfig; disabled: boolean; onSave: (c: BotAlertConfig) => void }) {
+  const shown = cfg.profitPcts.join(', ');
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const apply = () => {
+    const pcts = normalizeProfitPcts(text);
+    setText(pcts.join(', '));
+    if (pcts.join(',') !== cfg.profitPcts.join(',')) onSave({ ...cfg, profitPcts: pcts });
+  };
+  return (
+    <div className="diag-grid" style={{ marginTop: 8 }}>
+      <label title="오늘 봇이 산 보유분의 현재가가 매수가보다 이 비율 이상 오르면 알립니다 (비율마다 한 번, 쉼표로 여러 개, 0.1~30%)">
+        익절 알림 기준 +
+        <input
+          type="text"
+          inputMode="decimal"
+          value={text}
+          disabled={disabled}
+          style={{ width: 90, margin: '0 4px' }}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={apply}
+          onKeyDown={(e) => e.key === 'Enter' && apply()}
+        />
+        %
+      </label>
+      <label title="알림을 받을 봇 보유분">
+        대상{' '}
+        <select value={cfg.profitScope} disabled={disabled} onChange={(e) => onSave({ ...cfg, profitScope: e.target.value === 'bot' ? 'bot' : 'vwap' })}>
+          <option value="vwap">VWAP 매수분만</option>
+          <option value="bot">봇 매수분 전체</option>
+        </select>
+      </label>
+      <span className="muted small">매수가(오늘 산 봇 보유분의 평균) 대비 등락률 (수수료 · 세금 전) · 20초마다 확인 · 알림만, 자동 주문 없음</span>
+    </div>
+  );
+}
+
 function EdgeModelLine({ m, tradeMode, filterOn = true }: { m: EdgeModelInfo | null; tradeMode: TradeMode; filterOn?: boolean }) {
   if (!m) return <span className="muted small">Edge AI 모델: 배포된 모델 없음 (runtime/edge_ai/current_meta.json)</span>;
   const use =
