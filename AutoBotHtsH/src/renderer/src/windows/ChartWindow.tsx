@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-15] type=fix ((Codex 76) a refresh answered from the cache after a failed KIS call (ChartRes.cached) keeps the shown
+//   data and its fetch time - the realtime trades rolled in since then stay - and shows the note)
 // - [2026-12-02] type=feat (user 2026-12-02: RSI / ADX / VWAP on by default - default 이동평균 / 볼린저 / VWAP / RSI / MACD / ADX; a window
 //   saved before gets RSI / ADX / VWAP once (opts.indV 2), later choices are kept; 기본값으로 button in the 지표 menu)
 // - [2026-11-30] type=refactor (ParamsDialog moved to components/ParamsDialog.tsx - the index window uses it too)
@@ -334,7 +336,11 @@ export function ChartWindow({ win }: { win: Win }) {
       const r = await window.hts.call<ChartRes>('chart', { code: win.code, kind, n, days: loadDays, refresh });
       if (!alive) return;
       setLoading(false);
-      if (r.ok) setRes({ ...r.data, at: Date.now(), key: `${win.code}|${kind}|${n}|${days}` });
+      const rk = `${win.code}|${kind}|${n}|${days}`;
+      // [2026-12-15] (Codex 76) a failed refresh answered from the cache: keep the shown data and its fetch time (the realtime trades
+      // rolled in since then would be dropped), show the note
+      if (r.ok && refresh && r.data.cached) setRes((p) => (p.key === rk ? { ...p, note: r.data.note } : p));
+      else if (r.ok) setRes({ ...r.data, at: Date.now(), key: rk });
       else if (!refresh) (setErr(r.error), setRes({ bars: [], at: 0 }));
       // [2026-11-19] a cached chart is drawn at once; when it is old the missing part is fetched right away
       const soon = r.ok && r.data.stale;

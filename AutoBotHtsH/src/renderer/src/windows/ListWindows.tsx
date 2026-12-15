@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-15] type=fix (Index window: the daily chart stopped at 11-20 (user 2026-12-15) - its chart calls never asked for a
+//   refresh, so the main process kept answering from the disk cache saved that day. Every chart call of the window now carries
+//   refresh: true (idxChartReq): a cached chart gets the newest page merged, no cache = the full load)
 // - [2026-11-30] type=feat (Index chart limit bands (user 2026-11-30: 상한가 / 하한가 구간 like the chart window): KOSPI / KOSDAQ ->
 //   서킷브레이커 1단계 (-8 %) and below, 코스피200 선물 -> its +/-8 % daily limits, 나스닥100 (ETF) -> the ETF's +/-30 % limits; none for
 //   KOSPI200 (no circuit breaker of its own), VKOSPI, the CME futures, USD/KRW and sector charts)
@@ -661,10 +664,13 @@ const CARD_KEYS = [...INDEXES.map((i) => i.code), KF_SEL, FUT_SEL, FX_SEL, PROXY
 function cardLabel(s: string): string {
   return INDEXES.find((i) => i.code === s)?.name ?? (s === KF_SEL ? K200F.name : s === FUT_SEL ? NQ_FUTURES.name : s === FX_SEL ? FX_USD.name : s === PROXY_SEL ? NQ_PROXY.name : s);
 }
+/** [2026-12-15] a chart call of this window: refresh, so the main process does not answer from its (disk) cache forever - the
+ *  window polls with useCall, which does not act on `stale` as the chart window does */
+export const idxChartReq = <T extends object>(req: T): T & { refresh: true } => ({ ...req, refresh: true });
 /** the chart request of a card (the main chart adds the sector choice itself) */
 function idxReqOf(s: string, kind: ChartKind, n: number) {
-  if (s === PROXY_SEL) return { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) };
-  return { code: s === FUT_SEL ? NQ_FUTURES.code : s === KF_SEL ? K200F.code : s === FX_SEL ? FX_USD.code : s, kind, n, index: true };
+  if (s === PROXY_SEL) return idxChartReq({ code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) });
+  return idxChartReq({ code: s === FUT_SEL ? NQ_FUTURES.code : s === KF_SEL ? K200F.code : s === FX_SEL ? FX_USD.code : s, kind, n, index: true });
 }
 /** the quote call of a card and its value / change % (alerts) */
 function quoteCallOf(s: string): [string, unknown[]] {
@@ -1078,7 +1084,7 @@ export function IndexWindow({ win }: { win: Win }) {
   const hlNow = brd.data?.highLow;
   const hlTxt = (n: number) => (n >= HIGHLOW_CAP ? `${HIGHLOW_CAP}+` : String(n));
   const nq = useCall<NqFutures>('nqFutures', [], 60000);
-  const req = proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : kf ? K200F.code : fx ? FX_USD.code : chartCode, kind, n, index: true };
+  const req = idxChartReq(proxy ? { code: NQ_PROXY.code, kind, n, ...(kind === 'min' ? { days: proxyDays(n) } : {}) } : { code: fut ? NQ_FUTURES.code : kf ? K200F.code : fx ? FX_USD.code : chartCode, kind, n, index: true });
   const c = useCall<ChartRes>('chart', [req], kind === 'min' ? 30000 : 60000);
   /** [2026-11-30] hover crosshair and the floating value box (on at first) */
   const cross = win.opts.idxCross !== false;
@@ -1090,10 +1096,10 @@ export function IndexWindow({ win }: { win: Win }) {
   const fq = useCall<IndexQuote>('fxQuote', [], 60000);
   /** [2026-11-30] 베이시스 pane: the KOSPI200 bars of the same size under the futures chart */
   const basisPane = kf && ind.includes('basis');
-  const spot = useCall<ChartRes>('chart', [{ code: '2001', kind, n, index: true }], kind === 'min' ? 30000 : 60000, basisPane);
+  const spot = useCall<ChartRes>('chart', [idxChartReq({ code: '2001', kind, n, index: true })], kind === 'min' ? 30000 : 60000, basisPane);
   /** [2026-11-30] comparison line (opts.idxCmp), not the card's own chart */
   const cmpSel = CMP_CHOICES.find((x) => x.k === win.opts.idxCmp && x.k !== sel) ?? null;
-  const cmp = useCall<ChartRes>('chart', [{ code: cmpSel?.code ?? '', kind, n, index: true }], kind === 'min' ? 30000 : 60000, !!cmpSel && !proxy);
+  const cmp = useCall<ChartRes>('chart', [idxChartReq({ code: cmpSel?.code ?? '', kind, n, index: true })], kind === 'min' ? 30000 : 60000, !!cmpSel && !proxy);
   const cmpObj = useMemo(() => (cmpSel && cmp.data?.bars.length ? { name: cmpSel.label, bars: cmp.data.bars } : undefined), [cmpSel?.k, cmp.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const pq = useCall<Quote>('quote', [NQ_PROXY.code], 60000, proxy);
   const refClose = proxy ? pq.data?.prevClose : fut ? nq.data?.prevClose : kf ? kq.data?.prevClose : fx ? (fq.data ? fq.data.value - fq.data.change : undefined) : iq.data ? iq.data.value - iq.data.change : undefined;
@@ -1102,7 +1108,7 @@ export function IndexWindow({ win }: { win: Win }) {
   const [chartKey, setChartKey] = useState(0);
   const zoomKey = `${chartCode}/${kind}/${n}`;
   // the 5 / 15 / 30 minute returns always come from 1-minute bars, whatever the chart shows
-  const proxy1 = useCall<ChartRes>('chart', [{ code: NQ_PROXY.code, kind: 'min', n: 1, days: 1 }], 60000, proxy && !(kind === 'min' && n === 1));
+  const proxy1 = useCall<ChartRes>('chart', [idxChartReq({ code: NQ_PROXY.code, kind: 'min' as const, n: 1, days: 1 })], 60000, proxy && !(kind === 'min' && n === 1));
   const minBars = fut ? nq.data?.bars : proxy ? (kind === 'min' && n === 1 ? c.data?.bars : proxy1.data?.bars) : undefined;
   const now = Date.now();
   const rets = (proxy || fut) && minBars?.length ? ([5, 15, 30] as const).map((m) => [m, fut ? retOverMinutes(minBars, m, now, FUT_MAX_AGE_MS, false) : retOverMinutes(minBars, m, now)] as const) : null;

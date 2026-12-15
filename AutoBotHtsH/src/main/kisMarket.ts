@@ -1,4 +1,13 @@
 // Update log
+// - [2026-12-15] type=fix (Index day+ charts paged back: inquire_daily_indexchartprice answers 50 rows a call, so the "< 90 rows =
+//   last page" check stopped after one page (50 bars, no MA200). Index pages continue while a page has 50 rows. (Codex 75) an index
+//   cache from before (no hv) is reloaded whole once; a refreshed page is grouped like the full load (week / month / year from daily
+//   rows, its oldest, maybe partial group dropped); a failed day+ refresh answers the cached bars with a note instead of an error.
+//   (Codex 76) daily rows are told by two bars in one period (not the first gap: Fri -> Mon is 3 days); a refreshed page that groups
+//   into nothing new reloads the whole history; the cached answer of a failed refresh says so (cached: the window keeps its data).
+//   (Codex 77) no rows from KIS with a cache (the J refresh, or the whole reload) is a failed refresh too - the cache is never
+//   replaced by nothing). (Codex 78) KIS dates the running week / month / year bar by its newest day (20261214 -> 20261215): a refreshed
+//   page replaces the cached bars of the same period (periodKey), not only of the same date - no second bar of one year)
 // - [2026-12-02] type=fix (Watchlist before 09:00 (user 2026-12-02): one failed NX multi-price call put every NXT symbol on KRX for a
 //   minute = yesterday's close with 0 change / volume while the chart kept moving. A failed call keeps the symbol's last NX row (same KST
 //   day, up to 10 minutes old) and NX is asked again on the next poll; the one-minute KRX skip is only for a symbol NX answered without a price)
@@ -113,6 +122,27 @@ interface ChartCache {
   mk?: MinMarket;
   /** [2026-11-19] minute charts: past dates (YYYYMMDD) whose minutes are all in `bars` */
   done?: string[];
+  /** [2026-12-15] index day+ charts: IDX_HIST_V = loaded with the 50-row index pages (an older copy stops at 50 bars) */
+  hv?: number;
+}
+const IDX_HIST_V = 2;
+/** KIS returns week / month / year bars directly; a page that came back as daily rows is grouped here. `partial` (a newest-page
+ *  refresh): its oldest group may miss days before the page - dropped, the cached bar stays */
+function periodNorm(period: 'D' | 'W' | 'M' | 'Y', bars: Bar[], partial = false): Bar[] {
+  if (period === 'D' || bars.length < 2) return bars;
+  const g = period === 'W' ? weekBars(bars) : period === 'M' ? monthBars(bars) : yearBars(bars);
+  // (Codex 76) period bars already: grouping merges nothing (every bar in its own period)
+  if (g.length === bars.length) return bars;
+  return partial ? g.slice(1) : g;
+}
+/** [2026-12-15] (Codex 78) the period a bar belongs to: the KST date (D), the Monday of its week (W), YYYYMM (M), YYYY (Y) */
+function periodKey(period: 'D' | 'W' | 'M' | 'Y', t: number): string {
+  const d = dayOf(t);
+  if (period === 'M') return d.slice(0, 6);
+  if (period === 'Y') return d.slice(0, 4);
+  if (period === 'D') return d;
+  const u = new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8)));
+  return ymd(new Date(u.getTime() - ((u.getUTCDay() + 6) % 7) * 86400000));
 }
 /** [2026-11-19] adjusted closes of older bars moved more than this (split / rights issue): reload the whole history */
 const ADJ_TOL = 0.005;
@@ -414,7 +444,8 @@ export class KisMarket implements MarketBackend {
       if (!page.length) break;
       rows.push(...page);
       const earliest = page.reduce((a, o) => (o.stck_bsop_date < a ? o.stck_bsop_date : a), page[0].stck_bsop_date);
-      if (page.length < 90) break;
+      // a full page: 100 rows (stocks) / 50 rows (indexes) - a shorter one is the last
+      if (page.length < (index ? 45 : 90)) break;
       const d = new Date(Date.UTC(+earliest.slice(0, 4), +earliest.slice(4, 6) - 1, +earliest.slice(6, 8)) - 86400000);
       date2 = ymd(d);
     }
@@ -451,18 +482,37 @@ export class KisMarket implements MarketBackend {
     const key = `${code}|${period}|${req.index ? 'i' : ''}`;
     const hit = this.cachedChart(key);
     if (hit && !req.refresh) return { bars: hit.bars, name: hit.name, ...(Date.now() - hit.at >= 60000 ? { stale: true } : {}) };
+    try {
+      return await this.periodChart(code, period, !!req.index, key, hit);
+    } catch (e) {
+      // [2026-12-15] (Codex 75) a failed refresh keeps the cached chart on screen - no stale flag (the chart window would ask again
+      // at once, in a loop while KIS fails)
+      if (hit) return { bars: hit.bars, name: hit.name, note: '최신 시세를 받지 못해 저장된 차트를 표시합니다.', cached: true };
+      throw e;
+    }
+  }
+
+  /** day+ chart from the server: the newest page merged into the cache when it fits, else the whole history */
+  private async periodChart(code: string, period: 'D' | 'W' | 'M' | 'Y', index: boolean, key: string, hit: ChartCache | undefined): Promise<ChartRes> {
     /** a UN refresh failed: reload the whole history with J, so the bars never mix the two series */
     let forceJ = false;
-    if (hit) {
+    // [2026-12-15] (Codex 75) an index copy from before the 50-row paging: the whole history once (MA200 needs more than 50 bars)
+    if (hit && !(index && (hit.hv ?? 0) < IDX_HIST_V)) {
       let fresh: { bars: Bar[] } | null = null;
       try {
-        fresh = await this.periodBars(code, period, !!req.index, 1, hit.mk || 'J');
+        fresh = await this.periodBars(code, period, index, 1, hit.mk || 'J');
       } catch (e) {
         if (hit.mk !== 'UN') throw e;
       }
+      // (Codex 77) no rows beside a cache: a failed refresh (the cached answer), not "nothing new"
+      if (fresh && !fresh.bars.length && hit.mk !== 'UN') throw new Error('KIS 응답에 봉이 없습니다');
       if (fresh && (fresh.bars.length || hit.mk !== 'UN')) {
-        if (this.newestPageFits(hit.bars, fresh.bars)) {
-          const bars = mergeBars(hit.bars, fresh.bars);
+        const page = periodNorm(period, fresh.bars, true);
+        // (Codex 76) a page that groups into nothing (one period of daily rows) cannot update the newest bar: the whole history
+        if (this.newestPageFits(hit.bars, page) && !(fresh.bars.length && !page.length)) {
+          // (Codex 78) the page's periods replace the cached bars of the same period (the running bar's date moves)
+          const keys = new Set(page.map((b) => periodKey(period, b.t)));
+          const bars = mergeBars(hit.bars.filter((b) => !keys.has(periodKey(period, b.t))), page);
           this.keepChart(key, { ...hit, bars, at: Date.now() });
           return { bars, name: hit.name };
         }
@@ -470,7 +520,7 @@ export class KisMarket implements MarketBackend {
       } else forceJ = true;
     }
     const pages = period === 'D' ? 5 : period === 'W' ? 3 : period === 'M' ? 3 : 1;
-    let mk: MinMarket = !req.index && !forceJ && this.client.env === 'real' ? 'UN' : 'J';
+    let mk: MinMarket = !index && !forceJ && this.client.env === 'real' ? 'UN' : 'J';
     let res: { bars: Bar[]; name?: string } | null = null;
     if (mk === 'UN') {
       try {
@@ -480,10 +530,11 @@ export class KisMarket implements MarketBackend {
       }
       if (!res?.bars.length) (mk = 'J'), (res = null);
     }
-    let { bars, name } = res ?? (await this.periodBars(code, period, !!req.index, pages, 'J'));
-    // KIS returns week/month/year bars directly; if a page came back as daily rows, group them here
-    if (period !== 'D' && bars.length > 1 && bars[1].t - bars[0].t < 3 * 86400000) bars = period === 'W' ? weekBars(bars) : period === 'M' ? monthBars(bars) : yearBars(bars);
-    this.keepChart(key, { bars, at: Date.now(), name: name || hit?.name, days: 1, mk });
+    const got = res ?? (await this.periodBars(code, period, index, pages, 'J'));
+    const bars = periodNorm(period, got.bars);
+    const name = got.name;
+    if (!bars.length && hit?.bars.length) throw new Error('KIS 응답에 봉이 없습니다');
+    this.keepChart(key, { bars, at: Date.now(), name: name || hit?.name, days: 1, mk, ...(index ? { hv: IDX_HIST_V } : {}) });
     return { bars, name };
   }
 

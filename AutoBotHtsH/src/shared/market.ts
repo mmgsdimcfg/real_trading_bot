@@ -69,6 +69,9 @@ export interface ChartRes {
   name?: string;
   /** [2026-11-19] served from the cache and older than its reuse window - the window asks for a refresh right away */
   stale?: boolean;
+  /** [2026-12-15] (Codex 76) a failed refresh answered with the cached bars: a window keeps what it shows (and its fetch time - the
+   *  realtime trades since then stay rolled in), only the note is new */
+  cached?: boolean;
 }
 
 export interface DailyRow {
