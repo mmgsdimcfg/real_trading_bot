@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-16] type=feat (window type 'balance' 잔고 -> windows/BalanceWindow.tsx (user 2026-12-16))
 // - [2026-11-24] type=feat (Window type 'watchsum' 관심종목(요약) (user 2026-11-24): 종목명 / 현재가 / 등락률 only, windows/WatchSumWindow.tsx)
 // - [2026-11-06] type=feat (MDI workspace: every HtsH window is a frame inside the main window - title bar (type icon, title, symbol, link
 //   colour picker, minimize / maximize / close), drag to move, 8-direction resize, double-click title to maximize, click to focus (z-order).
@@ -12,6 +13,7 @@ import { displayedWin, isBotWin, LINK_COLORS, WIN_TITLE, SYMBOL_WINS, useStore, 
 import { ChartWindow } from '../windows/ChartWindow';
 import { QuoteWindow } from '../windows/QuoteWindow';
 import { OrderWindow } from '../windows/OrderWindow';
+import { BalanceWindow } from '../windows/BalanceWindow';
 import { InfoWindow } from '../windows/InfoWindow';
 import { WatchWindow } from '../windows/WatchWindow';
 import { WatchTileWindow } from '../windows/WatchTileWindow';
@@ -29,6 +31,7 @@ const BODY: Record<string, (p: { win: Win }) => ReactNode> = {
   chart: ChartWindow,
   quote: QuoteWindow,
   order: OrderWindow,
+  balance: BalanceWindow,
   info: InfoWindow,
   watch: WatchWindow,
   watchtile: WatchTileWindow,

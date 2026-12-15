@@ -150,7 +150,9 @@ describe('watchlist prices in NXT hours', () => {
       (_c, mk) => (mk === 'NX' ? 207500 : 196600),
       (api, _mk) => api === 'intstock_multprice' && failNext && !(failNext = false),
     );
-    await market.multi(['010060', '006360']);
+    const first = await market.multi(['010060', '006360']);
+    const readAt = Date.now();
+    expect(first.every((r) => r.at === undefined)).toBe(true); // fresh rows carry no time
     failNext = true;
     vi.setSystemTime(Date.now() + 3000);
     const rows = await market.multi(['010060', '006360']);
@@ -158,6 +160,9 @@ describe('watchlist prices in NXT hours', () => {
       ['010060', 207500], // the NX row of the call before, not KRX's yesterday close
       ['006360', 196600],
     ]);
+    // [2026-12-16] the kept row says when it was read (the 잔고 "실시간" switch lets a newer tick win over it)
+    expect(rows[0].at).toBe(readAt);
+    expect(rows[1].at).toBeUndefined();
     vi.setSystemTime(Date.now() + 3000);
     await market.multi(['010060', '006360']);
     expect(calls[calls.length - 1].params.FID_COND_MRKT_DIV_CODE_1).toBe('NX'); // no minute on KRX

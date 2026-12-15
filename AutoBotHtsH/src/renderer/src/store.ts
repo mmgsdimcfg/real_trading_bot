@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-16] type=feat (user 2026-12-16) window type 'balance' 잔고 (windows/BalanceWindow.tsx)
 // - [2026-12-07] type=feat (user 2026-12-07) syncAlarm: today's rebound alert symbols fill the ALARM tab (shared/watchPicks syncAlarmTab)
 // - [2026-11-30] type=feat (user 2026-11-30: syncR004 also makes the scan's "Select" / "EdgeAI" / "VWAP" tabs after the date tab -
 //   shared/watchPicks selectionEntries; the date tab shows the g002 picks when the server sends the selection)
@@ -86,7 +87,7 @@ import { wsToOrderBook, wsToTrade } from '../../shared/kis';
 export const BOT_TABS = ['control', 'jobs', 'collector', 'method', 'pipeline', 'board', 'timeline', 'chart', 'positions', 'trades', 'paper', 'settings'] as const;
 export type BotTab = (typeof BOT_TABS)[number];
 export type BotWinType = `bot-${BotTab}`;
-export type WinType = 'chart' | 'quote' | 'order' | 'info' | 'watch' | 'watchtile' | 'watchsum' | 'rank' | 'index' | 'news' | 'rebound' | 'rules' | 'edgecfg' | 'vwapcfg' | BotWinType;
+export type WinType = 'chart' | 'quote' | 'order' | 'balance' | 'info' | 'watch' | 'watchtile' | 'watchsum' | 'rank' | 'index' | 'news' | 'rebound' | 'rules' | 'edgecfg' | 'vwapcfg' | BotWinType;
 export const isBotWin = (t: WinType): t is BotWinType => t.startsWith('bot-');
 export const botWinOf = (tab: BotTab): BotWinType => `bot-${tab}`;
 
@@ -116,6 +117,7 @@ export const WIN_TITLE: Record<WinType, string> = {
   chart: '차트',
   quote: '현재가',
   order: '주문', // [2026-11-26] order window (user 2026-11-26)
+  balance: '잔고', // [2026-12-16] holdings / assets window (user 2026-12-16)
   info: '종목정보',
   watch: '관심(목록)', // [2026-11-24] 관심종목 -> 관심(목록) (user 2026-11-24)
   watchtile: '관심(타일)', // [2026-11-24] shorter titles (user 2026-11-24): 관심종목(타일) -> 관심(타일)
@@ -137,6 +139,7 @@ const DEFAULT_SIZE: Record<WinType, [number, number]> = {
   chart: [760, 520],
   quote: [540, 860], // [2026-12-02] the 10-level order book shown whole (QuoteWindow fits it once more if still cut)
   order: [720, 780],
+  balance: [980, 560],
   info: [960, 700],
   watch: [560, 380],
   watchtile: [720, 480],

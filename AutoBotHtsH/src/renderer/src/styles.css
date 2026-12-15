@@ -877,3 +877,19 @@ button.ord-go:disabled { opacity: 0.45; }
 .ord-sum { margin-right: auto; margin-left: 10px; white-space: nowrap; }
 .ord-sum b { font-variant-numeric: tabular-nums; margin-right: 8px; }
 .ord-win .q-tab-body tbody tr[title] { cursor: pointer; }
+/* [2026-12-16] 잔고 window (windows/BalanceWindow.tsx) */
+.bal-win { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.bal-head { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 5px 8px; border-bottom: 1px solid var(--grid); }
+.bal-head .bal-sp { flex: 1; }
+.bal-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; padding: 6px 8px; flex-shrink: 0; }
+.bal-card { display: flex; flex-direction: column; gap: 2px; padding: 5px 8px; border: 1px solid var(--grid); border-radius: 6px; min-width: 0; }
+.bal-card > span { color: var(--text-3); font-size: calc(var(--fs) - 1px); white-space: nowrap; }
+.bal-card > b { font-size: calc(var(--fs) + 3px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bal-card > small { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bal-card.main { border-color: var(--accent); }
+.bal-detail { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 14px; padding: 2px 10px 6px; flex-shrink: 0; }
+.bal-detail .bal-kv { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.bal-detail .bal-kv > span { color: var(--text-3); }
+.bal-detail .bal-kv > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.bal-win .q-tab-body { border-top: 1px solid var(--grid); }
+.bal-win .q-tab-body tbody tr[title] { cursor: pointer; }

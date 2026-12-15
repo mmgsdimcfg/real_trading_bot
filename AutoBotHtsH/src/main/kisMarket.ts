@@ -8,6 +8,8 @@
 //   (Codex 77) no rows from KIS with a cache (the J refresh, or the whole reload) is a failed refresh too - the cache is never
 //   replaced by nothing). (Codex 78) KIS dates the running week / month / year bar by its newest day (20261214 -> 20261215): a refreshed
 //   page replaces the cached bars of the same period (periodKey), not only of the same date - no second bar of one year)
+// - [2026-12-16] type=fix (Codex review of the 잔고 "실시간" switch) an NXT row kept from an earlier call (failed NX call, up to 10
+//   minutes old) carries the time it was read (WatchRow.at), so a newer realtime tick wins over it
 // - [2026-12-02] type=fix (Watchlist before 09:00 (user 2026-12-02): one failed NX multi-price call put every NXT symbol on KRX for a
 //   minute = yesterday's close with 0 change / volume while the chart kept moving. A failed call keeps the symbol's last NX row (same KST
 //   day, up to 10 minutes old) and NX is asked again on the next poll; the one-minute KRX skip is only for a symbol NX answered without a price)
@@ -1242,7 +1244,7 @@ export class KisMarket implements MarketBackend {
       if (failed) {
         for (const c of nx) {
           const last = this.nxLast.get(c);
-          if (last && now - last.at <= 600_000 && Math.floor((last.at + KST) / 86400000) === Math.floor((now + KST) / 86400000)) rows.push(last.row);
+          if (last && now - last.at <= 600_000 && Math.floor((last.at + KST) / 86400000) === Math.floor((now + KST) / 86400000)) rows.push({ ...last.row, at: last.at });
         }
       }
       const got = new Map(rows.map((x) => [x.code, x]));

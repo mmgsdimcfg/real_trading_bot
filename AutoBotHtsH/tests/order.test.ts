@@ -18,6 +18,8 @@ import {
   stepPrice,
   tickSize,
   toBalance,
+  liveHoldings,
+  liveValueDelta,
   toBuyable,
   toFills,
   dailyParams,
@@ -149,6 +151,30 @@ describe('answers', () => {
       [{ dnca_tot_amt: '2000000', prvs_rcdl_excc_amt: '1800000', tot_evlu_amt: '2700000' }],
     );
     expect(b).toEqual({ cash: 2000000, cashD2: 1800000, total: 2700000, holdings: [{ code: '005930', name: '삼성전자', qty: 10, sellable: 7, avgPrice: 69500, price: 70000, pnl: 5000, pnlPct: 0.72 }] });
+  });
+
+  it('잔고조회: the other output2 sums go to detail (only those sent)', () => {
+    const b = toBalance([], [{ dnca_tot_amt: '100', prvs_rcdl_excc_amt: '90', tot_evlu_amt: '500', nxdy_excc_amt: '95', nass_amt: '480', thdt_buy_amt: '', bfdy_tot_asst_evlu_amt: '450' }]);
+    expect(b.detail).toEqual({ nxdy_excc_amt: 95, nass_amt: 480, bfdy_tot_asst_evlu_amt: 450 });
+    expect(toBalance([], [{ dnca_tot_amt: '1' }]).detail).toBeUndefined();
+  });
+
+  it('잔고 실시간: holdings at newer prices keep KIS pnl base, others unchanged', () => {
+    const hs = [
+      { code: '439090', name: 'a', qty: 10, sellable: 10, avgPrice: 17000, price: 17770, change: 0, changePct: 0, pnl: 7700, pnlPct: 4.53 },
+      { code: '005930', name: 'b', qty: 3, sellable: 3, avgPrice: 70000, price: 69000, pnl: -3000, pnlPct: -1.43 },
+    ];
+    const live = liveHoldings(hs, { '439090': { price: 18200, change: 430, changePct: 2.42 }, '005930': { price: 0 } });
+    expect(live[0]).toMatchObject({ price: 18200, change: 430, changePct: 2.42, pnl: 7700 + 430 * 10 });
+    expect(live[0].pnlPct).toBeCloseTo((12000 / 170000) * 100, 6);
+    expect(live[1]).toBe(hs[1]);
+    expect(liveValueDelta(hs, live)).toBe(4300);
+    expect(liveHoldings(hs, {})).toEqual(hs);
+    // two rows of one symbol: no change, no delta
+    const dup = [hs[1], { ...hs[1], qty: 20 }];
+    expect(liveValueDelta(dup, liveHoldings(dup, {}))).toBe(0);
+    expect(liveValueDelta(dup, liveHoldings(dup, { '005930': { price: 69100 } }))).toBe(100 * 23);
+    expect(liveHoldings(hs, { '005930': { price: 69000, change: -500, changePct: -0.72 } })[1]).toEqual({ ...hs[1], change: -500, changePct: -0.72 });
   });
 
   it('미체결: both TR shapes, filled orders dropped, newest first', () => {

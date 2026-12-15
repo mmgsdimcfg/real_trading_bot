@@ -533,6 +533,8 @@ export interface WatchRow {
   ask?: number;
   bid?: number;
   amount?: number;
+  /** [2026-12-16] set only on an NXT row kept from an earlier call (the NX call failed): when that row was read (ms) */
+  at?: number;
 }
 
 /** intstock_multprice rows */

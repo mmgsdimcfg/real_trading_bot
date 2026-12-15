@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-16] type=feat (toolbar: + 잔고 beside + 주문 (user 2026-12-16))
 // - [2026-12-05] type=feat (Toolbar (user 2026-12-05): 종목정보 / 순위 / 지수 / 뉴스 in one menu '정보 ▾', 관심(목록) / (타일) / (요약) in one
 //   menu '관심목록 ▾' (리스트 / 타일 / 요약); 차트 / 현재가 / 주문 stay buttons)
 // - [2026-11-24] type=feat (Toolbar: + 관심종목(요약) (watchsum) after 관심종목(타일))
@@ -274,7 +275,7 @@ export function OpenWinList() {
   );
 }
 
-const OPEN: WinType[] = ['chart', 'quote', 'order'];
+const OPEN: WinType[] = ['chart', 'quote', 'order', 'balance']; // [2026-12-16] 잔고 (user 2026-12-16)
 /** [2026-12-05] toolbar menus (user 2026-12-05): [menu label, tooltip, [window, item label][]] */
 const OPEN_MENUS: [string, string, [WinType, string][]][] = [
   ['관심목록', '관심목록 창 열기 - 리스트 · 타일 · 요약', [['watch', '리스트'], ['watchtile', '타일'], ['watchsum', '요약']]],

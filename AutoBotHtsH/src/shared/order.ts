@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-16] type=feat (user 2026-12-16) Balance.detail: the other sums of 주식잔고조회 output2 (BALANCE_FIELDS - D+1, today's /
+//   yesterday's buy and sell amounts, costs, 순자산, 전일 총자산, ...) for the 잔고 window; liveHoldings() / liveValueDelta(): the
+//   holdings at newer prices (잔고 "실시간" switch)
 // - [2026-12-01] type=fix (user 2026-12-01: a buy at 08:3x went to KRX) orderVenue(): an NXT-tradable symbol on the real server is
 //   ordered on NXT in the NXT-only hours (pre-market 08:00 - 08:50, after-market 15:40 - 20:00), KRX otherwise; OrderReq.venue ->
 //   EXCG_ID_DVSN_CD (was always KRX); venueProblem(): NXT pre / after-market take limit orders only; orderText names [NXT]
@@ -107,6 +110,58 @@ export interface Balance {
   /** 총평가금액 */
   total: number;
   holdings: Holding[];
+  /** [2026-12-16] the other sums of 주식잔고조회 output2 that came back (잔고 window); missing for the demo trader */
+  detail?: BalanceDetail;
+}
+
+/** [2026-12-16] (user 2026-12-16: a 잔고 window with the account's assets in detail) the output2 fields shown, with their labels */
+export const BALANCE_FIELDS = [
+  ['nxdy_excc_amt', 'D+1 예수금', '익일정산금액'],
+  ['thdt_buy_amt', '금일 매수금액', ''],
+  ['thdt_sll_amt', '금일 매도금액', ''],
+  ['thdt_tlex_amt', '금일 제비용', '오늘 체결의 수수료 · 세금'],
+  ['bfdy_buy_amt', '전일 매수금액', ''],
+  ['bfdy_sll_amt', '전일 매도금액', ''],
+  ['scts_evlu_amt', '유가 평가금액', '보유 주식의 평가금액 (증권사 기준)'],
+  ['pchs_amt_smtl_amt', '매입금액 합계', ''],
+  ['evlu_amt_smtl_amt', '평가금액 합계', ''],
+  ['evlu_pfls_smtl_amt', '평가손익 합계', ''],
+  ['nass_amt', '순자산', '총평가 - 대출 등'],
+  ['bfdy_tot_asst_evlu_amt', '전일 총자산', '전일 장 마감 기준 총자산 평가금액'],
+  ['asst_icdc_amt', '자산 증감액', '전일 총자산 대비 (증권사 기준)'],
+  ['tot_loan_amt', '총 대출금액', ''],
+  ['cma_evlu_amt', 'CMA 평가금액', ''],
+] as const;
+export type BalanceKey = (typeof BALANCE_FIELDS)[number][0];
+export type BalanceDetail = Partial<Record<BalanceKey, number>>;
+
+/** [2026-12-16] a newer price of a held symbol (multi-price poll or the realtime feed) */
+export interface LivePrice {
+  price: number;
+  change?: number;
+  changePct?: number;
+}
+
+/** [2026-12-16] (user 2026-12-16: the 잔고 list showed the previous close before the open) the holdings at the newer prices:
+ *  평가손익 = KIS's + (new price - KIS's price) x qty (KIS's own base is kept), 수익률 over the bought amount; rows without a newer
+ *  price stay as KIS sent them */
+export function liveHoldings(hs: Holding[], px: Record<string, LivePrice | undefined>): Holding[] {
+  return hs.map((h) => {
+    const p = px[h.code];
+    if (!p || !(p.price > 0)) return h;
+    // the same price: only 전일 대비 may be newer (the demo trader / an old balance has none)
+    if (p.price === h.price) return p.change === undefined && p.changePct === undefined ? h : { ...h, change: p.change ?? h.change, changePct: p.changePct ?? h.changePct };
+    const pnl = h.pnl + (p.price - h.price) * h.qty;
+    const cost = h.avgPrice * h.qty;
+    return { ...h, price: p.price, change: p.change ?? h.change, changePct: p.changePct ?? h.changePct, pnl, pnlPct: cost > 0 ? (pnl / cost) * 100 : h.pnlPct };
+  });
+}
+
+/** [2026-12-16] how much the holdings' value moved from KIS's balance to the live one (added to 총평가): the two sums' difference
+ *  (Codex review: not keyed by code - two rows of one symbol overwrote each other) */
+export function liveValueDelta(kis: Holding[], live: Holding[]): number {
+  const value = (hs: Holding[]) => hs.reduce((s, h) => s + h.price * h.qty, 0);
+  return value(live) - value(kis);
 }
 
 export interface Buyable {
@@ -464,7 +519,10 @@ export function toHoldings(output1: unknown): Holding[] {
 
 export function toBalance(output1: unknown, output2: unknown): Balance {
   const s = rows(output2)[0] || {};
-  return { cash: num(s.dnca_tot_amt), cashD2: num(s.prvs_rcdl_excc_amt), total: num(s.tot_evlu_amt), holdings: toHoldings(output1) };
+  const detail: BalanceDetail = {};
+  for (const [k] of BALANCE_FIELDS) if (s[k] !== undefined && str(s[k]) !== '') detail[k] = num(s[k]);
+  const b: Balance = { cash: num(s.dnca_tot_amt), cashD2: num(s.prvs_rcdl_excc_amt), total: num(s.tot_evlu_amt), holdings: toHoldings(output1) };
+  return Object.keys(detail).length ? { ...b, detail } : b;
 }
 
 /** rows of 정정취소가능주문조회 (psbl_qty) or 일별주문체결조회 (rmn_qty) -> open orders, newest first */

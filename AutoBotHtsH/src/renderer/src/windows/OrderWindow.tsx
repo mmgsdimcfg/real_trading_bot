@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-16] type=feat (user 2026-12-16: 잔고 showed the previous close before the open) 잔고 "실시간" checkbox (win.opts.liveBal,
+//   off by default): 현재가 / 평가금액 / 평가손익 / 수익률 / 총평가 at the held symbols' current prices (useLiveBalance - multi-price
+//   every 3 s, NXT in the NXT-only hours); off shows KIS's balance as before. The sell form's 보유 / 매도가능 stay KIS's
 // - [2026-12-15] type=feat (user 2026-12-15) "제세금 포함" on: 평균단가 of the 잔고 rows and the sell form is the average with the
 //   costs in (bot/shared/fees breakEvenPrice - selling at it nets 0), the KIS average stays in the tooltip
 // - [2026-12-08] type=feat (user 2026-12-08) order book and the 체결 / 잔고 / 미체결 lists: columns move / resize / hide (MovableHead)
@@ -32,6 +35,7 @@ import { MovableHead, useCols, type ColDef } from '../components/MovableHead';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, type Win } from '../store';
 import { useCall, useRealtime, useSymbol } from '../hooks';
+import { announceAccountChange, useAccountEpoch, useLiveBalance } from '../liveBalance';
 import { OrderBookView } from './QuoteWindow';
 import { NxtMark } from '../components/NxtTag';
 import { useStore as useBotStore } from '../../../bot/renderer/src/store';
@@ -267,7 +271,9 @@ export function OrderWindow({ win }: { win: Win }) {
   }, [code, live?.price, edit]);
 
   // ---- account data: balance / open orders polled while the window is shown, the buyable amount on every price change ----
-  const acctSessionKey = `${mode || ''}|${env || ''}|${st?.account || ''}`;
+  // [2026-12-16] (Codex review) + the account-change count: the account number is masked, two accounts can look the same
+  const acctEpoch = useAccountEpoch();
+  const acctSessionKey = `${mode || ''}|${env || ''}|${st?.account || ''}|${acctEpoch}`;
   const prevOpenRef = useRef<{ key: string; map: Map<string, OpenOrder> } | null>(null);
   const manualCancelRef = useRef(new Set<string>());
 
@@ -298,7 +304,8 @@ export function OrderWindow({ win }: { win: Win }) {
         let fillLookup = f?.ok ? f.data : null;
         if (vanished.length && !fillLookup) {
           const fr = await window.hts.orderFills().catch(() => null);
-          if (gen === acctGen.current && fr?.ok) {
+          if (gen !== acctGen.current) return; // [2026-12-16] (Codex review) the account changed meanwhile
+          if (fr?.ok) {
             fillLookup = fr.data;
             setFills(fr.data);
           }
@@ -393,6 +400,10 @@ export function OrderWindow({ win }: { win: Win }) {
   }, [holdCodes, bal]);
   // [2026-11-26] "제세금 포함": KIS's 평가손익 minus the estimated costs of selling the holding now (shared with the bot's 보유 현황)
   const net = useBotStore((s) => s.feesIncluded);
+  // [2026-12-16] "실시간": the holdings at the current prices (off: KIS's balance - before the open its price is the previous close)
+  const liveBal = win.opts.liveBal === true;
+  const lb = useLiveBalance(tab === 'hold' && !win.min ? bal : null, liveBal, `${st?.mode || ''}|${st?.env || ''}|${st?.account || ''}|${acctEpoch}`);
+  const holds = lb.holdings;
   const holdCols: Record<HCol, ColDef> = {
     name: { label: '종목' },
     qty: { label: '보유', num: true },
@@ -419,9 +430,9 @@ export function OrderWindow({ win }: { win: Win }) {
     (h: { pnl: number; pnlPct: number; avgPrice: number; price: number; qty: number }) => (net && h.avgPrice > 0 && h.qty > 0 ? (pnlOf(h) / (h.avgPrice * h.qty)) * 100 : h.pnlPct),
     [net, pnlOf],
   );
-  const pnlSum = useMemo(() => (bal?.holdings || []).reduce((s, h) => s + pnlOf(h), 0), [bal, pnlOf]);
+  const pnlSum = useMemo(() => holds.reduce((s, h) => s + pnlOf(h), 0), [holds, pnlOf]);
   const fillSum = useMemo(() => (fills || []).reduce((s, f) => ({ ...s, [f.side]: s[f.side] + f.amount }), { buy: 0, sell: 0 }), [fills]);
-  const costSum = useMemo(() => (bal?.holdings || []).reduce((s, h) => s + h.avgPrice * h.qty, 0), [bal]);
+  const costSum = useMemo(() => holds.reduce((s, h) => s + h.avgPrice * h.qty, 0), [holds]);
   const maxQty = edit ? edit.remain : side === 'buy' ? buyable?.qty ?? 0 : holding?.sellable ?? 0;
   const unit = !orderNeedsPrice(type) ? live?.price || 0 : priceNum;
   const amount = unit * qtyNum;
@@ -521,6 +532,9 @@ export function OrderWindow({ win }: { win: Win }) {
   const saveAccount = async (text: string | null) => {
     const r = await window.hts.orderSetAccount(text);
     if (r.ok) {
+      announceAccountChange(); // [2026-12-16] the 잔고 window drops the previous account's balance
+      prevOpenRef.current = null; // [2026-12-16] (Codex review) no fill notices from comparing two accounts' open orders
+      manualCancelRef.current.clear();
       setSt(r.data);
       // another account: what was read for the previous one goes (the next poll reads the new one)
       acctGen.current++;
@@ -753,12 +767,18 @@ export function OrderWindow({ win }: { win: Win }) {
         )}
         {tab === 'hold' && bal && (
           <span className="ord-sum">
-            <span className="muted">총평가</span> <b>{fmtInt(bal.total)}원</b> <span className="muted">평가손익{net ? ' (제세금 포함)' : ''}</span>{' '}
+            <span className="muted">총평가</span> <b title={liveBal ? `증권사 잔고 총평가 ${fmtInt(bal.total)}원` : undefined}>{fmtInt(lb.total)}원</b> <span className="muted">평가손익{net ? ' (제세금 포함)' : ''}</span>{' '}
             <b className={upDown(Math.sign(pnlSum))}>
               {fmtInt(pnlSum)}원{costSum > 0 ? ` (${fmtPct((pnlSum / costSum) * 100)})` : ''}
             </b>
             <label className="check" title={`평가손익에서 지금 팔 때의 예상 거래 비용을 뺍니다: ${feeLabel()} (보유 현황 / 매매 결과와 같은 설정)`}>
               <input type="checkbox" checked={net} onChange={(e) => setNet(e.target.checked)} /> 제세금 포함
+            </label>
+            <label
+              className="check"
+              title={`켜면 현재가 · 평가금액 · 평가손익 · 수익률 · 총평가를 보유 종목의 지금 시세로 계산합니다 (3초마다, NXT 단독 시간에는 NXT 가격). 끄면 증권사 잔고 그대로 - 장 시작 전에는 전일 종가 기준${lb.error ? ` · 시세 오류: ${lb.error}` : ''}`}
+            >
+              <input type="checkbox" checked={liveBal} onChange={(e) => setOpts(win.id, { liveBal: e.target.checked })} /> 실시간{liveBal && lb.error ? ' ⚠' : ''}
             </label>
           </span>
         )}
@@ -843,9 +863,9 @@ export function OrderWindow({ win }: { win: Win }) {
           <table className="grid q-cols">
             <MovableHead win={win} cols={holdCols} all={HOLD_ORDER} oKey="hcols" wKey="hw" />
             <tbody>
-              {(bal?.holdings || []).map((h) => (
+              {holds.map((h, i) => (
                 <tr
-                  key={h.code}
+                  key={`${h.code}:${i}`}
                   className={h.code === code ? 'sel' : ''}
                   onClick={() => goOrder({ code: h.code, side: 'sell' })}
                   title="누르면 이 종목의 매도 주문으로 바꿉니다 (차트 · 현재가 등 다른 창도 함께, 가격까지 채우려면 [매도])"
