@@ -91,6 +91,8 @@ import type { MarketQuote, PriceRequest, PriceResponse } from '../shared/price';
 import { CHART_CACHE_MS, dayRollTarget, localYmd, quoteCacheMs, nxtSessionOn, resolveSessionOpen, statusPollMs, writerName, type ControlState, type R016Status } from '../shared/control';
 import { botRunningOf } from '../shared/strategy';
 import { LocalDirSource, RemoteDaySource, cacheDirFor, cachedDates, pruneCache } from './sources';
+import { bootstrapLocalEnv, inspectLocalEnv, updateLocalEnv } from './localSetup';
+import type { LocalSyncOptions } from '../shared/control';
 
 let win: BrowserWindow | null = null;
 const ssh = new SshConnection();
@@ -575,7 +577,25 @@ ipcMain.handle('settings:save', (_e, s: Settings) => {
     return { ok: false, error: errMsg(err) };
   }
 });
+async function isLocalR003Running(): Promise<boolean> {
+  if (mode === 'local' && control.botRunning() === true) return true;
+  const s = getSettings();
+  if (localProblem(s)) return false;
+  try {
+    const r = await localClient.run<R016Status>(['status']);
+    return !!(r.ok && r.data?.running);
+  } catch {
+    return false;
+  }
+}
+
 ipcMain.handle('settings:localCheck', (_e, s?: Settings) => ({ problem: localProblem(s || getSettings()), paths: localPaths(s || getSettings()) }));
+ipcMain.handle('settings:localEnvStatus', (_e, s?: Settings) => {
+  const cur = s || getSettings();
+  return inspectLocalEnv(localPaths(cur).root, cur.localPython, isLocalR003Running);
+});
+ipcMain.handle('settings:localBootstrap', (_e, opts: LocalSyncOptions) => bootstrapLocalEnv(opts, isLocalR003Running));
+ipcMain.handle('settings:localUpdate', (_e, opts: LocalSyncOptions) => updateLocalEnv(opts, isLocalR003Running));
 ipcMain.handle('dialog:pickKey', async () => {
   const r = await dialog.showOpenDialog(win!, {
     title: '개인키 파일 선택',

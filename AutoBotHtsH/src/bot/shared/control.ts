@@ -1480,3 +1480,64 @@ export function dailyLossGauge(params: {
   const level: DailyLossLevel = !enabled ? 'off' : pct >= 100 ? 'breached' : pct >= 85 ? 'danger' : pct >= 60 ? 'warn' : 'ok';
   return { enabled, limitKrw, realizedKrw, unrealizedKrw, effectivePnlKrw, lossUsedKrw, remainingKrw, ratio, pct, level };
 }
+
+export interface LocalEnvStatus {
+  root: string;
+  rootExists: boolean;
+  gitAvailable: boolean;
+  pythonSpec: string;
+  repo: {
+    exists: boolean;
+    isGit: boolean;
+    branch: string;
+    commit: string;
+    dirty: boolean;
+    remote: string;
+  };
+  kisRepo: {
+    exists: boolean;
+    commit: string;
+  };
+  venv: {
+    exists: boolean;
+    python: string;
+    reqSynced: boolean;
+  };
+  runtime: {
+    exists: boolean;
+    role: string;
+  };
+  kisConfig: {
+    exists: boolean;
+    path: string;
+  };
+  r003Running: boolean;
+}
+
+export interface LocalSyncOptions {
+  root: string;
+  python?: string;
+  repoUrl?: string;
+  kisRepoUrl?: string;
+  branch?: string;
+  githubToken?: string;
+  updateKis?: boolean;
+  forcePip?: boolean;
+}
+
+export interface LocalSyncStep {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface LocalSyncResult {
+  ok: boolean;
+  action: 'bootstrap' | 'update';
+  steps: LocalSyncStep[];
+  beforeCommit?: string;
+  afterCommit?: string;
+  pipRan?: boolean;
+  error?: string;
+  status?: LocalEnvStatus;
+}

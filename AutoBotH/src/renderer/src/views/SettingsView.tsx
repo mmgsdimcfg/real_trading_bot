@@ -53,6 +53,8 @@ import {
   resolveSessionOpen,
   sessionsKo,
   type DoctorReport,
+  type LocalEnvStatus,
+  type LocalSyncResult,
   type NxtFlag,
   type NxtMethod,
   type SchemaDoc,
@@ -337,18 +339,60 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
   const nxtOn = useStore((s) => nxtSessionOn(s.control.nxt));
   const status = useStore((s) => s.status);
   const [check, setCheck] = useState<{ problem: string; paths: { python: string; r016: string; runtime: string } } | null>(null);
+  const [envStatus, setEnvStatus] = useState<LocalEnvStatus | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncRes, setSyncRes] = useState<LocalSyncResult | null>(null);
+  const [repoUrl, setRepoUrl] = useState('https://github.com/mmgsdimcfg/real_trading_bot.git');
+  const [githubToken, setGithubToken] = useState('');
+  const [updateKis, setUpdateKis] = useState(false);
   const [doc, setDoc] = useState<{ self?: DoctorReport | null; peer?: DoctorReport | null; selfErr?: string; peerErr?: string; peerLabel?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [kisMsg, setKisMsg] = useState('');
   const local = form.runMode === 'local';
 
+  const refreshLocalStatus = async (aliveCheck?: () => boolean) => {
+    const [chk, env] = await Promise.all([
+      window.api.localCheck(form),
+      local ? window.api.localEnvStatus(form) : Promise.resolve(null),
+    ]);
+    if (aliveCheck && !aliveCheck()) return;
+    setCheck(chk);
+    if (env) setEnvStatus(env);
+  };
+
   useEffect(() => {
     let alive = true;
-    void window.api.localCheck(form).then((r) => alive && setCheck(r));
+    void refreshLocalStatus(() => alive);
     return () => {
       alive = false;
     };
-  }, [form.localRoot, form.localPython]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [form.localRoot, form.localPython, form.runMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runLocalSync = async (kind: 'update' | 'bootstrap') => {
+    const title = kind === 'update' ? 'GitHub에서 AutoBot을 최신 커밋으로 업데이트할까요?' : '지정한 로컬 폴더에 AutoBot 실행 환경을 자동 설치/보완할까요?';
+    if (!window.confirm(title)) return;
+    setSyncBusy(true);
+    setSyncRes(null);
+    const token = githubToken;
+    setGithubToken('');
+    try {
+      const opts = {
+        root: form.localRoot,
+        python: form.localPython || undefined,
+        repoUrl: repoUrl.trim() || undefined,
+        githubToken: token || undefined,
+        updateKis,
+      };
+      const res = kind === 'update' ? await window.api.localUpdate(opts) : await window.api.localBootstrap(opts);
+      setSyncRes(res);
+      if (res.status) setEnvStatus(res.status);
+      setCheck(await window.api.localCheck(form));
+    } catch (err) {
+      setSyncRes({ ok: false, action: kind, steps: [], error: String(err) });
+    } finally {
+      setSyncBusy(false);
+    }
+  };
 
   const runDoctor = async () => {
     setBusy(true);
@@ -413,6 +457,74 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
           </div>
           {check?.problem ? <p className="err-text small">{check.problem}</p> : <p className="muted small">로컬 실행 준비됨 · 런타임 {check?.paths.runtime}</p>}
 
+          <h3>로컬 AutoBot · GitHub 동기화</h3>
+          {envStatus && (
+            <p className="small muted">
+              AutoBot: <b>{envStatus.repo.isGit ? `${envStatus.repo.branch || 'HEAD'}@${envStatus.repo.commit || '-'}` : '미설치'}</b>
+              {envStatus.repo.dirty && <span className="err-text"> (미커밋 변경 있음)</span>}
+              {' · '}KIS코드: <b>{envStatus.kisRepo.exists ? envStatus.kisRepo.commit || '있음' : '없음'}</b>
+              {' · '}venv: <b>{envStatus.venv.exists ? (envStatus.venv.reqSynced ? '최신' : '패키지 갱신 필요') : '없음'}</b>
+              {' · '}KIS설정: <b>{envStatus.kisConfig.exists ? '있음' : '없음'}</b>
+              {' · '}역할: <b>{envStatus.runtime.role}</b>
+              {' · '}로컬 봇: <b>{envStatus.r003Running ? '실행 중 (업데이트 불가)' : '정지'}</b>
+            </p>
+          )}
+          <div className="actions">
+            <button disabled={syncBusy} onClick={() => void refreshLocalStatus()}>
+              상태 새로고침
+            </button>
+            <button
+              disabled={syncBusy || !envStatus?.repo.isGit || envStatus.repo.dirty || envStatus.r003Running}
+              onClick={() => void runLocalSync('update')}
+            >
+              GitHub에서 AutoBot 업데이트
+            </button>
+            <button
+              disabled={syncBusy || !form.localRoot.trim() || !!envStatus?.r003Running}
+              onClick={() => void runLocalSync('bootstrap')}
+            >
+              로컬 환경 자동 설치 / 보완
+            </button>
+            {syncBusy && <i className="spinner" />}
+          </div>
+          <details className="small">
+            <summary>GitHub 연동 옵션 (Private 저장소 · 선택)</summary>
+            <div className="form" style={{ marginTop: 6 }}>
+              <label>저장소 URL</label>
+              <input value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} placeholder="https://github.com/mmgsdimcfg/real_trading_bot.git" />
+              <label>일회성 Read-only PAT</label>
+              <input
+                type="password"
+                value={githubToken}
+                onChange={(e) => setGithubToken(e.target.value)}
+                placeholder="비공개 저장소 HTTPS 접속 시만 입력 (저장 안 함)"
+              />
+              <label className="check" style={{ gridColumn: '1 / -1' }}>
+                <input type="checkbox" checked={updateKis} onChange={(e) => setUpdateKis(e.target.checked)} /> open-trading-api도 함께 업데이트
+              </label>
+            </div>
+          </details>
+          {syncRes && (
+            <div className="small" style={{ marginTop: 6 }}>
+              {syncRes.error && <p className="err-text">{syncRes.error}</p>}
+              {syncRes.steps.length > 0 && (
+                <ul>
+                  {syncRes.steps.map((st, idx) => (
+                    <li key={idx} className={st.ok ? 'muted' : 'err-text'}>
+                      {st.ok ? '✓' : '✗'} {st.name}: {st.detail}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {syncRes.ok && (
+                <p className="muted">
+                  완료 ({syncRes.beforeCommit || '-'} → {syncRes.afterCommit || '-'})
+                  {syncRes.pipRan ? ' · pip 패키지 동기화됨' : ''}
+                </p>
+              )}
+            </div>
+          )}
+
           <h3>자동 실행 (앱이 켜져 있을 때)</h3>
           <div className="checks">
             <label className="check">
@@ -470,9 +582,14 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
         <details className="small">
           <summary>이 PC 처음 준비 (한 번만)</summary>
           <ol>
+            <li>
+              자동 스크립트(권장): Python 3.12 · Git 설치 후{' '}
+              <code>powershell -ExecutionPolicy Bypass -File AutoBot\scripts\bootstrap_local.ps1 -Root {form.localRoot || 'D:\\Trading'}</code>
+              {' '}또는 위 [로컬 환경 자동 설치 / 보완] 실행 (새 PC 기본 역할은 <code>standby</code>로 생성됨)
+            </li>
             <li>Python 3.12 설치 (r003 은 3.12 문법을 씁니다): <code>winget install Python.Python.3.12</code></li>
             <li>
-              venv: <code>py -3.12 -m venv {form.localRoot || 'D:\\make_utils\\Trading'}\venv</code> → <code>venv\Scripts\python -m pip install "pandas&lt;3" numpy requests pyyaml websockets pycryptodome holidays lightgbm numba</code>
+              venv: <code>py -3.12 -m venv {form.localRoot || 'D:\\make_utils\\Trading'}\venv</code> → <code>venv\Scripts\python -m pip install -r {form.localRoot || 'D:\\make_utils\\Trading'}\real_trading_bot\AutoBot\requirements.txt</code>
             </li>
             <li>
               KIS 공식 코드: <code>git clone https://github.com/koreainvestment/open-trading-api {form.localRoot || 'D:\\make_utils\\Trading'}\open-trading-api</code> (라즈베리파이와 같은 커밋인지 환경 비교로 확인)

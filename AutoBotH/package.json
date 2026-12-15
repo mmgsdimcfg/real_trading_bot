@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v2.3.87_001: 다른 PC 로컬 AutoBot 자동 설치·GitHub 동기화(설정·연결 탭 로컬 환경 점검/업데이트/부트스트랩, standby 기본 역할, 일회성 Read-only PAT, requirements.txt 해시 기반 pip 설치) 및 PowerShell 부트스트랩 스크립트 추가",
     "type=fix - v2.3.86_009: 재검토 37: 연결 변경 뒤 날짜 응답 무시, 로컬 전환 때 원격 접속 시도 종료, 다른 호스트 SSH 대상 확인, 스케줄러 복사는 연결 변경 시 다음 틱, 수집기 재시작 기록은 위치 기준, 제어 탭 작업 뒤 재조회 조건",
     "type=fix - v2.3.86_008: 재검토 36: 연결 해제/새 연결 뒤 재접속, 조건, 서버 날짜를 쓰지 않음, 로컬 연결 식별자에 연결 번호, 교체된 SSH 시도 실패는 교체로 처리, 제어 탭 이전 상태 정리",
     "type=fix - v2.3.86_007: (Codex 37th re-review) superseded connect requests leave the connection alone, per-attempt proxy tunnels, post-close waits after a connection change in the tick, stale other-host reads dropped",
@@ -348,7 +349,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.86",
+  "version": "2.3.87",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -396,7 +397,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "009",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
