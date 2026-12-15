@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-15] type=fix - (user "VWAP 실전으로 설정이 안 된다") an option locked by modeLock (e.g. 실전 with AUTO_SELL_MODE not
+ *   all) says why under the options ('실전 선택 불가 · ...'), it was only in the hover title
  * - [2026-12-13] type=fix - (self-check 7) methodRunMode: methodRunning only for a unit whose 조건값 is not known; the rule trade off
  *   in the run with its 조건값 not reported = off (a dry-run = live_idle), as the summary
  * - [2026-12-13] type=fix - (Codex 7th re-review) the rule card follows methodRunning (조건값 확인 안 됨 in the banner); an unknown
@@ -322,6 +324,25 @@ export function MethodOption({ name, checked, disabled, title, onSelect, childre
   );
 }
 
+/** [2026-12-15] (user "VWAP 실전으로 설정이 안 된다") why an option that is not picked cannot be picked (modeLock: e.g. 실전 needs
+ *  AUTO_SELL_MODE all), one line each: the rule card's 매매 pair (가상 / 실전) and every card's pair (조건값 / 가상 · 실전) */
+export function optionLockNotes({ method, ruleMode, rulePaper, ruleLive, pick, targets, modeLock }: {
+  method: TradeStrategy;
+  ruleMode: 'paper' | 'live' | null;
+  rulePaper?: UnitInfo;
+  ruleLive: UnitInfo;
+  pick: number | null;
+  targets: UnitInfo[];
+  modeLock: (u: UnitInfo) => string;
+}): string[] {
+  const pairs: [string, string][] = [];
+  if (method === 'rule' && rulePaper) {
+    pairs.push(['가상', ruleMode === 'paper' ? '' : modeLock(rulePaper)], ['실전', ruleMode === 'live' ? '' : modeLock(ruleLive)]);
+  }
+  targets.forEach((u, i) => pairs.push([PAIR_KO[method][i], pick === i ? '' : modeLock(u)]));
+  return [...new Set(pairs.filter(([, why]) => !!why).map(([label, why]) => `${label} 선택 불가 · ${why}`))];
+}
+
 export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: {
   units: UnitInfo[];
   botRunning: boolean | null;
@@ -368,6 +389,8 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
     // changes only while the bot is stopped)
     const holdNote = offHoldNote(offHoldings(control, m, false));
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
+    // [2026-12-15] (user) why an option that is not picked cannot be picked, on the card (it was only in the hover title)
+    const lockNotes = optionLockNotes({ method: m, ruleMode, rulePaper: rpCur, ruleLive: rlCur, pick, targets: variantTargets, modeLock });
     return (
       <div key={m} className={`unit-card m-${m} method-card mc-tone-${banner.tone}${on ? ' on' : ''}${isLiveCard ? ' live' : ''}${banner.pending ? ' pending' : ''}`}>
         <div className="mc-banner" title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
@@ -450,6 +473,12 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
               </div>
             </div>
           )}
+          {on &&
+            lockNotes.map((t) => (
+              <p key={t} className="mc-off-note mc-lock-note">
+                {t}
+              </p>
+            ))}
           {on === false && (
             <p className="mc-off-note">
               {holdNote} 켜면 {m === 'rule' && !hasRulePaper ? '실전' : '가상'} 모드로 다시 시작합니다.

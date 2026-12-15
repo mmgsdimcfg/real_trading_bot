@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-15] type=fix (user 2026-12-15) order book: the ask / bid boundary stays in the middle of the 10 + 10 rows - levels
+//   missing in the auction are empty rows at the top (asks) / bottom (bids) (bookLadder); the rows were packed at the top before
 // - [2026-12-08] type=feat (user 2026-12-08) 일별 tab columns move / resize like the trade list (shared MovableHead, opts.dcols /
 //   opts.dw, 일자 fits its text by default)
 // - [2026-12-08] type=feat (user 2026-12-08) 시가 / 고가 / 저가 / 가중평균가 / 상한가 / 하한가 and every trade price show their change
@@ -32,7 +34,7 @@ import { WatchStar } from './ListWindows';
 import { PriceAlertBell } from '../components/PriceAlertBell';
 import { NxtMark } from '../components/NxtTag';
 import { SymbolSearch } from '../components/SymbolSearch';
-import type { OrderBook, Quote, TradeTick } from '../../../shared/kis';
+import { bookLadder, type OrderBook, type Quote, type TradeTick } from '../../../shared/kis';
 import type { DailyRow, TicksRes } from '../../../shared/market';
 import { InvestorPanel } from '../components/InvestorPanel';
 import { MovableHead, useCols, type ColDef } from '../components/MovableHead';
@@ -82,8 +84,7 @@ export function OrderBookView({
   const ref = useOutsideClose<HTMLTableElement>(sel !== null, () => setSel(null));
   const order = useCols<OCol>(win, 'obcols', OCOL_ORDER).shown;
   const click = onPick ? (p: number) => onPick(p) : onTrade ? (p: number) => setSel((v) => (v === p ? null : p)) : null;
-  const asks = ob.asks.slice(0, 10).reverse();
-  const bids = ob.bids.slice(0, 10);
+  const { asks, bids } = bookLadder(ob);
   const max = Math.max(1, ...ob.asks.map((a) => a[1]), ...ob.bids.map((b) => b[1]));
   const pct = (p: number) => (prevClose ? ((p - prevClose) / prevClose) * 100 : undefined);
   const qty = (k: OCol, q: number, on: boolean) => (
@@ -105,6 +106,14 @@ export function OrderBookView({
         </small>
       ) : null}
     </td>
+  );
+  // a level missing in the auction: an empty row of the same height (keeps the ask / bid boundary in the middle)
+  const blank = (key: string) => (
+    <tr key={key} className="ob-empty">
+      {order.map((k) => (
+        <td key={k} />
+      ))}
+    </tr>
   );
   const row = (p: number, q: number, d: number, side: 'a' | 'b', key: string) => (
     <tr key={key} className={p === price ? 'cur' : ''}>
@@ -141,8 +150,8 @@ export function OrderBookView({
     <table className="ob q-cols" ref={ref}>
       <MovableHead win={win} cols={OCOLS} all={OCOL_ORDER} oKey="obcols" wKey="obw" />
       <tbody>
-        {asks.map(([p, q, d], i) => row(p, q, d, 'a', `a${i}`))}
-        {bids.map(([p, q, d], i) => row(p, q, d, 'b', `b${i}`))}
+        {asks.map((l, i) => (l ? row(l[0], l[1], l[2], 'a', `a${i}`) : blank(`a${i}`)))}
+        {bids.map((l, i) => (l ? row(l[0], l[1], l[2], 'b', `b${i}`) : blank(`b${i}`)))}
         <tr className="ob-total">
           {order.map((k) =>
             k === 'aq' ? (

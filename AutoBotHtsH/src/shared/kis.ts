@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-15] type=fix (bookLadder: the 10-level ladder keeps the ask / bid boundary in the middle - levels missing in the
+//   auction (KIS sends price 0) become empty rows at the far ends; the boundary moved up before (user 2026-12-15))
 // - [2026-11-24] type=feat (Quote.vwap = 가중평균가: REST wghn_avrg_stck_prc, realtime WGHN_AVRG_STCK_PRC)
 // - [2026-11-06] type=feat (KIS OpenAPI core for HtsH, pure functions (tests/kis.test.ts): server domains (real / paper), the inquiry-only
 //   allowlist built from the generated spec (kisSpec.generated.ts) - only GET quotations/ranking TRs and the two realtime market-data TRs
@@ -359,6 +361,16 @@ export function toOrderBook(o1: Record<string, string>, o2?: Record<string, stri
   }
   const ex = o2 && num(o2.antc_cnpr) > 0 ? { price: num(o2.antc_cnpr), volume: num(o2.antc_vol) || 0, change: signed(o2.antc_cntg_vrss, o2.antc_cntg_vrss_sign) } : undefined;
   return { time: o1.aspr_acpt_hour, asks, bids, totalAsk: num(o1.total_askp_rsqn) || 0, totalBid: num(o1.total_bidp_rsqn) || 0, expected: ex };
+}
+
+export type BookLevel = [number, number, number];
+/** [2026-12-15] (user) the order book ladder, top to bottom: n asks (highest first) over n bids. Levels missing in the auction
+ *  (toOrderBook drops price 0) are null rows at the far ends - asks on top, bids at the bottom - so the ask / bid boundary stays in
+ *  the middle */
+export function bookLadder(ob: Pick<OrderBook, 'asks' | 'bids'>, n = 10): { asks: (BookLevel | null)[]; bids: (BookLevel | null)[] } {
+  const a = ob.asks.slice(0, n).reverse();
+  const b = ob.bids.slice(0, n);
+  return { asks: [...Array<null>(n - a.length).fill(null), ...a], bids: [...b, ...Array<null>(n - b.length).fill(null)] };
 }
 
 /** realtime H0STASP0 record -> OrderBook */

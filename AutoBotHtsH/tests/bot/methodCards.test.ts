@@ -1,10 +1,11 @@
 /*
  * Update log
+ * - [2026-12-15] type=test - (user) optionLockNotes: why a not-picked option cannot be picked, shown on the card
  * - [2026-12-02] type=test - (user 2026-12-02) the three method cards: a method's on state / which of its pair is on, and the lock
  *   (method switches only while r003 is stopped)
  */
 import { describe, expect, it } from 'vitest';
-import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, offHoldings, offHoldingsKo, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
+import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, optionLockNotes, offHoldings, offHoldingsKo, ruleModeOf } from '../../src/bot/renderer/src/components/MethodCards';
 import { liveNotes, runNotes, runStartMs, runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../../src/bot/shared/methodUnits';
 import { botRunningOf, rulePaperModeLine, runningStatusOf, strategyModeKo, strategyModes } from '../../src/bot/shared/strategy';
 
@@ -593,5 +594,26 @@ describe('[2026-12-13] review 13: the cards, the timeline and the summary read t
     const lo = { snapshot: { live_orders: { edge: false, vwap: true, vwap_refused: '' } } };
     expect(ko(lo)).toBe(ko({ running: true, ...lo }));
     expect(ko(lo)).toMatch(/실제/);
+  });
+});
+
+describe('[2026-12-15] optionLockNotes', () => {
+  const sellLock = (x: UnitInfo) => (x.mode === 'live' && x.switchOn === false ? '자동 매도를 전체 자동으로 설정해야 합니다' : '');
+  it('VWAP on paper with AUTO_SELL_MODE off: 실전 says why', () => {
+    const t = [u('vwap_paper', true), u('vwap_live', false)];
+    expect(optionLockNotes({ method: 'vwap', ruleMode: null, ruleLive: t[0], pick: 0, targets: t, modeLock: sellLock })).toEqual(['실전 선택 불가 · 자동 매도를 전체 자동으로 설정해야 합니다']);
+  });
+  it('nothing when no option is locked, and never for the picked one', () => {
+    const t = [u('edge_paper', true), u('edge_live', false)];
+    expect(optionLockNotes({ method: 'edge', ruleMode: null, ruleLive: t[0], pick: 0, targets: t, modeLock: () => '' })).toEqual([]);
+    const live = [u('edge_paper', false), u('edge_live', true)];
+    expect(optionLockNotes({ method: 'edge', ruleMode: null, ruleLive: live[0], pick: 1, targets: live, modeLock: (x) => (x.mode === 'live' ? 'x' : '') })).toEqual([]);
+  });
+  it('rule card: the 매매 pair and the 조건값 pair, same reason once', () => {
+    const rp = u('rule_normal_paper', true);
+    const rl = u('rule_normal', false);
+    const lock = () => '서버가 이 설정을 모릅니다';
+    const notes = optionLockNotes({ method: 'rule', ruleMode: 'paper', rulePaper: rp, ruleLive: rl, pick: 0, targets: [rp, u('rule_ext_paper', false)], modeLock: lock });
+    expect(notes).toEqual(['실전 선택 불가 · 서버가 이 설정을 모릅니다', 'Extended 선택 불가 · 서버가 이 설정을 모릅니다']);
   });
 });
