@@ -20,6 +20,14 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-15] type=change owner=claude
+    summary: (사용자 결정 2026-12-15 "가상은 항상 당일 정산") Edge AI / VWAP 가상 장부는 당일 청산(DAY_CLOSE_ENABLED) 설정과 상관없이
+      그날 청산 (정규장 15:20 = 15:30 단일가, NXT 보유 19:59:50). DAY_CLOSE_ENABLED 는 실전 보유만. 마감 뒤 시작(마감 전에 멈춤)이면
+      r022.close_today_after_close 가 오늘 열린 가상 보유를 오늘 마감가(틱 파일, 없으면 KRX 현재가)로 close_missed 정산 (정규 15:32 / NXT
+      20:00 부터). 러너 없는 장부(METHOD_OFF_HOLDS 등)도 루프 / 종료 때 정산. 애프터 꺼짐이면 NXT 보유는 정규장 기준, 단 15:20 이후
+      매수 / 일부 매도한 보유는 NXT 마감 기준 (close_time_of 공통 규칙). Codex 91~95 반영
+    impact: paper (가상 매매만, 실전 주문 / 보유 무변경)
+    compatibility: backward-compatible
 - [2026-12-13] type=feat owner=claude
     summary: (Codex / Antigravity 3차 재검토) live_orders.vwap_refused 에 "off" (VWAP 실전 / VWAP 매매 스위치 꺼짐, normal 아님) 를
       "config" (AUTO_SELL_MODE / 한도 / 청산값) 와 나눔. 스냅샷을 쓸 때 live_runtime/r003_last_run.json (pid / started_at / dry_run /
@@ -2805,6 +2813,11 @@ def day_close_time(nxt_tradeable: bool, method: str = "rule"):
     return AFTERNOON_NXT_FORCE_EXIT if (nxt_tradeable and nxt_trading_for(method)) else REGULAR_FORCE_EXIT
 
 
+# [2026-12-15] (user 2026-12-15: 가상은 항상 당일 정산) the Edge AI / VWAP paper books close in their day (15:20 auction, NXT holdings
+# 19:59:50) whatever 당일 청산 (DAY_CLOSE_ENABLED) says - that switch is for the real holdings only (2026-12-07..12-15 paper followed it)
+PAPER_DAY_CLOSE = True
+
+
 def day_close_on() -> bool:
     """[2026-12-03] r001 DAY_CLOSE_ENABLED (당일 청산). False = no close at the end of the day; the holdings are managed by their
     method's exits on the next days too"""
@@ -3525,7 +3538,9 @@ def _make_vwap_paper_runner(date_str: str, live_on: bool | None = None):
         _vr = make_runner(_cfg_vw, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
                           nxt=bool(nxt_trading_for(r023.VWAP) or nxt_pre_trading_for(r023.VWAP)),
                           # [2026-12-12] (user: 가상 or 실전) real VWAP orders on -> the paper book buys nothing new
-                          live_on=_vwap_live_config_ok()[0] if live_on is None else bool(live_on))
+                          live_on=_vwap_live_config_ok()[0] if live_on is None else bool(live_on),
+                          quote_source=_krx_quote_for_paper,   # [2026-12-15] today's paper settle after the close (Codex 91)
+                          nxt_open=_paper_nxt_open(r023.VWAP))   # [2026-12-15] (Codex 93)
         if _vr is not None:
             _paper_trade_sessions(_vr, r023.VWAP)   # [2026-12-09] 프리 / 정규장 / 애프터 of VWAP
             _vr.targets = _METHOD_TARGETS["vwap"]  # [2026-11-27] VWAP_TARGET_CODES: new paper entries only on listed codes
@@ -3556,6 +3571,54 @@ def _edge_paper_exits() -> dict:
     return {"tp": getattr(_cfg_mod, "EDGE_PAPER_EXIT_TP_PCT", 0.0), "sl": getattr(_cfg_mod, "EDGE_PAPER_EXIT_SL_PCT", 0.0)}
 
 
+_PAPER_SETTLE_EVERY_S = 60.0
+_paper_settle_at: dict[str, float] = {}
+
+
+def _paper_nxt_open(method: str) -> bool:
+    """[2026-12-15] (Codex 93/94) the paper book of `method` holds NXT positions to 19:59:50 today: r003 runs the NXT sessions and the
+    method's 애프터 is on (as its runner's nxt_close, _paper_trade_sessions) - else its NXT holdings close with the regular ones"""
+    try:
+        return bool(ENABLE_NXT_SESSION) and bool(nxt_trading_for(method))
+    except Exception:
+        return bool(ENABLE_NXT_SESSION)
+
+
+def _settle_paper_books_without_runner(date_str: str, edge_runner, vwap_runner, final: bool = False,
+                                       wait_s: float = 0.0) -> int:
+    """[2026-12-15] (user 2026-12-15: 가상은 항상 당일 정산, Codex 92) a paper book with no runner this run (the method is off with
+    METHOD_OFF_HOLDS, or its runner failed) still closes in its day: r022.close_today_after_close on today's file once its close has
+    passed (regular from 15:32, NXT holdings from 20:00) - every _PAPER_SETTLE_EVERY_S during the loop and once more when the market
+    loop ends (final: a 15:30 end waits up to wait_s for 15:32, only when such a book has an open position). A book with a runner is
+    left to it (its session_close). Returns how many were closed. Never raises."""
+    n = 0
+    try:
+        import r001_define_config as _cfg_ps
+        from r022_edge_only import TODAY_REGULAR_SETTLE_FROM, close_today_after_close, open_codes_in
+        books = [(p, m) for p, m, r in (("edge_only", r023.EDGE, edge_runner), ("vwap_paper", r023.VWAP, vwap_runner)) if r is None]
+        if not books:
+            return 0
+        mono = time.monotonic()
+        if not final and any(mono - _paper_settle_at.get(p, -1e9) < _PAPER_SETTLE_EVERY_S for p, _m in books):
+            return 0
+        for p, _m in books:
+            _paper_settle_at[p] = mono
+        if final and wait_s > 0:
+            now = datetime.now()
+            left = (datetime.combine(now.date(), TODAY_REGULAR_SETTLE_FROM) - now).total_seconds()
+            if left > 0 and any(open_codes_in(Path(LIVE_RUNTIME_DIR) / f"{p}_{date_str}.jsonl") for p, _m in books):
+                time.sleep(min(float(wait_s), left + 1.0))
+        for p, m in books:
+            n += close_today_after_close(Path(LIVE_RUNTIME_DIR), Path(_cfg_ps.TICK_DATA_DIR), date_str, log, prefix=p,
+                                         quote=_krx_quote_for_paper, nxt_open=_paper_nxt_open(m))
+    except Exception as exc:
+        try:
+            log(f"  [PAPER SETTLE] error: {type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+    return n
+
+
 def _make_edge_only_runner(date_str: str):
     """[2026-11-12] Edge-AI-only paper runner (r022) or None. Lazy import: EDGE_ONLY_MODE="off" adds nothing."""
     # [2026-11-25] paper positions left open on earlier days (r003 stopped before that day's close): closed in their day's file
@@ -3563,9 +3626,20 @@ def _make_edge_only_runner(date_str: str):
         import r001_define_config as _cfg_days
         from r022_edge_only import settle_earlier_days
         # [2026-12-07] 당일 청산 off: carried into today's file instead of closed (as the real holdings)
-        settle_earlier_days(Path(LIVE_RUNTIME_DIR), Path(_cfg_days.TICK_DATA_DIR), date_str, log, day_close_on())
+        # [2026-12-15] (user 2026-12-15: 가상은 항상 당일 정산) paper positions are closed in their day whatever 당일 청산 says
+        settle_earlier_days(Path(LIVE_RUNTIME_DIR), Path(_cfg_days.TICK_DATA_DIR), date_str, log, PAPER_DAY_CLOSE)
     except Exception as exc:
         log(f"  [EDGE ONLY   ] earlier days' paper positions check failed: {exc}")
+    # [2026-12-15] (user 2026-12-15) started after today's close (stopped before it): today's open paper positions are closed now at
+    # today's close price (tick files, else the KRX quote), not at the price the restored runner would guess - before the method-off
+    # guards below (Codex 91)
+    try:
+        import r001_define_config as _cfg_today
+        from r022_edge_only import close_today_after_close
+        close_today_after_close(Path(LIVE_RUNTIME_DIR), Path(_cfg_today.TICK_DATA_DIR), date_str, log, quote=_krx_quote_for_paper,
+                                nxt_open=_paper_nxt_open(r023.EDGE))
+    except Exception as exc:
+        log(f"  [EDGE ONLY   ] today's paper positions after the close check failed: {exc}")
     close_only = False
     if str(EDGE_ONLY_MODE).lower() != "paper" or str(TRADING_STRATEGY_MODE).lower() == "edge":
         # [2026-11-25] paper trading off (or the edge strategy): still close today's open paper positions, nothing new
@@ -3615,7 +3689,8 @@ def _make_edge_only_runner(date_str: str):
                                 # [2026-12-12] (user) fixed tp / sl of the paper buys (r001 EDGE_PAPER_EXIT_*; 0 = model label)
                                 fixed_exits=_edge_paper_exits())
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
-        runner.day_close = day_close_on()       # [2026-12-07] (user) 당일 청산 off: no paper session close either
+        # [2026-12-07] (user) 당일 청산 off: no paper session close either -> [2026-12-15] (user) paper always closes in its day
+        runner.day_close = PAPER_DAY_CLOSE
         _paper_trade_sessions(runner, r023.EDGE)   # [2026-12-09] 프리 / 정규장 / 애프터 of Edge AI
         runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes
         # [2026-11-20] the day's KRX tick files also price the paper positions r003 did not evaluate (poll_orphans)
@@ -9689,6 +9764,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     rule_paper.write_status(datetime.now(), force=True)
                 except Exception as exc:
                     log(f"  [RULE PAPER  ] final session close error: {exc}")
+            # [2026-12-15] (user, Codex 92) a paper book without a runner this run still closes in its day
+            _settle_paper_books_without_runner(date_str, edge_only, vwap_paper, final=True,
+                                               wait_s=150.0 if market_end_time == REGULAR_END else 0.0)
             log(f"{market_end_time:%H:%M} reached. Stopping.")
             break
 
@@ -9738,6 +9816,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     rule_paper.session_close(datetime.now())
                 except Exception as exc:
                     log(f"  [RULE PAPER  ] session close error: {exc}")
+            # [2026-12-15] (user, Codex 92) a paper book without a runner this run (method off + METHOD_OFF_HOLDS) closes at its day's
+            # close too (after 15:32 / 20:00 only, at most every 60 s)
+            _settle_paper_books_without_runner(date_str, edge_only, vwap_paper)
             # [2026-11-25] Edge AI live: from 15:20 on the symbol loop below is skipped (closing auction) - what the edge
             # strategy still holds is closed here, every turn until nothing is left; after 15:30 a rest is reported
             if current_dt.time() >= REGULAR_FORCE_EXIT:

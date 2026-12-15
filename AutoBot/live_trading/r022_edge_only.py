@@ -33,6 +33,14 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-15] type=change owner=claude
+    summary: (사용자 결정 2026-12-15 "가상은 항상 당일 정산") Edge AI / VWAP 가상 장부는 당일 청산(DAY_CLOSE_ENABLED) 설정과 상관없이
+      그날 청산 (정규장 15:20 = 15:30 단일가, NXT 보유 19:59:50). DAY_CLOSE_ENABLED 는 실전 보유만. 마감 뒤 시작(마감 전에 멈춤)이면
+      r022.close_today_after_close 가 오늘 열린 가상 보유를 오늘 마감가(틱 파일, 없으면 KRX 현재가)로 close_missed 정산 (정규 15:32 / NXT
+      20:00 부터). 러너 없는 장부(METHOD_OFF_HOLDS 등)도 루프 / 종료 때 정산. 애프터 꺼짐이면 NXT 보유는 정규장 기준, 단 15:20 이후
+      매수 / 일부 매도한 보유는 NXT 마감 기준 (close_time_of 공통 규칙). Codex 91~95 반영
+    impact: paper (가상 매매만, 실전 주문 / 보유 무변경)
+    compatibility: backward-compatible
 - [2026-12-12] type=feat owner=claude
     summary: (사용자 결정) Edge AI 가상매매 고정 익절 / 손절 - 생성자 fixed_exits({"tp": %, "sl": %}, r003 이 r001
       EDGE_PAPER_EXIT_TP_PCT / _SL_PCT 로 전달): 0 보다 큰 값이 모델 라벨의 tp / sl 대신 새 가상 매수의 목표 / 손절이 된다
@@ -269,9 +277,28 @@ def force_exit_of(session: str | None) -> dt_time:
     return w["force_exit"] if w else FORCE_EXIT
 
 
+def _after_regular_close(ts) -> bool:
+    """[2026-12-15] a record time at/after the regular close (15:20); an unreadable one counts as after (the later close is safe)"""
+    if ts is None or ts == "":
+        return False
+    try:
+        return pd.Timestamp(ts).time() >= REGULAR_CLOSE
+    except Exception:
+        return True
+
+
 def close_time_of(pos: dict, runner_nxt: bool) -> dt_time:
-    """[2026-11-25] when a paper position is closed: NXT_CLOSE for an NXT holding of a runner that trades NXT, else REGULAR_CLOSE"""
-    return NXT_CLOSE if (runner_nxt and pos.get("nxt")) else REGULAR_CLOSE
+    """[2026-11-25] when a paper position is closed: NXT_CLOSE for an NXT holding of a runner that trades NXT, else REGULAR_CLOSE.
+    [2026-12-15] (Codex 94/95) also NXT_CLOSE for an NXT holding bought or partly sold at/after 15:20 (an after-market trade): closing it
+    at 15:20 would date the EXIT before that trade and price it with the earlier auction. `pos` = a runner position (ts, part) or an
+    open record (ts, partial)"""
+    if not pos.get("nxt"):
+        return REGULAR_CLOSE
+    if runner_nxt:
+        return NXT_CLOSE
+    part = pos.get("part") or pos.get("partial")
+    late = _after_regular_close(pos.get("ts")) or (isinstance(part, dict) and _after_regular_close(part.get("ts")))
+    return NXT_CLOSE if late else REGULAR_CLOSE
 
 
 def nxt_raw_1min(frame_1min: pd.DataFrame | None, trade_date, session: str) -> pd.DataFrame | None:
@@ -418,6 +445,115 @@ def blended_exit(entry: float, part: dict | None, last_px: float) -> tuple[float
                                                            "net_pct": net_pct(entry, float(part["px"]))}}
 
 
+def _close_missed_one(path: Path, day: str, code: str, rec: dict, ticks_root: Path, now: datetime,
+                      log: Callable[[str], None], why: str = "r003 stopped before that day's close",
+                      quote: Callable[[str], float | None] | None = None, nxt_open: bool = True) -> bool:
+    """[2026-11-25] one close_missed EXIT of an open paper position in its day's file, at that day's scheduled close (see
+    close_missed_days for the price). [2026-12-15] split out of close_missed_days for close_today_after_close. quote (today only:
+    the KRX quote, after 15:30 = today's close - Codex 91, as _close_due's [2026-12-08] fallback) is asked before the buy record
+    when the tick files have no price; for an NXT holding it is the KRX close, not 19:59:50, so marked estimated. nxt_open False
+    (Codex 93: the day's after-market is not run) closes an NXT holding as a regular one (15:20, as close_time_of(pos, False)).
+    Never raises."""
+    try:
+        nxt = _nxt_close_of(rec, nxt_open)
+        close_t = NXT_CLOSE if nxt else REGULAR_CLOSE
+        fill, estimated, px, px_at = None, True, None, None
+        if nxt:
+            lp = last_print_until(ticks_root / day / "nxt" / f"{code}.csv", day, NXT_CLOSE.strftime("%H%M%S"),
+                                  ("pre", "regular", "post"))
+            if lp:
+                # a print older than PRICE_FRESH_S before the close is used but marked estimated (r022 rule)
+                age = (datetime.strptime(NXT_CLOSE.strftime("%H%M%S"), "%H%M%S")
+                       - datetime.strptime(lp[1], "%H%M%S")).total_seconds()
+                px, px_at, fill, estimated = tick_down(lp[0]), lp[1], "last", age > PRICE_FRESH_S
+        if px is None and not nxt:
+            lp = last_print_until(ticks_root / day / f"{code}.csv", day, "153200", ("close_auction",))
+            if lp:
+                px, px_at, fill, estimated = lp[0], lp[1], "auction", False
+        if px is None:
+            lp = last_print_until(ticks_root / day / f"{code}.csv", day, REGULAR_CLOSE.strftime("%H%M%S"), ("regular",))
+            if lp:
+                px, px_at, fill = tick_down(lp[0]), lp[1], "last"
+        if px is None and quote is not None:
+            try:
+                q = quote(code)
+            except Exception:
+                q = None
+            if q is not None and math.isfinite(float(q)) and float(q) > 0:
+                px, fill, estimated = float(q), "quote", nxt
+        if px is None:
+            px, fill = tick_down(float(rec.get("price") or rec["entry"])), "entry_record"
+        base = datetime.strptime(day, "%Y%m%d")
+        at = base.replace(hour=close_t.hour, minute=close_t.minute, second=close_t.second)
+        entry = float(rec["entry"])
+        held = (pd.Timestamp(at) - pd.Timestamp(rec["ts"])).total_seconds() / 60.0
+        px, extra = blended_exit(entry, rec.get("partial"), px)   # [2026-12-12] a half sold before (PARTIAL)
+        out = {"event": "EXIT", "ts": at.isoformat(timespec="seconds"), "code": code, "name": rec.get("name"),
+               "reason": "close_missed", "entry": entry, "exit": px, "net_pct": net_pct(entry, px), **extra,
+               "held_min": round(held, 1), "prob": rec.get("prob"), "group": rec.get("group") or "watch",
+               "session": rec.get("session") or "regular", "nxt": nxt, "fill": fill,
+               "recorded_at": now.isoformat(timespec="seconds")}
+        if px_at:
+            out["price_at"] = px_at
+        if estimated:
+            out["estimated"] = True
+        _append_line(path, json.dumps(out, ensure_ascii=False, default=str))
+        log(f"{TAG} {code}_{rec.get('name')} | PAPER SELL {px:,.0f} close_missed ({day}, {fill}"
+            f"{', estimated' if estimated else ''}) net={out['net_pct']:+.2f}% - {why}")
+        return True
+    except Exception as exc:
+        try:
+            log(f"{TAG} {code} close_missed ({day}) failed: {type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+        return False
+
+
+def _nxt_close_of(rec: dict, nxt_open: bool) -> bool:
+    """[2026-12-15] an open paper position closes at NXT_CLOSE: an NXT holding while the after-market is run (nxt_open), and (Codex 94/95)
+    one bought or partly sold after the regular close - the same rule as the runner's close_time_of"""
+    return rec.get("nxt") is True and close_time_of(rec, bool(nxt_open)) == NXT_CLOSE
+
+
+# [2026-12-15] after these the day's prints are final: the closing auction is printed by AUCTION_WAIT_UNTIL, the NXT after-market ends
+# at 20:00 (NXT_CLOSE is 19:59:50)
+TODAY_REGULAR_SETTLE_FROM = AUCTION_WAIT_UNTIL
+TODAY_NXT_SETTLE_FROM = dt_time(20, 0)
+
+
+def close_today_after_close(out_dir: Path, ticks_root: Path, today: str, log: Callable[[str], None],
+                            now: datetime | None = None, prefix: str = "edge_only",
+                            quote: Callable[[str], float | None] | None = None, nxt_open: bool = True) -> int:
+    """[2026-12-15] (user 2026-12-15: 가상은 항상 당일 정산) r003 started after today's close with paper positions still open in
+    today's file (it was stopped before the close): each is closed now as close_missed_days does for an earlier day - at today's
+    scheduled close, priced from today's tick files (regular: the 15:30 auction print, from 15:32 on; NXT holding: the last NXT
+    print up to 19:59:50, from 20:00 on; no tick price -> quote, the KRX quote = today's close, before the buy record). Positions
+    whose close has not come yet are left to the runner. r003 / r029 call it before the method-off guards (Codex 91: METHOD_OFF_HOLDS
+    keeps a switched-off method's positions during the day, the day's close still settles them - as close_missed_days always did
+    for an earlier day). Returns how many were closed. Never raises."""
+    n = 0
+    try:
+        now = now or datetime.now()
+        if now.strftime("%Y%m%d") != today:
+            return 0
+        path = Path(out_dir) / f"{prefix}_{today}.jsonl"
+        if not path.is_file():
+            return 0
+        t = now.time()
+        for code, rec in _open_entries(path).items():
+            # nxt_open False (no after-market today / for the method): an NXT holding closes with the regular ones (Codex 93)
+            due = TODAY_NXT_SETTLE_FROM if _nxt_close_of(rec, nxt_open) else TODAY_REGULAR_SETTLE_FROM
+            if t >= due and _close_missed_one(path, today, code, rec, Path(ticks_root), now, log,
+                                              "r003 was not running at today's close", quote=quote, nxt_open=nxt_open):
+                n += 1
+    except Exception as exc:
+        try:
+            log(f"{TAG} close_today error: {type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+    return n
+
+
 def close_missed_days(out_dir: Path, ticks_root: Path, today: str, log: Callable[[str], None], lookback_days: int = 7,
                       now: datetime | None = None, prefix: str = "edge_only") -> int:
     """[2026-11-25] Paper positions still open in an earlier day's edge_only_<date>.jsonl (r003 stopped before that day's session
@@ -443,49 +579,9 @@ def close_missed_days(out_dir: Path, ticks_root: Path, today: str, log: Callable
             if (t0 - datetime.strptime(day, "%Y%m%d")).days > lookback_days:
                 older += len(open_)
                 continue
-            base = datetime.strptime(day, "%Y%m%d")
             for code, rec in open_.items():
-                try:
-                    nxt = rec.get("nxt") is True
-                    close_t = NXT_CLOSE if nxt else REGULAR_CLOSE
-                    fill, estimated, px, px_at = None, True, None, None
-                    if nxt:
-                        lp = last_print_until(ticks_root / day / "nxt" / f"{code}.csv", day, NXT_CLOSE.strftime("%H%M%S"),
-                                              ("pre", "regular", "post"))
-                        if lp:
-                            # a print older than PRICE_FRESH_S before the close is used but marked estimated (r022 rule)
-                            age = (datetime.strptime(NXT_CLOSE.strftime("%H%M%S"), "%H%M%S")
-                                   - datetime.strptime(lp[1], "%H%M%S")).total_seconds()
-                            px, px_at, fill, estimated = tick_down(lp[0]), lp[1], "last", age > PRICE_FRESH_S
-                    if px is None and not nxt:
-                        lp = last_print_until(ticks_root / day / f"{code}.csv", day, "153200", ("close_auction",))
-                        if lp:
-                            px, px_at, fill, estimated = lp[0], lp[1], "auction", False
-                    if px is None:
-                        lp = last_print_until(ticks_root / day / f"{code}.csv", day, REGULAR_CLOSE.strftime("%H%M%S"), ("regular",))
-                        if lp:
-                            px, px_at, fill = tick_down(lp[0]), lp[1], "last"
-                    if px is None:
-                        px, fill = tick_down(float(rec.get("price") or rec["entry"])), "entry_record"
-                    at = base.replace(hour=close_t.hour, minute=close_t.minute, second=close_t.second)
-                    entry = float(rec["entry"])
-                    held = (pd.Timestamp(at) - pd.Timestamp(rec["ts"])).total_seconds() / 60.0
-                    px, extra = blended_exit(entry, rec.get("partial"), px)   # [2026-12-12] a half sold before (PARTIAL)
-                    out = {"event": "EXIT", "ts": at.isoformat(timespec="seconds"), "code": code, "name": rec.get("name"),
-                           "reason": "close_missed", "entry": entry, "exit": px, "net_pct": net_pct(entry, px), **extra,
-                           "held_min": round(held, 1), "prob": rec.get("prob"), "group": rec.get("group") or "watch",
-                           "session": rec.get("session") or "regular", "nxt": nxt, "fill": fill,
-                           "recorded_at": now.isoformat(timespec="seconds")}
-                    if px_at:
-                        out["price_at"] = px_at
-                    if estimated:
-                        out["estimated"] = True
-                    _append_line(path, json.dumps(out, ensure_ascii=False, default=str))
+                if _close_missed_one(path, day, code, rec, ticks_root, now, log):
                     n += 1
-                    log(f"{TAG} {code}_{rec.get('name')} | PAPER SELL {px:,.0f} close_missed ({day}, {fill}"
-                        f"{', estimated' if estimated else ''}) net={out['net_pct']:+.2f}% - r003 stopped before that day's close")
-                except Exception as exc:
-                    log(f"{TAG} {code} close_missed ({day}) failed: {type(exc).__name__}: {exc}")
         if older:
             log(f"{TAG} {older} open paper position(s) older than {lookback_days} days left as they are")
     except Exception as exc:

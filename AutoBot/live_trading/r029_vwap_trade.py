@@ -27,6 +27,14 @@ app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
 Update log:
+- [2026-12-15] type=change owner=claude
+    summary: (사용자 결정 2026-12-15 "가상은 항상 당일 정산") Edge AI / VWAP 가상 장부는 당일 청산(DAY_CLOSE_ENABLED) 설정과 상관없이
+      그날 청산 (정규장 15:20 = 15:30 단일가, NXT 보유 19:59:50). DAY_CLOSE_ENABLED 는 실전 보유만. 마감 뒤 시작(마감 전에 멈춤)이면
+      r022.close_today_after_close 가 오늘 열린 가상 보유를 오늘 마감가(틱 파일, 없으면 KRX 현재가)로 close_missed 정산 (정규 15:32 / NXT
+      20:00 부터). 러너 없는 장부(METHOD_OFF_HOLDS 등)도 루프 / 종료 때 정산. 애프터 꺼짐이면 NXT 보유는 정규장 기준, 단 15:20 이후
+      매수 / 일부 매도한 보유는 NXT 마감 기준 (close_time_of 공통 규칙). Codex 91~95 반영
+    impact: paper (가상 매매만, 실전 주문 / 보유 무변경)
+    compatibility: backward-compatible
 - [2026-12-13] type=fix owner=claude
     summary: (Codex / Antigravity 검토) close_only 러너는 남은 가상 지정가를 체결 평가하지 않는다 (취소 기록 실패 시 재시도만 - 새 가상
       보유 없음). 실전 모드의 청산 전용 로그에 "VWAP trade off" 를 쓰지 않음
@@ -579,7 +587,8 @@ def nxt_windows_from_config(cfg) -> dict:
 
 
 def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0, nxt: bool = False,
-                live_on: bool | None = None):
+                live_on: bool | None = None, quote_source: Callable[[str], float | None] | None = None,
+                nxt_open: bool | None = None):
     """The runner r003 uses, or None. VWAP_TRADE_MODE "paper" -> trading; "off" with today's paper positions still open -> a
     close-only runner (they still get their exits); otherwise None. Earlier days' open positions are closed first. Never raises.
     [2026-12-07] nxt: the VWAP 매매 시간 = 프리 / 애프터 (r003 nxt_trading_for("vwap")) - paper buys / exits in the NXT sessions too,
@@ -588,9 +597,16 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         out_dir = Path(out_dir)
         mode = str(getattr(cfg, "VWAP_TRADE_MODE", "off")).strip().lower()
         # [2026-12-07] 당일 청산 off (DAY_CLOSE_ENABLED False): earlier days' open positions are carried into today's file
-        day_close = bool(getattr(cfg, "DAY_CLOSE_ENABLED", True))
+        # [2026-12-15] (user 2026-12-15: 가상은 항상 당일 정산) the paper book closes in its day whatever 당일 청산 says
+        day_close = True
         r022.settle_earlier_days(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
                                  day_close, prefix=FILE_PREFIX)
+        # [2026-12-15] (user) started after today's close: today's open paper positions are closed now at today's close price (tick
+        # files, else quote_source = the KRX quote) - before the mode / METHOD_OFF_HOLDS guards below (Codex 91)
+        r022.close_today_after_close(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
+                                     prefix=FILE_PREFIX, quote=quote_source,
+                                     # [2026-12-15] (Codex 93) no after-market for VWAP today: NXT holdings close as regular ones
+                                     nxt_open=bool(nxt) if nxt_open is None else bool(nxt_open))
         close_only = False
         # [2026-12-12] (user: 가상 or 실전, one of the two as the Edge AI trade) live orders on -> no new paper buys, today's open paper
         # positions are only closed. live_on = r003's own check (_vwap_live_config_ok); None = the r001 switch alone.

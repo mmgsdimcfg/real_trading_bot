@@ -350,5 +350,125 @@ class PaperSkipTest(unittest.TestCase):
         self.assertTrue(any("closing today's 1 open paper position" in x for x in logs))
 
 
+    def test_post_close_start_settles_today_before_the_off_guard(self):
+        # [2026-12-15] (user: 가상은 항상 당일 정산, Codex 91) Edge AI off + METHOD_OFF_HOLDS, started after today's close: today's open
+        # paper position is closed at today's close (the KRX quote without a tick file), no runner is made
+        import json
+        from datetime import datetime as _dt
+        import r003_trade_live_execute as r003
+        import r022_edge_only as r022
+        import r001_define_config as cfg
+
+        class _Now(_dt):
+            @classmethod
+            def now(cls, tz=None):
+                return _dt(2026, 11, 12, 20, 30)
+
+        f = self.out / "edge_only_20261112.jsonl"
+        f.write_text(json.dumps({"event": "ENTRY", "code": "010060", "ts": "2026-11-12T09:30:05", "entry": 10310, "tp_px": 10516,
+                                 "sl_px": 10135, "horizon": 60}) + "\n", encoding="utf-8")
+        with mock.patch.object(r003, "EDGE_ONLY_MODE", "off"), mock.patch.object(r003, "LIVE_RUNTIME_DIR", self.out), \
+                mock.patch.object(r003, "log", lambda m: None), mock.patch.object(r003, "TRADING_STRATEGY_MODE", "normal"), \
+                mock.patch.object(cfg, "METHOD_OFF_HOLDS", True), mock.patch.object(cfg, "TICK_DATA_DIR", self.out / "ticks"), \
+                mock.patch.object(r003, "_krx_quote_for_paper", lambda c: 10450.0), mock.patch.object(r022, "datetime", _Now):
+            self.assertIsNone(r003._make_edge_only_runner("20261112"))
+        ex = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if '"EXIT"' in x]
+        self.assertEqual([(r["reason"], r["exit"], r["fill"]) for r in ex], [("close_missed", 10450.0, "quote")])
+
+
+    def test_books_without_a_runner_close_when_the_close_passes_in_the_loop(self):
+        # [2026-12-15] (Codex 92) started intraday with the method off (METHOD_OFF_HOLDS: no runner): nothing before 15:32, closed
+        # once the loop passes it (no restart); a book with a runner is left to it; the 15:30 final end waits for 15:32
+        import json
+        from datetime import datetime as _dt
+        import r003_trade_live_execute as r003
+        import r022_edge_only as r022
+        import r001_define_config as cfg
+        clock = {"now": _dt(2026, 11, 12, 14, 0)}
+
+        class _Now(_dt):
+            @classmethod
+            def now(cls, tz=None):
+                return clock["now"]
+
+        def entry(code):
+            return json.dumps({"event": "ENTRY", "code": code, "ts": "2026-11-12T09:30:05", "entry": 10310, "nxt": False}) + "\n"
+
+        (self.out / "edge_only_20261112.jsonl").write_text(entry("010060"), encoding="utf-8")
+        (self.out / "vwap_paper_20261112.jsonl").write_text(entry("010061"), encoding="utf-8")
+        slept: list[float] = []
+
+        def sleep(s):
+            slept.append(s)
+            clock["now"] = clock["now"] + __import__("datetime").timedelta(seconds=s)
+
+        with mock.patch.object(r003, "LIVE_RUNTIME_DIR", self.out), mock.patch.object(r003, "log", lambda m: None), \
+                mock.patch.object(cfg, "TICK_DATA_DIR", self.out / "ticks"), mock.patch.object(r003, "_paper_settle_at", {}), \
+                mock.patch.object(r003, "_krx_quote_for_paper", lambda c: 10450.0), mock.patch.object(r022, "datetime", _Now), \
+                mock.patch.object(r003, "datetime", _Now), mock.patch.object(r003.time, "sleep", sleep):
+            self.assertEqual(r003._settle_paper_books_without_runner("20261112", None, None), 0)          # 14:00
+            clock["now"] = _dt(2026, 11, 12, 15, 40)
+            self.assertEqual(r003._settle_paper_books_without_runner("20261112", None, None), 0)          # within 60 s
+            r003._paper_settle_at.clear()
+            # the VWAP book has a runner: only the Edge AI book is settled here
+            self.assertEqual(r003._settle_paper_books_without_runner("20261112", None, object()), 1)
+            self.assertEqual(r022.open_codes_in(self.out / "edge_only_20261112.jsonl"), set())
+            self.assertEqual(r022.open_codes_in(self.out / "vwap_paper_20261112.jsonl"), {"010061"})
+            # final end at 15:30 (regular only): waits for 15:32, then closes
+            clock["now"] = _dt(2026, 11, 12, 15, 30, 10)
+            self.assertEqual(r003._settle_paper_books_without_runner("20261112", object(), None, final=True, wait_s=150.0), 1)
+            self.assertEqual(len(slept), 1)
+            self.assertTrue(110 <= slept[0] <= 112)
+            self.assertEqual(r022.open_codes_in(self.out / "vwap_paper_20261112.jsonl"), set())
+
+
+    def test_nxt_holding_without_runner_closes_at_the_regular_end_when_nxt_is_not_run(self):
+        # [2026-12-15] (Codex 93) NXT sessions off, an NXT paper holding, no runner, 15:30 final end: one regular-close EXIT
+        import json
+        from datetime import datetime as _dt
+        import r003_trade_live_execute as r003
+        import r022_edge_only as r022
+        import r001_define_config as cfg
+        clock = {"now": _dt(2026, 11, 12, 15, 30, 5)}
+
+        class _Now(_dt):
+            @classmethod
+            def now(cls, tz=None):
+                return clock["now"]
+
+        def sleep(s):
+            clock["now"] = clock["now"] + __import__("datetime").timedelta(seconds=s)
+
+        f = self.out / "edge_only_20261112.jsonl"
+        f.write_text(json.dumps({"event": "ENTRY", "code": "010060", "ts": "2026-11-12T09:30:05", "entry": 10310, "nxt": True}) + "\n",
+                     encoding="utf-8")
+        d = self.out / "ticks" / "20261112"
+        d.mkdir(parents=True)
+        from test_r022_collector import DAY, HEADER, row
+        (d / "010060.csv").write_text(HEADER + "\n" + row("010060", "153001", 10200, 1, 1, "close_auction").replace(DAY, "20261112")
+                                      + "\n", encoding="utf-8")
+        with mock.patch.object(r003, "LIVE_RUNTIME_DIR", self.out), mock.patch.object(r003, "log", lambda m: None), \
+                mock.patch.object(cfg, "TICK_DATA_DIR", self.out / "ticks"), mock.patch.object(r003, "_paper_settle_at", {}), \
+                mock.patch.object(r003, "ENABLE_NXT_SESSION", False), mock.patch.object(r003, "_krx_quote_for_paper", lambda c: None), \
+                mock.patch.object(r022, "datetime", _Now), mock.patch.object(r003, "datetime", _Now), \
+                mock.patch.object(r003.time, "sleep", sleep):
+            self.assertEqual(r003._settle_paper_books_without_runner("20261112", None, object(), final=True, wait_s=150.0), 1)
+        ex = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if '"EXIT"' in x]
+        self.assertEqual(len(ex), 1)
+        self.assertEqual((ex[0]["ts"], ex[0]["nxt"], ex[0]["exit"], ex[0]["fill"]), ("2026-11-12T15:20:00", False, 10200, "auction"))
+
+
+    def test_paper_nxt_open_follows_the_after_market_switch_only(self):
+        # [2026-12-15] (Codex 94) 프리 on / 애프터 off: NXT holdings are not kept to 19:59:50 (as the runner's nxt_close)
+        import r003_trade_live_execute as r003
+        with mock.patch.object(r003, "ENABLE_NXT_SESSION", True), mock.patch.object(r003, "nxt_trading_for", lambda m: False), \
+                mock.patch.object(r003, "nxt_pre_trading_for", lambda m: True):
+            self.assertFalse(r003._paper_nxt_open("edge"))
+        with mock.patch.object(r003, "ENABLE_NXT_SESSION", True), mock.patch.object(r003, "nxt_trading_for", lambda m: True):
+            self.assertTrue(r003._paper_nxt_open("edge"))
+        with mock.patch.object(r003, "ENABLE_NXT_SESSION", False), mock.patch.object(r003, "nxt_trading_for", lambda m: True):
+            self.assertFalse(r003._paper_nxt_open("edge"))
+
+
 if __name__ == "__main__":
     unittest.main()

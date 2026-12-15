@@ -309,6 +309,31 @@ class FactoryTest(unittest.TestCase):
             self.assertIn("000020", run.pending)
             self.assertNotIn("000020", run.positions)
 
+    def test_post_close_start_settles_today_even_when_off_holds(self):
+        """[2026-12-15] (user: 가상은 항상 당일 정산, Codex 91) started after today's close with VWAP off + METHOD_OFF_HOLDS: today's
+        open paper position is closed at today's close (quote_source when there is no tick file) although no runner is made"""
+        import r022_edge_only as r022
+
+        class _Now(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 15, 20, 30)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out, ticks = Path(tmp) / "live", Path(tmp) / "ticks"
+            out.mkdir()
+            ticks.mkdir()
+            f = out / "vwap_paper_20261215.jsonl"
+            f.write_text('{"event": "ENTRY", "ts": "2026-12-15T09:30:05", "code": "010060", "name": "x", "entry": 10310.0, '
+                         '"price": 10300.0, "group": "watch", "session": "regular", "nxt": false}\n', encoding="utf-8")
+            cfg = SimpleNamespace(VWAP_TRADE_MODE="off", TICK_DATA_DIR=ticks, METHOD_OFF_HOLDS=True, DAY_CLOSE_ENABLED=False)
+            with mock.patch.object(r022, "datetime", _Now):
+                self.assertIsNone(r029.make_runner(cfg, out, "20261215", lambda m: None, quote_source=lambda c: 10450.0))
+            rows = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines()]
+            ex = [r for r in rows if r["event"] == "EXIT"]
+            self.assertEqual([(r["reason"], r["exit"], r["fill"]) for r in ex], [("close_missed", 10450.0, "quote")])
+            self.assertEqual(r022.open_codes_in(f), set())
+
     def test_r003_passes_the_runs_real_vwap_state(self):
         """[2026-12-13 Codex] r003 gives the paper factory what this run really does (dry-run / fills ledger refuse the live orders)"""
         from unittest import mock

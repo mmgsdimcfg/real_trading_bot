@@ -291,6 +291,107 @@ class MissedDaysTest(Base):
         self.assertEqual(r022.close_missed_days(self.out, self.out / "ticks", "20261125", lambda m: None), 1)
         self.assertEqual(r022.open_codes_in(self.out / f"edge_only_{d}.jsonl"), set())
 
+    def test_today_after_close_is_settled_at_todays_close(self):
+        # [2026-12-15] (user: 가상은 항상 당일 정산) r003 started after today's close: today's open positions get close_missed at
+        # today's close price; an NXT holding waits until 20:00, a regular one until 15:32; a closed one is not touched
+        d = "20261215"
+        self.day_file(d, [self.entry(d, "000001"), self.entry(d, "000002", nxt=True), self.entry(d, "000003"),
+                          {"event": "EXIT", "code": "000003"}])
+        self.ticks(d, "000001", [("151900", 10100, "regular"), ("153001", 10200, "close_auction")])
+        self.ticks(d, "000002", [("195900", 10300, "post"), ("195955", 9000, "post")], nxt=True)
+        logs = []
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, logs.append,
+                                                      now=datetime(2026, 12, 15, 15, 31)), 0)        # before 15:32
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, logs.append,
+                                                      now=datetime(2026, 12, 15, 16, 0)), 1)         # regular only
+        got = {e["code"]: e for e in self.exits(d) if e.get("reason") == "close_missed"}
+        self.assertEqual((got["000001"]["exit"], got["000001"]["fill"], got["000001"]["ts"]), (10200, "auction", "2026-12-15T15:20:00"))
+        self.assertNotIn("000002", got)
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, logs.append,
+                                                      now=datetime(2026, 12, 15, 21, 1)), 1)         # the NXT one at 20:00+
+        got = {e["code"]: e for e in self.exits(d) if e.get("reason") == "close_missed"}
+        self.assertEqual((got["000002"]["exit"], got["000002"]["ts"]), (10290, "2026-12-15T19:59:50"))
+        self.assertEqual(r022.open_codes_in(self.out / f"edge_only_{d}.jsonl"), set())
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, logs.append,
+                                                      now=datetime(2026, 12, 15, 21, 2)), 0)         # idempotent
+        self.assertTrue(any("not running at today's close" in x for x in logs))
+
+    def test_today_after_close_only_for_today(self):
+        d = "20261215"
+        self.day_file(d, [self.entry(d, "000001")])
+        # another day's clock (a test / replay date): nothing
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, lambda m: None,
+                                                      now=datetime(2026, 12, 16, 9, 0)), 0)
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", "20261216", lambda m: None,
+                                                      now=datetime(2026, 12, 16, 21, 0)), 0)          # no file
+        self.assertEqual(self.exits(d), [])
+
+    def test_today_after_close_without_ticks_uses_the_quote(self):
+        # [2026-12-15 Codex 91] no tick file: the KRX quote (after 15:30 = today's close) before the buy record; for an NXT holding
+        # it is the KRX close, not 19:59:50 -> estimated; a failing quote -> the buy record
+        d = "20261215"
+        self.day_file(d, [self.entry(d, "000001"), self.entry(d, "000002", nxt=True), self.entry(d, "000003")])
+        quotes = {"000001": 10500.0, "000002": 10400.0}
+
+        def quote(code):
+            if code == "000003":
+                raise RuntimeError("no quote")
+            return quotes[code]
+
+        n = r022.close_today_after_close(self.out, self.out / "ticks", d, lambda m: None, now=datetime(2026, 12, 15, 20, 30),
+                                         quote=quote)
+        self.assertEqual(n, 3)
+        got = {e["code"]: e for e in self.exits(d)}
+        self.assertEqual((got["000001"]["exit"], got["000001"]["fill"], got["000001"].get("estimated")), (10500.0, "quote", None))
+        self.assertEqual((got["000002"]["exit"], got["000002"]["fill"], got["000002"].get("estimated")), (10400.0, "quote", True))
+        self.assertEqual((got["000003"]["fill"], got["000003"]["estimated"]), ("entry_record", True))
+
+    def test_today_nxt_off_keeps_the_nxt_close_for_an_after_market_buy(self):
+        # [2026-12-15] (Codex 94) after-market off now: an NXT holding bought in the morning closes with the regular ones; one bought
+        # in the after-market keeps 19:59:50 (no EXIT before its ENTRY)
+        d = "20261215"
+        late = dict(self.entry(d, "000002", nxt=True), ts="2026-12-15T16:10:00")
+        self.day_file(d, [self.entry(d, "000001", nxt=True), late])
+        self.ticks(d, "000001", [("151900", 10100, "regular"), ("153001", 10200, "close_auction")])
+        self.ticks(d, "000002", [("195900", 10300, "post")], nxt=True)
+        n = r022.close_today_after_close(self.out, self.out / "ticks", d, lambda m: None, now=datetime(2026, 12, 15, 16, 30),
+                                         nxt_open=False)
+        self.assertEqual(n, 1)
+        got = {e["code"]: e for e in self.exits(d)}
+        self.assertEqual((got["000001"]["ts"], got["000001"]["nxt"], got["000001"]["fill"]), ("2026-12-15T15:20:00", False, "auction"))
+        self.assertNotIn("000002", got)
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, lambda m: None,
+                                                      now=datetime(2026, 12, 15, 20, 30), nxt_open=False), 1)
+        got = {e["code"]: e for e in self.exits(d)}
+        self.assertEqual((got["000002"]["ts"], got["000002"]["exit"]), ("2026-12-15T19:59:50", 10290))
+        self.assertGreater(got["000002"]["held_min"], 0)
+
+    def test_today_nxt_off_keeps_the_nxt_close_after_an_after_market_partial(self):
+        # [2026-12-15] (Codex 95) a morning NXT buy with a PARTIAL sell at 16:10: not closed at 15:20 (before that sell)
+        d = "20261215"
+        self.day_file(d, [self.entry(d, "000001", nxt=True),
+                          {"event": "PARTIAL", "ts": "2026-12-15T16:10:00", "code": "000001", "px": 10400.0, "frac": 0.5}])
+        self.ticks(d, "000001", [("151900", 10100, "regular"), ("153001", 10200, "close_auction")])
+        self.ticks(d, "000001", [("195900", 10300, "post")], nxt=True)
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, lambda m: None,
+                                                      now=datetime(2026, 12, 15, 16, 30), nxt_open=False), 0)
+        self.assertEqual(r022.close_today_after_close(self.out, self.out / "ticks", d, lambda m: None,
+                                                      now=datetime(2026, 12, 15, 20, 30), nxt_open=False), 1)
+        self.assertEqual(self.exits(d)[0]["ts"], "2026-12-15T19:59:50")
+
+    def test_close_time_of_keeps_nxt_close_for_after_market_trades(self):
+        # [2026-12-15] (Codex 95) the runner's rule (restored positions: ts Timestamp, part) = the recovery's (records: ts str, partial)
+        import pandas as pd
+        reg, nxt = r022.REGULAR_CLOSE, r022.NXT_CLOSE
+        self.assertEqual(r022.close_time_of({"nxt": True, "ts": pd.Timestamp("2026-12-15T10:00:00")}, False), reg)
+        self.assertEqual(r022.close_time_of({"nxt": True, "ts": pd.Timestamp("2026-12-15T16:10:00")}, False), nxt)
+        self.assertEqual(r022.close_time_of({"nxt": True, "ts": pd.Timestamp("2026-12-15T10:00:00"),
+                                             "part": {"ts": "2026-12-15T16:10:00"}}, False), nxt)
+        self.assertEqual(r022.close_time_of({"nxt": True, "ts": "2026-12-15T10:00:00",
+                                             "partial": {"ts": "2026-12-15T15:00:00"}}, False), reg)
+        self.assertEqual(r022.close_time_of({"nxt": False, "ts": "2026-12-15T16:10:00"}, False), reg)
+        self.assertEqual(r022.close_time_of({"nxt": True, "ts": "2026-12-15T10:00:00"}, True), nxt)
+
     def test_today_and_old_days_are_left(self):
         self.day_file("20261125", [self.entry("20261125", "000001")])
         self.day_file("20261101", [self.entry("20261101", "000002")])
