@@ -140,6 +140,9 @@ class TestSimpleProfileS1(unittest.TestCase):
             _cand("below", gap=-0.01),
             _cand("hot_gap", gap=0.16),
             _cand("hot_rsi", rsi=71.0),
+            {**_cand("bear_body"), "day_bear_body_pct": 0.025},
+            {**_cand("day_drop"), "prev_day_return": -0.035},
+            {**_cand("short_dn"), "s1_short_downtrend": True},
             # reasons that only the v0 selection has are dropped
             _cand("old_only", fails=("down_trend", "pattern_overheated", "low_score", "liquidity_below_market_dual")),
             _cand("spac", fails=("preferred_or_spac_excluded", "down_trend")),
@@ -154,6 +157,10 @@ class TestSimpleProfileS1(unittest.TestCase):
         self.assertEqual(by["below"]["fail_reasons"], ["s1_below_ma20"])
         self.assertEqual(by["hot_gap"]["fail_reasons"], ["s1_overheated"])
         self.assertEqual(by["hot_rsi"]["fail_reasons"], ["s1_overheated"])
+        self.assertEqual(by["bear_body"]["fail_reasons"], ["s1_bearish_candle"])
+        self.assertEqual(by["day_drop"]["fail_reasons"], ["s1_bearish_candle"])
+        self.assertEqual(by["short_dn"]["fail_reasons"], ["s1_short_downtrend"])
+        self.assertFalse(by["bear_body"]["eligible"] or by["day_drop"]["eligible"] or by["short_dn"]["eligible"])
         self.assertEqual(by["spac"]["fail_reasons"], ["preferred_or_spac_excluded"])
         self.assertEqual(by["nodata"]["fail_reasons"], ["pattern_unknown"])
         self.assertFalse(by["skipped"]["eligible"])
@@ -201,7 +208,8 @@ class TestSimpleProfileS1(unittest.TestCase):
         self.assertFalse(by["etf"]["eligible"] or by["etn"]["eligible"] or by["lev"]["eligible"])
 
     def test_reason_texts_exist(self):
-        for k in ("s1_low_turnover", "s1_below_ma20", "s1_overheated", "s1_fund_excluded"):
+        for k in ("s1_low_turnover", "s1_below_ma20", "s1_overheated", "s1_fund_excluded",
+                  "s1_bearish_candle", "s1_short_downtrend"):
             self.assertIn(k, g008.FAIL_REASON_DESC)
 
 

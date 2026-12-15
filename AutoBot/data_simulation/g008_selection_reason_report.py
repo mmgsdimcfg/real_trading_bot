@@ -121,6 +121,10 @@ FAIL_REASON_DESC = {
     "s1_below_ma20": ("종가가 20일선 이하", "Close at or below MA20"),
     "s1_fund_excluded": ("ETF / ETN 제외", "ETF / ETN excluded"),
     "s1_overheated": ("과열: 20일선 대비 +15% 초과 또는 RSI(14) 70 초과", "Overheated: more than +15% above MA20 or RSI(14) above 70"),
+    "s1_bearish_candle": ("당일 장대음봉(몸통 2% 이상) 또는 급락(전일 대비 -3% 이하)",
+                          "Large bearish candle (body >= 2%) or sharp daily drop (<= -3%)"),
+    "s1_short_downtrend": ("단기 우하향(3일 연속 종가 하락, 3일 연속 음봉 하락, 또는 5일선 하회 급락)",
+                           "Short-term downtrend (3 lower closes, 3 bearish candles lower, or breakdown below MA5)"),
 }
 
 # 주의 플래그(감점만, 탈락 아님) 뜻풀이: (국문, 영문)
@@ -568,7 +572,9 @@ def _render_stock(rank: int, row: dict, feat: dict, config, lang: str = "ko") ->
 
 
 S1_DEFAULT_RULES = {"min_amount": 5_000_000_000, "max_vs_ma20": 0.15, "max_rsi": 70.0,
-                    "above_ma200": False}   # [2026-12-12] older summaries: no 200-day MA rule
+                    "above_ma200": False,   # [2026-12-12] older summaries: no 200-day MA rule
+                    "exclude_bearish_downtrend": False, "max_bear_body": 0.02, "max_day_drop": 0.03,
+                    "bear_streak_days": 3, "short_drop_3d": 0.04}
 
 
 def _is_s1(selected_rows: list[dict], summary: dict) -> bool:
@@ -616,6 +622,8 @@ def _render_stock_s1(rank: int, row: dict, feat: dict, rules: dict, n_eligible, 
             f"- S1 유동성: 20일 평균 거래대금 {amt_txt} (기준 {min_amt_eok:,.0f}억 이상)",
             f"- S2 추세: 종가가 20일선 위 ({_pct(cm)})",
             f"- S3 과열 아님: 20일선 이격 {_pct(cm)} (기준 +{rules['max_vs_ma20'] * 100:.0f}% 이하), RSI(14) {rsi_txt} (기준 {rules['max_rsi']:.0f} 이하)",
+            *([f"- S4 캔들/단기추세: 장대음봉(몸통 {rules['max_bear_body'] * 100:.0f}%+)·급락({-rules['max_day_drop'] * 100:.0f}% 이하)·단기 우하향 아님"]
+              if rules.get("exclude_bearish_downtrend") else []),
         ]
         if risk:
             lines += ["", "**⚠️ 참고 - 선정에 쓰지 않은 주의점**", "", *[f"- {r}" for r in risk]]
@@ -632,6 +640,8 @@ def _render_stock_s1(rank: int, row: dict, feat: dict, rules: dict, n_eligible, 
             f"- S1 liquidity: 20-day average traded value {amt_txt} (minimum {min_amt_eok / 10:,.1f}bn KRW)",
             f"- S2 trend: close above MA20 ({_pct(cm)})",
             f"- S3 not overheated: {_pct(cm)} vs MA20 (max +{rules['max_vs_ma20'] * 100:.0f}%), RSI(14) {rsi_txt} (max {rules['max_rsi']:.0f})",
+            *([f"- S4 candle/short trend: no large bearish candle ({rules['max_bear_body'] * 100:.0f}%+ body), sharp drop (<= {-rules['max_day_drop'] * 100:.0f}%), or short-term downtrend"]
+              if rules.get("exclude_bearish_downtrend") else []),
         ]
         if risk:
             lines += ["", "**⚠️ For reference - cautions not used in selection**", "", *[f"- {r}" for r in risk]]
@@ -655,7 +665,9 @@ def _render_s1_head(selected_rows: list[dict], target_label: str, summary: dict,
             *(["- S0b 200일선: 대상일 종가가 200일 단순이동평균 위 (일봉 200개 미만이면 제외)"] if rules.get("above_ma200") else []),
             f"- S1 유동성: 20일 평균 거래대금 {min_amt_eok:,.0f}억 이상",
             "- S2 추세: 종가가 20일선 위",
-            f"- S3 과열 아님: 20일선 대비 +{rules['max_vs_ma20'] * 100:.0f}% 이하, RSI(14) {rules['max_rsi']:.0f} 이하 (RSI 없으면 통과)", "",
+            f"- S3 과열 아님: 20일선 대비 +{rules['max_vs_ma20'] * 100:.0f}% 이하, RSI(14) {rules['max_rsi']:.0f} 이하 (RSI 없으면 통과)",
+            *([f"- S4 캔들/단기추세: 당일 장대음봉(몸통 {rules['max_bear_body'] * 100:.0f}% 이상)·급락({-rules['max_day_drop'] * 100:.0f}% 이하) 및 단기 우하향({rules['bear_streak_days']}일 연속 하락·5일선 하회 급락) 제외"]
+              if rules.get("exclude_bearish_downtrend") else []), "",
             "**2) 점수** (적격 종목 안에서 백분위 순위, 100점 만점)", "",
             "| 항목 | 배점 | 높을수록 |", "| --- | ---: | --- |",
             "| 거래량 배수 (당일 거래량 / 20일 평균) | 50 | 당일 거래량이 평소보다 많음 |",
@@ -681,7 +693,9 @@ def _render_s1_head(selected_rows: list[dict], target_label: str, summary: dict,
             *(["- S0b 200-day MA: close above the 200-day simple MA (fewer than 200 daily bars: excluded)"] if rules.get("above_ma200") else []),
             f"- S1 liquidity: 20-day average traded value at least {min_amt_eok / 10:,.1f}bn KRW",
             "- S2 trend: close above MA20",
-            f"- S3 not overheated: at most +{rules['max_vs_ma20'] * 100:.0f}% above MA20, RSI(14) at most {rules['max_rsi']:.0f} (passes when RSI is missing)", "",
+            f"- S3 not overheated: at most +{rules['max_vs_ma20'] * 100:.0f}% above MA20, RSI(14) at most {rules['max_rsi']:.0f} (passes when RSI is missing)",
+            *([f"- S4 candle/short trend: exclude large bearish candle (body >= {rules['max_bear_body'] * 100:.0f}%), sharp drop (<= {-rules['max_day_drop'] * 100:.0f}%), or short-term downtrend ({rules['bear_streak_days']}-day decline or breakdown below MA5)"]
+              if rules.get("exclude_bearish_downtrend") else []), "",
             "**2) Score** (percentile ranks within the eligible stocks, 100 max)", "",
             "| item | points | higher when |", "| --- | ---: | --- |",
             "| volume multiple (day volume / 20-day average) | 50 | more volume than usual |",

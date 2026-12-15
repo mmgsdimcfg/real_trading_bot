@@ -27,13 +27,14 @@ class TestS1Funnel(unittest.TestCase):
             _row(["s1_low_turnover", "s1_overheated"]),      # S1 only
             _row(["s1_below_ma20"]),
             _row(["s1_overheated"]),
+            _row(["s1_bearish_candle"]),
             _row(["something_else"]),
             _row(skip="no_10s"),
         ] + [_row(eligible=True) for _ in range(35)]
         f = g002.s1_stage_funnel(rows, total=50, n_selected=20, n_reserve=10)
         self.assertEqual(f["no_data"], 50 - len(rows))
         self.assertEqual(f["skipped_eval"], 1)
-        self.assertEqual(list(f["stages"].values()), [1, 0, 1, 1, 1])   # [2026-12-12] S0b 200일선 단계 (해당 없음 0)
+        self.assertEqual(list(f["stages"].values()), [1, 0, 1, 1, 1, 1])   # [2026-12-15] S4 캔들/단기추세 단계 포함
         self.assertEqual(f["other_fail"], 1)
         self.assertEqual(f["eligible"], 35)
         self.assertEqual(f["eligible_not_selected"], 5)
@@ -46,8 +47,9 @@ class TestS1Funnel(unittest.TestCase):
     def test_stage_order_and_constants(self):
         self.assertEqual(g002.S1_MAX_PICKS, 20)
         self.assertEqual(g002.S1_RESERVE_PICKS, 10)
-        self.assertEqual([r for _, rs in g002.S1_STAGES[1:] for r in rs],   # [2026-12-12] S0b 200일선 다음 s1 단계
-                         ["below_ma200", "ma200_unknown", "s1_low_turnover", "s1_below_ma20", "s1_overheated"])
+        self.assertEqual([r for _, rs in g002.S1_STAGES[1:] for r in rs],   # [2026-12-15] S0b 200일선 + S1~S4 단계
+                         ["below_ma200", "ma200_unknown", "s1_low_turnover", "s1_below_ma20", "s1_overheated",
+                          "s1_bearish_candle", "s1_short_downtrend"])
         self.assertIn("s1_fund_excluded", g002.S1_STAGES[0][1])
 
 
@@ -112,6 +114,7 @@ class TestS1ReasonReport(unittest.TestCase):
             t = g008.render_selection_reason_report([self._row()], target_label="20261204", summary=summary, config=g002.DEFAULT_CONFIG,
                                                     load_daily_df=lambda c: None, has_volume_thrust_reversal=lambda *a, **k: False, lang=lang)
             self.assertIn("S3", t)
+            self.assertIn("S4", t)
             self.assertIn("45.0/50", t)
             self.assertNotIn("ATR 0.0", t)
             self.assertNotIn("손실", t)

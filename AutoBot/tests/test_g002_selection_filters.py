@@ -6,6 +6,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import pandas as pd
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "data_simulation"))
 sys.path.insert(0, str(ROOT / "live_trading"))
@@ -518,6 +520,167 @@ class TestFilterProfileV2(unittest.TestCase):
                 os.environ["G002_FILTER_PROFILE"] = old
         # v0: 4 flags x 0.7 = 2.8 ; v2: trend 0.7 + volume 0.7 (repeat flag is metadata) = 1.4
         self.assertAlmostEqual(s2 - s0, 1.4, places=2)
+
+
+class TestS1BearishAndDowntrendFilter(unittest.TestCase):
+    """[2026-12-15] s1 S4: 당일 장대음봉·급락 및 단기 우하향 제외 필터 검증."""
+
+    def _run_s1(self, code: str, bars: list[tuple[float, float, float, float]], *, hist_is_current: bool = True):
+        df = pd.DataFrame(bars, columns=["open", "high", "low", "close"])
+        if hist_is_current:
+            check_df = df
+            bar_df = df
+        else:
+            check_df = df.iloc[:-1].reset_index(drop=True)
+            bar_df = df.iloc[[-1]].reset_index(drop=True)
+        price = float(df["close"].iloc[-1])
+        prev_close = float(df["close"].iloc[-2])
+        prev_day_return = (price - prev_close) / prev_close
+        ma5 = float(check_df["close"].rolling(5, min_periods=1).mean().iloc[-1])
+        metrics = g002._s1_candle_and_downtrend_metrics(
+            bar_df,
+            check_df,
+            hist_is_current=hist_is_current,
+            price=price,
+            prev_day_return=prev_day_return,
+            ma5=ma5,
+        )
+        row = {
+            "code": code,
+            "name": code,
+            "fail_reasons": [],
+            "skip_reason": None,
+            "price": price,
+            "amount_ma20": 1e10,
+            "close_ma20_ratio": 0.05,
+            "rsi14": 55.0,
+            "prev_day_return": prev_day_return,
+            "day_return": prev_day_return if hist_is_current else None,
+            "ind": {"vol_ratio": 1.5},
+            **metrics,
+        }
+        g002.apply_simple_profile([row])
+        return row, metrics
+
+    def test_excludes_big_bearish_candle_and_4d_streak_like_harim(self):
+        # 003380 하림지주 유사: 양음음음음, 당일 -7.17% 장대음봉, 종가 < MA5
+        bars = [
+            (12810, 13830, 12610, 13550),
+            (13420, 13640, 12965, 13450),
+            (13360, 13610, 12940, 13170),
+            (12860, 13300, 12660, 12710),
+            (12950, 13150, 12620, 12770),
+            (12830, 12850, 11780, 11910),
+        ]
+        row, metrics = self._run_s1("003380", bars)
+        self.assertFalse(row["eligible"])
+        self.assertTrue(metrics["s1_bearish_candle"])
+        self.assertTrue(metrics["s1_short_downtrend"])
+        self.assertIn("s1_bearish_candle", row["fail_reasons"])
+        self.assertIn("s1_short_downtrend", row["fail_reasons"])
+
+    def test_excludes_hammer_tail_with_3d_bear_streak_and_drop_like_khvatec(self):
+        # 060720 KH바텍 유사: 아래꼬리가 길어 weak_close 는 피하지만 3연속 음봉 + -3.91% 급락 + 5일선 하회
+        bars = [
+            (15160, 15880, 14800, 15700),
+            (16020, 18050, 15360, 17230),
+            (17630, 18790, 16800, 18010),
+            (17470, 18060, 17040, 17250),
+            (17960, 17960, 16900, 17410),
+            (17260, 17260, 15730, 16730),
+        ]
+        row, metrics = self._run_s1("060720", bars)
+        self.assertFalse(row["eligible"])
+        self.assertTrue(metrics["s1_bearish_candle"])
+        self.assertTrue(metrics["s1_short_downtrend"])
+        self.assertEqual(set(row["fail_reasons"]), {"s1_bearish_candle", "s1_short_downtrend"})
+
+    def test_excludes_gap_down_drop_even_with_small_candle_body(self):
+        # 갭하락 -3.5% (몸통 -0.5%로 작아도 전일 대비 급락으로 제외)
+        bars = [
+            (10000, 10200, 9900, 10000),
+            (10000, 10200, 9900, 10100),
+            (10100, 10300, 10000, 10200),
+            (10200, 10300, 10100, 10200),
+            (9900, 9950, 9800, 9843),
+        ]
+        row, _ = self._run_s1("gap_dn", bars)
+        self.assertFalse(row["eligible"])
+        self.assertEqual(row["fail_reasons"], ["s1_bearish_candle"])
+
+    def test_excludes_three_lower_closes_and_ma5_breakdown(self):
+        # 작은 음봉(-1.0% 내외) 3일 연속 종가 하락 -> 단기 우하향 제외
+        bars_3d = [
+            (10000, 10200, 9950, 10100),
+            (10300, 10400, 10200, 10300),
+            (10250, 10300, 10150, 10200),
+            (10150, 10200, 10050, 10100),
+            (10050, 10100, 9950, 10000),
+        ]
+        row_3d, _ = self._run_s1("3d_dn", bars_3d)
+        self.assertFalse(row_3d["eligible"])
+        self.assertEqual(row_3d["fail_reasons"], ["s1_short_downtrend"])
+
+        # 5일선 하회 + 당일 음봉 + 2일 연속 종가 하락 (몸통 -1.2%로 작아도 제외)
+        bars_ma5 = [
+            (10000, 10200, 9950, 10100),
+            (10100, 10300, 10050, 10250),
+            (10250, 10400, 10200, 10350),
+            (10320, 10350, 10150, 10200),
+            (10180, 10200, 10020, 10060),
+        ]
+        row_ma5, _ = self._run_s1("ma5_dn", bars_ma5)
+        self.assertFalse(row_ma5["eligible"])
+        self.assertEqual(row_ma5["fail_reasons"], ["s1_short_downtrend"])
+
+    def test_keeps_healthy_pullback_and_bullish_rebound_patterns(self):
+        # 1) 라온로보틱스 유사: 작은 도지 음봉(-0.13%) 3개지만 당일 종가 +0.90% 상승 & MA5 위 -> 유지
+        bars_raon = [
+            (10000, 10200, 9950, 10100),
+            (9950, 10100, 9900, 10050),
+            (10300, 10350, 10100, 10150),
+            (10120, 10200, 10000, 10050),
+            (10154, 10200, 10050, 10140),
+        ]
+        row_raon, _ = self._run_s1("raon_ok", bars_raon)
+        self.assertTrue(row_raon["eligible"])
+
+        # 2) 대한광통신 유사: 3일간 조정 후 당일 +1.29% 양봉 반등 -> 유지
+        bars_rebound = [
+            (15000, 15600, 14900, 15500),
+            (16000, 17000, 15900, 16880),
+            (16800, 16900, 15500, 15700),
+            (15600, 15700, 15300, 15460),
+            (15480, 15800, 15400, 15660),
+        ]
+        row_rebound, _ = self._run_s1("rebound_ok", bars_rebound)
+        self.assertTrue(row_rebound["eligible"])
+
+        # 3) 건전한 소폭 눌림목 (-1.3% 음봉, MA5 위) -> 유지
+        bars_pullback = [
+            (10000, 10100, 9900, 10050),
+            (10050, 10300, 10000, 10250),
+            (10250, 10500, 10200, 10450),
+            (10450, 10700, 10400, 10650),
+            (10650, 10680, 10450, 10510),
+        ]
+        row_pullback, _ = self._run_s1("pullback_ok", bars_pullback)
+        self.assertTrue(row_pullback["eligible"])
+
+    def test_hist_is_current_false_appends_today_bar(self):
+        # 서버 일봉이 전일까지(hist_is_current=False)여도 당일 bar_df로 장대음봉/단기 우하향을 정상 감지
+        bars = [
+            (12810, 13830, 12610, 13550),
+            (13420, 13640, 12965, 13450),
+            (13360, 13610, 12940, 13170),
+            (12860, 13300, 12660, 12710),
+            (12950, 13150, 12620, 12770),
+            (12830, 12850, 11780, 11910),
+        ]
+        row, metrics = self._run_s1("003380_10s", bars, hist_is_current=False)
+        self.assertFalse(row["eligible"])
+        self.assertTrue(metrics["s1_bearish_candle"])
+        self.assertTrue(metrics["s1_short_downtrend"])
 
 
 if __name__ == "__main__":

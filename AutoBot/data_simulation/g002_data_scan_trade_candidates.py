@@ -1,4 +1,4 @@
-﻿"""
+"""
 g002_data_scan_trade_candidates.py
 
 Purpose:
@@ -1719,6 +1719,10 @@ FILTER_PROFILES = ("v0", "v1", "v2", "s1")
 S1_MIN_AMOUNT = 5_000_000_000   # 20일 평균 거래대금 하한(원)
 S1_MAX_VS_MA20 = 0.15           # 종가가 MA20 대비 +15% 초과면 과열
 S1_MAX_RSI = 70.0               # RSI(14) 상한
+S1_MAX_BEAR_BODY = 0.020        # [2026-12-15] S4 당일 음봉 몸통 상한: (시가-종가)/시가 >= 2.0% 장대음봉 제외
+S1_MAX_DAY_DROP = 0.030         # [2026-12-15] S4 당일 종가 급락 상한: 전일 종가 대비 -3.0% 이하 급락 제외
+S1_BEAR_STREAK_DAYS = 3         # [2026-12-15] S4 3거래일 연속 음봉(+ 단기 하락) 제외
+S1_SHORT_DROP_3D = 0.040        # [2026-12-15] S4 5일선 하회 + 당일 음봉/하락 + 3거래일 -4.0% 이하 급락 제외
 S1_MAX_PICKS = 20               # 하루 선정 상한
 # [2026-12-06] 연구 예비(사용자 결정 "20 매매 + 예비 10"): 같은 s1 순위의 21~30위를 _D_reserve.txt 에 기록만 한다.
 # 어떤 매매 경로(r016 / r031 / r004 / g060 / g011)도 이 파일을 읽지 않는다 - 자동 편입 꺼짐. 근거: 2026-06-29~11-27 재현에서
@@ -1734,6 +1738,7 @@ S1_STAGES = (
     ("S1 유동성(20일 평균 거래대금)", ("s1_low_turnover",)),
     ("S2 추세(종가 > MA20)", ("s1_below_ma20",)),
     ("S3 과열(MA20 이격 / RSI14)", ("s1_overheated",)),
+    ("S4 캔들/단기추세(장대음봉·단기 우하향)", ("s1_bearish_candle", "s1_short_downtrend")),
 )
 
 
@@ -1772,6 +1777,85 @@ def _s1_is_fund(name) -> bool:
     return is_fund_product(name)
 
 
+def _s1_candle_and_downtrend_metrics(
+    bar_df,
+    check_df,
+    *,
+    hist_is_current: bool,
+    price,
+    prev_day_return,
+    ma5,
+) -> dict:
+    """[2026-12-15] S4 판정용 당일 음봉/급락 및 단기 우하향 지표를 계산한다."""
+    open_p = None
+    close_p = None
+    day_is_bearish = None
+    day_bear_body_pct = None
+    if bar_df is not None and len(bar_df) >= 1:
+        last_bar = bar_df.iloc[-1]
+        open_p = safe_float(last_bar.get("open"))
+        close_p = safe_float(last_bar.get("close"))
+        if open_p is not None and open_p > 0 and close_p is not None and close_p > 0:
+            day_is_bearish = close_p < open_p
+            day_bear_body_pct = ((open_p - close_p) / open_p) if day_is_bearish else 0.0
+
+    s1_bearish_candle = bool(
+        (day_bear_body_pct is not None and day_bear_body_pct >= S1_MAX_BEAR_BODY)
+        or (prev_day_return is not None and prev_day_return <= -S1_MAX_DAY_DROP)
+    )
+
+    bars: list[tuple[float | None, float]] = []
+    if check_df is not None and len(check_df) >= 1:
+        has_open = "open" in check_df.columns
+        for _, rec in check_df.tail(10).iterrows():
+            c_val = safe_float(rec.get("close"))
+            if c_val is None or c_val <= 0:
+                continue
+            o_val = safe_float(rec.get("open")) if has_open else None
+            if o_val is not None and o_val <= 0:
+                o_val = None
+            bars.append((o_val, c_val))
+    if not hist_is_current:
+        today_c = close_p if (close_p is not None and close_p > 0) else safe_float(price)
+        if today_c is not None and today_c > 0:
+            today_o = open_p if (open_p is not None and open_p > 0) else None
+            bars.append((today_o, today_c))
+
+    closes = [c for _, c in bars]
+    d3_close_down = len(closes) >= 4 and closes[-4] > closes[-3] > closes[-2] > closes[-1]
+    d2_close_down = len(closes) >= 3 and closes[-3] > closes[-2] > closes[-1]
+    ret_3d = (closes[-1] / closes[-4] - 1.0) if (len(closes) >= 4 and closes[-4] > 0) else None
+
+    bear_streak = 0
+    for o_val, c_val in reversed(bars):
+        if o_val is not None and o_val > 0 and c_val < o_val:
+            bear_streak += 1
+        else:
+            break
+
+    below_ma5 = ma5 is not None and ma5 > 0 and price is not None and price < ma5
+    today_weak = (day_is_bearish is True) or (prev_day_return is not None and prev_day_return < 0)
+    s1_short_downtrend = bool(
+        d3_close_down
+        or (
+            bear_streak >= S1_BEAR_STREAK_DAYS
+            and ret_3d is not None
+            and ret_3d < 0
+            and (below_ma5 or (prev_day_return is not None and prev_day_return < 0))
+        )
+        or (
+            below_ma5
+            and today_weak
+            and (d2_close_down or (ret_3d is not None and ret_3d <= -S1_SHORT_DROP_3D))
+        )
+    )
+    return {
+        "day_bear_body_pct": day_bear_body_pct,
+        "s1_bearish_candle": s1_bearish_candle,
+        "s1_short_downtrend": s1_short_downtrend,
+    }
+
+
 def apply_simple_profile(candidates: list[dict]) -> None:
     """[2026-11-28] s1: 각 후보의 fail_reasons / score / eligible 을 단순 규칙으로 다시 쓴다(위 설명). 경고(soft_flags)는
     표시용으로 남기되 점수에 쓰지 않는다. 등급 우선(pattern_tier_rank)은 0 으로 둔다."""
@@ -1793,6 +1877,18 @@ def apply_simple_profile(candidates: list[dict]) -> None:
                 fails.append("s1_below_ma20")
             elif gap > S1_MAX_VS_MA20 or (rsi14 is not None and rsi14 > S1_MAX_RSI):
                 fails.append("s1_overheated")
+            bear_body = row.get("day_bear_body_pct")
+            day_ret = row.get("day_return")
+            if day_ret is None:
+                day_ret = row.get("prev_day_return")
+            if (
+                row.get("s1_bearish_candle")
+                or (bear_body is not None and bear_body >= S1_MAX_BEAR_BODY)
+                or (day_ret is not None and day_ret <= -S1_MAX_DAY_DROP)
+            ):
+                fails.append("s1_bearish_candle")
+            if row.get("s1_short_downtrend"):
+                fails.append("s1_short_downtrend")
         row["fail_reasons"] = fails
         row["pattern_tier_rank"] = 0
         row["score"] = 0.0
@@ -1846,7 +1942,12 @@ def s1_stage_funnel(candidates: list[dict], total: int, n_selected: int, n_reser
         "max_reserve": S1_RESERVE_PICKS,
         # [2026-12-06] g008 리포트가 실제 s1 기준을 적도록 (v0 패턴 / 채점 설명 대신)
         "rules": {"min_amount": S1_MIN_AMOUNT, "max_vs_ma20": S1_MAX_VS_MA20, "max_rsi": S1_MAX_RSI,
-                  "above_ma200": _select_above_ma200()},   # [2026-12-12] (Antigravity) the report lists the S0b rule when on
+                  "above_ma200": _select_above_ma200(),   # [2026-12-12] (Antigravity) the report lists the S0b rule when on
+                  "exclude_bearish_downtrend": True,
+                  "max_bear_body": S1_MAX_BEAR_BODY,
+                  "max_day_drop": S1_MAX_DAY_DROP,
+                  "bear_streak_days": S1_BEAR_STREAK_DAYS,
+                  "short_drop_3d": S1_SHORT_DROP_3D},
     }
 
 
@@ -2160,6 +2261,9 @@ def evaluate_candidate(code, name, daily_df, config, recent_pick_count=0, daily_
         "is_last_bearish": None,
         "close_3d_return": None,
         "prev_day_return": None,
+        "day_bear_body_pct": None,
+        "s1_bearish_candle": False,
+        "s1_short_downtrend": False,
         "close_ma20_ratio": None,
         "ret_20d": None,
         "adx": None,
@@ -2564,6 +2668,14 @@ def evaluate_candidate(code, name, daily_df, config, recent_pick_count=0, daily_
                 candidate["fail_reasons"].append("weak_close")
         elif _open_p > 0 and _close_p < _open_p and (_open_p - _close_p) / _open_p >= 0.020:
             candidate["fail_reasons"].append("big_bearish_candle")
+    candidate.update(_s1_candle_and_downtrend_metrics(
+        _bar_df,
+        _check_df,
+        hist_is_current=hist_is_current,
+        price=price,
+        prev_day_return=prev_day_return,
+        ma5=ma5,
+    ))
 
     # [2026-11-01] 대상일 포함 2거래일 연속 종가 하락 하드 제외(EXCLUDE_2D_CLOSE_DOWNTREND). 서버 일봉에 대상일 행이
     # 없으면 대상일 종가는 price(10s 집계 마지막 종가)로 붙인다.
