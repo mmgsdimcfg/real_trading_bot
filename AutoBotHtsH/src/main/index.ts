@@ -1004,6 +1004,21 @@ function createWindow(): void {
     if (/^https:\/\//.test(url)) void shell.openExternal(url);
     return { action: 'deny' };
   });
+  w.webContents.on('render-process-gone', (_e, details) => {
+    try {
+      appendFileSync(
+        join(app.getPath('userData'), 'crash.log'),
+        `[${new Date().toISOString()}] render-process-gone reason=${details.reason} exitCode=${details.exitCode}\n`
+      );
+    } catch {
+      // ignore crash log failure
+    }
+    if (details.reason !== 'clean-exit' && !w.isDestroyed()) {
+      setTimeout(() => {
+        if (!w.isDestroyed()) w.webContents.reload();
+      }, 200);
+    }
+  });
   if (process.env.ELECTRON_RENDERER_URL) void w.loadURL(process.env.ELECTRON_RENDERER_URL);
   else void w.loadFile(join(__dirname, '../renderer/index.html'));
   attachBotWindow(w);

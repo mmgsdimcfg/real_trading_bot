@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v1.1.73_002: 설정·연결에서 [저장 후 연결] 클릭 시 제어 창 React 훅 순서 오류(#310)로 화면이 하얗게 굳던 문제 수정, 저장·연결 중복 실행 및 예외 방어, ErrorBoundary·render-process-gone 복구 추가 / 차트 지표 이름표·구름 여백 레이아웃 반영",
     "type=feat - v1.1.73_001: 잔고 창 신설 (툴바 + 잔고): 총평가·예수금·D+2·매입금액·평가금액·평가손익·보유 종목 전일 대비·주식 비중과 증권사 잔고 상세 항목(D+1, 금일·전일 매수/매도, 제비용, 순자산, 전일 총자산 등), 보유 종목 표(매입금액·비중·전일대비, 머리글 정렬, 매도 준비) / 주문 창 잔고 탭에 \"실시간\" 체크 추가 - 켜면 보유 종목 현재 시세(3초, NXT 단독 시간 NXT 가격)로 현재가·평가손익·수익률·총평가 계산, 끄면 증권사 잔고 그대로 (장 전 전일 종가)",
     "type=feat - v1.1.72_003: 데이터 작업 장 마감 파이프라인에 새 단계 \"Edge AI 분할 청산 비교(g070)\" 표시 (Edge AI 가상 매수를 분할 익절 / 손절로 다시 계산해 현행 6/3.5 와 비교하는 보고서, 주문 없음)",
     "type=feat - v1.1.72_002: 로컬 모드 사전 필수 도구(Git·Python 3.12+) 미설치 안내·명령 복사 및 보안 수동 준비 파일(kis_devlp.yaml·과거 데이터·standby 역할) 별도 알림 추가",
@@ -466,7 +467,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

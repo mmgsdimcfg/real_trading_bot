@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.87_003: 설정·연결에서 [저장 후 연결] 클릭 시 제어 창 React 훅 순서 오류(#310)로 화면이 하얗게 굳던 문제 수정, 저장·연결 중복 실행 및 예외 방어, ErrorBoundary·render-process-gone 복구 추가",
     "type=feat - v2.3.87_002: 로컬 모드 사전 필수 도구(Git·Python 3.12+) 미설치 안내·명령 복사 및 보안 수동 준비 파일(kis_devlp.yaml·과거 데이터·standby 역할) 별도 알림 추가",
     "type=feat - v2.3.87_001: 다른 PC 로컬 AutoBot 자동 설치·GitHub 동기화(설정·연결 탭 로컬 환경 점검/업데이트/부트스트랩, standby 기본 역할, 일회성 Read-only PAT, requirements.txt 해시 기반 pip 설치) 및 PowerShell 부트스트랩 스크립트 추가",
     "type=fix - v2.3.86_009: 재검토 37: 연결 변경 뒤 날짜 응답 무시, 로컬 전환 때 원격 접속 시도 종료, 다른 호스트 SSH 대상 확인, 스케줄러 복사는 연결 변경 시 다음 틱, 수집기 재시작 기록은 위치 기준, 제어 탭 작업 뒤 재조회 조건",
@@ -398,7 +399,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "003",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

@@ -80,8 +80,13 @@ export function SettingsView() {
   useEffect(() => setDate(status.date || ''), [status.date]);
   const nxt = useStore((s) => s.control.nxt);
 
+  const [connecting, setConnecting] = useState(false);
   useEffect(() => setForm(stored), [stored]);
-  const loadDates = () => window.api.listDates().then(setDates);
+  const loadDates = () =>
+    window.api
+      .listDates()
+      .then((d) => setDates({ remote: d?.remote || [], cached: d?.cached || [] }))
+      .catch(() => undefined);
   useEffect(() => {
     void loadDates();
   }, [status.conn]);
@@ -90,28 +95,41 @@ export function SettingsView() {
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setForm({ ...form, [k]: v });
 
   const save = async (): Promise<boolean> => {
-    const r = await window.api.saveSettings({ ...form, ...(secret ? { secret } : {}), ...(proxySecret ? { proxySecret } : {}) });
-    if (!r.ok) {
-      setMsg(r.error);
+    try {
+      const r = await window.api.saveSettings({ ...form, ...(secret ? { secret } : {}), ...(proxySecret ? { proxySecret } : {}) });
+      if (!r.ok) {
+        setMsg(r.error);
+        return false;
+      }
+      useStore.setState({ settings: r.settings });
+      setSecret('');
+      setProxySecret('');
+      setMsg('저장했습니다.');
+      return true;
+    } catch (e) {
+      setMsg(`저장 실패: ${e instanceof Error ? e.message : String(e)}`);
       return false;
     }
-    useStore.setState({ settings: r.settings });
-    setSecret('');
-    setProxySecret('');
-    setMsg('저장했습니다.');
-    return true;
   };
   const connect = async () => {
-    if (!(await save())) return;
-    setMsg('연결 중…');
-    const r = await window.api.connect(date && date !== status.serverDate ? date : undefined);
-    setMsg(r.ok ? '연결했습니다.' : `연결 실패: ${r.error}`);
+    if (connecting) return;
+    setConnecting(true);
+    try {
+      if (!(await save())) return;
+      setMsg('연결 중…');
+      const r = await window.api.connect(date && date !== status.serverDate ? date : undefined);
+      setMsg(r.ok ? '연결했습니다.' : `연결 실패: ${r.error}`);
+    } catch (e) {
+      setMsg(`연결 실패: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setConnecting(false);
+    }
   };
   const allDates = [...new Set([...dates.remote, ...dates.cached])].sort().reverse();
 
   return (
     <div className="settings">
-      <RunModeSection form={form} set={set} onConnect={connect} onSave={save} msg={msg} />
+      <RunModeSection form={form} set={set} onConnect={connect} onSave={save} msg={msg} connecting={connecting} />
 
       <section>
         <h3>라즈베리파이 SSH 연결 {form.runMode === 'local' ? '(예비 호스트 - 상태 확인 / standby 전환 / 감시목록 복사용)' : ''}</h3>
@@ -227,11 +245,11 @@ export function SettingsView() {
           <input type="number" min={1} value={form.retentionDays} onChange={(e) => set('retentionDays', Number(e.target.value))} />
         </div>
         <div className="actions">
-          <button onClick={save}>저장</button>
-          <button className="primary" onClick={connect}>
+          <button disabled={connecting} onClick={save}>저장</button>
+          <button disabled={connecting} className="primary" onClick={connect}>
             저장 후 연결
           </button>
-          <button onClick={() => window.api.disconnect()} disabled={status.conn === 'idle' || status.conn === 'local'}>
+          <button onClick={() => window.api.disconnect()} disabled={connecting || status.conn === 'idle' || status.conn === 'local'}>
             연결 해제
           </button>
           <span className="muted">{msg}</span>
@@ -337,7 +355,7 @@ export function SettingsView() {
 type SetFn = <K extends keyof Settings>(k: K, v: Settings[K]) => void;
 
 /** [2026-11-10] where r003 runs + local mode paths + automation + environment check */
-function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings; set: SetFn; onConnect: () => void; onSave: () => Promise<boolean>; msg: string }) {
+function RunModeSection({ form, set, onConnect, onSave, msg, connecting }: { form: Settings; set: SetFn; onConnect: () => void; onSave: () => Promise<boolean>; msg: string; connecting: boolean }) {
   const nxtOn = useStore((s) => nxtSessionOn(s.control.nxt));
   const status = useStore((s) => s.status);
   const [check, setCheck] = useState<{ problem: string; paths: { python: string; r016: string; runtime: string } } | null>(null);
@@ -363,13 +381,17 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
   };
 
   const refreshLocalStatus = async (aliveCheck?: () => boolean) => {
-    const [chk, env] = await Promise.all([
-      window.api.localCheck(form),
-      local ? window.api.localEnvStatus(form) : Promise.resolve(null),
-    ]);
-    if (aliveCheck && !aliveCheck()) return;
-    setCheck(chk);
-    if (env) setEnvStatus(env);
+    try {
+      const [chk, env] = await Promise.all([
+        window.api.localCheck(form),
+        local ? window.api.localEnvStatus(form) : Promise.resolve(null),
+      ]);
+      if (aliveCheck && !aliveCheck()) return;
+      setCheck(chk);
+      if (env) setEnvStatus(env);
+    } catch {
+      // ignore transient local check errors
+    }
   };
 
   useEffect(() => {
@@ -635,8 +657,8 @@ function RunModeSection({ form, set, onConnect, onSave, msg }: { form: Settings;
         </>
       )}
       <div className="actions">
-        <button onClick={() => void onSave()}>저장</button>
-        <button className="primary" onClick={onConnect}>
+        <button disabled={connecting} onClick={() => void onSave()}>저장</button>
+        <button disabled={connecting} className="primary" onClick={onConnect}>
           저장 후 연결
         </button>
         <span className="muted">{msg}</span>

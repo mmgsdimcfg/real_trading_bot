@@ -58,7 +58,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, shell } fr
 import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { basename, join } from 'node:path';
 import type { AppStatus, ConditionsDoc, RunMode, Settings, Snapshot } from '../shared/types';
@@ -1008,6 +1008,21 @@ function createWindow(): void {
   const w = win;
   w.on('maximize', () => w.webContents.send('win-maximized-changed', true));
   w.on('unmaximize', () => w.webContents.send('win-maximized-changed', false));
+  w.webContents.on('render-process-gone', (_e, details) => {
+    try {
+      appendFileSync(
+        join(app.getPath('userData'), 'crash.log'),
+        `[${new Date().toISOString()}] render-process-gone reason=${details.reason} exitCode=${details.exitCode}\n`
+      );
+    } catch {
+      // ignore crash log failure
+    }
+    if (details.reason !== 'clean-exit' && !w.isDestroyed()) {
+      setTimeout(() => {
+        if (!w.isDestroyed()) w.webContents.reload();
+      }, 200);
+    }
+  });
   // local r003 keeps trading when the app closes (it is detached), but the keep-awake ends with the app
   w.on('close', (e) => {
     if (closeConfirmed || awakeId === null) return;

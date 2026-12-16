@@ -1175,31 +1175,6 @@ export function ControlView() {
     return rows;
   }, [overrides, st]);
 
-  if (!connected && !st) {
-    return (
-      <div className="control cards">
-        <HostPanel />
-        <div className="empty">연결되어 있지 않습니다 - 위에서 실행 위치를 고르고 [연결]을 누르세요 (연결 정보는 설정/연결 탭).</div>
-      </div>
-    );
-  }
-
-  // mode cell: dry_run is null while the bot is stopped (no running snapshot) - never show that as 실주문
-  const modeCell =
-    st?.dry_run === true ? (
-      <span>dry-run</span>
-    ) : st?.dry_run === false ? (
-      <span className="live-mode">실주문</span>
-    ) : (
-      <span className="muted" title={botRun === true ? '실행 스냅샷이 없어 실행 모드를 확인할 수 없습니다 (재시작 후 정확)' : botRun === null ? '봇 실행 상태를 아직 확인하지 못했습니다' : '정지 중 - 다음 실행 모드는 아래 dry-run 체크'}>
-        {botRun === true ? '확인 불가' : '-'}
-      </span>
-    );
-  const noteRight = [
-    st?.external_r003?.length ? `외부 r003 ${st.external_r003.length}개 감지` : '외부 r003 없음',
-    isLocal ? '크래시 시 60초 후 재시작 (10분 3회까지)' : '서버 재부팅 후에는 여기서 [실행]',
-  ].join(' · ');
-
   const lossGauge = useMemo(() => {
     let realizedKrw = 0;
     for (const t of snap?.trades || []) {
@@ -1225,6 +1200,31 @@ export function ControlView() {
       enabled: lossCfg?.enabled ?? false,
     });
   }, [snap, quotes, feesIncluded, lossCfg]);
+
+  if (!connected && !st) {
+    return (
+      <div className="control cards">
+        <HostPanel />
+        <div className="empty">연결되어 있지 않습니다 - 위에서 실행 위치를 고르고 [연결]을 누르세요 (연결 정보는 설정/연결 탭).</div>
+      </div>
+    );
+  }
+
+  // mode cell: dry_run is null while the bot is stopped (no running snapshot) - never show that as 실주문
+  const modeCell =
+    st?.dry_run === true ? (
+      <span>dry-run</span>
+    ) : st?.dry_run === false ? (
+      <span className="live-mode">실주문</span>
+    ) : (
+      <span className="muted" title={botRun === true ? '실행 스냅샷이 없어 실행 모드를 확인할 수 없습니다 (재시작 후 정확)' : botRun === null ? '봇 실행 상태를 아직 확인하지 못했습니다' : '정지 중 - 다음 실행 모드는 아래 dry-run 체크'}>
+        {botRun === true ? '확인 불가' : '-'}
+      </span>
+    );
+  const noteRight = [
+    st?.external_r003?.length ? `외부 r003 ${st.external_r003.length}개 감지` : '외부 r003 없음',
+    isLocal ? '크래시 시 60초 후 재시작 (10분 3회까지)' : '서버 재부팅 후에는 여기서 [실행]',
+  ].join(' · ');
 
   return (
     <div className="control cards">

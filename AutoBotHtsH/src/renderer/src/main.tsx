@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import '@xyflow/react/dist/style.css';
 import './styles.css';
 import '../../bot/renderer/src/styles.scoped.css';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { App } from './App';
 import { initStore } from './store';
 import { initStore as initBotStore } from '../../bot/renderer/src/store';
@@ -24,4 +25,8 @@ import { linkBotTabs } from './windows/BotWindow';
 initStore();
 initBotStore();
 linkBotTabs();
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>
+);
