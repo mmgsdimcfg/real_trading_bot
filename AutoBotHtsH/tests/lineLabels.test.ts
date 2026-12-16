@@ -1,10 +1,27 @@
 // [2026-11-24] line name tags: placed on their line, away from candles / other lines / tags
 import { describe, expect, it } from 'vitest';
-import { placeLineLabels, stackLabelsRight, type Box, type LabelLine } from '../src/renderer/src/components/lineLabels';
+import { indexBarLayout, placeLineLabels, stackLabelsRight, tagWidth, type Box, type LabelLine } from '../src/renderer/src/components/lineLabels';
 
 const area: Box = { x: 0, y: 0, w: 400, h: 200 };
 const flat = (name: string, y: number): LabelLine => ({ name, pts: Array.from({ length: 81 }, (_, i) => [i * 5, y] as [number, number]) });
 const hit = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+describe('indexBarLayout', () => {
+  it.each([0, 26])('keeps a column after 1000 bars with cloud shift %i', (shift) => {
+    const { slot, barRight } = indexBarLayout(area.w, 1000, shift, 0, tagWidth('볼린저 중', '1,234,567'));
+    expect(slot * 1000).toBeCloseTo(barRight);
+    expect(barRight + slot * shift).toBeLessThanOrEqual(area.w);
+    const lines = ['MA200', '볼린저 중'].map(name => ({ ...flat(name, 80), value: '1,234,567' }));
+    const tags = stackLabelsRight(lines, barRight + 6, area)!;
+    expect(tags.map(t => t.x)).toEqual([barRight + 6, barRight + 6]);
+    expect(hit(tags[0], tags[1])).toBe(false);
+  });
+
+  it('preserves existing spacing for a wide cloud or disabled labels', () => {
+    expect(indexBarLayout(1000, 80, 20, 0, 115)).toEqual({ slot: 10, barRight: 800 });
+    expect(indexBarLayout(1000, 100, 0, 0, 0)).toEqual({ slot: 10, barRight: 1000 });
+  });
+});
 
 describe('placeLineLabels', () => {
   it('puts each tag next to its own line, newest side first', () => {

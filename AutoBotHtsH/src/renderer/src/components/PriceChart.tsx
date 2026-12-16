@@ -92,7 +92,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
-import { placeLineLabels, placeNoteBox, stackLabelsRight, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
+import { indexBarLayout, placeLineLabels, placeNoteBox, stackLabelsRight, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
 import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
@@ -593,6 +593,14 @@ export function PriceChart(props: Props) {
     return { start: Math.max(0, end - count), end, count };
   }, [view, bars, defaultCount, props.focusT, props.viewCount, props.defaultZoomSteps]);
 
+  const reserveTags = mode === 'index' && !!props.lineLabels && (kind === 'tick' || kind === 'day')
+    && !!(S.ma || S.bb || S.vwap || S.env || S.donchian || S.ichimoku || cmpClose);
+  const labelWidth = reserveTags && vp.count ? Math.max(
+    tagWidth('볼린저 중', fp(bars[vp.end - 1].c)),
+    props.compare ? tagWidth(props.compare.name, '+100.00%') : 0,
+  ) : 0;
+  const { slot, barRight } = indexBarLayout(W, vp.count, shift, interactive ? 0 : Math.min(defaultCount, 40), labelWidth);
+
   const model = useMemo(() => {
     if (!bars.length || width <= 0) return null;
     type Slot = { b: Bar; i: number; x: number; w: number; prevClose?: number };
@@ -626,12 +634,10 @@ export function PriceChart(props: Props) {
         for (const { b, i } of vis) slots.push({ b, i, x: sx(at(b)), w, prevClose: i > 0 ? bars[i - 1].c : undefined });
       }
     } else {
-      const { start, end, count } = vp;
-      const slot = W / Math.max(count + shift, interactive ? 0 : Math.min(defaultCount, 40));
+      const { start, end } = vp;
       step = slot;
       for (let i = start; i < end; i++) {
-        // right-aligned, leaving `shift` empty slots for the ichimoku cloud ahead
-        const x = L + W - slot * (end - i - 0.5 + shift);
+        const x = L + barRight - slot * (end - i - 0.5);
         slots.push({ b: bars[i], i, x, w: Math.max(1, Math.min(24, slot * 0.7)), prevClose: i > 0 ? bars[i - 1].c : undefined });
         if (!intraday && samePeriod(kind, bars[i].t, date)) highlight = { x: x - slot / 2, w: slot };
         if (intraday && i > start && kstDayNo(bars[i].t) !== kstDayNo(bars[i - 1].t)) dayLines.push(x - slot / 2);
@@ -878,7 +884,7 @@ export function PriceChart(props: Props) {
       });
     }
     return { empty: false as const, vMax, sv, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, dayLines, step, closeLine, xAtTime, sarUp, sarDn, labelLines };
-  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, hs.join(), osc.join(), vp, shift, defaultCount, interactive, chartStyle, showSignals, invMonths, showVol, props.invUnit, cmpClose, props.compare]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, hs.join(), osc.join(), vp, shift, slot, barRight, chartStyle, showSignals, invMonths, showVol, props.invUnit, cmpClose, props.compare]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- interaction ----
   const nearest = (mx: number): number | null => {
@@ -954,7 +960,7 @@ export function PriceChart(props: Props) {
       const count = Math.round(Math.min(bars.length, Math.max(MIN_BARS, vp.count * (e.deltaY > 0 ? 1.15 : 1 / 1.15))));
       // keep the bar under the cursor in place
       const r = el.getBoundingClientRect();
-      const frac = Math.min(1, Math.max(0, (e.clientX - r.left - L) / W));
+      const frac = Math.min(1, Math.max(0, (e.clientX - r.left - L) / (reserveTags ? barRight : W)));
       const anchor = vp.start + frac * vp.count;
       const end = Math.round(Math.min(bars.length, Math.max(count, anchor + (1 - frac) * count)));
       setView(end >= bars.length && !view ? { end: bars.length, count } : { end, count });
@@ -963,7 +969,7 @@ export function PriceChart(props: Props) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [interactive, mode, vp, bars.length, L, W, view]);
+  }, [interactive, mode, vp, bars.length, L, W, view, reserveTags, barRight]);
   // live: a viewport that ends at the newest bar keeps following it
   // [2026-11-29] earlier bars put in front (onReachStart): the view moves by their number, so the same bars stay on screen
   const prevLen = useRef(bars.length);
@@ -1129,7 +1135,7 @@ export function PriceChart(props: Props) {
     const right = stackLabelsRight(model.labelLines, sl[sl.length - 1].x + model.step / 2 + 6, { x: L, y: TOP, w: W, h: priceH });
     if (right) return right;
     // [2026-11-30] same layout -> same places, fresh values (placing costs tens of ms on a long chart and ran for every trade)
-    const key = [sl.length, sl[0].i, sl[sl.length - 1].i, L, W, TOP, priceH, model.lo.toPrecision(6), model.hi.toPrecision(6), showLegend, legendRowsN, infoY, model.labelLines.map((l) => l.name).join(',')].join('|');
+    const key = [sl.length, sl[0].i, sl[sl.length - 1].i, model.step, L, W, TOP, priceH, model.lo.toPrecision(6), model.hi.toPrecision(6), showLegend, legendRowsN, infoY, model.labelLines.map((l) => l.name).join(',')].join('|');
     const hit = tagCache.current;
     if (hit && hit.key === key) {
       const cur = new Map(model.labelLines.map((l) => [l.name, l]));
