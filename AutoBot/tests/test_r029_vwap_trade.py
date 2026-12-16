@@ -148,6 +148,71 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual([x["event"] for x in self._records()], ["ENTRY", "EXIT"])
         self.assertEqual(self._records()[1]["reason"], "tp")
 
+    def _obv_exit_fixture(self, session="regular", entry=10000.0, **kwargs):
+        r = self._runner(tick(), **kwargs)
+        frame = bars([10000] * 25 + [10030, 10060, 10120, 10230, 10250, 10255, 10254, 10230, 10180], vol=100)
+        frame.loc[frame.index[-2:], "volume"] = 1000
+        entered = frame.index[24].to_pydatetime()
+        r._open_position("005930", "삼성전자", entered, entry, "watch", session,
+                         prob=None, threshold=None, reason="test", entry_px=entry)
+        return r, frame
+
+    def test_obv_trail_uses_the_first_completed_signal_bar_after_activation(self):
+        r, frame = self._obv_exit_fixture()
+        signal = frame.index[-2].to_pydatetime()
+        r.on_symbol("005930", "삼성전자", signal - timedelta(seconds=1), frame, 10225)
+        before = self._records()
+        self.assertEqual([x["event"] for x in before], ["ENTRY", "VWAP_OBV_CHECK"])
+        self.assertIsNone(before[-1]["signal_at"])
+        r.on_symbol("005930", "삼성전자", signal + timedelta(seconds=2), frame, 10225)
+        diagnostic = self._records()[-2]
+        self.assertEqual(diagnostic["signal_at"], (signal + timedelta(seconds=2)).isoformat())
+        self.assertEqual(diagnostic["bar"], signal.isoformat())
+        self.assertTrue(all(diagnostic[k] for k in ("ma5_ok", "macd_ok", "obv_ok")))
+        self.assertGreaterEqual(diagnostic["peak"], 10200)
+        exit_rec = self._records()[-1]
+        self.assertEqual((exit_rec["event"], exit_rec["reason"], exit_rec["fill"], exit_rec["exit"]),
+                         ("EXIT", "trail", "vwap_ma5_macd_obv", r029.r022.tick_down(10225)))
+        self.assertNotIn("005930", r.positions)
+
+    def test_obv_trail_requires_two_percent_and_the_obv_break(self):
+        r, frame = self._obv_exit_fixture(entry=10100)
+        now = frame.index[-1].to_pydatetime() + timedelta(seconds=2)
+        r.on_symbol("005930", "삼성전자", now, frame, 10225)
+        self.assertIn("005930", r.positions)
+        r, frame = self._obv_exit_fixture()
+        frame.loc[frame.index[-3:], "volume"] = 0
+        r.on_symbol("005930", "삼성전자", now, frame, 10225)
+        self.assertIn("005930", r.positions)
+
+    def test_existing_exits_win_if_triggered_before_the_obv_signal(self):
+        for reason in ("sl", "tp", "time"):
+            with self.subTest(reason=reason):
+                r, frame = self._obv_exit_fixture()
+                pos = r.positions["005930"]
+                price = 10225
+                if reason == "sl":
+                    frame.loc[frame.index[-3], "low"] = pos["sl"] - 1
+                elif reason == "tp":
+                    frame.loc[frame.index[-2], "high"] = pos["tp"]
+                else:
+                    r.time_exit = True
+                    pos["horizon"] = 7
+                now = frame.index[-1].to_pydatetime() + timedelta(seconds=2)
+                r.on_symbol("005930", "삼성전자", now, frame, price)
+                self.assertEqual(self._records()[-1]["reason"], reason)
+
+    def test_obv_trail_does_not_change_nxt_positions(self):
+        r, frame = self._obv_exit_fixture(session="nxt_pre", nxt=True)
+        now = frame.index[-1].to_pydatetime() + timedelta(seconds=2)
+        r.on_symbol("005930", "삼성전자", now, frame, 10225)
+        self.assertIn("005930", r.positions)
+        r.positions["005930"].update(session="regular", nxt=True)
+        r.on_symbol("005930", "삼성전자", now, frame, 10225)
+        self.assertIn("005930", r.positions)
+        r.on_symbol("005930", "삼성전자", now, None, r.positions["005930"]["tp"])
+        self.assertEqual(self._records()[-1]["reason"], "tp")
+
     def test_gap_floor_in_the_runner_uses_the_open_against_the_previous_close(self):
         import dataclasses
         r = self._runner(tick())

@@ -26,3 +26,5 @@ Rules
 4. A change to an r016/r017/r021 JSON contract must update the apps (`AutoBotH/`, and `AutoBotHtsH/src/bot/`) and the contract docs
    (`AutoBot/autoboth_*.md`, latest: `AutoBot/autoboth_local_mode_20261110.md`) in the same change set.
 5. Prefix commit messages with `autobot:` or `autoboth:` (or both); `autobothtsh:` for AutoBotHtsH.
+6. Never read `AutoBot/live_trading/r033_rule_paper.py` whole (962 lines, ~40 KB). Search it (Grep) for the symbol or text you
+   need, then read only those lines (Read with offset/limit).

@@ -1310,6 +1310,7 @@ from r001_define_config import (
     BUY_CONFIRM_RECHECK_MAX_PER_TURN,
     BUY_CONFIRM_RECHECK_SECONDS,
     SYMBOL_OWN_CLOCK,
+    RULE_TICK_PRIORITY_SECONDS,
     DAY_CLOSE_ENABLED,
     VWAP_FAST_LANE,
     VWAP_FAST_LANE_MAX_SECONDS,
@@ -1409,13 +1410,14 @@ from r002_strategy_core_shared import (
     BUY_SCORE_RULES,
 )
 
+from r036_rule_tick_priority import RuleTickPriority
 from r005_buy_conditions import (
     BuyContext, BuyDecision, BuyServices, BuyState, RiskState, check_buy_conditions, evaluate_entry_time_shadow, EDGE_BUY_CONDITIONS, VWAP_BUY_CONDITIONS,
     max_positions_full,
 )
 from r006_sell_conditions import (
     SellContext, SellServices, SellState, evaluate_sell_conditions, auto_sell_mode, edge_exit_values, vwap_exit_values,
-    evaluate_sell_without_frame,
+    edge_time_exit_on, evaluate_sell_without_frame,
 )
 
 BUY_SCORE_MAX = sum(rule.max_score for rule in BUY_SCORE_RULES)
@@ -5029,7 +5031,7 @@ class TradingAPI:
             log(f"  [BOT FILLS   ] ledger write failed: {exc}")
             return False
 
-    def _register_bot_order(self, code: str, side: str, qty: int, order_no: str, strategy: str = "") -> None:
+    def _register_bot_order(self, code: str, side: str, qty: int, order_no: str, strategy: str = "") -> str | None:
         """[2026-11-25] a bot order the broker accepted goes into the fill ledger's registry at once (its fills are the bot's).
         strategy "edge": an Edge AI live order (its fills move the edge book)"""
         if getattr(self, "_fills", None) is None or not order_no:
@@ -5047,6 +5049,30 @@ class TradingAPI:
                                                              {code: e})[code]
                 log(f"  [ORDER HOLD  ] {_sym_label(code)} | 체결 장부 저장 실패 - 주문번호 {order_no} 보류 기록, 이 종목 주문 보류")
                 self.save_order_holds_if_changed(today, force=True)
+            else:
+                return r023.fill_key(today, order_no)
+        return None
+
+    def _fully_settled_intent(self, it: dict, day: str) -> bool:
+        # Only a newly registered order from this submission can prove completion.
+        state = getattr(self, "_fills", None)
+        no = str(it.get("order_no") or "").strip().lstrip("0")
+        if (not state or getattr(self, "_fills_broken", False) or getattr(self, "_fills_dirty", False)
+                or it.get("state") != "accepted" or not no.isdecimal()
+                or str(it.get("submitted_at", ""))[:10].replace("-", "") != day):
+            return False
+        key = r023.fill_key(day, no)
+        if it.get("registered_key") != key:
+            return False
+        entry = (state.get("registry") or {}).get(key) or {}
+        qty = it.get("quantity")
+        if not (type(qty) is int and qty > 0 and entry.get("terminal") is True
+                and not entry.get("baseline") and not entry.get("child_of")
+                and entry.get("code") == it["code"] and entry.get("side") == it["side"]
+                and entry.get("strategy", "") == it.get("strategy", "")
+                and entry.get("qty") == qty and (state.get("applied") or {}).get(key) == qty):
+            return False
+        return self._save_fills(datetime.now())
 
     def _refresh_bot_fills(self, now: datetime, force: bool = False, want: bool = False) -> bool:
         """[2026-11-25] apply the day's fills (the bot's orders and, v3, the orders by hand) - while bot orders are unfinished or
@@ -5946,7 +5972,7 @@ class TradingAPI:
                                                  order_org_no=_extract_order_org_no(res),
                                                  exchange=str(kwargs.get("excg_id_dvsn_cd") or "KRX"))
                 _it = self._submit_intents[iid]
-                self._register_bot_order(code, _it["side"], int(_it["quantity"]), _it["order_no"],
+                _it["registered_key"] = self._register_bot_order(code, _it["side"], int(_it["quantity"]), _it["order_no"],
                                          str(_it.get("strategy", "")))   # [2026-11-25] fill ledger
                 if _it.get("strategy") in r023.SIDE and _it["side"] == "buy":
                     # [Codex 4th] what a cancel of this order needs is on disk now (a kill before the turn end is covered)
@@ -6075,8 +6101,8 @@ class TradingAPI:
             covered = _pending_order_nos(self.pending_orders)
             for iid, it in list(self._submit_intents.items()):
                 no = str(it.get("order_no") or "").strip().lstrip("0")
-                if no and no in covered.get(it["code"], set()):
-                    self._submit_intents.pop(iid, None)          # tracked by pending_orders
+                if (no and no in covered.get(it["code"], set())) or self._fully_settled_intent(it, date_str):
+                    self._submit_intents.pop(iid, None)          # tracked or fully settled
                 else:
                     self._hold_unresolved_submit(iid)            # accepted (or unknown) but not tracked: a hold
         entries = _merge_hold_entries(self.order_holds, _intent_entries(self._submit_intents, self.pending_orders),
@@ -8296,7 +8322,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         reason = f"{_sp.prefix}_SL_{sl * 100:.2f}PCT"
     elif priced and mode == "all" and pnl >= tp:
         reason = f"{_sp.prefix}_TP_{tp * 100:.2f}PCT"
-    elif mode == "all" and held_min >= hold:
+    elif mode == "all" and (_sp.key == r023.VWAP or edge_time_exit_on()) and held_min >= hold:
         reason = f"{_sp.prefix}_TIME_{int(hold)}MIN"
     _edge_note(api, norm, "check", f"{_sp.tag} {label} | qty={qty_e} 원가={avg:,.0f} 현재가={px:,.0f}({src}) "
                                    f"손익={pnl * 100:+.2f}% 보유={held_min:.0f}분 | tp=+{tp * 100:.2f}% sl=-{sl * 100:.2f}% {int(hold)}분"
@@ -9421,6 +9447,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
         buy_services.market_regime_frame = lambda _code: market_regime_frames.get(_SYMBOL_MARKET_MAP.get(str(_code).zfill(6)))
         log(f"  [MKT REGIME  ] relative-strength bypass | excess>={MARKET_REGIME_RS_BYPASS_PCT}%p over "
             f"{MARKET_REGIME_RS_LOOKBACK_MINUTES}min (0 = off)")
+    rule_priority = RuleTickPriority(RULE_TICK_PRIORITY_SECONDS)
     tick_feed = _make_tick_trigger_feed()
     if tick_feed is not None:
         buy_services.tick_trigger = tick_feed.evaluate
@@ -10002,6 +10029,18 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             _eo_held(datetime.now())
                         except Exception as exc:
                             log(f"  [EDGE ONLY   ] held poll error: {exc}")
+                # Only reorder unprocessed rule slots. No second API scan and no bypass of entry checks.
+                if (rule_priority.enabled and _rule_live_on and SYMBOL_OWN_CLOCK and tick_feed is not None
+                        and str(ENTRY_TRIGGER_MODE).lower() == "triple" and not _scan.pending
+                        and not api.buy_flow_waits and not _fl_yield and not api.stopping):
+                    _priority_now = datetime.now()
+                    if (is_regular_session(_priority_now) and turn_session_key(_priority_now) == _turn_key
+                            and is_new_entry_allowed(_priority_now, False)):
+                        try:
+                            rule_priority.promote(_scan.queue, _priority_now, _METHOD_TARGETS["rule"],
+                                                  api.has_buy_exposure, tick_feed.evaluate)
+                        except Exception as exc:
+                            log(f"  [RULE SCAN   ] priority skipped: {type(exc).__name__}")
                 _next = _scan.next()
                 for _dc, _dr in _scan.dropped:
                     log(f"  [BUY RECHECK ] {_sym_label(_dc)} | 재확인 안 함 | {_dr}")

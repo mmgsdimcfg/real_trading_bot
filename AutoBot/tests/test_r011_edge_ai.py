@@ -143,6 +143,22 @@ def _write_model(model_dir: Path, promoted: bool, threshold: float = 0.5) -> Non
 
 
 class TestGate(unittest.TestCase):
+    def test_fixed_snapshot_does_not_follow_new_metadata(self):
+        booster = mock.Mock()
+        booster.predict.return_value = np.array([0.42])
+        old_meta = {"model_id": "captured"}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(r011.EdgeAIModel, "_load", return_value=(booster, old_meta)) as load:
+            directory = Path(d)
+            model = r011.EdgeAIModel.from_snapshot(directory, '{"model_id":"captured"}')
+            (directory / "current_meta.json").write_text('{"model_id":"replacement"}', encoding="utf-8")
+            self.assertEqual(model.predict_with_meta({}), (0.42, old_meta))
+            self.assertEqual(r011.EdgeAIModel.from_snapshot(directory, None).predict_with_meta({}), (None, {}))
+            load.assert_called_once()
+        with tempfile.TemporaryDirectory() as d:
+            malformed = r011.EdgeAIModel.from_snapshot(Path(d), "{invalid")
+            self.assertIsNone(malformed.booster)
+            self.assertTrue(malformed.error.startswith("load_failed:"))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)

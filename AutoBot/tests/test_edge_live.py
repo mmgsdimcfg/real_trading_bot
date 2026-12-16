@@ -363,7 +363,8 @@ class EdgeLiveTest(unittest.TestCase):
                                    (10_050.0, datetime.combine(NOW.date(), dt_time(15, 20, 5)), "EDGE_CLOSE_1520")):
             api = _api(edge_state("005930", 10, 10_000, manual=3), dict(pos))
             api.trade_lock_until["005930"] = now + timedelta(minutes=5)                       # the buy's cooldown
-            sell = self._manage(api, price, now)
+            with mock.patch.object(r003, "edge_time_exit_on", return_value=True):
+                sell = self._manage(api, price, now)
             if reason is None:
                 self.assertEqual(sell.call_count, 0)
                 continue
@@ -372,6 +373,17 @@ class EdgeLiveTest(unittest.TestCase):
             self.assertNotIn("005930", api.trade_lock_until)
             self.assertEqual(r023.edge_day(api._fills, now.strftime("%Y%m%d"))["sl_codes"],
                              ["005930"] if reason.startswith("EDGE_SL") else [])
+
+    def test_edge_time_exit_off_preserves_tp_sl_and_day_close(self):
+        later = NOW + timedelta(minutes=61)
+        for price, at, reason in ((10_050.0, later, None), (9_830.0, later, "EDGE_SL_1.70PCT"),
+                                  (10_200.0, later, "EDGE_TP_2.00PCT"),
+                                  (10_050.0, datetime.combine(NOW.date(), dt_time(15, 20, 5)), "EDGE_CLOSE_1520")):
+            api = _api(edge_state("005930", 10, 10_000),
+                       {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 10_050.0}})
+            with mock.patch.object(r003, "edge_time_exit_on", return_value=False):
+                order = self._manage(api, price, at)
+            self.assertEqual(order.call_args[0][3] if order.called else None, reason)
 
     def test_edge_exits_wait_or_narrow_with_the_order_state_and_the_auto_sell_mode(self):
         pos = {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 9_000.0}}
@@ -637,7 +649,8 @@ class EdgeLiveTest(unittest.TestCase):
         self.assertEqual(api.edge_cost("005930"), 0.0)
         self.assertEqual(self._manage(api, 10_170.0).call_count, 0)                           # -3.1 % of 10,500: no stop loss
         self.assertEqual(self._manage(api, 9_000.0).call_count, 0)
-        self.assertEqual(self._manage(api, 10_170.0, NOW + timedelta(minutes=61)).call_args[0][3], "EDGE_TIME_60MIN")
+        with mock.patch.object(r003, "edge_time_exit_on", return_value=True):
+            self.assertEqual(self._manage(api, 10_170.0, NOW + timedelta(minutes=61)).call_args[0][3], "EDGE_TIME_60MIN")
         api.positions["005930"]["quantity"] = 5                                              # nothing by hand: the account's average
         self.assertEqual(api.edge_cost("005930"), 10_300.0)
         self.assertEqual(self._manage(api, 10_000.0).call_args[0][3], "EDGE_SL_1.70PCT")

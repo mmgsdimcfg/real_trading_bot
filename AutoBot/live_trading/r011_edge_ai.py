@@ -671,6 +671,21 @@ class EdgeAIModel:
         self._mtime: float | None = None
         self._last_check = 0.0
         self._lock = threading.Lock()
+        self._fixed = False
+
+    @classmethod
+    def from_snapshot(cls, model_dir: Path, meta_text: str | None) -> "EdgeAIModel":
+        """Load a captured metadata pointer once, without following later publications."""
+        model = cls(model_dir)
+        model._fixed = True
+        if meta_text is None:
+            model.error = "no_model"
+        else:
+            try:
+                model._loaded, model.error = model._load(meta_text), ""
+            except Exception as exc:
+                model.error = f"load_failed:{exc}"
+        return model
 
     @property
     def booster(self):
@@ -702,6 +717,8 @@ class EdgeAIModel:
         return lgb.Booster(model_file=str(model_file)), meta
 
     def maybe_reload(self) -> None:
+        if self._fixed:
+            return
         now = _time.monotonic()
         if self._loaded is not None and now - self._last_check < self.reload_check_seconds:
             return

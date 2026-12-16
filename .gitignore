@@ -26,3 +26,7 @@ AutoBotH/.env.*
 *.ppk
 id_rsa*
 id_ed25519*
+
+# ---- 로컬 인계 문서 및 릴리스 업로드 설정 (커밋 제외) ----
+.ai-handoff/
+release.config.json

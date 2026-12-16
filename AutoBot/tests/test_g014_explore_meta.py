@@ -7,6 +7,8 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -24,6 +26,28 @@ class _Booster:
 
 
 class ExploreMetaTest(unittest.TestCase):
+    def test_exit_search_veto_overrides_only_the_trade_model_cut(self):
+        veto = {"no_trade": True}
+        self.assertEqual(g014.deployment_cut("trade", 0.42, veto), (1.0, "exit_search_unvalidated"))
+        self.assertEqual(g014.deployment_cut("gate", 0.42, veto), (0.42, None))
+        self.assertEqual(g014.deployment_cut("trade", 0.42, {}), (0.42, None))
+        self.assertEqual(g014.deployment_cut("trade", 1.0, {}), (1.0, "no_positive_validation_cut"))
+
+    def test_model_used_for_threshold_is_retained(self):
+        rows = [{"date": f"d{d}", "y": i % 2, "net_ret": i + 1,
+                 **{f: 0.0 for f in g014.FEATURE_NAMES}} for d in range(5) for i in range(10)]
+        booster = mock.Mock(best_iteration=3)
+        booster.predict.return_value = np.full(10, 0.42)
+        args = SimpleNamespace(val_frac=0.2, target="y", halflife=0, max_rounds=20, early_stop=5,
+                               positive_only=True, min_kept=2)
+        with mock.patch("lightgbm.train", return_value=booster) as fit, \
+                mock.patch.object(g014, "choose_buy_threshold", return_value=0.42):
+            model, rounds, cut = g014.fit_with_inner_val(pd.DataFrame(rows), args, 1)
+        self.assertIs(model, booster)
+        self.assertEqual((rounds, cut), (3, 0.42))
+        fit.assert_called_once()
+        self.assertEqual(booster.predict.call_args.kwargs["num_iteration"], 3)
+
     def test_prob_quantiles_of_the_last_days(self):
         rows = []
         for d in range(30):

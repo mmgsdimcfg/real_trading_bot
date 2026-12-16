@@ -282,16 +282,26 @@ _MODEL = None
 _CONFIG = None
 
 
-def _init_worker() -> None:
+def _edge_snapshot() -> tuple[Path, str | None]:
+    from r011_edge_ai import TRADE_MODEL_SUBDIR
+
+    root = Path(getattr(cfg, "EDGE_AI_DIR", Path(cfg.RUNTIME_ROOT) / "edge_ai"))
+    trade_dir = root / TRADE_MODEL_SUBDIR
+    model_dir = trade_dir if (trade_dir / "current_meta.json").is_file() else root
+    try:
+        return model_dir, (model_dir / "current_meta.json").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return model_dir, None
+
+
+def _init_worker(snapshot: tuple[Path, str | None]) -> None:
     global _MODEL, _CONFIG
     import contextlib
     import io
 
     with contextlib.redirect_stdout(io.StringIO()):
-        from r011_edge_ai import TRADE_MODEL_SUBDIR, EdgeAIModel, build_strategy_config
-    edge_dir = Path(getattr(cfg, "EDGE_AI_DIR", Path(cfg.RUNTIME_ROOT) / "edge_ai"))
-    _MODEL = EdgeAIModel(edge_dir, prefer_subdir=TRADE_MODEL_SUBDIR)
-    _MODEL.maybe_reload()
+        from r011_edge_ai import EdgeAIModel, build_strategy_config
+    _MODEL = EdgeAIModel.from_snapshot(*snapshot)
     _CONFIG = build_strategy_config(cfg)
 
 
@@ -300,10 +310,12 @@ def edge_score(task: tuple[str, str, str, str | None]) -> tuple[str, dict | None
     fires, with the training set's features (g013 build_symbol_day without the labels)"""
     code, date, minute_file, daily_file = task
     if _MODEL is None:
-        _init_worker()
+        _init_worker(_edge_snapshot())
+    if _MODEL.booster is None:
+        return code, {"error": _MODEL.error}
     try:
         from g013_edge_ai_dataset import ENTRY_END, ENTRY_START, TRIGGER_CACHE_BARS, load_minute_bars, offline_feature_frames
-        from r011_edge_ai import (MIN_SESSION_BARS, completed_3min, compute_features, daily_features_from_frame, fast_indicators,
+        from r011_edge_ai import (MIN_SESSION_BARS, NO_TRADE_THRESHOLD, completed_3min, compute_features, daily_features_from_frame, fast_indicators,
                                   hybrid_trigger_with_context, session_raw_1min, valid_prob)
 
         raw = session_raw_1min(load_minute_bars(Path(minute_file)), pd.Timestamp(date))
@@ -354,7 +366,7 @@ def edge_score(task: tuple[str, str, str, str | None]) -> tuple[str, dict | None
         if not probs:
             return code, {"points": 0, "n_pass": 0, "top_mean": 0.0, "max": 0.0, "threshold": threshold, "model_id": model_id}
         top = sorted(probs, reverse=True)[:EDGE_TOP_K]
-        n_pass = sum(1 for p in probs if threshold is not None and p >= threshold)
+        n_pass = sum(1 for p in probs if threshold is not None and threshold < NO_TRADE_THRESHOLD and p >= threshold)
         return code, {"points": len(probs), "n_pass": n_pass, "top_mean": float(np.mean(top)), "max": top[0],
                       "threshold": threshold, "model_id": model_id}
     except Exception as exc:  # one bad file must not stop the selection
@@ -480,11 +492,13 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     tasks = [(c, date, str(minute[c]), str(dailies[c]) if c in dailies else None) for c in pool]
     scores: dict[str, dict] = {}
     workers = max(1, int(workers or min(8, (os.cpu_count() or 2))))
+    snapshot = _edge_snapshot()
     if workers > 1 and len(tasks) > 1:
-        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker) as ex:
+        with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker, initargs=(snapshot,)) as ex:
             for code, s in ex.map(edge_score, tasks, chunksize=4):
                 scores[code] = s
     else:
+        _init_worker(snapshot)
         for t in tasks:
             code, s = edge_score(t)
             scores[code] = s

@@ -138,15 +138,22 @@ DEFAULT_LABEL = {"tp": 2.0, "sl": 1.77, "horizon": 400}
 EXIT_CHOICE_FILE = EDGE_AI_DIR / "exit_choice.json"
 
 
-def chosen_label(role: str) -> dict:
-    """[2026-12-06] the exits g062 chose for a role ("gate" = the rule-trade filter model, "trade" = the Edge AI trade model):
-    tp / sl in %, horizon in minutes. DEFAULT_LABEL when there is no choice (yet) or it is unreadable."""
+def exit_choice(role: str) -> dict:
     try:
         ch = json.loads(EXIT_CHOICE_FILE.read_text(encoding="utf-8")).get(role) or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return ch if isinstance(ch, dict) else {}
+
+
+def chosen_label(role: str, *, choice: dict | None = None) -> dict:
+    """The exits g062 chose for a role, or DEFAULT_LABEL when there is no usable choice."""
+    try:
+        ch = exit_choice(role) if choice is None else choice
         out = {k: float(ch[k]) for k in ("tp", "sl", "horizon")}
         if not all(math.isfinite(v) and v > 0 for v in out.values()):
             raise ValueError
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    except (ValueError, TypeError, KeyError):
         out = dict(DEFAULT_LABEL)
     out["horizon"] = int(round(out["horizon"]))
     return out

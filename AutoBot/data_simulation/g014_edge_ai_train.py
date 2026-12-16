@@ -18,8 +18,9 @@ Promotion (r011 "auto" mode enforces the gate only for promoted models)
   mean net return uplift >= --min-uplift (%p), win-rate uplift > 0, kept trades >= --min-kept, and the
   filter improved mean net return in >= --min-fold-ratio of the folds.
 
-Final model = refit on the most recent training window with the inner-validation iteration count and
-threshold; written to an immutable runtime/edge_ai/models/model_<id>.txt, then published by atomically replacing
+Final model = the early-stopped booster whose scores selected the cutoff on the latest inner validation slice.
+The separate trade model honors an explicit exit-search veto even if its own threshold would otherwise qualify.
+The model is written to an immutable runtime/edge_ai/models/model_<id>.txt, then published by atomically replacing
 current_meta.json whose "model_file" points at it. The meta file alone selects the generation, so a reader (or a
 publish interrupted at any point) never pairs a new booster with an old threshold/promoted flag.
 
@@ -98,7 +99,7 @@ import r001_define_config as cfg  # noqa: E402
 from r011_edge_ai import FEATURE_NAMES, FEATURE_VERSION, NO_TRADE_THRESHOLD, TRADE_MODEL_SUBDIR, fund_codes_in  # noqa: E402
 
 sys.path.insert(0, str(HERE))
-from g013_edge_ai_dataset import gate_label, live_label  # noqa: E402  [2026-12-06] both = g062's exit choice
+from g013_edge_ai_dataset import chosen_label, exit_choice, gate_label  # noqa: E402
 
 EDGE_AI_DIR = Path(getattr(cfg, "EDGE_AI_DIR", Path(cfg.RUNTIME_ROOT) / "edge_ai"))
 
@@ -210,7 +211,7 @@ PROB_Q_LEVELS = (0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.975, 0.99)
 
 
 def prob_quantiles(booster, final_df: pd.DataFrame, days: int = 20) -> dict | None:
-    """[2026-12-07] the deployed model's probabilities on the signals of the last `days` training days, as quantiles
+    """The retained booster's probabilities on the signals of the last `days` validation dates, as quantiles
     {"q": [levels], "p": [probabilities], "n": signals, "days": "A~B"} - r022 explore_cut turns "top N %" into a cut with it"""
     dates = sorted(final_df["date"].unique())[-days:]
     sub = final_df[final_df["date"].isin(dates)]
@@ -254,7 +255,7 @@ def recency_weights(dates: pd.Series, halflife_days: float) -> np.ndarray | None
 
 def fit_with_inner_val(df: pd.DataFrame, args, num_threads: int):
     """Early-stopped fit on the first (1-val_frac) dates, threshold from the last val_frac dates,
-    then refit on all dates of df with the found iteration count. Returns (booster, best_iter, threshold).
+    and keep that exact booster so the cut is applied on the score scale on which it was selected.
     [2026-11-27] args.positive_only (--role trade): the threshold is NO_TRADE_THRESHOLD when the validation dates have no cut
     with a positive expectancy (choose_buy_threshold)."""
     import lightgbm as lgb
@@ -270,7 +271,7 @@ def fit_with_inner_val(df: pd.DataFrame, args, num_threads: int):
     dva = lgb.Dataset(va[list(FEATURE_NAMES)].to_numpy(np.float32), va[target].to_numpy(), reference=dtr)
     booster = lgb.train(params, dtr, num_boost_round=args.max_rounds, valid_sets=[dva],
                         callbacks=[lgb.early_stopping(args.early_stop, verbose=False)])
-    best_iter = max(20, int(booster.best_iteration or args.max_rounds))
+    best_iter = int(booster.best_iteration or args.max_rounds)
     p_va = booster.predict(va[list(FEATURE_NAMES)].to_numpy(np.float32), num_iteration=best_iter)
     # [2026-11-12] y_tp 등 새 대상은 "대상 달성률(정밀도)"이 가장 높은 기준을 고른다(최소 유지 비율 안에서). 옛 대상 y 는
     # 기존대로 평균 순손익 기준. 검증 결과 순손익은 확률 순위와 무관하게 평평해서(방향 정보 없음) 순손익으로 고르면 잡음이 된다.
@@ -280,10 +281,7 @@ def fit_with_inner_val(df: pd.DataFrame, args, num_threads: int):
         threshold = NO_TRADE_THRESHOLD if buy is None else buy
     else:
         threshold = choose_threshold(p_va, score, args.min_keep, args.min_kept)
-    dall = lgb.Dataset(df[list(FEATURE_NAMES)].to_numpy(np.float32), df[target].to_numpy(),
-                       weight=recency_weights(df["date"], args.halflife))
-    final = lgb.train(params, dall, num_boost_round=best_iter)
-    return final, best_iter, threshold
+    return booster, best_iter, threshold
 
 
 def walk_forward(df: pd.DataFrame, args) -> tuple[pd.DataFrame, list[dict]]:
@@ -302,7 +300,7 @@ def walk_forward(df: pd.DataFrame, args) -> tuple[pd.DataFrame, list[dict]]:
         booster, best_iter, threshold = fit_with_inner_val(train, args, args.threads)
         test["p"] = booster.predict(test[list(FEATURE_NAMES)].to_numpy(np.float32))
         test["threshold"] = threshold
-        test["keep"] = test["p"] >= threshold
+        test["keep"] = (threshold < NO_TRADE_THRESHOLD) & (test["p"] >= threshold)
         preds.append(test)
         fold = {"train": f"{train_dates[0]}~{train_dates[-1]}", "test": f"{test_dates[0]}~{test_dates[-1]}",
                 "best_iter": best_iter, "threshold": threshold, "auc": auc(test[target_of(args)], test["p"])}
@@ -354,6 +352,15 @@ def reliability(oos: pd.DataFrame, bins: int = 10, target: str = "y") -> list[di
     g = oos.groupby(q, observed=True)
     return [{"p_range": str(k), "n": int(len(v)), "p_mean": float(v["p"].mean()), "win_rate": float(v[target].mean()),
              "mean_net": float(v["net_ret"].mean())} for k, v in g]
+
+
+def deployment_cut(role: str, threshold: float, trade_choice: dict) -> tuple[float, str | None]:
+    """A vetoed exit policy can still be trained and evaluated, but cannot enable real entries."""
+    if role == "trade" and trade_choice.get("no_trade") is True:
+        return NO_TRADE_THRESHOLD, "exit_search_unvalidated"
+    if threshold >= NO_TRADE_THRESHOLD:
+        return NO_TRADE_THRESHOLD, "no_positive_validation_cut"
+    return threshold, None
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -433,14 +440,18 @@ def live_feedback(tag: str) -> dict | None:
 
 def write_report(path: Path, meta: dict, folds: list[dict], rel: list[dict]) -> None:
     pm = meta["promotion"]
+    no_trade_explanation = ("exit search did not validate a trade policy" if meta.get("no_trade_reason") == "exit_search_unvalidated"
+                            else "no cut with a positive expectancy on the validation days")
     lines = [f"# Edge AI training report {meta['model_id']}", "",
              f"- dataset: `{meta['dataset']}` ({meta['n_events']:,} events, {meta['n_days']} days {meta['date_range']})",
              f"- label: {meta['label']}",
              f"- OOS AUC: {pm['auc_oos']:.3f} over {pm['n_folds']} walk-forward folds",
              f"- promoted: **{pm['promoted']}** (scope={pm['scope']}) checks={json.dumps(pm['checks'], default=str)}",
              f"- final threshold: {meta['threshold']:.4f}"
-             + (" = NO TRADE (no cut with a positive expectancy on the validation days)" if meta.get("no_trade") else "")
+             + (f" = NO TRADE ({no_trade_explanation})" if meta.get("no_trade") else "")
              + f", iterations: {meta['best_iter']}", "",
+             "- The retained model uses the inner validation dates for early stopping and threshold selection. "
+             "Exploration quantiles use this same validation slice; the following outer folds are separate.", "",
              "| scope | n | win rate | mean net % | PF |", "|---|---|---|---|---|"]
     for name in ("base", "kept"):
         s = pm[name]
@@ -510,6 +521,7 @@ def main() -> None:
                    help="promote on uplift alone (default: the kept entries' mean net must be > 0 at the 95%% day-bootstrap bound)")
     args = p.parse_args()
     trade = args.role == "trade"
+    trade_choice = exit_choice("trade") if trade else {}
     args.target = args.target or ("y" if trade else "y_tp")
     args.positive_only = args.all_scope = trade
     out_dir = EDGE_AI_DIR / TRADE_MODEL_SUBDIR if trade else EDGE_AI_DIR   # models + current_meta.json + reports
@@ -520,10 +532,11 @@ def main() -> None:
     if args.tag:
         tags = [root / args.tag]
     elif trade:
-        tags = label_tags(tags, live_label())
+        label_wanted = chosen_label("trade", choice=trade_choice)
+        tags = label_tags(tags, label_wanted)
         if not tags:
             # rc 0 like "too few days": the trade dataset step has not built this label yet - the trade model stays as it is
-            print(f"SKIP training: no dataset labelled with the live exits {live_label()} under {root} "
+            print(f"SKIP training: no dataset labelled with the live exits {label_wanted} under {root} "
                   f"(g013_edge_ai_dataset.py --live-label)", flush=True)
             return
     else:
@@ -531,6 +544,8 @@ def main() -> None:
     if not tags:
         raise SystemExit(f"no dataset for feature v{FEATURE_VERSION} under {root}")
     ds_dir = tags[-1]
+    params_path = ds_dir / "params.json"
+    label = json.loads(params_path.read_text(encoding="utf-8")) if params_path.exists() else {}
     files = sorted(ds_dir.glob("events_*.csv.gz"))
     if args.window_days > 0:
         files = files[-args.window_days:]   # [2026-12-07] the newest DATA_KEEP_DAYS days (older raw data is archived by g063)
@@ -564,28 +579,34 @@ def main() -> None:
     oos, folds = walk_forward(df, args)
     pm = promotion(oos, folds, args)
     rel = reliability(oos, target=target)
-    print(f"OOS auc={pm['auc_oos']:.3f} scope={pm['scope']} base={pm['base']} kept={pm['kept']} "
-          f"promoted={pm['promoted']}", flush=True)
-
     dates = sorted(df["date"].unique())
     final_dates = dates[-args.train_window:] if args.train_window > 0 else dates
     final_df = df[df["date"].isin(final_dates)]
     booster, best_iter, threshold = fit_with_inner_val(final_df, args, args.threads)
-    no_trade = bool(threshold >= NO_TRADE_THRESHOLD)
-    prob_q = prob_quantiles(booster, final_df)
+    threshold, no_trade_reason = deployment_cut(args.role, threshold, trade_choice)
+    no_trade = no_trade_reason is not None
+    if no_trade:
+        pm["promoted"] = False
+    print(f"OOS auc={pm['auc_oos']:.3f} scope={pm['scope']} base={pm['base']} kept={pm['kept']} "
+          f"promoted={pm['promoted']} no_trade_reason={no_trade_reason}", flush=True)
+    val_days = max(1, int(round(len(final_dates) * args.val_frac)))
+    prob_q = prob_quantiles(booster, final_df, days=val_days)
+    if prob_q is not None:
+        prob_q["source"] = "inner_validation"
     top_table = oos_top_table(oos)
     gains = booster.feature_importance(importance_type="gain")
     importance = sorted(zip(FEATURE_NAMES, map(float, gains)), key=lambda x: -x[1])
-    params_path = ds_dir / "params.json"
-    label = json.loads(params_path.read_text(encoding="utf-8")) if params_path.exists() else {}
     model_id = datetime.now().strftime("%Y%m%d_%H%M%S")
     meta = {
         "model_id": model_id, "created": datetime.now().isoformat(timespec="seconds"),
         "feature_version": FEATURE_VERSION, "features": list(FEATURE_NAMES),
         "threshold": threshold, "no_trade": no_trade, "role": args.role,
+        "no_trade_reason": no_trade_reason,
         "best_iter": best_iter, "promoted": pm["promoted"], "promotion": pm,
         "dataset": ds_dir.name, "n_events": int(len(df)), "n_days": int(n_days),
         "date_range": f"{dates[0]}~{dates[-1]}", "train_range": f"{final_dates[0]}~{final_dates[-1]}",
+        "fit_range": f"{final_dates[0]}~{final_dates[-val_days - 1]}",
+        "validation_range": f"{final_dates[-val_days]}~{final_dates[-1]}",
         "label": {**{k: label.get(k) for k in ("tp", "sl", "horizon", "slip_ticks")}, "target": target},
         "lgb_params": LGB_PARAMS, "args": vars(args), "feature_importance": importance,
         "live_feedback": live_feedback(ds_dir.name),

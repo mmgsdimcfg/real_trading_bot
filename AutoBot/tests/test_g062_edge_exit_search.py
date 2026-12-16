@@ -99,6 +99,10 @@ class WriteChoiceTest(unittest.TestCase):
             out = self.run_write(Path(t), json.loads(json.dumps(res)), prev)
             self.assertEqual((out["trade"]["tp"], out["trade"]["horizon"], out["trade"]["label_from"]), (1.5, 200, "previous"))
             self.assertEqual((out["gate"]["tp"], out["gate"]["label_from"]), (2.5, "previous"))
+            again = self.run_write(Path(t), json.loads(json.dumps(res)))
+            self.assertEqual((again["trade"]["tp"], again["trade"]["label_from"], again["trade"]["no_trade"]),
+                             (1.5, "previous", True))
+            self.assertEqual((again["gate"]["tp"], again["gate"]["label_from"]), (2.5, "previous"))
 
     def test_validation_rule(self):
         ok = {"kept_n": 500, "kept_mean_net": 0.2, "base_mean_net": -0.4, "folds_with_choice": 10, "folds_kept_beat_base": 7}

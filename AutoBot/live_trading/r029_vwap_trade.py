@@ -244,6 +244,47 @@ class _RuleModel:
         return None
 
 
+def _obv_trail_check(bars: pd.DataFrame, entry: float, entered: pd.Timestamp) -> tuple[pd.Timestamp | None, dict | None]:
+    """Use the same masks for paper execution and its read-only diagnostic."""
+    eligible = bars.index >= entered.ceil("min") + pd.Timedelta("1min")
+    if not eligible.any():
+        return None, None
+    close = bars["close"].astype(float)
+    ma5 = close.rolling(5).mean()
+    macd = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+    hist = macd - macd.ewm(span=9, adjust=False).mean()
+    hist_change = hist.diff()
+    change = close.diff()
+    direction = change.gt(0).astype(int) - change.lt(0).astype(int)
+    obv = (direction * bars["volume"].astype(float)).cumsum()
+    prior_low = obv.shift().rolling(5).min()
+    peak = bars["high"].where(eligible).cummax()
+    armed = peak >= entry * 1.02
+    cross = (close < ma5) & (close.shift() >= ma5.shift())
+    falling = (hist_change < 0) & (hist_change.shift() < 0)
+    obv_break = obv < prior_low
+    hits = bars.index[armed & cross & falling & obv_break]
+    signal = hits[0] if len(hits) else None
+    at = signal if signal is not None else bars.index[-1]
+    i = bars.index.get_loc(at)
+
+    def value(series, offset=0):
+        x = float(series.iloc[i - offset]) if i >= offset else math.nan
+        return x if math.isfinite(x) else None
+
+    activated = bars.index[armed & (bars.index <= at)]
+    ready = all(x is not None for x in (value(ma5, 1), value(hist, 2), value(prior_low)))
+    return signal, {
+        "bar": at.isoformat(), "peak": value(peak),
+        "activated_at": activated[0].isoformat() if len(activated) else None,
+        "ready": ready,
+        "ma5_ok": bool(cross.iloc[i]), "prev_close": value(close, 1), "prev_ma5": value(ma5, 1),
+        "close": value(close), "ma5": value(ma5),
+        "macd_ok": bool(falling.iloc[i]), "hist": [value(hist, j) for j in (2, 1, 0)],
+        "obv_ok": bool(obv_break.iloc[i]), "obv": value(obv), "obv_low": value(prior_low),
+    }
+
+
 class VwapPaperRunner(r022.EdgeOnlyRunner):
     """r022's paper book (store, limits, exits, session close, status file, restore) with the VWAP signal as the entry"""
     FILE_PREFIX = FILE_PREFIX
@@ -516,10 +557,71 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                 self._close(code, now, "tp", pos["tp"])
                 return
 
-    def _check_limit(self, code: str, name: str, now: datetime, frame_1m, price: float) -> None:
+    def _record_obv_check(self, code: str, now: datetime, pos: dict, view: dict | None, signal=None) -> None:
+        if view is None:
+            return
+        key = (view["bar"], signal is not None)
+        if pos.get("vwap_obv_logged") == key:
+            return
+        observed_at = now.isoformat(timespec="seconds")
+        if self._emit({"event": "VWAP_OBV_CHECK", "code": code, "ts": observed_at,
+                       "entry_ts": pos["ts"].isoformat(timespec="seconds"),
+                       "signal_at": observed_at if signal is not None else None, **view}):
+            pos["vwap_obv_logged"] = key
+
+    def _check_obv_exit(self, code: str, now: datetime, frame_1m, price: float, since_fill=None) -> bool:
+        """Handle a KRX paper bar signal before a later quote, keeping earlier legacy exits ahead of it."""
+        pos = self.positions.get(code)
+        if (pos is None or pos.get("session", "regular") != "regular" or pos.get("nxt")
+                or not (OPEN_BAR_END <= now.time() < r022.REGULAR_CLOSE) or not price > 0):
+            return False
+        entered = pos["ts"]
+        if entered.date() != now.date():
+            return False
+        raw = r011_session_raw(frame_1m, now)
+        if raw is None:
+            return False
+        raw = raw.loc[raw.index <= pd.Timestamp(now)]
+        if raw.empty:
+            return False
+        store = self._with_history(code, self._append(code, raw), now)
+        self.bars[code] = store
+        deadline = entered + pd.Timedelta(minutes=pos["horizon"]) if self.time_exit else None
+        completed = store.loc[store.index <= pd.Timestamp(now)]
+        if deadline is not None:
+            completed = completed.loc[completed.index < deadline]
+        signal, view = _obv_trail_check(completed, pos["entry"], entered)
+        if signal is None:
+            self._record_obv_check(code, now, pos, view)
+            return False
+
+        # A stop/target touched within the signal bar happened before its closing signal.
+        # The fill bar itself has unknown sequencing; preserve the resting limit's stop-only check.
+        first_full = entered.ceil("min") + pd.Timedelta(minutes=1)
+        earlier = completed.loc[(completed.index >= first_full) & (completed.index <= signal)]
+        if since_fill is not None and len(since_fill):
+            fill_bar = since_fill.index[0]
+            if fill_bar <= signal and float(since_fill.iloc[0]["low"]) <= pos["sl"]:
+                self._record_obv_check(code, now, pos, view)
+                self._close(code, now, "sl", r022.tick_down(pos["sl"]))
+                return True
+        for _, bar in earlier.iterrows():
+            if float(bar["low"]) <= pos["sl"]:
+                self._record_obv_check(code, now, pos, view)
+                self._close(code, now, "sl", r022.tick_down(pos["sl"]))
+                return True
+            if float(bar["high"]) >= pos["tp"]:
+                self._record_obv_check(code, now, pos, view)
+                self._close(code, now, "tp", pos["tp"])
+                return True
+        self._record_obv_check(code, now, pos, view, signal)
+        self._close(code, now, "trail", r022.tick_down(price), fill="vwap_ma5_macd_obv")
+        return True
+
+    def _check_limit(self, code: str, name: str, now: datetime, frame_1m, price: float) -> bool:
         p = self.pending.get(code)
         if p is None:
-            return
+            return False
         fill_at, after = self._limit_fill(p, now, frame_1m, price)
         if fill_at is not None:
             group = p.get("group", "watch")
@@ -528,15 +630,18 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                 if self._emit({"event": "LIMIT_DROPPED", "ts": now.isoformat(timespec="seconds"), "code": code, "why": "max_entries"}):
                     self.pending.pop(code, None)
                     self.log(f"{TAG} {code} | PAPER LIMIT 체결분 버림 - 하루 매수 횟수 {max_ent} 도달")
-                return
+                return False
             self.pending.pop(code, None)
             self._open_position(code, p.get("name") or name, fill_at, p["price"], group, p.get("session", "regular"), prob=None,
                                 threshold=None, reason=f"{p['reason']}_LIMIT-{self.params.limit_offset_pct:g}%", model_id=MODEL_ID,
                                 entry_px=p["limit"])
+            if self._check_obv_exit(code, now, frame_1m, price, since_fill=after):
+                return True
             self._exits_since_fill(code, now, after)
-            return
+            return False
         if now >= p["until"]:
             self._expire_limit(code, now, f"{self.params.limit_wait_min:g}분 안에 지정가 아래 체결 없음")
+        return False
 
     def _on_symbol(self, code: str, name: str, now: datetime, frame_1m, price: float, group: str = "watch") -> None:
         if self.pending:
@@ -550,12 +655,14 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                         self._expire_limit(c, now, "만료 (평가되지 않음)")
         # [2026-12-13] (Codex review) close-only: a resting limit whose cancel record failed is never filled (no new paper position)
         if code in self.pending and not self.close_only:
-            self._check_limit(code, name, now, frame_1m, float(price))
+            if self._check_limit(code, name, now, frame_1m, float(price)):
+                return
             if code in self.pending:
                 st = self.sym_state.setdefault(code, {"stage": "limit_wait", "prob": None, "bar": None, "bars": 0})
                 st.update(name=name, group=group, price=price, at=now.isoformat(timespec="seconds"), stage="limit_wait")
                 return
-        super()._on_symbol(code, name, now, frame_1m, price, group)
+        if not self._check_obv_exit(code, now, frame_1m, float(price)):
+            super()._on_symbol(code, name, now, frame_1m, price, group)
 
 
 def r011_session_raw(frame_1m, now: datetime):

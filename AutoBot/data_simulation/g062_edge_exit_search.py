@@ -15,7 +15,7 @@ being set by hand (user 2026-12-06: "내가 수동으로 지정한 값, 기준�
      the validation days like g014 (trade: choose_buy_threshold - positive mean and day-bootstrap lower bound > 0, else no trade;
      gate: choose_threshold on y_tp, keep >= 20 %);
    - the exit whose validation result is best (trade: kept mean net; gate: kept mean net - base mean net) is the choice of the
-     fold; the next 5 days test that choice (its model refitted on the whole window) -> an honest estimate of the procedure.
+     fold; the next 5 days test that choice with the same model that generated the validation scores.
    The final choice is the same procedure on the last 60 days. Written to <edge_ai>/exit_choice.json:
    {"gate": {"tp", "sl", "horizon", ...}, "trade": {...}, "oos": {...}, "generated_at"} - g013 labels the datasets with it,
    g014 trains on them, r022 / r006 use the trained model's label.
@@ -260,17 +260,11 @@ def _fit(X: np.ndarray, y: np.ndarray, Xv: np.ndarray, yv: np.ndarray):
     params = {**g014.LGB_PARAMS, "num_threads": 4}
     b = lgb.train(params, lgb.Dataset(X, y), num_boost_round=600, valid_sets=[lgb.Dataset(Xv, yv)],
                   callbacks=[lgb.early_stopping(50, verbose=False)])
-    return b, max(20, int(b.best_iteration or 600))
+    return b, int(b.best_iteration or 600)
 
 
-def _refit(X: np.ndarray, y: np.ndarray, it: int):
-    import lightgbm as lgb
-
-    return lgb.train({**g014.LGB_PARAMS, "num_threads": 4}, lgb.Dataset(X, y), num_boost_round=it)
-
-
-def choose_exit(role: str, X: np.ndarray, dates: np.ndarray, net: np.ndarray, ytp: np.ndarray, rows: np.ndarray) -> dict:
-    """the exit (and its validation result) chosen on the train rows `rows` for one role"""
+def choose_exit(role: str, X: np.ndarray, dates: np.ndarray, net: np.ndarray, ytp: np.ndarray, rows: np.ndarray) -> tuple[dict, object | None]:
+    """Return the chosen exit, validation cut and the booster that produced those validation scores."""
     tr_dates = sorted(set(dates[rows]))
     n_val = max(1, int(round(len(tr_dates) * VAL_FRAC)))
     vset = set(tr_dates[-n_val:])
@@ -279,6 +273,7 @@ def choose_exit(role: str, X: np.ndarray, dates: np.ndarray, net: np.ndarray, yt
     base_means = net[rows].mean(axis=0)
     short = np.argsort(-base_means)[:SHORTLIST]
     best = None
+    best_model = None
     for ci in short:
         tp, sl, hz = COMBOS[ci]
         pi = PAIRS.index((tp, sl))
@@ -302,9 +297,10 @@ def choose_exit(role: str, X: np.ndarray, dates: np.ndarray, net: np.ndarray, yt
             score = float(kept.mean() - nv.mean())
         if best is None or score > best["score"]:
             best = {"ci": int(ci), "tp": tp, "sl": sl, "horizon": hz, "score": score, "iter": it, "val_threshold": float(thr)}
+            best_model = b
     out = {"base_best": {"tp": COMBOS[short[0]][0], "sl": COMBOS[short[0]][1], "horizon": COMBOS[short[0]][2],
                          "mean_net": round(float(base_means[short[0]]), 4)}}
-    return {**(best or {"no_trade": True}), **out}
+    return {**(best or {"no_trade": True}), **out}, best_model
 
 
 def select(tag: str) -> dict:
@@ -326,15 +322,12 @@ def select(tag: str) -> dict:
             train_days = set(days[:start][-TRAIN_WINDOW:])
             rows = np.flatnonzero(np.isin(dates, list(train_days)))
             test = np.flatnonzero(np.isin(dates, test_days))
-            ch = choose_exit(role, X, dates, net, ytp, rows)
+            ch, model = choose_exit(role, X, dates, net, ytp, rows)
             fold = {"test": f"{test_days[0]}~{test_days[-1]}", "choice": None if ch.get("no_trade") else
                     combo_key(ch["tp"], ch["sl"], ch["horizon"])}
-            if not ch.get("no_trade"):
+            if model is not None:
                 ci = ch["ci"]
-                pi = PAIRS.index((ch["tp"], ch["sl"]))
-                y_all = (net[rows, ci] > 0).astype(int) if role == "trade" else ytp[rows, pi]
-                model = _refit(X[rows], y_all, ch["iter"])
-                p = model.predict(X[test])
+                p = model.predict(X[test], num_iteration=ch["iter"])
                 kept = net[test, ci][p >= ch["val_threshold"]]
                 fold.update(base=round(float(net[test, ci].mean()), 4), kept_n=int(len(kept)),
                             kept_net=round(float(kept.mean()), 4) if len(kept) else None)
@@ -342,12 +335,12 @@ def select(tag: str) -> dict:
             print(f"  {role} fold {fold}", flush=True)
             start += TEST_DAYS
         last_rows = np.flatnonzero(np.isin(dates, days[-TRAIN_WINDOW:]))
-        final = choose_exit(role, X, dates, net, ytp, last_rows)
+        final, _ = choose_exit(role, X, dates, net, ytp, last_rows)
         traded = [f for f in folds if f.get("kept_n")]
         kept_n = sum(f["kept_n"] for f in traded)
         oos = {"folds": len(folds), "folds_with_choice": sum(1 for f in folds if f["choice"]), "kept_n": kept_n,
                "kept_mean_net": round(sum(f["kept_net"] * f["kept_n"] for f in traded) / kept_n, 4) if kept_n else None,
-               "base_mean_net": round(float(np.mean([f["base"] for f in traded])), 4) if traded else None,
+               "base_mean_net": round(sum(f["base"] * f["kept_n"] for f in traded) / kept_n, 4) if kept_n else None,
                "folds_kept_beat_base": sum(1 for f in traded if f["kept_net"] > f["base"]),
                "choices": [f["choice"] for f in folds]}
         oos["validated"] = validated(role, oos)
@@ -391,7 +384,7 @@ def write_choice(result: dict) -> None:
         # (highest mean net over the last window), gate: the label of the gate model in use. Never a hand-set value for trade.
         if not result[role].get("validated"):
             old = prev.get(role) or {}
-            if old.get("label_from") == "search" and all(old.get(k) for k in keys):
+            if old.get("label_from") in ("search", "previous") and all(old.get(k) for k in keys):
                 src, frm = old, "previous"
             elif role == "gate" and all(_model_label("gate").get(k) for k in keys):
                 src, frm = _model_label("gate"), "current_model"

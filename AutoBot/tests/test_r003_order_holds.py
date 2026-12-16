@@ -370,6 +370,34 @@ class OrderHoldTest(unittest.TestCase):
         with mock.patch.object(r003.dsf, "inquire_psbl_rvsecncl", create=True, return_value=pd.DataFrame()):
             self.assertEqual(api._open_orders_at_broker(), set())                       # a clean empty list
 
+    def test_same_turn_fill_requires_exact_persisted_completion(self):
+        for side in ("buy", "sell"):
+            for mode in ("full", "partial", "save_error", "other_order", "unknown"):
+                with self.subTest(side=side, mode=mode):
+                    api = _api()
+                    api._fills = r003.r023.new_fill_state()
+                    api._order_strategy = "vwap"
+                    now = datetime.now()
+                    day = now.strftime("%Y%m%d")
+                    code = "000660"
+                    result = None if mode == "unknown" else {"rt_cd": "0", "odno": "123"}
+                    with mock.patch.object(r003.dsf, "order_cash", create=True, return_value=result):
+                        api._order_cash(pdno=code, ord_dv=side, ord_qty="5", excg_id_dvsn_cd="KRX")
+                    if result:
+                        api.pending_orders[code] = dict(strategy="vwap", side=side, order_no="123",
+                                                        quantity=5, submitted_at=now, pre_submit_qty=5)
+                        filled = 3 if mode == "partial" else 5
+                        r003.r023.apply_order_status(api._fills, day, "123", code, side, 5, filled, 0, 10000, now=now)
+                        with mock.patch.object(r003, "_log_trade_block"), mock.patch.object(r003, "log_trade"):
+                            api.settle_edge_pending_by_ledger(now)
+                        self.assertFalse(api.pending_orders)
+                        if mode == "other_order":
+                            next(iter(api._submit_intents.values()))["registered_key"] = day + ":124"
+                        if mode == "save_error":
+                            api._save_fills = lambda now: False
+                    api.save_order_holds_if_changed(day, turn_end=True)
+                    self.assertEqual(code in api.order_holds, mode != "full")
+
     def test_intent_is_on_disk_before_the_order_and_dropped_at_turn_end(self):
         api = _api()
         seen = []

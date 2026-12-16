@@ -1667,6 +1667,11 @@ class EdgeOnlyRunner:
 
     def _check_entry(self, code: str, name: str, now: datetime, price: float, store: pd.DataFrame, group: str = "watch",
                      block: str | None = None, session: str = "regular") -> None:
+        if self.entry_sessions is not None and session not in self.entry_sessions:
+            if not self.log_only:
+                self._stage(code, "outside_window")
+                return
+            block = block or "outside_window"
         m1_all = r011.fast_indicators(store)
         last = m1_all.iloc[-1]
         if not float(last["close"]) > float(last["BB_MIDDLE"]):   # every trigger path needs the close above the 1m BB mid
@@ -1737,7 +1742,6 @@ class EdgeOnlyRunner:
                 seen.add((code, session))
                 self.log(f"{TAG} {self.TRACE_STRATEGY} {code} {name} | 매매 시간 꺼짐 ({session}) - 가상 매수 안 함")
             return
-        self._stage(code, "bought", prob)
         label = self._label()
         entry = float(entry_px) if entry_px is not None and entry_px > 0 else price + krx_tick_size(price)
         trail = getattr(self, "trail", None)
@@ -1748,18 +1752,23 @@ class EdgeOnlyRunner:
                "session": session,
                # [2026-11-25] an NXT holding (kept until NXT_CLOSE): the runner trades NXT and r003 says the symbol is NXT-tradable
                "nxt": bool(self.nxt_closes() and (session != "regular" or (group == "watch" and self.nxt_ok.get(code, False))))}
-        self.positions[code] = pos
-        self.entries[group] += 1
         if trail:
             pos.update(trail=dict(trail), active=False, peak=entry)   # [2026-12-12]
         explore = bool(getattr(self, "exploring", False)) and prob is not None
         pos["explore"] = explore
-        self._emit({"event": "ENTRY", "ts": now.isoformat(timespec="seconds"), "code": code, "name": name, "entry": entry,
-                    "price": price, "prob": prob, "threshold": threshold, "trigger": reason, "tp_px": pos["tp"],
-                    "sl_px": pos["sl"], "horizon": label["horizon"], "model_id": model_id, "group": group,
-                    "session": session, "nxt": pos["nxt"],
-                    **({"trail": dict(trail)} if trail else {}),   # [2026-12-12] the position's own trailing rule
-                    **({"explore": True, "explore_top_pct": self.explore_top_pct} if explore else {})})
+        rec = {"event": "ENTRY", "ts": now.isoformat(timespec="seconds"), "code": code, "name": name, "entry": entry,
+               "price": price, "prob": prob, "threshold": threshold, "trigger": reason, "tp_px": pos["tp"],
+               "sl_px": pos["sl"], "horizon": label["horizon"], "model_id": model_id, "group": group,
+               "session": session, "nxt": pos["nxt"],
+               **({"trail": dict(trail)} if trail else {}),   # [2026-12-12] the position's own trailing rule
+               **({"explore": True, "explore_top_pct": self.explore_top_pct} if explore else {})}
+        if not self._emit(rec):
+            self._stage(code, "blocked", prob)
+            self._safe_log(f"{TAG} {code}_{name} | 가상 매수 기록 실패 - 보유·매수 횟수 미반영")
+            return
+        self.positions[code] = pos
+        self.entries[group] += 1
+        self._stage(code, "bought", prob)
         self.log(f"{TAG} {code}_{name}{GROUP_KO[group]}{'' if session == 'regular' else f' [{session}]'} | PAPER BUY {entry:,.0f} {f'p={prob:.3f} thr={threshold:.3f} ' if prob is not None and threshold is not None else ''}{f'탐색 상위 {self.explore_top_pct:g}% ' if explore else ''}{reason} "
                  f"| {'trail from' if trail else 'tp'} {pos['tp']:,.0f} sl {pos['sl']:,.0f} {label['horizon']:.0f}min | open={self._open_count(group)} "
                  f"entries={self.entries[group]}/{self.limits[group][1]}")
@@ -2060,6 +2069,7 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         meta = dict(runner.model.meta or {})
     except Exception:
         meta = {}
+    entry_sessions = getattr(runner, "entry_sessions", None)
     payload = {
         "asof": now.isoformat(timespec="seconds"), "date": runner.date_str, "log_only": bool(getattr(runner, "log_only", False)),
         "close_only": bool(getattr(runner, "close_only", False)),
@@ -2070,7 +2080,9 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         "model_label": runner._model_label(),
         "time_exit": bool(getattr(runner, "time_exit", True)),   # [2026-12-08] r001 EDGE_TIME_EXIT
         "trail": getattr(runner, "trail", None),   # [2026-12-12] trailing exits of new buys (null = label tp / sl)
-        "entry_window": [ENTRY_START.strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")], "force_exit": FORCE_EXIT.strftime("%H:%M"),
+        "entry_window": ([ENTRY_START.strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")]
+                         if entry_sessions is None or "regular" in entry_sessions else None),
+        "force_exit": FORCE_EXIT.strftime("%H:%M"),
         # [2026-11-25] session closes: regular-only holdings / NXT holdings (null when the runner does not trade NXT)
         "close_regular": REGULAR_CLOSE.strftime("%H:%M"),
         "close_nxt": NXT_CLOSE.strftime("%H:%M:%S") if getattr(runner, "nxt", False) else None,
@@ -2082,7 +2094,8 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
                               "force_exit": NXT_CLOSE.strftime("%H:%M:%S")}
                           # [2026-12-07] the runner's own windows when it has them (r029 VWAP)
                           for k, w in ((k, {**w0, **((getattr(runner, "nxt_windows", None) or {}).get(k) or {})})
-                                       for k, w0 in NXT_SESSIONS.items())}
+                                       for k, w0 in NXT_SESSIONS.items()
+                                       if entry_sessions is None or k in entry_sessions)}
                          if getattr(runner, "nxt", False) else {}),
         "groups": {g: {"open": runner._open_count(g), "max_positions": runner.limits[g][0], "entries": runner.entries[g],
                        "max_entries": runner.limits[g][1], "enabled": runner.limits[g][1] > 0} for g in GROUPS},

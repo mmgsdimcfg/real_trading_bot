@@ -99,7 +99,7 @@ class PaperLimitTest(unittest.TestCase):
         b.iloc[-2, b.columns.get_loc("low")] = 101.5
         b.iloc[-1, b.columns.get_loc("low")] = 100.0
         r.on_symbol("005930", "삼성전자", datetime(2026, 11, 27, 9, 33, 20), b, 102.5)   # recovered by this poll
-        ev = self._events()
+        ev = [e for e in self._events() if e["event"] != "VWAP_OBV_CHECK"]
         self.assertEqual([e["event"] for e in ev], ["LIMIT", "ENTRY", "EXIT"])
         self.assertEqual(ev[1]["ts"], "2026-11-27T09:31:00")
         self.assertEqual((ev[2]["reason"], r.positions), ("sl", {}))

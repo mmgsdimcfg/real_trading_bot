@@ -79,6 +79,35 @@ class Base(unittest.TestCase):
 
 
 class EntryTest(Base):
+    def test_failed_entry_record_does_not_create_a_position(self):
+        r = self.runner()
+        with mock.patch.object(r, "_emit", return_value=False):
+            r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300)
+        self.assertNotIn("010060", r.positions)
+        self.assertEqual(r.entries_today, 0)
+        self.assertEqual(r.sym_state["010060"]["stage"], "blocked")
+        r.on_symbol("010060", "x", self.at("09:31"), frame(31), 10300)
+        self.assertEqual(r.entries_today, 1)
+        self.assertEqual([x["event"] for x in self.records()], ["ENTRY"])
+
+    def test_pre_market_off_skips_new_buys_and_keeps_exit_checks(self):
+        model = FakeModel(0.6)
+        r = self.runner(model=model, nxt=True)
+        r._open_position("010060", "held", self.at("08:15"), 10300, "watch", "nxt_pre",
+                         prob=0.6, threshold=0.45, reason="TEST_TRIGGER")
+        r.entry_sessions = {"regular", "nxt_after"}
+        r.on_symbol("010061", "new", self.at("08:20"), frame(20, start="08:01"), 10300, nxt_tradeable=True)
+        r.on_symbol("010060", "held", self.at("08:20"), frame(20, start="08:01"), 9900, nxt_tradeable=True)
+        self.assertEqual(model.calls, 0)
+        self.assertEqual(r.sym_state["010061"]["stage"], "outside_window")
+        self.assertEqual([(x["event"], x["code"]) for x in self.records()], [("ENTRY", "010060"), ("EXIT", "010060")])
+        r.on_symbol("010061", "new", self.at("09:30"), frame(30), 10300, nxt_tradeable=True)
+        self.assertEqual(self.records()[-1]["session"], "regular")
+        self.assertTrue(r.write_status(self.at("09:30"), force=True))
+        status = json.loads(r.status_path.read_text(encoding="utf-8"))
+        self.assertEqual(list(status["nxt_sessions"]), ["nxt_after"])
+        self.assertIsNotNone(status["entry_window"])
+
     def test_buys_on_a_trigger_bar_when_the_probability_reaches_the_cut(self):
         r = self.runner(prob=0.6)
         r.on_symbol("010060", "OCI홀딩스", self.at("09:30"), frame(30), 10300.0)
@@ -648,6 +677,13 @@ class LogOnlyTest(Base):
         r.on_symbol("010060", "x", self.at("09:30"), frame(30), 10300.0)
         c = self.cands()[0]
         self.assertEqual((c["reason"], c["block"], c["would_buy"]), ("tick_cost", "tick_cost", False))
+
+    def test_disabled_pre_market_is_not_a_would_buy_candidate(self):
+        r = self.runner(log_only=True, nxt=True)
+        r.entry_sessions = {"regular", "nxt_after"}
+        r.on_symbol("010060", "x", self.at("08:20"), frame(20, start="08:01"), 10300, nxt_tradeable=True)
+        c = self.cands()[0]
+        self.assertEqual((c["session"], c["block"], c["would_buy"]), ("nxt_pre", "outside_window", False))
 
     def test_open_positions_still_exit(self):
         r = self.runner(prob=0.6)
