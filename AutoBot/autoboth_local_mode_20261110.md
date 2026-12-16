@@ -1040,3 +1040,13 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   - 앱: 선매도한 보유는 평가 수익률 / 손익을 (선매도가 x 비중 + 현재가 x 잔량 비중) 으로 계산 (`paperOpenPx`, 서버 최종 EXIT 와 같은 식),
     종목 칸에 "50% 매도 <가격>" 표시, 목표가 칸에 "추적" (트레일링 포지션의 추적 시작가). 다시 보기(paperAsOf)도 선매도 시각 반영.
   - g050 보고서: `CARRY` 를 열린 거래로, `CARRIED` 를 그 날에서 제외 - 이월 거래가 청산되는 날 한 건으로 집계.
+
+## Edge AI 정규장 기본 운용 및 지수 급락 개장 방어 (2026-12-16)
+
+- r001 `EDGE_NXT_TRADING` 기본값 `True -> False`: Edge AI 기본 매매 시간 = 정규장(`09:00~15:30`)만 (`EDGE_NXT_PRE_TRADING=False`, `EDGE_REGULAR_TRADING=True`). 저장된 `live_overrides.json` 에 `EDGE_NXT_TRADING` 오버라이드가 있으면 그 값이 우선하므로 `r016 unset EDGE_NXT_TRADING` 후 `r003` 재시작으로 기본값 적용.
+- 지수 급락 개장 방어 키 4종(`r001` / `r016 EDGE_LIVE_RANGES` / 앱 `STRATEGY_SECTIONS.edge`):
+  - `EDGE_CRASH_OPEN_GAP_PCT` (기본 `2.0`, 0..20): KOSPI200(`069500`) / KOSDAQ150(`229200`) 중 하나라도 시가 갭 `<= -N%` 시 급락 개장 판정.
+  - `EDGE_CRASH_OPEN_SL_PCT` (기본 `1.5`, 0..20): 급락 개장일 Edge AI 손절 상한(`min(기존 sl, N%)`, 가상 `r022` 및 실전 `r006 _e11` 공통).
+  - `EDGE_CRASH_OPEN_EXPLORE_TOP_PCT` (기본 `2.0`, 0..100): 급락 개장일 가상 탐색 상한(`0` = 급락일 탐색 차단).
+  - `EDGE_CRASH_OPEN_MIN_PROB_BONUS` (기본 `0.05`, 0..0.5): 모델 메타 `crash_open_threshold` 미존재 시 기준 확률 가산.
+- 피처 `FEATURE_VERSION = 3` (`mkt_kospi_gap_pct`, `mkt_kosdaq_gap_pct`, `mkt_min_open_gap_pct`, `mkt_min_ret_pct`, `mkt_crash_open` 추가, 총 60개; 기존 `v2` 55개 모델도 `EdgeAIModel` 에서 하위 호환 로드). `edge_only_status_<date>.json` 에 `crash_open`, `mkt_open_gap_pct`, `crash_open_sl_pct` 기록.

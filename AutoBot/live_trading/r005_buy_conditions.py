@@ -426,6 +426,9 @@ class BuyServices:
     market_regime: Callable[[str], tuple[bool | None, str]] | None = None  # 종목 -> (지수 ETF 추세 OK, 사유)
     # [2026-11-13] 종목 -> 그 시장 지수 ETF 의 1분봉(상대강도 예외용). None/프레임 없음이면 예외 없음(차단 유지).
     market_regime_frame: Callable[[str], pd.DataFrame | None] | None = None
+    # [2026-12-16] 전체 시장 지수 ETF 1분봉 맵({'KOSPI': df, 'KOSDAQ': df}) 및 확정 개장 갭 맵 - Edge AI 급락 개장 방어용
+    market_regime_frames: Callable[[], dict[str, pd.DataFrame]] | None = None
+    market_open_gaps: Callable[[], dict[str, float]] | None = None
 
 
 @dataclass
@@ -1351,6 +1354,54 @@ def _edge_ai_gate(config):
                                        EDGE_AI_MIN_PROB_OVERRIDE))
 
 
+def _edge_market_features(ctx: BuyContext) -> tuple[dict[str, float] | None, float, float]:
+    """Compute index crash-open market features from `ctx.services.market_regime_frames` and confirmed open gaps."""
+    import math
+    import r001_define_config as _cfg
+    import r011_edge_ai as r011
+    crash_gap = float(getattr(_cfg, "EDGE_CRASH_OPEN_GAP_PCT", 0.0) or 0.0)
+    crash_bonus = float(getattr(_cfg, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.0) or 0.0)
+    frames_fn = getattr(ctx.services, "market_regime_frames", None)
+    gaps_fn = getattr(ctx.services, "market_open_gaps", None)
+    etf_frames = dict(frames_fn() or {}) if callable(frames_fn) else {}
+    ext_gaps = dict(gaps_fn() or {}) if callable(gaps_fn) else {}
+    dstr = ctx.current_dt.strftime("%Y%m%d")
+    gap_cache = globals().setdefault("_EDGE_CONFIRMED_GAPS", {})
+    confirmed_gaps: dict[str, float] = {}
+    for mkt in ("KOSPI", "KOSDAQ"):
+        gv = ext_gaps.get(mkt)
+        if gv is not None and math.isfinite(float(gv)):
+            gap_cache[(dstr, mkt)] = float(gv)
+            confirmed_gaps[mkt] = float(gv)
+        elif (dstr, mkt) in gap_cache:
+            confirmed_gaps[mkt] = gap_cache[(dstr, mkt)]
+    if not etf_frames and not confirmed_gaps:
+        return None, crash_gap, crash_bonus
+    prev_cache = globals().setdefault("_EDGE_ETF_PREV_CACHE", {})
+    etf_map = dict(getattr(_cfg, "MARKET_REGIME_ETF", {"KOSPI": "069500", "KOSDAQ": "229200"}))
+    prevs: dict[str, float] = {}
+    for mkt, raw_code in etf_map.items():
+        c6 = str(raw_code).zfill(6)
+        ckey = (dstr, c6)
+        cached_pc = prev_cache.get(ckey)
+        if cached_pc is None or not math.isfinite(cached_pc) or cached_pc <= 0:
+            pc = r011.load_prev_close(RUNTIME_DATA_DIR, c6, dstr)
+            if math.isfinite(pc) and pc > 0:
+                prev_cache[ckey] = pc
+            cached_pc = pc
+        prevs[mkt] = cached_pc
+    mkt_feats = r011.compute_market_features(
+        etf_frames, prevs, dstr, ctx.current_dt,
+        crash_gap_pct=crash_gap or r011.DEFAULT_CRASH_OPEN_GAP_PCT,
+        confirmed_open_gaps=confirmed_gaps or None,
+    )
+    for mkt, fkey in (("KOSPI", "mkt_kospi_gap_pct"), ("KOSDAQ", "mkt_kosdaq_gap_pct")):
+        val = mkt_feats.get(fkey)
+        if val is not None and math.isfinite(val):
+            gap_cache[(dstr, mkt)] = float(val)
+    return mkt_feats, crash_gap, crash_bonus
+
+
 def _020_edge_ai_meta_filter(ctx: BuyContext) -> bool:
     """[2026-10-26] 기본 매수 신호에 대한 LightGBM 메타 라벨 필터(r011). 정규장만 평가하고, 예외/모델 없음은 통과(fail-open)."""
     if str(EDGE_AI_MODE).lower() == "off" or ctx.services.classify_buy_session(ctx.current_dt) != "regular":
@@ -1359,9 +1410,11 @@ def _020_edge_ai_meta_filter(ctx: BuyContext) -> bool:
         if ctx.day_open is None or ctx.day_vwap is None:
             ctx.day_open, ctx.day_vwap = ctx.services.fetch_day_ref_prices(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
         frame_1min = ctx.services.get_frame_1min(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
+        mkt_feats, crash_gap, crash_bonus = _edge_market_features(ctx)
         decision = _edge_ai_gate(ctx.config).evaluate(
             ctx.code, ctx.current_dt, float(ctx.price), frame_1min, ctx.prev_close, ctx.day_open, ctx.day_vwap,
-            trigger_info=ctx.trigger_info,
+            trigger_info=ctx.trigger_info, market_feats=mkt_feats,
+            crash_open_gap_pct=crash_gap, crash_open_min_prob_bonus=crash_bonus,
         )
     except Exception as exc:
         ctx.log(f"  [EDGE AI     ] {ctx.symbol_label} | error(fail-open): {exc}")
@@ -1597,9 +1650,11 @@ def _e09_edge_ai_signal(ctx: BuyContext) -> bool:
             ctx.prev_close = ctx.services.fetch_prev_close(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
         if ctx.day_open is None or ctx.day_vwap is None:
             ctx.day_open, ctx.day_vwap = ctx.services.fetch_day_ref_prices(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
+        mkt_feats, crash_gap, crash_bonus = _edge_market_features(ctx)
         decision = _edge_mode_gate(ctx.config).evaluate(
             ctx.code, ctx.current_dt, float(ctx.price), frame_1min, ctx.prev_close, ctx.day_open, ctx.day_vwap,
-            trigger_info=info,
+            trigger_info=info, market_feats=mkt_feats,
+            crash_open_gap_pct=crash_gap, crash_open_min_prob_bonus=crash_bonus,
         )
     except Exception as exc:
         return reject(f"ERROR_{type(exc).__name__}: {exc}")

@@ -2023,7 +2023,7 @@ RULE_NXT_TRADING = True
 #   NXT 세션에는 늘 TICK_ABSTAIN_FEED_STALE 로 막혔다(11~12월 규칙 매수 모두 09:00~15:30). 지금 동작을 이름으로 남긴 것. True 로
 #   켜도 NXT 틱 연결 없이는 여전히 매수되지 않는다.
 RULE_NXT_NEW_ENTRY = False
-EDGE_NXT_TRADING = True    # [2026-12-09] 기본 False -> True (사용자: 기본값 = 정규장 + 애프터)
+EDGE_NXT_TRADING = False   # [2026-12-16] 기본 True -> False (사용자: Edge AI 기본값 = 정규장 09:00~15:30만)
 VWAP_NXT_TRADING = True    # [2026-12-09] 기본 False -> True
 # [2026-12-09] (사용자 요청) 프리 = NXT 장전 08:00~08:50 의 매매 (그 방식의 신규 매수 / 보유분 매도). False(기본) = 장전에는 주문 없음.
 #   ENABLE_NXT_SESSION / ENABLE_NXT_TRADING 도 켜져 있어야 한다. 규칙 신규 매수는 RULE_NXT_NEW_ENTRY, Edge AI 실제 신규 매수는 정규장만인 것은 그대로.
@@ -2542,6 +2542,13 @@ EDGE_PAPER_TRAIL_STEP2_PCT = 0.8
 #   주문(r006)은 읽지 않는다. 11거래일 396건 재현: 라벨 5 / 2.5 +183,721원 vs 6 / 3.5 +610,349원 (95% 구간 0 포함). r003 재시작 후 적용.
 EDGE_PAPER_EXIT_TP_PCT = 6.0
 EDGE_PAPER_EXIT_SL_PCT = 3.5
+# [2026-12-16] 지수 급락 개장(KOSPI200 069500 / KOSDAQ150 229200 중 하나라도 전일 종가 대비 시가 <= -EDGE_CRASH_OPEN_GAP_PCT %) 시
+# Edge AI 방어 규칙: 손절 상한 축소(가상·실전 공통 min(기존 sl, EDGE_CRASH_OPEN_SL_PCT)), 가상 탐색 비율 축소, 보수적 매수 기준 적용.
+# 각 값 0 = 해당 기능 끔. r003 재시작 또는 런타임 호출 시 즉시 반영.
+EDGE_CRASH_OPEN_GAP_PCT = 2.0
+EDGE_CRASH_OPEN_SL_PCT = 1.5
+EDGE_CRASH_OPEN_EXPLORE_TOP_PCT = 2.0
+EDGE_CRASH_OPEN_MIN_PROB_BONUS = 0.05
 EDGE_ONLY_MAX_POSITIONS = 3         # 동시 가상 보유 종목 수
 EDGE_ONLY_MAX_ENTRIES_PER_DAY = 100  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
 # [2026-11-19] 틱 수집기 종목도 가상 매매(사용자 요청). 감시목록 밖의 수집 종목(g011 선별 채움 scan / extra)은 r003 이 KIS 분봉을

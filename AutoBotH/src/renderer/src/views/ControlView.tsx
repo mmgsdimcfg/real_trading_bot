@@ -2173,6 +2173,7 @@ function EdgeExitLearned({ model }: { model: EdgeModelInfo | null | undefined })
         'Edge AI 청산 기준 - 학습으로 정한 값 (Edge AI 실주문. 가상 매매도 서버 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT 가 0 이면 이 값).\n' +
         // [2026-12-12] (user) the paper buys use fixed tp / sl (the trailing rule is switched off)
         '가상 매매는 서버 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT (기본 익절 +6% / 손절 -3.5%, 보유 시간은 학습 값), EDGE_PAPER_TRAIL_EXIT 를 켜면 트레일링 규칙 - 가상 매매 탭 상단에 표시.\n' +
+        '지수 급락 개장(시가 -EDGE_CRASH_OPEN_GAP_PCT% 이하, 기본 -2%) 시 손절은 EDGE_CRASH_OPEN_SL_PCT%(기본 -1.5%)로 축소 적용됩니다.\n' +
         '서버 g062 가 익절 / 손절 / 보유 시간 후보를 walk-forward 로 검증해 고르고, g014 가 그 값으로 모델을 학습합니다. 앱에서 바꾸지 않습니다.\n' +
         '새 모델은 Edge AI 재학습 후 r003 이 1분 안에 다시 읽습니다 (새 가상 매수부터, 이미 있는 가상 보유는 매수 때 값 그대로).'
       }

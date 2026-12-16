@@ -276,6 +276,8 @@ class SellServices:
     get_quote_status: Callable[[str], dict | None] | None = None
     trailing: Any = None
     trailing_scope: str = "live"
+    # [2026-12-16] 지수 급락 개장(EDGE_CRASH_OPEN_GAP_PCT) 판정 콜백 -> True 시 Edge AI 손절 상한 축소
+    market_crash_open: Callable[[], bool] | None = None
 
 
 @dataclass
@@ -1311,9 +1313,18 @@ def _e10_edge_take_profit(ctx: SellContext) -> bool:
 
 def _e11_edge_stop_loss(ctx: SellContext) -> bool:
     _, sl, _ = edge_exit_values()
+    crash = False
+    crash_fn = getattr(getattr(ctx, "services", None), "market_crash_open", None)
+    if callable(crash_fn) and crash_fn():
+        import r001_define_config as _cfg
+        crash_sl = float(getattr(_cfg, "EDGE_CRASH_OPEN_SL_PCT", 0.0) or 0.0)
+        if crash_sl > 0:
+            sl = min(sl, crash_sl / 100.0)
+            crash = True
     if ctx.pnl_pct > -sl + _BASIC_EPS:
         return False
-    _basic_sell(ctx, int(ctx.pos["quantity"]), f"EDGE_SL_{_pct_txt(sl)}PCT")
+    prefix = "EDGE_SL_CRASH" if crash else "EDGE_SL"
+    _basic_sell(ctx, int(ctx.pos["quantity"]), f"{prefix}_{_pct_txt(sl)}PCT")
     return True
 
 

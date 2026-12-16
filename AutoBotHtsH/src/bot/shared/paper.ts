@@ -663,6 +663,11 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         // [2026-12-12] (user) fixed tp / sl of the paper buys - r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT (0 = the model label)
         ['EDGE_PAPER_EXIT_TP_PCT', '가상 매매 익절 % (0 = 모델 라벨, 기본 6 - 실주문은 학습 값 그대로, r003 재시작 후 새 매수부터)'],
         ['EDGE_PAPER_EXIT_SL_PCT', '가상 매매 손절 % (0 = 모델 라벨, 기본 3.5 - 실주문은 학습 값 그대로, r003 재시작 후 새 매수부터)'],
+        // [2026-12-16] (user) index crash-open defense (069500 / 229200 open gap <= -EDGE_CRASH_OPEN_GAP_PCT %)
+        ['EDGE_CRASH_OPEN_GAP_PCT', '지수 급락 개장 기준 % (069500/229200 중 하나라도 시가 <= -N% 면 발동, 기본 2, 0 = 끔)'],
+        ['EDGE_CRASH_OPEN_SL_PCT', '지수 급락 개장 시 손절 상한 % (가상·실전 공통, min(기본 손절, N%), 기본 1.5, 0 = 끔)'],
+        ['EDGE_CRASH_OPEN_EXPLORE_TOP_PCT', '지수 급락 개장 시 가상 매매 탐색 상한 % (기본 2, 0 = 급락일 탐색 차단)'],
+        ['EDGE_CRASH_OPEN_MIN_PROB_BONUS', '지수 급락 개장 시 보수적 매수 기준 가산치 (모델에 crash 컷 없을 때, 기본 0.05)'],
         ['EDGE_ONLY_MAX_POSITIONS', '감시 종목 동시 가상 보유 수'],
         ['EDGE_ONLY_MAX_ENTRIES_PER_DAY', '감시 종목 하루 가상 매수 횟수'],
         ['EDGE_ONLY_EXCLUDE_FUNDS', 'ETF · ETN 제외'],

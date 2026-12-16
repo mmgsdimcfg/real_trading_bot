@@ -734,7 +734,13 @@ def carry_open_days(out_dir: Path, today: str, log: Callable[[str], None], lookb
                         log(f"{TAG} {code}_{rec.get('name')} | {day} 가상 보유 - 오늘 같은 종목 보유 중이라 넘기지 않음")
                         continue
                     if not same:
-                        carry = {k: v for k, v in rec.items() if k not in ("event", "carried_from", "carried_at")}
+                        carry = {k: v for k, v in rec.items() if k not in ("event", "carried_from", "carried_at", "crash_open", "mkt_open_gap_pct")}
+                        if rec.get("base_sl_px") is not None:
+                            carry["sl_px"] = float(rec["base_sl_px"])
+                            carry.pop("base_sl_px", None)
+                        if isinstance(carry.get("trail"), dict) and rec.get("base_trail_sl_pct") is not None:
+                            carry["trail"] = {**carry["trail"], "sl_pct": float(rec["base_trail_sl_pct"])}
+                            carry.pop("base_trail_sl_pct", None)
                         carry.update(event="CARRY", carried_from=day, carried_at=now.isoformat(timespec="seconds"))
                         _append_line(today_path, json.dumps(carry, ensure_ascii=False, default=str))
                         here[code] = carry
@@ -809,7 +815,9 @@ class EdgeOnlyRunner:
                  collector_max_positions: int = 0, collector_max_entries: int = 0,
                  exclude_funds: bool = True, no_reentry_after_sl: bool = True, log_only: bool = False, nxt: bool = False,
                  close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0, time_exit: bool = True,
-                 trail: dict | None = None, fixed_exits: dict | None = None):
+                 trail: dict | None = None, fixed_exits: dict | None = None,
+                 crash_open_gap_pct: float = 0.0, crash_open_sl_pct: float = 0.0,
+                 crash_open_explore_top_pct: float = 0.0, crash_open_min_prob_bonus: float = 0.0):
         # [2026-12-12] (user) fixed tp / sl % of NEW paper buys instead of the model label's (a value <= 0 / missing = the label)
         self.fixed_exits = {k: v for k, v in ((k, _pos_pct((fixed_exits or {}).get(k))) for k in ("tp", "sl")) if v > 0}
         # [2026-12-08] (user) the time exit (label horizon) on / off - r001 EDGE_TIME_EXIT (default off there); VWAP paper keeps it
@@ -820,7 +828,19 @@ class EdgeOnlyRunner:
         self.max_tick_pct = max(0.0, float(max_tick_pct or 0.0))
         # [2026-12-07] paper exploration when the model has no cut: buy the top N % of the model's probabilities (0 = off)
         self.explore_top_pct = max(0.0, min(100.0, float(explore_top_pct or 0.0)))
+        self._active_explore_top_pct = self.explore_top_pct
         self.exploring = False
+        # [2026-12-16] index crash-open defense (<= -crash_open_gap_pct %: shorter SL and stricter/conservative entry)
+        self.crash_open_gap_pct = max(0.0, float(crash_open_gap_pct or 0.0))
+        self.crash_open_sl_pct = max(0.0, float(crash_open_sl_pct or 0.0))
+        self.crash_open_explore_top_pct = max(0.0, min(100.0, float(crash_open_explore_top_pct or 0.0)))
+        self.crash_open_min_prob_bonus = max(0.0, float(crash_open_min_prob_bonus or 0.0))
+        self.market_frames_source: Callable[[], dict[str, pd.DataFrame]] | None = None
+        self.confirmed_open_gaps_source: Callable[[], dict[str, float]] | None = None
+        self.last_market_feats: dict[str, float] = {}
+        self._confirmed_open_gaps: dict[str, float] = {}
+        self._latched_crash_open: bool = False
+        self._latched_min_gap: float | None = None
         # [2026-11-27] the trade model (edge_ai/trade, g014 --role trade) when there is one, else the filter model as before
         self.model = model if model is not None else r011.EdgeAIModel(Path(model_dir), prefer_subdir=r011.TRADE_MODEL_SUBDIR)
         self.data_root = Path(data_root)
@@ -911,12 +931,26 @@ class EdgeOnlyRunner:
                     if rec.get("event") == "ENTRY":      # [2026-12-07] a carried position (CARRY) is not one of today's buys
                         self.entries[group] += 1
                     self.positions[code] = {"name": rec.get("name"), "entry": float(rec["entry"]), "ts": pd.Timestamp(rec["ts"]),
-                                            "tp": float(rec["tp_px"]), "sl": float(rec["sl_px"]), "horizon": float(rec["horizon"]),
+                                            "tp": float(rec["tp_px"]), "sl": float(rec["sl_px"]),
+                                            "base_sl": float(rec.get("base_sl_px") or rec["sl_px"]),
+                                            "horizon": float(rec["horizon"]),
                                             "prob": rec.get("prob"), "group": group,
                                             "session": rec.get("session") if rec.get("session") in SESSIONS else "regular",
                                             "nxt": rec.get("nxt") is True,   # [2026-11-25] older records: regular only
                                             # [2026-11-25] the last known price after a restart (session close fallback)
                                             "last_px": float(rec.get("price") or rec["entry"])}
+                    if rec.get("event") == "ENTRY" and rec.get("crash_open"):
+                        self._latched_crash_open = True
+                    gap_val = rec.get("mkt_open_gap_pct")
+                    if rec.get("event") == "ENTRY" and gap_val is not None:
+                        try:
+                            fg = float(gap_val)
+                            if fg == fg:
+                                if self.crash_open_gap_pct > 0 and fg <= -abs(self.crash_open_gap_pct):
+                                    self._latched_crash_open = True
+                                self._latched_min_gap = fg if self._latched_min_gap is None else min(self._latched_min_gap, fg)
+                        except (TypeError, ValueError):
+                            pass
                     self._restore_trail(self.positions[code], rec)   # [2026-12-12] a CARRY brings its trail state along
                 elif rec.get("event") in TRAIL_EVENTS and code in self.positions:   # [2026-12-12]
                     if rec["event"] == "TRAIL_START":
@@ -988,9 +1022,80 @@ class EdgeOnlyRunner:
         lab = self._model_label()
         return {**lab, **(getattr(self, "fixed_exits", None) or {})}
 
-    def _threshold(self) -> float | None:
+    def _market_features(self, now: datetime) -> dict[str, float]:
+        """Compute current index ETF open-gap/return features with confirmed-gap & latched crash state preservation."""
+        import math
+        gap_thr = float(getattr(self, "crash_open_gap_pct", 0.0) or 0.0)
+        eff_thr = gap_thr or r011.DEFAULT_CRASH_OPEN_GAP_PCT
+        try:
+            src = getattr(self, "market_frames_source", None)
+            frames = dict(src()) if callable(src) else {}
+            ext_src = getattr(self, "confirmed_open_gaps_source", None)
+            ext_gaps = dict(ext_src()) if callable(ext_src) else {}
+            confirmed = self.__dict__.setdefault("_confirmed_open_gaps", {})
+            for mkt, gv in ext_gaps.items():
+                if gv is not None and math.isfinite(float(gv)):
+                    confirmed[mkt] = float(gv)
+            prevs: dict[str, float] = {}
+            tick_bars = getattr(getattr(self, "tick_feed", None), "bars", None) if gap_thr > 0 else None
+            for mkt, code in (("KOSPI", "069500"), ("KOSDAQ", "229200")):
+                if mkt not in frames and callable(tick_bars):
+                    tb = tick_bars(code, now)
+                    if tb is not None and not tb.empty:
+                        frames[mkt] = tb
+                prevs[mkt] = self._prev_close_of(code)
+            feats = r011.compute_market_features(
+                frames, prevs, self.date_str, now, crash_gap_pct=eff_thr,
+                confirmed_open_gaps=confirmed or None,
+            )
+            for mkt, fkey in (("KOSPI", "mkt_kospi_gap_pct"), ("KOSDAQ", "mkt_kosdaq_gap_pct")):
+                val = feats.get(fkey)
+                if val is not None and math.isfinite(val):
+                    confirmed[mkt] = float(val)
+                elif mkt in confirmed:
+                    feats[fkey] = confirmed[mkt]
+            if confirmed:
+                min_gap = min(confirmed.values())
+                feats["mkt_min_open_gap_pct"] = min_gap
+                if gap_thr > 0 and min_gap <= -abs(gap_thr):
+                    self._latched_crash_open = True
+            # Preserve latched crash-open state even if only a non-crashed partial ETF arrived after restart.
+            if getattr(self, "_latched_crash_open", False) and gap_thr > 0:
+                latched_gap = getattr(self, "_latched_min_gap", None)
+                floor_gap = float(latched_gap) if (latched_gap is not None and math.isfinite(float(latched_gap))) else -abs(gap_thr)
+                cur_min = feats.get("mkt_min_open_gap_pct")
+                if cur_min is None or not math.isfinite(cur_min) or cur_min > min(floor_gap, -abs(gap_thr)):
+                    feats["mkt_min_open_gap_pct"] = min(floor_gap, -abs(gap_thr))
+                feats["mkt_crash_open"] = 1.0
+            elif confirmed:
+                feats["mkt_crash_open"] = 1.0 if (eff_thr > 0 and feats["mkt_min_open_gap_pct"] <= -abs(eff_thr)) else 0.0
+        except Exception:
+            feats = {k: float("nan") for k in r011.MARKET_FEATURE_NAMES}
+            if getattr(self, "_latched_crash_open", False) and gap_thr > 0:
+                latched_gap = getattr(self, "_latched_min_gap", None)
+                floor_gap = float(latched_gap) if (latched_gap is not None and math.isfinite(float(latched_gap))) else -abs(gap_thr)
+                feats["mkt_crash_open"] = 1.0
+                feats["mkt_min_open_gap_pct"] = min(floor_gap, -abs(gap_thr))
+        self.last_market_feats = feats
+        return feats
+
+    def _effective_sl(self, pos: dict, now: datetime) -> float:
+        """Stop price evaluated dynamically against base_sl and current day's crash-open cap (symmetric with live _e11)."""
+        base_sl = float(pos.get("base_sl") or pos["sl"])
+        crash_sl = float(getattr(self, "crash_open_sl_pct", 0.0) or 0.0)
+        gap_thr = float(getattr(self, "crash_open_gap_pct", 0.0) or 0.0)
+        if crash_sl > 0 and gap_thr > 0:
+            mkt_feats = self._market_features(now)
+            if r011.is_market_crash_open(mkt_feats, gap_thr):
+                return max(base_sl, float(pos["entry"]) * (1.0 - crash_sl / 100.0))
+        return base_sl
+
+    def _threshold(self, *, crash_open: bool = False) -> float | None:
+        self._active_explore_top_pct = self.explore_top_pct
         if self.min_prob > 0:
-            return self.min_prob
+            self.exploring = False
+            bonus = getattr(self, "crash_open_min_prob_bonus", 0.0) if crash_open else 0.0
+            return min(r011.NO_TRADE_THRESHOLD, self.min_prob + max(0.0, float(bonus or 0.0)))
         try:
             # [2026-11-19] fix: the model (and its meta) is loaded lazily on the first prediction - read before it, the meta was
             # {} -> no threshold -> no prediction ever: with EDGE_ONLY_MIN_PROB = 0 (since 2026-11-12) nothing was paper-bought
@@ -1004,9 +1109,28 @@ class EdgeOnlyRunner:
         if not r011.valid_prob(t):
             self.exploring = False
             return None
-        cut = explore_cut(meta, self.explore_top_pct) if float(t) >= r011.NO_TRADE_THRESHOLD else None
-        self.exploring = cut is not None   # [2026-12-07] no model cut: the exploration cut of paper trading
-        return cut if cut is not None else float(t)
+        if float(t) >= r011.NO_TRADE_THRESHOLD:
+            if not crash_open:
+                cut = explore_cut(meta, self.explore_top_pct)
+                self.exploring = cut is not None   # [2026-12-07] no model cut: the exploration cut of paper trading
+                return cut if cut is not None else float(t)
+            eff_top = min(self.explore_top_pct, float(getattr(self, "crash_open_explore_top_pct", 0.0) or 0.0))
+            self._active_explore_top_pct = eff_top
+            cut = explore_cut(meta, eff_top)
+            self.exploring = cut is not None
+            return cut
+        if crash_open:
+            adj = r011.crash_open_threshold_for(meta, float(t), getattr(self, "crash_open_min_prob_bonus", 0.0))
+            if adj >= r011.NO_TRADE_THRESHOLD:
+                eff_top = min(self.explore_top_pct, float(getattr(self, "crash_open_explore_top_pct", 0.0) or 0.0))
+                self._active_explore_top_pct = eff_top
+                cut = explore_cut(meta, eff_top)
+                self.exploring = cut is not None
+                return cut
+            self.exploring = False
+            return adj
+        self.exploring = False
+        return float(t)
 
     def _with_history(self, code: str, store: pd.DataFrame, now: datetime) -> pd.DataFrame:
         """[2026-12-08] (user 2026-12-08) r003's 1m frame can hold only the latest bars (29 after a restart): the store then did not
@@ -1047,19 +1171,12 @@ class EdgeOnlyRunner:
         return merged
 
     def _prev_close_of(self, code: str) -> float:
+        import math
         if code not in self._prev_close:
-            val = float("nan")
-            try:
-                prev_dir = r011.find_prev_data_dir(self.data_root, self.date_str)
-                files = sorted(prev_dir.glob(f"{code}_*_daily.csv")) if prev_dir is not None else []
-                if files:
-                    d = pd.read_csv(files[0], encoding="utf-8-sig", dtype={"date": str})
-                    d = d[d["date"].astype(str).str.slice(0, 8) < self.date_str]
-                    if not d.empty:
-                        val = float(pd.to_numeric(d["close"], errors="coerce").iloc[-1])
-            except Exception:
-                val = float("nan")
-            self._prev_close[code] = val
+            val = r011.load_prev_close(self.data_root, code, self.date_str)
+            if math.isfinite(val) and val > 0:
+                self._prev_close[code] = val
+            return val
         return self._prev_close[code]
 
     # ---- main entry point -------------------------------------------------------------------
@@ -1652,9 +1769,10 @@ class EdgeOnlyRunner:
             day_open = float(store["open"].iloc[0]) if full_session else float("nan")
             vol = store["volume"].astype(float)
             vwap = float((store["close"].astype(float) * vol).sum() / vol.sum()) if full_session and vol.sum() > 0 else float("nan")
+            mkt_feats = self._market_features(now)
             feats = r011.compute_features(frames[0], frames[1], pd.Timestamp(store.index[-1]), float(last["close"]),
                                           self._prev_close_of(code), day_open, vwap, self._daily[code], self.config,
-                                          trigger_info=info)
+                                          trigger_info=info, market_feats=mkt_feats)
             prob, meta = self.model.predict_with_meta(feats)
             if prob is None or not r011.valid_prob(prob):
                 self.score_why = "no_prob"
@@ -1695,12 +1813,15 @@ class EdgeOnlyRunner:
                 return
             self._stage(code, "no_history")
             return   # history window incomplete (late start): no prediction, no entry
-        threshold = self._threshold()
+        mkt_feats = self._market_features(now)
+        crash_open = r011.is_market_crash_open(mkt_feats, getattr(self, "crash_open_gap_pct", 0.0))
+        threshold = self._threshold(crash_open=crash_open)
         if threshold is None:
+            why = "crash_open_block" if crash_open else "no_model"
             if self.log_only:
-                self._candidate(code, name, now, price, store, group, reason, info, None, None, None, None, block, "no_model", session)
+                self._candidate(code, name, now, price, store, group, reason, info, None, None, None, None, block, why, session)
                 return
-            self._stage(code, "no_model")
+            self._stage(code, why)
             return
         self._trace_info = {"thr": threshold}      # [2026-11-27] timeline trace: the cut this bar is judged against
         if code not in self._daily:
@@ -1712,7 +1833,7 @@ class EdgeOnlyRunner:
         vwap = float((store["close"].astype(float) * vol).sum() / vol.sum()) if full_session and vol.sum() > 0 else float("nan")
         feats = r011.compute_features(frames[0], frames[1], pd.Timestamp(store.index[-1]), float(last["close"]),
                                       self._prev_close_of(code), day_open, vwap, self._daily[code], self.config,
-                                      trigger_info=info)
+                                      trigger_info=info, market_feats=mkt_feats)
         prob, meta = self.model.predict_with_meta(feats)
         if self.log_only:
             ok_p = prob is not None and r011.valid_prob(prob)
@@ -1725,14 +1846,16 @@ class EdgeOnlyRunner:
             self._stage(code, "no_model" if prob is None else "below_threshold", prob if r011.valid_prob(prob) else None)
             return
         self._open_position(code, name, now, price, group, session, prob=float(prob), threshold=threshold, reason=reason,
-                            model_id=(meta or {}).get("model_id"))
+                            model_id=(meta or {}).get("model_id"), crash_open=crash_open,
+                            mkt_open_gap_pct=mkt_feats.get("mkt_min_open_gap_pct"))
 
     def nxt_closes(self) -> bool:
         """[2026-12-09] an NXT holding of this runner is kept to NXT_CLOSE (the method's 애프터 switch; default: the runner trades NXT)"""
         return bool(self.nxt if self.nxt_close is None else self.nxt_close)
 
     def _open_position(self, code: str, name: str, now: datetime, price: float, group: str, session: str, prob: float | None,
-                       threshold: float | None, reason: str, model_id=None, entry_px: float | None = None) -> None:
+                       threshold: float | None, reason: str, model_id=None, entry_px: float | None = None,
+                       crash_open: bool = False, mkt_open_gap_pct: float | None = None) -> None:
         """[2026-11-27] the paper buy itself (book, ENTRY record, log line) - split from _check_entry so another signal (r029 VWAP
         trade, prob None) opens positions the same way. [2026-12-03] entry_px: a resting limit's fill price (r029 limit entry);
         None = the price + 1 tick as before. [2026-12-09] no buy in a session whose switch is off (entry_sessions)"""
@@ -1744,24 +1867,38 @@ class EdgeOnlyRunner:
             return
         label = self._label()
         entry = float(entry_px) if entry_px is not None and entry_px > 0 else price + krx_tick_size(price)
-        trail = getattr(self, "trail", None)
+        trail_raw = getattr(self, "trail", None)
+        trail = dict(trail_raw) if trail_raw else None
         # [2026-12-12] (user) trailing exits: tp = the price the tracking starts at (no sell there), sl = the stop of the rule
-        tp_pct, sl_pct = (trail["start_pct"], trail["sl_pct"]) if trail else (label["tp"], label["sl"])
+        tp_pct, base_sl_pct = (trail["start_pct"], trail["sl_pct"]) if trail else (label["tp"], label["sl"])
+        base_trail_sl = float(trail["sl_pct"]) if trail is not None else None
+        base_sl_px = entry * (1 - base_sl_pct / 100.0)
+        crash_sl = float(getattr(self, "crash_open_sl_pct", 0.0) or 0.0)
+        crash_sl_applied = bool(crash_open and crash_sl > 0)
+        sl_pct = min(base_sl_pct, crash_sl) if crash_sl_applied else base_sl_pct
+        if crash_sl_applied and trail is not None:
+            trail["sl_pct"] = min(float(trail["sl_pct"]), crash_sl)
         pos = {"name": name, "entry": entry, "ts": pd.Timestamp(now), "tp": entry * (1 + tp_pct / 100.0),
-               "sl": entry * (1 - sl_pct / 100.0), "horizon": label["horizon"], "prob": prob, "group": group,
+               "sl": entry * (1 - sl_pct / 100.0), "base_sl": base_sl_px, "horizon": label["horizon"], "prob": prob, "group": group,
                "session": session,
                # [2026-11-25] an NXT holding (kept until NXT_CLOSE): the runner trades NXT and r003 says the symbol is NXT-tradable
                "nxt": bool(self.nxt_closes() and (session != "regular" or (group == "watch" and self.nxt_ok.get(code, False))))}
         if trail:
-            pos.update(trail=dict(trail), active=False, peak=entry)   # [2026-12-12]
+            pos.update(trail=trail, active=False, peak=entry)   # [2026-12-12]
         explore = bool(getattr(self, "exploring", False)) and prob is not None
         pos["explore"] = explore
+        eff_explore_pct = getattr(self, "_active_explore_top_pct", self.explore_top_pct)
+        has_gap = mkt_open_gap_pct is not None and mkt_open_gap_pct == mkt_open_gap_pct
         rec = {"event": "ENTRY", "ts": now.isoformat(timespec="seconds"), "code": code, "name": name, "entry": entry,
                "price": price, "prob": prob, "threshold": threshold, "trigger": reason, "tp_px": pos["tp"],
                "sl_px": pos["sl"], "horizon": label["horizon"], "model_id": model_id, "group": group,
                "session": session, "nxt": pos["nxt"],
+               **({"base_sl_px": base_sl_px} if abs(pos["sl"] - base_sl_px) > 1e-6 else {}),
                **({"trail": dict(trail)} if trail else {}),   # [2026-12-12] the position's own trailing rule
-               **({"explore": True, "explore_top_pct": self.explore_top_pct} if explore else {})}
+               **({"base_trail_sl_pct": base_trail_sl} if (crash_sl_applied and base_trail_sl is not None) else {}),
+               **({"explore": True, "explore_top_pct": eff_explore_pct} if explore else {}),
+               **({"crash_open": True} if crash_open else {}),
+               **({"mkt_open_gap_pct": round(float(mkt_open_gap_pct), 2)} if has_gap else {})}
         if not self._emit(rec):
             self._stage(code, "blocked", prob)
             self._safe_log(f"{TAG} {code}_{name} | 가상 매수 기록 실패 - 보유·매수 횟수 미반영")
@@ -1769,7 +1906,8 @@ class EdgeOnlyRunner:
         self.positions[code] = pos
         self.entries[group] += 1
         self._stage(code, "bought", prob)
-        self.log(f"{TAG} {code}_{name}{GROUP_KO[group]}{'' if session == 'regular' else f' [{session}]'} | PAPER BUY {entry:,.0f} {f'p={prob:.3f} thr={threshold:.3f} ' if prob is not None and threshold is not None else ''}{f'탐색 상위 {self.explore_top_pct:g}% ' if explore else ''}{reason} "
+        crash_tag = f" [급락개장 SL {sl_pct:g}%]" if crash_sl_applied else ""
+        self.log(f"{TAG} {code}_{name}{GROUP_KO[group]}{'' if session == 'regular' else f' [{session}]'}{crash_tag} | PAPER BUY {entry:,.0f} {f'p={prob:.3f} thr={threshold:.3f} ' if prob is not None and threshold is not None else ''}{f'탐색 상위 {eff_explore_pct:g}% ' if explore else ''}{reason} "
                  f"| {'trail from' if trail else 'tp'} {pos['tp']:,.0f} sl {pos['sl']:,.0f} {label['horizon']:.0f}min | open={self._open_count(group)} "
                  f"entries={self.entries[group]}/{self.limits[group][1]}")
 
@@ -1793,7 +1931,7 @@ class EdgeOnlyRunner:
             return
         if price >= pos["tp"]:
             reason, exit_px = "tp", pos["tp"]                      # a resting sell at the target
-        elif price <= pos["sl"]:
+        elif price <= self._effective_sl(pos, now):
             reason, exit_px = "sl", tick_down(price)
         elif self.time_exit and held_min >= pos["horizon"]:
             reason, exit_px = "time", tick_down(price)
@@ -1813,7 +1951,7 @@ class EdgeOnlyRunner:
         r = pos["trail"]
         part = pos.get("part")
         if part is None:
-            if price <= pos["sl"]:
+            if price <= self._effective_sl(pos, now):
                 return "sl", tick_down(price)
             if not pos.get("active") and price >= pos["tp"]:
                 if not self._emit({"event": "TRAIL_START", "ts": now.isoformat(timespec="seconds"), "code": code,
@@ -1841,7 +1979,7 @@ class EdgeOnlyRunner:
             return None, None
         pos["peak2"] = max(float(pos.get("peak2") or part["px"]), price)
         self._trail_peak(code, pos, now, 2)
-        if price <= pos["sl"]:      # [2026-12-12 Antigravity] the -1.7 % stop holds for the rest too (a gap after the half)
+        if price <= self._effective_sl(pos, now):      # [2026-12-12 Antigravity] the stop holds for the rest too (a gap after the half)
             return "sl", tick_down(price)
         stop = max(part["px"] * (1 - r["step2_pct"] / 100.0), pos["peak2"] * (1 - r["trail_pct"] / 100.0))
         if price <= stop:
@@ -2057,7 +2195,8 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
                "bar": st.get("bar"), "bars": st.get("bars", 0), "stage": st.get("stage"), "prob": st.get("prob"),
                "at": st.get("at")}
         if pos is not None:
-            row["position"] = {"entry": pos["entry"], "tp": pos["tp"], "sl": pos["sl"], "ts": pd.Timestamp(pos["ts"]).isoformat(),
+            eff_sl = runner._effective_sl(pos, now) if hasattr(runner, "_effective_sl") else pos["sl"]
+            row["position"] = {"entry": pos["entry"], "tp": pos["tp"], "sl": eff_sl, "ts": pd.Timestamp(pos["ts"]).isoformat(),
                                "prob": pos.get("prob"), "session": pos.get("session", "regular"), "nxt": bool(pos.get("nxt")),
                                "close": close_time_of(pos, runner.nxt_closes()).strftime("%H:%M:%S")}
             if pos.get("trail"):   # [2026-12-12] trailing state for the app
@@ -2070,12 +2209,22 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
     except Exception:
         meta = {}
     entry_sessions = getattr(runner, "entry_sessions", None)
+    mkt_feats = getattr(runner, "last_market_feats", None) or {}
+    if not mkt_feats and hasattr(runner, "_market_features"):
+        mkt_feats = runner._market_features(now)
+    crash_open = r011.is_market_crash_open(mkt_feats, getattr(runner, "crash_open_gap_pct", 0.0))
+    gap_raw = mkt_feats.get("mkt_min_open_gap_pct")
+    gap_val = round(float(gap_raw), 2) if gap_raw is not None and gap_raw == gap_raw else None
+    crash_sl = float(getattr(runner, "crash_open_sl_pct", 0.0) or 0.0)
     payload = {
         "asof": now.isoformat(timespec="seconds"), "date": runner.date_str, "log_only": bool(getattr(runner, "log_only", False)),
         "close_only": bool(getattr(runner, "close_only", False)),
-        "model_id": meta.get("model_id"), "threshold": runner._threshold(), "label": runner._label(),
+        "model_id": meta.get("model_id"), "threshold": runner._threshold(crash_open=crash_open), "label": runner._label(),
         # [2026-12-07] the model has no cut and paper trading explores the top N % (null = the model's own cut / off)
-        "explore_top_pct": runner.explore_top_pct if getattr(runner, "exploring", False) else None,
+        "explore_top_pct": getattr(runner, "_active_explore_top_pct", runner.explore_top_pct) if getattr(runner, "exploring", False) else None,
+        "crash_open": crash_open,
+        "mkt_open_gap_pct": gap_val,
+        "crash_open_sl_pct": crash_sl if crash_sl > 0 else None,
         "model_threshold": meta.get("threshold"),
         "model_label": runner._model_label(),
         "time_exit": bool(getattr(runner, "time_exit", True)),   # [2026-12-08] r001 EDGE_TIME_EXIT

@@ -91,7 +91,9 @@ from r002_strategy_core_shared import (
 )
 from r008_strategy_v2 import krx_tick_size
 
-FEATURE_VERSION = 2
+LEGACY_FEATURE_VERSION = 2
+FEATURE_VERSION = 3
+DEFAULT_CRASH_OPEN_GAP_PCT = 2.0
 SESSION_OPEN = dt_time(9, 0)
 SESSION_LAST_BAR = dt_time(15, 20)   # end label of the last continuous-session 1m bar
 MAX_WINDOW_BARS = 60
@@ -100,7 +102,7 @@ MIN_SESSION_BARS = 5                 # fewer confirmed regular-session bars -> n
 
 _TRIGGER_PATH_CODE = {"cross": 0, "uptrend_1min": 1, "uptrend_3min": 2}
 
-FEATURE_NAMES: tuple[str, ...] = (
+V2_FEATURE_NAMES: tuple[str, ...] = (
     # 1m price action
     "ret_1", "ret_3", "ret_5", "ret_10", "ret_30",
     "body_pct", "upper_wick_pct", "lower_wick_pct", "range_pct",
@@ -120,6 +122,16 @@ FEATURE_NAMES: tuple[str, ...] = (
     "d_ret_5", "d_ret_20", "d_close_ma20_pct", "d_ma20_ma60_pct", "d_atr_pct", "d_turnover_log20",
     "d_high60_dist_pct",
 )
+
+MARKET_FEATURE_NAMES: tuple[str, ...] = (
+    "mkt_kospi_gap_pct",
+    "mkt_kosdaq_gap_pct",
+    "mkt_min_open_gap_pct",
+    "mkt_min_ret_pct",
+    "mkt_crash_open",
+)
+
+FEATURE_NAMES: tuple[str, ...] = V2_FEATURE_NAMES + MARKET_FEATURE_NAMES
 
 
 def _f(value: Any) -> float:
@@ -141,16 +153,32 @@ def _pct(a: float, b: float) -> float:
 # frames
 # ---------------------------------------------------------------------------
 
+def _to_kst_naive_ts(ts: pd.Timestamp) -> pd.Timestamp:
+    t = pd.Timestamp(ts)
+    if t.tzinfo is not None:
+        return t.tz_convert("Asia/Seoul").tz_localize(None)
+    return t
+
+
+def _to_kst_naive_index(idx: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    if idx.tz is not None:
+        return idx.tz_convert("Asia/Seoul").tz_localize(None)
+    return idx
+
+
 def session_raw_1min(frame_1min: pd.DataFrame | None, trade_date, *,
                      open_time=SESSION_OPEN, last_bar=SESSION_LAST_BAR) -> pd.DataFrame | None:
     """End-labeled OHLCV 1m bars of the KRX regular session on trade_date (no indicators)."""
     if frame_1min is None or len(frame_1min) == 0:
         return None
-    idx = pd.DatetimeIndex(frame_1min.index)
-    day = pd.Timestamp(trade_date).normalize()
+    idx = _to_kst_naive_index(pd.DatetimeIndex(frame_1min.index))
+    day = _to_kst_naive_ts(pd.Timestamp(trade_date)).normalize()
     t = idx.time
     mask = (idx.normalize() == day) & (t > open_time) & (t <= last_bar)
-    raw = frame_1min.loc[mask, ["open", "high", "low", "close", "volume"]]
+    raw = frame_1min.loc[mask, ["open", "high", "low", "close", "volume"]].copy()
+    if raw.empty:
+        return None
+    raw.index = _to_kst_naive_index(pd.DatetimeIndex(raw.index))
     raw = raw[~raw.index.duplicated(keep="last")].sort_index()
     return None if raw.empty else raw
 
@@ -484,6 +512,101 @@ def daily_features_from_frame(daily: pd.DataFrame | None, trade_date: str) -> di
     return out
 
 
+def prev_close_from_daily(daily: pd.DataFrame | None, trade_date: str) -> float:
+    """Latest positive daily close strictly before `trade_date` after sorting by date."""
+    if daily is None or daily.empty or "date" not in daily.columns or "close" not in daily.columns:
+        return float("nan")
+    d = daily.copy()
+    d["date"] = d["date"].astype(str).str.slice(0, 8)
+    d["_close"] = pd.to_numeric(d["close"], errors="coerce")
+    d = d[(d["date"] < str(trade_date)) & np.isfinite(d["_close"]) & (d["_close"] > 0)].sort_values("date")
+    if d.empty:
+        return float("nan")
+    return _f(d["_close"].iloc[-1])
+
+
+def load_prev_close(data_root: Path, code: str, trade_date: str) -> float:
+    """Latest daily close strictly before trade_date for `code` (NaN when unavailable)."""
+    prev_dir = find_prev_data_dir(Path(data_root), str(trade_date))
+    if prev_dir is None:
+        return float("nan")
+    files = sorted(prev_dir.glob(f"{str(code).zfill(6)}_*_daily.csv"))
+    if not files:
+        return float("nan")
+    try:
+        d = pd.read_csv(files[0], encoding="utf-8-sig", dtype={"date": str})
+        return prev_close_from_daily(d, trade_date)
+    except Exception:
+        return float("nan")
+
+
+def compute_market_features(
+    etf_frames: dict[str, pd.DataFrame] | None,
+    etf_prev_closes: dict[str, float] | None,
+    trade_date,
+    now,
+    *,
+    crash_gap_pct: float = DEFAULT_CRASH_OPEN_GAP_PCT,
+    confirmed_open_gaps: dict[str, float] | None = None,
+) -> dict[str, float]:
+    """Compute market open-gap and intraday-return features from index ETFs (`KOSPI`/`KOSDAQ`) up to `now` (no look-ahead)."""
+    out = {k: float("nan") for k in MARKET_FEATURE_NAMES}
+    prevs = etf_prev_closes or {}
+    cutoff = _to_kst_naive_ts(pd.Timestamp(now))
+    gaps: dict[str, float] = {}
+    if confirmed_open_gaps:
+        for mkt in ("KOSPI", "KOSDAQ"):
+            cg = _f(confirmed_open_gaps.get(mkt))
+            if math.isfinite(cg):
+                gaps[mkt] = cg
+    rets: list[float] = []
+    if etf_frames:
+        for mkt in ("KOSPI", "KOSDAQ"):
+            frame = etf_frames.get(mkt)
+            pc = _f(prevs.get(mkt))
+            if frame is None or not math.isfinite(pc) or pc <= 0:
+                continue
+            raw = session_raw_1min(frame, trade_date)
+            if raw is None or raw.empty:
+                continue
+            raw = raw[raw.index <= cutoff]
+            if raw.empty:
+                continue
+            first_t = pd.Timestamp(raw.index[0]).time()
+            # Require the 09:01 opening 1m bar so a late start (09:02+) never fakes the opening gap.
+            if first_t <= dt_time(9, 1):
+                g = _pct(_f(raw["open"].iloc[0]), pc)
+                if math.isfinite(g):
+                    gaps[mkt] = g
+            r = _pct(_f(raw["close"].iloc[-1]), pc)
+            if math.isfinite(r):
+                rets.append(r)
+    if "KOSPI" in gaps:
+        out["mkt_kospi_gap_pct"] = gaps["KOSPI"]
+    if "KOSDAQ" in gaps:
+        out["mkt_kosdaq_gap_pct"] = gaps["KOSDAQ"]
+    if gaps:
+        min_gap = min(gaps.values())
+        out["mkt_min_open_gap_pct"] = min_gap
+        thr = float(crash_gap_pct or 0.0)
+        out["mkt_crash_open"] = 1.0 if (thr > 0 and min_gap <= -abs(thr)) else 0.0
+    if rets:
+        out["mkt_min_ret_pct"] = min(rets)
+    return out
+
+
+def is_market_crash_open(
+    market_feats: dict[str, float] | None,
+    crash_gap_pct: float = DEFAULT_CRASH_OPEN_GAP_PCT,
+) -> bool:
+    """True when any market index ETF opened down at or below `-abs(crash_gap_pct)%`."""
+    thr = float(crash_gap_pct or 0.0)
+    if thr <= 0 or not market_feats:
+        return False
+    min_gap = _f(market_feats.get("mkt_min_open_gap_pct"))
+    return math.isfinite(min_gap) and min_gap <= -abs(thr)
+
+
 def load_daily_features(data_root: Path, code: str, trade_date: str) -> dict[str, float]:
     prev_dir = find_prev_data_dir(data_root, trade_date)
     daily = None
@@ -553,6 +676,7 @@ def compute_features(
     daily_feats: dict[str, float],
     config: StrategyConfig,
     trigger_info: dict | None = None,
+    market_feats: dict[str, float] | None = None,
 ) -> dict[str, float]:
     """m1: prepare_session_1min() output ending at the latest confirmed bar; m3: completed_3min() of the same.
     trigger_info: info dict already filled by check_buy_condition_1min_hybrid_trigger on the same
@@ -621,6 +745,9 @@ def compute_features(
     feats["log_price"] = math.log10(price) if price and price > 0 else np.nan
     feats["tick_pct"] = krx_tick_size(price) / price * 100.0 if price and price > 0 else np.nan
     feats.update(daily_feats)
+    mkt = market_feats or {}
+    for k in MARKET_FEATURE_NAMES:
+        feats[k] = _f(mkt.get(k))
     return {k: _f(feats.get(k)) for k in FEATURE_NAMES}
 
 
@@ -650,6 +777,14 @@ def tick_cost_over(price: float, max_tick_pct: float) -> float | None:
 def valid_prob(value: Any) -> bool:
     """Finite and within [0, 1] (probabilities / thresholds)."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0.0 <= value <= 1.0
+
+
+def crash_open_threshold_for(meta: dict | None, base_threshold: float, bonus: float = 0.05) -> float:
+    """Stricter probability threshold on index crash-open days: model crash cut or `base_threshold + bonus`."""
+    base = float(base_threshold)
+    if meta and valid_prob(meta.get("crash_open_threshold")):
+        return max(base, float(meta["crash_open_threshold"]))
+    return min(NO_TRADE_THRESHOLD, base + max(0.0, float(bonus or 0.0)))
 
 
 class EdgeAIModel:
@@ -701,12 +836,14 @@ class EdgeAIModel:
     def meta_path(self) -> Path:
         return self.model_dir / "current_meta.json"
 
-    def _load(self, meta_text: str) -> tuple[Any, dict]:
+    def _load(self, meta_text: str) -> tuple[Any, dict, tuple[str, ...]]:
         import lightgbm as lgb  # lazy: r003 must still start without lightgbm installed
         meta = json.loads(meta_text)
-        if int(meta.get("feature_version", -1)) != FEATURE_VERSION:
+        fv = int(meta.get("feature_version", -1))
+        if fv not in (FEATURE_VERSION, LEGACY_FEATURE_VERSION):
             raise ValueError(f"feature_version {meta.get('feature_version')} != {FEATURE_VERSION}")
-        if list(meta.get("features", [])) != list(FEATURE_NAMES):
+        model_features = V2_FEATURE_NAMES if fv == LEGACY_FEATURE_VERSION else FEATURE_NAMES
+        if list(meta.get("features", [])) != list(model_features):
             raise ValueError("feature list mismatch")
         threshold = meta.get("threshold")
         if threshold is not None and not valid_prob(threshold):
@@ -714,7 +851,7 @@ class EdgeAIModel:
         model_file = (self.model_dir / str(meta.get("model_file", ""))).resolve()
         if not model_file.is_file() or self.model_dir.resolve() not in model_file.parents:
             raise ValueError(f"model file missing: {meta.get('model_file')}")
-        return lgb.Booster(model_file=str(model_file)), meta
+        return lgb.Booster(model_file=str(model_file)), meta, model_features
 
     def maybe_reload(self) -> None:
         if self._fixed:
@@ -748,8 +885,9 @@ class EdgeAIModel:
         loaded = self._loaded
         if loaded is None:
             return None, {}
-        booster, meta = loaded
-        x = np.array([[feats.get(k, np.nan) for k in FEATURE_NAMES]], dtype=float)
+        booster, meta = loaded[0], loaded[1]
+        model_features = loaded[2] if len(loaded) > 2 else FEATURE_NAMES
+        x = np.array([[feats.get(k, np.nan) for k in model_features]], dtype=float)
         return float(booster.predict(x)[0]), meta
 
     def predict(self, feats: dict[str, float]) -> float | None:
@@ -800,7 +938,8 @@ class EdgeAIGate:
 
     def evaluate(self, code: str, now: datetime, price: float, frame_1min: pd.DataFrame | None,
                  prev_close: float | None, day_open: float | None, day_vwap: float | None,
-                 trigger_info: dict | None = None) -> EdgeAIDecision:
+                 trigger_info: dict | None = None, market_feats: dict[str, float] | None = None,
+                 crash_open_gap_pct: float = 0.0, crash_open_min_prob_bonus: float = 0.0) -> EdgeAIDecision:
         """trigger_info: r005 _008's info dict of the trigger that actually passed (path/bars_since_cross)."""
         if self.mode == "off":
             return EdgeAIDecision(True, None, None, False, "off")
@@ -809,13 +948,23 @@ class EdgeAIGate:
         if raw is None or len(raw) < MIN_SESSION_BARS:
             return EdgeAIDecision(True, None, None, False, "insufficient_bars")
         key = raw.index[-1]
+        crash_open = is_market_crash_open(market_feats, crash_open_gap_pct)
+        raw_gap = _f((market_feats or {}).get("mkt_min_open_gap_pct"))
+        mkt_gap_key = round(raw_gap, 4) if math.isfinite(raw_gap) else None
+        cache_key = (
+            key,
+            mkt_gap_key,
+            bool(crash_open),
+            round(float(crash_open_gap_pct or 0.0), 4),
+            round(float(crash_open_min_prob_bonus or 0.0), 4),
+        )
         cached = self._decision_cache.get(code)
-        if cached is not None and cached[0] == key:
+        if cached is not None and cached[0] == cache_key:
             return cached[1]
         frames = feature_frames(raw)
         if frames is None:
             decision = EdgeAIDecision(True, None, None, False, "fail_open:insufficient_history")
-            self._decision_cache[code] = (key, decision)
+            self._decision_cache[code] = (cache_key, decision)
             self._write_log(code, now, price, key, decision, {})
             return decision
         m1, m3 = frames
@@ -824,9 +973,12 @@ class EdgeAIGate:
             self._daily_cache = {k: v for k, v in self._daily_cache.items() if k[1] == trade_date}
             self._daily_cache[dkey] = load_daily_features(self.data_root, dkey[0], trade_date)
         feats = compute_features(m1, m3, pd.Timestamp(now), float(price), prev_close, day_open, day_vwap,
-                                 self._daily_cache[dkey], self.config, trigger_info=trigger_info)
+                                 self._daily_cache[dkey], self.config, trigger_info=trigger_info,
+                                 market_feats=market_feats)
         prob, meta = self.model.predict_with_meta(feats)
         threshold = self._threshold(meta)
+        if crash_open and threshold is not None:
+            threshold = crash_open_threshold_for(meta, threshold, crash_open_min_prob_bonus)
         enforced = self._enforce(meta)
         if prob is None:
             decision = EdgeAIDecision(True, None, threshold, False, f"fail_open:{self.model.error}", feats)
@@ -834,12 +986,15 @@ class EdgeAIGate:
             decision = EdgeAIDecision(True, None, threshold, False, "fail_open:bad_prob", feats)
         elif threshold is None:
             decision = EdgeAIDecision(True, prob, None, False, "fail_open:no_threshold", feats)
+        elif crash_open and threshold >= NO_TRADE_THRESHOLD:
+            decision = EdgeAIDecision(not enforced, prob, threshold, enforced,
+                                      "crash_open_block" if enforced else "would_block", feats)
         elif prob >= threshold:
             decision = EdgeAIDecision(True, prob, threshold, enforced, "pass", feats)
         else:
             decision = EdgeAIDecision(not enforced, prob, threshold, enforced,
-                                      "block" if enforced else "would_block", feats)
-        self._decision_cache[code] = (key, decision)
+                                      ("crash_open_block" if crash_open else "block") if enforced else "would_block", feats)
+        self._decision_cache[code] = (cache_key, decision)
         self._write_log(code, now, price, key, decision, meta)
         return decision
 

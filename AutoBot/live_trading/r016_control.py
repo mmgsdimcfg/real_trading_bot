@@ -509,6 +509,11 @@ EDGE_LIVE_RANGES = {
     # [2026-12-12] (Codex review) the fixed exits of the Edge AI paper buys (0 = the model label): a stop of 100 % or more never fires
     "EDGE_PAPER_EXIT_TP_PCT": (0.0, 30.0),
     "EDGE_PAPER_EXIT_SL_PCT": (0.0, 30.0),
+    # [2026-12-16] index crash-open defense settings for Edge AI (0 = disabled)
+    "EDGE_CRASH_OPEN_GAP_PCT": (0.0, 20.0),
+    "EDGE_CRASH_OPEN_SL_PCT": (0.0, 20.0),
+    "EDGE_CRASH_OPEN_EXPLORE_TOP_PCT": (0.0, 100.0),
+    "EDGE_CRASH_OPEN_MIN_PROB_BONUS": (0.0, 0.5),
 }
 
 

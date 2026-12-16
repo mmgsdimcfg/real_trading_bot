@@ -105,6 +105,7 @@ import sys
 import time
 from multiprocessing import Pool
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -116,10 +117,10 @@ import r019_platform as r019  # noqa: E402  [2026-11-10] Linux/Windows file lock
 import r001_define_config as cfg  # noqa: E402
 from r008_strategy_v2 import krx_tick_size  # noqa: E402
 from r011_edge_ai import (  # noqa: E402
-    FEATURE_HISTORY_BARS, FEATURE_NAMES, FEATURE_VERSION, MIN_SESSION_BARS, build_strategy_config, completed_3min,
-    compute_features, daily_features_from_frame, fast_indicators, feature_frames, find_prev_data_dir,
-    history_window_start,
-    hybrid_trigger_with_context, session_raw_1min,
+    DEFAULT_CRASH_OPEN_GAP_PCT, FEATURE_HISTORY_BARS, FEATURE_NAMES, FEATURE_VERSION, MIN_SESSION_BARS,
+    build_strategy_config, completed_3min, compute_features, compute_market_features, daily_features_from_frame,
+    fast_indicators, feature_frames, find_prev_data_dir, history_window_start,
+    hybrid_trigger_with_context, is_market_crash_open, prev_close_from_daily, session_raw_1min,
 )
 
 DATA_ROOT = Path(cfg.RUNTIME_DATA_DIR)
@@ -130,7 +131,10 @@ ENTRY_START = pd.Timestamp("09:05").time()
 ENTRY_END = pd.Timestamp("14:50").time()
 FORCE_EXIT = pd.Timestamp("15:15").time()
 TRIGGER_CACHE_BARS = 200   # r003 1m cache cap (_merge_bar_frame) - the live trigger never sees more history
-GEN_PARAM_KEYS = ("tp", "sl", "horizon", "slip_ticks", "min_gap", "min_turnover", "min_price", "max_codes")
+GEN_PARAM_KEYS = (
+    "tp", "sl", "horizon", "slip_ticks", "min_gap", "min_turnover", "min_price", "max_codes",
+    "crash_open_gap_pct", "crash_open_sl_pct",
+)
 
 
 # [2026-12-06] only until g062 has written its first choice (exit_choice.json) - the labels come from that walk-forward choice
@@ -172,7 +176,14 @@ def live_label(config=cfg) -> dict:
 
 def generation_params(args) -> dict:
     """Every setting that changes event selection or labels (worker/date/run options excluded)."""
-    out = {k: getattr(args, k) for k in GEN_PARAM_KEYS}
+    out = {}
+    for k in GEN_PARAM_KEYS:
+        if hasattr(args, k):
+            out[k] = getattr(args, k)
+        elif k == "crash_open_gap_pct":
+            out[k] = float(getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", DEFAULT_CRASH_OPEN_GAP_PCT))
+        elif k == "crash_open_sl_pct":
+            out[k] = float(getattr(cfg, "EDGE_CRASH_OPEN_SL_PCT", 1.5))
     out.update({"feature_version": FEATURE_VERSION, "feature_history_bars": FEATURE_HISTORY_BARS,
                 "trigger_cache_bars": TRIGGER_CACHE_BARS})
     if getattr(args, "events_digest", None):  # [2026-12-03] only with --events-file (older tags unchanged)
@@ -392,8 +403,35 @@ def load_entry_events(path: str, trade_date: str) -> dict[str, dict[str, str]]:
     return out
 
 
+def _load_etf_context(trade_date: str, minute_files: dict[str, Path],
+                      daily_files: dict[str, Path]) -> tuple[dict[str, pd.DataFrame], dict[str, float]]:
+    etf_map = dict(getattr(cfg, "MARKET_REGIME_ETF", {"KOSPI": "069500", "KOSDAQ": "229200"}))
+    frames: dict[str, pd.DataFrame] = {}
+    prevs: dict[str, float] = {}
+    for mkt, raw_code in etf_map.items():
+        etf_code = str(raw_code).zfill(6)
+        bars = load_minute_bars(minute_files[etf_code]) if etf_code in minute_files else None
+        raw = session_raw_1min(bars, pd.Timestamp(trade_date))
+        if raw is not None and not raw.empty:
+            frames[mkt] = raw
+        pc = prev_close_from_daily(_read_daily(daily_files.get(etf_code)), trade_date)
+        if np.isfinite(pc) and pc > 0:
+            prevs[mkt] = pc
+    return frames, prevs
+
+
+def _effective_label_args(args, mkt_feats: dict[str, float] | None):
+    crash_gap = float(getattr(args, "crash_open_gap_pct", getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", DEFAULT_CRASH_OPEN_GAP_PCT)) or 0.0)
+    crash_sl = float(getattr(args, "crash_open_sl_pct", getattr(cfg, "EDGE_CRASH_OPEN_SL_PCT", 1.5)) or 0.0)
+    if crash_sl > 0 and is_market_crash_open(mkt_feats, crash_gap):
+        return SimpleNamespace(**{**vars(args), "sl": min(float(args.sl), crash_sl)})
+    return args
+
+
 def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily_file: Path | None,
-                     config, args, entries: dict[str, str] | None = None) -> list[dict]:
+                     config, args, entries: dict[str, str] | None = None,
+                     etf_frames: dict[str, pd.DataFrame] | None = None,
+                     etf_prev_closes: dict[str, float] | None = None) -> list[dict]:
     if minute_file is None:
         return []
     bars = load_minute_bars(minute_file)
@@ -404,11 +442,7 @@ def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily
     m3_all = completed_3min(m1)
     daily = _read_daily(daily_file)
     daily_feats = daily_features_from_frame(daily, trade_date)
-    prev_close = float("nan")
-    if daily is not None and not daily.empty:
-        d = daily[daily["date"].astype(str).str.slice(0, 8) < trade_date]
-        if not d.empty:
-            prev_close = float(pd.to_numeric(d["close"], errors="coerce").iloc[-1])
+    prev_close = prev_close_from_daily(daily, trade_date)
     o = m1["open"].to_numpy(float)
     h = m1["high"].to_numpy(float)
     l = m1["low"].to_numpy(float)
@@ -445,7 +479,10 @@ def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily
                 win, m3_all[m3_all.index <= now] if m3_all is not None else None, float(c[i]), info)
             if not ok:
                 continue
-        label = triple_barrier(o, h, l, c, times, i, args)
+        crash_gap = float(getattr(args, "crash_open_gap_pct", getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", DEFAULT_CRASH_OPEN_GAP_PCT)) or 0.0)
+        mkt_feats = (compute_market_features(etf_frames, etf_prev_closes, trade_date, now, crash_gap_pct=crash_gap or DEFAULT_CRASH_OPEN_GAP_PCT)
+                     if etf_frames else None)
+        label = triple_barrier(o, h, l, c, times, i, _effective_label_args(args, mkt_feats))
         if label is None:
             continue
         frames = offline_feature_frames(raw, m1, m3_all, i)
@@ -453,7 +490,7 @@ def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily
             continue
         vwap = cum_pv[i] / cum_v[i] if cum_v[i] > 0 else float("nan")
         feats = compute_features(frames[0], frames[1], now, float(c[i]), prev_close, day_open, vwap, daily_feats,
-                                 config, trigger_info=info)
+                                 config, trigger_info=info, market_feats=mkt_feats)
         rec = {"date": trade_date, "code": code, "ts": now.strftime("%Y-%m-%d %H:%M:%S"), "price": c[i],
                "trigger": reason}
         rec.update(feats)
@@ -553,6 +590,7 @@ def build_live_day(trade_date: str, args) -> int:
     config = build_strategy_config(cfg)
     minute_files = _index_dir(DATA_ROOT / trade_date, "_10s.txt")
     daily_files = _index_dir(find_prev_data_dir(DATA_ROOT, trade_date), "_daily.csv")
+    etf_frames, etf_prev_closes = _load_etf_context(trade_date, minute_files, daily_files)
     rows = []
     cache: dict[str, tuple] = {}
     for r in first:
@@ -562,11 +600,7 @@ def build_live_day(trade_date: str, args) -> int:
             raw = session_raw_1min(bars, pd.Timestamp(trade_date))
             m1 = fast_indicators(raw) if raw is not None else None
             daily = _read_daily(daily_files.get(code))
-            prev_close = float("nan")
-            if daily is not None and not daily.empty:
-                d = daily[daily["date"].astype(str).str.slice(0, 8) < trade_date]
-                if not d.empty:
-                    prev_close = float(pd.to_numeric(d["close"], errors="coerce").iloc[-1])
+            prev_close = prev_close_from_daily(daily, trade_date)
             cache[code] = (raw, m1, completed_3min(m1) if m1 is not None else None,
                            daily_features_from_frame(daily, trade_date), prev_close)
         raw, m1, m3_all, daily_feats, prev_close = cache[code]
@@ -579,10 +613,13 @@ def build_live_day(trade_date: str, args) -> int:
             if pos >= 0:
                 o, h, l, c = (m1[k].to_numpy(float) for k in ("open", "high", "low", "close"))
                 v = m1["volume"].to_numpy(float)
-                label = triple_barrier(o, h, l, c, m1.index.time, pos, args)
+                now = m1.index[pos]
+                crash_gap = float(getattr(args, "crash_open_gap_pct", getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", DEFAULT_CRASH_OPEN_GAP_PCT)) or 0.0)
+                mkt_feats = (compute_market_features(etf_frames, etf_prev_closes, trade_date, now, crash_gap_pct=crash_gap or DEFAULT_CRASH_OPEN_GAP_PCT)
+                             if etf_frames else None)
+                label = triple_barrier(o, h, l, c, m1.index.time, pos, _effective_label_args(args, mkt_feats))
                 if label is not None:
                     out.update(label)
-                now = m1.index[pos]
                 price = float(r.get("price") or c[pos])
                 vwap = float(np.sum(c[: pos + 1] * v[: pos + 1]) / max(np.sum(v[: pos + 1]), 1e-9))
                 info: dict = {}
@@ -591,7 +628,7 @@ def build_live_day(trade_date: str, args) -> int:
                 frames = offline_feature_frames(raw, m1, m3_all, pos)
                 if frames is not None:
                     off = compute_features(frames[0], frames[1], now, price, prev_close, o[0], vwap, daily_feats,
-                                           config, trigger_info=info)
+                                           config, trigger_info=info, market_feats=mkt_feats)
                     out.update({f"off_{k}": val for k, val in off.items()})
         rows.append(out)
     out_dir = EDGE_AI_DIR / "live_labeled" / dataset_tag(args)
@@ -622,11 +659,13 @@ def build_day(task) -> tuple[str, int, float]:
     prev_dir = find_prev_data_dir(DATA_ROOT, trade_date)
     minute_files = _index_dir(day_dir, "_10s.txt")
     daily_files = _index_dir(prev_dir, "_daily.csv")
+    etf_frames, etf_prev_closes = _load_etf_context(trade_date, minute_files, daily_files)
     rows: list[dict] = []
     for code in codes:
         try:
             rows.extend(build_symbol_day(code, trade_date, minute_files.get(code), daily_files.get(code), config, args,
-                                         events.get(code) if events is not None else None))
+                                         events.get(code) if events is not None else None,
+                                         etf_frames=etf_frames, etf_prev_closes=etf_prev_closes))
         except Exception as exc:  # one bad file must not kill the day
             print(f"[WARN] {trade_date} {code}: {exc}", flush=True)
     cols = ["date", "code", "ts", "price", "trigger", *FEATURE_NAMES, "entry_px", "exit_px", "exit_reason",
@@ -797,6 +836,12 @@ def main() -> None:
     # Old label: --sl 1.7 --horizon 60.
     p.add_argument("--sl", type=float, default=lab["sl"], help="stop-loss barrier %% (default: g062 exit choice)")
     p.add_argument("--horizon", type=int, default=lab["horizon"], help="time barrier in 1m bars (default: g062 exit choice)")
+    p.add_argument("--crash-open-gap-pct", type=float,
+                   default=float(getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", DEFAULT_CRASH_OPEN_GAP_PCT)),
+                   help="index open-gap %% for mkt_crash_open and crash-open stop-loss label")
+    p.add_argument("--crash-open-sl-pct", type=float,
+                   default=float(getattr(cfg, "EDGE_CRASH_OPEN_SL_PCT", 1.5)),
+                   help="effective stop-loss %% barrier on crash-open days (0 = use --sl unchanged)")
     p.add_argument("--live-label", action="store_true",
                    help="[2026-11-27] --tp / --sl / --horizon = the exits the Edge AI trades use now (live_label) - trade model dataset")
     p.add_argument("--slip-ticks", type=int, default=1)

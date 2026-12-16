@@ -1222,6 +1222,7 @@ import pandas as pd
 from r001_define_config import (
     HARD_STOP_BLOCK_REENTRY_TODAY,
     PARTIAL_BUY_CANCEL_AFTER_SECONDS,
+    EDGE_AI_MODE,
     ENABLE_MARKET_REGIME_GATE,
     MARKET_REGIME_ETF,
     MARKET_REGIME_MA_FAST,
@@ -1596,17 +1597,18 @@ def _compute_market_regime(current_dt: datetime, frame_cache_1min: dict, frame_l
     """지수 ETF(MARKET_REGIME_ETF)별 1분봉 MA5>MA20 판정 - 루프 1회당 1번 계산. {market: (ok|None, detail)}
     [2026-11-13] frames_out 이 주어지면 판정에 쓴 ETF 1분봉을 {market: frame} 으로 채운다(r005 _010 상대강도 예외용)."""
     out: dict[str, tuple] = {}
-    if frames_out is not None:
-        frames_out.clear()
+    new_frames: dict[str, pd.DataFrame] = {}
     for market, etf in MARKET_REGIME_ETF.items():
         try:
             frame = _get_or_refresh_1min_frame(str(etf).zfill(6), current_dt, False, frame_cache_1min, frame_last_refresh_at_1min)
-            if frames_out is not None and frame is not None:
-                frames_out[market] = frame
+            if frame is not None and len(frame) > 0:
+                new_frames[market] = frame
             ok, detail = market_regime_ok(frame, MARKET_REGIME_MA_FAST, MARKET_REGIME_MA_SLOW, MARKET_REGIME_CONFIRM_BARS)
         except Exception as exc:
             ok, detail = None, f"ERROR_{type(exc).__name__}"
         out[market] = (ok, f"{market}_{etf}_{detail}")
+    if frames_out is not None and new_frames:
+        frames_out.update(new_frames)
     return out
 
 
@@ -3621,7 +3623,7 @@ def _settle_paper_books_without_runner(date_str: str, edge_runner, vwap_runner, 
     return n
 
 
-def _make_edge_only_runner(date_str: str):
+def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_open_gaps_source=None):
     """[2026-11-12] Edge-AI-only paper runner (r022) or None. Lazy import: EDGE_ONLY_MODE="off" adds nothing."""
     # [2026-11-25] paper positions left open on earlier days (r003 stopped before that day's close): closed in their day's file
     try:
@@ -3689,7 +3691,16 @@ def _make_edge_only_runner(date_str: str):
                                 # [2026-12-12] (user) trailing exits of the paper buys (r001 EDGE_PAPER_TRAIL_*; None = label tp / sl)
                                 trail=_edge_paper_trail(),
                                 # [2026-12-12] (user) fixed tp / sl of the paper buys (r001 EDGE_PAPER_EXIT_*; 0 = model label)
-                                fixed_exits=_edge_paper_exits())
+                                fixed_exits=_edge_paper_exits(),
+                                # [2026-12-16] index crash-open defense (shorter SL + conservative entry)
+                                crash_open_gap_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_GAP_PCT", 0.0) or 0.0),
+                                crash_open_sl_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_SL_PCT", 0.0) or 0.0),
+                                crash_open_explore_top_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_EXPLORE_TOP_PCT", 0.0) or 0.0),
+                                crash_open_min_prob_bonus=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.0) or 0.0))
+        if market_frames_source is not None:
+            runner.market_frames_source = market_frames_source
+        if confirmed_open_gaps_source is not None:
+            runner.confirmed_open_gaps_source = confirmed_open_gaps_source
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
         # [2026-12-07] (user) 당일 청산 off: no paper session close either -> [2026-12-15] (user) paper always closes in its day
         runner.day_close = PAPER_DAY_CLOSE
@@ -9432,6 +9443,110 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     # [2026-11-04] 시장 추세 게이트 - 루프마다 _compute_market_regime으로 갱신, 종목 시장은 g004 master
     market_regime_state: dict[str, tuple] = {}
     market_regime_frames: dict[str, pd.DataFrame] = {}
+    _etf_prev_closes: dict[str, tuple[str, float]] = {}
+    _etf_confirmed_open_gaps: dict[tuple[str, str], float] = {}
+    _crash_open_latched: dict[str, bool] = {}
+
+    def _crash_state_path(dstr: str) -> Path:
+        return Path(LIVE_RUNTIME_DIR) / f"edge_crash_open_{dstr}.json"
+
+    def _restore_crash_state(dstr: str) -> None:
+        if dstr in _crash_open_latched:
+            return
+        _crash_open_latched[dstr] = False
+        p = _crash_state_path(dstr)
+        if not p.is_file():
+            return
+        try:
+            saved = json.loads(p.read_text(encoding="utf-8"))
+            for mkt, gval in (saved.get("open_gaps") or {}).items():
+                try:
+                    fg = float(gval)
+                    if fg == fg:
+                        _etf_confirmed_open_gaps[(dstr, str(mkt))] = fg
+                except (TypeError, ValueError):
+                    pass
+            if saved.get("crash_open"):
+                _crash_open_latched[dstr] = True
+        except Exception:
+            pass
+
+    def _confirmed_gaps_for_day(dstr: str) -> dict[str, float]:
+        _restore_crash_state(dstr)
+        return {mkt: val for (day_k, mkt), val in _etf_confirmed_open_gaps.items() if day_k == dstr}
+
+    def _update_etf_open_gaps(now_dt: datetime) -> None:
+        """Record opening gaps from the 09:01 bar before the 200-bar 1m frame cache evicts it."""
+        import math
+        import r001_define_config as _cfg_c
+        import r011_edge_ai as _r011
+        dstr = now_dt.strftime("%Y%m%d")
+        _restore_crash_state(dstr)
+        gap_thr = float(getattr(_cfg_c, "EDGE_CRASH_OPEN_GAP_PCT", 0.0) or 0.0)
+        prevs: dict[str, float] = {}
+        for mkt, raw_code in dict(MARKET_REGIME_ETF).items():
+            c6 = str(raw_code).zfill(6)
+            cached = _etf_prev_closes.get(mkt)
+            if not cached or cached[0] != dstr or not (math.isfinite(cached[1]) and cached[1] > 0):
+                pc = _r011.load_prev_close(DATA_DIR, c6, dstr)
+                if math.isfinite(pc) and pc > 0:
+                    _etf_prev_closes[mkt] = (dstr, pc)
+                prevs[mkt] = pc
+            else:
+                prevs[mkt] = cached[1]
+        confirmed = _confirmed_gaps_for_day(dstr)
+        feats = _r011.compute_market_features(
+            market_regime_frames, prevs, dstr, now_dt,
+            crash_gap_pct=gap_thr or _r011.DEFAULT_CRASH_OPEN_GAP_PCT,
+            confirmed_open_gaps=confirmed or None,
+        )
+        updated = False
+        for mkt, fkey in (("KOSPI", "mkt_kospi_gap_pct"), ("KOSDAQ", "mkt_kosdaq_gap_pct")):
+            fv = feats.get(fkey)
+            if fv is not None and math.isfinite(fv) and (dstr, mkt) not in _etf_confirmed_open_gaps:
+                _etf_confirmed_open_gaps[(dstr, mkt)] = float(fv)
+                updated = True
+        is_crash = gap_thr > 0 and _r011.is_market_crash_open(feats, gap_thr)
+        if is_crash and not _crash_open_latched.get(dstr):
+            _crash_open_latched[dstr] = True
+            updated = True
+        if updated:
+            try:
+                p = _crash_state_path(dstr)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(json.dumps({
+                    "date": dstr,
+                    "crash_open": bool(_crash_open_latched.get(dstr, False)),
+                    "gap_pct": gap_thr,
+                    "open_gaps": _confirmed_gaps_for_day(dstr),
+                    "mkt_min_open_gap_pct": feats.get("mkt_min_open_gap_pct"),
+                    "ts": now_dt.isoformat(timespec="seconds"),
+                }, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+
+    def _edge_crash_open_now() -> bool:
+        try:
+            import r001_define_config as _cfg_c
+            import r011_edge_ai as _r011
+            gap_thr = float(getattr(_cfg_c, "EDGE_CRASH_OPEN_GAP_PCT", 0.0) or 0.0)
+            if gap_thr <= 0:
+                return False
+            now_dt = datetime.now()
+            _update_etf_open_gaps(now_dt)
+            dstr = now_dt.strftime("%Y%m%d")
+            confirmed = _confirmed_gaps_for_day(dstr)
+            if confirmed and any(v <= -abs(gap_thr) for v in confirmed.values()):
+                return True
+            if _crash_open_latched.get(dstr):
+                return True
+            return False
+        except Exception:
+            return bool(_crash_open_latched.get(datetime.now().strftime("%Y%m%d"), False))
+
+    buy_services.market_regime_frames = lambda: market_regime_frames
+    buy_services.market_open_gaps = lambda: _confirmed_gaps_for_day(datetime.now().strftime("%Y%m%d"))
+    sell_services.market_crash_open = _edge_crash_open_now
     if ENABLE_MARKET_REGIME_GATE:
         _load_symbol_market_map()
         log(f"  [MKT REGIME  ] enabled | etf={MARKET_REGIME_ETF} ma={MARKET_REGIME_MA_FAST}/{MARKET_REGIME_MA_SLOW} "
@@ -9452,7 +9567,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     if tick_feed is not None:
         buy_services.tick_trigger = tick_feed.evaluate
     v2_shadow = _make_v2_shadow_runner(date_str)
-    edge_only = _make_edge_only_runner(date_str)
+    edge_only = _make_edge_only_runner(
+        date_str,
+        market_frames_source=lambda: market_regime_frames,
+        confirmed_open_gaps_source=lambda: _confirmed_gaps_for_day(date_str),
+    )
     global _EDGE_SCORER_RUNNER
     _EDGE_SCORER_RUNNER = edge_only           # [2026-12-08] VWAP signal bars: Edge AI probability for the trace
     rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule trade live paper runner (r033)
@@ -9718,7 +9837,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             tick_nofile_logged.clear()
             reentry_state = api.live_state.setdefault("reentry", {})  # 새 날짜 live_state 기준으로 재바인딩
             v2_shadow = _make_v2_shadow_runner(date_str)  # [2026-10-23] V2 shadow state is per day
-            edge_only = _make_edge_only_runner(date_str)  # [2026-11-12] Edge-AI-only paper state is per day
+            edge_only = _make_edge_only_runner(
+                date_str,
+                market_frames_source=lambda: market_regime_frames,
+                confirmed_open_gaps_source=lambda: _confirmed_gaps_for_day(date_str),
+            )  # [2026-11-12] Edge-AI-only paper state is per day
             _EDGE_SCORER_RUNNER = edge_only
             rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule paper state is per day
             vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))   # [2026-11-27] per day
@@ -9926,12 +10049,20 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         except Exception as exc:
                             log(f"  [GAPDIP SHDW ] {_sym_label(_gc)} off-watchlist tracking error: {exc}")
 
-            if ENABLE_MARKET_REGIME_GATE and is_regular_session(current_dt):
+            if is_regular_session(current_dt) and (
+                ENABLE_MARKET_REGIME_GATE
+                or edge_only is not None
+                or edge_live.get("enabled")
+                or str(EDGE_AI_MODE).lower() != "off"
+                or str(TRADING_STRATEGY_MODE).lower() == "edge"
+            ):
                 _new_regime = _compute_market_regime(current_dt, frame_cache_1min, frame_last_refresh_at_1min,
                                                      market_regime_frames)
-                for _mk, _st in _new_regime.items():
-                    if market_regime_state.get(_mk, (None, ""))[0] != _st[0]:
-                        log(f"  [MKT REGIME  ] {_mk} -> {'UP' if _st[0] else ('DOWN' if _st[0] is False else 'N/A')} | {_st[1]}")
+                _update_etf_open_gaps(current_dt)
+                if ENABLE_MARKET_REGIME_GATE:
+                    for _mk, _st in _new_regime.items():
+                        if market_regime_state.get(_mk, (None, ""))[0] != _st[0]:
+                            log(f"  [MKT REGIME  ] {_mk} -> {'UP' if _st[0] else ('DOWN' if _st[0] is False else 'N/A')} | {_st[1]}")
                 market_regime_state.clear()
                 market_regime_state.update(_new_regime)
             # [2026-12-02] (user request - no rule buy on 11/30 / 12/01, Codex cross-review x2) two clocks: the turn keeps its

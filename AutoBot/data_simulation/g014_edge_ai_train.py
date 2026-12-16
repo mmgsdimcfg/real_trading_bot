@@ -249,6 +249,77 @@ def recency_weights(dates: pd.Series, halflife_days: float) -> np.ndarray | None
     return np.power(0.5, age / float(halflife_days))
 
 
+def sample_weights(df_sub: pd.DataFrame, halflife_days: float, crash_loss_weight: float = 1.0) -> np.ndarray | None:
+    """Combine exponential recency decay with extra penalty weights on losing crash-open samples."""
+    w = recency_weights(df_sub["date"], halflife_days)
+    cw = float(crash_loss_weight or 1.0)
+    if cw > 1.0 and "mkt_crash_open" in df_sub.columns and "net_ret" in df_sub.columns:
+        crash_loss = (df_sub["mkt_crash_open"].fillna(0.0).to_numpy(float) >= 0.5) & (df_sub["net_ret"].fillna(0.0).to_numpy(float) < 0.0)
+        if crash_loss.any():
+            if w is None:
+                w = np.ones(len(df_sub), dtype=float)
+            else:
+                w = np.array(w, dtype=float, copy=True)
+            w[crash_loss] *= cw
+    return w
+
+
+def choose_crash_open_threshold(
+    p_va: np.ndarray,
+    va_df: pd.DataFrame,
+    base_threshold: float,
+    *,
+    positive_only: bool,
+    min_n: int = 30,
+    target: str = "y",
+) -> float | None:
+    """Derive a stricter probability threshold for crash-open sessions (index open gap <= -2%)."""
+    if "mkt_crash_open" not in va_df.columns or len(va_df) == 0:
+        return None
+    mask = va_df["mkt_crash_open"].fillna(0.0).to_numpy(float) >= 0.5
+    if int(mask.sum()) == 0:
+        return None
+    p_va = np.asarray(p_va, dtype=float)
+    q95 = float(np.quantile(p_va, 0.95))
+    floor_cut = max(float(base_threshold), q95)
+    p_c = p_va[mask]
+    if positive_only:
+        if int(mask.sum()) < min_n:
+            return NO_TRADE_THRESHOLD
+        buy = choose_buy_threshold(
+            p_c,
+            va_df.loc[mask, "net_ret"].to_numpy(float),
+            va_df.loc[mask, "date"].to_numpy(),
+            max(15, min_n // 2),
+        )
+        return NO_TRADE_THRESHOLD if buy is None else max(floor_cut, float(buy))
+    if target not in va_df.columns:
+        return min(NO_TRADE_THRESHOLD, floor_cut)
+    score_c = va_df.loc[mask, "net_ret"].to_numpy(float) if target == "y" else va_df.loc[mask, target].to_numpy(float)
+    cut_c = choose_threshold(p_c, score_c, min_keep=0.05, min_n=max(15, min_n // 2))
+    return min(NO_TRADE_THRESHOLD, max(floor_cut, float(cut_c)))
+
+
+def crash_open_oos_summary(oos: pd.DataFrame) -> dict | None:
+    """Summarize OOS stats (both all candidates and threshold-kept trades) on crash-open vs normal days."""
+    if oos is None or oos.empty or "mkt_crash_open" not in oos.columns:
+        return None
+    crash_flag = oos["mkt_crash_open"].fillna(0.0) >= 0.5
+    kept_flag = oos["keep"].fillna(False).astype(bool) if "keep" in oos.columns else pd.Series(False, index=oos.index)
+    return {
+        "crash": {
+            "base": trade_stats(oos.loc[crash_flag, "net_ret"]),
+            "kept": trade_stats(oos.loc[crash_flag & kept_flag, "net_ret"]),
+            "days": int(oos.loc[crash_flag, "date"].nunique()),
+        },
+        "normal": {
+            "base": trade_stats(oos.loc[~crash_flag, "net_ret"]),
+            "kept": trade_stats(oos.loc[(~crash_flag) & kept_flag, "net_ret"]),
+            "days": int(oos.loc[~crash_flag, "date"].nunique()),
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # training
 # ---------------------------------------------------------------------------
@@ -267,7 +338,8 @@ def fit_with_inner_val(df: pd.DataFrame, args, num_threads: int):
     params = {**LGB_PARAMS, "num_threads": num_threads}
     target = target_of(args)
     dtr = lgb.Dataset(tr[list(FEATURE_NAMES)].to_numpy(np.float32), tr[target].to_numpy(),
-                      weight=recency_weights(tr["date"], args.halflife), free_raw_data=True)
+                      weight=sample_weights(tr, args.halflife, getattr(args, "crash_open_loss_weight", 1.0)),
+                      free_raw_data=True)
     dva = lgb.Dataset(va[list(FEATURE_NAMES)].to_numpy(np.float32), va[target].to_numpy(), reference=dtr)
     booster = lgb.train(params, dtr, num_boost_round=args.max_rounds, valid_sets=[dva],
                         callbacks=[lgb.early_stopping(args.early_stop, verbose=False)])
@@ -288,6 +360,8 @@ def walk_forward(df: pd.DataFrame, args) -> tuple[pd.DataFrame, list[dict]]:
     dates = sorted(df["date"].unique())
     preds, folds = [], []
     start = args.min_train_days
+    target = target_of(args)
+    positive_only = bool(getattr(args, "positive_only", False))
     while start + args.embargo_days < len(dates):
         test_dates = dates[start + args.embargo_days: start + args.embargo_days + args.test_days]
         if not test_dates:
@@ -298,18 +372,35 @@ def walk_forward(df: pd.DataFrame, args) -> tuple[pd.DataFrame, list[dict]]:
         train = df[df["date"].isin(train_dates)]
         test = df[df["date"].isin(test_dates)].copy()
         booster, best_iter, threshold = fit_with_inner_val(train, args, args.threads)
+        tr_dates = sorted(train["date"].unique())
+        val_frac = float(getattr(args, "val_frac", 0.2) or 0.2)
+        n_val = max(1, int(round(len(tr_dates) * val_frac)))
+        va_df = train[train["date"].isin(tr_dates[-n_val:])]
+        p_va = (booster.predict(va_df[list(FEATURE_NAMES)].to_numpy(np.float32))
+                if len(va_df) else np.array([], dtype=float))
+        crash_thr = choose_crash_open_threshold(p_va, va_df, threshold, positive_only=positive_only, target=target)
+        bonus = float(getattr(args, "crash_open_min_prob_bonus", getattr(cfg, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.05)) or 0.0)
+        eff_crash_thr = (float(crash_thr) if crash_thr is not None
+                         else min(NO_TRADE_THRESHOLD, float(threshold) + max(0.0, bonus)))
         test["p"] = booster.predict(test[list(FEATURE_NAMES)].to_numpy(np.float32))
-        test["threshold"] = threshold
-        test["keep"] = (threshold < NO_TRADE_THRESHOLD) & (test["p"] >= threshold)
+        if "mkt_crash_open" in test.columns:
+            is_crash = test["mkt_crash_open"].fillna(0.0).to_numpy(float) >= 0.5
+            test["threshold"] = np.where(is_crash, eff_crash_thr, float(threshold))
+        else:
+            test["threshold"] = float(threshold)
+        test["keep"] = (test["threshold"] < NO_TRADE_THRESHOLD) & (test["p"] >= test["threshold"])
         preds.append(test)
         fold = {"train": f"{train_dates[0]}~{train_dates[-1]}", "test": f"{test_dates[0]}~{test_dates[-1]}",
-                "best_iter": best_iter, "threshold": threshold, "auc": auc(test[target_of(args)], test["p"])}
+                "best_iter": best_iter, "threshold": threshold,
+                "crash_threshold": crash_thr, "eff_crash_threshold": eff_crash_thr,
+                "auc": auc(test[target], test["p"])}
         for name, sub in (("all", test), ("ctx", test[test["m3_ctx_pass"] == 1])):
             fold[f"{name}_base"] = trade_stats(sub["net_ret"])
             fold[f"{name}_kept"] = trade_stats(sub.loc[sub["keep"], "net_ret"])
         fold["run_base"], fold["run_kept"] = run_stats(test), run_stats(test[test["keep"]])
         folds.append(fold)
         print(f"  fold test {fold['test']}: auc={fold['auc']:.3f} thr={threshold:.3f} "
+              f"crash_thr={f'{crash_thr:.3f}' if crash_thr is not None else '-'} "
               f"all {fold['all_base']['mean_net']:+.3f}%->{fold['all_kept']['mean_net']:+.3f}% "
               f"(kept {fold['all_kept']['n']}/{fold['all_base']['n']})", flush=True)
         start += args.test_days
@@ -519,6 +610,12 @@ def main() -> None:
                         "trade model: live-label dataset, target y, 'positive expectancy or no trade' cut, edge_ai/trade/")
     p.add_argument("--no-require-positive", dest="require_positive", action="store_false",
                    help="promote on uplift alone (default: the kept entries' mean net must be > 0 at the 95%% day-bootstrap bound)")
+    p.add_argument("--crash-open-loss-weight", type=float, default=2.5,
+                   help="sample weight multiplier for losing trades on market crash-open days (>1 makes trainer conservative)")
+    p.add_argument("--crash-open-gap-pct", type=float, default=float(getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", 2.0)),
+                   help="index open-gap threshold (%%) recorded with the trained model")
+    p.add_argument("--crash-open-min-prob-bonus", type=float, default=float(getattr(cfg, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.05)),
+                   help="fallback threshold bonus on crash-open days when validation fold has no crash samples")
     args = p.parse_args()
     trade = args.role == "trade"
     trade_choice = exit_choice("trade") if trade else {}
@@ -590,6 +687,9 @@ def main() -> None:
     print(f"OOS auc={pm['auc_oos']:.3f} scope={pm['scope']} base={pm['base']} kept={pm['kept']} "
           f"promoted={pm['promoted']} no_trade_reason={no_trade_reason}", flush=True)
     val_days = max(1, int(round(len(final_dates) * args.val_frac)))
+    va_df = final_df[final_df["date"].isin(final_dates[-val_days:])]
+    p_va = booster.predict(va_df[list(FEATURE_NAMES)].to_numpy(np.float32), num_iteration=best_iter) if len(va_df) else np.array([], dtype=float)
+    crash_open_thr = choose_crash_open_threshold(p_va, va_df, threshold, positive_only=trade, target=target)
     prob_q = prob_quantiles(booster, final_df, days=val_days)
     if prob_q is not None:
         prob_q["source"] = "inner_validation"
@@ -612,6 +712,10 @@ def main() -> None:
         "live_feedback": live_feedback(ds_dir.name),
         "excluded_funds": excluded,
         "prob_quantiles": prob_q, "oos_top": top_table,
+        "crash_open_gap_pct": float(label.get("crash_open_gap_pct", args.crash_open_gap_pct)),
+        "crash_open_threshold": crash_open_thr,
+        "crash_open_loss_weight": float(args.crash_open_loss_weight),
+        "crash_open_oos": crash_open_oos_summary(oos),
     }
     reports = out_dir / "reports"
     reports.mkdir(parents=True, exist_ok=True)
