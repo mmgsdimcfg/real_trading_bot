@@ -534,6 +534,100 @@ export function edgeExitLearnedText(m: EdgeModelInfo | null | undefined): string
   return `익절 +${m.tp}% · 손절 -${m.sl}% · 보유 ${m.horizon}분`;
 }
 
+/** [2026-12-16] Shared strategy discriminator for ControlView cards (적응형 청산, 주문 한도, 매도 설정) */
+export type ControlStrategy = 'rule' | 'edge' | 'vwap';
+export const CONTROL_STRATEGIES: ControlStrategy[] = ['rule', 'edge', 'vwap'];
+export const CONTROL_STRATEGY_KO: Record<ControlStrategy, string> = {
+  rule: '규칙 매매',
+  edge: 'Edge AI 매매',
+  vwap: 'VWAP 매매',
+};
+
+/** [2026-12-16] Adaptive Exit Engine (r024) configurable per strategy (8 parameters per strategy) */
+export type AdaptiveExitField =
+  | 'tpNormal1'
+  | 'tpNormal2'
+  | 'tpNormal3'
+  | 'tpSurge1'
+  | 'tpSurge2'
+  | 'tpSurge3'
+  | 'slMin'
+  | 'slMax';
+export const ADAPTIVE_EXIT_FIELDS: AdaptiveExitField[] = [
+  'tpNormal1',
+  'tpNormal2',
+  'tpNormal3',
+  'tpSurge1',
+  'tpSurge2',
+  'tpSurge3',
+  'slMin',
+  'slMax',
+];
+export const ADAPTIVE_EXIT_DEFAULTS: Record<AdaptiveExitField, number> = {
+  tpNormal1: 2.0,
+  tpNormal2: 3.0,
+  tpNormal3: 4.0,
+  tpSurge1: 3.0,
+  tpSurge2: 4.0,
+  tpSurge3: 5.0,
+  slMin: 1.2,
+  slMax: 2.0,
+};
+export const ADAPTIVE_EXIT_SUFFIXES: Record<AdaptiveExitField, string> = {
+  tpNormal1: 'ADAPTIVE_TP_NORMAL_1_PCT',
+  tpNormal2: 'ADAPTIVE_TP_NORMAL_2_PCT',
+  tpNormal3: 'ADAPTIVE_TP_NORMAL_3_PCT',
+  tpSurge1: 'ADAPTIVE_TP_SURGE_1_PCT',
+  tpSurge2: 'ADAPTIVE_TP_SURGE_2_PCT',
+  tpSurge3: 'ADAPTIVE_TP_SURGE_3_PCT',
+  slMin: 'ADAPTIVE_SL_MIN_PCT',
+  slMax: 'ADAPTIVE_SL_MAX_PCT',
+};
+const STRATEGY_PREFIX: Record<ControlStrategy, string> = { rule: 'RULE', edge: 'EDGE', vwap: 'VWAP' };
+export const ADAPTIVE_EXIT_KEYS: Record<ControlStrategy, Record<AdaptiveExitField, string>> = {
+  rule: Object.fromEntries(ADAPTIVE_EXIT_FIELDS.map((f) => [f, `RULE_${ADAPTIVE_EXIT_SUFFIXES[f]}`])) as Record<AdaptiveExitField, string>,
+  edge: Object.fromEntries(ADAPTIVE_EXIT_FIELDS.map((f) => [f, `EDGE_${ADAPTIVE_EXIT_SUFFIXES[f]}`])) as Record<AdaptiveExitField, string>,
+  vwap: Object.fromEntries(ADAPTIVE_EXIT_FIELDS.map((f) => [f, `VWAP_${ADAPTIVE_EXIT_SUFFIXES[f]}`])) as Record<AdaptiveExitField, string>,
+};
+export const ALL_ADAPTIVE_EXIT_KEYS: string[] = CONTROL_STRATEGIES.flatMap((s) => Object.values(ADAPTIVE_EXIT_KEYS[s]));
+export type AdaptiveExitState = Record<AdaptiveExitField, PaperExitValue>;
+
+export function parseAdaptiveExit(data: unknown, strategy: ControlStrategy): AdaptiveExitState | null {
+  const vals = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values;
+  const keys = ADAPTIVE_EXIT_KEYS[strategy];
+  const out: Partial<AdaptiveExitState> = {};
+  for (const f of ADAPTIVE_EXIT_FIELDS) {
+    const v = vals?.[keys[f]];
+    if (!v || typeof v.effective !== 'number' || !Number.isFinite(v.effective)) return null;
+    out[f] = { effective: v.effective, running: typeof v.running === 'number' && Number.isFinite(v.running) ? v.running : null, pending: !!v.pending };
+  }
+  return out as AdaptiveExitState;
+}
+
+export function adaptiveExitInput(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  const n = Number(t);
+  if (!Number.isFinite(n) || n < 0.1 || n > 30) return null;
+  return Math.round(n * 100) / 100;
+}
+
+export function adaptiveExitError(v: Record<AdaptiveExitField, number | null>): string | null {
+  if (ADAPTIVE_EXIT_FIELDS.some((f) => v[f] === null)) return '익절·손절 값은 0.1 ~ 30% 사이여야 합니다';
+  const n = v as Record<AdaptiveExitField, number>;
+  if (!(n.tpNormal1 <= n.tpNormal2 && n.tpNormal2 <= n.tpNormal3)) return '일반 분할 익절은 1차 <= 2차 <= 3차 순서여야 합니다';
+  if (!(n.tpSurge1 <= n.tpSurge2 && n.tpSurge2 <= n.tpSurge3)) return '급등 분할 익절은 1차 <= 2차 <= 3차 순서여야 합니다';
+  if (n.slMin > n.slMax) return '손절 최소는 손절 최대보다 클 수 없습니다';
+  return null;
+}
+
+export function adaptiveExitChanges(strategy: ControlStrategy, v: Record<AdaptiveExitField, number>): Record<string, number> {
+  const p = STRATEGY_PREFIX[strategy];
+  const out: Record<string, number> = {};
+  for (const f of ADAPTIVE_EXIT_FIELDS) out[`${p}_${ADAPTIVE_EXIT_SUFFIXES[f]}`] = v[f];
+  return out;
+}
+
 /** `get EDGE_ONLY_MODE` data -> state; null when the server does not know the key (older server code) */
 export const parsePaperMode = (data: unknown): PaperModeState | null => modeOf(data, PAPER_KEY);
 
@@ -670,8 +764,13 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['EDGE_CRASH_OPEN_MIN_PROB_BONUS', '지수 급락 개장 시 보수적 매수 기준 가산치 (모델에 crash 컷 없을 때, 기본 0.05)'],
         ['EDGE_ONLY_MAX_POSITIONS', '감시 종목 동시 가상 보유 수'],
         ['EDGE_ONLY_MAX_ENTRIES_PER_DAY', '감시 종목 하루 가상 매수 횟수'],
+        ['EDGE_PAPER_ORDER_KRW', '가상 1회 매수 금액 상한 (원)'],
+        ['EDGE_PAPER_DAILY_LOSS_KRW', '가상 하루 손실 한도 (원) - 닿으면 그날 신규 가상 매수 중단'],
         ['EDGE_ONLY_EXCLUDE_FUNDS', 'ETF · ETN 제외'],
         ['EDGE_ONLY_NO_REENTRY_AFTER_SL', '당일 손절한 종목은 그날 다시 사지 않음'],
+        ['EDGE_EXIT_TP_PCT', '추가 익절 % (0 = 없음)'],
+        ['EDGE_EXIT_SL_PCT', '추가 손절 % (0 = 없음)'],
+        ['EDGE_EXIT_HORIZON_MIN', '보유 시간 상한 (분, 0 = 없음)'],
       ],
     },
     {
@@ -737,22 +836,24 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
     },
     {
       title: '청산',
-      note: '카드의 "청산 방식"과 같은 값입니다 (%, 분 · 모두 0보다 커야 함).',
+      note: '카드의 "추가 기준"과 같은 값입니다 (빈칸 = 0 = 미적용, 적응형 청산 엔진과 함께 먼저 닿으면 매도).',
       keys: [
-        ['VWAP_TRADE_TP_PCT', '익절 %'],
-        ['VWAP_TRADE_SL_PCT', '손절 %'],
-        ['VWAP_TRADE_HORIZON_MIN', '보유 시간 상한 (분)'],
+        ['VWAP_TRADE_TP_PCT', '추가 익절 % (0 = 없음)'],
+        ['VWAP_TRADE_SL_PCT', '추가 손절 % (0 = 없음)'],
+        ['VWAP_TRADE_HORIZON_MIN', '보유 시간 상한 (분, 0 = 없음)'],
       ],
     },
     {
-      title: '실제 주문',
-      note: '실제 매매 켜기 / 끄기는 카드의 "실제 매매" 체크에서 합니다.',
+      title: '가상 · 실제 주문 한도',
+      note: '카드의 "실행 대상"에 따라 가상 주문 한도 / 실제 주문 한도가 적용됩니다.',
       keys: [
-        ['VWAP_LIVE_ORDER_KRW', '1회 매수 금액 상한 (원)'],
-        ['VWAP_LIVE_MAX_POSITIONS', '동시 보유 종목 수'],
-        ['VWAP_LIVE_MAX_ENTRIES_PER_DAY', '하루 매수 횟수'],
-        ['VWAP_LIVE_DAILY_LOSS_KRW', '하루 손실 한도 (원) - 닿으면 그날 신규 매수 중단'],
+        ['VWAP_LIVE_ORDER_KRW', '실제 1회 매수 금액 상한 (원)'],
+        ['VWAP_LIVE_MAX_POSITIONS', '실제 동시 보유 종목 수'],
+        ['VWAP_LIVE_MAX_ENTRIES_PER_DAY', '실제 하루 매수 횟수'],
+        ['VWAP_LIVE_DAILY_LOSS_KRW', '실제 하루 손실 한도 (원) - 닿으면 그날 신규 매수 중단'],
         ['VWAP_LIVE_UNFILLED_CANCEL_SECONDS', '매수 미체결 잔량 취소까지 (초)'],
+        ['VWAP_PAPER_ORDER_KRW', '가상 1회 매수 금액 상한 (원)'],
+        ['VWAP_PAPER_DAILY_LOSS_KRW', '가상 하루 손실 한도 (원) - 닿으면 그날 신규 가상 매수 중단'],
       ],
     },
   ],
@@ -768,8 +869,10 @@ export const VWAP_STEPS: [string, string][] = [
   ['안전장치', '추격 제한 · 급락 방지 · 데이터 최신성'],
 ];
 /** [2026-12-03] (user 2026-12-03: the close follows 매매 시간 and 당일 청산) */
-export const vwapExitNote = (close: string): string =>
-  `VWAP 매매로 산 종목은 익절 % / 손절 % / 보유 시간 중 먼저 닿는 것으로 팔고, 남으면 ${close}. 세 값 모두 0보다 커야 합니다. r003 재시작 후 새 매수부터 적용됩니다.`;
+export const vwapExitNote = (close: string, adaptive = false): string =>
+  adaptive
+    ? `값은 넣은 항목만 VWAP 매매 보유분의 추가 기준으로 적용됩니다 (빈칸 = 미적용). 적응형 청산 엔진에 더해 먼저 닿으면 전량 매도하며, 남으면 ${close}. r003 재시작 후 적용.`
+    : `VWAP 매매로 산 종목은 익절 % / 손절 % / 보유 시간 중 먼저 닿는 것으로 팔고, 남으면 ${close}. 세 값 모두 0보다 커야 합니다. r003 재시작 후 새 매수부터 적용됩니다.`;
 /** which paper book the 가상 매매 tab shows: the Edge AI trade (edge_only_* files) or the VWAP trade (vwap_paper_* files) */
 export type PaperBook = 'edge' | 'vwap';
 export const PAPER_BOOKS: PaperBook[] = ['edge', 'vwap'];
@@ -837,11 +940,29 @@ export const edgeLiveExitNote = (close: string): string =>
 /** [2026-11-25] the rule strategy's own exits (server r001 RULE_EXIT_TP_PCT / RULE_EXIT_SL_PCT (%) / RULE_EXIT_HORIZON_MIN,
  *  r006 _c03_common_exit_bounds) - apart from the Edge AI ones (user: two input rows). Same kinds, ranges and value types */
 export const RULE_EXIT_KEYS: Record<PaperExitKind, string> = { tp: 'RULE_EXIT_TP_PCT', sl: 'RULE_EXIT_SL_PCT', horizon: 'RULE_EXIT_HORIZON_MIN' };
+export const EDGE_EXIT_KEYS: Record<PaperExitKind, string> = { tp: 'EDGE_EXIT_TP_PCT', sl: 'EDGE_EXIT_SL_PCT', horizon: 'EDGE_EXIT_HORIZON_MIN' };
+export const STRATEGY_EXIT_KEYS: Record<ControlStrategy, Record<PaperExitKind, string>> = {
+  rule: RULE_EXIT_KEYS,
+  edge: EDGE_EXIT_KEYS,
+  vwap: VWAP_EXIT_KEYS,
+};
+export const ALL_STRATEGY_EXIT_KEYS: string[] = CONTROL_STRATEGIES.flatMap((s) => Object.values(STRATEGY_EXIT_KEYS[s]));
 /** `get RULE_EXIT_TP_PCT ...` data -> state; null on a server without the keys */
 export const parseRuleExit = (data: unknown): PaperExitState | null => parseExitKeys(data, RULE_EXIT_KEYS);
-export function ruleExitChanges(v: Record<PaperExitKind, number>): Record<string, number> {
-  return { [RULE_EXIT_KEYS.tp]: v.tp, [RULE_EXIT_KEYS.sl]: v.sl, [RULE_EXIT_KEYS.horizon]: Math.round(v.horizon) };
+export const parseEdgeExit = (data: unknown): PaperExitState | null => parseExitKeys(data, EDGE_EXIT_KEYS);
+export function strategyExitChanges(strategy: ControlStrategy, v: Record<PaperExitKind, number>): Record<string, number> {
+  const keys = STRATEGY_EXIT_KEYS[strategy];
+  return { [keys.tp]: v.tp, [keys.sl]: v.sl, [keys.horizon]: Math.round(v.horizon) };
 }
+export function ruleExitChanges(v: Record<PaperExitKind, number>): Record<string, number> {
+  return strategyExitChanges('rule', v);
+}
+export function edgeExitChanges(v: Record<PaperExitKind, number>): Record<string, number> {
+  return strategyExitChanges('edge', v);
+}
+export const strategyExtraExitNote = (strategy: ControlStrategy, close: string): string =>
+  `값을 넣은 항목만 ${CONTROL_STRATEGY_KO[strategy]} 보유분에 적용됩니다 (빈칸 = 미적용). 적응형 청산 엔진·당일 청산(${close})은 그대로 두고, ` +
+  '익절 % 도달 / 손절 % 도달 / 보유 시간 경과 중 먼저 닿으면 잔량 전부를 매도합니다. r003 재시작 후 적용.';
 /** how the rule strategy's exits act on its positions */
 export const COMMON_EXIT_NOTE =
   '값을 넣은 항목만 규칙 매매 보유분에 적용됩니다 (빈칸은 미적용). 기존 규칙 청산(분할 익절·트레일링·적응형 엔진·당일 청산)은 그대로 두고, ' +
@@ -866,6 +987,64 @@ export const EDGE_LIVE_LIMIT_KO: Record<EdgeLiveLimitKind, string> = { order: '1
 export const EDGE_LIVE_LIMIT_UNIT: Record<EdgeLiveLimitKind, string> = { order: '원', positions: '종목', entries: '회', loss: '원' };
 export type EdgeLiveLimits = Record<EdgeLiveLimitKind, PaperExitValue>;
 
+export const STRATEGY_LIMIT_KEYS: Record<ControlStrategy, { live: Record<EdgeLiveLimitKind, string>; paper: Record<EdgeLiveLimitKind, string> }> = {
+  rule: {
+    live: {
+      order: 'MAX_ORDER_AMOUNT_KRW',
+      positions: 'MAX_OPEN_POSITIONS',
+      entries: 'RULE_LIVE_MAX_ENTRIES_PER_DAY',
+      loss: 'DAILY_LOSS_LIMIT_KRW',
+    },
+    paper: {
+      order: 'RULE_PAPER_ORDER_KRW',
+      positions: 'RULE_PAPER_MAX_POSITIONS',
+      entries: 'RULE_PAPER_MAX_ENTRIES_PER_DAY',
+      loss: 'RULE_PAPER_DAILY_LOSS_KRW',
+    },
+  },
+  edge: {
+    live: EDGE_LIVE_LIMIT_KEYS,
+    paper: {
+      order: 'EDGE_PAPER_ORDER_KRW',
+      positions: 'EDGE_ONLY_MAX_POSITIONS',
+      entries: 'EDGE_ONLY_MAX_ENTRIES_PER_DAY',
+      loss: 'EDGE_PAPER_DAILY_LOSS_KRW',
+    },
+  },
+  vwap: {
+    live: VWAP_LIVE_LIMIT_KEYS,
+    paper: {
+      order: 'VWAP_PAPER_ORDER_KRW',
+      positions: 'VWAP_TRADE_MAX_POSITIONS',
+      entries: 'VWAP_TRADE_MAX_ENTRIES_PER_DAY',
+      loss: 'VWAP_PAPER_DAILY_LOSS_KRW',
+    },
+  },
+};
+export const ALL_STRATEGY_LIMIT_KEYS: string[] = CONTROL_STRATEGIES.flatMap((s) => [
+  ...Object.values(STRATEGY_LIMIT_KEYS[s].live),
+  ...Object.values(STRATEGY_LIMIT_KEYS[s].paper),
+]);
+export interface StrategyLimitsPair {
+  live: EdgeLiveLimits | null;
+  paper: EdgeLiveLimits | null;
+}
+export function limitRangeFor(strategy: ControlStrategy, live: boolean, kind: EdgeLiveLimitKind): [number, number] {
+  if (!live) {
+    if (kind === 'order') return [10_000, 5_000_000];
+    if (kind === 'positions') return [1, 30];
+    if (kind === 'entries') return [1, strategy === 'rule' ? 200 : 500];
+    return [1_000, 5_000_000];
+  }
+  if (strategy === 'rule') {
+    if (kind === 'order') return [10_000, 5_000_000];
+    if (kind === 'positions') return [1, 30];
+    if (kind === 'entries') return [1, 200];
+    return [1_000, 5_000_000];
+  }
+  return EDGE_LIVE_LIMIT_RANGE[kind];
+}
+
 /** `get EDGE_LIVE_ORDER_KRW ...` data -> state; null on a server without the keys */
 export function parseEdgeLiveLimits(data: unknown, keys: Record<EdgeLiveLimitKind, string> = EDGE_LIVE_LIMIT_KEYS): EdgeLiveLimits | null {
   const vals = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values;
@@ -878,20 +1057,36 @@ export function parseEdgeLiveLimits(data: unknown, keys: Record<EdgeLiveLimitKin
   return out as EdgeLiveLimits;
 }
 
+export function parseStrategyLimits(data: unknown, strategy: ControlStrategy): StrategyLimitsPair {
+  return {
+    live: parseEdgeLiveLimits(data, STRATEGY_LIMIT_KEYS[strategy].live),
+    paper: parseEdgeLiveLimits(data, STRATEGY_LIMIT_KEYS[strategy].paper),
+  };
+}
+
 /** an input box's text -> the whole number to store ("100,000" is read too); null = not a number / out of range */
-export function edgeLiveLimitInput(kind: EdgeLiveLimitKind, text: string): number | null {
+export function strategyLimitInput(strategy: ControlStrategy, live: boolean, kind: EdgeLiveLimitKind, text: string): number | null {
   const t = text.trim().replace(/,/g, '');
   if (!/^\d+$/.test(t)) return null;
   const n = Number(t);
-  const [lo, hi] = EDGE_LIVE_LIMIT_RANGE[kind];
+  const [lo, hi] = limitRangeFor(strategy, live, kind);
   return Number.isSafeInteger(n) && n >= lo && n <= hi ? n : null;
+}
+
+export function edgeLiveLimitInput(kind: EdgeLiveLimitKind, text: string): number | null {
+  return strategyLimitInput('edge', true, kind, text);
+}
+
+export function strategyLimitChanges(strategy: ControlStrategy, live: boolean, v: Record<EdgeLiveLimitKind, number>): Record<string, number> {
+  const keys = STRATEGY_LIMIT_KEYS[strategy][live ? 'live' : 'paper'];
+  const out: Record<string, number> = {};
+  for (const k of EDGE_LIVE_LIMIT_KINDS) out[keys[k]] = Math.round(v[k]);
+  return out;
 }
 
 /** the r016 set changes of the limits (all four are integers on the server) */
 export function edgeLiveLimitChanges(v: Record<EdgeLiveLimitKind, number>): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const k of EDGE_LIVE_LIMIT_KINDS) out[EDGE_LIVE_LIMIT_KEYS[k]] = Math.round(v[k]);
-  return out;
+  return strategyLimitChanges('edge', true, v);
 }
 
 /** [2026-11-25] what the edge strategy holds and did today (r016 status `edge_live`, from r003's fill ledger) */
@@ -906,7 +1101,8 @@ export interface EdgeLiveSummary {
 }
 
 /** r016 status -> the summary; null on a server without it / before the fill ledger exists */
-export function parseEdgeLiveSummary(status: unknown, field: 'edge_live' | 'vwap_live' = 'edge_live'): EdgeLiveSummary | null {
+export type StatusSummaryField = 'rule_live' | 'rule_paper' | 'edge_live' | 'edge_paper' | 'vwap_live' | 'vwap_paper';
+export function parseEdgeLiveSummary(status: unknown, field: StatusSummaryField = 'edge_live'): EdgeLiveSummary | null {
   const e = (status as Record<string, unknown> | null)?.[field] as
     | { held?: unknown; open_buys?: unknown; today?: Record<string, unknown> }
     | null
@@ -925,6 +1121,9 @@ export function parseEdgeLiveSummary(status: unknown, field: 'edge_live' | 'vwap
     unpricedSells: num(t.unpriced_sells),
   };
 }
+export const parseRuleLiveSummary = (status: unknown): EdgeLiveSummary | null => parseEdgeLiveSummary(status, 'rule_live');
+export const parsePaperSummary = (status: unknown, strategy: ControlStrategy): EdgeLiveSummary | null =>
+  parseEdgeLiveSummary(status, strategy === 'edge' ? 'edge_paper' : strategy === 'vwap' ? 'vwap_paper' : 'rule_paper');
 
 /** "오늘 매수 1/1회 · 실현 -1,200원 · 보유 005930 9주" */
 export function edgeLiveSummaryText(s: EdgeLiveSummary, maxEntries: number | null): string {
@@ -1061,10 +1260,34 @@ export function edgeLabelKo(m: EdgeModelInfo): string {
 /** true (server default) = holdings are closed at the end of 매매 시간 (NXT-tradeable symbols 19:59:50 when 프리 / 애프터 is on, else
  *  15:20); false = no day close - the rule / Edge AI / VWAP exits manage them on the next days too */
 export const DAY_CLOSE_KEY = 'DAY_CLOSE_ENABLED';
-export function parseDayClose(data: unknown): PaperModeState | null {
-  const v = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values?.[DAY_CLOSE_KEY];
+function parseBoolMode(data: unknown, key: string): PaperModeState | null {
+  const v = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values?.[key];
   if (!v || typeof v.effective !== 'boolean') return null;
   return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
+}
+export function parseDayClose(data: unknown): PaperModeState | null {
+  return parseBoolMode(data, DAY_CLOSE_KEY);
+}
+
+/** [2026-12-16] Per-strategy sell settings (자동 매도 / 자동 매도 대상 / 당일 청산) */
+export const STRATEGY_SELL_KEYS: Record<ControlStrategy, { mode: string; scope: string; dayClose: string }> = {
+  rule: { mode: AUTO_SELL_KEY, scope: AUTO_SELL_SCOPE_KEY, dayClose: DAY_CLOSE_KEY },
+  edge: { mode: 'EDGE_AUTO_SELL_MODE', scope: 'EDGE_AUTO_SELL_SCOPE', dayClose: 'EDGE_DAY_CLOSE_ENABLED' },
+  vwap: { mode: 'VWAP_AUTO_SELL_MODE', scope: 'VWAP_AUTO_SELL_SCOPE', dayClose: 'VWAP_DAY_CLOSE_ENABLED' },
+};
+export const ALL_STRATEGY_SELL_KEYS: string[] = CONTROL_STRATEGIES.flatMap((s) => Object.values(STRATEGY_SELL_KEYS[s]));
+export interface StrategySellState {
+  mode: PaperModeState | null;
+  scope: PaperModeState | null;
+  dayClose: PaperModeState | null;
+}
+export function parseStrategySell(data: unknown, strategy: ControlStrategy): StrategySellState {
+  const keys = STRATEGY_SELL_KEYS[strategy];
+  return {
+    mode: modeOf(data, keys.mode),
+    scope: modeOf(data, keys.scope),
+    dayClose: parseBoolMode(data, keys.dayClose),
+  };
 }
 /** [2026-12-13] server METHOD_OFF_HOLDS (r001, default true): a method switched off keeps what it holds - the rule's real holdings
  *  and every paper book are not sold (true) / are closed by their exits (false). VWAP / Edge AI real holdings follow EXIT_WHEN_OFF */

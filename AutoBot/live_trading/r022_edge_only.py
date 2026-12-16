@@ -817,9 +817,22 @@ class EdgeOnlyRunner:
                  close_only: bool = False, explore_top_pct: float = 0.0, max_tick_pct: float = 0.0, time_exit: bool = True,
                  trail: dict | None = None, fixed_exits: dict | None = None,
                  crash_open_gap_pct: float = 0.0, crash_open_sl_pct: float = 0.0,
-                 crash_open_explore_top_pct: float = 0.0, crash_open_min_prob_bonus: float = 0.0):
+                 crash_open_explore_top_pct: float = 0.0, crash_open_min_prob_bonus: float = 0.0,
+                 order_krw: float = 0.0, daily_loss_krw: float = 0.0,
+                 adaptive_cfg=None, extra_exits: dict | None = None,
+                 sell_mode: str = "all"):
         # [2026-12-12] (user) fixed tp / sl % of NEW paper buys instead of the model label's (a value <= 0 / missing = the label)
         self.fixed_exits = {k: v for k, v in ((k, _pos_pct((fixed_exits or {}).get(k))) for k in ("tp", "sl")) if v > 0}
+        self.extra_exits = {k: float((extra_exits or {}).get(k) or 0.0) for k in ("tp", "sl", "horizon")}
+        self.order_krw = max(0.0, float(order_krw or 0.0))
+        self.daily_loss_krw = max(0.0, float(daily_loss_krw or 0.0))
+        self.daily_realized_krw = 0.0
+        self.adaptive_cfg = adaptive_cfg
+        self._adaptive_tracker = None
+        self._adaptive_tick_dir: Path | None = None
+        self._adaptive_data_dir: Path | None = None
+        sm = str(sell_mode or "all").strip().lower()
+        self.sell_mode = sm if sm in ("all", "stop_only", "off") else "all"
         # [2026-12-08] (user) the time exit (label horizon) on / off - r001 EDGE_TIME_EXIT (default off there); VWAP paper keeps it
         self.time_exit = bool(time_exit)
         # [2026-12-12] (user) trailing exits of NEW paper buys (trail_rule(); None = the label tp / sl as before, VWAP paper)
@@ -934,6 +947,10 @@ class EdgeOnlyRunner:
                                             "tp": float(rec["tp_px"]), "sl": float(rec["sl_px"]),
                                             "base_sl": float(rec.get("base_sl_px") or rec["sl_px"]),
                                             "horizon": float(rec["horizon"]),
+                                            "qty": int(rec.get("qty") or 0),
+                                            "rem_qty": int(rec.get("qty") or 0),
+                                            "sold_qty": 0,
+                                            "sold_val": 0.0,
                                             "prob": rec.get("prob"), "group": group,
                                             "session": rec.get("session") if rec.get("session") in SESSIONS else "regular",
                                             "nxt": rec.get("nxt") is True,   # [2026-11-25] older records: regular only
@@ -956,7 +973,20 @@ class EdgeOnlyRunner:
                     if rec["event"] == "TRAIL_START":
                         self._restore_trail(self.positions[code], {"trail_peak": rec.get("price")})
                     elif rec["event"] == "PARTIAL":
-                        self._restore_trail(self.positions[code], {"partial": {
+                        p_pos = self.positions[code]
+                        if rec.get("net_krw") is not None:
+                            try:
+                                self.daily_realized_krw += float(rec["net_krw"] or 0.0)
+                            except (TypeError, ValueError):
+                                pass
+                        if rec.get("qty") is not None:
+                            sq = int(rec.get("qty") or 0)
+                            fpx = float(rec.get("fill_px") or rec.get("px") or 0.0)
+                            p_pos["sold_qty"] = int(p_pos.get("sold_qty") or 0) + sq
+                            p_pos["sold_val"] = float(p_pos.get("sold_val") or 0.0) + sq * fpx
+                        if rec.get("rem_qty") is not None:
+                            p_pos["rem_qty"] = max(0, int(rec["rem_qty"] or 0))
+                        self._restore_trail(p_pos, {"partial": {
                             "px": rec.get("px"), "ts": rec.get("ts"), "frac": rec.get("frac"), "peak": rec.get("peak"),
                             "peak2": rec.get("peak2")}})
                     elif rec.get("stage") in (1, 2):    # [2026-12-12 Codex] TRAIL_PEAK: the high the tracking reached
@@ -964,6 +994,11 @@ class EdgeOnlyRunner:
                 elif rec.get("event") == "EXIT":
                     self.positions.pop(code, None)
                     self.closed.append(float(rec.get("net_pct") or 0.0))
+                    if rec.get("net_krw") is not None:
+                        try:
+                            self.daily_realized_krw += float(rec["net_krw"] or 0.0)
+                        except (TypeError, ValueError):
+                            pass
                     if rec.get("reason") == "sl":
                         self.sl_today.add(code)
                 elif rec.get("event") == "CARRIED":      # [2026-12-07] moved on to a later day (only in an older day's file)
@@ -1620,7 +1655,8 @@ class EdgeOnlyRunner:
             self._stage(code, block)
             return
         max_pos, max_ent = self.limits[group]
-        if self._open_count(group) >= max_pos or self.entries[group] >= max_ent:
+        if (self._open_count(group) >= max_pos or self.entries[group] >= max_ent
+                or (self.daily_loss_krw > 0 and self.daily_realized_krw <= -self.daily_loss_krw)):
             self._stage(code, "limit")
             return
         self._check_entry(code, name, now, price, store, group)
@@ -1685,7 +1721,8 @@ class EdgeOnlyRunner:
             self._stage(code, block)
             return
         max_pos, max_ent = self.limits[group]
-        if self._open_count(group) >= max_pos or self.entries[group] >= max_ent:
+        if (self._open_count(group) >= max_pos or self.entries[group] >= max_ent
+                or (self.daily_loss_krw > 0 and self.daily_realized_krw <= -self.daily_loss_krw)):
             self._stage(code, "limit")
             return
         self._check_entry(code, name, now, price, store, group, session=sess)
@@ -1878,8 +1915,11 @@ class EdgeOnlyRunner:
         sl_pct = min(base_sl_pct, crash_sl) if crash_sl_applied else base_sl_pct
         if crash_sl_applied and trail is not None:
             trail["sl_pct"] = min(float(trail["sl_pct"]), crash_sl)
+        qty = max(1, int(self.order_krw // entry)) if (self.order_krw > 0 and entry > 0) else 0
         pos = {"name": name, "entry": entry, "ts": pd.Timestamp(now), "tp": entry * (1 + tp_pct / 100.0),
-               "sl": entry * (1 - sl_pct / 100.0), "base_sl": base_sl_px, "horizon": label["horizon"], "prob": prob, "group": group,
+               "sl": entry * (1 - sl_pct / 100.0), "base_sl": base_sl_px, "horizon": label["horizon"],
+               "qty": qty, "rem_qty": qty, "sold_qty": 0, "sold_val": 0.0,
+               "prob": prob, "group": group,
                "session": session,
                # [2026-11-25] an NXT holding (kept until NXT_CLOSE): the runner trades NXT and r003 says the symbol is NXT-tradable
                "nxt": bool(self.nxt_closes() and (session != "regular" or (group == "watch" and self.nxt_ok.get(code, False))))}
@@ -1892,6 +1932,7 @@ class EdgeOnlyRunner:
         rec = {"event": "ENTRY", "ts": now.isoformat(timespec="seconds"), "code": code, "name": name, "entry": entry,
                "price": price, "prob": prob, "threshold": threshold, "trigger": reason, "tp_px": pos["tp"],
                "sl_px": pos["sl"], "horizon": label["horizon"], "model_id": model_id, "group": group,
+               **({"qty": qty} if qty > 0 else {}),
                "session": session, "nxt": pos["nxt"],
                **({"base_sl_px": base_sl_px} if abs(pos["sl"] - base_sl_px) > 1e-6 else {}),
                **({"trail": dict(trail)} if trail else {}),   # [2026-12-12] the position's own trailing rule
@@ -1911,14 +1952,130 @@ class EdgeOnlyRunner:
                  f"| {'trail from' if trail else 'tp'} {pos['tp']:,.0f} sl {pos['sl']:,.0f} {label['horizon']:.0f}min | open={self._open_count(group)} "
                  f"entries={self.entries[group]}/{self.limits[group][1]}")
 
+    def _get_adaptive_tracker(self, now: datetime):
+        if self.adaptive_cfg is None or self.sell_mode != "all":
+            return None
+        if self._adaptive_tracker is None:
+            from r037_paper_adaptive_exit import PaperAdaptiveExitTracker
+            tick_dir = self._adaptive_tick_dir or Path(getattr(self, "tick_dir", self.out_dir.parent / "ticks"))
+            data_dir = self._adaptive_data_dir or Path(self.data_root)
+            self._adaptive_tracker = PaperAdaptiveExitTracker(
+                self.TRACE_STRATEGY,
+                tick_dir=tick_dir,
+                data_dir=data_dir,
+                out_dir=self.out_dir,
+                date_str=self.date_str,
+                cfg=self.adaptive_cfg,
+                log=self._safe_log,
+                checkpoint_name=f"{self.FILE_PREFIX}_adaptive_{self.date_str}.json",
+                force_off=lambda c: (not self.day_close) or bool((self.positions.get(c) or {}).get("nxt")),
+            )
+        return self._adaptive_tracker
+
+    def _emit_adaptive_partial(self, code: str, pos: dict, now: datetime, sell_qty: int, sell_px: float, reason: str) -> bool:
+        init_q = max(1, int(pos.get("qty") or sell_qty))
+        rem_before = max(1, int(pos.get("rem_qty") or init_q))
+        sq = min(max(1, int(sell_qty)), rem_before)
+        prev_sold = int(pos.get("sold_qty") or 0)
+        prev_val = float(pos.get("sold_val") or 0.0)
+        new_sold = prev_sold + sq
+        new_val = prev_val + sq * float(sell_px)
+        cum_px = round(new_val / max(1, new_sold), 4)
+        cum_frac = min(0.9999, round(new_sold / init_q, 6))
+        rem_after = rem_before - sq
+        step_net_pct = net_pct(pos["entry"], sell_px)
+        step_net_krw = round(pos["entry"] * (step_net_pct / 100.0) * sq, 2)
+        rec = {
+            "event": "PARTIAL",
+            "ts": now.isoformat(timespec="seconds"),
+            "code": code,
+            "px": cum_px,
+            "frac": cum_frac,
+            "fill_px": sell_px,
+            "qty": sq,
+            "rem_qty": rem_after,
+            "net_krw": step_net_krw,
+            "pnl_pct": step_net_pct,
+            "reason": reason,
+        }
+        if not self._emit(rec):
+            self._safe_log(f"{TAG} {code} adaptive PARTIAL record failed - retried")
+            return False
+        pos["part"] = {"px": cum_px, "frac": cum_frac, "ts": now.isoformat(timespec="seconds")}
+        pos["sold_qty"] = new_sold
+        pos["sold_val"] = new_val
+        pos["rem_qty"] = rem_after
+        self.daily_realized_krw += step_net_krw
+        self._safe_log(
+            f"{TAG} {code}_{pos.get('name')}{GROUP_KO.get(pos.get('group', 'watch'), '')} | PAPER PARTIAL {sell_px:,.0f} "
+            f"qty={sq} rem={rem_after} ({reason}) step_net={step_net_pct:+.2f}%"
+        )
+        return True
+
     def _check_exit(self, code: str, now: datetime, price: float) -> None:
         pos = self.positions[code]
+        if self.sell_mode == "off":
+            return
+        if self.sell_mode == "stop_only":
+            import r006_sell_conditions as _r006
+            net_stop_pct = float(getattr(_r006, "AUTO_SELL_STOP_NET_PCT", 0.02) or 0.02)
+            if net_pct(pos["entry"], price) <= -net_stop_pct * 100.0:
+                self._close(code, now, "sl", tick_down(price), fill="stop_only_net")
+            return
         if self.day_close and now.time() >= close_time_of(pos, self.nxt_closes()):
             # [2026-11-25] the session close has come: session_close() fills it (auction print / NXT close), no tp / sl now
             # [2026-12-07] 당일 청산 off: no session close - tp / sl / time go on while the symbol is priced
             self.session_close(now, codes=[code])
             return
         held_min = (pd.Timestamp(now) - pos["ts"]).total_seconds() / 60.0
+        if self.adaptive_cfg is not None:
+            # Extra bounds (EDGE_EXIT_* / VWAP_TRADE_* when > 0, plus Edge crash-open SL cap) take precedence if triggered first
+            ex_tp = float(self.extra_exits.get("tp", 0.0) or 0.0)
+            ex_sl = float(self.extra_exits.get("sl", 0.0) or 0.0)
+            ex_hold = float(self.extra_exits.get("horizon", 0.0) or 0.0)
+            if ex_tp > 0 and price >= pos["entry"] * (1.0 + ex_tp / 100.0):
+                self._close(code, now, "tp", pos["entry"] * (1.0 + ex_tp / 100.0))
+                return
+            if ex_sl > 0:
+                eff_sl_pct = ex_sl
+                if self.TRACE_STRATEGY == "edge" and self.crash_open_sl_pct > 0 and r011.is_market_crash_open(self._market_features(now), self.crash_open_gap_pct):
+                    eff_sl_pct = min(eff_sl_pct, self.crash_open_sl_pct)
+                if price <= pos["entry"] * (1.0 - eff_sl_pct / 100.0):
+                    self._close(code, now, "sl", tick_down(price))
+                    return
+            if ex_hold > 0 and self.time_exit and held_min >= ex_hold:
+                self._close(code, now, "time", tick_down(price))
+                return
+            tracker = self._get_adaptive_tracker(now)
+            if tracker is not None and OPEN_BAR_END <= now.time() < REGULAR_CLOSE:
+                cfg_use = self.adaptive_cfg
+                if self.TRACE_STRATEGY == "edge":
+                    from r024_adaptive_exit import adaptive_exit_config_for
+                    crash_now = r011.is_market_crash_open(self._market_features(now), self.crash_open_gap_pct)
+                    cfg_use = adaptive_exit_config_for("edge", crash_open=crash_now)
+                rem_q = max(1, int(pos.get("rem_qty") or pos.get("qty") or 10))
+                init_q = max(rem_q, int(pos.get("qty") or rem_q))
+                if not pos.get("qty"):
+                    pos["qty"] = init_q
+                    pos["rem_qty"] = rem_q
+                act = tracker.evaluate(
+                    code, pos["entry"], pos["ts"].to_pydatetime(), rem_q, now, float(price),
+                    venue="NXT" if pos.get("nxt") and now.time() >= REGULAR_CLOSE else "KRX",
+                    sold_qty=int(pos.get("sold_qty") or 0),
+                    peak_price=float(pos.get("peak") or pos["entry"]),
+                    cfg_override=cfg_use,
+                )
+                if act is not None:
+                    if not act.all_remaining and act.qty < rem_q:
+                        if self._emit_adaptive_partial(code, pos, now, act.qty, tick_down(act.price), act.reason):
+                            tracker.mark_filled(act.key, act.intent, act.qty, now)
+                        return
+                    rtag = "sl" if act.kind in ("STOP", "TIME_STOP", "MAX_HOLD") else ("trail" if "TRAIL" in act.kind else "tp")
+                    sell_px = act.price if rtag == "tp" else tick_down(act.price)
+                    if self._close(code, now, rtag, sell_px, fill=act.reason):
+                        tracker.mark_filled(act.key, act.intent, act.qty, now)
+                    return
+            return
         reason, exit_px = None, None
         if pos.get("trail"):
             reason, exit_px = self._trail_exit(code, pos, now, price)   # [2026-12-12] (user) trailing exits
@@ -2006,11 +2163,15 @@ class EdgeOnlyRunner:
         price. The position is dropped only after the record was written (a failed write is retried next turn)."""
         pos = self.positions[code]
         held_min = (pd.Timestamp(now) - pos["ts"]).total_seconds() / 60.0
+        rem_qty = int(pos.get("rem_qty") or pos.get("qty") or 0)
+        rem_net_pct = net_pct(pos["entry"], exit_px)
+        rem_net_krw = round(pos["entry"] * (rem_net_pct / 100.0) * rem_qty, 2) if rem_qty > 0 else None
         exit_px, extra = blended_exit(pos["entry"], pos.get("part"), exit_px)   # [2026-12-12] a half sold before (PARTIAL)
         net = net_pct(pos["entry"], exit_px)
         group = pos.get("group", "watch")
         rec = {"event": "EXIT", "ts": now.isoformat(timespec="seconds"), "code": code, "name": pos.get("name"),
                "reason": reason, "entry": pos["entry"], "exit": exit_px, "net_pct": net, "held_min": round(held_min, 1),
+               **({"net_krw": rem_net_krw} if rem_net_krw is not None else {}),
                "prob": pos.get("prob"), "group": group, "session": pos.get("session", "regular"), "nxt": bool(pos.get("nxt")),
                **extra}
         if fill:
@@ -2021,6 +2182,10 @@ class EdgeOnlyRunner:
             self._safe_log(f"{TAG} {code} EXIT record could not be written - position kept, retried next turn")
             return False
         self.positions.pop(code, None)
+        if rem_net_krw is not None:
+            self.daily_realized_krw += rem_net_krw
+        if getattr(self, "_adaptive_tracker", None) is not None:
+            self._adaptive_tracker.forget(code, pos["ts"].to_pydatetime(), now)
         if reason == "sl":
             self.sl_today.add(code)
         self.closed.append(net)

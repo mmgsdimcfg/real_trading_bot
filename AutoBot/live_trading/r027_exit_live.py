@@ -113,12 +113,14 @@ class _LPos:
 
 class LiveExitManager:
     def __init__(self, tick_dir: Path, data_dir: Path, out_dir: Path, date_str: str, log: Callable[[str], None],
-                 cfg: ExitConfig | None = None, cleanup: bool = True, async_profile: bool = True):
+                 cfg: ExitConfig | None = None, cleanup: bool = True, async_profile: bool = True,
+                 file_prefix: str = "exit_live"):
         self.tick_dir = Path(tick_dir)
         self.data_dir = Path(data_dir)
         self.out_dir = Path(out_dir)
         self.date_str = date_str
         self.log = log
+        self.file_prefix = str(file_prefix or "exit_live")
         base = cfg or ExitConfig()
         # no exit model exists yet (design section 6 / Q10): AI stays off until g034 promotes one
         self.cfg = ExitConfig.from_mapping({**asdict(base), "ai_mode": "off"})
@@ -129,9 +131,9 @@ class LiveExitManager:
         self.closed: dict[str, datetime] = {}       # key -> close time
         self.noentry_keys: dict[str, str] = {}
         self.out_dir.mkdir(parents=True, exist_ok=True)
-        self.decisions_path = self.out_dir / f"exit_live_engine_{date_str}.jsonl"
-        self.trades_path = self.out_dir / f"exit_live_trades_{date_str}.jsonl"
-        self.state_path = self.out_dir / f"exit_live_{date_str}.json"
+        self.decisions_path = self.out_dir / f"{self.file_prefix}_engine_{date_str}.jsonl"
+        self.trades_path = self.out_dir / f"{self.file_prefix}_trades_{date_str}.jsonl"
+        self.state_path = self.out_dir / f"{self.file_prefix}_{date_str}.json"
         self._decision_bytes = self.decisions_path.stat().st_size if self.decisions_path.exists() else 0
         self._decision_cap_logged = False
         self._last_persist: datetime | None = None
@@ -139,6 +141,15 @@ class LiveExitManager:
         if cleanup:
             self._cleanup_old()
         self._restore()
+
+    def update_config(self, cfg: ExitConfig) -> None:
+        next_cfg = ExitConfig.from_mapping({**asdict(cfg), "ai_mode": "off"})
+        if next_cfg == self.cfg:
+            return
+        self.cfg = next_cfg
+        force_off = self.engine.force_off
+        self.engine = ExitDecisionEngine(self.cfg)
+        self.engine.force_off = force_off
 
     # -- public ----------------------------------------------------------------------------------------
     def decide(self, code: str, name: str, now: datetime, pos: dict | None, bot_qty: int | None, price: float | None,
@@ -494,7 +505,7 @@ class LiveExitManager:
     def _cleanup_old(self) -> None:
         try:
             cutoff = (datetime.strptime(self.date_str, "%Y%m%d") - timedelta(days=DECISION_RETENTION_DAYS)).strftime("%Y%m%d")
-            for p in self.out_dir.glob("exit_live_engine_*.jsonl"):
+            for p in self.out_dir.glob(f"{self.file_prefix}_engine_*.jsonl"):
                 d = p.stem.rsplit("_", 1)[-1]
                 if d.isdigit() and len(d) == 8 and d < cutoff:
                     p.unlink()

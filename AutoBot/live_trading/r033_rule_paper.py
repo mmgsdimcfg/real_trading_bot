@@ -35,7 +35,9 @@ from r006_sell_conditions import (
     SellState,
     _with_common_exit,
     auto_sell_mode,
+    common_exit_values,
     evaluate_sell_conditions,
+    exit_engine_mode,
 )
 
 TAG = "  [RULE PAPER  ]"
@@ -156,6 +158,7 @@ def open_codes_in(path: Path, strict: bool = False) -> set[str]:
 
 
 class _RulePaperApi:
+    rule_paper = True
     """Isolated duck-typed TradingAPI implementation for virtual rule trading."""
 
     def __init__(self, runner: "RulePaperRunner", max_order_krw: float, cooldown_minutes: float) -> None:
@@ -241,6 +244,9 @@ class RulePaperRunner:
         close_only: bool = False,
         targets: frozenset[str] | None = None,
         nxt: bool = False,
+        max_positions: int = 0,
+        max_entries: int = 0,
+        daily_loss_krw: float = 0.0,
     ) -> None:
         self.out_dir = Path(out_dir)
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -251,6 +257,11 @@ class RulePaperRunner:
         self.day_close = bool(day_close)
         self.close_only = bool(close_only)
         self.targets = frozenset(targets) if targets else frozenset()
+        self.max_positions = max(0, int(max_positions or 0))
+        self.max_entries = max(0, int(max_entries or 0))
+        self.daily_loss_krw = max(0.0, float(daily_loss_krw or 0.0))
+        self._adaptive_tracker = None
+        self._adaptive_disabled = False
         # [2026-12-13] (Codex re-review) symbols another rule paper book of the day still holds: no new paper buy of them here
         # (prices / cross state / stage still go on). A callable (RulePaperGroup: the other runners' positions) or None
         self.other_book_codes: Callable[[], set[str]] | None = None
@@ -520,8 +531,7 @@ class RulePaperRunner:
             self.traded_today.discard(code)
             self.buy_state.signal_buy_bar.pop(code, None)
             return False
-        full, _open_n, _limit = max_positions_full(self.api, self.traded_today, code)
-        if full:
+        if self.max_positions > 0 and len(self.positions) >= self.max_positions:
             self.traded_today.discard(code)
             self.buy_state.signal_buy_bar.pop(code, None)
             return False
@@ -625,6 +635,8 @@ class RulePaperRunner:
         if rem <= 0:
             self.positions.pop(norm, None)
             self.traded_today.discard(norm)
+            if self._adaptive_tracker is not None:
+                self._adaptive_tracker.forget(norm, buy_time if isinstance(buy_time, datetime) else None, now)
             self.buy_state.signal_buy_bar.pop(norm, None)
             self.api._mark_trade_lock(norm, now)
             self.sell_state.recent_price_samples.pop(norm, None)
@@ -732,12 +744,15 @@ class RulePaperRunner:
                 risk=self.risk,
                 services=self._paper_sell_services(sell_services),
             )
-            evaluate_sell_conditions(sell_ctx, conditions=_paper_sell_conditions())
+            self._evaluate_paper_sell(sell_ctx, px, price_source, now, bool(nxt_tradeable))
             if norm in self.positions:
                 self._stage(norm, name, px, "held", now)
             return
 
         if self.close_only:
+            return
+        if self._paper_limit_hit(now):
+            self._stage(norm, name, px, "limit", now)
             return
         # (Codex 5th re-review) the hold first: a retry that reads the other book now restores its holdings before the check below
         if self.entry_hold is not None:
@@ -832,7 +847,93 @@ class RulePaperRunner:
             profit_giveback=((highest / entry_px - 1.0) - (px / entry_px - 1.0)) if entry_px > 0 else 0.0,
         )
         conds = tuple(c for c in _paper_sell_conditions() if c.func_name in FRAME_FREE_SELL_FUNCS)
-        evaluate_sell_conditions(sell_ctx, conditions=conds)
+        self._evaluate_paper_sell(sell_ctx, px, price_source, now, bool(nxt_tradeable), fallback_conds=conds)
+
+    def _paper_limit_hit(self, now: datetime) -> bool:
+        del now
+        if self.max_positions > 0 and len(self.positions) >= self.max_positions:
+            return True
+        if self.max_entries > 0 and self._entries_count >= self.max_entries:
+            return True
+        if self.daily_loss_krw > 0:
+            realized = float(self.api.live_state.get("realized_pnl_krw", 0.0) or 0.0)
+            if realized <= -float(self.daily_loss_krw):
+                return True
+        return False
+
+    def _get_adaptive_tracker(self):
+        if self._adaptive_disabled or exit_engine_mode() != "live" or auto_sell_mode() != "all":
+            return None
+        if self._adaptive_tracker is not None:
+            return self._adaptive_tracker
+        try:
+            from r024_adaptive_exit import adaptive_exit_config_for
+            from r037_paper_adaptive_exit import PaperAdaptiveExitTracker
+
+            cfg_ex = adaptive_exit_config_for("rule")
+            tick_dir = Path(getattr(r001, "TICK_DATA_DIR", self.out_dir.parent / "ticks"))
+            data_dir = Path(getattr(r001, "RUNTIME_DATA_DIR", self.out_dir.parent))
+            self._adaptive_tracker = PaperAdaptiveExitTracker(
+                "rule",
+                tick_dir=tick_dir,
+                data_dir=data_dir,
+                out_dir=self.out_dir,
+                date_str=self.date_str,
+                cfg=cfg_ex,
+                log=self._safe_log,
+                checkpoint_name=f"rule_{self.variant}_adaptive_{self.date_str}.json",
+                force_off=lambda c: (not self.day_close) or (bool(self.nxt_close) and bool((self.positions.get(c) or {}).get("nxt_tradeable", False))),
+            )
+        except Exception as exc:
+            self._adaptive_disabled = True
+            self._safe_log(f"{TAG} adaptive tracker init skipped ({self.variant}): {type(exc).__name__}: {exc}")
+            return None
+        return self._adaptive_tracker
+
+    def _evaluate_paper_sell(
+        self,
+        sell_ctx: SellContext,
+        px: float,
+        price_source: str,
+        now: datetime,
+        nxt_tradeable: bool,
+        fallback_conds=None,
+    ) -> None:
+        if auto_sell_mode() != "all" or exit_engine_mode() != "live":
+            evaluate_sell_conditions(sell_ctx, conditions=fallback_conds or _paper_sell_conditions())
+            return
+        # Check extra bounds (RULE_EXIT_*) before adaptive engine
+        common_conds = tuple(c for c in _with_common_exit(()) if c.func_name in ("_001_stale_live_price_guard", "_c03_common_exit_bounds"))
+        dec = evaluate_sell_conditions(sell_ctx, conditions=common_conds)
+        if dec.stopped_by is not None:
+            return
+        tracker = self._get_adaptive_tracker()
+        regular = sell_ctx.services.is_regular_session(now) if sell_ctx.services.is_regular_session else True
+        stale = sell_ctx.services.is_stale_live_price_source(price_source)
+        if tracker is None or not regular:
+            evaluate_sell_conditions(sell_ctx, conditions=fallback_conds or _paper_sell_conditions())
+            return
+        pos = sell_ctx.pos
+        held_qty = int(pos.get("quantity", 0) or 0)
+        entry_px = float(pos.get("buy_price", 0.0) or 0.0)
+        entry_ts = pos.get("buy_time") if isinstance(pos.get("buy_time"), datetime) else now
+        entry_init = int(pos.get("entry_quantity", held_qty) or held_qty)
+        act = tracker.evaluate(
+            sell_ctx.code,
+            entry_px,
+            entry_ts,
+            held_qty,
+            now,
+            None if stale else px,
+            venue="NXT" if (not regular and nxt_tradeable) else "KRX",
+            sold_qty=max(0, entry_init - held_qty),
+            peak_price=float(pos.get("highest_price") or entry_px),
+        )
+        if act is not None:
+            if self._sell_position(sell_ctx.code, act.qty, now, act.reason, price=act.price, code_name=sell_ctx.name, nxt_tradeable=nxt_tradeable):
+                tracker.mark_filled(act.key, act.qty, now)
+                return
+        # Outside frame-free conditions fallback is net stop if stale or error; adaptive handles regular session.
 
     def _feed_price(self, code: str, now: datetime, nxt_tradeable: bool) -> float | None:
         is_nxt_now = now.time() < dt_time(9, 0) or now.time() >= dt_time(15, 30)
@@ -1227,17 +1328,21 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         import r022_edge_only as r022
 
         def _build(v: str, close_only: bool) -> "RulePaperRunner":
+            lim = r001.order_limits_for("rule", live=False, cfg=cfg)
             r = RulePaperRunner(
                 out_dir=out_dir,
                 date_str=date_str,
                 variant=v,
                 log=log,
                 config=config if config is not None else _strategy_config_from_cfg(cfg),
-                max_order_krw=float(getattr(cfg, "MAX_ORDER_AMOUNT_KRW", 500_000.0) or 500_000.0),
+                max_order_krw=float(lim.get("order") or getattr(cfg, "MAX_ORDER_AMOUNT_KRW", 500_000.0) or 500_000.0),
                 cooldown_minutes=float(getattr(cfg, "TRADE_COOLDOWN_MINUTES", 0.0) or 0.0),
                 day_close=day_close,
                 close_only=close_only,
                 nxt=bool(nxt),
+                max_positions=int(lim.get("positions") or 0),
+                max_entries=int(lim.get("entries") or 0),
+                daily_loss_krw=float(lim.get("loss") or 0.0),
             )
             tick_dir = Path(getattr(cfg, "TICK_DATA_DIR", Path(out_dir).parent / "ticks")) / date_str
             r.tick_feed = r022.CollectorTickFeed(tick_dir, date_str, confirm_delay_s)

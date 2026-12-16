@@ -112,7 +112,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, vwapExitChanges, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, vwapLiveLimitChanges, parseVwapLiveSummary, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, ruleExitChanges, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_RANGE, EDGE_LIVE_LIMIT_UNIT, edgeLiveLimitChanges, edgeLiveLimitInput, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY } from '../../../shared/paper';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
@@ -751,7 +751,6 @@ export function ControlView() {
   // [2026-12-03] (user 2026-12-03) 당일 청산 (server DAY_CLOSE_ENABLED): with 매매 시간 it decides when / whether holdings close for the day
   const dayCloseSt = control.dayClose;
   const dayCloseOn = dayCloseSt ? dayCloseSt.effective !== 'false' : true;
-  const dayClosePending = !!dayCloseSt && botRun === true && dayCloseSt.running !== null && (dayCloseSt.running !== 'false') !== dayCloseOn;
   const [hoursDraft, setHoursDraft] = useState<HoursDraft | null>(null);
   const view: HoursDraft = hoursDraft ?? { mode: storedMode, sessions: storedSessions };
   const hoursMode = view.mode;
@@ -765,7 +764,6 @@ export function ControlView() {
     sessionsSame(sessions) || !dayOn
       ? closeTextOf(HOURS_METHODS.some((m) => sessions[m].after), dayOn)
       : `당일 청산 - ${HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${closeChipOf(sessions[m].after, true)}`).join(' · ')}`;
-  const closeText = closeTextWith(storedSessions, dayCloseOn);
   /** a server without the 프리 / 정규장 keys (older code): those buttons are off */
   const sessKnown = (k: TradeSession) => (k === 'after' ? !!nxt : k === 'pre' ? !!nxt?.pre : !!nxt?.regular);
   const toggleBulk = (k: TradeSession) =>
@@ -841,30 +839,27 @@ export function ControlView() {
     }
     setHoursDraft(null);
   };
-  const setDayClose = async (on: boolean) => {
-    if (!dayCloseSt || on === dayCloseOn) return;
-    const settlement = on ? '\n한국시간 20시 이후 적용 시 오늘 가상 보유분을 KRX 확정 종가로 정산합니다.' : '';
-    if (!window.confirm(`당일 청산 ${on ? '켬' : '끔'}\n\n${closeTextWith(storedSessions, on)}.${settlement}\n실행 중인 봇에는 r003 재시작 후 적용됩니다. 바꿀까요?`)) return;
-    setModeBusy(true);
-    try {
-      const r = await window.api.ctlSet({ [DAY_CLOSE_KEY]: on }, { quick: true });
-      const rejection = r.data?.rejected?.[DAY_CLOSE_KEY];
-      if (!r.ok || rejection) {
-        window.alert(`당일 청산 설정을 바꾸지 못했습니다: ${rejection || r.error || '알 수 없는 오류'}`);
-        return;
-      }
-      if (r.data?.paper_closed !== undefined) {
-        window.alert(`가상 보유 ${r.data.paper_closed}건을 오늘 KRX 확정 종가로 정산했습니다.`);
-      }
-      bumpHistory();
-    } finally {
-      setModeBusy(false);
-    }
+  const ruleLimits = control.strategyLimits?.rule;
+  const edgeLimitPair = control.strategyLimits?.edge ?? (control.edgeLiveLimits ? { live: control.edgeLiveLimits, paper: null } : undefined);
+  const vwapLimitPair = control.strategyLimits?.vwap ?? (vwapLimits ? { live: vwapLimits, paper: null } : undefined);
+  const ruleLiveSummary = parseRuleLiveSummary(st);
+  const rulePaperSummary = parsePaperSummary(st, 'rule');
+  const edgePaperSummary = parsePaperSummary(st, 'edge');
+  const vwapPaperSummary = parsePaperSummary(st, 'vwap');
+  const sellStateOf = (s: ControlStrategy): StrategySellState => {
+    const ss = control.strategySell?.[s];
+    return { mode: ss?.mode ?? control.autoSell ?? null, scope: ss?.scope ?? control.autoSellScope ?? null, dayClose: ss?.dayClose ?? control.dayClose ?? null };
   };
-  /** [2026-12-04] the 매매 시간 section of a method card ([2026-12-09] 프리 | 정규장 | 애프터) */
+  const sellModeVal = (s: ControlStrategy): AutoSellMode => autoSellOf(sellStateOf(s).mode?.effective);
+  const dayCloseVal = (s: ControlStrategy): boolean => {
+    const dc = sellStateOf(s).dayClose;
+    return dc ? dc.effective !== 'false' : true;
+  };
+  const hasPerStrategySell = !!control.strategySell?.edge?.mode && !!control.strategySell?.vwap?.mode;
   const hoursRow = (m: NxtMethod) => {
     const s = view.sessions[m];
-    const chip = closeChipOf(s.after, dayCloseOn);
+    const dcOn = dayCloseVal(m);
+    const chip = closeChipOf(s.after, dcOn);
     const run = hoursRunningOf(m);
     const off = busy || !connected || modeBusy || !nxt || hoursMode === 'bulk';
     const changed = !!hoursDraft && !sameSessions(s, storedSessions[m]);
@@ -887,34 +882,6 @@ export function ControlView() {
         </div>
       </div>
     );
-  };
-  // [2026-11-12] AUTO_SELL_MODE: which sells the bot makes by itself (all / only the net -2% stop / none)
-  const autoSell = control.autoSell;
-  const autoSellMode = autoSellOf(autoSell?.effective);
-  const autoSellRunning = autoSellOf(autoSell?.running ?? autoSell?.effective);
-  const autoSellPending = !!autoSell && autoSell.running !== null && (autoSell.pending || autoSellRunning !== autoSellMode);
-  const setAutoSell = async (next: AutoSellMode) => {
-    if (next === autoSellMode) return;
-    // [2026-11-25] Edge AI live orders need the full automatic sells (the server refuses it too)
-    if (next !== 'all' && control.edgeLive?.effective === 'true') {
-      window.alert('Edge AI 실제 매매가 켜져 있어 자동 매도를 바꿀 수 없습니다.\n먼저 Edge AI 매매의 "실제 매매"를 끈 뒤 바꾸세요.');
-      return;
-    }
-    const text =
-      next === 'all'
-        ? `봇이 익절·트레일링·손절을 자동으로 하고, ${closeText}.\n서버 EXIT_ENGINE_MODE=live(기본)이면 적응형 청산 엔진(분할 익절·고점 되돌림·손절·15:15 청산 - NXT 종목은 프리/애프터 설정 시 19:59 기준)이 매도를 판정합니다.`
-        : next === 'stop_only'
-          ? '봇은 수수료+거래세 포함 순손익 -2% 손절만 자동으로 매도합니다.\n익절·트레일링·당일 청산은 하지 않으므로 직접 매도해야 하고, 팔지 않으면 다음 날로 넘어갑니다.'
-          : '봇은 어떤 매도도 하지 않습니다(손절 포함). 모든 매도를 직접 해야 하고, 팔지 않으면 다음 날로 넘어갑니다.';
-    const edgeNote = control.edgeLive ? `\n\n단, ${edgeLiveExitNote(closeTextOf(hoursOf('edge'), dayCloseOn))}` : '';
-    if (!window.confirm(`자동 매도: ${AUTO_SELL_KO[next]}\n\n${text}${edgeNote}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
-    setModeBusy(true);
-    try {
-      const r = await window.api.ctlSet({ [AUTO_SELL_KEY]: next }, { quick: true });
-      if (!r.ok) window.alert(`자동 매도 설정을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
-    } finally {
-      setModeBusy(false);
-    }
   };
   // [2026-11-23] EDGE_ONLY_LOG_ONLY (user 2026-11-23: paper trading that is on should paper-buy): the checkbox beside 매매 방식
   // switches the new paper buys on / off; off = candidates are recorded only (the server default since 2026-11-20)
@@ -951,7 +918,7 @@ export function ControlView() {
     if (unit.locked) return unit.locked;
     if (unit.mode !== 'live' || unit.method === 'rule' || unit.switchOn !== false) return '';
     if (unit.method === 'edge' && modelNotPromoted) return '승격된 Edge AI 모델이 필요합니다';
-    return autoSellMode === 'all' ? '' : '자동 매도를 전체 자동으로 설정해야 합니다';
+    return sellModeVal(unit.method) === 'all' ? '' : `${CONTROL_STRATEGY_KO[unit.method]} 자동 매도를 전체 자동으로 설정해야 합니다`;
   };
   const methodControlsDisabled = busy || !connected || modeBusy || methodLocked;
   const modeOption = (key: UnitKey) => {
@@ -966,26 +933,6 @@ export function ControlView() {
         if (unit && unit.switchOn === false && !disabled) setUnit(unit, true);
       },
     };
-  };
-  // [2026-11-13] AUTO_SELL_SCOPE: the automatic sells sell only what the bot bought / the whole holding (hand-bought included)
-  const sellScope = control.autoSellScope;
-  const sellScopeMode = autoSellScopeOf(sellScope?.effective);
-  const sellScopeRunning = autoSellScopeOf(sellScope?.running ?? sellScope?.effective);
-  const sellScopePending = !!sellScope && sellScope.running !== null && (sellScope.pending || sellScopeRunning !== sellScopeMode);
-  const setSellScope = async (next: AutoSellScope) => {
-    if (next === sellScopeMode) return;
-    const text =
-      next === 'all'
-        ? '봇이 관리하는 종목(오늘 감시목록에 있고 오늘 매수된 종목)은 계좌 수량 전부를 자동 매도합니다.\nMTS 등으로 직접 매수한 수량도 함께 팔립니다.'
-        : '봇이 매수한 수량만 자동 매도합니다.\n같은 종목을 MTS 등으로 더 샀으면 봇 수량만 팔고 직접 매수분은 남기며, 전부 직접 매수한 종목은 매도 평가를 하지 않습니다.';
-    if (!window.confirm(`자동 매도 대상: ${AUTO_SELL_SCOPE_KO[next]}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
-    setModeBusy(true);
-    try {
-      const r = await window.api.ctlSet({ [AUTO_SELL_SCOPE_KEY]: next }, { quick: true });
-      if (!r.ok) window.alert(`자동 매도 대상을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
-    } finally {
-      setModeBusy(false);
-    }
   };
   const profile = mode?.profile ?? ((st?.risk_profile as RiskProfile) || 'neutral');
   const btn = serviceButtons(st, busy || !connected, botRun);
@@ -1417,7 +1364,10 @@ export function ControlView() {
             {sessionButtons(bulkValue, busy || !connected || modeBusy || !nxt || hoursMode === 'each', toggleBulk, hoursMode === 'each' ? ' dis' : '', '세 방식 모두')}
           </div>
           <div className="muted small tm-hours-note">
-            <p>{viewSame ? `${sessionsKo(view.sessions.rule)} 매매` : HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${sessionsKo(view.sessions[m])}`).join(' · ')} · {closeTextWith(view.sessions, dayCloseOn)}</p>
+            <p>
+              {viewSame ? `${sessionsKo(view.sessions.rule)} 매매` : HOURS_METHODS.map((m) => `${METHOD_HOURS_KO[m]} ${sessionsKo(view.sessions[m])}`).join(' · ')} ·{' '}
+              {HOURS_METHODS.some((m) => dayCloseVal(m) !== dayCloseVal('rule')) ? '당일 청산은 방식별 매도 설정 적용' : closeTextWith(view.sessions, dayCloseOn)}
+            </p>
             <p>매매 방식은 r003 정지 중에 변경할 수 있으며, 다음 시작부터 적용됩니다.</p>
             <p>방식별 분리 대상은 규칙 = Select, Edge AI = EdgeAI, VWAP = VWAP입니다. 실전과 가상은 장 마감 선별에서 구성한 방식별 대상을 사용합니다.</p>
             {hoursPending && <span className="badge-warn">→ r003 재시작 후 적용 (방식별 매매 시간)</span>}
@@ -1491,31 +1441,43 @@ export function ControlView() {
                   )}
                   <div className="tm-sec">
                     <div className="tm-lab">
-                      청산 방식 <i>기본 엔진 · 자동 매도 설정에 따름</i>
+                      청산 방식 <i>기본 엔진 · 규칙 매매 매도 설정에 따름</i>
                     </div>
-                    <div className="tm-inset" title={RULE_EXIT_DEFAULT_TITLE}>
-                      <div className="tm-inset-t">
-                        <i className={`sdot ${autoSellMode === 'all' ? 'ok' : 'warn'}`} />
-                        {RULE_EXIT_CHIPS[autoSellMode].title}
-                      </div>
-                      <div className="chips">
-                        {RULE_EXIT_CHIPS[autoSellMode].chips.map(([label, v]) => [label, label === '당일 청산' ? closeChipOf(hoursOf('rule'), dayCloseOn) : label === '강제 청산' && (hoursOf('rule') || !dayCloseOn) ? (dayCloseOn ? '15:15 (NXT 종목 제외)' : '안 함') : v] as [string, string?]).map(([label, val]) => (
-                          <span key={label + (val || '')} className="chip">
-                            {label}
-                            {val && <b className={val.startsWith('-') ? 'dn' : val.startsWith('+') ? 'up' : ''}>{val}</b>}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+                    <AdaptiveExitBox
+                      strategy="rule"
+                      st={control.adaptiveExit?.rule}
+                      sellMode={sellModeVal('rule')}
+                      hoursAll={hoursOf('rule')}
+                      dayCloseOn={dayCloseVal('rule')}
+                      disabled={busy || !connected || modeBusy}
+                    />
                   </div>
                   {control.ruleExit && (
                     <div className="tm-sec">
                       <div className="tm-lab">
                         추가 기준 <i>빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
                       </div>
-                      <RuleExitEdit st={control.ruleExit} disabled={busy || !connected || modeBusy} />
+                      <RuleExitEdit strategy="rule" st={control.ruleExit} disabled={busy || !connected || modeBusy} />
                     </div>
                   )}
+                  <OrderLimitsBox
+                    strategy="rule"
+                    liveMode={rulesOn || (!rulePaperOn && rulesRunning)}
+                    pair={ruleLimits}
+                    statusSummary={rulesOn || (!rulePaperOn && rulesRunning) ? ruleLiveSummary : rulePaperSummary}
+                    disabled={busy || !connected || modeBusy}
+                  />
+                  <StrategySellBox
+                    strategy="rule"
+                    sell={sellStateOf('rule')}
+                    hoursAll={hoursOf('rule')}
+                    edgeLiveOn={liveOn}
+                    vwapLiveOn={vwapLiveOn}
+                    hasPerStrategySell={hasPerStrategySell}
+                    edgeSellNote={control.edgeLive ? edgeLiveExitNote(closeTextOf(hoursOf('edge'), dayCloseVal('edge'))) : undefined}
+                    disabled={busy || !connected || modeBusy || !strategy}
+                    onChanged={bumpHistory}
+                  />
                 </div>
                 <div className="tm-detail-footer">
                   {hoursRow('rule')}
@@ -1605,41 +1567,53 @@ export function ControlView() {
                       )}
                     </div>
                   )}
-                  {(paperOn || liveHeld || liveRunning) && (
+                  <div className="tm-sec">
+                    <div className="tm-lab">
+                      청산 방식 <i>기본 엔진 · Edge AI 매도 설정에 따름</i>
+                    </div>
+                    <AdaptiveExitBox
+                      strategy="edge"
+                      st={control.adaptiveExit?.edge}
+                      sellMode={sellModeVal('edge')}
+                      hoursAll={hoursOf('edge')}
+                      dayCloseOn={dayCloseVal('edge')}
+                      disabled={busy || !connected || modeBusy}
+                      fallbackNode={<EdgeExitLearned model={edgeModel} />}
+                    />
+                    {control.adaptiveExit?.edge && <EdgeExitLearned model={edgeModel} />}
+                  </div>
+                  {control.edgeExit && (
                     <div className="tm-sec">
-                      <div className="tm-lab">청산 방식</div>
-                      <EdgeExitLearned model={edgeModel} />
+                      <div className="tm-lab">
+                        추가 기준 <i>빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
+                      </div>
+                      <RuleExitEdit strategy="edge" st={control.edgeExit} disabled={busy || !connected || modeBusy} />
                     </div>
                   )}
-                  {paperOn && (
-                    <div className="tm-sec">
-                      {(liveOn || liveRunning) && liveLimits && (
-                        <>
-                          <div className="tm-lab">
-                            실제 주문 한도 <i>한도에 닿으면 그날 Edge 신규 매수 중단</i>
-                          </div>
-                          <EdgeLiveLimitsEdit
-                            st={liveLimits}
-                            disabled={busy || !connected || modeBusy}
-                            status={
-                              liveSummary && (
-                                <span className={liveSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="Edge AI 실제 매매의 오늘 현황 (서버 체결 장부 기준, 상태 조회 때마다 갱신)">
-                                  현황: {edgeLiveSummaryText(liveSummary, liveLimits.entries.running ?? liveLimits.entries.effective)}
-                                </span>
-                              )
-                            }
-                          />
-                        </>
-                      )}
-                      {liveSummary && !((liveOn || liveRunning) && liveLimits) && (liveSummary.held.length > 0 || liveSummary.openBuys.length > 0) && (
-                        <div className="tm-notes">
-                          <span className={liveSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="Edge AI 실제 매매의 오늘 현황 (서버 체결 장부 기준, 상태 조회 때마다 갱신)">
-                            현황: {edgeLiveSummaryText(liveSummary, liveLimits ? liveLimits.entries.running ?? liveLimits.entries.effective : null)}
-                          </span>
-                        </div>
-                      )}
+                  <OrderLimitsBox
+                    strategy="edge"
+                    liveMode={liveOn || liveRunning}
+                    pair={edgeLimitPair}
+                    statusSummary={liveOn || liveRunning ? liveSummary : edgePaperSummary}
+                    disabled={busy || !connected || modeBusy}
+                  />
+                  {liveSummary && !(liveOn || liveRunning) && (liveSummary.held.length > 0 || liveSummary.openBuys.length > 0) && (
+                    <div className="tm-notes">
+                      <span className={liveSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="Edge AI 실제 매매의 남아 있는 오늘 현황 (서버 체결 장부 기준)">
+                        실제 매매 현황: {edgeLiveSummaryText(liveSummary, liveLimits ? liveLimits.entries.running ?? liveLimits.entries.effective : null)}
+                      </span>
                     </div>
                   )}
+                  <StrategySellBox
+                    strategy="edge"
+                    sell={sellStateOf('edge')}
+                    hoursAll={hoursOf('edge')}
+                    edgeLiveOn={liveOn}
+                    vwapLiveOn={vwapLiveOn}
+                    hasPerStrategySell={hasPerStrategySell}
+                    disabled={busy || !connected || modeBusy || !strategy}
+                    onChanged={bumpHistory}
+                  />
                 </div>
                 <div className="tm-detail-footer">
                   {hoursRow('edge')}
@@ -1697,12 +1671,30 @@ export function ControlView() {
                       )}
                     </div>
                   )}
-                  {control.vwapExit && (
+                  <div className="tm-sec">
+                    <div className="tm-lab">
+                      청산 방식 <i>{control.adaptiveExit?.vwap ? '기본 엔진 · VWAP 매도 설정에 따름' : `먼저 닿는 것 · 남으면 ${closeChipOf(hoursOf('vwap'), dayCloseVal('vwap')) === '안 함' ? '다음 날에도 관리' : `당일 청산 ${closeChipOf(hoursOf('vwap'), dayCloseVal('vwap'))}`}`}</i>
+                    </div>
+                    {control.adaptiveExit?.vwap && (
+                      <AdaptiveExitBox
+                        strategy="vwap"
+                        st={control.adaptiveExit.vwap}
+                        sellMode={sellModeVal('vwap')}
+                        hoursAll={hoursOf('vwap')}
+                        dayCloseOn={dayCloseVal('vwap')}
+                        disabled={busy || !connected || modeBusy}
+                      />
+                    )}
+                    {!control.adaptiveExit?.vwap && control.vwapExit && (
+                      <RuleExitEdit strategy="vwap" st={control.vwapExit} allowZero={false} disabled={busy || !connected || modeBusy} />
+                    )}
+                  </div>
+                  {control.adaptiveExit?.vwap && control.vwapExit && (
                     <div className="tm-sec">
                       <div className="tm-lab">
-                        청산 방식 <i>먼저 닿는 것 · 남으면 {closeChipOf(hoursOf('vwap'), dayCloseOn) === '안 함' ? '다음 날에도 관리' : `당일 청산 ${closeChipOf(hoursOf('vwap'), dayCloseOn)}`}</i>
+                        추가 기준 <i>빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
                       </div>
-                      <RuleExitEdit st={control.vwapExit} vwap disabled={busy || !connected || modeBusy} />
+                      <RuleExitEdit strategy="vwap" st={control.vwapExit} allowZero disabled={busy || !connected || modeBusy} />
                     </div>
                   )}
                   <div className="tm-sec">
@@ -1719,41 +1711,35 @@ export function ControlView() {
                       ))}
                     </div>
                   </div>
-                  {vwapOn && (vwapLiveOn || vwapLiveRunning) && vwapLimits && (
-                    <div className="tm-sec">
-                      {(vwapLiveOn || vwapLiveRunning) && vwapLimits && (
-                        <>
-                          <div className="tm-lab">
-                            실제 주문 한도 <i>한도에 닿으면 그날 VWAP 신규 매수 중단</i>
-                          </div>
-                          <EdgeLiveLimitsEdit
-                            st={vwapLimits}
-                            vwap
-                            disabled={busy || !connected || modeBusy}
-                            status={
-                              vwapSummary && (
-                                <span className={vwapSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="VWAP 매매 실제 매매의 오늘 현황 (서버 체결 장부 기준)">
-                                  현황: {edgeLiveSummaryText(vwapSummary, vwapLimits.entries.running ?? vwapLimits.entries.effective)}
-                                </span>
-                              )
-                            }
-                          />
-                        </>
-                      )}
-                    </div>
-                  )}
+                  <OrderLimitsBox
+                    strategy="vwap"
+                    liveMode={vwapLiveOn || vwapLiveRunning}
+                    pair={vwapLimitPair}
+                    statusSummary={vwapLiveOn || vwapLiveRunning ? vwapSummary : vwapPaperSummary}
+                    disabled={busy || !connected || modeBusy}
+                  />
                   {vwapPending && (
                     <div className="tm-notes">
                       <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapMode.running === 'paper' ? '켜짐' : '꺼짐'})</span>
                     </div>
                   )}
-                  {vwapSummary && !((vwapLiveOn || vwapLiveRunning) && vwapLimits) && (vwapSummary.held.length > 0 || vwapSummary.openBuys.length > 0) && (
+                  {vwapSummary && !(vwapLiveOn || vwapLiveRunning) && (vwapSummary.held.length > 0 || vwapSummary.openBuys.length > 0) && (
                     <div className="tm-notes">
-                      <span className={vwapSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="VWAP 매매 실제 매매의 오늘 현황 (서버 체결 장부 기준)">
-                        현황: {edgeLiveSummaryText(vwapSummary, vwapLimits ? vwapLimits.entries.running ?? vwapLimits.entries.effective : null)}
+                      <span className={vwapSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="VWAP 매매 실제 매매의 남아 있는 오늘 현황 (서버 체결 장부 기준)">
+                        실제 매매 현황: {edgeLiveSummaryText(vwapSummary, vwapLimits ? vwapLimits.entries.running ?? vwapLimits.entries.effective : null)}
                       </span>
                     </div>
                   )}
+                  <StrategySellBox
+                    strategy="vwap"
+                    sell={sellStateOf('vwap')}
+                    hoursAll={hoursOf('vwap')}
+                    edgeLiveOn={liveOn}
+                    vwapLiveOn={vwapLiveOn}
+                    hasPerStrategySell={hasPerStrategySell}
+                    disabled={busy || !connected || modeBusy || !strategy}
+                    onChanged={bumpHistory}
+                  />
                 </div>
                 <div className="tm-detail-footer">
                   {hoursRow('vwap')}
@@ -1790,80 +1776,53 @@ export function ControlView() {
                 </div>
                 <div className="tm-sec">
                   <div className="tm-lab">청산 방식</div>
-                  <EdgeExitLearned model={edgeModel} />
+                  <AdaptiveExitBox
+                    strategy="edge"
+                    st={control.adaptiveExit?.edge}
+                    sellMode={sellModeVal('edge')}
+                    hoursAll={hoursOf('edge')}
+                    dayCloseOn={dayCloseVal('edge')}
+                    disabled={busy || !connected || modeBusy}
+                    fallbackNode={<EdgeExitLearned model={edgeModel} />}
+                  />
+                  {control.adaptiveExit?.edge && <EdgeExitLearned model={edgeModel} />}
                 </div>
+                {control.edgeExit && (
+                  <div className="tm-sec">
+                    <div className="tm-lab">추가 기준</div>
+                    <RuleExitEdit strategy="edge" st={control.edgeExit} disabled={busy || !connected || modeBusy} />
+                  </div>
+                )}
+                <StrategySellBox
+                  strategy="edge"
+                  sell={sellStateOf('edge')}
+                  hoursAll={hoursOf('edge')}
+                  edgeLiveOn
+                  vwapLiveOn={vwapLiveOn}
+                  hasPerStrategySell={hasPerStrategySell}
+                  disabled={busy || !connected || modeBusy || !strategy}
+                  onChanged={bumpHistory}
+                />
               </div>
             )}
           </div>
         )}
-        <div className="tm-grid tm-grid-low">
-          <div className="tm-card">
-            <div className="tm-top">
-              <Ico n="sell" />
-              <div className="tm-name">
-                <b>매도 설정</b>
-                <span>자동 매도 범위와 대상 · 당일 청산</span>
-              </div>
+        {!normalMode && tradeMode !== 'edge' && (
+          <div className="tm-grid tm-grid-low">
+            <div className="tm-card">
+              <StrategySellBox
+                strategy="rule"
+                sell={sellStateOf('rule')}
+                hoursAll={hoursOf('rule')}
+                edgeLiveOn={liveOn}
+                vwapLiveOn={vwapLiveOn}
+                hasPerStrategySell={hasPerStrategySell}
+                disabled={busy || !connected || modeBusy || !strategy}
+                onChanged={bumpHistory}
+              />
             </div>
-            <div className="sel-grid">
-              {/* [2026-11-12] automatic sells: everything / only the net -2% stop / none (the user sells by hand) */}
-              <label
-                className="sel-field"
-                title="r003 재시작 후 적용됩니다. '손절만'은 수수료+거래세 포함 순손익 -2%에서만 자동 매도하고, '끔'은 봇이 어떤 매도도 하지 않습니다. 두 경우 모두 당일 청산을 하지 않습니다."
-              >
-                <span>자동 매도</span>
-                <select value={autoSellMode} disabled={busy || !autoSell || !connected || modeBusy} onChange={(e) => void setAutoSell(e.target.value as AutoSellMode)}>
-                  {AUTO_SELL_MODES.map((m) => (
-                    <option key={m} value={m}>
-                      {AUTO_SELL_KO[m]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {/* [2026-11-13] which quantity the automatic sells may sell: the bot's own buys only / hand-bought (MTS) shares too */}
-              {sellScope && (
-                <label
-                  className="sel-field"
-                  title="r003 재시작 후 적용됩니다. '봇 매수분만'은 봇이 매수한 수량만 자동 매도하고 MTS 등으로 직접 매수한 수량은 남깁니다. '직접 매수분 포함'은 봇이 관리하는 종목의 계좌 수량 전부를 매도합니다. 어느 쪽이든 전일 이월·감시목록 밖 보유분은 매도하지 않습니다."
-                >
-                  <span>자동 매도 대상</span>
-                  <select value={sellScopeMode} disabled={busy || !connected || modeBusy || autoSellMode === 'off'} onChange={(e) => void setSellScope(e.target.value as AutoSellScope)}>
-                    {AUTO_SELL_SCOPES.map((m) => (
-                      <option key={m} value={m}>
-                        {AUTO_SELL_SCOPE_KO[m]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label className="sel-field" title={dayCloseSt ? closeTextWith(storedSessions, dayCloseOn) : '당일 청산 설정을 사용하려면 서버 코드를 갱신하세요.'}>
-                <span>당일 청산</span>
-                <select value={dayCloseSt ? String(dayCloseOn) : ''} disabled={busy || !connected || modeBusy || !dayCloseSt} onChange={(e) => void setDayClose(e.target.value === 'true')}>
-                  {!dayCloseSt && <option value="">-</option>}
-                  <option value="true">켬</option>
-                  <option value="false">끔</option>
-                </select>
-                {dayClosePending && <span className="badge-warn">→ r003 재시작 후 적용</span>}
-              </label>
-            </div>
-            {((autoSell && (autoSellPending || autoSellMode !== 'all')) || (!autoSell && strategy) || (sellScope && (sellScopePending || sellScopeMode === 'all'))) && (
-              <div className="tm-notes">
-                {autoSell ? (
-                  (autoSellPending || autoSellMode !== 'all') && (
-                    <span className="badge-warn">{autoSellPending ? `→ r003 재시작 후 적용 (실행 중: ${AUTO_SELL_KO[autoSellRunning]})` : '매도는 직접 해야 합니다 (당일 청산 없음)'}</span>
-                  )
-                ) : (
-                  strategy && <span className="muted small">자동 매도 선택은 서버 코드 갱신 후 쓸 수 있습니다</span>
-                )}
-                {sellScope && (sellScopePending || sellScopeMode === 'all') && (
-                  <span className={sellScopePending ? 'badge-warn' : 'muted small'}>
-                    {sellScopePending ? `→ r003 재시작 후 적용 (실행 중: ${AUTO_SELL_SCOPE_KO[sellScopeRunning]})` : '직접 매수한 수량도 자동 매도됩니다'}
-                  </span>
-                )}
-              </div>
-            )}
           </div>
-        </div>
+        )}
       </section>
 
       <section className="card">
@@ -2156,8 +2115,8 @@ const RULE_VARIANT_SHORT: Record<RuleVariant, string> = { normal: '지금까지�
 /** [2026-12-03] how holdings end the day under the stored 매매 시간 + 당일 청산 (for the exit dialogs) */
 function useCloseText(m: NxtMethod): string {
   const control = useStore((s) => s.control);
-  // [2026-12-04] the method's own 매매 시간
-  return closeTextOf(methodNxtOn(control.nxt, m), control.dayClose ? control.dayClose.effective !== 'false' : true);
+  const dc = control.strategySell?.[m]?.dayClose ?? control.dayClose;
+  return closeTextOf(methodNxtOn(control.nxt, m), dc ? dc.effective !== 'false' : true);
 }
 
 /** [2026-12-06] the Edge AI exits in use, read only (user 2026-12-06: the hand-set values are deleted, the learned ones are used): the
@@ -2208,17 +2167,179 @@ const RULE_EXIT_CHIPS: Record<AutoSellMode, { title: string; chips: [string, str
   off: { title: '자동 청산 없음 (자동 매도 = 끔)', chips: [['모든 매도를 직접']] },
 };
 const RULE_EXIT_DEFAULT_TITLE =
-  '규칙 매매 보유분의 기본 청산 방식 (아래 매도 설정의 자동 매도에 따름).\n' +
-  '전체 자동: 서버 EXIT_ENGINE_MODE=live(기본)이면 적응형 청산 엔진이 판정 - 급등 / 일반 레짐 구분, 분할 익절, 고점 되돌림 2단계 트레일링, ' +
-  '올리기만 하는 손절, 시간 손절, 15:15 강제 청산. 엔진을 끈 서버는 기존 다단계 규칙(1차 분할 익절 +3% / 트레일링 / ATR·하드 손절 -3.5%). ' +
-  '당일 청산 15:20 (NXT 운용 시 NXT 종목은 19:59).\n손절만: 수수료 + 거래세 포함 순손익 -2% 에서만 매도. 끔: 자동 매도 없음.\n' +
-  '"추가 기준"에 값을 넣으면 이 기본 청산에 더해, 먼저 닿는 쪽에서 잔량 전부를 매도합니다.';
+  '기본 청산 방식 (해당 전략 매도 설정의 자동 매도에 따름). ' +
+  '전체 자동: 적응형 청산 엔진(분할 익절·고점 되돌림 트레일링·올리기만 하는 손절·시간 손절·15:15 강제 청산). ' +
+  '손절만: 비용 포함 순손익 -2% 에서만 매도. 끔: 자동 매도 없음.';
+const ADAPTIVE_DEFAULT_TITLE =
+  '적응형 청산 엔진 (r024): 급등 / 일반 레짐 구분, 3단계 분할 익절, 고점 되돌림 2단계 트레일링, 올리기만 하는 손절, 시간 손절, 15:15 강제 청산.\n' +
+  '자동 매도가 전체 자동일 때 작동하며, 익절 3단계·손절 최소/최대(%) 값을 전략별로 직접 설정할 수 있습니다. r003 재시작 후 적용.';
 
-/** [2026-11-25] the rule strategy's own exit bounds (server r001 RULE_EXIT_TP_PCT / RULE_EXIT_SL_PCT / RULE_EXIT_HORIZON_MIN, r006
- *  _c03_common_exit_bounds): an empty box = 0 = that bound is not applied. The rule exits stay; a set bound reached first sells all */
-/** [2026-11-27] `vwap`: the VWAP trade's exits (server VWAP_TRADE_TP_PCT / SL_PCT / HORIZON_MIN) - all three required (> 0) */
-function RuleExitEdit({ st, disabled, vwap = false }: { st: PaperExitState; disabled: boolean; vwap?: boolean }) {
-  const closeText = useCloseText(vwap ? 'vwap' : 'rule');
+function AdaptiveExitBox({
+  strategy,
+  st,
+  sellMode,
+  hoursAll,
+  dayCloseOn,
+  disabled,
+  fallbackNode,
+}: {
+  strategy: ControlStrategy;
+  st: AdaptiveExitState | undefined;
+  sellMode: AutoSellMode;
+  hoursAll: boolean;
+  dayCloseOn: boolean;
+  disabled: boolean;
+  fallbackNode?: ReactNode;
+}) {
+  const fromState = (): Record<AdaptiveExitField, string> =>
+    Object.fromEntries(ADAPTIVE_EXIT_FIELDS.map((f) => [f, st ? String(st[f].effective) : ''])) as Record<AdaptiveExitField, string>;
+  const [text, setText] = useState(fromState);
+  const [saving, setSaving] = useState(false);
+  const stKey = st ? ADAPTIVE_EXIT_FIELDS.map((f) => st[f].effective).join(',') : '';
+  useEffect(() => setText(fromState()), [strategy, stKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (sellMode !== 'all') {
+    const info = RULE_EXIT_CHIPS[sellMode];
+    return (
+      <div className="tm-inset" title={ADAPTIVE_DEFAULT_TITLE}>
+        <div className="tm-inset-t">
+          <i className="sdot warn" />
+          {info.title}
+        </div>
+        <div className="chips">
+          {info.chips.map(([label, val]) => (
+            <span key={label + (val || '')} className="chip">
+              {label}
+              {val && <b className={val.startsWith('-') ? 'dn' : val.startsWith('+') ? 'up' : ''}>{val}</b>}
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (!st) {
+    if (fallbackNode) return <>{fallbackNode}</>;
+    const info = RULE_EXIT_CHIPS.all;
+    return (
+      <div className="tm-inset" title={RULE_EXIT_DEFAULT_TITLE}>
+        <div className="tm-inset-t">
+          <i className="sdot ok" />
+          {info.title}
+        </div>
+        <div className="chips">
+          {info.chips
+            .map(([label, v]) => [label, label === '당일 청산' ? closeChipOf(hoursAll, dayCloseOn) : label === '강제 청산' && (hoursAll || !dayCloseOn) ? (dayCloseOn ? '15:15 (NXT 종목 제외)' : '안 함') : v] as [string, string?])
+            .map(([label, val]) => (
+              <span key={label + (val || '')} className="chip">
+                {label}
+                {val && <b className={val.startsWith('-') ? 'dn' : val.startsWith('+') ? 'up' : ''}>{val}</b>}
+              </span>
+            ))}
+        </div>
+      </div>
+    );
+  }
+
+  const vals = Object.fromEntries(ADAPTIVE_EXIT_FIELDS.map((f) => [f, adaptiveExitInput(text[f])])) as Record<AdaptiveExitField, number | null>;
+  const err = adaptiveExitError(vals);
+  const changed = !err && ADAPTIVE_EXIT_FIELDS.some((f) => vals[f] !== st[f].effective);
+  const pending = ADAPTIVE_EXIT_FIELDS.some((f) => st[f].running !== null && (st[f].pending || st[f].running !== st[f].effective));
+  const save = async () => {
+    if (!changed || err) return;
+    const v = vals as Record<AdaptiveExitField, number>;
+    const ask =
+      `${CONTROL_STRATEGY_KO[strategy]} 적응형 청산 엔진 기준\n\n` +
+      `일반 분할 익절: +${v.tpNormal1}% / +${v.tpNormal2}% / +${v.tpNormal3}%\n` +
+      `급등 분할 익절: +${v.tpSurge1}% / +${v.tpSurge2}% / +${v.tpSurge3}%\n` +
+      `손절 범위: -${v.slMin}% ~ -${v.slMax}%\n\n` +
+      `r003 재시작 후부터 적용됩니다. 바꿀까요?`;
+    if (!window.confirm(ask)) return;
+    setSaving(true);
+    try {
+      const r = await window.api.ctlSet(adaptiveExitChanges(strategy, v), { quick: true });
+      if (!r.ok || Object.keys(r.data?.rejected || {}).length) {
+        window.alert(`${CONTROL_STRATEGY_KO[strategy]} 적응형 청산 설정을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  const numField = (f: AdaptiveExitField, kind: 'tp' | 'sl', label: string, sign: string) => (
+    <ExitField kind={kind} label={label} sign={sign} unit="%" bad={vals[f] === null} has={text[f].trim() !== ''}>
+      <input
+        type="text"
+        inputMode="decimal"
+        value={text[f]}
+        disabled={disabled || saving}
+        aria-invalid={vals[f] === null}
+        onChange={(e) => setText((t) => ({ ...t, [f]: e.target.value }))}
+        onKeyDown={(e) => e.key === 'Enter' && void save()}
+      />
+    </ExitField>
+  );
+  const closeChip = closeChipOf(hoursAll, dayCloseOn);
+  const forceChip = hoursAll || !dayCloseOn ? (dayCloseOn ? '15:15 (NXT 종목 제외)' : '안 함') : '15:15';
+  return (
+    <div className="tm-inset ax-box" title={ADAPTIVE_DEFAULT_TITLE}>
+      <div className="tm-inset-t">
+        <i className="sdot ok" />
+        적응형 청산 엔진
+      </div>
+      <div className="ax-group">
+        <span className="ax-glab">분할 익절 · 일반</span>
+        <div className="ax-3col">
+          {numField('tpNormal1', 'tp', '1차', '+')}
+          {numField('tpNormal2', 'tp', '2차', '+')}
+          {numField('tpNormal3', 'tp', '3차', '+')}
+        </div>
+      </div>
+      <div className="ax-group">
+        <span className="ax-glab">분할 익절 · 급등</span>
+        <div className="ax-3col">
+          {numField('tpSurge1', 'tp', '1차', '+')}
+          {numField('tpSurge2', 'tp', '2차', '+')}
+          {numField('tpSurge3', 'tp', '3차', '+')}
+        </div>
+      </div>
+      <div className="ax-group">
+        <span className="ax-glab">손절 범위</span>
+        <div className="ax-sl-row">
+          {numField('slMin', 'sl', '최소', '−')}
+          {numField('slMax', 'sl', '최대', '−')}
+          <button type="button" className="xf-apply" disabled={disabled || saving || !changed || !!err} onClick={() => void save()}>
+            적용
+          </button>
+        </div>
+      </div>
+      {(changed || err || pending) && (
+        <div className="tm-notes">
+          {err && <span className="badge-warn">{err}</span>}
+          {!err && changed && <span className="dirty-note">변경 사항이 있습니다 · 적용을 눌러 저장</span>}
+          {pending && (
+            <span className="badge-warn">
+              → r003 재시작 후 적용 (실행 중: 일반 +{(st.tpNormal1.running ?? st.tpNormal1.effective)}/+{(st.tpNormal2.running ?? st.tpNormal2.effective)}/+{(st.tpNormal3.running ?? st.tpNormal3.effective)}% · 손절 −{(st.slMin.running ?? st.slMin.effective)}~−{(st.slMax.running ?? st.slMax.effective)}%)
+            </span>
+          )}
+        </div>
+      )}
+      <div className="chips">
+        <span className="chip">고점 되돌림 트레일링</span>
+        <span className="chip">올리기만 하는 손절</span>
+        <span className="chip">시간 손절</span>
+        <span className="chip">
+          강제 청산 <b>{forceChip}</b>
+        </span>
+        <span className="chip">
+          당일 청산 <b>{closeChip}</b>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** [2026-11-25] optional per-strategy TP/SL/Horizon bounds (빈칸 = 0 = 미적용, or allowZero=false on older VWAP servers) */
+function RuleExitEdit({ strategy = 'rule', st, disabled, allowZero = true }: { strategy?: ControlStrategy; st: PaperExitState; disabled: boolean; allowZero?: boolean }) {
+  const closeText = useCloseText(strategy);
   const fromState = (): Record<PaperExitKind, string> => ({
     tp: st.tp.effective > 0 ? String(st.tp.effective) : '',
     sl: st.sl.effective > 0 ? String(st.sl.effective) : '',
@@ -2227,45 +2348,46 @@ function RuleExitEdit({ st, disabled, vwap = false }: { st: PaperExitState; disa
   const [text, setText] = useState(fromState);
   const [saving, setSaving] = useState(false);
   const stKey = PAPER_EXIT_KINDS.map((k) => st[k].effective).join(',');
-  useEffect(() => setText(fromState()), [stKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setText(fromState()), [strategy, stKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const vals = { tp: paperExitInput('tp', text.tp), sl: paperExitInput('sl', text.sl), horizon: paperExitInput('horizon', text.horizon) };
-  const bad = PAPER_EXIT_KINDS.filter((k) => vals[k] === null || (vwap && vals[k] === 0));
+  const bad = PAPER_EXIT_KINDS.filter((k) => vals[k] === null || (!allowZero && vals[k] === 0));
   const changed = !bad.length && PAPER_EXIT_KINDS.some((k) => vals[k] !== st[k].effective);
   const pending = PAPER_EXIT_KINDS.some((k) => st[k].running !== null && (st[k].pending || st[k].running !== st[k].effective));
   const meaning = (k: PaperExitKind, v: number) => (v > 0 ? exitText(k, v) : '미적용');
-  const what = vwap ? 'VWAP 매매 청산 기준' : '규칙 매매 청산 기준';
+  const what = `${CONTROL_STRATEGY_KO[strategy]} ${strategy === 'vwap' && !allowZero ? '청산 기준' : '추가 청산 기준'}`;
   const save = async () => {
     if (!changed) return;
     const v = vals as Record<PaperExitKind, number>;
     const lines = PAPER_EXIT_KINDS.map((k) => `${EXIT_KO[k]}: ${meaning(k, v[k])}`).join('\n');
-    const ask = vwap
-      ? `${what}\n\n${lines}\n\n${vwapExitNote(closeText)}\n바꿀까요?`
-      : `규칙 매매 청산 기준 (실제 주문)\n\n${lines}\n\n${COMMON_EXIT_NOTE}\n이미 보유한 규칙 매매 종목에도 적용됩니다. 바꿀까요?`;
+    const note = strategy === 'vwap' ? vwapExitNote(closeText, allowZero) : strategy === 'rule' ? COMMON_EXIT_NOTE : strategyExtraExitNote(strategy, closeText);
+    const ask = `${what}\n\n${lines}\n\n${note}\n이미 보유한 종목에도 적용됩니다. 바꿀까요?`;
     if (!window.confirm(ask)) return;
     setSaving(true);
     try {
-      const r = await window.api.ctlSet(vwap ? vwapExitChanges(v) : ruleExitChanges(v), { quick: true });
-      if (!r.ok) window.alert(`${what}을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
+      const r = await window.api.ctlSet(strategyExitChanges(strategy, v), { quick: true });
+      if (!r.ok || Object.keys(r.data?.rejected || {}).length) {
+        window.alert(`${what}을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
+      }
     } finally {
       setSaving(false);
     }
   };
   const box = (k: PaperExitKind) => (
-    <ExitField kind={k} label={EXIT_LAB[k]} sign={EXIT_SIGN[k]} unit={EXIT_UNIT[k]} bad={vals[k] === null} has={text[k].trim() !== ''}>
+    <ExitField kind={k} label={EXIT_LAB[k]} sign={EXIT_SIGN[k]} unit={EXIT_UNIT[k]} bad={vals[k] === null || (!allowZero && vals[k] === 0)} has={text[k].trim() !== ''}>
       <input
         type="text"
         inputMode="decimal"
         value={text[k]}
-        placeholder={vwap ? '필수' : '없음'}
+        placeholder={!allowZero ? '필수' : '없음'}
         disabled={disabled || saving}
-        aria-invalid={vals[k] === null || (vwap && vals[k] === 0)}
+        aria-invalid={vals[k] === null || (!allowZero && vals[k] === 0)}
         onChange={(e) => setText((t) => ({ ...t, [k]: e.target.value }))}
         onKeyDown={(e) => e.key === 'Enter' && void save()}
       />
     </ExitField>
   );
   return (
-    <div className="xf-wrap" title={`규칙 매매 청산 기준 (서버 RULE_EXIT_TP_PCT / RULE_EXIT_SL_PCT / RULE_EXIT_HORIZON_MIN). ${COMMON_EXIT_NOTE} 가격 기준(수수료 제외). 익절·손절 0~30%, 보유 시간 0~720분`}>
+    <div className="xf-wrap" title={`${what}. 가격 기준(수수료 제외). 익절·손절 0~30%, 보유 시간 0~720분`}>
       <div className="xf-set">
         {box('tp')}
         {box('sl')}
@@ -2287,10 +2409,6 @@ function RuleExitEdit({ st, disabled, vwap = false }: { st: PaperExitState; disa
   );
 }
 
-/** [2026-11-25] the limits of the Edge AI live orders (server r001 EDGE_LIVE_ORDER_KRW / EDGE_LIVE_MAX_POSITIONS /
- *  EDGE_LIVE_MAX_ENTRIES_PER_DAY / EDGE_LIVE_DAILY_LOSS_KRW; r016 checks the same ranges). Whole numbers, applied after the next
- *  r003 start. At a limit the server stops new edge buys for the day - what the edge strategy holds is still closed */
-/** [2026-11-26] the KRW boxes (1회 금액, 하루 손실 한도) show thousands separators; edgeLiveLimitInput drops them again */
 const LIMIT_MONEY: Record<EdgeLiveLimitKind, boolean> = { order: true, positions: false, entries: false, loss: true };
 const limitText = (k: EdgeLiveLimitKind, raw: string): string => {
   if (!LIMIT_MONEY[k]) return raw;
@@ -2298,20 +2416,35 @@ const limitText = (k: EdgeLiveLimitKind, raw: string): string => {
   return digits ? Number(digits.slice(0, 15)).toLocaleString('ko-KR') : '';
 };
 
-/** [2026-11-27] `vwap`: the same four limits of the VWAP trade's live orders (server VWAP_LIVE_*) */
-function EdgeLiveLimitsEdit({ st, disabled, status, vwap = false }: { st: EdgeLiveLimits; disabled: boolean; status?: ReactNode; vwap?: boolean }) {
-  const who = vwap ? 'VWAP 매매' : 'Edge AI';
-  const fromState = (): Record<EdgeLiveLimitKind, string> => ({
-    order: limitText('order', String(st.order.effective)),
-    positions: String(st.positions.effective),
-    entries: String(st.entries.effective),
-    loss: limitText('loss', String(st.loss.effective)),
+function OrderLimitsBox({
+  strategy,
+  liveMode,
+  pair,
+  statusSummary,
+  disabled,
+}: {
+  strategy: ControlStrategy;
+  liveMode: boolean;
+  pair: StrategyLimitsPair | undefined;
+  statusSummary: ReturnType<typeof parseEdgeLiveSummary>;
+  disabled: boolean;
+}) {
+  const st = liveMode ? pair?.live : pair?.paper;
+  const fromState = (s: EdgeLiveLimits | null | undefined): Record<EdgeLiveLimitKind, string> => ({
+    order: s ? limitText('order', String(s.order.effective)) : '',
+    positions: s ? String(s.positions.effective) : '',
+    entries: s ? String(s.entries.effective) : '',
+    loss: s ? limitText('loss', String(s.loss.effective)) : '',
   });
-  const [text, setText] = useState(fromState);
+  const [text, setText] = useState(() => fromState(st));
   const [saving, setSaving] = useState(false);
-  const stKey = EDGE_LIVE_LIMIT_KINDS.map((k) => st[k].effective).join(',');
-  useEffect(() => setText(fromState()), [stKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const vals = Object.fromEntries(EDGE_LIVE_LIMIT_KINDS.map((k) => [k, edgeLiveLimitInput(k, text[k])])) as Record<EdgeLiveLimitKind, number | null>;
+  const stKey = st ? EDGE_LIVE_LIMIT_KINDS.map((k) => st[k].effective).join(',') : '';
+  useEffect(() => setText(fromState(st)), [strategy, liveMode, stKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!st) return null;
+
+  const title = liveMode ? '실제 주문 한도' : '가상 주문 한도';
+  const who = CONTROL_STRATEGY_KO[strategy];
+  const vals = Object.fromEntries(EDGE_LIVE_LIMIT_KINDS.map((k) => [k, strategyLimitInput(strategy, liveMode, k, text[k])])) as Record<EdgeLiveLimitKind, number | null>;
   const bad = EDGE_LIVE_LIMIT_KINDS.filter((k) => vals[k] === null);
   const changed = !bad.length && EDGE_LIVE_LIMIT_KINDS.some((k) => vals[k] !== st[k].effective);
   const pending = EDGE_LIVE_LIMIT_KINDS.some((k) => st[k].running !== null && (st[k].pending || st[k].running !== st[k].effective));
@@ -2320,54 +2453,238 @@ function EdgeLiveLimitsEdit({ st, disabled, status, vwap = false }: { st: EdgeLi
     if (!changed) return;
     const v = vals as Record<EdgeLiveLimitKind, number>;
     const lines = EDGE_LIVE_LIMIT_KINDS.map((k) => show(k, v[k])).join('\n');
-    if (!window.confirm(`${who} 실제 주문 한도\n\n${lines}\n\n한도에 닿으면 그날 ${vwap ? 'VWAP' : 'Edge'} 신규 매수를 멈춥니다(보유분 청산은 계속).\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
+    if (!window.confirm(`${who} ${title}\n\n${lines}\n\n한도에 닿으면 그날 ${who} 신규 ${liveMode ? '실전' : '가상'} 매수를 멈춥니다(보유분 청산은 계속).\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
     setSaving(true);
     try {
-      const r = await window.api.ctlSet(vwap ? vwapLiveLimitChanges(v) : edgeLiveLimitChanges(v), { quick: true });
-      if (!r.ok) window.alert(`${who} 실제 주문 한도를 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
+      const r = await window.api.ctlSet(strategyLimitChanges(strategy, liveMode, v), { quick: true });
+      if (!r.ok || Object.keys(r.data?.rejected || {}).length) {
+        window.alert(`${who} ${title}를 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
+      }
     } finally {
       setSaving(false);
     }
   };
-  const box = (k: EdgeLiveLimitKind) => (
-    <ExitField kind={`lim-${k}`} label={EDGE_LIVE_LIMIT_KO[k]} unit={EDGE_LIVE_LIMIT_UNIT[k]} bad={vals[k] === null} has={false} wide={k === 'order' || k === 'loss'}>
-      <input
-        type="text"
-        inputMode="numeric"
-        value={text[k]}
-        disabled={disabled || saving}
-        aria-invalid={vals[k] === null}
-        title={`${EDGE_LIVE_LIMIT_RANGE[k][0].toLocaleString('ko-KR')} ~ ${EDGE_LIVE_LIMIT_RANGE[k][1].toLocaleString('ko-KR')}${EDGE_LIVE_LIMIT_UNIT[k]}`}
-        onChange={(e) => setText((t) => ({ ...t, [k]: limitText(k, e.target.value) }))}
-        onKeyDown={(e) => e.key === 'Enter' && void save()}
-      />
-    </ExitField>
-  );
+  const box = (k: EdgeLiveLimitKind) => {
+    const [lo, hi] = limitRangeFor(strategy, liveMode, k);
+    return (
+      <ExitField kind={`lim-${k}`} label={EDGE_LIVE_LIMIT_KO[k]} unit={EDGE_LIVE_LIMIT_UNIT[k]} bad={vals[k] === null} has={false} wide={k === 'order' || k === 'loss'}>
+        <input
+          type="text"
+          inputMode="numeric"
+          value={text[k]}
+          disabled={disabled || saving}
+          aria-invalid={vals[k] === null}
+          title={`${lo.toLocaleString('ko-KR')} ~ ${hi.toLocaleString('ko-KR')}${EDGE_LIVE_LIMIT_UNIT[k]}`}
+          onChange={(e) => setText((t) => ({ ...t, [k]: limitText(k, e.target.value) }))}
+          onKeyDown={(e) => e.key === 'Enter' && void save()}
+        />
+      </ExitField>
+    );
+  };
   return (
-    <div className="xf-wrap" title="Edge AI 실제 주문 한도 (서버 EDGE_LIVE_*). 한도에 닿으면 그날 Edge 신규 매수 중단. r003 재시작 후 적용">
-      <div className="lim">
-        <div className="lim-fields">
-          {box('order')}
-          {box('positions')}
-          {box('entries')}
-          {box('loss')}
+    <div className="tm-sec">
+      <div className="tm-lab">
+        {title} <i>한도에 닿으면 그날 {liveMode ? '신규 실전 매수 중단' : '신규 가상 매수 중단'}</i>
+      </div>
+      <div className="xf-wrap">
+        <div className="lim">
+          <div className="lim-fields">
+            {box('order')}
+            {box('positions')}
+            {box('entries')}
+            {box('loss')}
+          </div>
+          <div className="lim-foot">
+            <span className="lim-status">
+              {statusSummary && (
+                <span className={statusSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title={`${who} ${liveMode ? '실제 매매' : '가상 매매'}의 오늘 현황`}>
+                  현황: {edgeLiveSummaryText(statusSummary, st.entries.running ?? st.entries.effective)}
+                </span>
+              )}
+            </span>
+            <button type="button" className="xf-apply" disabled={disabled || saving || !changed} onClick={() => void save()}>
+              적용
+            </button>
+          </div>
         </div>
-        <div className="lim-foot">
-          <span className="lim-status">{status}</span>
-          <button className="xf-apply" disabled={disabled || saving || !changed} onClick={() => void save()}>
-            적용
-          </button>
+        <div className="tm-notes">
+          {changed && <span className="dirty-note">변경 사항이 있습니다 · 적용을 눌러 저장</span>}
+          {bad.length > 0 && <span className="badge-warn">{bad.map((k) => EDGE_LIVE_LIMIT_KO[k]).join(', ')} 값 확인</span>}
+          {pending && (
+            <span className="badge-warn">
+              → r003 재시작 후 적용 (실행 중: {EDGE_LIVE_LIMIT_KINDS.map((k) => show(k, st[k].running ?? st[k].effective)).join(' / ')})
+            </span>
+          )}
         </div>
       </div>
-      <div className="tm-notes">
-      {changed && <span className="dirty-note">변경 사항이 있습니다 · 적용을 눌러 저장</span>}
-      {bad.length > 0 && <span className="badge-warn">{bad.map((k) => EDGE_LIVE_LIMIT_KO[k]).join(', ')} 값 확인</span>}
-      {pending && (
-        <span className="badge-warn">
-          → r003 재시작 후 적용 (실행 중: {EDGE_LIVE_LIMIT_KINDS.map((k) => show(k, st[k].running ?? st[k].effective)).join(' / ')})
-        </span>
+    </div>
+  );
+}
+
+function StrategySellBox({
+  strategy,
+  sell,
+  hoursAll,
+  edgeLiveOn,
+  vwapLiveOn,
+  hasPerStrategySell,
+  edgeSellNote,
+  disabled,
+  onChanged,
+}: {
+  strategy: ControlStrategy;
+  sell: StrategySellState;
+  hoursAll: boolean;
+  edgeLiveOn: boolean;
+  vwapLiveOn: boolean;
+  hasPerStrategySell: boolean;
+  edgeSellNote?: string;
+  disabled: boolean;
+  onChanged: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const keys = STRATEGY_SELL_KEYS[strategy];
+  const who = CONTROL_STRATEGY_KO[strategy];
+  const sellMode = autoSellOf(sell.mode?.effective);
+  const sellRunning = autoSellOf(sell.mode?.running ?? sell.mode?.effective);
+  const sellPending = !!sell.mode && sell.mode.running !== null && (sell.mode.pending || sellRunning !== sellMode);
+  const scopeMode = autoSellScopeOf(sell.scope?.effective);
+  const scopeRunning = autoSellScopeOf(sell.scope?.running ?? sell.scope?.effective);
+  const scopePending = !!sell.scope && sell.scope.running !== null && (sell.scope.pending || scopeRunning !== scopeMode);
+  const dcSt = sell.dayClose;
+  const dcOn = dcSt ? dcSt.effective !== 'false' : true;
+  const dcPending = !!dcSt && dcSt.running !== null && (dcSt.running !== 'false') !== dcOn;
+  const closeStr = closeTextOf(hoursAll, dcOn);
+
+  const setSellMode = async (next: AutoSellMode) => {
+    if (next === sellMode || !sell.mode) return;
+    if (next !== 'all') {
+      if (strategy === 'edge' && edgeLiveOn) {
+        window.alert('Edge AI 실제 매매가 켜져 있어 Edge AI 자동 매도를 바꿀 수 없습니다.\n먼저 Edge AI 매매의 "실제 매매"를 끈 뒤 바꾸세요.');
+        return;
+      }
+      if (strategy === 'vwap' && vwapLiveOn) {
+        window.alert('VWAP 실제 매매가 켜져 있어 VWAP 자동 매도를 바꿀 수 없습니다.\n먼저 VWAP 매매의 "실제 매매"를 끈 뒤 바꾸세요.');
+        return;
+      }
+      if (strategy === 'rule' && !hasPerStrategySell && edgeLiveOn) {
+        window.alert('Edge AI 실제 매매가 켜져 있어 자동 매도를 바꿀 수 없습니다.\n먼저 Edge AI 매매의 "실제 매매"를 끈 뒤 바꾸세요.');
+        return;
+      }
+    }
+    const text =
+      next === 'all'
+        ? `${who} 보유분의 익절·트레일링·손절을 자동으로 하고, ${closeStr}.\n적응형 청산 엔진이 매도를 판정합니다.`
+        : next === 'stop_only'
+          ? '수수료+거래세 포함 순손익 -2% 손절만 자동으로 매도합니다.\n익절·트레일링·당일 청산은 하지 않으므로 직접 매도해야 합니다.'
+          : '어떤 매도도 하지 않습니다(손절 포함). 모든 매도를 직접 해야 합니다.';
+    const extraNote = strategy === 'rule' && !hasPerStrategySell && edgeSellNote ? `\n\n단, ${edgeSellNote}` : '';
+    if (!window.confirm(`${who} 자동 매도: ${AUTO_SELL_KO[next]}\n\n${text}${extraNote}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
+    setSaving(true);
+    try {
+      const r = await window.api.ctlSet({ [keys.mode]: next }, { quick: true });
+      if (!r.ok || Object.keys(r.data?.rejected || {}).length) {
+        window.alert(`${who} 자동 매도 설정을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
+      } else onChanged();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const setScope = async (next: AutoSellScope) => {
+    if (next === scopeMode || !sell.scope) return;
+    const text =
+      next === 'all'
+        ? `${who}가 관리하는 종목은 계좌 수량 전부를 자동 매도합니다.\nMTS 등으로 직접 매수한 수량도 함께 팔립니다.`
+        : `${who}가 매수한 수량만 자동 매도합니다.\n직접 매수한 수량은 남기며, 전부 직접 매수한 종목은 매도 평가를 하지 않습니다.`;
+    if (!window.confirm(`${who} 자동 매도 대상: ${AUTO_SELL_SCOPE_KO[next]}\n\n${text}\n\nr003 재시작 후부터 적용됩니다. 바꿀까요?`)) return;
+    setSaving(true);
+    try {
+      const r = await window.api.ctlSet({ [keys.scope]: next }, { quick: true });
+      if (!r.ok || Object.keys(r.data?.rejected || {}).length) {
+        window.alert(`${who} 자동 매도 대상을 바꾸지 못했습니다: ${r.error || JSON.stringify(r.data?.rejected || {})}`);
+      } else onChanged();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const setDayClose = async (on: boolean) => {
+    if (!dcSt || on === dcOn) return;
+    const settlement = on && strategy === 'rule' ? '\n한국시간 20시 이후 적용 시 오늘 가상 보유분을 KRX 확정 종가로 정산합니다.' : '';
+    if (!window.confirm(`${who} 당일 청산 ${on ? '켬' : '끔'}\n\n${closeTextOf(hoursAll, on)}.${settlement}\n실행 중인 봇에는 r003 재시작 후 적용됩니다. 바꿀까요?`)) return;
+    setSaving(true);
+    try {
+      const r = await window.api.ctlSet({ [keys.dayClose]: on }, { quick: true });
+      const rejection = r.data?.rejected?.[keys.dayClose];
+      if (!r.ok || rejection) {
+        window.alert(`${who} 당일 청산 설정을 바꾸지 못했습니다: ${rejection || r.error || '알 수 없는 오류'}`);
+        return;
+      }
+      if (r.data?.paper_closed !== undefined) {
+        window.alert(`가상 보유 ${r.data.paper_closed}건을 오늘 KRX 확정 종가로 정산했습니다.`);
+      }
+      onChanged();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const off = disabled || saving;
+  return (
+    <div className="tm-sec">
+      <div className="tm-lab">
+        매도 설정 <i>자동 매도 · 대상 · 당일 청산</i>
+      </div>
+      <div className="sel-grid">
+        <label className="sel-field" title={`r003 재시작 후 적용 (${keys.mode})`}>
+          <span>자동 매도</span>
+          <select value={sellMode} disabled={off || !sell.mode} onChange={(e) => void setSellMode(e.target.value as AutoSellMode)}>
+            {AUTO_SELL_MODES.map((m) => (
+              <option key={m} value={m}>
+                {AUTO_SELL_KO[m]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {sell.scope && (
+          <label className="sel-field" title={`r003 재시작 후 적용 (${keys.scope})`}>
+            <span>자동 매도 대상</span>
+            <select value={scopeMode} disabled={off || sellMode === 'off'} onChange={(e) => void setScope(e.target.value as AutoSellScope)}>
+              {AUTO_SELL_SCOPES.map((m) => (
+                <option key={m} value={m}>
+                  {AUTO_SELL_SCOPE_KO[m]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="sel-field" title={dcSt ? closeStr : '당일 청산 설정을 사용하려면 서버 코드를 갱신하세요.'}>
+          <span>당일 청산</span>
+          <select value={dcSt ? String(dcOn) : ''} disabled={off || !dcSt} onChange={(e) => void setDayClose(e.target.value === 'true')}>
+            {!dcSt && <option value="">-</option>}
+            <option value="true">켬</option>
+            <option value="false">끔</option>
+          </select>
+        </label>
+      </div>
+      {((sell.mode && (sellPending || sellMode !== 'all')) || !sell.mode || (sell.scope && (scopePending || scopeMode === 'all')) || dcPending) && (
+        <div className="tm-notes">
+          {sell.mode ? (
+            (sellPending || sellMode !== 'all') && (
+              <span className="badge-warn">{sellPending ? `→ r003 재시작 후 적용 (실행 중: ${AUTO_SELL_KO[sellRunning]})` : '매도는 직접 해야 합니다 (당일 청산 없음)'}</span>
+            )
+          ) : (
+            <span className="muted small">방식별 자동 매도는 서버 코드 갱신 후 쓸 수 있습니다</span>
+          )}
+          {sell.scope && (scopePending || scopeMode === 'all') && (
+            <span className={scopePending ? 'badge-warn' : 'muted small'}>
+              {scopePending ? `→ r003 재시작 후 적용 (실행 중: ${AUTO_SELL_SCOPE_KO[scopeRunning]})` : '직접 매수한 수량도 자동 매도됩니다'}
+            </span>
+          )}
+          {dcPending && <span className="badge-warn">→ r003 재시작 후 적용 (당일 청산)</span>}
+        </div>
       )}
-      </div>
     </div>
   );
 }

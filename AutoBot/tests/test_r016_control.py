@@ -587,13 +587,13 @@ class EdgeLiveTests(Base):
         self.assertEqual((rc, out["rejected"]), (0, {}), out)
 
     def test_live_orders_need_the_full_auto_sell_and_the_rule_strategy(self):
-        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=true", "AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=normal")
+        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=true", "EDGE_AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=normal")
         self.assertEqual((rc, out["rejected"]), (0, {}), out)
-        rc, out = self.run_cli("set", "AUTO_SELL_MODE=stop_only")                             # live orders are on
-        self.assertEqual((rc, list(out["rejected"]), out["accepted"]), (2, ["AUTO_SELL_MODE"], {}))
+        rc, out = self.run_cli("set", "EDGE_AUTO_SELL_MODE=stop_only")                        # live orders are on
+        self.assertEqual((rc, list(out["rejected"]), out["accepted"]), (2, ["EDGE_AUTO_SELL_MODE"], {}))
         rc, out = self.run_cli("set", "TRADING_STRATEGY_MODE=edge")
         self.assertEqual((rc, list(out["rejected"])), (2, ["TRADING_STRATEGY_MODE"]))
-        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=false", "AUTO_SELL_MODE=stop_only")   # off first: allowed together
+        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=false", "EDGE_AUTO_SELL_MODE=stop_only")  # off first: allowed together
         self.assertEqual((rc, out["rejected"]), (0, {}), out)
         rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=true")                                # stop_only is stored now
         self.assertEqual((rc, list(out["rejected"])), (2, ["EDGE_LIVE_ORDERS"]))
@@ -603,7 +603,7 @@ class EdgeLiveTests(Base):
         # stage 4 review: armed only by `set EDGE_LIVE_ORDERS=true`; it never comes back when a gate key is changed back
         def stored():
             return json.loads(self.paths.overrides.read_text(encoding="utf-8"))["overrides"].get("EDGE_LIVE_ORDERS")
-        on = ("set", "EDGE_LIVE_ORDERS=true", "AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=normal", "EDGE_ONLY_MODE=paper")
+        on = ("set", "EDGE_LIVE_ORDERS=true", "EDGE_AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=normal", "EDGE_ONLY_MODE=paper")
         rc, out = self.run_cli(*on)
         self.assertEqual((rc, out["edge_live_disarmed"], stored()), (0, False, True))
         rc, out = self.run_cli("set", "EDGE_ONLY_MODE=off")
@@ -614,14 +614,14 @@ class EdgeLiveTests(Base):
         rc, out = self.run_cli("unset", "EDGE_ONLY_MODE")                                    # "기본값으로"
         self.assertEqual((out["edge_live_disarmed"], stored()), (True, False))
         self.run_cli(*on)
-        rc, out = self.run_cli("unset", "AUTO_SELL_MODE")
+        rc, out = self.run_cli("unset", "EDGE_AUTO_SELL_MODE")
         self.assertEqual((out["edge_live_disarmed"], stored()), (True, False))
         self.run_cli(*on)
         rc, out = self.run_cli("set", "MAX_OPEN_POSITIONS=7")                                 # not a gate key: stays on
         self.assertEqual((out["edge_live_disarmed"], stored()), (False, True))
         rc, out = self.run_cli("reset")
         self.assertIsNone(json.loads(self.paths.overrides.read_text(encoding="utf-8"))["overrides"].get("EDGE_LIVE_ORDERS"))
-        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=true", "AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=basic")
+        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=true", "EDGE_AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=basic")
         self.assertEqual((rc, sorted(out["rejected"])), (2, ["EDGE_LIVE_ORDERS", "TRADING_STRATEGY_MODE"]))   # normal only
 
     def test_the_limits_have_ranges(self):

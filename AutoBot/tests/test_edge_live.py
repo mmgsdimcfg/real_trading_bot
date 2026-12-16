@@ -246,7 +246,7 @@ class EdgeLiveTest(unittest.TestCase):
         for other in ("edge", "basic"):
             with mock.patch.object(r003, "TRADING_STRATEGY_MODE", other):
                 self.assertFalse(r003._edge_live_config_ok()[0])
-        with mock.patch.object(r003, "auto_sell_mode", return_value="stop_only"):
+        with mock.patch.object(r003, "_side_sell_mode", side_effect=lambda s: "stop_only" if s == "edge" else "all"):
             self.assertFalse(r003._edge_live_config_ok()[0])
         with mock.patch.object(r003, "EDGE_ONLY_MODE", "off"):                               # "Edge AI 매매" unchecked
             self.assertFalse(r003._edge_live_config_ok()[0])

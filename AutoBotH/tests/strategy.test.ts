@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Update log
  * - [2026-11-27] type=test - shared/strategy: the method of a real trade (buy block / sell reason), the per-method day summary and
  *   the mode of each method from the control state
@@ -112,6 +112,29 @@ describe('mode of each method', () => {
   it('TRADING_STRATEGY_MODE=edge: Edge AI places the real orders, no rule trade', () => {
     const m = strategyModes({ strategy: mode('edge'), ruleBuy: mode('true'), paper: mode('paper') });
     expect([m.rule.live, m.edge.live, m.edge.paper]).toEqual([false, true, false]);
+  });
+
+  it('uses per-strategy sell modes when present and allows VWAP extra bounds=0 under adaptive exit', () => {
+    const zero = { tp: { effective: 0, running: 0, pending: false }, sl: { effective: 0, running: 0, pending: false }, horizon: { effective: 0, running: 0, pending: false } };
+    const m = strategyModes({
+      strategy: mode('normal'),
+      autoSell: mode('all'),
+      edgeLive: mode('true'),
+      paper: mode('paper'),
+      vwapMode: mode('paper'),
+      vwapLive: mode('true'),
+      vwapExit: zero,
+      adaptiveExit: { vwap: {} as never },
+      strategySell: {
+        rule: { mode: mode('all'), scope: mode('bot_only'), dayClose: mode('true') },
+        edge: { mode: mode('stop_only'), scope: mode('bot_only'), dayClose: mode('true') },
+        vwap: { mode: mode('all'), scope: mode('bot_only'), dayClose: mode('true') },
+      },
+    });
+    expect(m.edge.live).toBe(false);
+    expect(m.edge.paper).toBe(true);
+    expect(m.vwap.live).toBe(true);
+    expect(m.vwap.paper).toBe(false);
   });
 });
 

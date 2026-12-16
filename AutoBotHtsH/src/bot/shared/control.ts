@@ -390,6 +390,14 @@ export interface ControlState {
   edgeLiveLimits?: EdgeLiveLimits;
   /** [2026-11-27] server RULE_ / EDGE_ / VWAP_TARGET_CODES (per-method target symbols; a method an older server does not know is absent) */
   targets?: import('./methodUnits').MethodTargets;
+  /** [2026-12-16] Adaptive Exit Engine 8-parameter configs per strategy (rule / edge / vwap) */
+  adaptiveExit?: Partial<Record<import('./paper').ControlStrategy, import('./paper').AdaptiveExitState>>;
+  /** [2026-12-16] Edge AI extra TP / SL / Horizon bounds (EDGE_EXIT_TP_PCT / SL_PCT / HORIZON_MIN, 0 = none) */
+  edgeExit?: PaperExitState;
+  /** [2026-12-16] Live & paper order limit pairs per strategy (rule / edge / vwap) */
+  strategyLimits?: Partial<Record<import('./paper').ControlStrategy, import('./paper').StrategyLimitsPair>>;
+  /** [2026-12-16] Independent per-strategy sell settings (mode / scope / dayClose) */
+  strategySell?: Partial<Record<import('./paper').ControlStrategy, import('./paper').StrategySellState>>;
 }
 
 /** [2026-11-13] one account holding as r016 `holdings` reports it (r023 snapshot): the bot's and the hand-bought quantity */

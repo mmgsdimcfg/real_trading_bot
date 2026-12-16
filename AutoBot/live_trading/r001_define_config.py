@@ -2634,6 +2634,161 @@ EXIT_ENGINE_MODE = "live"           # "off" | "shadow" | "live" (live = AUTO_SEL
 EXIT_ENGINE_CONFIG: dict = {}       # ExitConfig 필드 덮어쓰기 (예: {"pnl_basis": "net", "trail_arm_pct": 1.5})
 
 # =============================================================================
+# [2026-12-17] 방식별(규칙 · Edge AI · VWAP) 독립 적응형 청산 · 추가 기준 · 주문 한도 · 매도 설정
+# =============================================================================
+# (1) 방식별 적응형 청산 엔진 익절/손절 기준 (r024 ExitConfig 기본값과 동일: 일반 2/3/4%, 급등 3/4/5%, 손절 1.2~2.0%)
+RULE_ADAPTIVE_TP_NORMAL_1_PCT = 2.0
+RULE_ADAPTIVE_TP_NORMAL_2_PCT = 3.0
+RULE_ADAPTIVE_TP_NORMAL_3_PCT = 4.0
+RULE_ADAPTIVE_TP_SURGE_1_PCT = 3.0
+RULE_ADAPTIVE_TP_SURGE_2_PCT = 4.0
+RULE_ADAPTIVE_TP_SURGE_3_PCT = 5.0
+RULE_ADAPTIVE_SL_MIN_PCT = 1.2
+RULE_ADAPTIVE_SL_MAX_PCT = 2.0
+
+EDGE_ADAPTIVE_TP_NORMAL_1_PCT = 2.0
+EDGE_ADAPTIVE_TP_NORMAL_2_PCT = 3.0
+EDGE_ADAPTIVE_TP_NORMAL_3_PCT = 4.0
+EDGE_ADAPTIVE_TP_SURGE_1_PCT = 3.0
+EDGE_ADAPTIVE_TP_SURGE_2_PCT = 4.0
+EDGE_ADAPTIVE_TP_SURGE_3_PCT = 5.0
+EDGE_ADAPTIVE_SL_MIN_PCT = 1.2
+EDGE_ADAPTIVE_SL_MAX_PCT = 2.0
+
+VWAP_ADAPTIVE_TP_NORMAL_1_PCT = 2.0
+VWAP_ADAPTIVE_TP_NORMAL_2_PCT = 3.0
+VWAP_ADAPTIVE_TP_NORMAL_3_PCT = 4.0
+VWAP_ADAPTIVE_TP_SURGE_1_PCT = 3.0
+VWAP_ADAPTIVE_TP_SURGE_2_PCT = 4.0
+VWAP_ADAPTIVE_TP_SURGE_3_PCT = 5.0
+VWAP_ADAPTIVE_SL_MIN_PCT = 1.2
+VWAP_ADAPTIVE_SL_MAX_PCT = 2.0
+
+# (2) Edge AI 추가 청산 기준 (0 = 미적용, 규칙 매매 RULE_EXIT_* / VWAP VWAP_TRADE_* 와 대칭)
+EDGE_EXIT_TP_PCT = 0.0
+EDGE_EXIT_SL_PCT = 0.0
+EDGE_EXIT_HORIZON_MIN = 0
+
+# (3) 방식별 실제 / 가상 주문 한도 (4칸: 1회 금액 · 동시 보유 · 하루 횟수 · 하루 손실 한도)
+RULE_LIVE_MAX_ENTRIES_PER_DAY = 20
+RULE_PAPER_ORDER_KRW = 500_000
+RULE_PAPER_MAX_POSITIONS = 6
+RULE_PAPER_MAX_ENTRIES_PER_DAY = 20
+RULE_PAPER_DAILY_LOSS_KRW = 150_000
+
+EDGE_PAPER_ORDER_KRW = 500_000
+EDGE_PAPER_DAILY_LOSS_KRW = 150_000
+
+VWAP_PAPER_ORDER_KRW = 500_000
+VWAP_PAPER_DAILY_LOSS_KRW = 150_000
+
+# (4) 방식별 매도 설정 (규칙은 기존 AUTO_SELL_MODE / AUTO_SELL_SCOPE / DAY_CLOSE_ENABLED 사용)
+EDGE_AUTO_SELL_MODE = "all"         # "all" | "stop_only" | "off"
+EDGE_AUTO_SELL_SCOPE = "bot_only"   # "bot_only" | "all"
+EDGE_DAY_CLOSE_ENABLED = True
+
+VWAP_AUTO_SELL_MODE = "all"         # "all" | "stop_only" | "off"
+VWAP_AUTO_SELL_SCOPE = "bot_only"   # "bot_only" | "all"
+VWAP_DAY_CLOSE_ENABLED = True
+
+_STRATEGY_SELL_KEY_MAP = {
+	"rule": ("AUTO_SELL_MODE", "AUTO_SELL_SCOPE", "DAY_CLOSE_ENABLED"),
+	"edge": ("EDGE_AUTO_SELL_MODE", "EDGE_AUTO_SELL_SCOPE", "EDGE_DAY_CLOSE_ENABLED"),
+	"vwap": ("VWAP_AUTO_SELL_MODE", "VWAP_AUTO_SELL_SCOPE", "VWAP_DAY_CLOSE_ENABLED"),
+}
+
+_STRATEGY_LIMIT_KEY_MAP = {
+	("rule", True): {
+		"order": "MAX_ORDER_AMOUNT_KRW",
+		"positions": "MAX_OPEN_POSITIONS",
+		"entries": "RULE_LIVE_MAX_ENTRIES_PER_DAY",
+		"loss": "DAILY_LOSS_LIMIT_KRW",
+	},
+	("rule", False): {
+		"order": "RULE_PAPER_ORDER_KRW",
+		"positions": "RULE_PAPER_MAX_POSITIONS",
+		"entries": "RULE_PAPER_MAX_ENTRIES_PER_DAY",
+		"loss": "RULE_PAPER_DAILY_LOSS_KRW",
+	},
+	("edge", True): {
+		"order": "EDGE_LIVE_ORDER_KRW",
+		"positions": "EDGE_LIVE_MAX_POSITIONS",
+		"entries": "EDGE_LIVE_MAX_ENTRIES_PER_DAY",
+		"loss": "EDGE_LIVE_DAILY_LOSS_KRW",
+	},
+	("edge", False): {
+		"order": "EDGE_PAPER_ORDER_KRW",
+		"positions": "EDGE_ONLY_MAX_POSITIONS",
+		"entries": "EDGE_ONLY_MAX_ENTRIES_PER_DAY",
+		"loss": "EDGE_PAPER_DAILY_LOSS_KRW",
+	},
+	("vwap", True): {
+		"order": "VWAP_LIVE_ORDER_KRW",
+		"positions": "VWAP_LIVE_MAX_POSITIONS",
+		"entries": "VWAP_LIVE_MAX_ENTRIES_PER_DAY",
+		"loss": "VWAP_LIVE_DAILY_LOSS_KRW",
+	},
+	("vwap", False): {
+		"order": "VWAP_PAPER_ORDER_KRW",
+		"positions": "VWAP_TRADE_MAX_POSITIONS",
+		"entries": "VWAP_TRADE_MAX_ENTRIES_PER_DAY",
+		"loss": "VWAP_PAPER_DAILY_LOSS_KRW",
+	},
+}
+
+_ADAPTIVE_FIELD_SUFFIXES = (
+	("tp_normal_1", "ADAPTIVE_TP_NORMAL_1_PCT"),
+	("tp_normal_2", "ADAPTIVE_TP_NORMAL_2_PCT"),
+	("tp_normal_3", "ADAPTIVE_TP_NORMAL_3_PCT"),
+	("tp_surge_1", "ADAPTIVE_TP_SURGE_1_PCT"),
+	("tp_surge_2", "ADAPTIVE_TP_SURGE_2_PCT"),
+	("tp_surge_3", "ADAPTIVE_TP_SURGE_3_PCT"),
+	("sl_min", "ADAPTIVE_SL_MIN_PCT"),
+	("sl_max", "ADAPTIVE_SL_MAX_PCT"),
+)
+
+
+def _cfg_lookup(cfg, key: str, default):
+	if cfg is None:
+		return globals().get(key, default)
+	if isinstance(cfg, dict):
+		return cfg.get(key, default)
+	return getattr(cfg, key, default)
+
+
+def sell_mode_for(strategy: str, cfg=None) -> str:
+	key = _STRATEGY_SELL_KEY_MAP.get(str(strategy).strip().lower(), _STRATEGY_SELL_KEY_MAP["rule"])[0]
+	val = str(_cfg_lookup(cfg, key, "all")).strip().lower()
+	return val if val in ("all", "stop_only", "off") else "stop_only"
+
+
+def sell_scope_for(strategy: str, cfg=None) -> str:
+	key = _STRATEGY_SELL_KEY_MAP.get(str(strategy).strip().lower(), _STRATEGY_SELL_KEY_MAP["rule"])[1]
+	val = str(_cfg_lookup(cfg, key, "bot_only")).strip().lower()
+	return "all" if val == "all" else "bot_only"
+
+
+def day_close_enabled_for(strategy: str, cfg=None) -> bool:
+	key = _STRATEGY_SELL_KEY_MAP.get(str(strategy).strip().lower(), _STRATEGY_SELL_KEY_MAP["rule"])[2]
+	return bool(_cfg_lookup(cfg, key, True))
+
+
+def order_limit_keys(strategy: str, live: bool) -> dict[str, str]:
+	return dict(_STRATEGY_LIMIT_KEY_MAP[(str(strategy).strip().lower(), bool(live))])
+
+
+def order_limits_for(strategy: str, live: bool, cfg=None) -> dict[str, int]:
+	keys = order_limit_keys(strategy, live)
+	return {k: max(0, int(float(_cfg_lookup(cfg, cfg_key, 0) or 0))) for k, cfg_key in keys.items()}
+
+
+def adaptive_exit_keys(strategy: str) -> dict[str, str]:
+	prefix = str(strategy).strip().upper()
+	if prefix not in ("RULE", "EDGE", "VWAP"):
+		prefix = "RULE"
+	return {field: f"{prefix}_{suffix}" for field, suffix in _ADAPTIVE_FIELD_SUFFIXES}
+
+# =============================================================================
 # [2026-11-15] 매수(진입) 엔진 r028 - 사용자 요청(매수 엔진 최적화 2·3단계). 분석: AutoBot/entry_engine_analysis_20261115.md
 # - "shadow": r003 이 감시 종목의 g011 틱 파일을 별도 스레드에서 읽어 r028 엔진(3분 레짐 + 60/120틱 SEQ, 필터)을 돌리고
 #   판단만 기록한다. **주문 없음** - 실제 매수는 기존 r005 _009 트리거와 게이트가 그대로 한다.

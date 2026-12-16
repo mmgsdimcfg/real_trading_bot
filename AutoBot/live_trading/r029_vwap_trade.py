@@ -296,7 +296,9 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                  tick_eval: Callable[[str, datetime], object] | None, max_positions: int = 3, max_entries: int = 20,
                  tp_pct: float = 3.0, sl_pct: float = 1.27, horizon_min: float = 300, exclude_funds: bool = True,
                  no_reentry_after_sl: bool = True, close_only: bool = False, daily_root: Path | None = None,
-                 entry_end=None, nxt: bool = False, nxt_windows: dict | None = None, pre_first_bar_by=None):
+                 entry_end=None, nxt: bool = False, nxt_windows: dict | None = None, pre_first_bar_by=None,
+                 order_krw: float = 0.0, daily_loss_krw: float = 0.0,
+                 adaptive_cfg=None, sell_mode: str = "all"):
         self.params = params
         # [2026-12-07] (user 2026-12-07) NXT sessions too when the VWAP 매매 시간 = 프리 / 애프터 (nxt): the same entry windows as
         # the live VWAP buys (nxt_windows: session -> {entry_start, entry_end}); the pre-market VWAP / open need bars from
@@ -317,18 +319,18 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         self._prev_dir: Path | None = None
         self._prev_miss: dict[str, float] = {}
         self.tick_eval = tick_eval
+        self.vwap_exits = {"tp": _pos(tp_pct), "sl": _pos(sl_pct), "horizon": _pos(horizon_min)}
         super().__init__(Path(out_dir), Path(out_dir), out_dir, date_str, lambda m: log(str(m).replace(r022.TAG, TAG)), None,
                          max_positions=max_positions, max_entries=max_entries, model=_RuleModel(),
                          exclude_funds=exclude_funds, no_reentry_after_sl=no_reentry_after_sl, log_only=False, nxt=bool(nxt),
-                         close_only=close_only)
-        # [2026-12-06] the VWAP strategy's own exits (r001 VWAP_TRADE_*); a value <= 0 or not a number = r022's default label
-        self.vwap_exits = {"tp": _pos(tp_pct), "sl": _pos(sl_pct), "horizon": _pos(horizon_min)}
+                         close_only=close_only, order_krw=order_krw, daily_loss_krw=daily_loss_krw,
+                         adaptive_cfg=adaptive_cfg, extra_exits=self.vwap_exits, sell_mode=sell_mode)
 
     def _label(self) -> dict:
         lab = self._model_label()
         return {k: (self.vwap_exits[k] if self.vwap_exits.get(k, 0) > 0 else v) for k, v in lab.items()}
 
-    def _threshold(self):
+    def _threshold(self, **_kw):
         return None     # no probability cut: the status file shows none
 
     def _prev_close_of(self, code: str) -> float:
@@ -572,7 +574,8 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
     def _check_obv_exit(self, code: str, now: datetime, frame_1m, price: float, since_fill=None) -> bool:
         """Handle a KRX paper bar signal before a later quote, keeping earlier legacy exits ahead of it."""
         pos = self.positions.get(code)
-        if (pos is None or pos.get("session", "regular") != "regular" or pos.get("nxt")
+        if (pos is None or getattr(self, "sell_mode", "all") != "all"
+                or pos.get("session", "regular") != "regular" or pos.get("nxt")
                 or not (OPEN_BAR_END <= now.time() < r022.REGULAR_CLOSE) or not price > 0):
             return False
         entered = pos["ts"]
@@ -599,18 +602,20 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         # The fill bar itself has unknown sequencing; preserve the resting limit's stop-only check.
         first_full = entered.ceil("min") + pd.Timedelta(minutes=1)
         earlier = completed.loc[(completed.index >= first_full) & (completed.index <= signal)]
-        if since_fill is not None and len(since_fill):
+        has_ex_sl = (self.vwap_exits.get("sl", 0) > 0) or (self.adaptive_cfg is None)
+        has_ex_tp = (self.vwap_exits.get("tp", 0) > 0) or (self.adaptive_cfg is None)
+        if since_fill is not None and len(since_fill) and has_ex_sl:
             fill_bar = since_fill.index[0]
             if fill_bar <= signal and float(since_fill.iloc[0]["low"]) <= pos["sl"]:
                 self._record_obv_check(code, now, pos, view)
                 self._close(code, now, "sl", r022.tick_down(pos["sl"]))
                 return True
         for _, bar in earlier.iterrows():
-            if float(bar["low"]) <= pos["sl"]:
+            if has_ex_sl and float(bar["low"]) <= pos["sl"]:
                 self._record_obv_check(code, now, pos, view)
                 self._close(code, now, "sl", r022.tick_down(pos["sl"]))
                 return True
-            if float(bar["high"]) >= pos["tp"]:
+            if has_ex_tp and float(bar["high"]) >= pos["tp"]:
                 self._record_obv_check(code, now, pos, view)
                 self._close(code, now, "tp", pos["tp"])
                 return True
@@ -733,17 +738,28 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             if mode != "live":      # [2026-12-13] live mode already logged its own close-only line above
                 log(f"{TAG} VWAP trade off - closing today's open paper position(s) only")
             close_only = True
+        import r001_define_config as _r001
+        from r024_adaptive_exit import adaptive_exit_config_for
+        lim = _r001.order_limits_for("vwap", live=False, cfg=cfg) if hasattr(_r001, "order_limits_for") else {}
+        vwap_sell_mode = _r001.sell_mode_for("vwap", cfg) if hasattr(_r001, "sell_mode_for") else "all"
+        exit_mode = str(getattr(cfg, "EXIT_ENGINE_MODE", getattr(_r001, "EXIT_ENGINE_MODE", "live"))).strip().lower()
+        adaptive_cfg = adaptive_exit_config_for("vwap", cfg) if (exit_mode == "live" and vwap_sell_mode == "all") else None
         runner = VwapPaperRunner(
             out_dir, date_str, log, VwapParams.from_config(cfg), tick_feed_from_config(cfg).evaluate,
-            max_positions=int(getattr(cfg, "VWAP_TRADE_MAX_POSITIONS", 3)),
-            max_entries=int(getattr(cfg, "VWAP_TRADE_MAX_ENTRIES_PER_DAY", 20)),
+            max_positions=int(lim.get("positions") or getattr(cfg, "VWAP_TRADE_MAX_POSITIONS", 3)),
+            max_entries=int(lim.get("entries") or getattr(cfg, "VWAP_TRADE_MAX_ENTRIES_PER_DAY", 20)),
             tp_pct=float(getattr(cfg, "VWAP_TRADE_TP_PCT", 3.0)), sl_pct=float(getattr(cfg, "VWAP_TRADE_SL_PCT", 1.27)),
             horizon_min=float(getattr(cfg, "VWAP_TRADE_HORIZON_MIN", 300)),
             exclude_funds=bool(getattr(cfg, "VWAP_TRADE_EXCLUDE_FUNDS", True)),
             no_reentry_after_sl=bool(getattr(cfg, "VWAP_TRADE_NO_REENTRY_AFTER_SL", True)), close_only=close_only,
             daily_root=getattr(cfg, "RUNTIME_DATA_DIR", None), entry_end=getattr(cfg, "VWAP_TRADE_ENTRY_END", None),
             nxt=bool(nxt), nxt_windows=nxt_windows_from_config(cfg),
-            pre_first_bar_by=getattr(cfg, "VWAP_NXT_PRE_FIRST_BAR_BY", None))
+            pre_first_bar_by=getattr(cfg, "VWAP_NXT_PRE_FIRST_BAR_BY", None),
+            order_krw=float(lim.get("order") or getattr(cfg, "VWAP_PAPER_ORDER_KRW", 500_000)),
+            daily_loss_krw=float(lim.get("loss") or getattr(cfg, "VWAP_PAPER_DAILY_LOSS_KRW", 150_000)),
+            adaptive_cfg=adaptive_cfg, sell_mode=vwap_sell_mode)
+        runner._adaptive_tick_dir = Path(cfg.TICK_DATA_DIR)
+        runner._adaptive_data_dir = Path(getattr(cfg, "RUNTIME_DATA_DIR", out_dir.parent))
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar
         runner.day_close = day_close            # [2026-12-07] 당일 청산 off: no session close (positions go on to the next day)
         # the day's KRX tick files price the paper positions r003 did not evaluate this turn (r022 poll_orphans)

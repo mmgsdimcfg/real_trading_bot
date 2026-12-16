@@ -99,11 +99,10 @@ class VwapLiveTest(unittest.TestCase):
 
     def test_the_settings_that_allow_new_vwap_buys(self):
         self.assertEqual(r003._vwap_live_config_ok(), (True, ""))
-        for name, value in (("VWAP_TRADE_LIVE_ORDERS", False), ("VWAP_TRADE_MODE", "off"), ("VWAP_LIVE_ORDER_KRW", 0),
-                            ("VWAP_TRADE_SL_PCT", 0.0)):
+        for name, value in (("VWAP_TRADE_LIVE_ORDERS", False), ("VWAP_TRADE_MODE", "off"), ("VWAP_LIVE_ORDER_KRW", 0)):
             with mock.patch.object(r001, name, value):
                 self.assertFalse(r003._vwap_live_config_ok()[0], name)
-        with mock.patch.object(r003, "auto_sell_mode", return_value="stop_only"):
+        with mock.patch.object(r003, "_side_sell_mode", side_effect=lambda s: "stop_only" if s == "vwap" else "all"):
             self.assertFalse(r003._vwap_live_config_ok()[0])
         with mock.patch.object(r003, "TRADING_STRATEGY_MODE", "edge"):
             self.assertFalse(r003._vwap_live_config_ok()[0])
@@ -117,7 +116,7 @@ class VwapLiveTest(unittest.TestCase):
         self.assertEqual(r003._vwap_live_setup(dry)["refused"], "dry_run")
         with mock.patch.object(r001, "VWAP_LIVE_ORDER_KRW", 0):
             self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "config")
-        with mock.patch.object(r003, "auto_sell_mode", return_value="stop_only"):
+        with mock.patch.object(r001, "VWAP_AUTO_SELL_MODE", "stop_only"):
             self.assertEqual(r003._vwap_live_setup(_api(r023.new_fill_state()))["refused"], "config")
         # [2026-12-13] (3rd re-review) the switches themselves off: "off" (says nothing about a switch turned on since)
         with mock.patch.object(r001, "VWAP_TRADE_LIVE_ORDERS", False):
@@ -376,17 +375,17 @@ class NxtPreOrderTest(VwapLiveTest):
 class ControlRulesTest(unittest.TestCase):
     def test_r016_checks_the_ranges_and_what_switching_on_needs(self):
         import r016_control as r016
-        base = {"VWAP_TRADE_MODE": "paper", "AUTO_SELL_MODE": "all", "TRADING_STRATEGY_MODE": "normal"}
+        base = {"VWAP_TRADE_MODE": "paper", "VWAP_AUTO_SELL_MODE": "all", "TRADING_STRATEGY_MODE": "normal"}
         self.assertEqual(r016.validate_vwap_live({"VWAP_TRADE_LIVE_ORDERS": True}, dict(base)), {})
         self.assertIn("VWAP_TRADE_MODE=paper", r016.validate_vwap_live({"VWAP_TRADE_LIVE_ORDERS": True}, {**base, "VWAP_TRADE_MODE": "off"})["VWAP_TRADE_LIVE_ORDERS"])
-        self.assertIn("AUTO_SELL_MODE=all", r016.validate_vwap_live({"VWAP_TRADE_LIVE_ORDERS": True}, {**base, "AUTO_SELL_MODE": "stop_only"})["VWAP_TRADE_LIVE_ORDERS"])
+        self.assertIn("VWAP_AUTO_SELL_MODE=all", r016.validate_vwap_live({"VWAP_TRADE_LIVE_ORDERS": True}, {**base, "VWAP_AUTO_SELL_MODE": "stop_only"})["VWAP_TRADE_LIVE_ORDERS"])
         # with the live orders stored on, the trade cannot be switched off / the sell mode narrowed alone
         on = {**base, "VWAP_TRADE_LIVE_ORDERS": True}
         self.assertIn("VWAP_TRADE_MODE", r016.validate_vwap_live({"VWAP_TRADE_MODE": "off"}, dict(on)))
         self.assertEqual(r016.validate_vwap_live({"VWAP_TRADE_MODE": "off", "VWAP_TRADE_LIVE_ORDERS": False}, dict(on)), {})
-        self.assertIn("AUTO_SELL_MODE", r016.validate_vwap_live({"AUTO_SELL_MODE": "off"}, dict(on)))
-        # ranges
-        bad = r016.validate_vwap_live({"VWAP_LIVE_ORDER_KRW": 5, "VWAP_LIVE_MAX_POSITIONS": 9, "VWAP_TRADE_SL_PCT": 0.0, "VWAP_TRADE_TP_PCT": 3.0}, {})
+        self.assertIn("VWAP_AUTO_SELL_MODE", r016.validate_vwap_live({"VWAP_AUTO_SELL_MODE": "off"}, dict(on)))
+        # ranges (0 = extra bound disabled, negative is rejected)
+        bad = r016.validate_vwap_live({"VWAP_LIVE_ORDER_KRW": 5, "VWAP_LIVE_MAX_POSITIONS": 9, "VWAP_TRADE_SL_PCT": -1.0, "VWAP_TRADE_TP_PCT": 3.0}, {})
         self.assertEqual(sorted(bad), ["VWAP_LIVE_MAX_POSITIONS", "VWAP_LIVE_ORDER_KRW", "VWAP_TRADE_SL_PCT"])
         ok, rej = r016.validate_assignments({"VWAP_TRADE_MODE": "live"})
         self.assertIn("off / paper", rej["VWAP_TRADE_MODE"])

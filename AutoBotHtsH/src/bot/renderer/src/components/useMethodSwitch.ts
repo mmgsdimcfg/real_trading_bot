@@ -86,7 +86,8 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
   const vwapLive = control.vwapLive;
   const vwapLiveOn = vwapOn && vwapLive?.effective === 'true';
   const vwapLimits = control.vwapLiveLimits;
-  const autoSellMode = autoSellOf(control.autoSell?.effective);
+  const edgeAutoSellMode = autoSellOf((control.strategySell?.edge?.mode ?? control.autoSell)?.effective);
+  const vwapAutoSellMode = autoSellOf((control.strategySell?.vwap?.mode ?? control.autoSell)?.effective);
   const edgeLive = control.edgeLive;
   const liveOn = edgeLive ? edgeLive.effective === 'true' : false;
   const liveLimits = control.edgeLiveLimits;
@@ -94,8 +95,8 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
 
   const setVwapLive = async (on: boolean): Promise<boolean> => {
     if (!vwapLive) return false;
-    if (on && autoSellMode !== 'all') {
-      window.alert('VWAP 매매 실제 매매는 자동 매도가 "전체 자동"일 때만 켤 수 있습니다 (신규 VWAP 매수의 조건).');
+    if (on && vwapAutoSellMode !== 'all') {
+      window.alert('VWAP 매매 실제 매매는 VWAP 자동 매도가 "전체 자동"일 때만 켤 수 있습니다 (신규 VWAP 매수의 조건).');
       return false;
     }
     const lim = vwapLimits;
@@ -194,8 +195,8 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
       );
       return false;
     }
-    if (on && autoSellMode !== 'all') {
-      window.alert('Edge AI 실제 매매는 자동 매도가 "전체 자동"일 때만 켤 수 있습니다 (신규 Edge 매수의 조건).');
+    if (on && edgeAutoSellMode !== 'all') {
+      window.alert('Edge AI 실제 매매는 Edge AI 자동 매도가 "전체 자동"일 때만 켤 수 있습니다 (신규 Edge 매수의 조건).');
       return false;
     }
     const lim = liveLimits;

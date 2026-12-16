@@ -408,6 +408,12 @@ CHOICE_KEYS = {
     "RULE_TRADE_VARIANT": ("normal", "extended"),
     "RULE_PAPER_MODE": ("off", "paper"),
     "VWAP_TRADE_MODE": ("off", "paper"),
+    "AUTO_SELL_MODE": ("all", "stop_only", "off"),
+    "AUTO_SELL_SCOPE": ("bot_only", "all"),
+    "EDGE_AUTO_SELL_MODE": ("all", "stop_only", "off"),
+    "EDGE_AUTO_SELL_SCOPE": ("bot_only", "all"),
+    "VWAP_AUTO_SELL_MODE": ("all", "stop_only", "off"),
+    "VWAP_AUTO_SELL_SCOPE": ("bot_only", "all"),
 }
 
 
@@ -539,6 +545,164 @@ def edge_live_summary(paths: ControlPaths, strategy: str = "edge") -> dict | Non
     }
 
 
+def rule_live_summary(paths: ControlPaths) -> dict | None:
+    """Today's rule-strategy live summary from fill ledger + live_state (read only, same shape as edge_live_summary)."""
+    import r023_bot_holdings as r023  # noqa: E402
+    today = datetime.now().strftime("%Y%m%d")
+    ls_path = paths.runtime_root / "data" / "live_state" / f"{today}.json"
+    st = None
+    try:
+        st, _ = r023.load_fill_state(paths.runtime_root / "data" / "live_runtime")
+    except Exception:
+        st = None
+    ls = None
+    if ls_path.is_file():
+        try:
+            ls = json.loads(ls_path.read_text(encoding="utf-8"))
+        except Exception:
+            ls = None
+    if st is None and ls is None:
+        return None
+    side_codes = set()
+    if st is not None:
+        side_codes = r023.edge_codes(st, r023.EDGE) | r023.edge_codes(st, r023.VWAP)
+    held = []
+    if ls is not None and isinstance(ls.get("positions"), dict):
+        for code, pos in sorted(ls["positions"].items()):
+            c = str(code).zfill(6)
+            if c in side_codes or not isinstance(pos, dict):
+                continue
+            q = int(pos.get("quantity", 0) or 0)
+            if q > 0:
+                held.append({"code": c, "qty": q, "avg_price": float(pos.get("buy_price", 0.0) or 0.0),
+                             "entry_at": str(pos.get("buy_time", "") or "")})
+    elif st is not None:
+        for c, b in sorted((st.get("bot") or {}).items()):
+            if c in side_codes:
+                continue
+            q = int(b.get("qty", 0) or 0)
+            if q > 0:
+                held.append({"code": c, "qty": q, "avg_price": 0.0, "entry_at": ""})
+    realized = float((ls or {}).get("realized_pnl_krw", 0.0) or 0.0)
+    entries = int((ls or {}).get("rule_entries_today", 0) or 0)
+    if entries == 0 and st is not None:
+        # Fallback: count today's completed/open buy orders belonging to rule ("") when live_state lacks rule_entries_today
+        entries = sum(1 for k, row in (st.get("registry") or {}).items()
+                      if str(k).startswith(f"{today}:") and row.get("side") == "buy"
+                      and row.get("strategy", "") not in r023.SIDE and int(row.get("filled_qty", 0) or 0) > 0)
+    sl_codes = sorted(str(c).zfill(6) for c in ((ls or {}).get("hard_stop_today_codes") or []))
+    return {
+        "held": held,
+        "open_buys": [],
+        "today": {"entries": entries, "realized": realized, "sl_codes": sl_codes, "unpriced_sells": 0},
+    }
+
+
+def _summarize_paper_ledger(path: Path, is_rule: bool = False) -> dict | None:
+    """Summarize one day's paper ledger (.jsonl) into the same {held, open_buys, today} shape as edge_live_summary."""
+    if not path.is_file():
+        return None
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    held: dict[str, dict] = {}
+    entries = 0
+    realized = 0.0
+    sl_codes: list[str] = []
+    open_buys: set[str] = set()
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        ev = rec.get("event") or rec.get("action")
+        code = str(rec.get("code") or "").zfill(6)
+        if not code:
+            continue
+        if is_rule:
+            if ev == "BUY":
+                q = int(rec.get("qty", 0) or 0)
+                px = float(rec.get("price", 0.0) or 0.0)
+                if q <= 0 or px <= 0:
+                    continue
+                entries += 1
+                cur = held.get(code)
+                if cur is None:
+                    held[code] = {"code": code, "qty": q, "avg_price": px, "entry_at": str(rec.get("ts") or "")}
+                else:
+                    nq = cur["qty"] + q
+                    cur["avg_price"] = (cur["avg_price"] * cur["qty"] + px * q) / nq
+                    cur["qty"] = nq
+            elif ev == "SELL":
+                q = int(rec.get("qty", 0) or 0)
+                cur = held.get(code)
+                if rec.get("pnl_krw") is not None:
+                    realized += float(rec.get("pnl_krw") or 0.0)
+                elif rec.get("net_krw") is not None:
+                    realized += float(rec.get("net_krw") or 0.0)
+                elif rec.get("gross_krw") is not None:
+                    realized += float(rec.get("gross_krw") or 0.0)
+                reason = str(rec.get("reason") or "")
+                if ("STOP" in reason or "SL" in reason) and code not in sl_codes:
+                    sl_codes.append(code)
+                if cur is not None:
+                    cur["qty"] = max(0, cur["qty"] - q)
+                    if cur["qty"] <= 0:
+                        held.pop(code, None)
+        else:
+            if ev == "LIMIT":
+                open_buys.add(code)
+            elif ev in ("LIMIT_EXPIRED", "LIMIT_DROPPED"):
+                open_buys.discard(code)
+            elif ev in ("ENTRY", "CARRY"):
+                open_buys.discard(code)
+                if ev == "ENTRY":
+                    entries += 1
+                entry_px = float(rec.get("entry") or 0.0)
+                qty = int(rec.get("qty") or 0)
+                if qty <= 0 and entry_px > 0:
+                    qty = max(1, int(500_000 // entry_px))
+                held[code] = {"code": code, "qty": qty, "avg_price": entry_px, "entry_at": str(rec.get("ts") or "")}
+            elif ev == "PARTIAL":
+                if rec.get("net_krw") is not None:
+                    realized += float(rec.get("net_krw") or 0.0)
+                if code in held and rec.get("rem_qty") is not None:
+                    held[code]["qty"] = max(0, int(rec.get("rem_qty") or 0))
+            elif ev == "EXIT":
+                cur = held.pop(code, None)
+                if rec.get("net_krw") is not None:
+                    realized += float(rec.get("net_krw") or 0.0)
+                elif cur and rec.get("net_pct") is not None and cur["avg_price"] > 0 and cur["qty"] > 0:
+                    realized += cur["avg_price"] * cur["qty"] * (float(rec["net_pct"]) / 100.0)
+                if str(rec.get("reason") or "").lower().startswith("sl") and code not in sl_codes:
+                    sl_codes.append(code)
+            elif ev == "CARRIED":
+                held.pop(code, None)
+    return {
+        "held": [held[c] for c in sorted(held)],
+        "open_buys": sorted(open_buys),
+        "today": {"entries": entries, "realized": round(realized, 2), "sl_codes": sl_codes, "unpriced_sells": 0},
+    }
+
+
+def paper_summary(paths: ControlPaths, strategy: str, overrides: dict | None = None) -> dict | None:
+    """Today's paper summary for rule / edge / vwap in the same shape as edge_live_summary."""
+    live = paths.runtime_root / "data" / "live_runtime"
+    today = datetime.now().strftime("%Y%m%d")
+    strat = str(strategy).strip().lower()
+    if strat == "edge":
+        return _summarize_paper_ledger(live / f"edge_only_{today}.jsonl", is_rule=False)
+    if strat == "vwap":
+        return _summarize_paper_ledger(live / f"vwap_paper_{today}.jsonl", is_rule=False)
+    ov = overrides if overrides is not None else read_overrides(paths)
+    variant = str(ov.get("RULE_TRADE_VARIANT", base_value("RULE_TRADE_VARIANT"))).strip().lower()
+    vname = "extended" if variant == "extended" else "normal"
+    return _summarize_paper_ledger(live / f"rule_{vname}_paper_{today}.jsonl", is_rule=True)
+
+
 def edge_model_promoted(paths: ControlPaths) -> bool | None:
     """[2026-11-27] `promoted` of the model the Edge AI trades read: <runtime>/edge_ai/trade/current_meta.json when it exists
     (g014 --role trade), else <runtime>/edge_ai/current_meta.json; None = no readable model"""
@@ -551,12 +715,12 @@ def edge_model_promoted(paths: ControlPaths) -> bool | None:
         return None
 
 
-EDGE_LIVE_GATE_KEYS = ("EDGE_ONLY_MODE", "AUTO_SELL_MODE", "TRADING_STRATEGY_MODE")
+EDGE_LIVE_GATE_KEYS = ("EDGE_ONLY_MODE", "EDGE_AUTO_SELL_MODE", "TRADING_STRATEGY_MODE")
 
 
 def disarm_edge_live(overrides: dict, changed: set, explicit_on: bool) -> bool:
     """[2026-11-25] Edge AI live orders are armed by one explicit act only: `set EDGE_LIVE_ORDERS=true` (the apps warn there).
-    Any other change of the keys its new buys depend on (set, unset or reset of EDGE_ONLY_MODE / AUTO_SELL_MODE /
+    Any other change of the keys its new buys depend on (set, unset or reset of EDGE_ONLY_MODE / EDGE_AUTO_SELL_MODE /
     TRADING_STRATEGY_MODE) switches a stored EDGE_LIVE_ORDERS=true off - it never comes back by itself when such a key is
     changed back later. Returns True when the override was switched off (edits `overrides`)."""
     if not hasattr(r001, "EDGE_LIVE_ORDERS") or explicit_on or not (set(changed) & set(EDGE_LIVE_GATE_KEYS)):
@@ -580,7 +744,7 @@ def validate_edge_live(accepted: dict, overrides: dict, paths: ControlPaths) -> 
         v = accepted.get(key)
         if key in accepted and (isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi):
             rejected[key] = f"out of range ({lo:,}..{hi:,})"
-    touched = {"EDGE_LIVE_ORDERS", "AUTO_SELL_MODE", "TRADING_STRATEGY_MODE"} & set(accepted)
+    touched = {"EDGE_LIVE_ORDERS", "EDGE_AUTO_SELL_MODE", "TRADING_STRATEGY_MODE"} & set(accepted)
     if not touched:
         return rejected
     live = bool(eff("EDGE_LIVE_ORDERS"))
@@ -588,16 +752,14 @@ def validate_edge_live(accepted: dict, overrides: dict, paths: ControlPaths) -> 
     need_promoted = bool(getattr(r001, "EDGE_LIVE_REQUIRE_PROMOTED", False))
     if accepted.get("EDGE_LIVE_ORDERS") is True and need_promoted and edge_model_promoted(paths) is not True:
         rejected["EDGE_LIVE_ORDERS"] = "the Edge AI model is not promoted (g014) - live orders stay off; paper trading still works"
-    sell = str(eff("AUTO_SELL_MODE")).strip().lower()
+    sell = str(eff("EDGE_AUTO_SELL_MODE")).strip().lower()
     strategy = str(eff("TRADING_STRATEGY_MODE")).strip().lower()
     if live and sell != "all":
-        for key in touched & {"EDGE_LIVE_ORDERS", "AUTO_SELL_MODE"}:
-            rejected[key] = "new Edge AI live buys need AUTO_SELL_MODE=all - switch EDGE_LIVE_ORDERS off first"
+        for key in touched & {"EDGE_LIVE_ORDERS", "EDGE_AUTO_SELL_MODE"}:
+            rejected[key] = "new Edge AI live buys need EDGE_AUTO_SELL_MODE=all - switch EDGE_LIVE_ORDERS off first"
     if live and strategy != "normal":
         for key in touched & {"EDGE_LIVE_ORDERS", "TRADING_STRATEGY_MODE"}:
             rejected[key] = "EDGE_LIVE_ORDERS runs beside the rule strategy - TRADING_STRATEGY_MODE=normal only"
-    # (what the edge strategy already holds is closed by edge rules whatever AUTO_SELL_MODE is - r003 _edge_live_manage - so the
-    # sell mode of the rule strategy is not locked by edge holdings)
     return rejected
 
 
@@ -608,9 +770,9 @@ VWAP_LIVE_RANGES = {
     "VWAP_LIVE_MAX_ENTRIES_PER_DAY": (1, 20),
     "VWAP_LIVE_DAILY_LOSS_KRW": (1_000, 1_000_000),
     "VWAP_LIVE_UNFILLED_CANCEL_SECONDS": (5, 300),
-    "VWAP_TRADE_TP_PCT": (0.1, 30.0),
-    "VWAP_TRADE_SL_PCT": (0.1, 30.0),
-    "VWAP_TRADE_HORIZON_MIN": (1, 400),
+    "VWAP_TRADE_TP_PCT": (0.0, 30.0),
+    "VWAP_TRADE_SL_PCT": (0.0, 30.0),
+    "VWAP_TRADE_HORIZON_MIN": (0, 720),
     "VWAP_TRADE_MIN_OPEN_GAP_PCT": (0.0, 30.0),      # [2026-11-28] 0 = not applied
     # [2026-12-03] limit entry: signal price - x % (0 = buy at once as before), resting this many minutes
     "VWAP_ENTRY_LIMIT_OFFSET_PCT": (0.0, 3.0),
@@ -631,18 +793,86 @@ def validate_vwap_live(accepted: dict, overrides: dict) -> dict:
         v = accepted.get(key)
         if key in accepted and (isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi):
             rejected[key] = f"out of range ({lo:,}..{hi:,})"
-    touched = {"VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_MODE", "AUTO_SELL_MODE", "TRADING_STRATEGY_MODE"} & set(accepted)
+    touched = {"VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_MODE", "VWAP_AUTO_SELL_MODE", "TRADING_STRATEGY_MODE"} & set(accepted)
     if not touched or not bool(eff("VWAP_TRADE_LIVE_ORDERS")):
         return rejected
     if str(eff("VWAP_TRADE_MODE")).strip().lower() != "paper":
         for key in touched & {"VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_MODE"}:
             rejected[key] = "VWAP live orders need VWAP_TRADE_MODE=paper (the VWAP trade on) - switch VWAP_TRADE_LIVE_ORDERS off first"
-    if str(eff("AUTO_SELL_MODE")).strip().lower() != "all":
-        for key in touched & {"VWAP_TRADE_LIVE_ORDERS", "AUTO_SELL_MODE"}:
-            rejected[key] = "new VWAP live buys need AUTO_SELL_MODE=all - switch VWAP_TRADE_LIVE_ORDERS off first"
+    if str(eff("VWAP_AUTO_SELL_MODE")).strip().lower() != "all":
+        for key in touched & {"VWAP_TRADE_LIVE_ORDERS", "VWAP_AUTO_SELL_MODE"}:
+            rejected[key] = "new VWAP live buys need VWAP_AUTO_SELL_MODE=all - switch VWAP_TRADE_LIVE_ORDERS off first"
     if str(eff("TRADING_STRATEGY_MODE")).strip().lower() != "normal":
         for key in touched & {"VWAP_TRADE_LIVE_ORDERS", "TRADING_STRATEGY_MODE"}:
             rejected[key] = "VWAP_TRADE_LIVE_ORDERS runs beside the rule strategy - TRADING_STRATEGY_MODE=normal only"
+    return rejected
+
+
+STRATEGY_CONTROL_RANGES = {
+    "MAX_ORDER_AMOUNT_KRW": (10_000, 5_000_000),
+    "MAX_OPEN_POSITIONS": (1, 30),
+    "RULE_LIVE_MAX_ENTRIES_PER_DAY": (1, 200),
+    "DAILY_LOSS_LIMIT_KRW": (1_000, 5_000_000),
+    "RULE_PAPER_ORDER_KRW": (10_000, 5_000_000),
+    "RULE_PAPER_MAX_POSITIONS": (1, 30),
+    "RULE_PAPER_MAX_ENTRIES_PER_DAY": (1, 200),
+    "RULE_PAPER_DAILY_LOSS_KRW": (1_000, 5_000_000),
+    "EDGE_PAPER_ORDER_KRW": (10_000, 5_000_000),
+    "EDGE_ONLY_MAX_POSITIONS": (1, 30),
+    "EDGE_ONLY_MAX_ENTRIES_PER_DAY": (1, 500),
+    "EDGE_PAPER_DAILY_LOSS_KRW": (1_000, 5_000_000),
+    "VWAP_PAPER_ORDER_KRW": (10_000, 5_000_000),
+    "VWAP_TRADE_MAX_POSITIONS": (1, 30),
+    "VWAP_TRADE_MAX_ENTRIES_PER_DAY": (1, 500),
+    "VWAP_PAPER_DAILY_LOSS_KRW": (1_000, 5_000_000),
+    "RULE_EXIT_TP_PCT": (0.0, 30.0),
+    "RULE_EXIT_SL_PCT": (0.0, 30.0),
+    "RULE_EXIT_HORIZON_MIN": (0, 720),
+    "EDGE_EXIT_TP_PCT": (0.0, 30.0),
+    "EDGE_EXIT_SL_PCT": (0.0, 30.0),
+    "EDGE_EXIT_HORIZON_MIN": (0, 720),
+}
+for _prefix in ("RULE", "EDGE", "VWAP"):
+    for _step in (1, 2, 3):
+        STRATEGY_CONTROL_RANGES[f"{_prefix}_ADAPTIVE_TP_NORMAL_{_step}_PCT"] = (0.1, 30.0)
+        STRATEGY_CONTROL_RANGES[f"{_prefix}_ADAPTIVE_TP_SURGE_{_step}_PCT"] = (0.1, 30.0)
+    STRATEGY_CONTROL_RANGES[f"{_prefix}_ADAPTIVE_SL_MIN_PCT"] = (0.1, 30.0)
+    STRATEGY_CONTROL_RANGES[f"{_prefix}_ADAPTIVE_SL_MAX_PCT"] = (0.1, 30.0)
+
+
+def validate_strategy_settings(accepted: dict, overrides: dict) -> dict:
+    """Validate per-strategy adaptive TP/SL monotonicity, extra bounds, and live/paper order limit ranges."""
+    def eff(key: str):
+        return accepted[key] if key in accepted else overrides.get(key, base_value(key))
+
+    rejected: dict = {}
+    for key, (lo, hi) in STRATEGY_CONTROL_RANGES.items():
+        if key not in accepted or not hasattr(r001, key):
+            continue
+        v = accepted[key]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            rejected[key] = f"out of range ({lo:,}..{hi:,})"
+    for strat in ("rule", "edge", "vwap"):
+        keys = r001.adaptive_exit_keys(strat)
+        if not any(k in accepted and k not in rejected for k in keys.values()):
+            continue
+        if not hasattr(r001, keys["sl_min"]):
+            continue
+        n1, n2, n3 = (float(eff(keys[f"tp_normal_{i}"])) for i in (1, 2, 3))
+        s1, s2, s3 = (float(eff(keys[f"tp_surge_{i}"])) for i in (1, 2, 3))
+        sl_min, sl_max = float(eff(keys["sl_min"])), float(eff(keys["sl_max"]))
+        if not (n1 <= n2 <= n3):
+            for k in (keys["tp_normal_1"], keys["tp_normal_2"], keys["tp_normal_3"]):
+                if k in accepted:
+                    rejected[k] = "tp_normal steps must be non-decreasing (TP1 <= TP2 <= TP3)"
+        if not (s1 <= s2 <= s3):
+            for k in (keys["tp_surge_1"], keys["tp_surge_2"], keys["tp_surge_3"]):
+                if k in accepted:
+                    rejected[k] = "tp_surge steps must be non-decreasing (TP1 <= TP2 <= TP3)"
+        if sl_min > sl_max:
+            for k in (keys["sl_min"], keys["sl_max"]):
+                if k in accepted:
+                    rejected[k] = "sl_min_pct must be <= sl_max_pct"
     return rejected
 
 
@@ -1467,8 +1697,12 @@ def status(paths: ControlPaths, runner: Runner = _run) -> dict:
         "collector": collector_status(paths, [c["code"] for c in wl["codes"]]),
         "host": host_info(paths),
         # [2026-11-25] Edge AI live orders: what the edge strategy holds / did today (null: no fill ledger yet)
+        "rule_live": rule_live_summary(paths),
         "edge_live": edge_live_summary(paths),
         "vwap_live": edge_live_summary(paths, "vwap"),   # [2026-11-27] VWAP trade live orders, the same shape
+        "rule_paper": paper_summary(paths, "rule", overrides),
+        "edge_paper": paper_summary(paths, "edge", overrides),
+        "vwap_paper": paper_summary(paths, "vwap", overrides),
         "last_exit": read_last_exit(paths),   # [2026-11-28] why the last start ended before trading (null: none)
         "last_run": read_last_run(paths),     # [2026-12-13] the last run's real-order state (null: none)
     }
@@ -2490,6 +2724,9 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 for _k, _why in validate_rule_paper(accepted, overrides).items():         # [2026-12-11] rule paper rules
+                    rejected[_k] = _why
+                    accepted.pop(_k, None)
+                for _k, _why in validate_strategy_settings(accepted, overrides).items():
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 before = {k: overrides.get(k) for k in accepted}

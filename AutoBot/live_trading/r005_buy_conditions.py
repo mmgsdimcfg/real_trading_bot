@@ -617,6 +617,8 @@ def _006_hard_stop_reentry_block(ctx: BuyContext) -> bool:
 # [2026-10-23] Portfolio guards (r001 ENABLE_*_GATE, all OFF by default). Evaluated right after _006 (now _007/_008) / _021 before _022
 # so a block never leaves confirm/reservation side effects behind. Numbers 25-27 keep the existing 1-24 stable.
 def _007_daily_loss_limit(ctx: BuyContext) -> bool:
+    if getattr(ctx.api, "rule_paper", False) is True:
+        return True  # r033 applies its independent paper loss cap
     if not ENABLE_DAILY_LOSS_LIMIT_GATE:
         return True
     realized = float((ctx.api.live_state or {}).get("realized_pnl_krw", 0.0) or 0.0)
@@ -664,12 +666,20 @@ def max_positions_full(api, traded_today, exclude: str = "") -> tuple[bool, int,
 
 
 def _008_max_open_positions(ctx: BuyContext) -> bool:
-    if not ENABLE_MAX_OPEN_POSITIONS_GATE:
-        return True
-    open_n = open_position_count(ctx.api, ctx.state.traded_today, ctx.norm_code)
-    if open_n >= int(MAX_OPEN_POSITIONS):
-        ctx.log(f"  [BUY SKIP    ] {ctx.symbol_label} | MAX_OPEN_POSITIONS open={open_n} max={MAX_OPEN_POSITIONS}")
-        return False
+    if getattr(ctx.api, "rule_paper", False) is True:
+        return True  # r033 applies its independent paper limits
+    if ENABLE_MAX_OPEN_POSITIONS_GATE:
+        open_n = open_position_count(ctx.api, ctx.state.traded_today, ctx.norm_code)
+        if open_n >= int(MAX_OPEN_POSITIONS):
+            ctx.log(f"  [BUY SKIP    ] {ctx.symbol_label} | MAX_OPEN_POSITIONS open={open_n} max={MAX_OPEN_POSITIONS}")
+            return False
+    import r001_define_config as _cfg
+    max_entries = int(getattr(_cfg, "RULE_LIVE_MAX_ENTRIES_PER_DAY", 0) or 0)
+    if max_entries > 0:
+        entries_today = (ctx.api.live_state or {}).get("rule_entries_today", 0)
+        if type(entries_today) is not int or not 0 <= entries_today < max_entries:
+            ctx.log(f"  [BUY SKIP    ] {ctx.symbol_label} | RULE_LIVE_MAX_ENTRIES_PER_DAY entries={entries_today} max={max_entries}")
+            return False
     return True
 
 

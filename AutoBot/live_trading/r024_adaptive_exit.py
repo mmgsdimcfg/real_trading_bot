@@ -246,8 +246,59 @@ class ExitConfig:
             raise ValueError("tp tables and ratios must have the same length")
         if abs(sum(self.tp_ratios) - 1.0) > 1e-6:
             raise ValueError("tp_ratios must sum to 1")
+        if not (0 < self.sl_min_pct <= self.sl_max_pct):
+            raise ValueError("0 < sl_min_pct <= sl_max_pct")
+        for tbl in (self.tp_normal_pct, self.tp_surge_pct):
+            if any(float(x) <= 0 for x in tbl) or any(float(a) > float(b) for a, b in zip(tbl, tbl[1:])):
+                raise ValueError("tp tables must be positive and non-decreasing")
         if not (0 < self.w1_base <= self.w2_base):
             raise ValueError("0 < w1_base <= w2_base")
+
+
+def adaptive_exit_config_for(strategy: str = "rule", cfg_mod=None, *, crash_open: bool = False) -> ExitConfig:
+    """Build ExitConfig for a strategy ('rule' | 'edge' | 'vwap') from r001 scalar settings."""
+    import r001_define_config as _r001
+
+    cfg = cfg_mod if cfg_mod is not None else _r001
+    strat = str(strategy or "rule").strip().lower()
+    if strat not in ("rule", "edge", "vwap"):
+        strat = "rule"
+    base_map = dict(getattr(cfg, "EXIT_ENGINE_CONFIG", None) or {}) if strat == "rule" else {}
+    base_cfg = ExitConfig.from_mapping(base_map)
+    keys = _r001.adaptive_exit_keys(strat)
+
+    def _fval(field_key: str, fallback: float) -> float:
+        raw = getattr(cfg, keys[field_key], None)
+        if raw is None:
+            return float(fallback)
+        try:
+            v = float(raw)
+        except (TypeError, ValueError):
+            return float(fallback)
+        return v if v > 0 else float(fallback)
+
+    n1 = _fval("tp_normal_1", base_cfg.tp_normal_pct[0])
+    n2 = _fval("tp_normal_2", base_cfg.tp_normal_pct[1])
+    n3 = _fval("tp_normal_3", base_cfg.tp_normal_pct[2])
+    s1 = _fval("tp_surge_1", base_cfg.tp_surge_pct[0])
+    s2 = _fval("tp_surge_2", base_cfg.tp_surge_pct[1])
+    s3 = _fval("tp_surge_3", base_cfg.tp_surge_pct[2])
+    sl_min = _fval("sl_min", base_cfg.sl_min_pct)
+    sl_max = max(sl_min, _fval("sl_max", base_cfg.sl_max_pct))
+    if strat == "edge" and crash_open:
+        crash_sl = float(getattr(cfg, "EDGE_CRASH_OPEN_SL_PCT", 0.0) or 0.0)
+        if crash_sl > 0:
+            sl_max = min(sl_max, crash_sl)
+            sl_min = min(sl_min, sl_max)
+    out = replace(
+        base_cfg,
+        tp_normal_pct=(n1, max(n1, n2), max(n1, n2, n3)),
+        tp_surge_pct=(s1, max(s1, s2), max(s1, s2, s3)),
+        sl_min_pct=sl_min,
+        sl_max_pct=sl_max,
+    )
+    out.validate()
+    return out
 
 
 # ---------------------------------------------------------------------------

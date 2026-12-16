@@ -94,25 +94,47 @@ export interface UnitInfo {
 }
 
 type Modes = Pick<ControlState, 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell'>
-  & Partial<Pick<ControlState, 'edgeLiveLimits' | 'vwapLiveLimits' | 'vwapExit'>> & { status?: ControlState['status'] };
+  & Partial<Pick<ControlState, 'edgeLiveLimits' | 'vwapLiveLimits' | 'vwapExit' | 'adaptiveExit' | 'strategySell'>> & { status?: ControlState['status'] };
 /** [2026-12-13] the number records (limits / exit values) */
 const NUM_KEYS = ['edgeLiveLimits', 'vwapLiveLimits', 'vwapExit'] as const;
-type ModeKey = Exclude<keyof Modes, 'status'>;
+type ModeKey = 'strategy' | 'ruleBuy' | 'rulePaperMode' | 'ruleVariant' | 'paper' | 'paperLogOnly' | 'edgeLive' | 'vwapMode' | 'vwapLive' | 'autoSell';
 const KEYS: ModeKey[] = ['strategy', 'ruleBuy', 'rulePaperMode', 'ruleVariant', 'paper', 'paperLogOnly', 'edgeLive', 'vwapMode', 'vwapLive', 'autoSell'];
 /** the same state with every running value dropped (what the next start would do) / required (what the running bot does) */
 function view(c: Modes, which: 'stored' | 'running'): Modes {
+  const mapMode = (m: PaperModeState | null | undefined): PaperModeState | null =>
+    !m ? null : which === 'stored' ? { ...m, running: null } : { ...m, effective: m.running ?? '' };
+  const mapNums = <T extends Record<string, PaperExitValue>>(rec: T | undefined): T | undefined => {
+    if (!rec) return undefined;
+    const o: Record<string, PaperExitValue> = {};
+    for (const [kk, v] of Object.entries(rec)) o[kk] = which === 'stored' ? { ...v, running: null } : { ...v, effective: v.running ?? NaN };
+    return o as T;
+  };
   const out: Modes = {};
   for (const k of KEYS) {
     const m = c[k] as PaperModeState | undefined;
-    if (!m) continue;
-    (out as Record<string, unknown>)[k] = which === 'stored' ? { ...m, running: null } : { ...m, effective: m.running ?? '' };
+    if (m) (out as Record<string, unknown>)[k] = mapMode(m);
   }
   for (const k of NUM_KEYS) {
-    const rec = c[k] as Record<string, PaperExitValue> | undefined;
-    if (!rec) continue;
-    const o: Record<string, PaperExitValue> = {};
-    for (const [kk, v] of Object.entries(rec)) o[kk] = which === 'stored' ? { ...v, running: null } : { ...v, effective: v.running ?? NaN };
-    (out as Record<string, unknown>)[k] = o;
+    const mapped = mapNums(c[k] as Record<string, PaperExitValue> | undefined);
+    if (mapped) (out as Record<string, unknown>)[k] = mapped;
+  }
+  if (c.adaptiveExit) {
+    out.adaptiveExit = {};
+    for (const [s, rec] of Object.entries(c.adaptiveExit)) {
+      if (rec) (out.adaptiveExit as Record<string, unknown>)[s] = mapNums(rec);
+    }
+  }
+  if (c.strategySell) {
+    out.strategySell = {};
+    for (const [s, ss] of Object.entries(c.strategySell)) {
+      if (ss) {
+        (out.strategySell as Record<string, unknown>)[s] = {
+          mode: mapMode(ss.mode),
+          scope: mapMode(ss.scope),
+          dayClose: mapMode(ss.dayClose),
+        };
+      }
+    }
   }
   return out;
 }
@@ -248,7 +270,7 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
   // limits: a restart refuses them again
   // (review 4) a 'config' refusal (AUTO_SELL_MODE / limits / exit values): the app reads those settings itself - the next start
   // follows them, the old refusal does not stay
-  const vwapCfgKnown = !!c.autoSell && !!c.vwapLiveLimits && !!c.vwapExit;
+  const vwapCfgKnown = !!(c.strategySell?.vwap?.mode ?? c.autoSell) && !!c.vwapLiveLimits && (!!c.adaptiveExit?.vwap || !!c.vwapExit);
   const refusalStays = vwapRefused && refusedWhy !== 'dry_run' && !(refusedWhy === 'config' && vwapCfgKnown);
   // (review 4) the run refused real Edge AI orders its own settings allowed (not a dry-run: that one says itself)
   const edgeRefused = botRunning === true && lo?.edge === false && (c.strategy?.running ?? null) !== 'edge'
@@ -382,20 +404,22 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
     let lastRunNote: string | undefined;
     // (review 4) the same for the Edge AI live unit: AUTO_SELL_MODE / limits (r003 _edge_live_config_ok)
     const side = key === 'vwap_live' ? 'vwap' : key === 'edge_live' ? 'edge' : null;
+    const hasVwapAdaptive = !!c.adaptiveExit?.vwap;
+    const sellMode = side === 'edge' ? (c.strategySell?.edge?.mode ?? c.autoSell) : side === 'vwap' ? (c.strategySell?.vwap?.mode ?? c.autoSell) : c.autoSell;
     const limitsBad = (which: 'stored' | 'running'): boolean => {
-      const recs = side === 'edge' ? [c.edgeLiveLimits] : side === 'vwap' ? [c.vwapLiveLimits, c.vwapExit] : [];
+      const recs = side === 'edge' ? [c.edgeLiveLimits] : side === 'vwap' ? (hasVwapAdaptive ? [c.vwapLiveLimits] : [c.vwapLiveLimits, c.vwapExit]) : [];
       return recs.some((rec) => !!rec && Object.values(rec as Record<string, PaperExitValue>).some((v) => {
         const n = which === 'stored' ? v.effective : v.running;
         return n !== null && Number.isFinite(n) && n <= 0;
       }));
     };
-    const limitsKo = side === 'vwap' ? '실전 한도 / 청산값이 0 이하' : '실전 한도가 0 이하';
+    const limitsKo = side === 'vwap' && !hasVwapAdaptive ? '실전 한도 / 청산값이 0 이하' : '실전 한도가 0 이하';
     // the Edge AI paper book buys while the real orders are blocked by the settings - not with 후보 기록만 (EDGE_ONLY_LOG_ONLY)
     const paperBuys = (which: 'stored' | 'running'): boolean =>
       side !== 'edge' || (which === 'stored' ? c.paperLogOnly?.effective : c.paperLogOnly?.running) !== 'true';
     const nextReason = (): string => {
       if (!side || !switchOn || entryStored !== false || (side === 'vwap' && !stored.vwap.paper)) return '';
-      if (c.autoSell && c.autoSell.effective !== 'all') return '자동 매도 방식이 all 이 아님';
+      if (sellMode && sellMode.effective !== 'all') return '자동 매도 방식이 all 이 아님';
       if (limitsBad('stored')) return limitsKo;
       if (side === 'edge') return '';   // dry-run / a refusal: the unit's state says it (the paper book buys nothing then)
       if (dryNext) return '다음 시작이 dry-run';
@@ -406,7 +430,7 @@ export function unitInfos(c: Modes, botRunning: boolean | null, hints: UnitHints
       if (botRunning === true) {
         // (re-review) the running bot: its own values - real orders going out are never shown as paper (a stored change waits
         // for the restart: 'pending'); an unreported AUTO_SELL_MODE says nothing (absent key = an older server without the gate)
-        const asRun = c.autoSell ? c.autoSell.running : 'all';
+        const asRun = sellMode ? sellMode.running : 'all';
         // (Antigravity re-review) only while the running bot really trades the method: not one that is off
         const methodRun = side === 'vwap' ? c.vwapMode?.running === 'paper' : c.paper?.running === 'paper' && !edgeOnlyRunning;
         // (Codex 6th re-review) the run's own fills-ledger refusal first, whether or not its live switch key was reported: the

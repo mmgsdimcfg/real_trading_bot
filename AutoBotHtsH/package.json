@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v1.1.74_001: 제어 창에서 규칙·Edge AI·VWAP별 적응형 익절·손절, 실전·가상 주문 한도와 매도 설정을 각각 관리합니다. 규칙매매 일일 매수 횟수를 재시작 후에도 유지합니다.",
     "type=feat - v1.1.73_003: Edge AI 기본 매매 시간 정규장(09:00~15:30)만 적용 및 지수 급락 개장(-2% 이하) 시 손절 단축(1.5%)·보수적 매수 설정 항목 표시",
     "type=fix - v1.1.73_002: 설정·연결에서 [저장 후 연결] 클릭 시 제어 창 React 훅 순서 오류(#310)로 화면이 하얗게 굳던 문제 수정, 저장·연결 중복 실행 및 예외 방어, ErrorBoundary·render-process-gone 복구 추가 / 차트 지표 이름표·구름 여백 레이아웃 반영",
     "type=feat - v1.1.73_001: 잔고 창 신설 (툴바 + 잔고): 총평가·예수금·D+2·매입금액·평가금액·평가손익·보유 종목 전일 대비·주식 비중과 증권사 잔고 상세 항목(D+1, 금일·전일 매수/매도, 제비용, 순자산, 전일 총자산 등), 보유 종목 표(매입금액·비중·전일대비, 머리글 정렬, 매도 준비) / 주문 창 잔고 탭에 \"실시간\" 체크 추가 - 켜면 보유 종목 현재 시세(3초, NXT 단독 시간 NXT 가격)로 현재가·평가손익·수익률·총평가 계산, 끄면 증권사 잔고 그대로 (장 전 전일 종가)",
@@ -414,7 +415,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.73",
+  "version": "1.1.74",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -468,7 +469,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

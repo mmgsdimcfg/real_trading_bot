@@ -114,6 +114,29 @@ describe('mode of each method', () => {
     const m = strategyModes({ strategy: mode('edge'), ruleBuy: mode('true'), paper: mode('paper') });
     expect([m.rule.live, m.edge.live, m.edge.paper]).toEqual([false, true, false]);
   });
+
+  it('uses per-strategy sell modes when present and allows VWAP extra bounds=0 under adaptive exit', () => {
+    const zero = { tp: { effective: 0, running: 0, pending: false }, sl: { effective: 0, running: 0, pending: false }, horizon: { effective: 0, running: 0, pending: false } };
+    const m = strategyModes({
+      strategy: mode('normal'),
+      autoSell: mode('all'),
+      edgeLive: mode('true'),
+      paper: mode('paper'),
+      vwapMode: mode('paper'),
+      vwapLive: mode('true'),
+      vwapExit: zero,
+      adaptiveExit: { vwap: {} as never },
+      strategySell: {
+        rule: { mode: mode('all'), scope: mode('bot_only'), dayClose: mode('true') },
+        edge: { mode: mode('stop_only'), scope: mode('bot_only'), dayClose: mode('true') },
+        vwap: { mode: mode('all'), scope: mode('bot_only'), dayClose: mode('true') },
+      },
+    });
+    expect(m.edge.live).toBe(false);
+    expect(m.edge.paper).toBe(true);
+    expect(m.vwap.live).toBe(true);
+    expect(m.vwap.paper).toBe(false);
+  });
 });
 
 describe('sells without a known result', () => {

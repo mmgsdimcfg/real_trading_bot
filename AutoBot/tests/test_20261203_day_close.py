@@ -42,7 +42,7 @@ class DayCloseTest(unittest.TestCase):
                 mock.patch.object(r003, "auto_sell_mode", return_value="all"), \
                 mock.patch.object(r003, "nxt_trading_enabled", return_value=nxt_trading), \
                 mock.patch.object(r003, "EDGE_NXT_TRADING", edge_nxt), \
-                mock.patch.object(r003, "DAY_CLOSE_ENABLED", day_close), \
+                mock.patch.object(__import__("r001_define_config"), "EDGE_DAY_CLOSE_ENABLED", day_close), \
                 mock.patch.object(r003, "edge_exit_values", return_value=(0.02, 0.017, 6000.0)), \
                 mock.patch.object(api, "_refresh_bot_fills", return_value=True), \
                 mock.patch.object(api, "place_sell_order", return_value=True) as sell:

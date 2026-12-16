@@ -736,6 +736,15 @@ button.chip.link:hover { border-color: var(--text-3); }
 .lim-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
 .lim-status { min-width: 0; font-size: 12.5px; }
 .lim-foot .xf-apply { flex: none; min-width: 84px; padding: 8px 18px; }
+/* [2026-12-16] Adaptive Exit Engine 8-field grid & per-column sell grid */
+.ax-box { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ax-group { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ax-glab { font-size: 11px; font-weight: 700; color: var(--text-3); }
+.ax-3col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.ax-sl-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; align-items: stretch; min-width: 0; }
+.ax-sl-row > .xf-apply { min-width: 72px; }
+.ax-box .xf { padding: 6px 9px 5px; }
+.tm-detail .sel-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 @container tm (max-width: 719px) {
   .lim-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

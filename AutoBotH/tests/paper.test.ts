@@ -452,3 +452,82 @@ describe('paper fixed exits', () => {
     expect(paperFixedExitText(null)).toBeNull();
   });
 });
+
+// [2026-12-16] Adaptive exit engine (8 inputs x 3), live/paper order limits (rule/edge/vwap), per-strategy sell & summaries
+describe('per-strategy adaptive exit, order limits & sell settings', () => {
+  const v = (effective: unknown, running: unknown = effective) => ({ effective, running, pending: effective !== running });
+
+  it('parses and validates adaptive exit 8-parameter configs across rule, edge, and vwap', async () => {
+    const p = await import('../src/shared/paper');
+    const data = {
+      values: {
+        RULE_ADAPTIVE_TP_NORMAL_1_PCT: v(2),
+        RULE_ADAPTIVE_TP_NORMAL_2_PCT: v(3),
+        RULE_ADAPTIVE_TP_NORMAL_3_PCT: v(4),
+        RULE_ADAPTIVE_TP_SURGE_1_PCT: v(3),
+        RULE_ADAPTIVE_TP_SURGE_2_PCT: v(4),
+        RULE_ADAPTIVE_TP_SURGE_3_PCT: v(5),
+        RULE_ADAPTIVE_SL_MIN_PCT: v(1.2),
+        RULE_ADAPTIVE_SL_MAX_PCT: v(2.0),
+      },
+    };
+    const parsed = p.parseAdaptiveExit(data, 'rule')!;
+    expect(parsed).not.toBeNull();
+    expect([parsed.tpNormal1.effective, parsed.tpSurge3.effective, parsed.slMin.effective, parsed.slMax.effective]).toEqual([2, 5, 1.2, 2]);
+    expect(p.parseAdaptiveExit(data, 'edge')).toBeNull();
+    expect(p.adaptiveExitInput('2.5')).toBe(2.5);
+    expect(p.adaptiveExitInput('0')).toBeNull();
+    expect(p.adaptiveExitInput('31')).toBeNull();
+    expect(p.adaptiveExitError(p.ADAPTIVE_EXIT_DEFAULTS)).toBeNull();
+    expect(p.adaptiveExitError({ ...p.ADAPTIVE_EXIT_DEFAULTS, tpNormal2: 1.5 })).toMatch(/일반/);
+    expect(p.adaptiveExitError({ ...p.ADAPTIVE_EXIT_DEFAULTS, tpSurge3: 3.5 })).toMatch(/급등/);
+    expect(p.adaptiveExitError({ ...p.ADAPTIVE_EXIT_DEFAULTS, slMin: 2.5 })).toMatch(/손절/);
+    expect(p.adaptiveExitChanges('vwap', p.ADAPTIVE_EXIT_DEFAULTS).VWAP_ADAPTIVE_TP_NORMAL_1_PCT).toBe(2);
+  });
+
+  it('parses per-strategy live/paper limits, sell settings, edge extra exit, and summaries', async () => {
+    const p = await import('../src/shared/paper');
+    const data = {
+      values: {
+        MAX_ORDER_AMOUNT_KRW: v(1000000),
+        MAX_OPEN_POSITIONS: v(6),
+        RULE_LIVE_MAX_ENTRIES_PER_DAY: v(20),
+        DAILY_LOSS_LIMIT_KRW: v(150000),
+        RULE_PAPER_ORDER_KRW: v(500000),
+        RULE_PAPER_MAX_POSITIONS: v(6),
+        RULE_PAPER_MAX_ENTRIES_PER_DAY: v(20),
+        RULE_PAPER_DAILY_LOSS_KRW: v(150000),
+        EDGE_AUTO_SELL_MODE: v('stop_only', 'all'),
+        EDGE_AUTO_SELL_SCOPE: v('all'),
+        EDGE_DAY_CLOSE_ENABLED: v(false, true),
+        EDGE_EXIT_TP_PCT: v(0),
+        EDGE_EXIT_SL_PCT: v(2.5),
+        EDGE_EXIT_HORIZON_MIN: v(0),
+      },
+    };
+    const ruleLim = p.parseStrategyLimits(data, 'rule');
+    expect(ruleLim.live?.entries.effective).toBe(20);
+    expect(ruleLim.paper?.order.effective).toBe(500000);
+    expect(p.strategyLimitInput('rule', false, 'order', '500,000')).toBe(500000);
+    expect(p.strategyLimitInput('edge', true, 'order', '2,000,000')).toBeNull(); // edge live cap is 1M
+    expect(p.strategyLimitInput('edge', false, 'order', '2,000,000')).toBe(2000000); // edge paper cap is 5M
+    expect(p.strategyLimitChanges('edge', false, { order: 600000, positions: 3, entries: 15, loss: 100000 })).toEqual({
+      EDGE_PAPER_ORDER_KRW: 600000,
+      EDGE_ONLY_MAX_POSITIONS: 3,
+      EDGE_ONLY_MAX_ENTRIES_PER_DAY: 15,
+      EDGE_PAPER_DAILY_LOSS_KRW: 100000,
+    });
+    const edgeSell = p.parseStrategySell(data, 'edge');
+    expect(edgeSell.mode).toEqual({ effective: 'stop_only', running: 'all', pending: true });
+    expect(edgeSell.scope?.effective).toBe('all');
+    expect(edgeSell.dayClose).toEqual({ effective: 'false', running: 'true', pending: true });
+    expect(p.parseEdgeExit(data)?.sl.effective).toBe(2.5);
+    expect(p.edgeExitChanges({ tp: 0, sl: 2.5, horizon: 0 })).toEqual({ EDGE_EXIT_TP_PCT: 0, EDGE_EXIT_SL_PCT: 2.5, EDGE_EXIT_HORIZON_MIN: 0 });
+    const status = {
+      rule_live: { held: [{ code: '005930', qty: 3, avg_price: 70000 }], open_buys: [], today: { entries: 2, realized: 15000 } },
+      vwap_paper: { held: [], open_buys: ['000660'], today: { entries: 1, realized: -3000 } },
+    };
+    expect(p.parseRuleLiveSummary(status)?.entries).toBe(2);
+    expect(p.parsePaperSummary(status, 'vwap')?.realized).toBe(-3000);
+  });
+});

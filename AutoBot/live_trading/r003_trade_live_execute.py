@@ -2822,10 +2822,27 @@ def day_close_time(nxt_tradeable: bool, method: str = "rule"):
 PAPER_DAY_CLOSE = True
 
 
-def day_close_on() -> bool:
-    """[2026-12-03] r001 DAY_CLOSE_ENABLED (당일 청산). False = no close at the end of the day; the holdings are managed by their
+def day_close_on(method: str = "rule") -> bool:
+    """[2026-12-03] DAY_CLOSE_ENABLED (당일 청산). False = no close at the end of the day; the holdings are managed by their
     method's exits on the next days too"""
-    return bool(DAY_CLOSE_ENABLED)
+    m = str(method or "rule").strip().lower()
+    if m == "rule":
+        return bool(DAY_CLOSE_ENABLED)
+    import r001_define_config as _c
+    return _c.day_close_enabled_for(m)
+
+
+def _side_sell_mode(strategy: str) -> str:
+    m = str(strategy or "rule").strip().lower()
+    if m == "rule":
+        return auto_sell_mode()
+    import r001_define_config as _c
+    return _c.sell_mode_for(m)
+
+
+def _side_sell_scope(strategy: str) -> str:
+    import r001_define_config as _c
+    return _c.sell_scope_for(strategy)
 
 
 def nxt_hold_session(now: datetime, nxt_tradeable: bool, method: str = "edge") -> bool:
@@ -3667,13 +3684,17 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
     try:
         import r001_define_config as _cfg_mod
         from r022_edge_only import CollectorTickFeed, EdgeOnlyRunner
+        from r024_adaptive_exit import adaptive_exit_config_for
         # [2026-11-19] tick collector symbols outside the watchlist too (r001 EDGE_ONLY_COLLECTOR, separate limits, tick-file bars)
         collector = bool(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR", False))
         c_pos = int(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_MAX_POSITIONS", 0) or 0) if collector else 0
         c_ent = int(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_MAX_ENTRIES_PER_DAY", 0) or 0) if collector else 0
+        _e_lim = _cfg_mod.order_limits_for("edge", live=False)
+        _e_sell_mode = _side_sell_mode("edge")
+        _e_adaptive = adaptive_exit_config_for("edge") if (str(EXIT_ENGINE_MODE).strip().lower() == "live" and _e_sell_mode == "all") else None
         runner = EdgeOnlyRunner(EDGE_AI_DIR, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, SHARED_STRATEGY_CONFIG,
-                                min_prob=EDGE_ONLY_MIN_PROB, max_positions=EDGE_ONLY_MAX_POSITIONS,
-                                max_entries=EDGE_ONLY_MAX_ENTRIES_PER_DAY,
+                                min_prob=EDGE_ONLY_MIN_PROB, max_positions=_e_lim.get("positions") or EDGE_ONLY_MAX_POSITIONS,
+                                max_entries=_e_lim.get("entries") or EDGE_ONLY_MAX_ENTRIES_PER_DAY,
                                 collector_max_positions=c_pos, collector_max_entries=c_ent,
                                 exclude_funds=bool(getattr(_cfg_mod, "EDGE_ONLY_EXCLUDE_FUNDS", True)),
                                 no_reentry_after_sl=bool(getattr(_cfg_mod, "EDGE_ONLY_NO_REENTRY_AFTER_SL", True)),
@@ -3696,7 +3717,18 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
                                 crash_open_gap_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_GAP_PCT", 0.0) or 0.0),
                                 crash_open_sl_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_SL_PCT", 0.0) or 0.0),
                                 crash_open_explore_top_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_EXPLORE_TOP_PCT", 0.0) or 0.0),
-                                crash_open_min_prob_bonus=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.0) or 0.0))
+                                crash_open_min_prob_bonus=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.0) or 0.0),
+                                order_krw=float(_e_lim.get("order") or 0),
+                                daily_loss_krw=float(_e_lim.get("loss") or 0),
+                                adaptive_cfg=_e_adaptive,
+                                extra_exits={
+                                    "tp": float(getattr(_cfg_mod, "EDGE_EXIT_TP_PCT", 0.0) or 0.0),
+                                    "sl": float(getattr(_cfg_mod, "EDGE_EXIT_SL_PCT", 0.0) or 0.0),
+                                    "horizon": float(getattr(_cfg_mod, "EDGE_EXIT_HORIZON_MIN", 0) or 0),
+                                },
+                                sell_mode=_e_sell_mode)
+        runner._adaptive_tick_dir = Path(_cfg_mod.TICK_DATA_DIR)
+        runner._adaptive_data_dir = Path(DATA_DIR)
         if market_frames_source is not None:
             runner.market_frames_source = market_frames_source
         if confirmed_open_gaps_source is not None:
@@ -3793,36 +3825,46 @@ def _entry_note(kind: str, code: str, at: datetime, price: float, reason: str = 
         pass
 
 
-def _wire_force_off(mgr, nxt_of) -> None:
+def _wire_force_off(mgr, nxt_of, strategy: str = "rule") -> None:
     """[2026-12-03] (user 2026-12-03) the adaptive engine's 15:15 time exit follows 매매 시간 and 당일 청산: skipped when 당일 청산 is off
-    or the symbol's day close is the NXT one (19:59:50, then r003's scheduled close does it). 
-xt_of(code) -> NXT-tradeable"""
+    or the symbol's day close is the NXT one (19:59:50, then r003's scheduled close does it). nxt_of(code) -> NXT-tradeable"""
     eng = getattr(mgr, "engine", None)
     if eng is not None:
-        eng.force_off = lambda code: (not day_close_on()) or day_close_time(bool(nxt_of(code)), "rule") != REGULAR_FORCE_EXIT
+        eng.force_off = lambda code: (not day_close_on(strategy)) or day_close_time(bool(nxt_of(code)), strategy) != REGULAR_FORCE_EXIT
 
 
-def _make_exit_live_manager(date_str: str):
-    """[2026-11-15] Adaptive exit engine LIVE manager (r027) or None. Only EXIT_ENGINE_MODE="live" with AUTO_SELL_MODE="all"
-    builds it; r006 then sells through ADAPTIVE_SELL_CONDITIONS (None there -> net stop fallback)."""
+def _make_exit_live_manager(date_str: str, strategy: str = "rule"):
+    """[2026-11-15] Adaptive exit engine LIVE manager (r027) or None. Only EXIT_ENGINE_MODE="live" with sell mode == "all"
+    builds it; r006 then sells through ADAPTIVE_SELL_CONDITIONS (or _edge_live_manage for edge/vwap)."""
     if str(EXIT_ENGINE_MODE).strip().lower() != "live":
         return None
-    if str(AUTO_SELL_MODE).strip().lower() != "all":
-        log(f"  [EXIT ENGINE ] EXIT_ENGINE_MODE=live but AUTO_SELL_MODE={AUTO_SELL_MODE} - engine not used (manual selling wins)")
+    sm = _side_sell_mode(strategy)
+    if sm != "all":
+        log(f"  [EXIT ENGINE ] ({strategy}) EXIT_ENGINE_MODE=live but sell_mode={sm} - engine not used (manual selling wins)")
         return None
     try:
         import r001_define_config as _cfg_mod
-        from r024_adaptive_exit import ExitConfig
+        from r024_adaptive_exit import adaptive_exit_config_for
         from r027_exit_live import LiveExitManager
-        cfg = ExitConfig.from_mapping(dict(EXIT_ENGINE_CONFIG or {}))
-        cfg.validate()
-        mgr = LiveExitManager(_cfg_mod.TICK_DATA_DIR, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, cfg)
-        log(f"  [EXIT ENGINE ] adaptive exit engine LIVE (real sell orders, market) | basis={cfg.pnl_basis} "
-            f"overrides={sorted((EXIT_ENGINE_CONFIG or {}).keys())} | out=exit_live_engine_{date_str}.jsonl")
+        cfg = adaptive_exit_config_for(strategy)
+        prefix = "exit_live" if strategy == "rule" else f"exit_live_{strategy}"
+        mgr = LiveExitManager(_cfg_mod.TICK_DATA_DIR, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, cfg, file_prefix=prefix)
+        log(f"  [EXIT ENGINE ] ({strategy}) adaptive exit engine LIVE (real sell orders, market) | basis={cfg.pnl_basis} "
+            f"tp={cfg.tp_normal_pct}/{cfg.tp_surge_pct} sl={cfg.sl_min_pct}~{cfg.sl_max_pct}% | out={prefix}_engine_{date_str}.jsonl")
         return mgr
     except Exception as exc:
-        log(f"  [EXIT ENGINE ] init failed - selling falls back to the net stop only: {exc}")
+        log(f"  [EXIT ENGINE ] ({strategy}) init failed - selling falls back to safety stop: {exc}")
         return None
+
+
+def _make_side_exit_managers(date_str: str, nxt_map: dict) -> dict:
+    mgrs = {}
+    for strat in (r023.EDGE, r023.VWAP):
+        mgr = _make_exit_live_manager(date_str, strat)
+        if mgr is not None:
+            _wire_force_off(mgr, lambda c, _nm=nxt_map: _nm.get(str(c).zfill(6), False), strategy=strat)
+            mgrs[strat] = mgr
+    return mgrs
 
 
 def _make_tick_trigger_feed():
@@ -4541,7 +4583,8 @@ def _serialize_live_state(live_state: dict) -> dict:
     traded = sorted({str(c).zfill(6) for c in (live_state.get("traded_today") or set())})
     # [2026-11-04] 당일 손절(HARD/ATR) 종목 - 재시작 후에도 _006 재진입 차단이 유지되도록 저장(종전 메모리 전용 -> 재시작 시 소실)
     hard_stop_today = sorted({str(c).zfill(6) for c in (live_state.get("hard_stop_today") or set())})
-    return {"positions_meta": positions_meta, "traded_today": traded, "hard_stop_today": hard_stop_today,
+    return {"rule_entries_today": live_state.get("rule_entries_today", 0),
+            "positions_meta": positions_meta, "traded_today": traded, "hard_stop_today": hard_stop_today,
             "reentry": _serialize_reentry_state(live_state.get("reentry")),
             "gapdip_shadow": _serialize_gapdip_state(live_state.get("gapdip_shadow")),
             "realized_pnl_krw": float(live_state.get("realized_pnl_krw", 0.0) or 0.0)}
@@ -4632,7 +4675,8 @@ def load_live_state(date_str: str) -> dict:
         realized = float(raw.get("realized_pnl_krw", 0.0) or 0.0)
     except (TypeError, ValueError):
         realized = 0.0
-    return {"date": date_str, "positions_meta": positions_meta, "traded_today": traded, "hard_stop_today": hard_stop_today,
+    return {"date": date_str, "rule_entries_today": raw.get("rule_entries_today", 0),
+            "positions_meta": positions_meta, "traded_today": traded, "hard_stop_today": hard_stop_today,
             "reentry": _serialize_reentry_state(raw.get("reentry")),
             "gapdip_shadow": _serialize_gapdip_state(raw.get("gapdip_shadow")),
             "realized_pnl_krw": realized}
@@ -7532,7 +7576,15 @@ class TradingAPI:
         norm_code = str(code).zfill(6)
         edge = strategy in r023.SIDE              # [2026-11-27] a side strategy's order (edge / vwap): same order form, own limits
         if not edge and str(TRADING_STRATEGY_MODE).lower() != "edge":
-            from r001_define_config import RULE_TRADE_VARIANT
+            from r001_define_config import RULE_TRADE_VARIANT, RULE_LIVE_MAX_ENTRIES_PER_DAY
+            if not self.dry_run:
+                entries = self.live_state.get("rule_entries_today", 0)
+                if _side_sell_mode("rule") != "all":
+                    log(f"  [BUY SKIP    ] {norm_code} | AUTO_SELL_MODE must be all")
+                    return False
+                if not pyramid and (type(entries) is not int or not 0 <= entries < RULE_LIVE_MAX_ENTRIES_PER_DAY):
+                    log(f"  [BUY SKIP    ] {norm_code} | RULE_LIVE_MAX_ENTRIES_PER_DAY")
+                    return False
             variant = "extended" if RULE_TRADE_VARIANT == "extended" else "normal"
             buy_detail = f"{buy_detail} rule_variant={variant}".strip()
         _sp = _side_spec(strategy) if edge else None
@@ -7731,12 +7783,14 @@ class TradingAPI:
             **({"cancel_s": float(_lim_s)} if edge and _lim_s else {}),
         }
         self._mark_trade_lock(norm_code, now)
+        if not edge and not pyramid and str(TRADING_STRATEGY_MODE).lower() != "edge":
+            self.live_state["rule_entries_today"] = int(self.live_state.get("rule_entries_today", 0) or 0) + 1
         traded = self.live_state.setdefault("traded_today", set())
         traded.add(norm_code)
         self.persist_live_state()
         return True
 
-    def place_sell_order(self, code: str, qty: int, now: datetime, reason: str, nxt_tradeable: bool, price: float | None = None, code_name: str = "", market_order: bool = False, limit_price: float | None = None, strategy: str = "", deadline=None) -> bool:
+    def place_sell_order(self, code: str, qty: int, now: datetime, reason: str, nxt_tradeable: bool, price: float | None = None, code_name: str = "", market_order: bool = False, limit_price: float | None = None, strategy: str = "", deadline=None, bypass_edge_cap: bool = False) -> bool:
         """limit_price: NXT 지정가를 매도1호가 대신 이 값으로 고정(19:59:58 NXT 당일 청산 - 현재가 1회 주문).
         deadline (a datetime.time, [2026-12-04 Codex]): the scheduled close's session end - checked on the wall clock right before
         the broker call (after the account / fill reads), no order at or after it.
@@ -7748,10 +7802,10 @@ class TradingAPI:
 
         norm_code = str(code).zfill(6)
         qty = min(int(qty), int(pos["quantity"]))
-        if strategy in r023.SIDE:                 # [2026-11-25] never more than the side strategy holds, whatever the scope
+        if strategy in r023.SIDE and not bypass_edge_cap:                 # [2026-11-25] bot_only scope caps to side book shares
             qty = min(qty, self.edge_quantity(norm_code))
         # [2026-11-13] AUTO_SELL_SCOPE="bot_only": 봇이 매수한 수량까지만 판다 - 직접(MTS) 매수분은 남긴다 (r023 장부)
-        if self.sells_bot_quantity_only():
+        if strategy not in r023.SIDE and self.sells_bot_quantity_only():
             # [2026-11-25] the latest fills (the bot's and those by hand) right before a bot_only sell - no listing, no sell
             if getattr(self, "_fills", None) is not None and not self._refresh_bot_fills(now, force=True):
                 log(f"  [SELL HOLD   ] {_sym_label(code)} | 체결 조회 실패 - 봇 몫을 확인할 수 없어 이번 매도 보류 | reason={reason}")
@@ -7796,14 +7850,14 @@ class TradingAPI:
             ord_unpr = str(ord_limit)
 
         # [2026-11-25] Codex review: the price lookups above take time - account and fills once more right before the order goes out
-        if (self.sells_bot_quantity_only() or strategy in r023.SIDE) and getattr(self, "_fills", None) is not None:
+        if (self.sells_bot_quantity_only() if strategy not in r023.SIDE else (not bypass_edge_cap)) and getattr(self, "_fills", None) is not None:
             late = self._late_bot_sell_qty(norm_code, qty, "SELL HOLD   ", reason, need_account=strategy in r023.SIDE)
             if not late:
                 if late == 0:
                     log(f"  [SELL LIMIT  ] {_sym_label(code)} | 주문 직전 봇 몫 0 - 매도 안 함 | reason={reason}")
                 return False
             qty = late
-            if strategy in r023.SIDE:             # [2026-11-25] the side book after the last account / fill read
+            if strategy in r023.SIDE and not bypass_edge_cap:             # [2026-11-25] the side book after the last account / fill read
                 qty = min(qty, self.edge_quantity(norm_code))
                 if qty <= 0:
                     log(f"  [SELL LIMIT  ] {_sym_label(code)} | 주문 직전 Edge 수량 0 - 매도 안 함 | reason={reason}")
@@ -7900,8 +7954,9 @@ def _edge_live_config_ok() -> tuple[bool, str]:
         return False, f"TRADING_STRATEGY_MODE={TRADING_STRATEGY_MODE} (병행은 normal 에서만)"
     if str(EDGE_ONLY_MODE).lower() != "paper":
         return False, f"EDGE_ONLY_MODE={EDGE_ONLY_MODE} (Edge AI 매매가 꺼져 있음)"
-    if auto_sell_mode() != "all":
-        return False, f"AUTO_SELL_MODE={AUTO_SELL_MODE} (all 일 때만 새로 산다)"
+    _esell = _side_sell_mode("edge")
+    if _esell != "all":
+        return False, f"EDGE_AUTO_SELL_MODE={_esell} (all 일 때만 새로 산다)"
     if min(float(EDGE_LIVE_ORDER_KRW), float(EDGE_LIVE_MAX_POSITIONS), float(EDGE_LIVE_MAX_ENTRIES_PER_DAY),
            float(EDGE_LIVE_DAILY_LOSS_KRW)) <= 0:
         return False, "EDGE_LIVE_* 한도 값이 0 이하"
@@ -8154,12 +8209,12 @@ def _vwap_live_config_ok() -> tuple[bool, str]:
         return False, f"TRADING_STRATEGY_MODE={TRADING_STRATEGY_MODE} (병행은 normal 에서만)"
     if str(getattr(_c, "VWAP_TRADE_MODE", "off")).lower() != "paper":
         return False, f"VWAP_TRADE_MODE={getattr(_c, 'VWAP_TRADE_MODE', 'off')} (VWAP 매매가 꺼져 있음)"
-    if auto_sell_mode() != "all":
-        return False, f"AUTO_SELL_MODE={AUTO_SELL_MODE} (all 일 때만 새로 산다)"
+    _vsell = _side_sell_mode("vwap")
+    if _vsell != "all":
+        return False, f"VWAP_AUTO_SELL_MODE={_vsell} (all 일 때만 새로 산다)"
     sp = _side_spec(r023.VWAP)
-    tp, sl, hold = sp.exits()
-    if min(sp.order_krw, sp.max_positions, sp.max_entries, sp.daily_loss, tp, sl, hold) <= 0:
-        return False, "VWAP_LIVE_* 한도 / VWAP_TRADE_* 청산 값이 0 이하"
+    if min(sp.order_krw, sp.max_positions, sp.max_entries, sp.daily_loss) <= 0:
+        return False, "VWAP_LIVE_* 한도 값이 0 이하"
     return True, ""
 
 
@@ -8270,7 +8325,7 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     # [2026-12-03] (user 2026-12-03) the day's close follows 매매 시간 (an NXT-tradeable symbol at 19:59:50 when orders go out in the NXT
     # sessions, else 15:20) and r001 DAY_CLOSE_ENABLED (off: no close - the exits below go on the next days). New buys stay regular-session
     close_t = day_close_time(nxt_tradeable, _sp.key)   # [2026-12-04] this method's 매매 시간
-    closing = day_close_on() and now.time() >= close_t
+    closing = day_close_on(_sp.key) and now.time() >= close_t
     if now.time() >= REGULAR_FORCE_EXIT and pending is not None and pending.get("side") == "buy":
         api._edge_cancel_buy(norm, pending, now)  # no new shares after 15:20: the rest of the buy is cancelled
     if qty_e <= 0:
@@ -8281,27 +8336,22 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     if pending is None and api.has_pending_order(norm):
         _edge_note(api, norm, "hold", f"{_sp.tag} {label} | 주문 보류(A2) 중 - 브로커 확인 뒤 청산 판정")
         return
-    # [2026-12-02] (user request) real orders off + *_LIVE_EXIT_WHEN_OFF False: the shares are the user's now - no exit here (and the
-    # rule paths never see an edge symbol), so nothing sells them; a line once in 10 minutes says so
     if side_live_exits_off(_sp.key):
         _edge_note(api, norm, "handover", f"{_sp.tag} {label} | 실전 꺼짐 - 보유 {qty_e}주는 봇이 청산하지 않음 (직접 관리, "
                                           f"{'VWAP' if _sp.key == r023.VWAP else 'EDGE'}_LIVE_EXIT_WHEN_OFF=False)", 600.0)
         return
-    # [stage 4 review] the exits of what the edge strategy bought do not depend on AUTO_SELL_MODE: a position this strategy
-    # opened is closed by this strategy, whatever was set, unset or reset since (that setting is for the rule strategy's sells)
-    mode = "all"
-    if auto_sell_mode() != "all":
-        _edge_note(api, norm, "mode", f"{_sp.tag} {label} | AUTO_SELL_MODE={AUTO_SELL_MODE} 이지만 {_sp.ko} 보유 {qty_e}주는 "
-                                      f"Edge 규칙(손절 / 익절 / 시간 / 당일 청산)으로 청산", 600.0)
-    # [2026-11-30] a VWAP holding is also checked in the NXT pre-market (r001 VWAP_LIVE_NXT_PRE): NXT price, NXT limit sell. What is
-    # left at 08:50 waits for the regular session (no market 08:50~09:00) and is checked from 09:00 on as before
+    mode = _side_sell_mode(_sp.key)
+    scope = _side_sell_scope(_sp.key)
+    if mode == "off":
+        _edge_note(api, norm, "mode", f"{_sp.tag} {label} | 매도 설정 = 끔 - {_sp.ko} 보유 {qty_e}주 직접 관리", 600.0)
+        return
+    pos = api.positions.get(norm) or {}
+    acct_qty = int(pos.get("quantity", 0) or 0)
+    sell_qty = acct_qty if scope == "all" and acct_qty > 0 else qty_e
     nxt_pre = not is_regular_session(now) and _vwap_nxt_pre_now(_sp.key, now, nxt_tradeable)
-    # [2026-12-03] an NXT-tradeable holding is watched in the NXT sessions too while orders go out there (매매 시간 = 프리 / 애프터):
-    # NXT price, NXT order - its exits and the 19:59:50 close
     nxt_px = nxt_pre or (not is_regular_session(now) and nxt_hold_session(now, nxt_tradeable, _sp.key))
     if not is_regular_session(now) and not nxt_px:
         return
-    pos = api.positions.get(norm) or {}
     px, src = None, "live"
     try:
         px = fetch_live_price(norm, now, nxt_px)
@@ -8311,53 +8361,91 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         px, src = float(pos.get("current_price") or 0.0), "account"
     avg = api.edge_cost(norm)
     priced = px > 0 and avg > 0
-    # [2026-12-03 Codex] in an NXT session a take profit / stop loss needs a live NXT (or combined) price - a KRX quote there is the
-    # KRX close and the account mark is old; the time limit and the day close do not depend on it
     if priced and nxt_px and not is_regular_session(now) and (src != "live" or _LAST_QUOTE_MKT.get(norm) == "J"):
         priced = False
     if not priced:
-        # [Codex code review] no take profit / stop loss without a price and the edge cost (a wrong cost would sell at a loss) -
-        # the time limit and the 15:20 close do not need them (market order)
         _edge_note(api, norm, "noprice", f"{_sp.tag} {label} | 가격 미상(현재가 {px:,.0f} / Edge 원가 {avg:,.0f}) - "
                                          f"익절·손절 판정 보류, 시간 상한·당일 청산은 그대로")
     pnl = px / avg - 1.0 if priced else 0.0
-    tp, sl, hold = _sp.exits()
+    mgr = (getattr(api, "_side_exit_mgrs", None) or {}).get(_sp.key)
+    buy_open = pending is not None and pending.get("side") == "buy"
+    if mode == "stop_only":
+        import r006_sell_conditions as _r006
+        net_stop = float(getattr(_r006, "AUTO_SELL_STOP_NET_PCT", 0.02) or 0.02)
+        if priced and _r006.net_pnl_pct(avg, px) <= -net_stop:
+            reason = f"{_sp.prefix}_NET_STOP_{net_stop * 100:.1f}PCT"
+            log(f"{_sp.tag} {label} | 청산 {reason} | qty={sell_qty} 원가={avg:,.0f} 현재가={px:,.0f}({src})")
+            api.place_sell_order(norm, sell_qty, now, reason, nxt_px, price=px if px > 0 else None,
+                                 code_name=name, strategy=_sp.key, bypass_edge_cap=(scope == "all"))
+        return
+
+    if _sp.key == r023.EDGE and mgr is not None and is_regular_session(now):
+        import r006_sell_conditions as _r006
+        tp, sl, hold = _r006.edge_common_exit_values()
+    else:
+        tp, sl, hold = _sp.exits()
     try:
         held_min = (now - datetime.fromisoformat(r023.edge_entry_at(st, norm))).total_seconds() / 60.0
     except (TypeError, ValueError):
         held_min = 0.0
     reason = None
-    if closing and mode == "all":
+    if closing:
         reason = f"{_sp.prefix}_CLOSE_{close_t:%H%M}"
-    elif priced and pnl <= -sl:
+    elif priced and sl > 0 and pnl <= -sl:
         reason = f"{_sp.prefix}_SL_{sl * 100:.2f}PCT"
-    elif priced and mode == "all" and pnl >= tp:
+    elif priced and tp > 0 and pnl >= tp:
         reason = f"{_sp.prefix}_TP_{tp * 100:.2f}PCT"
-    elif mode == "all" and (_sp.key == r023.VWAP or edge_time_exit_on()) and held_min >= hold:
+    elif hold > 0 and (_sp.key == r023.VWAP or edge_time_exit_on()) and held_min >= hold:
         reason = f"{_sp.prefix}_TIME_{int(hold)}MIN"
-    _edge_note(api, norm, "check", f"{_sp.tag} {label} | qty={qty_e} 원가={avg:,.0f} 현재가={px:,.0f}({src}) "
+    _edge_note(api, norm, "check", f"{_sp.tag} {label} | qty={sell_qty} 원가={avg:,.0f} 현재가={px:,.0f}({src}) "
                                    f"손익={pnl * 100:+.2f}% 보유={held_min:.0f}분 | tp=+{tp * 100:.2f}% sl=-{sl * 100:.2f}% {int(hold)}분"
-                                   + (f" | 계좌 {int(pos.get('quantity', 0) or 0)}주 (직접 보유분은 팔지 않음)"
-                                      if int(pos.get("quantity", 0) or 0) > qty_e else ""))
-    # [2026-12-03 Codex] an exit decided while the rest of a partly filled buy was being cancelled is kept until the sell goes out:
-    # the price can come back before the cancel is confirmed (a VWAP limit entry rests up to VWAP_ENTRY_LIMIT_WAIT_MIN minutes)
+                                   + (f" | 계좌 {acct_qty}주 (직접 보유분은 팔지 않음)"
+                                      if scope == "bot_only" and acct_qty > qty_e else ""))
     latch = api.__dict__.setdefault("_side_exit_latch", {})
-    buy_open = pending is not None and pending.get("side") == "buy"
     if reason is None and not buy_open and norm in latch:
         reason = latch[norm]
+    if reason is None and mgr is not None and is_regular_session(now) and not buy_open and avg > 0:
+        if _sp.key == r023.EDGE:
+            try:
+                from r024_adaptive_exit import adaptive_exit_config_for
+                crash_fn = getattr(api, "market_crash_open", None)
+                crash_on = bool(crash_fn()) if callable(crash_fn) else False
+                mgr.update_config(adaptive_exit_config_for("edge", crash_open=crash_on))
+            except Exception:
+                pass
+        quote = get_quote_status(norm)
+        fill = (getattr(api, "last_sell_confirm", None) or {}).get(norm)
+        side_pos = {"buy_time": r023.edge_entry_at(st, norm), "buy_price": avg, "quantity": sell_qty}
+        try:
+            order = mgr.decide(norm, name, now, side_pos, sell_qty, px if (priced and src == "live") else None,
+                               quote, sell_fill=fill, sell_in_flight=False, buy_in_flight=False, venue="KRX")
+        except RuntimeError as exc:
+            log(f"{_sp.tag} {label} | adaptive decide error: {exc}")
+            order = None
+        if order is not None:
+            ok = api.place_sell_order(norm, int(order.qty), now, order.reason, nxt_px,
+                                      price=px if px > 0 else None, code_name=name, market_order=True,
+                                      strategy=_sp.key, bypass_edge_cap=(scope == "all"))
+            after = api.get_pending_order(norm) if hasattr(api, "get_pending_order") else None
+            unknown = (not ok) and after is not None and str(after.get("side", "")).lower() == "sell"
+            mgr.submitted(order, ok, unknown, now)
+            if ok and order.kind == "STOP":
+                day = r023.edge_day(st, now.strftime("%Y%m%d"), _sp.key)
+                if norm not in day["sl_codes"]:
+                    day["sl_codes"].append(norm)
+                api._save_fills(now)
+            return
     if reason is None:
         return
     if buy_open:
-        # [Codex code review] the edge buy is still open: its rest is cancelled first and the sell goes out when the buy is closed
-        # (one order of a symbol is tracked at a time - a sell now would lose track of the open buy)
         latch.setdefault(norm, reason)
         api._edge_cancel_buy(norm, pending, now)
         _edge_note(api, norm, "wait_buy", f"{_sp.tag} {label} | 청산 {reason} 대기 - 매수 잔량 취소 확인 뒤 매도", 10.0)
         return
     api.trade_lock_until.pop(norm, None)          # the buy's cooldown never delays an exit
-    log(f"{_sp.tag} {label} | 청산 {reason} | qty={qty_e} 원가={avg:,.0f} 현재가={px:,.0f}({src}) 손익={pnl * 100:+.2f}%")
-    if api.place_sell_order(norm, qty_e, now, reason, nxt_px, price=px if px > 0 else None, code_name=name,
-                            strategy=_sp.key):
+    log(f"{_sp.tag} {label} | 청산 {reason} | qty={sell_qty} 원가={avg:,.0f} 현재가={px:,.0f}({src}) 손익={pnl * 100:+.2f}%")
+    if api.place_sell_order(norm, sell_qty, now, reason, nxt_px, price=px if px > 0 else None, code_name=name,
+                            strategy=_sp.key, bypass_edge_cap=(scope == "all")):
         latch.pop(norm, None)
         if reason.startswith(f"{_sp.prefix}_SL"):
             day = r023.edge_day(st, now.strftime("%Y%m%d"), _sp.key)
@@ -8591,11 +8679,13 @@ def run_scheduled_liquidations(
 
     # [2026-12-03] (user 2026-12-03) 당일 청산 off (r001 DAY_CLOSE_ENABLED False): no 15:20 / 19:59 close - the holdings stay and are
     # managed by their sell conditions on the next days too
-    if not day_close_on():
+    if not day_close_on("rule"):
         if not state.get("day_close_off_logged") and current_time >= REGULAR_FORCE_EXIT:
             state["day_close_off_logged"] = True
             held = [c for c, p in api.get_open_positions().items() if int(p.get("quantity", 0) or 0) > 0]
-            log(f"  [REG CLS SKIP] 당일 청산 꺼짐 (DAY_CLOSE_ENABLED=False) - 15:20 / 19:59 청산 안 함 | 보유 {len(held)}종목은 다음 날에도 매도 조건으로 관리")
+            log(f"  [REG CLS SKIP] 당일 청산 꺼짐 (DAY_CLOSE_ENABLED=False) - 규칙 매매 15:20 / 19:59 청산 안 함 | 보유 {len(held)}종목")
+        if nxt_trading_enabled() and not state["done_1959"] and current_time >= AFTERNOON_NXT_FORCE_EXIT:
+            _close_1959_pass(current_dt, api, nxt_map, watch_map, state, date_str, today_buy_codes, rule=False)
         return
 
     # [2026-11-12] AUTO_SELL_MODE "stop_only"/"off": 규칙 매매 보유분의 예약 청산(15:20 / NXT 19:59)은 하지 않는다 - 사용자가 직접 판다.
@@ -8851,6 +8941,12 @@ def _side_day_close_nxt(api: TradingAPI, code: str, now: datetime, name: str) ->
     sp = _side_spec(side)
     if side_live_exits_off(side):
         log(f"  [NXT CLS SKIP] {_sym_label(norm)} | {sp.ko} 실전 꺼짐 - 직접 관리")
+        return True
+    if _side_sell_mode(side) != "all":
+        log(f"  [NXT CLS SKIP] {_sym_label(norm)} | {sp.ko} 매도 설정({_side_sell_mode(side)}) != all")
+        return True
+    if not day_close_on(side):
+        log(f"  [NXT CLS SKIP] {_sym_label(norm)} | {sp.ko} 당일 청산 꺼짐")
         return True
     if not nxt_trading_for(side):                 # [2026-12-04] its 매매 시간 = 정규장만: closed by its manager at 15:20
         log(f"  [NXT CLS SKIP] {_sym_label(norm)} | {sp.ko} 매매 시간 = 정규장만")
@@ -9547,6 +9643,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     buy_services.market_regime_frames = lambda: market_regime_frames
     buy_services.market_open_gaps = lambda: _confirmed_gaps_for_day(datetime.now().strftime("%Y%m%d"))
     sell_services.market_crash_open = _edge_crash_open_now
+    api.market_crash_open = _edge_crash_open_now
     if ENABLE_MARKET_REGIME_GATE:
         _load_symbol_market_map()
         log(f"  [MKT REGIME  ] enabled | etf={MARKET_REGIME_ETF} ma={MARKET_REGIME_MA_FAST}/{MARKET_REGIME_MA_SLOW} "
@@ -9645,6 +9742,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     exit_shadow = _make_exit_shadow_runner(date_str)
     sell_services.exit_live = _make_exit_live_manager(date_str)   # [2026-11-15] None unless EXIT_ENGINE_MODE="live"
     _wire_force_off(sell_services.exit_live, lambda c: nxt_map.get(str(c).zfill(6), False))   # [2026-12-03]
+    api._side_exit_mgrs = _make_side_exit_managers(date_str, nxt_map)
     global _ENTRY_SHADOW
     _ENTRY_SHADOW = _make_entry_shadow(date_str)                  # [2026-11-15] r028 entry engine shadow (no orders)
     sell_services.is_regular_session = is_regular_session
@@ -9860,6 +9958,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             sell_services.trailing = make_trailing(date_str)
             sell_services.exit_live = _make_exit_live_manager(date_str)  # [2026-11-15] live engine state is per day
             _wire_force_off(sell_services.exit_live, lambda c: nxt_map.get(str(c).zfill(6), False))   # [2026-12-03]
+            api._side_exit_mgrs = _make_side_exit_managers(date_str, nxt_map)
             risk.reset()
             post_buy_bb_drop_state.clear()
             breakeven_fail_state.clear()
