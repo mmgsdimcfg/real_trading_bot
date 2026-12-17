@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import deque
 import os
 import tempfile
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from r024_adaptive_exit import (
     ExitIntent,
     ExitState,
     MarketSnapshot,
+    pnl_pct,
 )
 from r025_exit_tick_feed import ExitTickWindow, RestQuote, RvolProfile
 from r026_exit_shadow import TickFileTail, _json_default, _parse_ts, load_rvol_profile
@@ -51,9 +53,11 @@ class _PaperPos:
         self.profile: RvolProfile | None = None
         self.profile_loaded = False
         self.last_price = float(state.entry_price)
+        self.surge_hold = False
+        self.quotes = deque([(state.entry_ts, float(state.entry_price))])
 
     def to_dict(self) -> dict:
-        return {"key": self.key, "state": self.state.to_dict(), "last_price": self.last_price}
+        return {"key": self.key, "state": self.state.to_dict(), "last_price": self.last_price, "surge_hold": self.surge_hold}
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -121,6 +125,7 @@ class PaperAdaptiveExitTracker:
                 key = str(row["key"])
                 tp = self.tick_dir / self.date_str / f"{st.code}.csv"
                 pp = _PaperPos(key, st, tp)
+                pp.surge_hold = bool(row.get("surge_hold", False))
                 pp.last_price = float(row.get("last_price") or st.entry_price)
                 for t in pp.tail.poll():
                     pp.window.ingest(t)
@@ -225,9 +230,31 @@ class PaperAdaptiveExitTracker:
         snap = pp.window.snapshot(now, pp.rest, pp.profile, venue)
         if snap.price <= 0:
             return None
+        prev_peak = pp.state.peak_price
         prev_phase = pp.state.phase
         res = self.engine.step(pp.state, snap, now, AIAdjust.neutral("off"))
         pp.state = res.state
+        # Edge paper only. Keep the existing stop, force and both trailing stages.
+        # REST-only symbols have no tick-derived 3-minute return. Keep a rolling low.
+        if self.strategy == "edge" and math.isfinite(snap.price) and snap.price > 0:
+            while pp.quotes and (now - pp.quotes[0][0]).total_seconds() > 180:
+                pp.quotes.popleft()
+            while pp.quotes and pp.quotes[-1][1] >= snap.price:
+                pp.quotes.pop()
+            pp.quotes.append((now, snap.price))
+        if self.strategy == "edge" and pp.state.trail_armed and pp.quotes:
+            first, *_, last = self.cfg.tp_surge_pct
+            peak = pnl_pct(self.cfg, pp.state.entry_price, pp.state.peak_price)
+            rapid = pp.state.regime == "SURGE" or (snap.ret_3m_pct is not None and snap.ret_3m_pct >= first)
+            rapid = rapid or snap.price >= pp.quotes[0][1] * (1 + first / 100)
+            # A gap across the full surge ladder also qualifies without tick history.
+            start = not pp.surge_hold and (peak >= last or (rapid and peak >= first))
+            if start:
+                pp.surge_hold = True
+            if start or (pp.surge_hold and pp.state.peak_price > prev_peak):
+                self.persist(now)
+            if pp.surge_hold and res.intent is not None and res.intent.kind == "LADDER":
+                return None
         if res.intent is None:
             if res.state.phase != prev_phase or res.log.get("sl_changes"):
                 self.persist(now)

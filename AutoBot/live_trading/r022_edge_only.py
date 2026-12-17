@@ -1957,13 +1957,13 @@ class EdgeOnlyRunner:
             return None
         if self._adaptive_tracker is None:
             from r037_paper_adaptive_exit import PaperAdaptiveExitTracker
-            tick_dir = self._adaptive_tick_dir or Path(getattr(self, "tick_dir", self.out_dir.parent / "ticks"))
+            tick_dir = self._adaptive_tick_dir or Path(getattr(self, "tick_dir", self.data_root / "ticks"))
             data_dir = self._adaptive_data_dir or Path(self.data_root)
             self._adaptive_tracker = PaperAdaptiveExitTracker(
                 self.TRACE_STRATEGY,
                 tick_dir=tick_dir,
                 data_dir=data_dir,
-                out_dir=self.out_dir,
+                out_dir=self.out_path.parent,
                 date_str=self.date_str,
                 cfg=self.adaptive_cfg,
                 log=self._safe_log,
@@ -2047,7 +2047,7 @@ class EdgeOnlyRunner:
                 self._close(code, now, "time", tick_down(price))
                 return
             tracker = self._get_adaptive_tracker(now)
-            if tracker is not None and OPEN_BAR_END <= now.time() < REGULAR_CLOSE:
+            if tracker is not None and dt_time(9, 0) <= now.time() < REGULAR_CLOSE:
                 cfg_use = self.adaptive_cfg
                 if self.TRACE_STRATEGY == "edge":
                     from r024_adaptive_exit import adaptive_exit_config_for

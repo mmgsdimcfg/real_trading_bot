@@ -79,6 +79,33 @@ class Base(unittest.TestCase):
 
 
 class EntryTest(Base):
+    def test_edge_adaptive_runner_partial_stop_and_surge(self):
+        from unittest.mock import patch
+        from r024_adaptive_exit import ExitConfig
+        cfg = ExitConfig()
+        runner = self.runner(adaptive_cfg=cfg)
+        for code in ("005930", "000660", "035420"):
+            runner.positions[code] = dict(entry=10000., qty=10, rem_qty=10, ts=pd.Timestamp(self.at("09:10")), name=code)
+        with patch("r024_adaptive_exit.adaptive_exit_config_for", return_value=cfg):
+            runner._check_exit("005930", self.at("09:11"), 10260.)
+            self.assertTrue(0 < runner.positions["005930"]["rem_qty"] < 10)
+            runner._check_exit("000660", self.at("09:11"), 9500.)
+            self.assertNotIn("000660", runner.positions)
+            code = "035420"
+            runner._check_exit(code, self.at("09:10", 45), 10360.)
+            self.assertEqual(runner.positions[code]["rem_qty"], 10)
+            runner._check_exit(code, self.at("09:11"), 11100.)
+            runner._check_exit(code, self.at("09:12"), 11900.)
+            self.assertEqual(runner.positions[code]["rem_qty"], 10)
+            runner._adaptive_tracker = None
+            runner._check_exit(code, self.at("09:12", 10), 11900.)
+            self.assertEqual(runner.positions[code]["rem_qty"], 10)
+            for sec in (15, 25, 40):
+                if code in runner.positions:
+                    runner._check_exit(code, self.at("09:12", sec), 11500.)
+            self.assertNotIn(code, runner.positions)
+            self.assertEqual(self.records()[-1]["reason"], "trail")
+
     def test_failed_entry_record_does_not_create_a_position(self):
         r = self.runner()
         with mock.patch.object(r, "_emit", return_value=False):
