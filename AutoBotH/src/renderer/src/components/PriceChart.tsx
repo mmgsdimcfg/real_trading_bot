@@ -1,3 +1,5 @@
+import { ChartContext } from './ChartContext';
+import type { MarketSelection } from '../../../shared/chartContext';
 /*
  * - [2026-12-08] type=feat (user 2026-12-08) The labels of the tp / sl level lines and 보유 평단 are right-aligned (one lane layout,
  *    columns grow leftwards); a 현재가 line (last bar's close) with "현재가 89,700 (+0.79%)" - change vs 전일 종가 on tick / minute
@@ -141,6 +143,7 @@ interface Props {
   axis?: 'left' | 'right';
   /** total height; default = 300 + one pane per oscillator */
   height?: number;
+  market?: MarketSelection;
   oscHeight?: number;
   /** per indicator pane height (missing = oscHeight) */
   oscHeights?: Partial<Record<IndicatorKey, number>>;
@@ -372,19 +375,20 @@ export function PriceChart(props: Props) {
     return () => ro.disconnect();
   }, []);
 
+  const marketH = props.market ? Math.min(420, Math.floor(height * 0.45)) : 0;
   const osc = oscOf(indicators);
   const W = Math.max(10, width - L - R);
   const oscHs = osc.map((k) => props.oscHeights?.[k] ?? oscH);
   const oscSum = oscHs.reduce((a, h) => a + h + GAP, 0);
   /** the price + volume area as chartHeight counts it (resize handle start value) */
-  const priceArea = height - oscSum;
+  const priceArea = height - marketH - oscSum;
   const mainH = priceArea - TOP - AXIS_H;
   const showVol = indicators.includes('vol');
   const priceH = showVol ? mainH * (1 - VOL_RATIO) - GAP : mainH;
   const volTop = TOP + priceH + (showVol ? GAP : 0);
   const volH = showVol ? mainH * VOL_RATIO : 0;
   const oscTop = (j: number) => volTop + volH + GAP + oscHs.slice(0, j).reduce((a, h) => a + h + GAP, 0);
-  const bottom = osc.length ? oscTop(osc.length - 1) + oscHs[osc.length - 1] : volTop + volH;
+  const bottom = marketH + (osc.length ? oscTop(osc.length - 1) + oscHs[osc.length - 1] : volTop + volH);
   const shift = indicators.includes('ichimoku') ? BOT_PARAMS.ichiShift : 0;
   const defaultCount = Math.max(MIN_BARS, Math.floor(W / (interactive ? 8 : 7)) - shift);
 
@@ -919,6 +923,8 @@ export function PriceChart(props: Props) {
     <div className={`price-chart ${interactive ? 'interactive' : ''}`} ref={ref} style={{ height }}>
       {model && !model.empty && width > 0 && (
         <svg className={tool !== 'pointer' ? 'drawing' : undefined} width={width} height={height} onMouseMove={onMove} onMouseDown={onDown} onMouseLeave={() => (setHov(null), setHoverY(null))} onDoubleClick={() => (mode === 'time' ? props.onZoom?.(null) : interactive && setView(null))}>
+          {props.market && <ChartContext {...props.market} slots={model.slots} cursor={h?.b.t}
+            left={L} width={W} top={bottom-marketH} height={marketH}/>}
           <defs>
             <clipPath id={`pc-clip-${L}-${R}`}>
               <rect x={L} y={0} width={W} height={height} />

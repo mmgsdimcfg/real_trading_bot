@@ -96,6 +96,8 @@ NXT_FLAG_MAX_AGE_DAYS = 7  # [2026-11-19] NXT 거래종목 여부 캐시 기간 
 
 # name -> (path, tr_id). 이 목록 밖의 TR은 _get이 거부한다 (주문/잔고/계좌 TR 없음).
 _TRS = {
+    "index_period": ("/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice", "FHKUP03500100"),
+    "nq_period": ("/uapi/overseas-price/v1/quotations/inquire-daily-chartprice", "FHKST03030100"),
     "index_minutes": ("/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice", "FHKUP03500200"),
     "nq_minutes": ("/uapi/overseas-price/v1/quotations/inquire-time-indexchartprice", "FHKST03030200"),
     "investor_volume": ("/uapi/domestic-stock/v1/quotations/inquire-investor", "FHKST01010900"),
@@ -435,8 +437,8 @@ def _quote_market(code: str, client: Client | None, now: datetime | None = None)
         return MARKET
 
 
-def chart_context(code: str, client: Client | None = None) -> dict:
-    """Read-only recent minute closes (KST) and daily gross investor volumes."""
+def chart_context(code: str, client: Client | None = None, period: str = "min") -> dict:
+    """Read-only recent period closes (KST) and daily gross investor volumes."""
     from datetime import timezone
     import math
 
@@ -464,10 +466,18 @@ def chart_context(code: str, client: Client | None = None) -> dict:
         else:
             params.update(FID_ETC_CLS_CODE="0", FID_INPUT_HOUR_1="60")
         points = {}
-        for r in rows(i, "nq_minutes" if nq else "index_minutes", params, "output2"):
+        tr = "nq_minutes" if nq else "index_minutes"
+        if period != "min":
+            tr = "nq_period" if nq else "index_period"
+            params = {"FID_COND_MRKT_DIV_CODE": "N" if nq else "U", "FID_INPUT_ISCD": symbol,
+                      "FID_INPUT_DATE_1": "19900101", "FID_INPUT_DATE_2": datetime.now(kst).strftime("%Y%m%d"),
+                      "FID_PERIOD_DIV_CODE": {"day": "D", "week": "W", "month": "M", "year": "Y"}[period]}
+        for r in rows(i, tr, params, "output2"):
             date = str(r.get("stck_bsop_date") or "")
             hour = str(r.get("stck_cntg_hour") or "").zfill(6)
-            close = _f(r.get("optn_prpr" if nq else "bstp_nmix_prpr"))
+            if period != "min":
+                hour = "000000"
+            close = _f(r.get(("optn_prpr" if period == "min" else "ovrs_nmix_prpr") if nq else "bstp_nmix_prpr"))
             if not close or not math.isfinite(close) or close <= 0 or len(date+hour) != 14:
                 continue
             try:

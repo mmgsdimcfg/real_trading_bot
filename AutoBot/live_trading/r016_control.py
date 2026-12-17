@@ -2555,6 +2555,7 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
         sub.add_parser(chart_cmd, add_help=False)
     p = sub.add_parser("chart-context", help="KIS 지수 분봉 및 투자자 매매 수량 (읽기 전용)")
     p.add_argument("--code", required=True)
+    p.add_argument("--period", choices=("min","day","week","month","year"), default="min")
     p = sub.add_parser("quote", help="KIS 현재가+호가+최근 체결 (읽기 전용, r018)")
     p.add_argument("--code", required=True)
     p.add_argument("--trades", type=int, default=30)
@@ -2578,7 +2579,7 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
         import r018_kis_market as r018  # noqa: E402  (requests/yaml only)
         try:
             with _hard_deadline(COMMAND_HARD_DEADLINE_SEC):
-                out = r018.chart_context(args.code) if args.cmd == "chart-context" else r018.quote(args.code, args.trades)
+                out = r018.chart_context(args.code, period=args.period) if args.cmd == "chart-context" else r018.quote(args.code, args.trades)
             return _emit(out)
         except ValueError as exc:
             return _emit({"ok": False, "error": str(exc)}, 2)

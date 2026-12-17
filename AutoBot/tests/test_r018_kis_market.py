@@ -693,6 +693,14 @@ class CodexSecondPassTest(Base):
 
 
 class ChartContextTest(unittest.TestCase):
+    def test_context_period(self):
+        fake = mock.Mock()
+        fake.get.return_value = ({"output2": [{"stck_bsop_date": "20261217", "bstp_nmix_prpr": "2500",
+                                               "ovrs_nmix_prpr": "25000"}]}, "")
+        out = r018.chart_context("005930", fake, period="week")
+        self.assertEqual([v[0]["c"] for v in out["series"]], [2500, 2500, 25000])
+        self.assertEqual(fake.get.call_args_list[2].args[1]["FID_PERIOD_DIV_CODE"], "W")
+
     def test_chart_context(self):
         import r016_control as r016
         minute = {"stck_bsop_date": "20261217", "stck_cntg_hour": "090000"}

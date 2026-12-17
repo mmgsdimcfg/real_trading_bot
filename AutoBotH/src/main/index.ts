@@ -939,12 +939,12 @@ type QuoteAnswer = { ok: boolean; data?: MarketQuote; error?: string; unsupporte
 /** last answer per code (reused for quoteCacheMs: 4 s in market hours, 20 s in the NXT-only hours, 5 min outside, errors 20 s) + one in-flight call per code */
 const quoteCache = new Map<string, { at: number; res: QuoteAnswer }>();
 const quoteInFlight = new Map<string, Promise<QuoteAnswer>>();
-ipcMain.handle('market:chart-context', async (_e, code: string) => {
+ipcMain.handle('market:chart-context', async (_e, code: string, period: string) => {
   const fail = (error:string) => ({ok:false,error,series:[],flows:[],errors:[]});
   if (!files.connected || typeof code !== 'string' || !/^[0-9A-Z]{6}$/.test(code)) return fail('연결 및 종목 코드를 확인하세요.');
   const g = hostGen;
   try {
-    const r = await activeClient().run<import('../shared/chartContext').ContextData>(['chart-context','--code',code], {timeoutMs:30000});
+    const r = await activeClient().run<import('../shared/chartContext').ContextData>(['chart-context','--code',code,...(['day','week','month','year'].includes(period)?['--period',period]:[])], {timeoutMs:30000});
     if (g !== hostGen) return fail('실행 위치 변경');
     if (r.ok && r.data?.ok) return r.data;
     if (/invalid choice/.test((r.stderr || '')+(r.error || ''))) return fail('차트+지수는 서버의 r016 및 r018 업데이트가 필요합니다.');

@@ -48,7 +48,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { chartPriceFetch, quoteKey } from '../prefetch';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
-import { ChartContext } from '../components/ChartContext';
 import { PriceChart, IndicatorLines, barWhen, kstDayStart, refCloseAt } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { MIN_SIZES, TICK_SIZES, groupDaily, ymdEpoch, type Bar, type ChartKind, type MarketQuote, type PriceResponse } from '../../../shared/price';
@@ -178,7 +177,9 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
   const selected = useStore((s) => s.selected);
   const select = useStore((s) => s.select);
   const timeline = useStore((s) => s.timeline);
-  const prefs = useStore((s) => s.chartTab);
+  const saved = useStore((s) => s.chartTab);
+  const [stackInd,setStackInd] = useState(() => saved.ind.filter(k=>!['rsi','macd','adx'].includes(k)));
+  const prefs = withIndices ? {...saved,ind:stackInd} : saved;
   const setPrefs = useStore((s) => s.setChartTab);
 
   const chartRequest = useStore((s) => s.chartRequest);
@@ -522,10 +523,10 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
         </span>
       </div>
       <div className="toolbar ind-bar">
-        <IndicatorToggles value={prefs.ind} onChange={(ind) => setPrefs({ ind })} kind={prefs.kind} />
+        <IndicatorToggles value={prefs.ind} onChange={(ind) => withIndices ? setStackInd(ind) : setPrefs({ ind })} kind={prefs.kind} />
       </div>
       <div className="chartview-body">
-        <div className="chart-area" ref={areaRef}>
+        <div className="chart-area" style={withIndices ? {overflowY:"auto"} : undefined} ref={areaRef}>
           {!code && <div className="empty">종목 코드를 입력하세요.</div>}
           {data && !data.ok && <div className="empty">{data.error}</div>}
           {data?.ok && bars.length > 0 && (
@@ -546,8 +547,9 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
               axis="right"
               left={8}
               right={72}
-              height={Math.max(300, areaH - 4)}
-              oscHeight={oscH}
+              market={withIndices ? {code,kind:prefs.kind,n} : undefined}
+              height={Math.max(withIndices ? 440 : 300, areaH - 4)}
+              oscHeight={withIndices ? Math.min(oscH,areaH*.22/Math.max(1,nOsc)) : oscH}
               interactive
               tooltip={false}
               onHover={setHover}
@@ -793,7 +795,6 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
           ) : null}
         </aside>
       </div>
-      {withIndices && <ChartContext code={code}/>}
     </div>
   );
 }
