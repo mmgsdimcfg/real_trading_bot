@@ -1,3 +1,4 @@
+import { TrainingHistory } from './TrainingHistory';
 /*
  * Update log
  * - [2026-12-13] type=fix - (Codex 39th re-review) an action that ends after a disconnect / connection or mode change does not read
@@ -1272,6 +1273,7 @@ export function ControlView() {
           </ProfileInfo>
         </div>
         <div className="card-row">
+          {connected && <TrainingHistory key={String(isLocal)} />}
           {edgeModel !== undefined && <EdgeModelLine m={edgeModel} tradeMode={tradeMode} filterOn={!condDoc || condDoc.buy.some((c) => c.func === '_020_edge_ai_meta_filter')} />}
           {nPending > 0 && botRun === true && (
             <span className="badge-warn" title="서비스 시작 이후 바뀐 파일이 있습니다">

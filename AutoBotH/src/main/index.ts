@@ -899,6 +899,18 @@ ipcMain.handle('results:range', async (_e, from: string, to: string, budget?: nu
   }
 });
 // [2026-11-12] the Edge AI model in use (server file runtime/edge_ai/current_meta.json - r011 reloads it within a minute)
+ipcMain.handle('edge:history', async (_, role: unknown) => {
+  const empty = { rows: [], skipped: 0 };
+  if (!files.connected || (role !== 'gate' && role !== 'trade')) return { ...empty, error: '연결과 모델을 확인하세요.' };
+  const g = hostGen;
+  try {
+    const result = await pricesFor(mode).trainingHistory(role);
+    return g === hostGen ? result : { ...empty, error: '실행 위치가 바뀌었습니다.' };
+  } catch (e) {
+    return { ...empty, error: errMsg(e) };
+  }
+});
+
 ipcMain.handle('edge:model', async () => {
   if (!files.connected) return { ok: false, model: null, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;

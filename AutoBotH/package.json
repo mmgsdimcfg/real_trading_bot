@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v2.3.89_001: 제어 창의 Edge AI 학습 성과에서 Gate·Trade별 최근 20회 표본 증감, 선별 전후 승률·순수익률·PF, AUC와 승인 결과를 비교합니다.",
     "type=fix - v2.3.88_003: 차트 우측 상단에 선택한 봉의 날짜·시간·거래량·VWAP, 시고저종, 이동평균선, 볼린저밴드 값을 행별로 표시합니다.",
     "type=fix - v2.3.88_002: 제어 창 규칙매매 실행 대상과 조건값을 좌우로 배치하고 세 매매 방식의 적응형 청산 엔진부터 공통 설정 행을 정렬했습니다.",
     "type=feat - v2.3.88_001: 제어 창에서 규칙·Edge AI·VWAP별 적응형 익절·손절, 실전·가상 주문 한도와 매도 설정을 각각 관리합니다. 규칙매매 일일 매수 횟수를 재시작 후에도 유지합니다.",
@@ -355,7 +356,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.88",
+  "version": "2.3.89",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -403,7 +404,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",
