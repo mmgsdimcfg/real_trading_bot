@@ -61,7 +61,6 @@ import { kstDay, useStore, type Win } from '../store';
 import { useStore as useBotStore } from '../../../bot/renderer/src/store';
 import { kstToEpoch } from '../../../bot/shared/time';
 import type { Trade } from '../../../bot/shared/types';
-import { ChartContext } from '../components/ChartContext';
 import { PriceChart } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { useTodayAlerts } from '../components/AlarmMark';
@@ -199,6 +198,7 @@ export function ChartWindow({ win }: { win: Win }) {
     ind?: IndicatorKey[];
     /** [2026-12-02] 2 = the saved `ind` already had the RSI / ADX / VWAP default added */
     indV?: number;
+    stackChosen?: boolean;
     style?: 'candle' | 'line' | 'ohlc';
     params?: IndicatorParams;
     draw?: Record<string, Draw>;
@@ -218,10 +218,13 @@ export function ChartWindow({ win }: { win: Win }) {
   const kind = o.kind || (win.type === 'chartIndex' ? 'min' : 'day');
   const n = kind === 'tick' ? o.tickN || 30 : o.minN || 1;
   const days = o.days || DEFAULT_DAYS;
-  const ind = chartIndOf(o.ind, o.indV).filter((k) => !INDEX_ONLY_PANES.includes(k));
+  const stacked = win.type === 'chartIndex';
+  const defaults = stacked ? CHART_IND_DEFAULT.filter(k => !['rsi','macd','adx'].includes(k)) : CHART_IND_DEFAULT;
+  const oldDefault = !o.stackChosen && o.ind?.length === CHART_IND_DEFAULT.length && CHART_IND_DEFAULT.every(k => o.ind?.includes(k));
+  const ind = (stacked && (!o.ind || oldDefault) ? defaults : chartIndOf(o.ind, o.indV)).filter((k) => !INDEX_ONLY_PANES.includes(k));
   // [2026-12-02] the one-time RSI / ADX / VWAP addition is saved with the window (a box unchecked afterwards stays off)
   useEffect(() => {
-    if (o.ind && o.indV !== 2) setOpts(win.id, { ind, indV: 2 });
+    if (o.ind && (o.indV !== 2 || (stacked && oldDefault))) setOpts(win.id, { ind, indV: 2, stackChosen: stacked });
   }, [o.ind, o.indV]); // eslint-disable-line react-hooks/exhaustive-deps
   const params = useMemo(() => normalizeParams(o.params), [o.params]);
   const draw = o.draw?.[win.code] || { h: [], t: [] };
@@ -488,11 +491,11 @@ export function ChartWindow({ win }: { win: Win }) {
   const mismatch = useMemo(() => (kind === 'tick' ? acmlMismatches(trades) : 0), [kind, trades]);
 
   const saveDraw = (d: Draw) => setOpts(win.id, { draw: { ...(o.draw || {}), [win.code]: d } });
-  const chartH = Math.max(200, h);
+  const chartH = Math.max(stacked ? 440 : 200, h);
   const nOsc = shown.filter((k) => OSCILLATORS.includes(k)).length + (o.vol === false ? 0 : 1);
   const autoOsc = Math.max(56, Math.min(100, Math.floor((chartH * 0.42) / Math.max(1, nOsc)) - 8));
   // a height set by dragging, kept inside what the window can show (price + volume keep at least 140 px)
-  const oscH = autoOsc;
+  const oscH = stacked ? Math.min(autoOsc, Math.max(36,chartH*.09)) : autoOsc;
   const invNote = !invOn ? '' : inv.err && inv.code === win.code ? `조회 오류: ${inv.err}` : !invRows ? '불러오는 중…' : invRows.length ? '' : '투자자 데이터 없음';
 
   return (
@@ -552,9 +555,9 @@ export function ChartWindow({ win }: { win: Win }) {
           </button>
           {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { ind: v, indV: 2 })} kind={kind} keys={CHART_IND_KEYS} params={params} volume={o.vol !== false} onVolume={(on) => setOpts(win.id, { vol: on })} />
+              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { ind: v, indV: 2, stackChosen: stacked })} kind={kind} keys={CHART_IND_KEYS} params={params} volume={o.vol !== false} onVolume={(on) => setOpts(win.id, { vol: on })} />
               <span className="ind-pop-foot">
-                <button className="mini" onClick={() => setOpts(win.id, { ind: CHART_IND_DEFAULT, indV: 2, vol: true })} title="이동평균 · 볼린저 · VWAP · RSI · MACD · ADX + 거래량">
+                <button className="mini" onClick={() => setOpts(win.id, { ind: defaults, indV: 2, stackChosen: stacked, vol: true })} title={stacked ? "이동평균 · 볼린저 · VWAP + 거래량" : "이동평균 · 볼린저 · VWAP · RSI · MACD · ADX + 거래량"}>
                   기본값으로
                 </button>
                 <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
@@ -618,7 +621,7 @@ export function ChartWindow({ win }: { win: Win }) {
               : ''}
         </span>
       </div>
-      <div className="chart-body" ref={bodyRef} onMouseDown={() => panel && setPanel('')}>
+      <div className="chart-body" style={stacked ? {overflowY:"auto"} : undefined} ref={bodyRef} onMouseDown={() => panel && setPanel('')}>
         {err && <div className="empty">{err}</div>}
         {!err && !loading && !bars.length && <div className="empty">{kind === 'tick' ? '체결을 기다리는 중입니다 (거래가 있는 시간에만 쌓입니다).' : '봉이 없습니다.'}</div>}
         {bars.length > 0 && (
@@ -637,7 +640,7 @@ export function ChartWindow({ win }: { win: Win }) {
             viewCount={zoom[`${kind}/${n}`] || undefined}
             onViewCount={(c) => setZoom((z) => ({ ...z, [`${kind}/${n}`]: c }))}
             onReachStart={kind === 'min' && loadDays < MAX_DAYS ? () => setMore({ key: reqKey, days: Math.min(MAX_DAYS - days, moreDays + MORE_DAYS) }) : undefined}
-            onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k), indV: 2 }))}
+            onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k), indV: 2, stackChosen: stacked }))}
             trades={overlayTrades}
             buyPrice={overlayBuyPrice}
             refClose={refQuote.data?.prevClose}
@@ -649,6 +652,7 @@ export function ChartWindow({ win }: { win: Win }) {
             axis="right"
             left={6}
             right={70}
+            market={stacked ? {code:win.code,kind,n} : undefined}
             height={chartH}
             oscHeight={oscH}
             interactive
@@ -665,7 +669,6 @@ export function ChartWindow({ win }: { win: Win }) {
           />
         )}
       </div>
-      {win.type === 'chartIndex' && <ChartContext code={win.code}/>}
     </div>
   );
 }

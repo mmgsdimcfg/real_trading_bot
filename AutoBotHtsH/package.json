@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=feat - v1.1.77_001: 차트+지수의 지수와 투자자 매매를 종목 봉 시간축에 세로로 배치하고 RSI·MACD·ADX 기본 표시를 해제했습니다.",
     "type=feat - v1.1.76_001: 차트+지수에서 종목 차트와 코스피·코스닥·나스닥100 선물 분봉, 일별 투자자 매수·매도 총수량을 함께 확인합니다.",
     "type=feat - v1.1.75_001: 제어 창의 Edge AI 학습 성과에서 Gate·Trade별 최근 20회 표본 증감, 선별 전후 승률·순수익률·PF, AUC와 승인 결과를 비교합니다.",
     "type=fix - v1.1.74_003: 차트 우측 상단에 선택한 봉의 날짜·시간·거래량·VWAP, 시고저종, 이동평균선, 볼린저밴드 값을 행별로 표시합니다.",
@@ -419,7 +420,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.76",
+  "version": "1.1.77",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",

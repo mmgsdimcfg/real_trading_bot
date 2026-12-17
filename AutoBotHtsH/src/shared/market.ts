@@ -102,7 +102,7 @@ export interface InvestorRow extends Flows {
 }
 
 /** [2026-11-20] one trading day of investor net buying (investor_trade_by_stock_daily), shares */
-export interface InvestorDay {
+export interface InvestorDay extends Flows {
   date: string;
   person: number;
   foreign: number;

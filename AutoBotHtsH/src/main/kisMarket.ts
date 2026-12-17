@@ -162,7 +162,7 @@ const INV_REUSE_MS = 5 * 60000;
 const INV_DAYS = 372;
 const INV_PAGES = 15;
 /** [2026-11-23] rows carry close / change / amounts from this cache version on; older saved rows are loaded again */
-const INV_V = 2;
+const INV_V = 3;
 interface InvCache {
   rows: InvestorDay[];
   at: number;
@@ -947,6 +947,7 @@ export class KisMarket implements MarketBackend {
           .filter((o) => /^\d{8}$/.test(o.stck_bsop_date || '') && o.stck_bsop_date <= date)
           .map((o) => ({
             date: o.stck_bsop_date,
+            gross: grossVolumes(o),
             person: num(o.prsn_ntby_qty) || 0,
             foreign: num(o.frgn_ntby_qty) || 0,
             institution: num(o.orgn_ntby_qty) || 0,

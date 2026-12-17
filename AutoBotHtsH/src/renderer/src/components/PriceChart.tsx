@@ -1,3 +1,5 @@
+import { ChartContext } from './ChartContext';
+import type { MarketSelection } from '../../../shared/chartContext';
 /*
 // - [2026-11-23] type=feat (props.alerts: bells over the bars where a rebound alert was raised (user 2026-11-23) - drawn above the high
 //   of the bar that holds the alert's bar time, tooltip with the alert, a click calls onAlertClick)
@@ -200,6 +202,7 @@ interface Props {
   axis?: 'left' | 'right';
   /** total height; default = 300 + one pane per oscillator */
   height?: number;
+  market?: MarketSelection;
   oscHeight?: number;
   /** index mode: wheel zoom + drag pan */
   interactive?: boolean;
@@ -510,11 +513,12 @@ export function PriceChart(props: Props) {
     return () => ro.disconnect();
   }, []);
 
+  const marketH = props.market ? Math.min(420, Math.floor(height * 0.45)) : 0;
   const osc = oscOf(indicators);
   const W = Math.max(10, width - L - R);
   // [2026-11-21] panes under the price pane: volume (when on), then one per indicator - each with its own height
   const paneKeys: string[] = [...(showVol ? ['volume'] : []), ...osc];
-  const inner = height - TOP - AXIS_H;
+  const inner = height - marketH - TOP - AXIS_H;
   const hmap = liveH ?? props.paneHeights ?? {};
   const defH = (k: string) => (k === 'volume' ? Math.min(oscH, Math.round(inner * 0.2)) : oscH);
   let hs = paneKeys.map((k) => Math.max(MIN_PANE_H, hmap[k] ?? defH(k)));
@@ -528,7 +532,7 @@ export function PriceChart(props: Props) {
   const volH = showVol ? hs[0] : 0;
   const oscTop = (j: number) => paneTop(j + vOff);
   const oscHt = (j: number) => hs[j + vOff];
-  const bottom = paneKeys.length ? paneTop(paneKeys.length - 1) + hs[paneKeys.length - 1] : TOP + priceH;
+  const bottom = marketH + (paneKeys.length ? paneTop(paneKeys.length - 1) + hs[paneKeys.length - 1] : TOP + priceH);
   const shift = indicators.includes('ichimoku') ? P.ichiShift : 0;
   const defaultCount = Math.max(MIN_BARS, Math.floor(W / (interactive ? 8 : 7)) - shift);
 
@@ -1178,6 +1182,8 @@ export function PriceChart(props: Props) {
     <div className={`price-chart ${interactive ? 'interactive' : ''}`} ref={ref} style={{ height }}>
       {model && !model.empty && width > 0 && (
         <svg width={width} height={height} onMouseMove={onMove} onMouseDown={onDown} onClick={onClick} className={tool !== 'none' ? 'drawing' : undefined} onMouseLeave={() => (setHov(null), setHoverY(null))} onDoubleClick={() => interactive && (setView(null), props.onViewCount?.(0))}>
+          {props.market && <ChartContext {...props.market} slots={model.slots} cursor={h?.b.t}
+            left={L} width={W} top={bottom-marketH} height={marketH}/>}
           <defs>
             <clipPath id={clipId}>
               <rect x={L} y={0} width={W} height={height} />
