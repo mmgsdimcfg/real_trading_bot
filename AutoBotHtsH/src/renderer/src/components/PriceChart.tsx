@@ -1076,15 +1076,16 @@ export function PriceChart(props: Props) {
     const ib = bars.findIndex((b) => b.t === tb);
     return ia < 0 || ib < 0 ? null : Math.abs(ib - ia);
   };
-  const infoY = showLegend ? 14 : 0;
+  const infoY = showLegend ? 28 : 0;
+  const priceLegendX = L + W - 4;
 
-  // [2026-11-24] line name tags: avoid the candles, the other lines, the legend block (top left) and the last-price tag
+  // [2026-11-24] line name tags: avoid the candles, the other lines, the legend block (top right) and the last-price tag
   const legendRowsN = showLegend && li >= 0 ? legendRows(S, P, li).length : 0;
-  // [2026-12-05] bottom of the top-left legend block (OHLC line + indicator rows) - the 전일 종가 label keeps out of it
   const legendBottom = showLegend ? TOP + 16 + infoY + legendRowsN * 14 : TOP;
-  /** [2026-12-05] the ref-price label: at the left like before, at the right end when the left spot lies in the legend block */
-  const refLabelAt = (x0: number, y: number): { x: number; anchor: 'start' | 'end' } =>
-    showLegend && x0 < L + 520 && y >= TOP && y <= legendBottom + 10 ? { x: L + W - 4, anchor: 'end' } : { x: x0 + 4, anchor: 'start' };
+  // Stable bounds keep line labels and alerts still while hovering.
+  const legendWidth = Math.min(W, Math.max(W >= 540 ? 560 : 400, maKeys(S).length * 98));
+  const refLabelAt = (x0: number, y: number) =>
+    ({ x: showLegend && y >= TOP && y <= legendBottom + 10 ? L + 4 : x0 + 4, anchor: 'start' as const });
   // [2026-11-30] 상한가 / 하한가 runs (index of bars), recomputed with the bars only
   const limitRunsAll = useMemo(() => {
     if (!props.priceLimits || !bars.length || (kind !== 'min' && kind !== 'tick' && kind !== 'day')) return [];
@@ -1135,7 +1136,7 @@ export function PriceChart(props: Props) {
     const right = stackLabelsRight(model.labelLines, sl[sl.length - 1].x + model.step / 2 + 6, { x: L, y: TOP, w: W, h: priceH });
     if (right) return right;
     // [2026-11-30] same layout -> same places, fresh values (placing costs tens of ms on a long chart and ran for every trade)
-    const key = [sl.length, sl[0].i, sl[sl.length - 1].i, model.step, L, W, TOP, priceH, model.lo.toPrecision(6), model.hi.toPrecision(6), showLegend, legendRowsN, infoY, model.labelLines.map((l) => l.name).join(',')].join('|');
+    const key = [sl.length, sl[0].i, sl[sl.length - 1].i, model.step, L, W, TOP, priceH, model.lo.toPrecision(6), model.hi.toPrecision(6), showLegend, legendRowsN, legendWidth, infoY, model.labelLines.map((l) => l.name).join(',')].join('|');
     const hit = tagCache.current;
     if (hit && hit.key === key) {
       const cur = new Map(model.labelLines.map((l) => [l.name, l]));
@@ -1149,11 +1150,11 @@ export function PriceChart(props: Props) {
       return { x: sl.x - Math.max(1.5, sl.w / 2), y: top, w: Math.max(3, sl.w), h: Math.max(2, model.sy(sl.b.l) - top) };
     });
     const blocked: Box[] = [];
-    if (showLegend) blocked.push({ x: L, y: TOP, w: Math.min(W, 480), h: 16 + infoY + legendRowsN * 14 });
+    if (showLegend) blocked.push({ x: L + W - legendWidth, y: TOP, w: legendWidth, h: 16 + infoY + legendRowsN * 14 });
     const placed = placeLineLabels(model.labelLines, candles, blocked, { x: L, y: TOP, w: W, h: priceH });
     tagCache.current = { key, placed };
     return placed;
-  }, [props.lineLabels, model, showLegend, legendRowsN, infoY, L, W, priceH]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props.lineLabels, model, showLegend, legendRowsN, legendWidth, infoY, L, W, priceH]); // eslint-disable-line react-hooks/exhaustive-deps
   // [2026-11-28] what the alert note box keeps off: the candles, the overlay lines, the legend block
   const noteAvoid = useMemo(() => {
     const out = { candles: [] as Box[], lines: [] as [number, number][][], blocked: [] as Box[] };
@@ -1166,9 +1167,9 @@ export function PriceChart(props: Props) {
     // the envelope's centre line is drawn without a name tag - it is a chart line all the same
     const mid = S.env?.mid;
     if (mid) out.lines.push(model.slots.filter((sl) => Number.isFinite(mid[sl.i])).map((sl) => [sl.x, model.sy(mid[sl.i])] as [number, number]));
-    if (showLegend) out.blocked.push({ x: L, y: TOP, w: Math.min(W, 480), h: 16 + infoY + legendRowsN * 14 });
+    if (showLegend) out.blocked.push({ x: L + W - legendWidth, y: TOP, w: legendWidth, h: 16 + infoY + legendRowsN * 14 });
     return out;
-  }, [props.alerts, model, S, showLegend, legendRowsN, infoY, L, W]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props.alerts, model, S, showLegend, legendRowsN, legendWidth, infoY, L, W]); // eslint-disable-line react-hooks/exhaustive-deps
   // the place found for each note box, kept until the chart (noteAvoid) or the box changes - a crosshair move renders the chart
   // again and the search costs tens of ms on a full chart (Codex review 2026-11-28)
   const notePos = useRef(new Map<string | number, { av: unknown; sig: string; x: number; y: number }>());
@@ -1319,7 +1320,7 @@ export function PriceChart(props: Props) {
                   <tspan className="pc-legend-name">{p.label}</tspan>
                   {p.series.map((s) => (
                     <tspan key={s.name} className={`lg-${s.cls}`} dx={8}>
-                      {s.name} {!h && <tspan className="pc-legend-val">{fmtNum(s.s[li], key2digits(p.key))}</tspan>}
+                      {s.name} <tspan className="pc-legend-val">{fmtNum(s.s[li], key2digits(p.key))}</tspan>
                     </tspan>
                   ))}
                 </text>
@@ -1328,21 +1329,26 @@ export function PriceChart(props: Props) {
           ))}
           {/* [2026-12-05] backdrop under the legend block - the dashed reference / overlay lines crossed its text */}
           {showLegend && li >= 0 && (
-            <rect x={L} y={TOP} width={Math.min(W, legendBlockW(S, P, li, !!h))} height={legendBottom - TOP - 2} className="pc-legend-bg" pointerEvents="none" />
+            <rect x={L + W - legendWidth} y={TOP} width={legendWidth} height={legendBottom - TOP - 2} className="pc-legend-bg" pointerEvents="none" />
           )}
-          {showLegend && <Legends S={S} P={P} i={li} x={legendX} anchor={legendAnchor} y={TOP + 12 + infoY} volY={volTop + 11} vol={li >= 0 ? bars[li]?.v : undefined} names={!!h} showVol={showVol} />}
+          {showLegend && <Legends S={S} P={P} i={li} x={priceLegendX} volX={legendX} anchor="end" y={TOP + 12 + infoY} volY={volTop + 11} vol={li >= 0 ? bars[li]?.v : undefined} showVol={showVol} />}
           {showLegend && infoSlot && (
-            <text x={legendX} y={TOP + 12} className="pc-legend pc-legend-halo" pointerEvents="none">
-              <tspan className="pc-legend-name">{barWhen(infoSlot.b, kind)}</tspan>
-              {([['시', infoSlot.b.o], ['고', infoSlot.b.h], ['저', infoSlot.b.l], ['종', infoSlot.b.c]] as [string, number][]).map(([name, v], k) => (
-                <tspan key={name} dx={k ? 7 : 9}>
-                  {name} <tspan className={`pc-legend-val ${tone(v, infoRef)}`}>{fp(v)}</tspan>
-                  {infoRef ? <tspan className={`pc-legend-pct ${tone(v, infoRef)}`} dx={3}>{signedPct(v, infoRef)}</tspan> : null}
-                </tspan>
-              ))}
-              <tspan dx={7}>량 <tspan className="pc-legend-val">{fmtInt(infoSlot.b.v)}</tspan></tspan>
-              {infoRef ? <tspan dx={9} className="pc-legend-pct">{intraday || kind === 'day' ? '(전일 종가 대비)' : '(직전 봉 종가 대비)'}</tspan> : null}
-            </text>
+            <>
+              <text x={priceLegendX} textAnchor="end" y={TOP + 12} className="pc-legend pc-legend-halo" pointerEvents="none">
+                <tspan className="pc-legend-name">{barWhen(infoSlot.b, kind)}</tspan>
+                <tspan dx={9}>거래량 <tspan className="pc-legend-val">{fmtInt(infoSlot.b.v)}</tspan></tspan>
+                {S.vwap && <tspan dx={9}><tspan style={{ fill: OVERLAY_COLOR.vwap }}>■ </tspan>VWAP <tspan className="pc-legend-val">{fmtNum(S.vwap[li], 0)}</tspan></tspan>}
+              </text>
+              <text x={priceLegendX} textAnchor="end" y={TOP + 26} className="pc-legend pc-legend-halo" pointerEvents="none">
+                {([['시', infoSlot.b.o], ['고', infoSlot.b.h], ['저', infoSlot.b.l], ['종', infoSlot.b.c]] as [string, number][]).map(([name, v], k) => (
+                  <tspan key={name} dx={k ? 7 : 9}>
+                    {name} <tspan className={`pc-legend-val ${tone(v, infoRef)}`}>{fp(v)}</tspan>
+                    {W >= 540 && infoRef ? <tspan className={`pc-legend-pct ${tone(v, infoRef)}`} dx={3}>{signedPct(v, infoRef)}</tspan> : null}
+                  </tspan>
+                ))}
+                {W >= 540 && infoRef ? <tspan dx={9} className="pc-legend-pct">{intraday || kind === 'day' ? '(전일 종가 대비)' : '(직전 봉 종가 대비)'}</tspan> : null}
+              </text>
+            </>
           )}
 
           {/* user drawings: horizontal lines (price) and trend lines (bar time + price) */}
@@ -1544,7 +1550,7 @@ export function PriceChart(props: Props) {
         const pos = rightSide ? { left: h.x + 8 } : { right: width - h.x + 8 };
         // the names stay at the top left of each pane: a box that would cover them starts below them
         const near = (labelW: number, boxW: number) => (rightSide ? h.x + 8 < L + labelW : h.x - 8 - boxW < L + labelW);
-        const rows = legendRows(S, P, h.i);
+        const rows = legendRows(S, P, h.i, true);
         // [2026-12-05] the price box sits next to the hovered bar (user): above its high, else below its low, and a solid leader
         // line joins every box to the point it describes
         const ROW = FLY_ROW;
@@ -1696,13 +1702,13 @@ function PriceTag({ x, y, text, cls, sub }: { x: number; y: number; text: string
 }
 
 /** price-pane overlay values at bar i, one row per group: MAs / Bollinger + VWAP / envelope + channel + SAR / Ichimoku */
-function legendRows(S: IndicatorSet, P: IndicatorParams, i: number): Legend[][] {
+function legendRows(S: IndicatorSet, P: IndicatorParams, i: number, includeVwap = false): Legend[][] {
   const rows: Legend[][] = [];
   if (S.ma && maKeys(S).length) rows.push(maKeys(S).map((p) => ({ label: `MA${p}`, color: MA_COLORS[p], value: S.ma![p][i], digits: 0 })));
   const C = OVERLAY_COLOR;
   const r2: Legend[] = [];
   if (S.bb) r2.push({ label: `볼린저(${P.bbPeriod},${P.bbMult}) 상`, color: C.bb, value: S.bb.upper[i], digits: 0 }, { label: '중', value: S.bb.mid[i], digits: 0 }, { label: '하', value: S.bb.lower[i], digits: 0 });
-  if (S.vwap) r2.push({ label: 'VWAP', color: C.vwap, value: S.vwap[i], digits: 0 });
+  if (includeVwap && S.vwap) r2.push({ label: 'VWAP', color: C.vwap, value: S.vwap[i], digits: 0 });
   if (r2.length) rows.push(r2);
   const r3: Legend[] = [];
   if (S.env) r3.push({ label: `엔벨로프(${P.envPeriod},${P.envPct}%) 상`, color: C.env, value: S.env.upper[i], digits: 0 }, { label: '하', value: S.env.lower[i], digits: 0 });
@@ -1745,19 +1751,7 @@ function wrapLines(lines: string[], max: number, wide: (s: string) => number): s
   return out;
 }
 
-/** [2026-12-05] estimated width of the top-left legend block (OHLC line ~ 560 px, indicator rows by their text) */
-function legendBlockW(S: IndicatorSet, P: IndicatorParams, i: number, names: boolean): number {
-  const wide = (s: string) => [...s].reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 11 : 6.2), 0);
-  let w = 560;
-  for (const row of legendRows(S, P, i)) {
-    const txt = row.map((l) => `${l.color ? '■ ' : ''}${l.label}${names ? '' : ` ${fmtNum(l.value, l.digits ?? 1)}`}`).join('   ');
-    w = Math.max(w, wide(txt) + 12);
-  }
-  return w;
-}
-
-/** price-pane legend (right-axis layout); names = names only (the values are shown beside the hover line) */
-function Legends({ S, P, i, x, y, volY, vol, anchor, names, showVol }: { S: IndicatorSet; P: IndicatorParams; i: number; x: number; y: number; volY: number; vol?: number; anchor: 'start' | 'end'; names: boolean; showVol: boolean }) {
+function Legends({ S, P, i, x, y, volX, volY, vol, anchor, showVol }: { S: IndicatorSet; P: IndicatorParams; i: number; x: number; y: number; volX: number; volY: number; vol?: number; anchor: 'start' | 'end'; showVol: boolean }) {
   const rows = legendRows(S, P, i);
   return (
     <g pointerEvents="none">
@@ -1766,14 +1760,14 @@ function Legends({ S, P, i, x, y, volY, vol, anchor, names, showVol }: { S: Indi
           {row.map((l, k) => (
             <tspan key={k} dx={k ? 9 : 0}>
               {l.color && <tspan style={{ fill: l.color }}>■ </tspan>}
-              {l.label} {!names && <tspan className="pc-legend-val">{fmtNum(l.value, l.digits ?? 1)}</tspan>}
+              {l.label} <tspan className="pc-legend-val">{fmtNum(l.value, l.digits ?? 1)}</tspan>
             </tspan>
           ))}
         </text>
       ))}
       {showVol && (
-        <text x={x} y={volY} className="pc-legend pc-legend-halo" textAnchor={anchor}>
-          거래량 {names ? '' : fmtInt(vol)}
+        <text x={volX} y={volY} className="pc-legend pc-legend-halo">
+          거래량 {fmtInt(vol)}
         </text>
       )}
     </g>

@@ -880,14 +880,15 @@ export function PriceChart(props: Props) {
   const last = model && !model.empty ? model.slots[model.slots.length - 1] : null;
   const axisX = axis === 'left' ? L - 6 : L + W + 6;
   const anchorAxis = axis === 'left' ? 'end' : 'start';
-  const legendX = axis === 'left' ? L + 4 : L + 4;
+  const legendX = L + 4;
   const li = h ? h.i : last ? last.i : -1;
   const showLegend = axis === 'right';
   const hasOverlayLegend = !!(S.ma || S.bb || S.vwap || S.ichimoku);
   // [2026-11-18] the hovered (else the last) bar: when + OHLC + change vs the previous day's close
   const infoSlot = h || last;
   const infoRef = infoSlot ? refCloseAt(bars, infoSlot.i, intraday, warm, props.prevCloseOf) : undefined;
-  const infoY = showLegend ? 14 : 0;
+  const infoY = showLegend ? 28 : 0;
+  const priceLegendX = L + W - 4;
 
   // floating tooltip: right of the cursor when it fits, otherwise left of it (measured after render - its width depends on
   // the indicators shown)
@@ -1015,23 +1016,29 @@ export function PriceChart(props: Props) {
             </g>
           ))}
           {(showLegend || hasOverlayLegend) && (
-            <Legends S={S} i={li} x={legendX} y={TOP + 12 + infoY} volY={volTop + 11} vol={showLegend && showVol && li >= 0 ? bars[li]?.v : undefined} />
+            <Legends S={S} i={li} x={showLegend ? priceLegendX : legendX} right={showLegend} volX={legendX} y={TOP + 12 + infoY} volY={volTop + 11} vol={showLegend && showVol && li >= 0 ? bars[li]?.v : undefined} />
           )}
 
           {showLegend && infoSlot && (
-            <text x={legendX} y={TOP + 12} className="pc-legend pc-legend-halo" pointerEvents="none">
-              <tspan className="pc-legend-name">{barWhen(infoSlot.b, kind)}</tspan>
-              <tspan dx={9}>시 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.o, infoRef)}`}>{fmtInt(infoSlot.b.o)}</tspan></tspan>
-              <tspan dx={6}>고 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.h, infoRef)}`}>{fmtInt(infoSlot.b.h)}</tspan></tspan>
-              <tspan dx={6}>저 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.l, infoRef)}`}>{fmtInt(infoSlot.b.l)}</tspan></tspan>
-              <tspan dx={6}>종 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.c, infoRef)}`}>{fmtInt(infoSlot.b.c)}</tspan></tspan>
-              {infoRef ? (
-                <tspan dx={9} className={infoSlot.b.c > infoRef ? 'pc-legend-up' : infoSlot.b.c < infoRef ? 'pc-legend-dn' : ''}>
-                  {intraday || kind === 'day' ? '전일 대비 ' : '직전 봉 대비 '}
-                  {signedPct(infoSlot.b.c, infoRef)}
-                </tspan>
-              ) : null}
-            </text>
+            <>
+              <text x={priceLegendX} textAnchor="end" y={TOP + 12} className="pc-legend pc-legend-halo" pointerEvents="none">
+                <tspan className="pc-legend-name">{barWhen(infoSlot.b, kind)}</tspan>
+                <tspan dx={9}>거래량 <tspan className="pc-legend-val">{fmtInt(infoSlot.b.v)}</tspan></tspan>
+                {S.vwap && <tspan dx={9}><tspan style={{ fill: OVERLAY_COLOR.vwap }}>■ </tspan>VWAP <tspan className="pc-legend-val">{fmtNum(S.vwap[li], 0)}</tspan></tspan>}
+              </text>
+              <text x={priceLegendX} textAnchor="end" y={TOP + 26} className="pc-legend pc-legend-halo" pointerEvents="none">
+                <tspan dx={9}>시 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.o, infoRef)}`}>{fmtInt(infoSlot.b.o)}</tspan></tspan>
+                <tspan dx={6}>고 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.h, infoRef)}`}>{fmtInt(infoSlot.b.h)}</tspan></tspan>
+                <tspan dx={6}>저 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.l, infoRef)}`}>{fmtInt(infoSlot.b.l)}</tspan></tspan>
+                <tspan dx={6}>종 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.c, infoRef)}`}>{fmtInt(infoSlot.b.c)}</tspan></tspan>
+                {W >= 540 && infoRef ? (
+                  <tspan dx={9} className={infoSlot.b.c > infoRef ? 'pc-legend-up' : infoSlot.b.c < infoRef ? 'pc-legend-dn' : ''}>
+                    {intraday || kind === 'day' ? '전일 대비 ' : '직전 봉 대비 '}
+                    {signedPct(infoSlot.b.c, infoRef)}
+                  </tspan>
+                ) : null}
+              </text>
+            </>
           )}
 
           {/* position + fills */}
@@ -1314,13 +1321,13 @@ function PriceTag({ x, y, text, cls }: { x: number; y: number; text: string; cls
 }
 
 /** price-pane legend (right-axis layout): MA / BB / VWAP / Ichimoku values at bar i */
-function Legends({ S, i, x, y, volY, vol }: { S: IndicatorSet; i: number; x: number; y: number; volY: number; vol?: number }) {
+function Legends({ S, i, x, y, right, volX, volY, vol }: { S: IndicatorSet; i: number; x: number; y: number; right: boolean; volX: number; volY: number; vol?: number }) {
   const rows: Legend[][] = [];
   if (S.ma) rows.push(MA_PERIODS.map((p) => ({ label: `MA${p}`, color: MA_COLORS[p], value: S.ma![p][i], digits: 0 })));
   const r2: Legend[] = [];
   const C = OVERLAY_COLOR;
   if (S.bb) r2.push({ label: `볼린저(${BOT_PARAMS.bbPeriod},${BOT_PARAMS.bbMult}) 상`, color: C.bb, value: S.bb.upper[i], digits: 0 }, { label: '중', color: C.bb, value: S.bb.mid[i], digits: 0 }, { label: '하', color: C.bb, value: S.bb.lower[i], digits: 0 });
-  if (S.vwap) r2.push({ label: 'VWAP', color: C.vwap, value: S.vwap[i], digits: 0 });
+  if (!right && S.vwap) r2.push({ label: 'VWAP', color: C.vwap, value: S.vwap[i], digits: 0 });
   if (r2.length) rows.push(r2);
   if (S.ichimoku) {
     const k = S.ichimoku;
@@ -1334,7 +1341,7 @@ function Legends({ S, i, x, y, volY, vol }: { S: IndicatorSet; i: number; x: num
   return (
     <g pointerEvents="none">
       {rows.map((row, j) => (
-        <text key={j} x={x} y={y + j * 14} className="pc-legend pc-legend-halo">
+        <text key={j} x={x} textAnchor={right ? 'end' : 'start'} y={y + j * 14} className="pc-legend pc-legend-halo">
           {row.map((l, k) => (
             <tspan key={k} dx={k ? 9 : 0}>
               {l.color && <tspan style={{ fill: l.color }}>■ </tspan>}
@@ -1344,7 +1351,7 @@ function Legends({ S, i, x, y, volY, vol }: { S: IndicatorSet; i: number; x: num
         </text>
       ))}
       {vol !== undefined && (
-        <text x={x} y={volY} className="pc-legend">
+        <text x={volX} y={volY} className="pc-legend">
           거래량 {fmtInt(vol)}
         </text>
       )}
