@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "type=fix - v2.3.88_002: 제어 창 규칙매매 실행 대상과 조건값을 좌우로 배치하고 세 매매 방식의 적응형 청산 엔진부터 공통 설정 행을 정렬했습니다.",
     "type=feat - v2.3.88_001: 제어 창에서 규칙·Edge AI·VWAP별 적응형 익절·손절, 실전·가상 주문 한도와 매도 설정을 각각 관리합니다. 규칙매매 일일 매수 횟수를 재시작 후에도 유지합니다.",
     "type=feat - v2.3.87_004: Edge AI 기본 매매 시간 정규장(09:00~15:30)만 적용 및 지수 급락 개장(-2% 이하) 시 손절 단축(1.5%)·보수적 매수 설정 항목 표시",
     "type=fix - v2.3.87_003: 설정·연결에서 [저장 후 연결] 클릭 시 제어 창 React 훅 순서 오류(#310)로 화면이 하얗게 굳던 문제 수정, 저장·연결 중복 실행 및 예외 방어, ErrorBoundary·render-process-gone 복구 추가",
@@ -401,7 +402,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

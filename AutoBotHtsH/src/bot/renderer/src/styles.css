@@ -1357,7 +1357,8 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tm-grid.tm-grid-low { padding-inline: var(--tm-gutter); }
 .tm-details .tm-detail { display: grid; grid-row: span 2; grid-template-rows: subgrid; gap: var(--tm-gap); container: none; }
 .tm-detail-body, .tm-detail-footer { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.tm-detail-body { container: tm / inline-size; }
+/* Inline containment on the body breaks shared subgrid rows in Electron. */
+.tm-detail-body .xf-wrap { container: tm / inline-size; }
 .tm-detail-footer { padding-top: 8px; border-top: 2px solid color-mix(in srgb, var(--text-3) 60%, var(--border)); }
 .tm-detail-body .opt-grid { grid-template-columns: minmax(0, 1fr); }
 .tm-detail-body .opt-card { min-height: 60px; }
@@ -1374,6 +1375,31 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
   .tm-details .tm-detail { grid-row: auto; grid-template-rows: auto auto; }
 }
 .tm-detail .tm-top .tm-name { overflow-wrap: anywhere; }
+.tm-rule-choices, .tm-method-options, .tm-limit-notices { display: grid; gap: 8px; min-width: 0; align-content: start; }
+.tm-rule-choices:empty, .tm-method-options:empty, .tm-limit-notices:empty { display: none; }
+.tm-rule-choices:has(> .tm-sec + .tm-sec) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tm-rule-choices > .tm-sec { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
+.tm-rule-choices:has(.tm-notes) > .tm-sec { grid-row: span 4; }
+.tm-rule-choices .opt-grid { grid-row: span 2; grid-template-rows: subgrid; }
+.tm-rule-choices .opt-card { padding: 8px; gap: 5px; }
+.tm-rule-choices .opt-txt b { flex-wrap: wrap; overflow-wrap: anywhere; }
+.tm-rule-choices > .rule-variant-note { grid-column: 1 / -1; }
+/* Keep common fields on the same tracks even when a method is off or has extra notices. */
+@container tm-panel (width > 1000px) {
+  .tm-details .tm-detail { grid-row: span 16; grid-template-columns: minmax(0, 1fr); }
+  .tm-details .tm-detail-body, .tm-details .tm-detail-footer, .tm-details .tm-detail-body > .tm-sec {
+    display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: subgrid; min-width: 0;
+  }
+  .tm-details .tm-detail-body { grid-row: 1 / 14; }
+  .tm-details .tm-engine { grid-row: 3 / 6; }
+  .tm-details .tm-extra { grid-row: 6 / 8; }
+  .tm-details .tm-limits { grid-row: 8 / 10; }
+  .tm-details .tm-limit-notices { grid-row: 10; }
+  .tm-details .tm-sell { grid-row: 11 / 14; }
+  .tm-details .tm-detail-footer { grid-row: 14 / 17; }
+  .tm-details .tm-detail-footer > .chips { align-content: start; }
+}
+
 /* [2026-12-11] B-plan method cards: colored status banner on top + pill switch + 2-col radio option buttons */
 .method-card { display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; border: 1.5px solid var(--border); background: var(--surface); }
 .method-card.mc-tone-live { border-color: #f59e0b; }

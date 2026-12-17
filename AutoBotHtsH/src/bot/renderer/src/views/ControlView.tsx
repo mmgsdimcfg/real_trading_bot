@@ -1407,50 +1407,52 @@ export function ControlView() {
                       <span>{has.rulePaper ? '규칙 매수 조건으로 실전 또는 가상 매수 / 매도' : '규칙 매수 조건으로 실제 매수 주문'}</span>
                     </div>
                   </div>
-                  {ruleAnyOn && rulePaperMode && (
-                    <div className="tm-sec">
-                      <div className="tm-lab">
-                        실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
-                      </div>
-                      <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 대상">
-                        <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
-                          <b>실제 매매 <span className="tag live">LIVE</span></b>
-                          <span>실제 계좌로 주문 · 가상 장부는 열린 보유만 청산</span>
-                        </MethodOption>
-                        <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
-                          <b>가상 매매</b>
-                          <span>실제 주문 없이 가상 매매 탭에 기록</span>
-                        </MethodOption>
-                      </div>
-                      {(rulesPending || rulePaperPending) && (
-                        <div className="tm-notes">
-                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
+                  <div className="tm-rule-choices">
+                    {ruleAnyOn && rulePaperMode && (
+                      <div className="tm-sec">
+                        <div className="tm-lab">
+                          실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
                         </div>
-                      )}
-                    </div>
-                  )}
-                  {ruleVariant && (
-                    <div className="tm-sec">
-                      <div className="tm-lab">
-                        조건값 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
-                      </div>
-                      <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 조건값">
-                        {RULE_VARIANTS.map((v) => (
-                          <MethodOption key={v} name="rule-variant" checked={variantNow === v} disabled={methodControlsDisabled} title={RULE_VARIANT_NOTE[v]} onSelect={() => void setVariant(v)}>
-                            <b>{RULE_VARIANT_KO[v]}</b>
-                            <span>{RULE_VARIANT_SHORT[v]}</span>
+                        <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 대상">
+                          <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
+                            <b>실제 매매 <span className="tag live">LIVE</span></b>
+                            <span>실제 계좌로 주문 · 가상 장부는 열린 보유만 청산</span>
                           </MethodOption>
-                        ))}
-                      </div>
-                      {variantPending && (
-                        <div className="tm-notes">
-                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {RULE_VARIANT_KO[ruleVariantOf(ruleVariant.running)]})</span>
+                          <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
+                            <b>가상 매매</b>
+                            <span>실제 주문 없이 가상 매매 탭에 기록</span>
+                          </MethodOption>
                         </div>
-                      )}
-                      {variantNow === 'extended' && <div className="muted small rule-variant-note">{RULE_VARIANT_NOTE.extended}</div>}
-                    </div>
-                  )}
-                  <div className="tm-sec">
+                        {(rulesPending || rulePaperPending) && (
+                          <div className="tm-notes">
+                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {ruleVariant && (
+                      <div className="tm-sec">
+                        <div className="tm-lab">
+                          조건값 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
+                        </div>
+                        <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 조건값">
+                          {RULE_VARIANTS.map((v) => (
+                            <MethodOption key={v} name="rule-variant" checked={variantNow === v} disabled={methodControlsDisabled} title={RULE_VARIANT_NOTE[v]} onSelect={() => void setVariant(v)}>
+                              <b>{RULE_VARIANT_KO[v]}</b>
+                              <span>{RULE_VARIANT_SHORT[v]}</span>
+                            </MethodOption>
+                          ))}
+                        </div>
+                        {variantPending && (
+                          <div className="tm-notes">
+                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {RULE_VARIANT_KO[ruleVariantOf(ruleVariant.running)]})</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {ruleVariant && variantNow === 'extended' && <div className="muted small rule-variant-note">{RULE_VARIANT_NOTE.extended}</div>}
+                  </div>
+                  <div className="tm-sec tm-engine">
                     <div className="tm-lab">
                       청산 방식 <i>기본 엔진 · 규칙 매매 매도 설정에 따름</i>
                     </div>
@@ -1464,7 +1466,7 @@ export function ControlView() {
                     />
                   </div>
                   {control.ruleExit && (
-                    <div className="tm-sec">
+                    <div className="tm-sec tm-extra">
                       <div className="tm-lab">
                         추가 기준 <i>빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
                       </div>
@@ -1529,56 +1531,58 @@ export function ControlView() {
                       <span>{paper ? '모델 신호로 매수 / 청산' : '서버 코드 갱신 후 선택할 수 있습니다'}</span>
                     </div>
                   </div>
-                  {!paperOn && (liveHeld || liveRunning) && (
-                    <div className="tm-sec">
-                      <span className="badge-warn" title="Edge AI 매매는 꺼져 있지만 Edge 가 산 수량은 Edge 규칙으로 청산됩니다">
-                        {liveRunning ? '실행 중인 r003 은 재시작 전까지 Edge AI 실제 매매 설정으로 동작합니다. ' : ''}
-                        {liveSummary ? `실제 매매 현황: ${edgeLiveSummaryText(liveSummary, null)}` : '실제 매매 현황을 읽을 수 없습니다 (체결 장부 없음)'}
-                      </span>
-                    </div>
-                  )}
-                  {paperOn && (
-                    <div className="tm-sec">
-                      <div className="tm-lab">
-                        실행 대상 <i>실제 매매 중에는 가상 매수 없이 신호 후보만 기록</i>
+                  <div className="tm-method-options">
+                    {!paperOn && (liveHeld || liveRunning) && (
+                      <div className="tm-sec">
+                        <span className="badge-warn" title="Edge AI 매매는 꺼져 있지만 Edge 가 산 수량은 Edge 규칙으로 청산됩니다">
+                          {liveRunning ? '실행 중인 r003 은 재시작 전까지 Edge AI 실제 매매 설정으로 동작합니다. ' : ''}
+                          {liveSummary ? `실제 매매 현황: ${edgeLiveSummaryText(liveSummary, null)}` : '실제 매매 현황을 읽을 수 없습니다 (체결 장부 없음)'}
+                        </span>
                       </div>
-                      <div className="opt-grid" role="radiogroup" aria-label="Edge AI 매매 실행 대상">
-                        <MethodOption name="edge-mode" {...modeOption('edge_live')}>
-                          <b>실제 매매 <span className="tag live">LIVE</span></b>
-                          <span className={edgeLive && modelNotPromoted ? 'warn-text' : undefined}>
-                            {!edgeLive
-                              ? '서버 코드 갱신 후 쓸 수 있습니다'
-                              : modelNotPromoted
-                                ? liveOn
-                                  ? '모델 미승격 · 실제 주문 제한'
-                                  : '모델 미승격 · 승격된 모델에서만 선택 가능'
-                                : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}
-                          </span>
-                        </MethodOption>
-                        <MethodOption name="edge-mode" {...modeOption('edge_paper')}>
-                          <b>가상 매매</b>
-                          <span>{logOnly?.effective === 'true' ? '신호 후보만 기록' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
-                        </MethodOption>
-                      </div>
-                      {!liveOn && logOnly && (
-                        <label className="check">
-                          <input type="checkbox" checked={!paperBuys} disabled={methodControlsDisabled} onChange={(e) => void setPaperBuys(!e.currentTarget.checked)} />
-                          신호 후보만 기록
-                        </label>
-                      )}
-                      {(livePending || (!liveOn && paperBuysPending)) && (
-                        <div className="tm-notes">
-                          {livePending && (
-                            <span className="badge-warn">
-                              → r003 재시작 후 적용 (실행 중: {liveRunning ? '실제 매매 - 가상은 후보만 기록' : '실제 매매 꺼짐'})
-                            </span>
-                          )}
-                          {!liveOn && paperBuysPending && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {paperBuysRunning ? '가상 매매' : '후보만'})</span>}
+                    )}
+                    {paperOn && (
+                      <div className="tm-sec">
+                        <div className="tm-lab">
+                          실행 대상 <i>실제 매매 중에는 가상 매수 없이 신호 후보만 기록</i>
                         </div>
-                      )}
-                    </div>
-                  )}
-                  <div className="tm-sec">
+                        <div className="opt-grid" role="radiogroup" aria-label="Edge AI 매매 실행 대상">
+                          <MethodOption name="edge-mode" {...modeOption('edge_live')}>
+                            <b>실제 매매 <span className="tag live">LIVE</span></b>
+                            <span className={edgeLive && modelNotPromoted ? 'warn-text' : undefined}>
+                              {!edgeLive
+                                ? '서버 코드 갱신 후 쓸 수 있습니다'
+                                : modelNotPromoted
+                                  ? liveOn
+                                    ? '모델 미승격 · 실제 주문 제한'
+                                    : '모델 미승격 · 승격된 모델에서만 선택 가능'
+                                  : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}
+                            </span>
+                          </MethodOption>
+                          <MethodOption name="edge-mode" {...modeOption('edge_paper')}>
+                            <b>가상 매매</b>
+                            <span>{logOnly?.effective === 'true' ? '신호 후보만 기록' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
+                          </MethodOption>
+                        </div>
+                        {!liveOn && logOnly && (
+                          <label className="check">
+                            <input type="checkbox" checked={!paperBuys} disabled={methodControlsDisabled} onChange={(e) => void setPaperBuys(!e.currentTarget.checked)} />
+                            신호 후보만 기록
+                          </label>
+                        )}
+                        {(livePending || (!liveOn && paperBuysPending)) && (
+                          <div className="tm-notes">
+                            {livePending && (
+                              <span className="badge-warn">
+                                → r003 재시작 후 적용 (실행 중: {liveRunning ? '실제 매매 - 가상은 후보만 기록' : '실제 매매 꺼짐'})
+                              </span>
+                            )}
+                            {!liveOn && paperBuysPending && <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {paperBuysRunning ? '가상 매매' : '후보만'})</span>}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="tm-sec tm-engine">
                     <div className="tm-lab">
                       청산 방식 <i>기본 엔진 · Edge AI 매도 설정에 따름</i>
                     </div>
@@ -1594,7 +1598,7 @@ export function ControlView() {
                     {control.adaptiveExit?.edge && <EdgeExitLearned model={edgeModel} />}
                   </div>
                   {control.edgeExit && (
-                    <div className="tm-sec">
+                    <div className="tm-sec tm-extra">
                       <div className="tm-lab">
                         추가 기준 <i>빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
                       </div>
@@ -1608,13 +1612,15 @@ export function ControlView() {
                     statusSummary={liveOn || liveRunning ? liveSummary : edgePaperSummary}
                     disabled={busy || !connected || modeBusy}
                   />
-                  {liveSummary && !(liveOn || liveRunning) && (liveSummary.held.length > 0 || liveSummary.openBuys.length > 0) && (
-                    <div className="tm-notes">
-                      <span className={liveSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="Edge AI 실제 매매의 남아 있는 오늘 현황 (서버 체결 장부 기준)">
-                        실제 매매 현황: {edgeLiveSummaryText(liveSummary, liveLimits ? liveLimits.entries.running ?? liveLimits.entries.effective : null)}
-                      </span>
-                    </div>
-                  )}
+                  <div className="tm-limit-notices">
+                    {liveSummary && !(liveOn || liveRunning) && (liveSummary.held.length > 0 || liveSummary.openBuys.length > 0) && (
+                      <div className="tm-notes">
+                        <span className={liveSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="Edge AI 실제 매매의 남아 있는 오늘 현황 (서버 체결 장부 기준)">
+                          실제 매매 현황: {edgeLiveSummaryText(liveSummary, liveLimits ? liveLimits.entries.running ?? liveLimits.entries.effective : null)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   <StrategySellBox
                     strategy="edge"
                     sell={sellStateOf('edge')}
@@ -1660,29 +1666,31 @@ export function ControlView() {
                       <span>VWAP 위 + 60틱 골든크로스로 매수 / 청산</span>
                     </div>
                   </div>
-                  {vwapOn && (
-                    <div className="tm-sec">
-                      <div className="tm-lab">
-                        실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
-                      </div>
-                      <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 실행 대상">
-                        <MethodOption name="vwap-mode" {...modeOption('vwap_live')}>
-                          <b>실제 매매 <span className="tag live">LIVE</span></b>
-                          <span>{vwapLive ? '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만' : '서버 코드 갱신 후 쓸 수 있습니다'}</span>
-                        </MethodOption>
-                        <MethodOption name="vwap-mode" {...modeOption('vwap_paper')}>
-                          <b>가상 매매</b>
-                          <span>실제 주문 없이 가상 매매 탭에 기록</span>
-                        </MethodOption>
-                      </div>
-                      {vwapLivePending && (
-                        <div className="tm-notes">
-                          <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapLiveRunning ? '실제 매매' : '실제 매매 꺼짐'})</span>
+                  <div className="tm-method-options">
+                    {vwapOn && (
+                      <div className="tm-sec">
+                        <div className="tm-lab">
+                          실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
                         </div>
-                      )}
-                    </div>
-                  )}
-                  <div className="tm-sec">
+                        <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 실행 대상">
+                          <MethodOption name="vwap-mode" {...modeOption('vwap_live')}>
+                            <b>실제 매매 <span className="tag live">LIVE</span></b>
+                            <span>{vwapLive ? '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만' : '서버 코드 갱신 후 쓸 수 있습니다'}</span>
+                          </MethodOption>
+                          <MethodOption name="vwap-mode" {...modeOption('vwap_paper')}>
+                            <b>가상 매매</b>
+                            <span>실제 주문 없이 가상 매매 탭에 기록</span>
+                          </MethodOption>
+                        </div>
+                        {vwapLivePending && (
+                          <div className="tm-notes">
+                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapLiveRunning ? '실제 매매' : '실제 매매 꺼짐'})</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="tm-sec tm-engine">
                     <div className="tm-lab">
                       청산 방식 <i>{control.adaptiveExit?.vwap ? '기본 엔진 · VWAP 매도 설정에 따름' : `먼저 닿는 것 · 남으면 ${closeChipOf(hoursOf('vwap'), dayCloseVal('vwap')) === '안 함' ? '다음 날에도 관리' : `당일 청산 ${closeChipOf(hoursOf('vwap'), dayCloseVal('vwap'))}`}`}</i>
                     </div>
@@ -1701,27 +1709,13 @@ export function ControlView() {
                     )}
                   </div>
                   {control.adaptiveExit?.vwap && control.vwapExit && (
-                    <div className="tm-sec">
+                    <div className="tm-sec tm-extra">
                       <div className="tm-lab">
                         추가 기준 <i>빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
                       </div>
                       <RuleExitEdit strategy="vwap" st={control.vwapExit} allowZero disabled={busy || !connected || modeBusy} />
                     </div>
                   )}
-                  <div className="tm-sec">
-                    <div className="tm-lab">
-                      매수 조건 <i>네 단계 모두 충족 시</i>
-                    </div>
-                    <div className="tm-inset">
-                      {VWAP_STEPS.map(([a, b], i) => (
-                        <div key={a} className="vwap-step">
-                          <span className="mono">{i + 1}</span>
-                          <b>{a}</b>
-                          <span>{b}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
                   <OrderLimitsBox
                     strategy="vwap"
                     liveMode={vwapLiveOn || vwapLiveRunning}
@@ -1729,18 +1723,20 @@ export function ControlView() {
                     statusSummary={vwapLiveOn || vwapLiveRunning ? vwapSummary : vwapPaperSummary}
                     disabled={busy || !connected || modeBusy}
                   />
-                  {vwapPending && (
-                    <div className="tm-notes">
-                      <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapMode.running === 'paper' ? '켜짐' : '꺼짐'})</span>
-                    </div>
-                  )}
-                  {vwapSummary && !(vwapLiveOn || vwapLiveRunning) && (vwapSummary.held.length > 0 || vwapSummary.openBuys.length > 0) && (
-                    <div className="tm-notes">
-                      <span className={vwapSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="VWAP 매매 실제 매매의 남아 있는 오늘 현황 (서버 체결 장부 기준)">
-                        실제 매매 현황: {edgeLiveSummaryText(vwapSummary, vwapLimits ? vwapLimits.entries.running ?? vwapLimits.entries.effective : null)}
-                      </span>
-                    </div>
-                  )}
+                  <div className="tm-limit-notices">
+                    {vwapPending && (
+                      <div className="tm-notes">
+                        <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapMode.running === 'paper' ? '켜짐' : '꺼짐'})</span>
+                      </div>
+                    )}
+                    {vwapSummary && !(vwapLiveOn || vwapLiveRunning) && (vwapSummary.held.length > 0 || vwapSummary.openBuys.length > 0) && (
+                      <div className="tm-notes">
+                        <span className={vwapSummary.unpricedSells > 0 ? 'badge-warn' : 'muted small'} title="VWAP 매매 실제 매매의 남아 있는 오늘 현황 (서버 체결 장부 기준)">
+                          실제 매매 현황: {edgeLiveSummaryText(vwapSummary, vwapLimits ? vwapLimits.entries.running ?? vwapLimits.entries.effective : null)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   <StrategySellBox
                     strategy="vwap"
                     sell={sellStateOf('vwap')}
@@ -1772,6 +1768,20 @@ export function ControlView() {
                     <button type="button" className="chip link" title="매매 결과 탭에서 VWAP 매매의 실제 주문 내역만 봅니다" onClick={() => openResults('vwap', 'live')}>
                       실제 결과 →
                     </button>
+                  </div>
+                  <div className="tm-sec">
+                    <div className="tm-lab">
+                      매수 조건 <i>네 단계 모두 충족 시</i>
+                    </div>
+                    <div className="tm-inset">
+                      {VWAP_STEPS.map(([a, b], i) => (
+                        <div key={a} className="vwap-step">
+                          <span className="mono">{i + 1}</span>
+                          <b>{a}</b>
+                          <span>{b}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2535,7 +2545,7 @@ function OrderLimitsBox({
     );
   };
   return (
-    <div className="tm-sec">
+    <div className="tm-sec tm-limits">
       <div className="tm-lab">
         {title} <i>한도에 닿으면 그날 {liveMode ? '신규 실전 매수 중단' : '신규 가상 매수 중단'}</i>
       </div>
@@ -2685,7 +2695,7 @@ function StrategySellBox({
 
   const off = disabled || saving;
   return (
-    <div className="tm-sec">
+    <div className="tm-sec tm-sell">
       <div className="tm-lab">
         매도 설정 <i>자동 매도 · 대상 · 당일 청산</i>
       </div>
