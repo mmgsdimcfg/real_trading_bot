@@ -394,3 +394,12 @@ describe('per-strategy adaptive exit, order limits & sell settings', () => {
     expect(p.parsePaperSummary(status, 'vwap')?.realized).toBe(-3000);
   });
 });
+
+import { limitRangeFor } from '../../src/bot/shared/paper';
+describe('limitRangeFor live entries (2026-12-18)', () => {
+  it('VWAP live 하루 횟수 goes up to 50, Edge AI live stays at 20', () => {
+    expect(limitRangeFor('vwap', true, 'entries')).toEqual([1, 50]);
+    expect(limitRangeFor('edge', true, 'entries')).toEqual([1, 20]);
+    expect(limitRangeFor('vwap', true, 'positions')).toEqual([1, 5]);
+  });
+});

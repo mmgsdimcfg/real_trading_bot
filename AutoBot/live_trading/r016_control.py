@@ -767,7 +767,7 @@ def validate_edge_live(accepted: dict, overrides: dict, paths: ControlPaths) -> 
 VWAP_LIVE_RANGES = {
     "VWAP_LIVE_ORDER_KRW": (10_000, 1_000_000),
     "VWAP_LIVE_MAX_POSITIONS": (1, 5),
-    "VWAP_LIVE_MAX_ENTRIES_PER_DAY": (1, 20),
+    "VWAP_LIVE_MAX_ENTRIES_PER_DAY": (1, 50),   # [2026-12-18] user: 20 -> 50 (Edge AI live stays 1..20)
     "VWAP_LIVE_DAILY_LOSS_KRW": (1_000, 1_000_000),
     "VWAP_LIVE_UNFILLED_CANCEL_SECONDS": (5, 300),
     "VWAP_TRADE_TP_PCT": (0.0, 30.0),

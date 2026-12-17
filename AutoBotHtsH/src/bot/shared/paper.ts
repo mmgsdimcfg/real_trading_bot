@@ -1042,6 +1042,8 @@ export function limitRangeFor(strategy: ControlStrategy, live: boolean, kind: Ed
     if (kind === 'entries') return [1, 200];
     return [1_000, 5_000_000];
   }
+  // [2026-12-18] (user) VWAP live 하루 횟수 up to 50 (r016 VWAP_LIVE_RANGES); Edge AI live stays 1..20
+  if (strategy === 'vwap' && kind === 'entries') return [1, 50];
   return EDGE_LIVE_LIMIT_RANGE[kind];
 }
 
