@@ -275,7 +275,7 @@ export function OpenWinList() {
   );
 }
 
-const OPEN: WinType[] = ['chart', 'quote', 'order', 'balance']; // [2026-12-16] 잔고 (user 2026-12-16)
+const OPEN: WinType[] = ['chart', 'chartIndex', 'quote', 'order', 'balance']; // [2026-12-16] 잔고 (user 2026-12-16)
 /** [2026-12-05] toolbar menus (user 2026-12-05): [menu label, tooltip, [window, item label][]] */
 const OPEN_MENUS: [string, string, [WinType, string][]][] = [
   ['관심목록', '관심목록 창 열기 - 리스트 · 타일 · 요약', [['watch', '리스트'], ['watchtile', '타일'], ['watchsum', '요약']]],
@@ -341,7 +341,7 @@ export function Toolbar() {
         value={active?.code || lastCode}
         showCurrent
         onPick={(code) => {
-          if (active && ['chart', 'quote', 'order', 'info', 'news'].includes(active.type)) setCode(active.id, code);
+          if (active && SYMBOL_WINS.includes(active.type)) setCode(active.id, code);
           else open('chart', { code });
         }}
       />

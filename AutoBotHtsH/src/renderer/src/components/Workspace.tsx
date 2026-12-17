@@ -29,6 +29,7 @@ import { NxtMark } from './NxtTag';
 
 const BODY: Record<string, (p: { win: Win }) => ReactNode> = {
   chart: ChartWindow,
+  chartIndex: ChartWindow,
   quote: QuoteWindow,
   order: OrderWindow,
   balance: BalanceWindow,

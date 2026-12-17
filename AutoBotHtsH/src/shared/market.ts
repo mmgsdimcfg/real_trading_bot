@@ -22,6 +22,7 @@
 //   expIndex() 예상지수 before the open / close, viList() VI 발동 종목 - parsers fundsRowsOf / viRowsOf / toExpIndex)
 // - [2026-11-30] type=feat (Round 4: sectorReturns() - each sector's 1-week / 1-month change from its daily closes (periodReturns))
 
+import type { Flows } from './chartContext';
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
 
@@ -87,7 +88,7 @@ export interface DailyRow {
   foreignRate?: number;
 }
 
-export interface InvestorRow {
+export interface InvestorRow extends Flows {
   date: string;
   close: number;
   change: number;

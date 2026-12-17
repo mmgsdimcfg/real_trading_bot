@@ -61,6 +61,7 @@ import { kstDay, useStore, type Win } from '../store';
 import { useStore as useBotStore } from '../../../bot/renderer/src/store';
 import { kstToEpoch } from '../../../bot/shared/time';
 import type { Trade } from '../../../bot/shared/types';
+import { ChartContext } from '../components/ChartContext';
 import { PriceChart } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { useTodayAlerts } from '../components/AlarmMark';
@@ -214,7 +215,7 @@ export function ChartWindow({ win }: { win: Win }) {
     /** [2026-11-21] pane heights set by dragging, by key ('volume' or an indicator key) */
     paneH?: Record<string, number>;
   };
-  const kind = o.kind || 'day';
+  const kind = o.kind || (win.type === 'chartIndex' ? 'min' : 'day');
   const n = kind === 'tick' ? o.tickN || 30 : o.minN || 1;
   const days = o.days || DEFAULT_DAYS;
   const ind = chartIndOf(o.ind, o.indV).filter((k) => !INDEX_ONLY_PANES.includes(k));
@@ -664,6 +665,7 @@ export function ChartWindow({ win }: { win: Win }) {
           />
         )}
       </div>
+      {win.type === 'chartIndex' && <ChartContext code={win.code}/>}
     </div>
   );
 }

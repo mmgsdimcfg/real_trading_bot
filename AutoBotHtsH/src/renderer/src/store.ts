@@ -87,7 +87,7 @@ import { wsToOrderBook, wsToTrade } from '../../shared/kis';
 export const BOT_TABS = ['control', 'jobs', 'collector', 'method', 'pipeline', 'board', 'timeline', 'chart', 'positions', 'trades', 'paper', 'settings'] as const;
 export type BotTab = (typeof BOT_TABS)[number];
 export type BotWinType = `bot-${BotTab}`;
-export type WinType = 'chart' | 'quote' | 'order' | 'balance' | 'info' | 'watch' | 'watchtile' | 'watchsum' | 'rank' | 'index' | 'news' | 'rebound' | 'rules' | 'edgecfg' | 'vwapcfg' | BotWinType;
+export type WinType = 'chartIndex' | 'chart' | 'quote' | 'order' | 'balance' | 'info' | 'watch' | 'watchtile' | 'watchsum' | 'rank' | 'index' | 'news' | 'rebound' | 'rules' | 'edgecfg' | 'vwapcfg' | BotWinType;
 export const isBotWin = (t: WinType): t is BotWinType => t.startsWith('bot-');
 export const botWinOf = (tab: BotTab): BotWinType => `bot-${tab}`;
 
@@ -115,6 +115,7 @@ export const BOT_GROUPS: { group: string; tabs: BotTab[] }[] = [
 
 export const WIN_TITLE: Record<WinType, string> = {
   chart: '차트',
+  chartIndex: '차트+지수',
   quote: '현재가',
   order: '주문', // [2026-11-26] order window (user 2026-11-26)
   balance: '잔고', // [2026-12-16] holdings / assets window (user 2026-12-16)
@@ -133,10 +134,11 @@ export const WIN_TITLE: Record<WinType, string> = {
 };
 
 /** windows that follow a symbol (others ignore setCode) */
-export const SYMBOL_WINS: WinType[] = ['chart', 'quote', 'order', 'info', 'news'];
+export const SYMBOL_WINS: WinType[] = ['chart', 'chartIndex', 'quote', 'order', 'info', 'news'];
 
 const DEFAULT_SIZE: Record<WinType, [number, number]> = {
   chart: [760, 520],
+  chartIndex: [1100, 790],
   quote: [540, 860], // [2026-12-02] the 10-level order book shown whole (QuoteWindow fits it once more if still cut)
   order: [720, 780],
   balance: [980, 560],

@@ -100,6 +100,7 @@ import {
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
 import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList, SectorReturn } from '../shared/market';
+import { grossVolumes } from '../shared/chartContext';
 import { periodReturn, expPhase, fundsRowsOf, toExpIndex, VI_CAP, viRowsOf, FX_USD, futuresRowsToBars, HIGHLOW_CAP, highLowRowsOf, K200F, k200FrontCode, toKFutQuote, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
@@ -878,6 +879,7 @@ export class KisMarket implements MarketBackend {
         date: o.stck_bsop_date,
         close: num(o.stck_clpr),
         change: signed(o.prdy_vrss, o.prdy_vrss_sign),
+        gross: grossVolumes(o),
         person: num(o.prsn_ntby_qty),
         foreign: num(o.frgn_ntby_qty),
         institution: num(o.orgn_ntby_qty),

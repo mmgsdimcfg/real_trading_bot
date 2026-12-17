@@ -254,7 +254,7 @@ export class DemoMarket implements MarketBackend {
     return (await this.daily(code)).map((x) => {
       const f = Math.round((r() - 0.5) * 600000);
       const o = Math.round((r() - 0.5) * 400000);
-      return { date: x.date, close: x.close, change: x.change, person: -f - o, foreign: f, institution: o, personAmt: Math.round(((-f - o) * x.close) / 1e6), foreignAmt: Math.round((f * x.close) / 1e6), institutionAmt: Math.round((o * x.close) / 1e6) };
+      return { date: x.date, close: x.close, change: x.change, gross: [-f-o,f,o].map(net => ({buy: 600000+Math.max(net,0), sell:600000+Math.max(-net,0)})), person: -f - o, foreign: f, institution: o, personAmt: Math.round(((-f - o) * x.close) / 1e6), foreignAmt: Math.round((f * x.close) / 1e6), institutionAmt: Math.round((o * x.close) / 1e6) };
     });
   }
 
