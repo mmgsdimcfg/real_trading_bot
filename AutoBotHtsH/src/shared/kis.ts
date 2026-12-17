@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (investor_trend_estimate (종목별 외인기관 추정가집계 HHPTJ04160200) and frgnmem_pchs_trend
+//   (종목별 외국계 순매수추이 FHKST644400C0) allowed - the 차트+지수 window's intraday investor row)
 // - [2026-12-15] type=fix (bookLadder: the 10-level ladder keeps the ask / bid boundary in the middle - levels missing in the
 //   auction (KIS sends price 0) become empty rows at the far ends; the boundary moved up before (user 2026-12-15))
 // - [2026-11-24] type=feat (Quote.vwap = 가중평균가: REST wghn_avrg_stck_prc, realtime WGHN_AVRG_STCK_PRC)
@@ -67,6 +69,9 @@ export const REST_APIS = [
   'mktfunds',
   'exp_total_index',
   'inquire_vi_status',
+  // [2026-12-18] 차트+지수 intraday investor row: 외인·기관 추정가집계 / 외국계 순매수추이 of one stock
+  'investor_trend_estimate',
+  'frgnmem_pchs_trend',
 ] as const;
 export type RestApi = (typeof REST_APIS)[number];
 
@@ -116,6 +121,10 @@ const EXTRA_SPEC: Record<string, { url: string; trIds: string[] }> = {
   mktfunds: { url: '/uapi/domestic-stock/v1/quotations/mktfunds', trIds: ['FHKST649100C0'] },
   exp_total_index: { url: '/uapi/domestic-stock/v1/quotations/exp-total-index', trIds: ['FHKUP11750000'] },
   inquire_vi_status: { url: '/uapi/domestic-stock/v1/quotations/inquire-vi-status', trIds: ['FHPST01390000'] },
+  // [2026-12-18] examples_llm/domestic_stock/investor_trend_estimate (종목별 외인기관 추정가집계 v1_국내주식-046) and
+  // frgnmem_pchs_trend (종목별 외국계 순매수추이 국내주식-164)
+  investor_trend_estimate: { url: '/uapi/domestic-stock/v1/quotations/investor-trend-estimate', trIds: ['HHPTJ04160200'] },
+  frgnmem_pchs_trend: { url: '/uapi/domestic-stock/v1/quotations/frgnmem-pchs-trend', trIds: ['FHKST644400C0'] },
 };
 const EXTRA_PATHS = new Set(Object.values(EXTRA_SPEC).map((s) => s.url));
 

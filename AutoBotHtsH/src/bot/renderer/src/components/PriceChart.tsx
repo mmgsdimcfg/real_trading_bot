@@ -1,4 +1,7 @@
 /*
+ * - [2026-12-18] type=feat owner=copilot (user 2026-12-18) The bar / indicator summary leaves the plot: a header strip of two lines above
+ *    the price pane, top left (line 1 the bar's time, OHLC, change, volume; line 2 MA / 볼린저 / VWAP / 일목 values), and each lower pane
+ *    keeps its name in a strip of its own above its plot - the same on every chart with legends
  * - [2026-12-08] type=feat (user 2026-12-08) The labels of the tp / sl level lines and 보유 평단 are right-aligned (one lane layout,
  *    columns grow leftwards); a 현재가 line (last bar's close) with "현재가 89,700 (+0.79%)" - change vs 전일 종가 on tick / minute
  *    charts, vs the previous bar on D / W / M - colored gain / loss. The drawing tools sit further left (.draw-tools right 220px)
@@ -93,7 +96,11 @@ import { addDrawing, clearDrawings, getDrawings, removeDrawing, subscribeDrawing
 /** must match the ScatterChart margins + YAxis width in TimelineView */
 export const PLOT_LEFT = 8 + 150;
 export const PLOT_RIGHT = 24;
-const TOP = 10;
+const TOP0 = 10;
+/** [2026-12-18] header strip above the price pane: two summary lines, top left, apart from the candles */
+const HEAD_H = 24;
+/** [2026-12-18] name strip at the top of each lower pane */
+const PANE_HEAD = 14;
 const AXIS_H = 22;
 const GAP = 8;
 export const PRICE_PANE_H = 300;
@@ -342,6 +349,10 @@ export function PriceChart(props: Props) {
   const curCls = curPct === undefined || curPct === 0 ? '' : curPct > 0 ? 'gain' : 'loss';
   const mode = props.mode ?? (intraday ? 'time' : 'index');
   const axis = props.axis ?? 'left';
+  // [2026-12-18] charts with a legend keep the bar / indicator summary in a strip of its own above the price pane (user)
+  const headed = axis === 'right' || indicators.some((k) => k === 'ma' || k === 'bb' || k === 'vwap' || k === 'ichimoku');
+  const TOP = headed ? TOP0 + HEAD_H : TOP0;
+  const paneHead = (h: number) => (axis === 'right' && h >= 40 ? PANE_HEAD : 0);
   const oscH = props.oscHeight ?? OSC_PANE_H;
   const height = props.height ?? chartHeight(indicators, oscH, PRICE_PANE_H, props.oscHeights);
   const L = props.left ?? PLOT_LEFT;
@@ -481,7 +492,7 @@ export function PriceChart(props: Props) {
     hi += pad;
     const sy = (p: number) => TOP + ((hi - p) / (hi - lo)) * priceH;
     const py = (y: number) => hi - ((y - TOP) / priceH) * (hi - lo);
-    const sv = (v: number) => volTop + volH - (vMax > 0 ? (v / vMax) * volH : 0);
+    const sv = (v: number) => volTop + volH - (vMax > 0 ? (v / vMax) * (volH - paneHead(volH)) : 0);
 
     // x of a trade time: time mode -> scale; index mode -> the bar holding it
     const xOfTime = (t: number): number | null => {
@@ -553,7 +564,8 @@ export function PriceChart(props: Props) {
         const pd = (vhi - vlo) * 0.08;
         (vlo -= pd), (vhi += pd);
       }
-      const y = (v: number) => top + ((vhi - v) / (vhi - vlo)) * ph;
+      const ph0 = paneHead(ph);
+      const y = (v: number) => top + ph0 + ((vhi - v) / (vhi - vlo)) * (ph - ph0);
       let histUp = '';
       let histDn = '';
       if (cfg.hist) {
@@ -625,7 +637,7 @@ export function PriceChart(props: Props) {
       return best.b.t;
     };
     return { empty: false as const, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, xOfT, tOfX, dayLines, step, d0, d1 };
-  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, levelsKey, refPrice, date, width, intraday, L, W, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, levelsKey, refPrice, date, width, intraday, L, W, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive, axis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- drawings (HTS-style tools) ----
   const [tool, setTool] = useState<DrawTool>('pointer');
@@ -887,8 +899,6 @@ export function PriceChart(props: Props) {
   // [2026-11-18] the hovered (else the last) bar: when + OHLC + change vs the previous day's close
   const infoSlot = h || last;
   const infoRef = infoSlot ? refCloseAt(bars, infoSlot.i, intraday, warm, props.prevCloseOf) : undefined;
-  const infoY = showLegend ? 28 : 0;
-  const priceLegendX = L + W - 4;
 
   // floating tooltip: right of the cursor when it fits, otherwise left of it (measured after render - its width depends on
   // the indicators shown)
@@ -1015,30 +1025,39 @@ export function PriceChart(props: Props) {
               )}
             </g>
           ))}
-          {(showLegend || hasOverlayLegend) && (
-            <Legends S={S} i={li} x={showLegend ? priceLegendX : legendX} right={showLegend} volX={legendX} y={TOP + 12 + infoY} volY={volTop + 11} vol={showLegend && showVol && li >= 0 ? bars[li]?.v : undefined} />
+          {showLegend && showVol && li >= 0 && (
+            <text x={legendX} y={volTop + 11} className="pc-legend" pointerEvents="none">
+              거래량 {fmtInt(bars[li]?.v)}
+            </text>
           )}
-
-          {showLegend && infoSlot && (
-            <>
-              <text x={priceLegendX} textAnchor="end" y={TOP + 12} className="pc-legend pc-legend-halo" pointerEvents="none">
-                <tspan className="pc-legend-name">{barWhen(infoSlot.b, kind)}</tspan>
-                <tspan dx={9}>거래량 <tspan className="pc-legend-val">{fmtInt(infoSlot.b.v)}</tspan></tspan>
-                {S.vwap && <tspan dx={9}><tspan style={{ fill: OVERLAY_COLOR.vwap }}>■ </tspan>VWAP <tspan className="pc-legend-val">{fmtNum(S.vwap[li], 0)}</tspan></tspan>}
-              </text>
-              <text x={priceLegendX} textAnchor="end" y={TOP + 26} className="pc-legend pc-legend-halo" pointerEvents="none">
-                <tspan dx={9}>시 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.o, infoRef)}`}>{fmtInt(infoSlot.b.o)}</tspan></tspan>
-                <tspan dx={6}>고 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.h, infoRef)}`}>{fmtInt(infoSlot.b.h)}</tspan></tspan>
-                <tspan dx={6}>저 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.l, infoRef)}`}>{fmtInt(infoSlot.b.l)}</tspan></tspan>
-                <tspan dx={6}>종 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.c, infoRef)}`}>{fmtInt(infoSlot.b.c)}</tspan></tspan>
-                {W >= 540 && infoRef ? (
-                  <tspan dx={9} className={infoSlot.b.c > infoRef ? 'pc-legend-up' : infoSlot.b.c < infoRef ? 'pc-legend-dn' : ''}>
-                    {intraday || kind === 'day' ? '전일 대비 ' : '직전 봉 대비 '}
-                    {signedPct(infoSlot.b.c, infoRef)}
+          {/* [2026-12-18] summary strip above the price pane, top left (user): line 1 the bar, line 2 the price-pane indicators */}
+          {(showLegend || hasOverlayLegend) && (
+            <g pointerEvents="none">
+              {showLegend && infoSlot && (
+                <text x={legendX} y={TOP0 + 2} className="pc-legend pc-legend-halo">
+                  <tspan className="pc-legend-name">{barWhen(infoSlot.b, kind)}</tspan>
+                  <tspan dx={9}>시 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.o, infoRef)}`}>{fmtInt(infoSlot.b.o)}</tspan></tspan>
+                  <tspan dx={6}>고 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.h, infoRef)}`}>{fmtInt(infoSlot.b.h)}</tspan></tspan>
+                  <tspan dx={6}>저 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.l, infoRef)}`}>{fmtInt(infoSlot.b.l)}</tspan></tspan>
+                  <tspan dx={6}>종 <tspan className={`pc-legend-val ${legendTone(infoSlot.b.c, infoRef)}`}>{fmtInt(infoSlot.b.c)}</tspan></tspan>
+                  {infoRef ? (
+                    <tspan dx={9} className={infoSlot.b.c > infoRef ? 'pc-legend-up' : infoSlot.b.c < infoRef ? 'pc-legend-dn' : ''}>
+                      {W >= 540 ? (intraday || kind === 'day' ? '전일 대비 ' : '직전 봉 대비 ') : ''}
+                      {signedPct(infoSlot.b.c, infoRef)}
+                    </tspan>
+                  ) : null}
+                  <tspan dx={9}>거래량 <tspan className="pc-legend-val">{fmtInt(infoSlot.b.v)}</tspan></tspan>
+                </text>
+              )}
+              <text x={legendX} y={showLegend ? TOP0 + 16 : TOP0 + 9} className="pc-legend pc-legend-halo">
+                {summaryRow(S, li, W < 900).map((l, k) => (
+                  <tspan key={k} dx={k ? (l.group ? 14 : 7) : 0}>
+                    {l.color && <tspan style={{ fill: l.color }}>■ </tspan>}
+                    {l.label} <tspan className="pc-legend-val">{fmtNum(l.value, l.digits ?? 1)}</tspan>
                   </tspan>
-                ) : null}
+                ))}
               </text>
-            </>
+            </g>
           )}
 
           {/* position + fills */}
@@ -1320,14 +1339,15 @@ function PriceTag({ x, y, text, cls }: { x: number; y: number; text: string; cls
   );
 }
 
-/** price-pane legend (right-axis layout): MA / BB / VWAP / Ichimoku values at bar i */
-function Legends({ S, i, x, y, right, volX, volY, vol }: { S: IndicatorSet; i: number; x: number; y: number; right: boolean; volX: number; volY: number; vol?: number }) {
+/** [2026-12-18] every price-pane overlay value at bar i on one line (MA / 볼린저 / VWAP / 일목); short = labels without parameters */
+function summaryRow(S: IndicatorSet, i: number, short: boolean): (Legend & { group?: boolean })[] {
+  if (i < 0) return [];
   const rows: Legend[][] = [];
   if (S.ma) rows.push(MA_PERIODS.map((p) => ({ label: `MA${p}`, color: MA_COLORS[p], value: S.ma![p][i], digits: 0 })));
   const r2: Legend[] = [];
   const C = OVERLAY_COLOR;
   if (S.bb) r2.push({ label: `볼린저(${BOT_PARAMS.bbPeriod},${BOT_PARAMS.bbMult}) 상`, color: C.bb, value: S.bb.upper[i], digits: 0 }, { label: '중', color: C.bb, value: S.bb.mid[i], digits: 0 }, { label: '하', color: C.bb, value: S.bb.lower[i], digits: 0 });
-  if (!right && S.vwap) r2.push({ label: 'VWAP', color: C.vwap, value: S.vwap[i], digits: 0 });
+  if (S.vwap) r2.push({ label: 'VWAP', color: C.vwap, value: S.vwap[i], digits: 0 });
   if (r2.length) rows.push(r2);
   if (S.ichimoku) {
     const k = S.ichimoku;
@@ -1338,25 +1358,7 @@ function Legends({ S, i, x, y, right, volX, volY, vol }: { S: IndicatorSet; i: n
       { label: 'B', value: k.senkouB[i], digits: 0 },
     ]);
   }
-  return (
-    <g pointerEvents="none">
-      {rows.map((row, j) => (
-        <text key={j} x={x} textAnchor={right ? 'end' : 'start'} y={y + j * 14} className="pc-legend pc-legend-halo">
-          {row.map((l, k) => (
-            <tspan key={k} dx={k ? 9 : 0}>
-              {l.color && <tspan style={{ fill: l.color }}>■ </tspan>}
-              {l.label} <tspan className="pc-legend-val">{fmtNum(l.value, l.digits ?? 1)}</tspan>
-            </tspan>
-          ))}
-        </text>
-      ))}
-      {vol !== undefined && (
-        <text x={volX} y={volY} className="pc-legend">
-          거래량 {fmtInt(vol)}
-        </text>
-      )}
-    </g>
-  );
+  return rows.flatMap((row) => row.map((l, k) => ({ ...l, label: short ? l.label.replace(/\([^)]*\)/, '') : l.label, group: k === 0 })));
 }
 
 /** indicator values of bar i (tooltip / data panel) */

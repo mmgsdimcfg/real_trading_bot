@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (market method investorIntraday (stock code checked like investorDaily))
 // - [2026-12-15] type=feat (user 2026-12-15: VWAP 매수 후 직접 익절) profitTick: every PROFIT_TICK_MS while the bot is live, today's
 //   bot holdings of the alert's scope (VWAP by default) are priced with this app's own quote and a holding that reached a profitPcts
 //   level over its buy price gives one profitReach alert per level (popup / KakaoTalk by the bot alert settings) - notification only.
@@ -230,7 +231,7 @@ async function login(req: { env: KisEnv; appKey?: string; appSecret?: string; re
 }
 
 /** market methods the renderer may call - every one of them is an inquiry */
-const METHODS = ['quote', 'orderbook', 'trades', 'ticks', 'chart', 'daily', 'investor', 'investorDaily', 'info', 'multi', 'rank', 'index', 'news', 'nqFutures', 'indexInvestor', 'indexProgram', 'indexProgramToday', 'indexSectors', 'indexBreadth', 'k200Futures', 'fxQuote', 'marketFunds', 'indexAmounts', 'expIndex', 'viList', 'sectorReturns'] as const;
+const METHODS = ['quote', 'orderbook', 'trades', 'ticks', 'chart', 'daily', 'investor', 'investorDaily', 'investorIntraday', 'info', 'multi', 'rank', 'index', 'news', 'nqFutures', 'indexInvestor', 'indexProgram', 'indexProgramToday', 'indexSectors', 'indexBreadth', 'k200Futures', 'fxQuote', 'marketFunds', 'indexAmounts', 'expIndex', 'viList', 'sectorReturns'] as const;
 type Method = (typeof METHODS)[number];
 
 ipcMain.handle('auth:state', () => authState());
@@ -497,7 +498,7 @@ async function callMarket(method: Method, args: unknown[]): Promise<Res<unknown>
   if (!backend) return { ok: false, error: '로그인하세요.' };
   if (!METHODS.includes(method)) return { ok: false, error: `허용되지 않은 호출: ${method}` };
   const first = args[0];
-  if ((method === 'quote' || method === 'orderbook' || method === 'trades' || method === 'daily' || method === 'investor' || method === 'investorDaily' || method === 'info' || method === 'news') && !isCode(String(first))) {
+  if ((method === 'quote' || method === 'orderbook' || method === 'trades' || method === 'daily' || method === 'investor' || method === 'investorDaily' || method === 'investorIntraday' || method === 'info' || method === 'news') && !isCode(String(first))) {
     return { ok: false, error: '종목 코드 형식 오류' };
   }
   if ((method === 'indexInvestor' || method === 'indexProgram' || method === 'indexProgramToday' || method === 'indexSectors' || method === 'indexBreadth' || method === 'indexAmounts' || method === 'expIndex' || method === 'viList' || method === 'sectorReturns') && !(String(first) in INDEX_INV_MARKET)) return { ok: false, error: '지수 코드 형식 오류' };

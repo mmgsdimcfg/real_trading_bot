@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (MarketBackend.investorIntraday: the 차트+지수 window's intraday investor row)
 // - [2026-11-06] type=feat (Market data contract between main and renderer: chart request/response, investor / daily / info / index / news
 //   rows, and the MarketBackend interface implemented by the KIS backend (main/kisMarket.ts) and the demo backend (main/demoMarket.ts))
 // - [2026-11-06] type=feat (ticks(): today's individual trades paged backwards - tick charts back-fill earlier trades)
@@ -22,7 +23,7 @@
 //   expIndex() 예상지수 before the open / close, viList() VI 발동 종목 - parsers fundsRowsOf / viRowsOf / toExpIndex)
 // - [2026-11-30] type=feat (Round 4: sectorReturns() - each sector's 1-week / 1-month change from its daily closes (periodReturns))
 
-import type { Flows } from './chartContext';
+import type { Flows, IntraFlow } from './chartContext';
 import type { Bar, ChartKind } from './price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from './kis';
 
@@ -166,6 +167,8 @@ export interface MarketBackend {
   investor(code: string): Promise<InvestorRow[]>;
   /** [2026-11-20] about one year of daily investor net buying, oldest first (chart pane 투자자 누적) */
   investorDaily(code: string): Promise<InvestorDay[]>;
+  /** [2026-12-18] the newest trading day's running net buying of one stock by time: 외국계 순매수추이 + 외인·기관 추정가집계 */
+  investorIntraday(code: string): Promise<IntraFlow[]>;
   /** [2026-11-30] a domestic index's (INDEXES) market: about 300 days of investor net buying, oldest first, person / foreign /
    *  institution in 억원 (today's running total included during the session) - the index window's 투자자 누적 pane */
   indexInvestor(code: string): Promise<InvestorDay[]>;

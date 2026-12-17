@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (investorIntraday(): fake 외국계 running net buying every 5 minutes 09:00 - now and
+//   외인·기관 추정가집계 slots, for the 차트+지수 window's intraday investor row)
 // - [2026-11-06] type=feat (Demo backend: deterministic synthetic market data (seeded random walks per code) with the same MarketBackend
 //   contract as the KIS backend, plus a fake realtime feed - lets the UI be tried and screen-tested without a KIS app key. Every window
 //   shows "데모" while it is active; nothing here touches the network)
@@ -17,6 +19,7 @@ import type { Bar } from '../shared/price';
 import { resampleMinuteBars, weekBars, monthBars, yearBars } from '../shared/price';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow, MasterItem } from '../shared/kis';
 import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList, SectorReturn } from '../shared/market';
+import type { IntraFlow } from '../shared/chartContext';
 import { expPhase, FX_USD, INDEXES, K200F, k200FrontCode, NQ_FUTURES } from '../shared/market';
 
 export const DEMO_MASTER: MasterItem[] = [
@@ -247,6 +250,27 @@ export class DemoMarket implements MarketBackend {
       .slice(1)
       .map((b, i) => ({ date: new Date(b.t + KST).toISOString().slice(0, 10).replace(/-/g, ''), open: b.o, high: b.h, low: b.l, close: b.c, change: b.c - d[i].c, changePct: ((b.c - d[i].c) / d[i].c) * 100, volume: b.v, foreignNet: Math.round((r() - 0.5) * 400000), foreignRate: 50 + r() * 5 }))
       .reverse();
+  }
+
+  async investorIntraday(code: string): Promise<IntraFlow[]> {
+    const r = rng(hash(code + 'i' + new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)));
+    const now = new Date(Date.now() + 9 * 3600000);
+    const nowMin = Math.min(15 * 60 + 30, now.getUTCHours() * 60 + now.getUTCMinutes());
+    const hms = (m: number) => String(Math.floor(m / 60)).padStart(2, '0') + String(m % 60).padStart(2, '0') + '00';
+    const out: IntraFlow[] = [];
+    let g = 0;
+    for (let m = 9 * 60; m <= nowMin; m += 5) out.push({ hms: hms(m), global: (g += Math.round((r() - 0.45) * 40000)) });
+    let f = 0;
+    let o = 0;
+    for (const [m, gb] of [[570, 'f'], [600, 'o'], [680, 'b'], [800, 'b'], [870, 'b']] as const) {
+      if (m > nowMin) break;
+      if (gb !== 'o') f = g + Math.round((r() - 0.5) * 30000);
+      if (gb !== 'f') o += Math.round((r() - 0.5) * 60000);
+      const row = out.find((x) => x.hms === hms(m)) ?? (out.push({ hms: hms(m) }), out[out.length - 1]);
+      if (gb !== 'o') row.foreign = f;
+      if (gb !== 'f') row.institution = o;
+    }
+    return out.sort((a, b) => (a.hms < b.hms ? -1 : 1));
   }
 
   async investor(code: string): Promise<InvestorRow[]> {

@@ -43,7 +43,8 @@ describe('inquiry-only allowlist', () => {
       // [2026-11-30] + the futures index's period bars
       // [2026-11-30] + the KOSPI200 futures quote / charts (domestic-futureoption quotations)
       expect(ep.path).toMatch(/^\/uapi\/(domestic-stock\/v1\/(quotations|ranking)\/|overseas-price\/v1\/quotations\/inquire-(time-index|daily-)chartprice$|domestic-futureoption\/v1\/quotations\/inquire-(price|time-fuopchartprice|daily-fuopchartprice)$)/);
-      expect(ep.trId).toMatch(/^(FH|CT)/);
+      // [2026-12-18] + 종목별 외인기관 추정가집계 (HHPTJ04160200, a quotations path)
+      expect(ep.trId).toMatch(ep.api === 'investor_trend_estimate' ? /^HHPTJ04160200$/ : /^(FH|CT)/);
     }
   });
   it('rejects anything not on the list (orders, balances)', () => {

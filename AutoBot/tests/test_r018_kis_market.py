@@ -710,6 +710,9 @@ class ChartContextTest(unittest.TestCase):
             r018.KisError("unavailable", "test"),
             ({"output2": [dict(minute, optn_prpr="20000")]}, ""),
             ({"output": [dict(minute, prsn_shnu_vol="500", prsn_seln_vol="100", orgn_seln_vol="0")]}, ""),
+            ({"output": [{"bsop_hour": "093500", "glob_ntby_qty": "-1,200"}, {"bsop_hour": "x", "glob_ntby_qty": "1"}]}, ""),
+            ({"output2": [{"bsop_hour_gb": "1", "frgn_fake_ntby_qty": "300", "orgn_fake_ntby_qty": "0"},
+                          {"bsop_hour_gb": "3", "frgn_fake_ntby_qty": "0", "orgn_fake_ntby_qty": "0"}]}, ""),
         ]
         buf = io.StringIO()
         with mock.patch.object(r018, "shared_client", return_value=fake), contextlib.redirect_stdout(buf):
@@ -721,11 +724,13 @@ class ChartContextTest(unittest.TestCase):
         self.assertEqual(data["series"][2][0]["c"], 20000)
         self.assertEqual(data["flows"][0]["gross"][0], {"buy": 500, "sell": 100})
         self.assertEqual(data["flows"][0]["gross"][2], {"buy": None, "sell": 0})
-        self.assertEqual([c.args[1]["FID_INPUT_ISCD"] for c in fake.get.call_args_list],
-                         ["0001", "1001", "ENXH", "005930"])
+        self.assertEqual(data["intraday"], [{"hms": "093000", "foreign": 300, "institution": 0},
+                                            {"hms": "093500", "global": -1200}])
+        self.assertEqual([c.args[1].get("FID_INPUT_ISCD", c.args[1].get("MKSC_SHRN_ISCD")) for c in fake.get.call_args_list],
+                         ["0001", "1001", "ENXH", "005930", "005930", "005930"])
         with self.assertRaises(ValueError):
             r018.chart_context("bad", fake)
-        self.assertEqual(fake.get.call_count, 4)
+        self.assertEqual(fake.get.call_count, 6)
 
 
 class RateLimitTest(unittest.TestCase):

@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (investorIntraday(): 외국계 순매수추이 (kept for the day) + 외인·기관 추정가집계 of one stock,
+//   the 차트+지수 window's intraday investor row)
 // - [2026-12-15] type=fix (Index day+ charts paged back: inquire_daily_indexchartprice answers 50 rows a call, so the "< 90 rows =
 //   last page" check stopped after one page (50 bars, no MA200). Index pages continue while a page has 50 rows. (Codex 75) an index
 //   cache from before (no hv) is reloaded whole once; a refreshed page is grouped like the full load (week / month / year from daily
@@ -100,7 +102,7 @@ import {
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
 import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList, SectorReturn } from '../shared/market';
-import { grossVolumes } from '../shared/chartContext';
+import { estimateRows, foreignMemberRows, grossVolumes, mergeIntra, type IntraFlow } from '../shared/chartContext';
 import { periodReturn, expPhase, fundsRowsOf, toExpIndex, VI_CAP, viRowsOf, FX_USD, futuresRowsToBars, HIGHLOW_CAP, highLowRowsOf, K200F, k200FrontCode, toKFutQuote, INDEX_INV_MARKET, INDEX_PGM_MARKET, INDEX_SECTOR_QUERIES, noteBreadthSample, sectorRowsOf, indexMinuteRowsToBars, marketInvestorRowsToDays, NQ_FUTURES, overseasPeriodRowsToBars, programDailyRowsToDays, programTodayRowsToMinutes, toNqFutures } from '../shared/market';
 import { INDEXES } from '../shared/market';
 
@@ -887,6 +889,39 @@ export class KisMarket implements MarketBackend {
         foreignAmt: num(o.frgn_ntby_tr_pbmn),
         institutionAmt: num(o.orgn_ntby_tr_pbmn),
       }));
+  }
+
+  /** [2026-12-18] 차트+지수 intraday investor row: 외국계 순매수추이 rows (KIS sends the latest part of the day) are kept for the
+   *  day and merged with the 외인·기관 추정가집계 slots; one answer reused 30 s */
+  private intra = new Map<string, { date: string; at: number; rows: IntraFlow[]; global: IntraFlow[] }>();
+  private intraBusy = new Map<string, Promise<IntraFlow[]>>();
+  async investorIntraday(code: string): Promise<IntraFlow[]> {
+    const hit = this.intra.get(code);
+    if (hit && Date.now() - hit.at < 30_000) return hit.rows;
+    let p = this.intraBusy.get(code);
+    if (!p) {
+      p = (async () => {
+        const date = ymd(kstNow());
+        const [est, mem] = await Promise.allSettled([
+          this.client.get('investor_trend_estimate', { MKSC_SHRN_ISCD: code }),
+          this.client.get('frgnmem_pchs_trend', { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: code, FID_INPUT_ISCD_2: '99999' }),
+        ]);
+        if (est.status === 'rejected' && mem.status === 'rejected') throw est.reason;
+        const prev = this.intra.get(code);
+        const keep = prev && prev.date === date ? prev.global : [];
+        const global = mergeIntra(keep, mem.status === 'fulfilled' ? foreignMemberRows(rowsOf(mem.value.output)) : []);
+        const rows = mergeIntra(global, est.status === 'fulfilled' ? estimateRows(rowsOf(est.value.output2)) : []);
+        this.intra.set(code, { date, at: Date.now(), rows, global });
+        return rows;
+      })()
+        .catch((e) => {
+          if (hit?.rows.length) return hit.rows;
+          throw e;
+        })
+        .finally(() => this.intraBusy.delete(code));
+      this.intraBusy.set(code, p);
+    }
+    return p;
   }
 
   private inv = new Map<string, InvCache>();

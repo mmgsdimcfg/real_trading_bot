@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-18] type=feat - v2.3.92_001: 차트 - 봉·지표 수치를 차트 위 별도 2줄 행(좌측 상단)으로 옮기고 보조지표 칸 이름도 그래프와 분리했습니다. 차트+지수 - 분봉에서 당일 외국계 순매수와 외국인·기관 추정가집계를 봉 시각에 맞춰 누적 표시하고, 지난 날짜는 일합계 순매수를 함께 보여줍니다 (서버 r018 갱신 필요).",
     "type=feat - v2.3.91_001: 차트+지수의 지수와 투자자 매매를 종목 봉 시간축에 세로로 배치하고 RSI·MACD·ADX 기본 표시를 해제했습니다.",
     "type=feat - v2.3.90_001: 차트+지수에서 종목 차트와 코스피·코스닥·나스닥100 선물 분봉, 일별 투자자 매수·매도 총수량을 함께 확인합니다.",
     "type=feat - v2.3.89_001: 제어 창의 Edge AI 학습 성과에서 Gate·Trade별 최근 20회 표본 증감, 선별 전후 승률·순수익률·PF, AUC와 승인 결과를 비교합니다.",
@@ -358,7 +359,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.91",
+  "version": "2.3.92",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",

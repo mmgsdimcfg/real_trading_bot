@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (investorIntraday through the key PC, like investorDaily)
 // - [2026-11-23] type=feat (Guest mode (user 2026-11-23): a PC without a KIS key shows real market data through another AutoBotHtsH that
 //   is logged in to KIS. GuestHost - a small HTTP server on the key PC (off by default, the user sets a port and a password): POST
 //   /htsh/v1/hello and /htsh/v1/call {method, args} are answered through the same dispatcher as the renderer's calls, so a guest can
@@ -16,6 +17,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import type { AmountDay, SectorReturn, Breadth, ExpIndex, FundsDay, KFutQuote, ViList, ChartReq, ChartRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, Res, SectorRow, TicksReq, TicksRes } from '../shared/market';
 import type { OrderBook, Quote, RankRow, TradeTick, WatchRow } from '../shared/kis';
+import type { IntraFlow } from '../shared/chartContext';
 
 export const GUEST_PORT_DEFAULT = 47800;
 export const GUEST_PATH = '/htsh/v1';
@@ -281,6 +283,9 @@ export class RemoteMarket implements MarketBackend {
   }
   investorDaily(code: string): Promise<InvestorDay[]> {
     return this.call('investorDaily', code);
+  }
+  investorIntraday(code: string): Promise<IntraFlow[]> {
+    return this.call('investorIntraday', code);
   }
   indexInvestor(code: string): Promise<InvestorDay[]> {
     return this.call('indexInvestor', code);

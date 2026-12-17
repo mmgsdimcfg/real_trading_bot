@@ -24,6 +24,12 @@ AutoBotH 차트 탭용 KIS 시세 조회(읽기 전용) - r016 `quote` 명령과
 - names.json: 종목명/시장(search_stock_info, 종목당 1회).
 
 Update log:
+- [2026-12-18] type=feat owner=copilot
+    summary: chart_context(period="min") 에 intraday 추가 - 종목별 외인기관 추정가집계(investor_trend_estimate, HHPTJ04160200)
+      와 종목별 외국계 순매수추이(frgnmem_pchs_trend, FHKST644400C0)의 당일 누적 순매수를 시각(hms)별 행으로 합친다.
+      AutoBotH 차트+지수 탭의 분봉 투자자 행(봉 시각 기준 누적값) 표시용, 조회 전용.
+    impact: tooling (AutoBotH 차트+지수)
+    compatibility: backward-compatible (chart-context JSON 에 intraday 키 추가)
 - [2026-11-19] type=feat owner=claude
     summary: daily_since(code, start) - start~오늘 일봉 호출 1회(캐시 daily_since/<code>.json, 오늘 받은 daily() 캐시가 있으면 재사용).
       r017 이 일봉 이력 뒤에 빠진 최근 거래일을 채울 때 쓴다.
@@ -101,6 +107,9 @@ _TRS = {
     "index_minutes": ("/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice", "FHKUP03500200"),
     "nq_minutes": ("/uapi/overseas-price/v1/quotations/inquire-time-indexchartprice", "FHKST03030200"),
     "investor_volume": ("/uapi/domestic-stock/v1/quotations/inquire-investor", "FHKST01010900"),
+    # [2026-12-18] 차트+지수 분봉 투자자 행: 외인·기관 추정가집계 / 외국계 순매수추이 (시세 조회)
+    "investor_estimate": ("/uapi/domestic-stock/v1/quotations/investor-trend-estimate", "HHPTJ04160200"),
+    "foreign_member": ("/uapi/domestic-stock/v1/quotations/frgnmem-pchs-trend", "FHKST644400C0"),
     "inquire_price": ("/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100"),
     "inquire_asking_price_exp_ccn": ("/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn", "FHKST01010200"),
     "inquire_ccnl": ("/uapi/domestic-stock/v1/quotations/inquire-ccnl", "FHKST01010300"),
@@ -498,7 +507,61 @@ def chart_context(code: str, client: Client | None = None, period: str = "min") 
             flows.append({"date": day, "gross": [
                 {"buy": volume(r.get(k+"_shnu_vol")), "sell": volume(r.get(k+"_seln_vol"))}
                 for k in ("prsn", "frgn", "orgn")]})
-    return {"ok": True, "series": series, "flows": flows, "errors": errors}
+    out = {"ok": True, "series": series, "flows": flows, "errors": errors}
+    if period == "min":
+        out["intraday"] = _intraday_flows(code, client, errors)
+    return out
+
+
+# [2026-12-18] 추정가집계 입력구분 -> 시각 (KIS: 외국인 09:30/11:20/13:20/14:30, 기관 10:00/11:20/13:20/14:30)
+ESTIMATE_HMS = {"1": "093000", "2": "100000", "3": "112000", "4": "132000", "5": "143000"}
+
+
+def _signed_qty(v) -> int | None:
+    s = str(v if v is not None else "").strip().replace(",", "")
+    body = s[1:] if s[:1] in "+-" else s
+    return int(s) if body.isdecimal() and len(body) <= 15 else None
+
+
+def _hms_of(v) -> str:
+    s = str(v or "").strip()
+    if len(s) == 4 and s.isdecimal():
+        return s + "00"
+    return s if len(s) == 6 and s.isdecimal() else ""
+
+
+def _intraday_flows(code: str, client, errors: list) -> list[dict]:
+    """당일 시각별 누적 순매수(주): 외국계(global) + 외국인/기관 추정(foreign/institution), 시각순. chartContext.ts 와 같은 규칙."""
+    rows: dict[str, dict] = {}
+    failed = []
+
+    def get(tr, params, field):
+        try:
+            body, _ = client.get(tr, params)
+        except KisError as exc:
+            failed.append(f"장중 KIS: {exc.code}")
+            return []
+        data = body.get(field)
+        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+    for r in get("foreign_member", {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_INPUT_ISCD_2": "99999"}, "output"):
+        hms, qty = _hms_of(r.get("bsop_hour")), _signed_qty(r.get("glob_ntby_qty"))
+        if hms and qty is not None:
+            rows.setdefault(hms, {"hms": hms})["global"] = qty
+    for r in get("investor_estimate", {"MKSC_SHRN_ISCD": code}, "output2"):
+        gb = str(r.get("bsop_hour_gb") or "").strip()
+        hms = ESTIMATE_HMS.get(gb.lstrip("0")) or _hms_of(gb)
+        f, o = _signed_qty(r.get("frgn_fake_ntby_qty")), _signed_qty(r.get("orgn_fake_ntby_qty"))
+        if not hms or (f is None and o is None) or (not f and not o):
+            continue
+        row = rows.setdefault(hms, {"hms": hms})
+        if f is not None:
+            row["foreign"] = f
+        if o is not None:
+            row["institution"] = o
+    if failed and not rows and not errors[3]:
+        errors[3] = failed[0]
+    return [rows[k] for k in sorted(rows)]
 
 
 def quote(code: str, trades: int = 30, client: Client | None = None) -> dict:
