@@ -197,9 +197,9 @@ export interface R016Config {
 /** [2026-12-01] (user 2026-12-01: a 매매 방식 switch took ~20 s to apply) market-data reads - read-only, no stored state, but a KIS
  *  call each (1.5 ~ 10 s; the charts ask every 10 s in market hours) - run in a queue of their own, so a setting change and the
  *  reads after it never wait behind them */
-const DATA_LANE_CMDS = new Set(['bars', 'quote']);
+const DATA_LANE_CMDS = new Set(['bars', 'quote', 'chart-context']);
 /** [2026-12-13] (connection pinning) r016 calls that change nothing on the host - every other call is pinned to its connection */
-const READ_CMDS = new Set(['status', 'schema', 'get', 'history', 'conditions', 'doctor', 'holdings', 'indicators', 'bars', 'quote']);
+const READ_CMDS = new Set(['status', 'schema', 'get', 'history', 'conditions', 'doctor', 'holdings', 'indicators', 'bars', 'quote', 'chart-context']);
 const READ_ACTIONS: Record<string, Set<string>> = {
   watchlist: new Set(['get']),
   targets: new Set(['get', 'history']),

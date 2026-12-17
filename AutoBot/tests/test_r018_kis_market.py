@@ -692,6 +692,34 @@ class CodexSecondPassTest(Base):
         self.assertEqual(len(q["partial_errors"]), 2)
 
 
+class ChartContextTest(unittest.TestCase):
+    def test_chart_context(self):
+        import r016_control as r016
+        minute = {"stck_bsop_date": "20261217", "stck_cntg_hour": "090000"}
+        fake = mock.Mock()
+        fake.get.side_effect = [
+            ({"output2": [dict(minute, bstp_nmix_prpr="2500.5")]}, ""),
+            r018.KisError("unavailable", "test"),
+            ({"output2": [dict(minute, optn_prpr="20000")]}, ""),
+            ({"output": [dict(minute, prsn_shnu_vol="500", prsn_seln_vol="100", orgn_seln_vol="0")]}, ""),
+        ]
+        buf = io.StringIO()
+        with mock.patch.object(r018, "shared_client", return_value=fake), contextlib.redirect_stdout(buf):
+            self.assertEqual(r016.main(["chart-context", "--code", "005930"]), 0)
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data["series"][0][0]["c"], 2500.5)
+        self.assertEqual(data["series"][1], [])
+        self.assertIn("unavailable", data["errors"][1])
+        self.assertEqual(data["series"][2][0]["c"], 20000)
+        self.assertEqual(data["flows"][0]["gross"][0], {"buy": 500, "sell": 100})
+        self.assertEqual(data["flows"][0]["gross"][2], {"buy": None, "sell": 0})
+        self.assertEqual([c.args[1]["FID_INPUT_ISCD"] for c in fake.get.call_args_list],
+                         ["0001", "1001", "ENXH", "005930"])
+        with self.assertRaises(ValueError):
+            r018.chart_context("bad", fake)
+        self.assertEqual(fake.get.call_count, 4)
+
+
 class RateLimitTest(unittest.TestCase):
     def test_spacing_and_per_second_cap(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"AUTO_TRADING_RUNTIME": d}):

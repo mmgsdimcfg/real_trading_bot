@@ -74,6 +74,7 @@ const ICON: Record<Tab, JSX.Element> = {
   ),
   board: <path d="M2.5 3.5h2M2.5 8h2M2.5 12.5h2M7 3.5h6.5M7 8h6.5M7 12.5h6.5" />,
   timeline: <path d="M1.5 11.5l3.5-4 3 2.5 5.5-6M11 4h2.5v2.5" />,
+  chartIndex: <path d="M1 14h14M1 9l4-5 4 3 6-5M2 12h2m2-2h2m2 1h2" />,
   chart: <path d="M4 2v12M4 5h-1.5v6H5.5V5H4M10.5 3v11M9 6h3v4.5H9z" />,
   positions: (
     <>
@@ -107,7 +108,7 @@ const ICON: Record<Tab, JSX.Element> = {
 const NAV: { group: string; tabs: [Tab, string, ('all' | TradeStrategy)?][] }[] = [
   { group: '운영', tabs: [['control', '제어'], ['jobs', '데이터 작업'], ['collector', '수집기']] },
   { group: '매매 방식', tabs: [['method', '전체 현황', 'all'], ['method', '규칙 매매', 'rule'], ['method', 'Edge AI 매매', 'edge'], ['method', 'VWAP 매매', 'vwap']] },
-  { group: '분석', tabs: [['board', '규칙 종목 보드'], ['pipeline', '규칙 파이프라인'], ['timeline', '타임라인'], ['chart', '차트'], ['positions', '보유 현황'], ['trades', '매매 결과'], ['paper', '가상 매매']] },
+  { group: '분석', tabs: [['board', '규칙 종목 보드'], ['pipeline', '규칙 파이프라인'], ['timeline', '타임라인'], ['chart', '차트'], ['chartIndex', '차트+지수'], ['positions', '보유 현황'], ['trades', '매매 결과'], ['paper', '가상 매매']] },
   { group: '시스템', tabs: [['settings', '설정·연결']] },
 ];
 
@@ -173,6 +174,7 @@ export function App() {
             {tab === 'board' && <BoardView />}
             {tab === 'timeline' && <TimelineView />}
             {tab === 'chart' && <ChartView />}
+            {tab === 'chartIndex' && <ChartView withIndices />}
             {tab === 'positions' && <PositionsView />}
             {tab === 'trades' && <TradesView />}
             {tab === 'paper' && <PaperView />}

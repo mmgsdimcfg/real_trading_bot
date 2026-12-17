@@ -117,6 +117,7 @@ const api = {
   getEdgeModel: (): Promise<{ ok: boolean; model: EdgeModelInfo | null; error?: string }> => ipcRenderer.invoke('edge:model'),
   /** current price per watched symbol (r003 quote log); upTo = replay cursor of a past day */
   getQuotes: (date: string, upTo?: number | null): Promise<Record<string, LiveQuote>> => ipcRenderer.invoke('quotes:get', date, upTo),
+  chartContext: (code:string): Promise<import('../shared/chartContext').ContextData> => ipcRenderer.invoke('market:chart-context',code),
   getQuote: (code: string): Promise<{ ok: boolean; data?: MarketQuote; error?: string; unsupported?: boolean }> => ipcRenderer.invoke('market:quote', code),
   onStatus: (cb: (s: AppStatus) => void) => on('status', cb),
   onSnapshot: (cb: (s: Snapshot | null) => void) => on('snapshot', cb),

@@ -198,7 +198,7 @@ function loadFlag(key: string): boolean {
   }
 }
 
-export type Tab = 'control' | 'jobs' | 'collector' | 'method' | 'pipeline' | 'board' | 'timeline' | 'chart' | 'positions' | 'trades' | 'paper' | 'settings';
+export type Tab = 'control' | 'jobs' | 'collector' | 'method' | 'pipeline' | 'board' | 'timeline' | 'chart' | 'chartIndex' | 'positions' | 'trades' | 'paper' | 'settings';
 
 /** [2026-11-20] AutoBotHtsH: open / focus the window of a tab, and whether one is open (default: the single-tab app) */
 let tabHandlers: { open: (t: Tab) => void; shown: (t: Tab) => boolean } | null = null;

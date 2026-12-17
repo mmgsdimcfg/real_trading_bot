@@ -48,6 +48,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { chartPriceFetch, quoteKey } from '../prefetch';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
+import { ChartContext } from '../components/ChartContext';
 import { PriceChart, IndicatorLines, barWhen, kstDayStart, refCloseAt } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { MIN_SIZES, TICK_SIZES, groupDaily, ymdEpoch, type Bar, type ChartKind, type MarketQuote, type PriceResponse } from '../../../shared/price';
@@ -170,7 +171,7 @@ function signals(S: IndicatorSet, bars: Bar[], i: number): Signal[] {
   return out;
 }
 
-export function ChartView() {
+export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
   const snap = useStore((s) => s.snapshot);
   const status = useStore((s) => s.status);
   const conditions = useStore((s) => s.conditions);
@@ -792,6 +793,7 @@ export function ChartView() {
           ) : null}
         </aside>
       </div>
+      {withIndices && <ChartContext code={code}/>}
     </div>
   );
 }

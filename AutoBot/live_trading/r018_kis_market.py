@@ -3,7 +3,7 @@ r018_kis_market.py
 AutoBotH 차트 탭용 KIS 시세 조회(읽기 전용) - r016 `quote` 명령과 r017 `bars`의 KIS 폴백(서버에 파일이 없을 때)이 쓴다.
 
 지키는 것 (r003 실매매 보호)
-- 시세 조회 TR 7개만 허용 목록(_TRS)으로 둔다. GET만 쓰고 주문·잔고·계좌 TR은 import도 하지 않는다(kis_auth/domestic_stock_functions
+- 시세 조회 TR만 허용 목록(_TRS)으로 둔다. GET만 쓰고 주문·잔고·계좌 TR은 import도 하지 않는다(kis_auth/domestic_stock_functions
   자체를 import하지 않는다 - pandas/websockets 기동 비용도 없앤다).
 - 토큰을 **발급하지 않는다.** ~/KIS/config/KIS<YYYYMMDD>_prod (예전 kis_auth: KIS<YYYYMMDD>) 토큰 파일 중 유효한 것을 읽기만
   한다(r003이 아침에 발급). 모의(_vps) 토큰은 쓰지 않는다.
@@ -96,6 +96,9 @@ NXT_FLAG_MAX_AGE_DAYS = 7  # [2026-11-19] NXT 거래종목 여부 캐시 기간 
 
 # name -> (path, tr_id). 이 목록 밖의 TR은 _get이 거부한다 (주문/잔고/계좌 TR 없음).
 _TRS = {
+    "index_minutes": ("/uapi/domestic-stock/v1/quotations/inquire-time-indexchartprice", "FHKUP03500200"),
+    "nq_minutes": ("/uapi/overseas-price/v1/quotations/inquire-time-indexchartprice", "FHKST03030200"),
+    "investor_volume": ("/uapi/domestic-stock/v1/quotations/inquire-investor", "FHKST01010900"),
     "inquire_price": ("/uapi/domestic-stock/v1/quotations/inquire-price", "FHKST01010100"),
     "inquire_asking_price_exp_ccn": ("/uapi/domestic-stock/v1/quotations/inquire-asking-price-exp-ccn", "FHKST01010200"),
     "inquire_ccnl": ("/uapi/domestic-stock/v1/quotations/inquire-ccnl", "FHKST01010300"),
@@ -430,6 +433,62 @@ def _quote_market(code: str, client: Client | None, now: datetime | None = None)
         return MARKET_UNIFIED if nxt_flag(code, client) is True else MARKET
     except Exception:
         return MARKET
+
+
+def chart_context(code: str, client: Client | None = None) -> dict:
+    """Read-only recent minute closes (KST) and daily gross investor volumes."""
+    from datetime import timezone
+    import math
+
+    code = _check_code(code)
+    client = client or shared_client()
+    errors = [""] * 4
+    kst = timezone(timedelta(hours=9))
+
+    def rows(i, tr, params, field):
+        try:
+            body, _ = client.get(tr, params)
+        except KisError as exc:
+            errors[i] = f"KIS: {exc.code}"
+            return []
+        data = body.get(field)
+        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
+    series = []
+    for i, symbol in enumerate(("0001", "1001", "ENXH")):
+        nq = i == 2
+        params = {"FID_COND_MRKT_DIV_CODE": "N" if nq else "U", "FID_INPUT_ISCD": symbol,
+                  "FID_PW_DATA_INCU_YN": "Y"}
+        if nq:
+            params["FID_HOUR_CLS_CODE"] = "0"
+        else:
+            params.update(FID_ETC_CLS_CODE="0", FID_INPUT_HOUR_1="60")
+        points = {}
+        for r in rows(i, "nq_minutes" if nq else "index_minutes", params, "output2"):
+            date = str(r.get("stck_bsop_date") or "")
+            hour = str(r.get("stck_cntg_hour") or "").zfill(6)
+            close = _f(r.get("optn_prpr" if nq else "bstp_nmix_prpr"))
+            if not close or not math.isfinite(close) or close <= 0 or len(date+hour) != 14:
+                continue
+            try:
+                t = datetime.strptime(date+hour, "%Y%m%d%H%M%S").replace(tzinfo=kst)
+            except ValueError:
+                continue
+            points[int(t.timestamp()*1000)] = close
+        series.append([{"t": t, "c": points[t]} for t in sorted(points)[-100:]])
+
+    def volume(v):
+        s = str(v).strip().replace(",", "")
+        return int(s) if s.isdecimal() and len(s) <= 15 else None
+
+    flows = []
+    for r in rows(3, "investor_volume", {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code}, "output"):
+        day = str(r.get("stck_bsop_date") or "")
+        if day.isdecimal() and len(day) == 8:
+            flows.append({"date": day, "gross": [
+                {"buy": volume(r.get(k+"_shnu_vol")), "sell": volume(r.get(k+"_seln_vol"))}
+                for k in ("prsn", "frgn", "orgn")]})
+    return {"ok": True, "series": series, "flows": flows, "errors": errors}
 
 
 def quote(code: str, trades: int = 30, client: Client | None = None) -> dict:

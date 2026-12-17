@@ -2553,6 +2553,8 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
     # 그 비용을 내지 않도록 자리만 등록하고, 이 두 명령일 때만 r017을 import해 r017의 인자 정의로 다시 파싱한다.
     for chart_cmd in ("indicators", "bars"):
         sub.add_parser(chart_cmd, add_help=False)
+    p = sub.add_parser("chart-context", help="KIS 지수 분봉 및 투자자 매매 수량 (읽기 전용)")
+    p.add_argument("--code", required=True)
     p = sub.add_parser("quote", help="KIS 현재가+호가+최근 체결 (읽기 전용, r018)")
     p.add_argument("--code", required=True)
     p.add_argument("--trades", type=int, default=30)
@@ -2572,11 +2574,11 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
             return _emit({"ok": False, "error": f"{args.cmd} failed ({type(exc).__name__})"}, 3)
         rc = out.pop("_rc", None)
         return _emit(out, 0 if out.get("ok") else (rc or 2))
-    if args.cmd == "quote" and not extra:
+    if args.cmd in ("quote", "chart-context") and not extra:
         import r018_kis_market as r018  # noqa: E402  (requests/yaml only)
         try:
             with _hard_deadline(COMMAND_HARD_DEADLINE_SEC):
-                out = r018.quote(args.code, args.trades)
+                out = r018.chart_context(args.code) if args.cmd == "chart-context" else r018.quote(args.code, args.trades)
             return _emit(out)
         except ValueError as exc:
             return _emit({"ok": False, "error": str(exc)}, 2)
@@ -2585,7 +2587,7 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
         except CommandDeadline as exc:
             return _emit({"ok": False, "error": str(exc), "kis_code": "deadline"}, 3)
         except Exception as exc:  # noqa: BLE001 - 어떤 경우에도 JSON 하나 (내용에 비밀값 없음: 예외 종류만)
-            return _emit({"ok": False, "error": f"quote failed ({type(exc).__name__})"}, 3)
+            return _emit({"ok": False, "error": f"{args.cmd} failed ({type(exc).__name__})"}, 3)
     if extra:
         ap.error(f"unrecognized arguments: {' '.join(extra)}")
 
