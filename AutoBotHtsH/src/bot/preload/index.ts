@@ -113,6 +113,7 @@ export const api = {
   /** [2026-11-19] status of every paper-traded symbol of a day (server r022; null = no status file) */
   getPaperStatus: (date: string, book?: string): Promise<{ ok: boolean; status: PaperStatus | null; error?: string }> => ipcRenderer.invoke('paper:status', date, book),
   /** the Edge AI model the bot uses now (null = none published) */
+  getTrainingHistory: (role: import('../shared/training').EdgeRole): Promise<import('../shared/training').TrainingResult> => ipcRenderer.invoke('edge:history', role),
   getEdgeModel: (): Promise<{ ok: boolean; model: EdgeModelInfo | null; error?: string }> => ipcRenderer.invoke('edge:model'),
   /** current price per watched symbol (r003 quote log); upTo = replay cursor of a past day */
   getQuotes: (date: string, upTo?: number | null): Promise<Record<string, LiveQuote>> => ipcRenderer.invoke('quotes:get', date, upTo),

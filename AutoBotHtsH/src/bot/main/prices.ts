@@ -1,3 +1,4 @@
+import { parseTraining, type EdgeRole, type TrainingRow } from '../shared/training';
 /*
  * Update log
  * - [2026-12-01] type=perf - strategyEvals (the timeline's Edge AI / VWAP trace) reads in a queue of its own (evalTail): it waited
@@ -340,6 +341,24 @@ export class PriceService {
     });
     this.tail = job.catch(() => undefined);
     return job;
+  }
+
+  async trainingHistory(role: EdgeRole) {
+    const dir = this.root() + '/runtime/edge_ai/' + (role === 'trade' ? 'trade/' : '') + 'models';
+    const names = (await this.host.readdir(dir))
+      .filter(e => !e.isDir && /^meta_\d{8}_\d{6}\.json$/.test(e.name))
+      .map(e => e.name).sort().reverse().slice(0, 20);
+    const rows: TrainingRow[] = [];
+    for (const name of names) {
+      try {
+        const path = dir + '/' + name;
+        const st = await this.host.stat(path);
+        if (!st?.size || st.size > 2_000_000) continue;
+        const text = (await this.host.readRange(path, 0, st.size)).toString('utf8');
+        rows.push(parseTraining(text, name.slice(5, -5)));
+      } catch { /* A partial write should not hide the other runs. */ }
+    }
+    return { rows, skipped: names.length - rows.length };
   }
 
   private async readQuoteLog(date: string, upTo?: number | null): Promise<Record<string, LiveQuote>> {

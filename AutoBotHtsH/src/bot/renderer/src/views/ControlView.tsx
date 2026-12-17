@@ -1,3 +1,4 @@
+import { TrainingHistory } from './TrainingHistory';
 /*
  * Update log
  * - [2026-12-15] type=feat - (user 2026-12-15) 봇 · 주문 알림: 봇 보유분 수익률 도달 (직접 익절 알림) - levels (%) and VWAP only / every bot buy
@@ -1283,6 +1284,7 @@ export function ControlView() {
           </ProfileInfo>
         </div>
         <div className="card-row">
+          {connected && <TrainingHistory key={String(isLocal)} />}
           {edgeModel !== undefined && <EdgeModelLine m={edgeModel} tradeMode={tradeMode} filterOn={!condDoc || condDoc.buy.some((c) => c.func === '_020_edge_ai_meta_filter')} />}
           {nPending > 0 && botRun === true && (
             <span className="badge-warn" title="서비스 시작 이후 바뀐 파일이 있습니다">

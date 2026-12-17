@@ -1,0 +1,27 @@
+.training-history {
+  width: min(1320px, 94vw);
+  max-height: 90vh;
+  margin: auto;
+  padding: 18px;
+  border: 1px solid #8095ab66;
+  border-radius: 10px;
+  background: Canvas;
+  color: CanvasText;
+  font-size: 13px;
+  text-align: left;
+  white-space: normal;
+}
+.training-history::backdrop { background: #09152388; }
+.training-history header { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.training-history strong { font-size: 17px; }
+.training-history p { margin: 12px 0; opacity: .8; }
+.training-scroll { overflow: auto; max-height: 60vh; }
+.training-scroll table { width: 100%; border-spacing: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.training-scroll thead { position: sticky; top: 0; background: Canvas; }
+.training-scroll th { background: #448bd522; text-align: center; }
+.training-scroll :is(td,th) { padding: 7px; border-bottom: 1px solid #8095ab44; }
+.training-scroll td { text-align: right; }
+.training-scroll td:is(:first-child,:last-child) { text-align: left; }
+.training-scroll td:last-child { min-width: 150px; white-space: normal; }
+.training-scroll small { display: block; opacity: .8; margin-top: 4px; }
+.training-scroll tr:hover { background: #448bd512; }
