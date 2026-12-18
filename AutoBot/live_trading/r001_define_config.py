@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-18] type=change owner=copilot
+#     summary: (사용자 2026-12-18) MAX_OPEN_POSITIONS 6 -> 20 - VWAP 실제 동시 보유(VWAP_LIVE_MAX_POSITIONS, r016 1..20)를 20으로
+#       쓰기 위해. 규칙 매매와 VWAP / Edge 실매수가 함께 세는 봇 당일 매수 보유 종목 수 상한(r005 _008). 롤백: 6
+#     impact: live (r003 재시작 후). 서버 live_overrides.json 에 MAX_OPEN_POSITIONS 가 있으면 그 값이 우선 (r016 set / unset)
+#     compatibility: backward-compatible
 # - [2026-12-12] type=change owner=claude
 #     summary: (사용자 결정 "가상 or 실전 하나만") 규칙 / VWAP 매매도 Edge AI 처럼 실전이 켜지면 가상은 새로 사지 않음 (r029 / r033
 #       make_runner live_on, r003 전달) - RULE_PAPER_MODE / VWAP_TRADE_LIVE_ORDERS 설명 갱신. VWAP_TRADE_MAX_POSITIONS 는 r016 set 5.
@@ -2419,7 +2424,7 @@ V2_SLIPPAGE_EXTRA_BPS_SMALL = 5            # extra bps for the low-liquidity tie
 ENABLE_DAILY_LOSS_LIMIT_GATE = True   # [2026-11-04] 사용자 결정(기본 안전장치 켜기). 롤백: False
 DAILY_LOSS_LIMIT_KRW = 150_000             # realized loss today <= -this -> block new buys (existing strategy path)
 ENABLE_MAX_OPEN_POSITIONS_GATE = True  # [2026-11-04] 사용자 결정(기본 안전장치 켜기). 롤백: False
-MAX_OPEN_POSITIONS = 6
+MAX_OPEN_POSITIONS = 20  # [2026-12-18] 사용자 결정 6 -> 20 (VWAP 실제 동시 보유 20과 맞춤, 규칙·VWAP·Edge 합산). 롤백: 6
 ENABLE_SPREAD_GATE = True  # [2026-11-04] 사용자 결정(기본 안전장치 켜기, 434480 같은 3체결/분 종목). 롤백: False
 MAX_ENTRY_SPREAD_TICKS = 2
 # [2026-11-11] 호가단위 비용 게이트: 호가단위 / 현재가 x 100 > TICK_COST_MAX_PCT 이면 신규 매수 차단 (r005 _021, 스프레드보다 먼저 판정).
