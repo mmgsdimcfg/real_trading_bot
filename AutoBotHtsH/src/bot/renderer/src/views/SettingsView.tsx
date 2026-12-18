@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-18] type=feat - (user 2026-12-18) 고급: 전체 설정값 - each key with its description (r001 comment), the search looks in it
+ *   too; a trade reason double-clicked in 매매 결과 opens the section at its key (store settingsFocus). New 고급: 적응형 청산 엔진 - the
+ *   r024 engine fields of each method (field + description + default / effective), saved as EXIT_ / EDGE_EXIT_ / VWAP_EXIT_ENGINE_CONFIG
  * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
  *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-09] type=feat - (user 2026-12-09: 설정 창과 제어 창의 중복 정리) 운용 시간: 자동매매 시간 (ENABLE_NXT_TRADING) is no longer
@@ -35,7 +38,7 @@
  *   Post-close job: one start time per mode (postcloseTimeRegular 15:40 / postcloseTime 20:10); the collector line shows its window
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { peek, put } from '../dataCache';
 import type { Settings } from '../../../shared/types';
@@ -61,7 +64,7 @@ import {
   type NxtMethod,
   type SchemaDoc,
 } from '../../../shared/control';
-import { EditorActions, useValueEditing, ValuesEditor, type EditItem } from '../components/ValuesEditor';
+import { EditorActions, focusValueRow, useValueEditing, ValuesEditor, type EditItem } from '../components/ValuesEditor';
 import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from '../components/useColWidths';
 
 export function SettingsView() {
@@ -881,18 +884,45 @@ function NxtSection() {
   );
 }
 
-/** "고급: 전체 설정값" - every editable r001 constant (`schema --all`), collapsed by default */
+/** "고급: 전체 설정값" - every editable r001 constant (`schema --all`), collapsed by default. [2026-12-18] each key with its
+ *  description (r001 comment), the search also looks in it; "고급: 적응형 청산 엔진" - the r024 engine fields per method (user
+ *  2026-12-18). A trade reason double-clicked in 매매 결과 (store settingsFocus) opens the section and scrolls to its setting */
+/** [2026-12-18] the last settingsFocus request handled */
+let consumedFocus = 0;
+
 function AdvancedValues() {
   const connected = useStore((s) => s.status.conn === 'connected');
   const historyRev = useStore((s) => s.historyRev);
+  const focus = useStore((s) => s.settingsFocus);
   const [open, setOpen] = useState(false);
+  const [engOpen, setEngOpen] = useState(false);
   const [doc, setDoc] = useState<SchemaDoc | null>(null);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const [onlyOverride, setOnlyOverride] = useState(false);
+  const [rev, setRev] = useState(0);
+  /** the key to scroll to once its row is on screen */
+  const [want, setWant] = useState<string | null>(null);
+  const [engWant, setEngWant] = useState<{ strategy: EngineStrat; field: string; n: number } | null>(null);
 
   useEffect(() => {
-    if (!open || !connected) return;
+    if (!focus || focus.n <= consumedFocus) return; // a window opened again later does not jump to an old request
+    consumedFocus = focus.n;
+    const t = focus.target;
+    if (t.kind === 'key') {
+      setOpen(true);
+      setOnlyOverride(false);
+      setQ(t.key);
+      setWant(t.key);
+    } else {
+      setEngOpen(true);
+      setEngWant({ strategy: t.strategy, field: t.field, n: focus.n });
+    }
+  }, [focus]);
+
+  const loading = open || engOpen;
+  useEffect(() => {
+    if (!loading || !connected) return;
     let alive = true;
     // [2026-11-18] the last list (dataCache) is shown while the fresh one loads (each read starts Python on the server)
     const kept = peek<SchemaDoc>('settings:schema');
@@ -908,7 +938,7 @@ function AdvancedValues() {
     return () => {
       alive = false;
     };
-  }, [open, connected, historyRev]);
+  }, [loading, connected, historyRev, rev]);
 
   // [2026-12-09] the control tab / 운용 시간 keys are read-only here (their own screens confirm, lock while r003 runs, keep the hours whole)
   const all: EditItem[] = useMemo(
@@ -921,38 +951,294 @@ function AdvancedValues() {
   );
   const items = useMemo(() => {
     const words = q.trim().toUpperCase().split(/\s+/).filter(Boolean);
-    return all.filter((k) => (!onlyOverride || k.has_override) && words.every((w) => k.key.includes(w)));
+    const exact = all.find((k) => k.key === q.trim());
+    if (exact) return [exact];
+    return all.filter((k) => (!onlyOverride || k.has_override) && words.every((w) => k.key.includes(w) || (k.doc || '').toUpperCase().includes(w)));
   }, [all, q, onlyOverride]);
   const ed = useValueEditing(all);
   const shown = items.slice(0, 200);
 
+  useEffect(() => {
+    if (!want || !open || !shown.some((k) => k.key === want)) return;
+    const key = want;
+    setWant(null);
+    setTimeout(() => {
+      focusValueRow(key);
+      const row = document.getElementById(`vrow-${key}`);
+      row?.classList.add('flash');
+      setTimeout(() => row?.classList.remove('flash'), 1600);
+    }, 80);
+  }, [want, open, shown]);
+
+  const missing = want && doc && !all.some((k) => k.key === want) ? want : '';
+
+  return (
+    <>
+      <section>
+        <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+          <summary>
+            <h3 className="inline">고급: 전체 설정값 (r001 상수{doc ? ` ${doc.keys.length}개` : ''})</h3>
+          </summary>
+          {!connected && <p className="muted">서버에 연결되어 있을 때만 볼 수 있습니다.</p>}
+          {connected && (
+            <>
+              <div className="actions">
+                <input className="search" placeholder="키 또는 설명 검색 (예: PROFIT LOCK, 손절)" value={q} onChange={(e) => setQ(e.target.value)} />
+                <label className="check">
+                  <input type="checkbox" checked={onlyOverride} onChange={(e) => setOnlyOverride(e.target.checked)} /> 오버라이드된 키만
+                </label>
+                <span className="muted small">
+                  {items.length}개{items.length > shown.length ? ` 중 ${shown.length}개 표시 - 검색어로 좁히세요` : ''} {err}
+                </span>
+              </div>
+              {missing && <p className="err-text small">{missing}: 이 서버의 설정 목록에 없는 키입니다 (서버 AutoBot 업데이트 필요).</p>}
+              {(doc?.errors?.length || 0) > 0 && <p className="err-text small">{doc!.errors!.join(' / ')}</p>}
+              <div className="adv-table">
+                <ValuesEditor items={shown} ed={ed} disabled={!connected} />
+              </div>
+              <EditorActions ed={ed} disabled={!connected} />
+              <p className="muted small">
+                값은 서버 <code>{doc?.overrides_file || 'runtime/config/live_overrides.json'}</code>에 저장되고, r003을 재시작해야 반영됩니다. 매매 방식 · 매매 시간 · 청산 방식 ·
+                실제 주문 한도처럼 제어 탭(또는 위 운용 시간)에서 확인 창과 함께 바꾸는 키는 여기서 읽기 전용입니다. 퍼센트 상수(*_PCT)는 비율로
+                입력합니다 (0.004 = 0.4%).
+              </p>
+            </>
+          )}
+        </details>
+      </section>
+      <EngineValues
+        open={engOpen}
+        setOpen={setEngOpen}
+        doc={doc}
+        connected={connected}
+        err={err}
+        want={engWant}
+        onSaved={() => setRev((n) => n + 1)}
+        openKey={(key) => {
+          setOpen(true);
+          setOnlyOverride(false);
+          setQ(key);
+          setWant(key);
+        }}
+      />
+    </>
+  );
+}
+
+type EngineStrat = 'rule' | 'edge' | 'vwap';
+const ENGINE_STRATS: EngineStrat[] = ['rule', 'edge', 'vwap'];
+const ENGINE_STRAT_KO: Record<EngineStrat, string> = { rule: '규칙 매매', edge: 'Edge AI', vwap: 'VWAP' };
+
+const engineText = (v: unknown) => (v === undefined || v === null ? '' : String(v));
+
+/** "고급: 적응형 청산 엔진" (user 2026-12-18: r001 상수 외의 설정값) - the r024 ExitConfig fields of one method: field name + what it
+ *  does + default / effective, a box per field; saved as the method's r001 dict (EXIT_ENGINE_CONFIG / EDGE_ / VWAP_EXIT_ENGINE_CONFIG,
+ *  r016 set checks it with r024). An empty box = the default (the field is left out of the dict). Fields an r001 key decides are
+ *  read-only here with a link to that key */
+function EngineValues({ open, setOpen, doc, connected, err, want, onSaved, openKey }: {
+  open: boolean;
+  setOpen: (v: boolean) => void;
+  doc: SchemaDoc | null;
+  connected: boolean;
+  err: string;
+  want: { strategy: EngineStrat; field: string; n: number } | null;
+  onSaved: () => void;
+  openKey: (key: string) => void;
+}) {
+  const bumpHistory = useStore((s) => s.bumpHistory);
+  const [strat, setStrat] = useState<EngineStrat>('vwap');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState('');
+  const [saving, setSaving] = useState(false);
+  const eng = doc?.engine;
+  const st = eng?.strategies?.[strat];
+  const fields = eng?.fields || [];
+
+  useEffect(() => {
+    if (!want) return;
+    setStrat(want.strategy);
+    setDrafts({});
+    setMsg('');
+  }, [want]);
+  useEffect(() => {
+    if (!want || !open || !fields.length || strat !== want.strategy) return;
+    const id = setTimeout(() => {
+      const row = document.getElementById(`erow-${want.field}`);
+      if (!row) return;
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      row.classList.add('flash');
+      setTimeout(() => row.classList.remove('flash'), 1600);
+      const box = row.querySelector<HTMLInputElement | HTMLSelectElement>('input, select');
+      if (box && !box.disabled) setTimeout(() => box.focus(), 250);
+    }, 80);
+    return () => clearTimeout(id);
+  }, [want, open, fields.length, strat]);
+
+  const stored = st?.overrides || {};
+  const textOf = (f: string) => (f in drafts ? drafts[f] : engineText(stored[f]));
+  const parse = (f: (typeof fields)[number], text: string): { ok: true; value?: unknown } | { ok: false; error: string } => {
+    const s = text.trim();
+    if (!s) return { ok: true };
+    if (f.type === 'str') return f.choices && !f.choices.includes(s) ? { ok: false, error: `${f.choices.join(' / ')} 중 하나` } : { ok: true, value: s };
+    if (f.type === 'bool') return s === 'true' || s === 'false' ? { ok: true, value: s === 'true' } : { ok: false, error: 'true / false' };
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0) return { ok: false, error: '0 이상의 숫자' };
+    if (f.type === 'int' && !Number.isInteger(n)) return { ok: false, error: '정수' };
+    return { ok: true, value: n };
+  };
+  const errors: Record<string, string> = {};
+  for (const f of fields) {
+    if (!(f.field in drafts)) continue;
+    const p = parse(f, drafts[f.field]);
+    if (!p.ok) errors[f.field] = p.error;
+  }
+  const changed = Object.keys(drafts).filter((f) => drafts[f].trim() !== engineText(stored[f]));
+
+  async function save() {
+    if (!st || Object.keys(errors).length || !changed.length) return;
+    const next: Record<string, unknown> = { ...stored };
+    for (const f of fields) {
+      if (!(f.field in drafts)) continue;
+      const p = parse(f, drafts[f.field]);
+      if (p.ok && p.value !== undefined) next[f.field] = p.value;
+      else delete next[f.field];
+    }
+    setSaving(true);
+    setMsg('저장 중…');
+    const r = Object.keys(next).length ? await window.api.ctlSet({ [st.key]: next }) : await window.api.ctlUnset([st.key]);
+    setSaving(false);
+    const rej = (r.data as { rejected?: Record<string, string> } | undefined)?.rejected?.[st.key];
+    if (!r.ok || rej) {
+      setMsg(`저장 실패: ${rej || r.error || '알 수 없는 오류'}`);
+      return;
+    }
+    setDrafts({});
+    setMsg(`${st.key} 저장됨 - r003을 재시작해야 반영됩니다.`);
+    bumpHistory();
+    onSaved();
+  }
+
+  const groups: string[] = [];
+  for (const f of fields) if (!groups.includes(f.group)) groups.push(f.group);
+
   return (
     <section>
-      <details onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
         <summary>
-          <h3 className="inline">고급: 전체 설정값 (r001 상수{doc ? ` ${doc.keys.length}개` : ''})</h3>
+          <h3 className="inline">고급: 적응형 청산 엔진 (r024 · r001 상수 외 설정값)</h3>
         </summary>
         {!connected && <p className="muted">서버에 연결되어 있을 때만 볼 수 있습니다.</p>}
         {connected && (
           <>
             <div className="actions">
-              <input className="search" placeholder="키 검색 (예: PROFIT LOCK)" value={q} onChange={(e) => setQ(e.target.value)} />
-              <label className="check">
-                <input type="checkbox" checked={onlyOverride} onChange={(e) => setOnlyOverride(e.target.checked)} /> 오버라이드된 키만
-              </label>
+              <div className="seg">
+                {ENGINE_STRATS.map((s) => (
+                  <button type="button" key={s} className={strat === s ? 'on' : ''} aria-pressed={strat === s} onClick={() => (setStrat(s), setDrafts({}), setMsg(''))}>
+                    {ENGINE_STRAT_KO[s]}
+                  </button>
+                ))}
+              </div>
               <span className="muted small">
-                {items.length}개{items.length > shown.length ? ` 중 ${shown.length}개 표시 - 검색어로 좁히세요` : ''} {err}
+                저장 키 <code>{st?.key || '-'}</code> {err}
               </span>
             </div>
-            {(doc?.errors?.length || 0) > 0 && <p className="err-text small">{doc!.errors!.join(' / ')}</p>}
-            <div className="adv-table">
-              <ValuesEditor items={shown} ed={ed} disabled={!connected} />
+            {doc && !eng && <p className="err-text small">이 서버는 엔진 설정 목록을 보내지 않습니다 - 서버의 AutoBot 을 업데이트하세요.</p>}
+            {(eng?.error || st?.error) && <p className="err-text small">{eng?.error || st?.error}</p>}
+            {st && (
+              <div className="adv-table">
+                <table className="values edit engine">
+                  <tbody>
+                    {groups.map((g) => (
+                      <Fragment key={g}>
+                        <tr className="egroup">
+                          <td colSpan={3}>{g}</td>
+                        </tr>
+                        {fields
+                          .filter((f) => f.group === g)
+                          .map((f) => {
+                            const r001Key = st.r001_fields[f.field];
+                            const has = f.field in stored;
+                            const e = errors[f.field];
+                            const isChanged = changed.includes(f.field);
+                            return (
+                              <Fragment key={f.field}>
+                                <tr id={`erow-${f.field}`} className={`${e ? 'verr-row' : ''} ${isChanged ? 'changed' : ''} ${r001Key ? 'readonly' : ''}`}>
+                                  <td>
+                                    <div className="vk mono">{f.field}</div>
+                                    <div className="vdoc">{f.doc}</div>
+                                    <div className="vb">
+                                      기본 {engineText(f.default)} · 현재 {engineText(st.effective?.[f.field])}
+                                      {has && <b> · 저장값 {engineText(stored[f.field])}</b>}
+                                      {r001Key && (
+                                        <>
+                                          {' · '}
+                                          <button type="button" className="linklike" onClick={() => openKey(r001Key)} title="고급: 전체 설정값에서 이 키를 엽니다">
+                                            {r001Key}
+                                          </button>
+                                          {' 로 설정'}
+                                        </>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="vw">
+                                    {r001Key ? null : f.choices ? (
+                                      <select disabled={!connected || saving} value={textOf(f.field)} onChange={(ev) => setDrafts((d) => ({ ...d, [f.field]: ev.target.value }))}>
+                                        <option value="">(기본 {engineText(f.default)})</option>
+                                        {f.choices.map((c) => (
+                                          <option key={c} value={c}>
+                                            {c}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ) : (
+                                      <div className="vinput">
+                                        <input
+                                          className="mono"
+                                          spellCheck={false}
+                                          disabled={!connected || saving}
+                                          placeholder={engineText(f.default)}
+                                          inputMode={f.type === 'str' ? 'text' : 'decimal'}
+                                          value={textOf(f.field)}
+                                          onChange={(ev) => setDrafts((d) => ({ ...d, [f.field]: ev.target.value }))}
+                                        />
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="va">
+                                    {!r001Key && (has || f.field in drafts) && (
+                                      <button className="mini" disabled={!connected || saving} onClick={() => setDrafts((d) => ({ ...d, [f.field]: '' }))} title="저장값을 지우고 기본값으로">
+                                        기본값
+                                      </button>
+                                    )}
+                                  </td>
+                                </tr>
+                                {e && (
+                                  <tr className="verr">
+                                    <td colSpan={3}>{e}</td>
+                                  </tr>
+                                )}
+                              </Fragment>
+                            );
+                          })}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="actions">
+              <button className="primary" disabled={!connected || saving || !changed.length || Object.keys(errors).length > 0} onClick={() => void save()}>
+                저장{changed.length ? ` (${changed.length})` : ''}
+              </button>
+              <button disabled={saving || !Object.keys(drafts).length} onClick={() => (setDrafts({}), setMsg(''))}>
+                취소
+              </button>
+              <span className="small">{msg}</span>
             </div>
-            <EditorActions ed={ed} disabled={!connected} />
             <p className="muted small">
-              값은 서버 <code>{doc?.overrides_file || 'runtime/config/live_overrides.json'}</code>에 저장되고, r003을 재시작해야 반영됩니다. 매매 방식 · 매매 시간 · 청산 방식 ·
-              실제 주문 한도처럼 제어 탭(또는 위 운용 시간)에서 확인 창과 함께 바꾸는 키는 여기서 읽기 전용입니다. 퍼센트 상수(*_PCT)는 비율로
-              입력합니다 (0.004 = 0.4%).
+              빈 칸 = 엔진 기본값. 저장하면 서버 <code>live_overrides.json</code>의 <code>{st?.key || '*_EXIT_ENGINE_CONFIG'}</code>에 바뀐 필드만 들어가고(r016 이 r024 로
+              검사), r003을 재시작해야 반영됩니다. 익절 사다리 · 손절 폭 최소/최대(및 VWAP 시간 청산)는 r001 키(<code>*_ADAPTIVE_*</code>)가 정하므로 링크를 눌러
+              전체 설정값에서 바꿉니다. 퍼센트 필드는 % 숫자로 입력합니다 (1.5 = 1.5%).
             </p>
           </>
         )}

@@ -408,6 +408,49 @@ class TimeExitsOff(unittest.TestCase):
             self.assertEqual((c.time_stop_min, c.max_hold_min), (20.0, 60.0), strat)
 
 
+class StrategyEngineDicts(unittest.TestCase):
+    """[2026-12-18] EDGE_ / VWAP_EXIT_ENGINE_CONFIG: per-strategy field overrides, checked by coerce_engine_values"""
+
+    def _cfg(self, **extra):
+        import types
+        import r001_define_config as r001
+        base = {k: getattr(r001, k) for k in dir(r001) if "_ADAPTIVE_" in k}
+        return types.SimpleNamespace(**{**base, **extra})
+
+    def test_dict_applies_to_its_strategy_only(self):
+        cfg = self._cfg(VWAP_EXIT_ENGINE_CONFIG={"trail_arm_pct": 2, "be_arm_pct": 1.4}, EDGE_EXIT_ENGINE_CONFIG={})
+        v = ax.adaptive_exit_config_for("vwap", cfg)
+        self.assertEqual((v.trail_arm_pct, v.be_arm_pct), (2.0, 1.4))
+        self.assertIsInstance(v.trail_arm_pct, float)
+        self.assertEqual(ax.adaptive_exit_config_for("edge", cfg).trail_arm_pct, 1.5)
+
+    def test_r001_scalar_keys_win(self):
+        cfg = self._cfg(VWAP_EXIT_ENGINE_CONFIG={"max_hold_min": 90, "sl_min_pct": 0.5})
+        v = ax.adaptive_exit_config_for("vwap", cfg)
+        self.assertEqual(v.max_hold_min, 0.0)                 # VWAP_ADAPTIVE_MAX_HOLD_MIN
+        self.assertEqual(v.sl_min_pct, 1.2)                   # VWAP_ADAPTIVE_SL_MIN_PCT
+
+    def test_bad_dict_falls_back_for_edge(self):
+        v = ax.adaptive_exit_config_for("edge", self._cfg(EDGE_EXIT_ENGINE_CONFIG={"nope": 1}))
+        self.assertEqual(v.trail_arm_pct, 1.5)
+
+    def test_coerce(self):
+        self.assertEqual(ax.coerce_engine_values({"w_min_ticks": 4.0, "force_start": "15:10"}), {"w_min_ticks": 4, "force_start": "15:10"})
+        for bad in ({"x": 1}, {"tp_ratios": 1}, {"w1_base": "a"}, {"w1_base": -1}, {"w1_base": 3.0}, {"ai_mode": "on"},
+                    {"force_start": "1510"}, {"w_min_ticks": 1.5}, {"use_obi": 1}):
+            with self.assertRaises(ValueError, msg=bad):
+                ax.coerce_engine_values(bad)
+
+    def test_schema_lists_documented_fields(self):
+        s = ax.engine_schema(self._cfg(VWAP_EXIT_ENGINE_CONFIG={"be_arm_pct": 1.4}))
+        names = [f["field"] for f in s["fields"]]
+        self.assertIn("trail_arm_pct", names)
+        self.assertTrue(all(f["doc"] for f in s["fields"]))
+        self.assertEqual(s["strategies"]["vwap"]["effective"]["be_arm_pct"], 1.4)
+        self.assertEqual(s["strategies"]["vwap"]["r001_fields"]["max_hold_min"], "VWAP_ADAPTIVE_MAX_HOLD_MIN")
+        self.assertNotIn("max_hold_min", s["strategies"]["edge"]["r001_fields"])
+
+
 class OperatingModes(unittest.TestCase):
     def test_dead_data_no_price_signals_but_force_exit(self):
         h = Harness()

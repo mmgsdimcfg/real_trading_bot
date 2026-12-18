@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-18] type=feat owner=copilot
+#     summary: (사용자 2026-12-18 "r001 이외의 다른 설정값들도 설정") EDGE_EXIT_ENGINE_CONFIG / VWAP_EXIT_ENGINE_CONFIG 신설 -
+#       Edge AI / VWAP 적응형 청산 엔진(r024 ExitConfig) 필드 덮어쓰기 (규칙 매매의 EXIT_ENGINE_CONFIG 와 같은 형식). 기본 {} = 변화 없음
+#     impact: live (r003 재시작 후, 값을 넣었을 때만)
+#     compatibility: backward
 # - [2026-12-18] type=fix owner=copilot
 #     summary: (사용자 2026-12-18) VWAP_ADAPTIVE_TIME_STOP_MIN / VWAP_ADAPTIVE_MAX_HOLD_MIN 신설 (기본 0 = 끔) - 적응형 청산 엔진의
 #       20분 TIME_STOP / 60분 MAX_HOLD 가 VWAP 보유분을 신호가 살아 있는데 팔고 3분 쿨다운 뒤 더 비싸게 다시 사던 것을 막음
@@ -2641,7 +2646,12 @@ EDGE_LIVE_REQUIRE_PROMOTED = True
 # - 끄기: r016 set EXIT_ENGINE_MODE=off 후 r003 재시작.
 # =============================================================================
 EXIT_ENGINE_MODE = "live"           # "off" | "shadow" | "live" (live = AUTO_SELL_MODE "all" 의 매도를 엔진이 판정)
-EXIT_ENGINE_CONFIG: dict = {}       # ExitConfig 필드 덮어쓰기 (예: {"pnl_basis": "net", "trail_arm_pct": 1.5})
+EXIT_ENGINE_CONFIG: dict = {}       # 규칙 매매 적응형 청산 엔진(r024 ExitConfig) 필드 덮어쓰기 (예: {"pnl_basis": "net", "trail_arm_pct": 1.5})
+# [2026-12-18] (사용자 2026-12-18) Edge AI / VWAP 의 적응형 청산 엔진 필드 덮어쓰기 - 같은 형식 (소문자 필드명: 값, 스칼라만).
+#   익절 사다리 · 손절 폭은 아래 {EDGE|VWAP}_ADAPTIVE_* 키, VWAP 시간 청산은 VWAP_ADAPTIVE_TIME_STOP_MIN / _MAX_HOLD_MIN 이 정한다.
+#   앱: 설정 > 고급: 적응형 청산 엔진. r016 set 이 r024 ExitConfig 로 검사한다. 롤백: r016 unset <키>
+EDGE_EXIT_ENGINE_CONFIG: dict = {}  # Edge AI 적응형 청산 엔진 필드 덮어쓰기 (예: {"trail_arm_pct": 1.2})
+VWAP_EXIT_ENGINE_CONFIG: dict = {}  # VWAP 적응형 청산 엔진 필드 덮어쓰기 (예: {"be_arm_pct": 1.5})
 
 # =============================================================================
 # [2026-12-17] 방식별(규칙 · Edge AI · VWAP) 독립 적응형 청산 · 추가 기준 · 주문 한도 · 매도 설정

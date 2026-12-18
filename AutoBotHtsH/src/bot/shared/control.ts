@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-18] type=feat - SchemaKey.doc (the r001 source comment of the key), SchemaDoc.engine (`schema --all`: the adaptive exit
+ *   engine fields with their description, per method the r001 dict key, stored overrides and effective values) (user 2026-12-18)
  * - [2026-12-13] type=fix - (Codex 19th re-review) stopOutcome: stopped only with proof (running false, the service readable and
  *   inactive / failed, nothing outside it, no auto-restart); a status without that proof is not known; auto-restart counts as up;
  *   knownStopped = that proof
@@ -273,6 +275,34 @@ export interface SchemaKey {
   pending: boolean;
   /** conditions.values_meta only - absent in `schema` (every schema key is editable) */
   editable?: boolean;
+  /** [2026-12-18] what the key is (r001 source comment); absent on an older server */
+  doc?: string;
+}
+
+/** [2026-12-18] one adaptive exit engine field (r024 EXIT_FIELD_DOCS) */
+export interface EngineField {
+  field: string;
+  group: string;
+  doc: string;
+  default: unknown;
+  type: 'bool' | 'int' | 'float' | 'str';
+  choices?: string[];
+}
+
+/** [2026-12-18] one method of the engine: its r001 dict key, the stored field overrides, the effective values; r001_fields = the
+ *  fields an r001 scalar key decides (not settable in the dict) */
+export interface EngineStrategy {
+  key: string;
+  overrides: Record<string, unknown>;
+  r001_fields: Record<string, string>;
+  effective?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface EngineSchema {
+  fields?: EngineField[];
+  strategies?: Partial<Record<'rule' | 'edge' | 'vwap', EngineStrategy>>;
+  error?: string;
 }
 
 export interface SchemaDoc {
@@ -280,6 +310,8 @@ export interface SchemaDoc {
   overrides_file?: string;
   errors?: string[];
   keys: SchemaKey[];
+  /** [2026-12-18] `schema --all` only, absent on an older server */
+  engine?: EngineSchema | null;
 }
 
 export interface SetResult {

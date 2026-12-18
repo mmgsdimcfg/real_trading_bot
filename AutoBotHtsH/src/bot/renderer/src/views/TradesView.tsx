@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-18] type=feat - (user 2026-12-18) 사유: the reason code with a Korean description line under it (shared/reasonDoc); a double
+ *   click on it opens 설정 at the setting that decides it (focusSetting; the tooltip names the setting)
  * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
  *   without its running field beside reported running values is the running bot's, as the cards / the summary (was !!status.running)
  * - [2026-12-08] type=fix - VWAP bands: the sell is matched to a signal row up to 15 min before the buy fill (was 5 - a resting
@@ -52,6 +54,7 @@ import { liveBlocks, liveNotes, runNotes, runStartMs, unitInfos } from '../../..
 import { blockReasonKo, blockShortKo } from '../../../shared/strategyEvents';
 import { completedTradeRows, hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 import { tradesRowsCsv } from '../../../shared/csvExport';
+import { reasonDoc, targetLabel } from '../../../shared/reasonDoc';
 
 /** how often a range that contains the live day is read again */
 const RANGE_REFRESH_MS = 15000;
@@ -162,6 +165,8 @@ export function TradesView() {
   const conditions = useStore((s) => s.conditions);
   const select = useStore((s) => s.select);
   const setTab = useStore((s) => s.setTab);
+  const focusSetting = useStore((s) => s.focusSetting);
+  const sellConds = useStore((s) => s.conditions);
   const net = useStore((s) => s.feesIncluded);
   const setNet = useStore((s) => s.setFeesIncluded);
   const status = useStore((s) => s.status);
@@ -757,7 +762,20 @@ export function TradesView() {
                 <td className="num">{fmtInt(t.qty)}</td>
                 <td className={`num ${t.side === 'BUY' ? 'gain' : 'loss'}`}>{fmtInt(fillAmount(t))}</td>
                 <td>{t.side === 'SELL' && !t.paper ? sellLabel(t) : ''}</td>
-                <td className="reason">{t.reason}</td>
+                {(() => {
+                  const rd = reasonDoc(t.reason, strategyOfTrade(t), sellConds);
+                  const tg = rd?.targets[0];
+                  return (
+                    <td
+                      className={`reason${tg ? ' has-setting' : ''}`}
+                      title={rd ? [t.reason, rd.text, tg ? `더블클릭: 설정 열기 - ${rd.targets.map(targetLabel).join(', ')}` : ''].filter(Boolean).join('\n') : undefined}
+                      onDoubleClick={tg ? (e) => { e.stopPropagation(); focusSetting(tg); } : undefined}
+                    >
+                      <span className="mono">{t.reason}</span>
+                      {rd && <div className="reason-doc">{rd.text}</div>}
+                    </td>
+                  );
+                })()}
                 <td className={`num ${pnlClass(t.pnlKrw)}`}>{t.side === 'SELL' ? fmtKrw(t.pnlKrw) : ''}</td>
                 <td className={`num ${pnlClass(t.pnlPct)}`}>{t.side === 'SELL' ? fmtPct(t.pnlPct) : ''}</td>
               </ColTr>
