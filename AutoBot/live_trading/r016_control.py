@@ -53,6 +53,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-18] type=change owner=copilot
+    summary: (사용자 2026-12-18) VWAP_LIVE_RANGES VWAP_LIVE_MAX_POSITIONS 1..5 -> 1..20 (Edge AI 실제 동시 보유는 1..5 유지).
+      VWAP 매수에도 공통 조건 _008(MAX_OPEN_POSITIONS, 규칙 매매와 함께 셈)이 걸리므로 실제 동시 보유는 둘 중 작은 값.
+    impact: live (set 허용 범위만; 값은 r016 set 후 r003 재시작 시 적용)
+    compatibility: backward-compatible
 - [2026-12-14] type=feat owner=claude
     summary: (사용자 2026-12-14) watchlist get selection.swing - g065 스윙 선별(_D_swing_picks.txt)을 scan_date 이전 최근
       SWING_KEEP_DAYS(20)개 데이터 날짜 폴더에서 모아 최신 선별 순(같은 종목은 가장 최근 1개) [{code, name, picked}]. 파일이 하나도
@@ -766,7 +771,7 @@ def validate_edge_live(accepted: dict, overrides: dict, paths: ControlPaths) -> 
 # [2026-11-27] VWAP trade live orders (r001 VWAP_TRADE_LIVE_ORDERS): the ranges of its limits / exits and what switching it on needs
 VWAP_LIVE_RANGES = {
     "VWAP_LIVE_ORDER_KRW": (10_000, 1_000_000),
-    "VWAP_LIVE_MAX_POSITIONS": (1, 5),
+    "VWAP_LIVE_MAX_POSITIONS": (1, 20),         # [2026-12-18] user: 5 -> 20 (Edge AI live stays 1..5; MAX_OPEN_POSITIONS still caps the total)
     "VWAP_LIVE_MAX_ENTRIES_PER_DAY": (1, 50),   # [2026-12-18] user: 20 -> 50 (Edge AI live stays 1..20)
     "VWAP_LIVE_DAILY_LOSS_KRW": (1_000, 1_000_000),
     "VWAP_LIVE_UNFILLED_CANCEL_SECONDS": (5, 300),

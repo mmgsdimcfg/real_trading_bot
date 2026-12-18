@@ -385,7 +385,7 @@ class ControlRulesTest(unittest.TestCase):
         self.assertEqual(r016.validate_vwap_live({"VWAP_TRADE_MODE": "off", "VWAP_TRADE_LIVE_ORDERS": False}, dict(on)), {})
         self.assertIn("VWAP_AUTO_SELL_MODE", r016.validate_vwap_live({"VWAP_AUTO_SELL_MODE": "off"}, dict(on)))
         # ranges (0 = extra bound disabled, negative is rejected)
-        bad = r016.validate_vwap_live({"VWAP_LIVE_ORDER_KRW": 5, "VWAP_LIVE_MAX_POSITIONS": 9, "VWAP_TRADE_SL_PCT": -1.0, "VWAP_TRADE_TP_PCT": 3.0}, {})
+        bad = r016.validate_vwap_live({"VWAP_LIVE_ORDER_KRW": 5, "VWAP_LIVE_MAX_POSITIONS": 21, "VWAP_TRADE_SL_PCT": -1.0, "VWAP_TRADE_TP_PCT": 3.0}, {})
         self.assertEqual(sorted(bad), ["VWAP_LIVE_MAX_POSITIONS", "VWAP_LIVE_ORDER_KRW", "VWAP_TRADE_SL_PCT"])
         ok, rej = r016.validate_assignments({"VWAP_TRADE_MODE": "live"})
         self.assertIn("off / paper", rej["VWAP_TRADE_MODE"])

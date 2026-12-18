@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-18] type=change owner=copilot - (user) limitRangeFor: VWAP live 동시 보유 1..20 (server r016 VWAP_LIVE_RANGES), 하루 횟수 1..50;
+ *   Edge AI live keeps 1..5 / 1..20
  * - [2026-12-12] type=feat - (user) Edge AI paper fixed tp / sl (server r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT, default +6 / -3.5):
  *   both keys in the Edge AI settings, paperFixedExitText (status label differs from the model label, no trailing)
  * - [2026-12-12] type=feat - (user) Edge AI paper trailing exits (server r022 / r001 EDGE_PAPER_TRAIL_*): exit reason trail, EXIT
@@ -1042,6 +1044,9 @@ export function limitRangeFor(strategy: ControlStrategy, live: boolean, kind: Ed
     if (kind === 'entries') return [1, 200];
     return [1_000, 5_000_000];
   }
+  // [2026-12-18] (user) VWAP live 하루 횟수 up to 50, 동시 보유 up to 20 (r016 VWAP_LIVE_RANGES); Edge AI live stays 1..20 / 1..5
+  if (strategy === 'vwap' && kind === 'entries') return [1, 50];
+  if (strategy === 'vwap' && kind === 'positions') return [1, 20];
   return EDGE_LIVE_LIMIT_RANGE[kind];
 }
 

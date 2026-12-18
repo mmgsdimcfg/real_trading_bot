@@ -708,7 +708,8 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (2026-12-14 재검토 39) AutoBotHtsH 1.1.69_004: 연결된 채 SSH 설정을 저장하면(대상이 바뀜) 재접속 전까지 원격 클라이언트가 고정
   쓰기(감시목록 저장 / 스케줄러 작업 등)를 모두 "SSH 설정이 바뀌었습니다 - 다시 연결한 뒤 실행하세요" 로 거부하고(읽기와 r003 stop 은
   보냄), 상태줄에 표시가 이전 호스트 기준임을 알린다. 서버 변경 없음.
-  한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..5) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..20) /
+  한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..20, 2026-12-18 사용자 결정 5 -> 20; 규칙 매매와 함께 세는
+  `MAX_OPEN_POSITIONS` 도 VWAP 매수를 막는다) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..50, 2026-12-18 20 -> 50) /
   `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.
 - (2026-12-03) VWAP 지정가 대기 매수: `VWAP_ENTRY_LIMIT_OFFSET_PCT`(float %, 0..3, 기본 0 = 종전대로 바로 매수) /
