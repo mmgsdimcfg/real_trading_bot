@@ -201,9 +201,9 @@ class ExitConfig:
     be_confirm_s: float = 3.0
     regime_tighten_peak_min_pct: float = 2.0
     regime_tighten_floor_pct: float = 0.5
-    time_stop_min: float = 20.0
-    time_stop_peak_max_pct: float = 1.0
-    time_stop_pnl_max_pct: float = 0.3
+    time_stop_min: float = 60.0 # 보유 60분
+    time_stop_peak_max_pct: float = 2.0 # 보유 중 최고 수익률이 2% 미만이면 시간제한 청산을 하지 않음
+    time_stop_pnl_max_pct: float = 0.3 # 현재 수익률이 0.3% 미만이면 시간제한 청산을 함
     max_hold_min: float = 60.0
     # edge ai
     ai_mode: str = "shadow"               # "off" | "shadow" | "live"
