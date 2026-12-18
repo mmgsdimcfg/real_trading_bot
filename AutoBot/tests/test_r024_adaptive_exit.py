@@ -385,6 +385,29 @@ class StopLossTests(unittest.TestCase):
         self.assertEqual(it.kind, "MAX_HOLD")
 
 
+class TimeExitsOff(unittest.TestCase):
+    """[2026-12-18] time_stop_min / max_hold_min <= 0 = that time exit is off; VWAP reads r001 VWAP_ADAPTIVE_*_MIN (0 = off)"""
+
+    def test_zero_turns_both_time_exits_off(self):
+        h = Harness(cfg=replace(GROSS, time_stop_min=0.0, max_hold_min=0.0))
+        prices = [9980, 10020, 10060, 10000, 10040, 9990]
+        for i, sec in enumerate(range(30, 4 * 3600, 30)):
+            self.assertIsNone(h.at(sec, prices[i % len(prices)]), sec)
+
+    def test_vwap_config_reads_r001_minutes(self):
+        import types
+        import r001_define_config as r001
+        base = {k: getattr(r001, k) for k in dir(r001) if k.startswith("VWAP_ADAPTIVE_")}
+        cfg = ax.adaptive_exit_config_for("vwap", types.SimpleNamespace(**base))
+        self.assertEqual((cfg.time_stop_min, cfg.max_hold_min), (0.0, 0.0))          # r001 default: off
+        cfg = ax.adaptive_exit_config_for("vwap", types.SimpleNamespace(**{**base, "VWAP_ADAPTIVE_TIME_STOP_MIN": 20,
+                                                                            "VWAP_ADAPTIVE_MAX_HOLD_MIN": 60}))
+        self.assertEqual((cfg.time_stop_min, cfg.max_hold_min), (20.0, 60.0))        # rollback values
+        for strat in ("rule", "edge"):                                                 # unchanged
+            c = ax.adaptive_exit_config_for(strat)
+            self.assertEqual((c.time_stop_min, c.max_hold_min), (20.0, 60.0), strat)
+
+
 class OperatingModes(unittest.TestCase):
     def test_dead_data_no_price_signals_but_force_exit(self):
         h = Harness()

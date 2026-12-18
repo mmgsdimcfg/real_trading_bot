@@ -24,6 +24,13 @@ on_submitted / on_fill / on_order_closed. Stage flags (ladder step, trail stage)
 rejected submission is simply re-evaluated on the next step.
 
 Update log (append only):
+- [2026-12-18] type=fix owner=copilot
+    summary: (사용자 2026-12-18, 제일기획 VWAP 실전 12:02 매수 -> 13:04 시장가 매도 -> 13:08 더 비싸게 재매수) 시간 청산
+      TIME_STOP(time_stop_min) / MAX_HOLD(max_hold_min) 는 0 이하면 끈다. adaptive_exit_config_for("vwap") 는 r001
+      VWAP_ADAPTIVE_TIME_STOP_MIN / VWAP_ADAPTIVE_MAX_HOLD_MIN (기본 0 = 끔) 을 쓴다 - VWAP 보유 시간은 VWAP_TRADE_HORIZON_MIN
+      (300분) / 15:20 청산이 정한다. 규칙 / Edge 는 그대로 20분 / 60분.
+    impact: live (VWAP 실전 / 가상 매매의 엔진 청산, r003 재시작 후)
+    compatibility: breaking (VWAP 시간 청산 없어짐. 롤백: r016 set VWAP_ADAPTIVE_TIME_STOP_MIN=20 VWAP_ADAPTIVE_MAX_HOLD_MIN=60)
 - [2026-11-15] type=feat owner=claude
     summary: 신규 - 적응형 익절·손절 엔진 순수 로직(설계 §1~§17). r003/r006 연결 전 단계(EXIT_ENGINE_MODE 미연결).
     impact: none (아직 어떤 실행 경로도 import하지 않음)
@@ -290,12 +297,26 @@ def adaptive_exit_config_for(strategy: str = "rule", cfg_mod=None, *, crash_open
         if crash_sl > 0:
             sl_max = min(sl_max, crash_sl)
             sl_min = min(sl_min, sl_max)
+    extra = {}
+    if strat == "vwap":
+        # [2026-12-18] (user) VWAP: the engine's 20-minute stall stop / 60-minute hold cap sold positions whose VWAP signal was
+        # still on (re-bought higher right after the 3-minute cool-down) - r001 VWAP_ADAPTIVE_TIME_STOP_MIN / _MAX_HOLD_MIN,
+        # 0 = off (the hold then ends at VWAP_TRADE_HORIZON_MIN / the day close of r003)
+        for field_name, key in (("time_stop_min", "VWAP_ADAPTIVE_TIME_STOP_MIN"), ("max_hold_min", "VWAP_ADAPTIVE_MAX_HOLD_MIN")):
+            raw = getattr(cfg, key, None)
+            try:
+                v = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(v):
+                extra[field_name] = max(0.0, v)
     out = replace(
         base_cfg,
         tp_normal_pct=(n1, max(n1, n2), max(n1, n2, n3)),
         tp_surge_pct=(s1, max(s1, s2), max(s1, s2, s3)),
         sl_min_pct=sl_min,
         sl_max_pct=sl_max,
+        **extra,
     )
     out.validate()
     return out
@@ -834,9 +855,11 @@ class StopLoss:
         else:
             st.timers.pop("STOP", None)
         held_min = (now - st.entry_ts).total_seconds() / 60.0
-        if held_min >= c.time_stop_min and peak_pnl < c.time_stop_peak_max_pct and pnl < c.time_stop_pnl_max_pct:
+        # [2026-12-18] 0 or less = that time exit is off (VWAP: the strategy's own horizon / day close decide the hold)
+        if (c.time_stop_min > 0 and held_min >= c.time_stop_min and peak_pnl < c.time_stop_peak_max_pct
+                and pnl < c.time_stop_pnl_max_pct):
             return "TIME_STOP", f"TIME_STOP_{c.time_stop_min:.0f}MIN"
-        if held_min >= c.max_hold_min and not st.trail_armed:
+        if c.max_hold_min > 0 and held_min >= c.max_hold_min and not st.trail_armed:
             return "MAX_HOLD", f"MAX_HOLD_{c.max_hold_min:.0f}MIN"
         return None, ""
 

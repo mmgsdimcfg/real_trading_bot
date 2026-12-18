@@ -53,6 +53,10 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-18] type=fix owner=copilot
+    summary: STRATEGY_CONTROL_RANGES 에 VWAP_ADAPTIVE_TIME_STOP_MIN / VWAP_ADAPTIVE_MAX_HOLD_MIN (0..720, 0 = 끔) 추가 (r001 신설 키)
+    impact: live (set 허용 범위만)
+    compatibility: backward-compatible
 - [2026-12-18] type=change owner=copilot
     summary: (사용자 2026-12-18) VWAP_LIVE_RANGES VWAP_LIVE_MAX_POSITIONS 1..5 -> 1..20 (Edge AI 실제 동시 보유는 1..5 유지).
       VWAP 매수에도 공통 조건 _008(MAX_OPEN_POSITIONS, 규칙 매매와 함께 셈)이 걸리므로 실제 동시 보유는 둘 중 작은 값.
@@ -836,6 +840,8 @@ STRATEGY_CONTROL_RANGES = {
     "EDGE_EXIT_TP_PCT": (0.0, 30.0),
     "EDGE_EXIT_SL_PCT": (0.0, 30.0),
     "EDGE_EXIT_HORIZON_MIN": (0, 720),
+    "VWAP_ADAPTIVE_TIME_STOP_MIN": (0, 720),   # [2026-12-18] 0 = off
+    "VWAP_ADAPTIVE_MAX_HOLD_MIN": (0, 720),
 }
 for _prefix in ("RULE", "EDGE", "VWAP"):
     for _step in (1, 2, 3):

@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-18] type=fix owner=copilot
+#     summary: (사용자 2026-12-18) VWAP_ADAPTIVE_TIME_STOP_MIN / VWAP_ADAPTIVE_MAX_HOLD_MIN 신설 (기본 0 = 끔) - 적응형 청산 엔진의
+#       20분 TIME_STOP / 60분 MAX_HOLD 가 VWAP 보유분을 신호가 살아 있는데 팔고 3분 쿨다운 뒤 더 비싸게 다시 사던 것을 막음
+#     impact: live (VWAP 실전 / 가상, r003 재시작 후)
+#     compatibility: breaking (롤백: r016 set VWAP_ADAPTIVE_TIME_STOP_MIN=20 VWAP_ADAPTIVE_MAX_HOLD_MIN=60)
 # - [2026-12-18] type=change owner=copilot
 #     summary: (사용자 2026-12-18) MAX_OPEN_POSITIONS 6 -> 20 - VWAP 실제 동시 보유(VWAP_LIVE_MAX_POSITIONS, r016 1..20)를 20으로
 #       쓰기 위해. 규칙 매매와 VWAP / Edge 실매수가 함께 세는 봇 당일 매수 보유 종목 수 상한(r005 _008). 롤백: 6
@@ -2668,6 +2673,12 @@ VWAP_ADAPTIVE_TP_SURGE_2_PCT = 4.0
 VWAP_ADAPTIVE_TP_SURGE_3_PCT = 5.0
 VWAP_ADAPTIVE_SL_MIN_PCT = 1.2
 VWAP_ADAPTIVE_SL_MAX_PCT = 2.0
+# [2026-12-18] 사용자 요청 (제일기획 12:02 매수 -> 13:04 시장가 매도 -0.1% -> 13:08 19,480 재매수): 엔진 기본 시간 청산
+#   (20분 안에 고점 +1% 못 가면 TIME_STOP / 트레일 미발동 60분이면 MAX_HOLD) 이 VWAP 신호가 살아 있는 보유분을 팔았다.
+#   VWAP 보유 시간은 VWAP_TRADE_HORIZON_MIN(300분) / 15:20 청산이 정한다. 0 = 끔 (실전 + 가상 VWAP 엔진, r003 재시작 후).
+#   롤백: VWAP_ADAPTIVE_TIME_STOP_MIN = 20, VWAP_ADAPTIVE_MAX_HOLD_MIN = 60
+VWAP_ADAPTIVE_TIME_STOP_MIN = 0
+VWAP_ADAPTIVE_MAX_HOLD_MIN = 0
 
 # (2) Edge AI 추가 청산 기준 (0 = 미적용, 규칙 매매 RULE_EXIT_* / VWAP VWAP_TRADE_* 와 대칭)
 EDGE_EXIT_TP_PCT = 0.0
