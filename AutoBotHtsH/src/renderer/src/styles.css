@@ -1,4 +1,5 @@
 /* Update log
+ * - [2026-12-18] type=feat owner=copilot - tag column values in tabular digits; .pc-pos-tag / .pc-pos-lead (보유 평단 beside the column)
  * - [2026-12-08] type=feat - order book header row (table.ob th, left / right / centre like its cells), .q-cols for every HTS
  *   table (header row .mh-row: grab cursor, sortable headers keep the pointer)
  * - [2026-12-08] type=feat - current price window: .q-rate (change from the previous close), movable / resizable trade list
@@ -447,7 +448,12 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-line-tag rect { fill: var(--surface); fill-opacity: 0.88; stroke-width: 1; }
 .pc-line-tag text { font-size: calc(var(--fs) - 3px); font-weight: 600; }
 /* [2026-11-24] the line's latest value after its name */
-.pc-line-tag .pc-line-tag-val { font-weight: 400; }
+.pc-line-tag .pc-line-tag-val { font-weight: 400; font-variant-numeric: tabular-nums; }
+/* [2026-12-18] 보유 평단 tag beside the tag column, with a leader to its line */
+.pc-pos-tag rect { stroke: var(--st-hold); }
+.pc-pos-tag text { fill: var(--st-hold); }
+.pc-pos-lead { fill: none; stroke: var(--st-hold); stroke-width: 1; }
+.pc-pos-dot { fill: var(--st-hold); }
 .pc-tag .pc-tag-sub { font-weight: 500; }
 .pc-tag-cross rect { fill: var(--surface-2); stroke: var(--text-3); }
 .pc-tag-cross text { fill: var(--text); }

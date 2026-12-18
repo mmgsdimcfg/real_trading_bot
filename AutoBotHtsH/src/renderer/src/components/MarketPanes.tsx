@@ -1,4 +1,8 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (user 2026-12-18: the investor row was hard to tell apart) 투자자 누적 순매수: one solid line
+//   per investor from 0 at the first bar on screen (investorCum), the name and total at each line's end, the cursor bar's own net
+//   buying in the header (red buy / blue sell, 만 / 억), a zero line. Replaces the gross buy / sell lines and the intraday mix of
+//   solid / dashed lines
 // - [2026-12-18] type=feat owner=copilot (user 2026-12-18) 투자자 row follows the bar unit: tick / minute bars draw the newest day's
 //   running net buying by bar (외국계 순매수 + 외국인 / 기관 추정가집계, solid) and each day's 일합계 net buying (개인 / 외국인 / 기관,
 //   dashed); D / W / M / Y keep the period sums of gross buy / sell. Every row keeps its name / values in a header strip at the top
@@ -10,7 +14,6 @@ const colors = ['#238fe1','#149c88','#9670e3'];
 const GLOBAL_COLOR = '#e08a1e';
 const groups = ['개인','외국인','기관'];
 const fmt = (n:number|null|undefined, d=0) => n==null ? '—' : n.toLocaleString('ko-KR',{minimumFractionDigits:d,maximumFractionDigits:d});
-const sfmt = (n:number|null|undefined) => n==null ? '—' : (n>0?'+':'')+fmt(n);
 const KST = 9*3600000;
 const kstDay = (t:number) => Math.floor((t+KST)/86400000);
 const hmsAt = (t:number) => new Date(t+KST).toISOString().slice(11,19).replace(/:/g,'');
@@ -23,13 +26,6 @@ export function MarketPanes({slots,cursor,kind,n,left,width,top,height,data,code
   const fontSize = Math.min(11, Math.max(8,width/65));
   const times = slots.map(s=>periodKey(s.b.t,kind,n));
   const at = cursor ?? slots[slots.length-1]?.b.t;
-  const flowKind = intra?'day':kind;
-  const totals = flowMap(data.flows,kind);
-  const selected = totals.get(periodKey(at,flowKind));
-  const days = slots.map(s=>periodKey(s.b.t,flowKind));
-  const flowLines = Array.from({length:6},(_,i)=>days.map(day=>totals.get(day)?.[i]));
-  const numbers = flowLines.flat().filter((v):v is number=>v!=null);
-  const max = Math.max(1,...numbers);
   const label = (s:string, y=13) => <text x={left+5} y={y} fontSize="11" fill="currentColor" fontWeight="600">{s}</text>;
   const axis = (s:string,y:number) => <text x={left+width+3} y={y} className="pc-axis" fontSize="10">{s}</text>;
   const frame = <rect x={left} y={3} width={width} height={row-4} stroke="currentColor" strokeOpacity=".14" fill="none"/>;
@@ -42,7 +38,7 @@ export function MarketPanes({slots,cursor,kind,n,left,width,top,height,data,code
       if(!prev) path+='h0.6';
       prev=true;
     });
-    return <path d={path} fill="none" stroke={color} strokeWidth="1.35" strokeDasharray={dashed?'4 2':undefined}/>;
+    return <path d={path} fill="none" stroke={color} strokeWidth="1.6" strokeDasharray={dashed?'4 2':undefined}/>;
   }
   return <g pointerEvents="none" transform={'translate(0 '+top+')'}>
     {['코스피','코스닥','나스닥100 선물'].map((name,j)=>{
@@ -65,77 +61,120 @@ export function MarketPanes({slots,cursor,kind,n,left,width,top,height,data,code
     })}
     <g transform={'translate(0 '+3*row+')'}>
       {frame}
-      {intra ? <IntraFlows {...{slots,at,kind,n,left,width,row,fontSize,code,data,label,axis,trace}}/> : <>
-        {label(code+' 투자자 매매 · 주   '+({day:'일',week:'주',month:'월',year:'년'} as Record<string,string>)[kind]+'봉 합계   '+(data.errors[3] || (!numbers.length?'자료 없음':'')))}
-        {groups.map((group,i)=><g key={group}>
-          <text x={left+5+i*width/3} y={26} fill={colors[i]} fontSize={fontSize}>{group} {width>600?'매수 ':''}{fmt(selected?.[2*i])} / {width>600?'매도 ':''}{fmt(selected?.[2*i+1])}</text>
-          {trace(flowLines[2*i],v=>row-4-v/max*Math.max(1,row-HEAD-4),colors[i])}
-          {trace(flowLines[2*i+1],v=>row-4-v/max*Math.max(1,row-HEAD-4),colors[i],true)}
-        </g>)}
-        {axis('실선 매수',14)}{axis('점선 매도',29)}
-      </>}
+      <InvestorRow {...{slots,at,kind,n,left,width,row,fontSize,code,data,label,trace}}/>
     </g>
   </g>;
 }
 
 type Trace = (values:(number|undefined|null)[], y:(v:number)=>number, color:string, dashed?:boolean) => ReactElement;
 
-/** tick / minute bars: the newest day's running net buying by bar end + every day's 일합계 net buying */
-function IntraFlows({slots,at,kind,n,left,width,row,fontSize,code,data,label,axis,trace}:{
-  slots:PaneProps['slots']; at:number|undefined; kind:PaneProps['kind']; n:number; left:number; width:number; row:number; fontSize:number;
-  code:string; data:ContextData; label:(s:string,y?:number)=>ReactElement; axis:(s:string,y:number)=>ReactElement; trace:Trace;
-}) {
+/** [2026-12-18] 12,345 -> +1.2만, 123,456,789 -> +1.2억 (shares) */
+export const compactQty = (v:number|null|undefined, sign=true) => {
+  if (v==null || !Number.isFinite(v)) return '—';
+  const a = Math.abs(v), s = sign && v>0 ? '+' : v<0 ? '-' : '';
+  if (a>=1e8) return s+(a/1e8).toFixed(a>=1e9?0:1)+'억';
+  if (a>=1e4) return s+(a/1e4).toFixed(a>=1e5?0:1)+'만';
+  return s+a.toLocaleString('ko-KR');
+};
+const SHORT = ['개인','외인','기관'];
+
+/**
+ * [2026-12-18] (user 2026-12-18: the investor row was hard to read) 투자자 누적 순매수: one line per investor (개인 / 외국인 / 기관),
+ * 0 at the first bar on screen and adding each bar's net buying, so the investor who keeps buying climbs and the one who sells
+ * falls; the end of each line carries its name and total. D / W / M / Y: the bar's period net (buy - sell). Tick / minute: each
+ * past day adds its 일합계 at the day's last bar; the newest day follows the running 외국인 / 기관 추정가집계 by bar end (개인 has
+ * no intraday figure). Header line 2: the cursor bar's own net buying (+ today's 외국계 running total on minute bars).
+ */
+export function investorCum(slots:PaneProps['slots'], kind:PaneProps['kind'], n:number, data:ContextData) {
+  const intra = kind==='min'||kind==='tick';
+  const lines:(number|undefined)[][] = [[],[],[]];
+  /** the bar's own net buying (D/W/M/Y: its period; minute: the day's 일합계 or today's running estimate) */
+  const own:((number|null|undefined)[]|undefined)[] = [];
+  const cum = [0,0,0];
+  const seen = [false,false,false];
+  if (!intra) {
+    const totals = flowMap(data.flows,kind);
+    let prevKey:number|undefined;
+    slots.forEach((s,i)=>{
+      const key = periodKey(s.b.t,kind);
+      const v = totals.get(key);
+      const net = v ? [0,1,2].map(g=>v[2*g]==null||v[2*g+1]==null?null:v[2*g]!-v[2*g+1]!) : undefined;
+      own[i] = net;
+      for (let g=0; g<3; g++) {
+        const x = net?.[g];
+        if (x!=null && key!==prevKey) { cum[g]+=x; seen[g]=true; }
+        lines[g][i] = seen[g] ? cum[g] : undefined;
+      }
+      prevKey = key;
+    });
+    return {lines, own};
+  }
   const rows:IntraFlow[] = data.intraday ?? [];
   const nets = dayNets(data.flows);
   const lastDay = slots.length ? kstDay(slots[slots.length-1].b.t) : NaN;
   const span = kind==='tick' ? 0 : Math.max(1,n)*60000;
-  /** running totals as of the end of the bar that starts at t (only the newest day has them) */
-  const live = (t:number) => {
-    if (!rows.length || kstDay(t)!==lastDay) return undefined;
-    const hms = hmsAt(span ? t+span-1000 : t);
-    return {global:intraAt(rows,hms,'global'), foreign:intraAt(rows,hms,'foreign'), institution:intraAt(rows,hms,'institution')};
-  };
-  const lv = slots.map(s=>live(s.b.t));
-  const dv = slots.map(s=>nets.get(kstDay(s.b.t)));
-  const solid = [lv.map(v=>v?.global), lv.map(v=>v?.foreign), lv.map(v=>v?.institution)];
-  const dashed = [0,1,2].map(i=>dv.map(v=>v?.[i]));
-  const all = [...solid,...dashed].flat().filter((v):v is number=>v!=null);
-  const maxAbs = Math.max(1,...all.map(Math.abs));
-  const y0 = HEAD+2, y1 = row-4, mid = (y0+y1)/2, half = Math.max(1,(y1-y0)/2);
-  const y = (v:number) => mid - v/maxAbs*half;
-  const cur = at==null ? undefined : (slots.find(s=>s.b.t===at)?.b.t ?? at);
-  const curLive = cur==null ? undefined : live(cur);
-  const curNet = cur==null ? undefined : nets.get(kstDay(cur));
-  const wide = width>620;
-  const stamp = cur==null ? '' : new Date(cur+KST).toISOString().slice(5,10);
-  const hm = cur==null ? '' : new Date(cur+KST).toISOString().slice(11,16);
-  const unit = kind==='tick' ? '틱' : n+'분';
+  slots.forEach((s,i)=>{
+    const day = kstDay(s.b.t);
+    const dayEnd = i===slots.length-1 || kstDay(slots[i+1].b.t)!==day;
+    const net = nets.get(day);
+    if (day===lastDay && rows.length) {
+      const hms = hmsAt(span ? s.b.t+span-1000 : s.b.t);
+      const live = [undefined, intraAt(rows,hms,'foreign'), intraAt(rows,hms,'institution')];
+      own[i] = live;
+      for (let g=0; g<3; g++) {
+        const x = live[g];
+        if (x!=null) seen[g]=true;
+        lines[g][i] = seen[g] ? cum[g]+(x??0) : undefined;
+      }
+      return;
+    }
+    own[i] = net;
+    for (let g=0; g<3; g++) {
+      const x = net?.[g];
+      if (dayEnd && x!=null) { cum[g]+=x; seen[g]=true; }
+      lines[g][i] = seen[g] ? cum[g] : undefined;
+    }
+  });
+  // a minute chart adds a past day at its last bar: the bars before it are 0 so far (when the line has data at all)
+  for (const ln of lines) if (ln.some(v=>v!=null)) for (let i=0; i<ln.length && ln[i]==null; i++) ln[i]=0;
+  return {lines, own};
+}
+
+function InvestorRow({slots,at,kind,n,left,width,row,fontSize,code,data,label,trace}:{
+  slots:PaneProps['slots']; at:number|undefined; kind:PaneProps['kind']; n:number; left:number; width:number; row:number; fontSize:number;
+  code:string; data:ContextData; label:(s:string,y?:number)=>ReactElement; trace:Trace;
+}) {
+  const intra = kind==='min'||kind==='tick';
+  const {lines, own} = investorCum(slots,kind,n,data);
+  const all = lines.flat().filter((v):v is number=>v!=null);
+  const lo = Math.min(0,...all), hi = Math.max(0,...all);
+  const y0 = HEAD+3, y1 = row-5;
+  const y = (v:number) => hi===lo ? (y0+y1)/2 : y1-(v-lo)/(hi-lo)*(y1-y0);
+  const ci = Math.max(0, at==null ? slots.length-1 : slots.findIndex(s=>s.b.t===at));
+  const cur = slots[ci]?.b.t;
   const err = data.errors[3] || (!all.length ? '자료 없음' : '');
-  const parts: {text:string; color?:string}[] = [];
-  if (curLive && (curLive.global!=null || curLive.foreign!=null || curLive.institution!=null)) {
-    parts.push({text:hm+' 장중'});
-    parts.push({text:(wide?'외국계 ':'외계 ')+sfmt(curLive.global), color:GLOBAL_COLOR});
-    parts.push({text:(wide?'외국인(추정) ':'외인 ')+sfmt(curLive.foreign), color:colors[1]});
-    parts.push({text:(wide?'기관(추정) ':'기관 ')+sfmt(curLive.institution), color:colors[2]});
-  }
-  if (curNet) {
-    parts.push({text:stamp+' 일합계'});
-    groups.forEach((g,i)=>parts.push({text:g+' '+sfmt(curNet[i]), color:colors[i]}));
-  }
+  const unit = intra ? (kind==='tick'?'틱':n+'분')+'봉 · 지난 날은 일합계' : ({day:'일',week:'주',month:'월',year:'년'} as Record<string,string>)[kind]+'봉별';
+  const today = intra && cur!=null && slots.length && kstDay(cur)===kstDay(slots[slots.length-1].b.t) && !!data.intraday?.length;
+  const when = cur==null ? '' : new Date(cur+KST).toISOString().slice(intra?5:2, intra?16:10).replace('T',' ');
+  const g0 = today && cur!=null ? intraAt(data.intraday!, hmsAt(kind==='tick'?cur:cur+Math.max(1,n)*60000-1000), 'global') : undefined;
+  // end labels: the last value of each line, pushed apart so they never overlap
+  const ends = [0,1,2].map(g=>{
+    let k = lines[g].length-1;
+    while (k>=0 && lines[g][k]==null) k--;
+    return k<0 ? null : {g, v:lines[g][k]!, y:y(lines[g][k]!)};
+  }).filter((e):e is {g:number;v:number;y:number}=>!!e).sort((a,b)=>a.y-b.y);
+  for (let k=1; k<ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k-1].y+11);
   return <>
-    {label(code+' 투자자 순매수 · 주 · '+unit+'봉 연동   '+(wide?'실선 장중 누적(외국계·추정가집계)  점선 일합계   ':'')+err)}
+    {label(code+' 투자자 누적 순매수 (주, 화면 첫 봉부터) · '+unit+'   '+err)}
     <text x={left+5} y={26} fontSize={fontSize} fill="currentColor">
-      {parts.length ? parts.map((p,k)=><tspan key={k} dx={k?8:0} fill={p.color}>{p.text}</tspan>) : <tspan>{err||'—'}</tspan>}
+      <tspan>{when}{intra&&!today?' 일합계':today?' (외인·기관 추정)':''}</tspan>
+      {[0,1,2].map(g=><tspan key={g} dx={9} fill={colors[g]} fontWeight="600">{groups[g]} <tspan fill={(own[ci]?.[g]??0)>0?'#e55353':(own[ci]?.[g]??0)<0?'#338be5':undefined}>{compactQty(own[ci]?.[g])}</tspan></tspan>)}
+      {g0!=null && <tspan dx={9} fill={GLOBAL_COLOR}>외국계 {compactQty(g0)}</tspan>}
     </text>
     {all.length>0 && <>
-      <line x1={left} x2={left+width} y1={mid} y2={mid} stroke="currentColor" strokeOpacity=".25" strokeDasharray="2 3"/>
-      {dashed.map((v,i)=><g key={'d'+i}>{trace(v,y,colors[i],true)}</g>)}
-      {trace(solid[0],y,GLOBAL_COLOR)}
-      {trace(solid[1],y,colors[1])}
-      {trace(solid[2],y,colors[2])}
-      {axis('+'+fmt(maxAbs),y0+9)}
-      {axis('0',mid+3)}
-      {row>60 && axis('-'+fmt(maxAbs),y1)}
+      <line x1={left} x2={left+width} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity=".35" strokeDasharray="2 3"/>
+      {[0,1,2].map(g=><g key={g}>{trace(lines[g],y,colors[g])}</g>)}
+      {ends.map(e=><text key={e.g} x={left+width+3} y={Math.min(y1+3,e.y+3)} fontSize="10" fontWeight="600" fill={colors[e.g]}>{SHORT[e.g]} {compactQty(e.v)}</text>)}
     </>}
   </>;
 }

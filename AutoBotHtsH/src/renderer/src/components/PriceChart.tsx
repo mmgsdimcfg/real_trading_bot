@@ -12,6 +12,9 @@ import type { MarketSelection } from '../../../shared/chartContext';
 // - [2026-11-24] type=feat (Last-price tag on the right axis: price, then the change % on a second line (user 2026-11-24); colour by
 //   the sign against the previous close - red up, blue down, black flat)
  * Update log
+ * - [2026-12-18] type=feat owner=copilot - (user 2026-12-18) the tag column right of the newest bar reads "25,090 MA5": values
+ *   right-aligned on their last digit (the widest value sets the column), names after them; the 보유 평단 tag moves above or below
+ *   that column when its height falls inside it, joined to its line by a leader, so the MA values stay in order
  * - [2026-12-05] type=fix - (user 2026-12-05) The top-left legend block gets a backdrop and the 전일 종가 label moves to the right end
  *   when it would fall into that block (the two overlapped); an alert note box wraps its lines to about 42 % of the pane width
  *   instead of one line as wide as the longest reason; the hovered bar's value box of the price pane sits next to that bar (above
@@ -94,7 +97,7 @@ import type { MarketSelection } from '../../../shared/chartContext';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
-import { indexBarLayout, placeLineLabels, placeNoteBox, stackLabelsRight, tagWidth, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
+import { indexBarLayout, placeLineLabels, placeNoteBox, stackLabelsRight, stackTagWidth, tagWidth, textW, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
 import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
@@ -607,7 +610,7 @@ export function PriceChart(props: Props) {
   const reserveTags = mode === 'index' && !!props.lineLabels && (kind === 'tick' || kind === 'day')
     && !!(S.ma || S.bb || S.vwap || S.env || S.donchian || S.ichimoku || cmpClose);
   const labelWidth = reserveTags && vp.count ? Math.max(
-    tagWidth('볼린저 중', fp(bars[vp.end - 1].c)),
+    stackTagWidth([{ name: '볼린저 중', value: fp(bars[vp.end - 1].c) }, { name: 'MA200', value: fp(bars[vp.end - 1].c * 1.1) }]).w,
     props.compare ? tagWidth(props.compare.name, '+100.00%') : 0,
   ) : 0;
   const { slot, barRight } = indexBarLayout(W, vp.count, shift, interactive ? 0 : Math.min(defaultCount, 40), labelWidth);
@@ -1246,10 +1249,24 @@ export function PriceChart(props: Props) {
             {lineTags.map((t) => (
               <g key={t.name} className="pc-line-tag" pointerEvents="none">
                 <rect x={t.x} y={t.y} width={t.w} height={t.h} rx={3} style={{ stroke: t.color }} />
-                <text x={t.x + t.w / 2} y={t.y + t.h - 3.5} textAnchor="middle" style={{ fill: t.color }}>
-                  {t.name}
-                  {t.value && <tspan className="pc-line-tag-val"> {t.value}</tspan>}
-                </text>
+                {t.valW !== undefined ? (
+                  // [2026-12-18] column: value right-aligned on the widest value, then the name
+                  <>
+                    {t.value && (
+                      <text x={t.x + 4 + t.valW} y={t.y + t.h - 3.5} textAnchor="end" className="pc-line-tag-val" style={{ fill: t.color }}>
+                        {t.value}
+                      </text>
+                    )}
+                    <text x={t.x + 4 + t.valW + (t.valW ? 5 : 0)} y={t.y + t.h - 3.5} style={{ fill: t.color }}>
+                      {t.name}
+                    </text>
+                  </>
+                ) : (
+                  <text x={t.x + t.w / 2} y={t.y + t.h - 3.5} textAnchor="middle" style={{ fill: t.color }}>
+                    {t.name}
+                    {t.value && <tspan className="pc-line-tag-val"> {t.value}</tspan>}
+                  </text>
+                )}
               </g>
             ))}
             {chartStyle === 'line' ? (
@@ -1496,14 +1513,55 @@ export function PriceChart(props: Props) {
                   })()}
                 </g>
               )}
-          {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (
-            <g>
-              <line x1={L} x2={L + W} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />
-              <text x={L + W - 4} y={model.sy(buyPrice) - 4} className="pc-label" textAnchor="end">
-                보유 평단 {fmtInt(buyPrice)}
-              </text>
-            </g>
-          )}
+          {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (() => {
+            const y0 = model.sy(buyPrice);
+            const col = lineTags.length && lineTags[0].valW !== undefined ? lineTags : null;
+            if (!col) {
+              return (
+                <g>
+                  <line x1={L} x2={L + W} y1={y0} y2={y0} className="pc-pos" />
+                  <text x={L + W - 4} y={y0 - 4} className="pc-label" textAnchor="end">
+                    보유 평단 {fmtInt(buyPrice)}
+                  </text>
+                </g>
+              );
+            }
+            // [2026-12-18] (user) the tag column keeps the MA values in order: 보유 평단 stands above or below it, a leader to its line
+            const th = col[0].h;
+            const cTop = Math.min(...col.map((t) => t.y));
+            const cBot = Math.max(...col.map((t) => t.y + t.h));
+            const val = fmtInt(buyPrice);
+            const vw = Math.ceil(textW(val));
+            const tw = Math.ceil(4 + vw + 5 + textW('보유 평단') + 5);
+            const x = col[0].x;
+            let ty = y0 - th / 2;
+            let lead = false;
+            if (ty + th > cTop - 2 && ty < cBot + 2) {
+              lead = true;
+              const above = cTop - 8 - th;
+              const below = cBot + 8;
+              const roomA = above >= TOP;
+              const roomB = below + th <= TOP + priceH;
+              ty = roomA && (!roomB || y0 - cTop <= cBot - y0) ? above : roomB ? below : Math.max(TOP, above);
+            }
+            const lx = x - 4;
+            return (
+              <g>
+                <line x1={L} x2={L + W} y1={y0} y2={y0} className="pc-pos" />
+                <g className="pc-line-tag pc-pos-tag" pointerEvents="none">
+                  {lead && <polyline points={`${x},${ty + th / 2} ${lx},${ty + th / 2} ${lx},${y0}`} className="pc-pos-lead" />}
+                  {lead && <circle cx={lx} cy={y0} r={2} className="pc-pos-dot" />}
+                  <rect x={x} y={ty} width={tw} height={th} rx={3} />
+                  <text x={x + 4 + vw} y={ty + th - 3.5} textAnchor="end" className="pc-line-tag-val">
+                    {val}
+                  </text>
+                  <text x={x + 4 + vw + 5} y={ty + th - 3.5}>
+                    보유 평단
+                  </text>
+                </g>
+              </g>
+            );
+          })()}
           {model.marks.map((t, i) => {
             if (intraday) {
               const x = model.xOfTime(t.ts);

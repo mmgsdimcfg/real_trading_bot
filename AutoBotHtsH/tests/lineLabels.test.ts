@@ -1,6 +1,6 @@
 // [2026-11-24] line name tags: placed on their line, away from candles / other lines / tags
 import { describe, expect, it } from 'vitest';
-import { indexBarLayout, placeLineLabels, stackLabelsRight, tagWidth, type Box, type LabelLine } from '../src/renderer/src/components/lineLabels';
+import { indexBarLayout, placeLineLabels, stackLabelsRight, stackTagWidth, tagWidth, type Box, type LabelLine } from '../src/renderer/src/components/lineLabels';
 
 const area: Box = { x: 0, y: 0, w: 400, h: 200 };
 const flat = (name: string, y: number): LabelLine => ({ name, pts: Array.from({ length: 81 }, (_, i) => [i * 5, y] as [number, number]) });
@@ -8,10 +8,10 @@ const hit = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y 
 
 describe('indexBarLayout', () => {
   it.each([0, 26])('keeps a column after 1000 bars with cloud shift %i', (shift) => {
-    const { slot, barRight } = indexBarLayout(area.w, 1000, shift, 0, tagWidth('볼린저 중', '1,234,567'));
+    const lines = ['MA200', '볼린저 중'].map(name => ({ ...flat(name, 80), value: '1,234,567' }));
+    const { slot, barRight } = indexBarLayout(area.w, 1000, shift, 0, stackTagWidth(lines).w);
     expect(slot * 1000).toBeCloseTo(barRight);
     expect(barRight + slot * shift).toBeLessThanOrEqual(area.w);
-    const lines = ['MA200', '볼린저 중'].map(name => ({ ...flat(name, 80), value: '1,234,567' }));
     const tags = stackLabelsRight(lines, barRight + 6, area)!;
     expect(tags.map(t => t.x)).toEqual([barRight + 6, barRight + 6]);
     expect(hit(tags[0], tags[1])).toBe(false);
@@ -86,6 +86,17 @@ describe('placeNoteBox', () => {
     const wall: Box[] = Array.from({ length: 60 }, (_, k) => ({ x: 150 + k * 5, y: 0, w: 3, h: 300 }));
     const p = placeNoteBox({ x: 300, y: 150 }, 100, 40, wall, [], [], pane);
     expect(p.x + 100 <= 150 || p.x >= 448).toBe(true);
+  });
+});
+
+describe('[2026-12-18] stacked column reads value first', () => {
+  it('right-aligns the values on the widest one and gives every tag the same width', () => {
+    const lines = [{ ...flat('MA5', 50), value: '99,000' }, { ...flat('MA20', 90), value: '100,000' }];
+    const tags = stackLabelsRight(lines, 300, area)!;
+    expect(new Set(tags.map((t) => t.w)).size).toBe(1);
+    expect(new Set(tags.map((t) => t.valW)).size).toBe(1);
+    expect(tags[0].valW).toBe(stackTagWidth([{ name: '', value: '100,000' }]).valW);
+    expect(tags[0].w).toBeGreaterThan(tags[0].valW! + 20);
   });
 });
 

@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (user 2026-12-18) stackLabelsRight: the column reads value first, then the name ("25,090 MA5"),
+//   values right-aligned in a column as wide as the widest value (99,000 / 100,000 line up on their last digit), names left-aligned
+//   after it; every tag of the column has the same width (PlacedLabel.valW = width of the value column). stackTagWidth = that width
 // - [2026-12-14] type=feat (user 2026-12-14) stackLabelsRight: with an empty strip right of the newest bar (the ichimoku cloud's
 //   slots) the tags stand there in one column, highest value on top, each as near its value's height as the column allows and none
 //   overlapping; null when the strip is too narrow (placeLineLabels then places them on the lines as before)
@@ -42,6 +45,8 @@ export interface PlacedLabel extends Box {
   value?: string;
   color?: string;
   cls?: string;
+  /** [2026-12-18] stacked column: width of the right-aligned value column (the tag reads value, then name) */
+  valW?: number;
 }
 
 /** distance of a tag from its line, tried in this order */
@@ -134,12 +139,23 @@ export function placeLineLabels(lines: LabelLine[], candles: Box[], blocked: Box
  * null when the widest tag does not fit between `x` and the right edge of `area`, or (Codex 42nd re-review) the column of tags is
  * taller than `area` (then no push could keep them all inside).
  */
+/** [2026-12-18] estimated text width at the tag font: digits / latin ~ charW, Hangul ~ 1.6 x */
+export const textW = (s: string, charW = 6.4) =>
+  [...s].reduce((n, ch) => n + (ch.charCodeAt(0) > 0x2fff ? charW * 1.6 : /[0-9]/.test(ch) ? charW * 0.9 : /[,.]/.test(ch) ? charW * 0.5 : charW), 0);
+/** [2026-12-18] the column layout of stacked tags: value column width and the common tag width */
+export function stackTagWidth(tags: { name: string; value?: string }[], charW = 6.4): { valW: number; w: number } {
+  const valW = Math.ceil(Math.max(0, ...tags.map((t) => textW(t.value ?? '', charW))));
+  const nameW = Math.max(0, ...tags.map((t) => textW(t.name, charW)));
+  return { valW, w: Math.ceil(4 + valW + (valW ? 5 : 0) + nameW + 5) };
+}
+
 export function stackLabelsRight(lines: LabelLine[], x: number, area: Box, charW = 6.4, h = 14, gap = 2): PlacedLabel[] | null {
+  const col = stackTagWidth(lines, charW);
   const items = lines
-    .map((l) => ({ l, y: l.pts.length ? l.pts[l.pts.length - 1][1] : NaN, w: tagWidth(l.name, l.value, charW) }))
+    .map((l) => ({ l, y: l.pts.length ? l.pts[l.pts.length - 1][1] : NaN, w: col.w }))
     .filter((it) => Number.isFinite(it.y) && it.y >= area.y && it.y <= area.y + area.h);
   if (!items.length) return [];
-  if (x + Math.max(...items.map((it) => it.w)) > area.x + area.w - 2) return null;
+  if (x + col.w > area.x + area.w - 2) return null;
   if (items.length * h + (items.length - 1) * gap > area.h) return null;
   items.sort((a, b) => a.y - b.y || a.l.name.localeCompare(b.l.name));
   const top = area.y;
@@ -151,7 +167,7 @@ export function stackLabelsRight(lines: LabelLine[], x: number, area: Box, charW
     ys[n - 1] = bottom - h;
     for (let k = n - 2; k >= 0; k--) ys[k] = Math.min(ys[k], ys[k + 1] - h - gap);
   }
-  return items.map((it, k) => ({ x, y: ys[k], w: it.w, h, name: it.l.name, value: it.l.value, color: it.l.color, cls: it.l.cls }));
+  return items.map((it, k) => ({ x, y: ys[k], w: it.w, h, name: it.l.name, value: it.l.value, color: it.l.color, cls: it.l.cls, valW: col.valW }));
 }
 
 /**
