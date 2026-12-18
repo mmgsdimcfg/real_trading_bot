@@ -53,6 +53,12 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-18] type=feat owner=copilot
+    summary: (사용자 2026-12-18) schema 의 각 키에 doc (r001 소스 주석: 같은 줄 주석, 없으면 바로 위 주석 블록) 추가, schema 출력에
+      engine (r024 적응형 청산 엔진 필드 설명 + 방식별 덮어쓰기 / 실효값) 추가. set 이 EXIT_ENGINE_CONFIG / EDGE_ / VWAP_EXIT_ENGINE_CONFIG
+      를 r024 coerce_engine_values 로 검사 (알 수 없는 필드 · 잘못된 값 거부)
+    impact: live (읽기 출력 필드 추가, 엔진 dict set 검사)
+    compatibility: backward-compatible (필드 추가만)
 - [2026-12-18] type=fix owner=copilot
     summary: STRATEGY_CONTROL_RANGES 에 VWAP_ADAPTIVE_TIME_STOP_MIN / VWAP_ADAPTIVE_MAX_HOLD_MIN (0..720, 0 = 끔) 추가 (r001 신설 키)
     impact: live (set 허용 범위만)
@@ -493,6 +499,13 @@ def validate_assignments(assignments: dict, strict: bool = True) -> tuple[dict, 
             from r034_trailing_exit import load_config
             if load_config(value) is None:
                 rejected[key] = "invalid armed trailing configuration"
+                continue
+        if strict and key in ENGINE_DICT_KEYS:         # [2026-12-18] r024 ExitConfig field overrides
+            from r024_adaptive_exit import coerce_engine_values
+            try:
+                value = coerce_engine_values(value)
+            except (ValueError, TypeError) as exc:
+                rejected[key] = f"invalid exit engine fields: {exc}"
                 continue
         if strict and key == "BUY_CONDITION_OFF":       # [2026-11-27] only known, switchable condition numbers
             why = _buy_condition_off_error(value)
@@ -1034,11 +1047,121 @@ def pending_diff(paths: ControlPaths, snapshot: dict | None, started_epoch: floa
     return out
 
 
+ENGINE_DICT_KEYS = ("EXIT_ENGINE_CONFIG", "EDGE_EXIT_ENGINE_CONFIG", "VWAP_EXIT_ENGINE_CONFIG")
+_KEY_DOCS: dict[str, str] | None = None
+
+
+def _clean_comment(text: str) -> str:
+    t = text.lstrip("#").strip()
+    return "" if not t or set(t) <= set("=-#~ ") else t
+
+
+_STRAT_KO = {"RULE": "규칙 매매", "EDGE": "Edge AI", "VWAP": "VWAP"}
+
+
+def _pattern_doc(key: str) -> str:
+    m = re.fullmatch(r"(RULE|EDGE|VWAP)_ADAPTIVE_TP_(NORMAL|SURGE)_(\d)_PCT", key)
+    if m:
+        return (f"{_STRAT_KO[m[1]]} 적응형 청산 엔진 {'일반' if m[2] == 'NORMAL' else '급등'} 구간 익절 {m[3]}단계 수익률(%) "
+                f"(TP{m[3]}_{m[2]}_x.xPCT, 단계별로 보유 수량 40/30/30% 매도)")
+    m = re.fullmatch(r"(RULE|EDGE|VWAP)_ADAPTIVE_SL_(MIN|MAX)_PCT", key)
+    if m:
+        return (f"{_STRAT_KO[m[1]]} 적응형 청산 엔진 초기 손절 폭 {'최소' if m[2] == 'MIN' else '최대'}(%) "
+                "- ATR 로 정한 손절 폭을 이 범위로 자른다 (STOP_INITIAL)")
+    m = re.fullmatch(r"(RULE|EDGE|VWAP)_PAPER_(ORDER_KRW|DAILY_LOSS_KRW|MAX_POSITIONS|MAX_ENTRIES_PER_DAY)", key)
+    if m:
+        what = {"ORDER_KRW": "1회 매수 금액(원)", "DAILY_LOSS_KRW": "하루 손실 한도(원) - 넘으면 그날 신규 매수 중단",
+                "MAX_POSITIONS": "동시 보유 종목 수 상한", "MAX_ENTRIES_PER_DAY": "하루 매수 횟수 상한"}[m[2]]
+        return f"{_STRAT_KO[m[1]]} 가상 매매 {what}"
+    return ""
+
+
+def r001_key_docs(source: str | None = None) -> dict[str, str]:
+    """[2026-12-18] (user: show what each setting is) key -> description taken from the r001 source comments: the comment on the
+    assignment line, else the comment block right above it (other bare assignments of the same group in between are skipped,
+    a blank line ends the search); keys of a known pattern without one get a generated description (_pattern_doc)."""
+    global _KEY_DOCS
+    if source is None and _KEY_DOCS is not None:
+        return _KEY_DOCS
+    import ast
+    import tokenize
+    from_file = source is None
+    if source is None:
+        try:
+            source = Path(r001.__file__).read_text(encoding="utf-8")
+        except OSError:
+            _KEY_DOCS = {}
+            return _KEY_DOCS
+    lines = source.splitlines()
+    inline: dict[int, str] = {}
+    full: set[int] = set()
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.COMMENT:
+                row, col = tok.start
+                if lines[row - 1][:col].strip():
+                    inline[row] = _clean_comment(tok.string)
+                else:
+                    full.add(row)
+        tree = ast.parse(source)
+    except (SyntaxError, tokenize.TokenError):
+        return {}
+    assign_rows: set[int] = set()
+    found: list[tuple[str, int, int]] = []
+
+    def visit(body):
+        for node in body:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for tg in targets:
+                    if isinstance(tg, ast.Name) and tg.id == tg.id.upper() and not tg.id.startswith("_"):
+                        found.append((tg.id, node.lineno, node.end_lineno or node.lineno))
+                assign_rows.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+            elif isinstance(node, (ast.If, ast.Try)):
+                visit(node.body)
+                visit(getattr(node, "orelse", []))
+                for h in getattr(node, "handlers", []):
+                    visit(h.body)
+
+    visit(tree.body)
+    out: dict[str, str] = {}
+    for key, first, last in found:
+        doc = inline.get(first) or inline.get(last) or _pattern_doc(key)
+        if not doc:
+            row = first - 1
+            while row >= 1 and row in assign_rows and row not in full:
+                row -= 1
+            block: list[str] = []
+            while row >= 1 and row in full:
+                t = _clean_comment(lines[row - 1])
+                if not t and block:
+                    break
+                if t:
+                    block.append(t)
+                row -= 1
+            doc = " ".join(reversed(block))
+        if doc and key not in out:
+            out[key] = doc[:400]
+    if from_file:
+        _KEY_DOCS = out
+    return out
+
+
+def engine_schema_safe() -> dict | None:
+    try:
+        from r024_adaptive_exit import engine_schema
+        with contextlib.redirect_stdout(io.StringIO()):
+            return _jsonable(engine_schema())
+    except Exception as exc:   # noqa: BLE001
+        return {"error": str(exc)}
+
+
 def schema_rows(paths: ControlPaths, diff: dict, snapshot: dict | None, include_all: bool = False) -> list[dict]:
     overrides = read_overrides(paths)
     applied = (snapshot or {}).get("overrides_applied") or {}
     pending = set(diff["pending_keys"])
     rows = []
+    docs = r001_key_docs()
     for key in editable_keys():
         base = base_value(key)
         running = applied[key] if key in applied else (base if snapshot is not None else None)
@@ -1046,6 +1169,8 @@ def schema_rows(paths: ControlPaths, diff: dict, snapshot: dict | None, include_
                "override": _jsonable(overrides.get(key)) if key in overrides else None,
                "has_override": key in overrides, "effective": _jsonable(getattr(r001, key)),
                "running": _jsonable(running), "pending": key in pending}
+        if docs.get(key):
+            row["doc"] = docs[key]
         if include_all or key in overrides or key in pending or key.startswith("ENABLE_"):
             rows.append(row)
     return rows
@@ -2678,6 +2803,7 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
     if args.cmd == "schema":
         return _emit({"generated_at": datetime.now().isoformat(timespec="seconds"), "overrides_file": str(paths.overrides),
                       "applied_state_known": snapshot is not None, "keys": schema_rows(paths, diff, snapshot, args.all),
+                      **({"engine": engine_schema_safe()} if args.all else {}),
                       "errors": list(r001.LIVE_OVERRIDES_ERRORS) + [f"{k}: {v}" for k, v in diff["rejected_in_file"].items()]})
 
     if args.cmd == "get":

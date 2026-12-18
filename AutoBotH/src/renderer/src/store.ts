@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-18] type=feat - settingsFocus / focusSetting(target): a double click on a trade reason opens 설정 at the setting
+ *   that decides it (an r001 key in 고급: 전체 설정값, or an adaptive exit engine field in 고급: 적응형 청산 엔진) (user 2026-12-18)
  * - [2026-12-01] type=feat - layout.buyRowH / sellRowH: the evaluation charts' dragged size as a height per row (user 2026-12-01)
  * - [2026-12-01] type=feat - sidePick: the timeline's "y축 항목" picks of the Edge AI / VWAP tabs (user 2026-12-01), one set per
  *   method (hidden buy / sell rows, "이 종목 평가된 항목만") - their rows are not the rule conditions, so kept apart from buyHidden ...
@@ -44,6 +46,7 @@ import type { ControlState } from '../../shared/control';
 import { paperViewBookOf, type PaperViewBook } from '../../shared/paper';
 import type { TradeFilter, TradeStrategy } from '../../shared/strategy';
 import type { StrategyEvent } from '../../shared/strategyEvents';
+import type { SettingTarget } from '../../shared/reasonDoc';
 import type { ChartKind } from '../../shared/price';
 import type { IndicatorKey } from '../../shared/indicators';
 import { fromMarketQuote, type LiveQuote } from '../../shared/liveQuote';
@@ -276,6 +279,9 @@ interface State {
   /** open the results of a method in a mode: real -> 매매 결과 filtered, paper -> 가상 매매 with that book */
   openResults: (strategy: TradeFilter, mode: 'live' | 'paper') => void;
   setTab: (t: Tab) => void;
+  /** [2026-12-18] the setting 설정 should open and scroll to (n: a new request each time, also for the same target) */
+  settingsFocus: { target: SettingTarget; n: number } | null;
+  focusSetting: (target: SettingTarget) => void;
   /** [2026-11-19] symbol the chart tab should show next (set by openChart, cleared by ChartView once taken) */
   chartRequest: string | null;
   /** [2026-11-19] symbol shown on the chart tab (day = the day it was chosen on; another day drops it) */
@@ -427,6 +433,11 @@ export const useStore = create<State>()((set, get) => ({
   setTab: (tab) => {
     set({ tab });
     tabHandlers?.open(tab);
+  },
+  settingsFocus: null,
+  focusSetting: (target) => {
+    set({ settingsFocus: { target, n: (get().settingsFocus?.n || 0) + 1 } });
+    get().setTab('settings');
   },
   openChart: (code) => {
     if (get().snapshot?.symbols.some((s) => s.code === code)) get().select(code);

@@ -704,6 +704,40 @@ class LazyChartImportTest(unittest.TestCase):
         self.assertIn("invalid choice", json.loads(out.getvalue())["error"])
 
 
+class KeyDocsAndEngine(unittest.TestCase):
+    """[2026-12-18] schema doc (r001 comments) and engine dict validation"""
+
+    def test_docs_from_comments(self):
+        src = ("# =====\n# (1) group header\nA_KEY = 1\nB_KEY = 2\nC_KEY = 3  # inline text\n\n"
+               "# lone comment\n\nD_KEY = 4\nX_PCT: float = 1.0 # annotated\nif True:\n    E_KEY = 5  # nested\n"
+               "RULE_ADAPTIVE_SL_MIN_PCT = 1.2\n")
+        d = r016.r001_key_docs(src)
+        self.assertEqual(d["A_KEY"], "(1) group header")
+        self.assertEqual(d["B_KEY"], "(1) group header")
+        self.assertEqual(d["C_KEY"], "inline text")
+        self.assertNotIn("D_KEY", d)
+        self.assertEqual(d["X_PCT"], "annotated")
+        self.assertEqual(d["E_KEY"], "nested")
+        self.assertIn("손절 폭 최소", d["RULE_ADAPTIVE_SL_MIN_PCT"])
+
+    def test_real_r001_mostly_documented(self):
+        d = r016.r001_key_docs()
+        keys = r016.editable_keys()
+        self.assertGreater(sum(1 for k in keys if k in d) / len(keys), 0.9)
+
+    def test_engine_dict_validation(self):
+        ok, bad = r016.validate_assignments({"VWAP_EXIT_ENGINE_CONFIG": {"trail_arm_pct": 2}})
+        self.assertEqual(ok, {"VWAP_EXIT_ENGINE_CONFIG": {"trail_arm_pct": 2.0}})
+        ok, bad = r016.validate_assignments({"EDGE_EXIT_ENGINE_CONFIG": {"foo": 1}, "EXIT_ENGINE_CONFIG": {"w1_base": 5.0}})
+        self.assertEqual(ok, {})
+        self.assertEqual(set(bad), {"EDGE_EXIT_ENGINE_CONFIG", "EXIT_ENGINE_CONFIG"})
+
+    def test_engine_schema_safe(self):
+        s = r016.engine_schema_safe()
+        self.assertEqual(set(s["strategies"]), {"rule", "edge", "vwap"})
+        json.dumps(s)
+
+
 if __name__ == "__main__":
     unittest.main()
 

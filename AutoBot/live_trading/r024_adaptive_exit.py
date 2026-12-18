@@ -24,6 +24,13 @@ on_submitted / on_fill / on_order_closed. Stage flags (ladder step, trail stage)
 rejected submission is simply re-evaluated on the next step.
 
 Update log (append only):
+- [2026-12-18] type=feat owner=copilot
+    summary: (사용자 2026-12-18 "r001 이외의 다른 설정값들도 설정") adaptive_exit_config_for 가 방식별 필드 덮어쓰기 dict 를 쓴다 -
+      rule = EXIT_ENGINE_CONFIG, edge = EDGE_EXIT_ENGINE_CONFIG, vwap = VWAP_EXIT_ENGINE_CONFIG (r001, 기본 {}). 익절 사다리 /
+      손절 폭 / VWAP 시간 청산은 종전대로 r001 스칼라 키가 정한다. coerce_engine_values (r016 set 검사), EXIT_FIELD_DOCS
+      (필드 설명) / engine_schema (앱 설정 화면) 추가. edge / vwap 의 dict 가 잘못되면 무시하고 기본값으로 (경고 출력).
+    impact: live (dict 에 값을 넣었을 때만, r003 재시작 후)
+    compatibility: backward
 - [2026-12-18] type=fix owner=copilot
     summary: (사용자 2026-12-18, 제일기획 VWAP 실전 12:02 매수 -> 13:04 시장가 매도 -> 13:08 더 비싸게 재매수) 시간 청산
       TIME_STOP(time_stop_min) / MAX_HOLD(max_hold_min) 는 0 이하면 끈다. adaptive_exit_config_for("vwap") 는 r001
@@ -262,6 +269,123 @@ class ExitConfig:
             raise ValueError("0 < w1_base <= w2_base")
 
 
+# [2026-12-18] (user) per-strategy field overrides (r001 dicts) + the user-facing fields with a Korean description for the app
+ENGINE_CONFIG_KEYS = {"rule": "EXIT_ENGINE_CONFIG", "edge": "EDGE_EXIT_ENGINE_CONFIG", "vwap": "VWAP_EXIT_ENGINE_CONFIG"}
+
+# field -> (group, description). Only scalar fields the user is likely to tune; the rest stays settable by hand in the dict.
+EXIT_FIELD_DOCS: dict[str, tuple[str, str]] = {
+    "trail_arm_pct": ("트레일링", "트레일링 시작 수익률(%) - 고점 수익률이 이 값 이상이면 고점 대비 되돌림 청산(TRAIL_A/B)을 켠다"),
+    "w1_base": ("트레일링", "1단계 되돌림 폭(%p) - 고점 수익률에서 이만큼 밀리면 일부(stage_a_ratio) 매도 (TRAIL_A)"),
+    "w2_base": ("트레일링", "2단계 되돌림 폭(%p) - 고점 수익률에서 이만큼 밀리면 남은 수량 전량 매도 (TRAIL_B). w1_base 이상"),
+    "stage_a_ratio": ("트레일링", "TRAIL_A 때 파는 비율 (0.7 = 보유 수량의 70%)"),
+    "trail_confirm_s": ("트레일링", "되돌림이 이 시간(초) 이어져야 트레일링 매도 (순간 출렁임 무시)"),
+    "w1_max": ("트레일링", "변동성 · 거래량 보정 후 1단계 되돌림 폭 상한(%p)"),
+    "w2_max": ("트레일링", "변동성 · 거래량 보정 후 2단계 되돌림 폭 상한(%p)"),
+    "sl_atr_mult": ("손절", "초기 손절 폭 = ATR × 이 배수 (손절 최소/최대 % 안으로 자름)"),
+    "sl_confirm_s": ("손절", "손절가 아래에 이 시간(초) 머물러야 손절 (0 = 바로)"),
+    "be_arm_pct": ("손절", "본전 손절 시작 수익률(%) - 고점 수익률이 이 값에 닿으면 손절선을 본전(+be_floor_pct)으로 올린다 (STOP_BREAKEVEN)"),
+    "be_floor_pct": ("손절", "본전 손절선(%) - be_arm_pct 도달 뒤 이 수익률 밑으로 내려가면 매도"),
+    "be_confirm_s": ("손절", "본전 손절 확인 시간(초)"),
+    "regime_tighten_peak_min_pct": ("손절", "급등 → 일반 전환 때 손절선을 올리는 고점 수익률 조건(%) (STOP_REGIME)"),
+    "regime_tighten_floor_pct": ("손절", "급등 → 일반 전환 때 올리는 손절선 수익률(%)"),
+    "time_stop_min": ("시간 청산", "보유 이 분 동안 고점 수익률이 time_stop_peak_max_pct 미만이면 정리 (TIME_STOP_nMIN, 0 = 끔)"),
+    "time_stop_peak_max_pct": ("시간 청산", "시간 청산 조건: 그때까지 고점 수익률이 이 값(%) 미만"),
+    "time_stop_pnl_max_pct": ("시간 청산", "시간 청산 조건: 지금 수익률이 이 값(%) 이하"),
+    "max_hold_min": ("시간 청산", "트레일링이 켜지지 않은 채 이 분이 지나면 정리 (MAX_HOLD_nMIN, 0 = 끔)"),
+    "tp_min_interval_s": ("익절 사다리", "익절 단계 사이 최소 간격(초)"),
+    "min_remainder_krw": ("익절 사다리", "부분 매도 뒤 남는 금액이 이보다 작으면 함께 판다(원)"),
+    "surge_ret_min_pct": ("급등 판정", "급등(SURGE) 판정 최소 상승률(%) - 급등이면 익절 사다리가 급등 값으로 바뀐다"),
+    "surge_rvol_min": ("급등 판정", "급등 판정 최소 상대 거래량(배)"),
+    "surge_cttr_min": ("급등 판정", "급등 판정 최소 체결강도"),
+    "regime_min_dwell_s": ("급등 판정", "일반 ↔ 급등 전환 뒤 최소 유지 시간(초)"),
+    "force_start": ("장 마감", "장 마감 강제 청산 시작 시각 (HH:MM, FORCE_EXIT)"),
+    "force_market": ("장 마감", "이 시각부터 남은 수량을 시장가로 정리 (HH:MM)"),
+    "pnl_basis": ("기준", "수익률 기준 - net = 수수료 · 세금 뺀 순수익률, gross = 가격 등락률"),
+    "ai_mode": ("Edge AI 보정", "청산 판단의 Edge AI 보정 - off / shadow(기록만) / live(되돌림 폭 · 손절 보정)"),
+    "ai_min_conf": ("Edge AI 보정", "AI 보정을 쓰는 최소 신뢰도 (0~1)"),
+}
+_ENGINE_STR_CHOICES = {"pnl_basis": ("net", "gross"), "retrace_unit": ("pnl_pp", "peak_rel"), "ai_mode": ("off", "shadow", "live")}
+
+
+def coerce_engine_values(values: dict[str, Any] | None) -> dict[str, Any]:
+    """Check a field-override dict against ExitConfig and return it with the field types (int -> float where the field is a
+    float). Raises ValueError with the reason (unknown field, non-scalar field, wrong kind, invalid combination)."""
+    if not values:
+        return {}
+    if not isinstance(values, dict):
+        raise ValueError("expected an object {field: value}")
+    defaults = {f.name: getattr(ExitConfig(), f.name) for f in fields(ExitConfig)}
+    out: dict[str, Any] = {}
+    for name, v in values.items():
+        if name not in defaults:
+            raise ValueError(f"unknown engine field: {name}")
+        d = defaults[name]
+        if isinstance(d, tuple):
+            raise ValueError(f"{name}: a table field is set by its r001 keys, not here")
+        if isinstance(d, bool):
+            if not isinstance(v, bool):
+                raise ValueError(f"{name}: expected true/false")
+        elif isinstance(d, int):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or float(v) != int(v):
+                raise ValueError(f"{name}: expected a whole number")
+            v = int(v)
+        elif isinstance(d, float):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)):
+                raise ValueError(f"{name}: expected a number")
+            v = float(v)
+            if v < 0:
+                raise ValueError(f"{name}: must be 0 or more")
+        elif isinstance(d, str):
+            if not isinstance(v, str):
+                raise ValueError(f"{name}: expected text")
+            v = v.strip()
+            if name in _ENGINE_STR_CHOICES and v not in _ENGINE_STR_CHOICES[name]:
+                raise ValueError(f"{name}: must be one of {' / '.join(_ENGINE_STR_CHOICES[name])}")
+            if name in ("force_start", "force_market"):
+                try:
+                    datetime.strptime(v, "%H:%M")
+                except ValueError:
+                    raise ValueError(f"{name}: expected HH:MM") from None
+        out[name] = v
+    ExitConfig.from_mapping(out).validate()
+    return out
+
+
+def r001_managed_fields(strategy: str) -> dict[str, str]:
+    """engine field -> the r001 scalar key that sets it for this strategy (the dict cannot change these)"""
+    import r001_define_config as _r001
+
+    strat = str(strategy or "rule").strip().lower()
+    keys = _r001.adaptive_exit_keys(strat)
+    out = {"sl_min_pct": keys["sl_min"], "sl_max_pct": keys["sl_max"]}
+    if strat == "vwap":
+        out.update({"time_stop_min": "VWAP_ADAPTIVE_TIME_STOP_MIN", "max_hold_min": "VWAP_ADAPTIVE_MAX_HOLD_MIN"})
+    return out
+
+
+def engine_schema(cfg_mod=None) -> dict:
+    """The engine fields for the app: per strategy its r001 dict key, the stored overrides and the effective value of each field."""
+    import r001_define_config as _r001
+
+    cfg = cfg_mod if cfg_mod is not None else _r001
+    defaults = ExitConfig()
+    out_fields = [{"field": n, "group": g, "doc": d, "default": getattr(defaults, n),
+                   "type": "bool" if isinstance(getattr(defaults, n), bool) else "int" if isinstance(getattr(defaults, n), int)
+                   else "float" if isinstance(getattr(defaults, n), float) else "str",
+                   **({"choices": list(_ENGINE_STR_CHOICES[n])} if n in _ENGINE_STR_CHOICES else {})}
+                  for n, (g, d) in EXIT_FIELD_DOCS.items()]
+    strategies = {}
+    for strat, key in ENGINE_CONFIG_KEYS.items():
+        row: dict[str, Any] = {"key": key, "overrides": dict(getattr(cfg, key, None) or {}), "r001_fields": r001_managed_fields(strat)}
+        try:
+            eff = adaptive_exit_config_for(strat, cfg)
+            row["effective"] = {n: getattr(eff, n) for n in EXIT_FIELD_DOCS}
+        except Exception as exc:   # noqa: BLE001 - shown in the app, the bot logs the same error at start
+            row["error"] = str(exc)
+        strategies[strat] = row
+    return {"fields": out_fields, "strategies": strategies}
+
+
 def adaptive_exit_config_for(strategy: str = "rule", cfg_mod=None, *, crash_open: bool = False) -> ExitConfig:
     """Build ExitConfig for a strategy ('rule' | 'edge' | 'vwap') from r001 scalar settings."""
     import r001_define_config as _r001
@@ -270,8 +394,16 @@ def adaptive_exit_config_for(strategy: str = "rule", cfg_mod=None, *, crash_open
     strat = str(strategy or "rule").strip().lower()
     if strat not in ("rule", "edge", "vwap"):
         strat = "rule"
-    base_map = dict(getattr(cfg, "EXIT_ENGINE_CONFIG", None) or {}) if strat == "rule" else {}
-    base_cfg = ExitConfig.from_mapping(base_map)
+    # [2026-12-18] (user) each strategy its own field overrides: rule = EXIT_ENGINE_CONFIG (as before), edge / vwap = their dict
+    base_map = dict(getattr(cfg, ENGINE_CONFIG_KEYS[strat], None) or {})
+    if strat == "rule":
+        base_cfg = ExitConfig.from_mapping(base_map)
+    else:
+        try:
+            base_cfg = ExitConfig.from_mapping(coerce_engine_values(base_map))
+        except (ValueError, TypeError) as exc:
+            print(f"[EXIT ENGINE ] {ENGINE_CONFIG_KEYS[strat]} ignored (defaults used): {exc}")
+            base_cfg = ExitConfig()
     keys = _r001.adaptive_exit_keys(strat)
 
     def _fval(field_key: str, fallback: float) -> float:

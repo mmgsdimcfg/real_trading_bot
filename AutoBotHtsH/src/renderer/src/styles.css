@@ -1,4 +1,5 @@
 /* Update log
+ * - [2026-12-18] type=feat owner=copilot - rebound history: .rb-hist-left (list / .rb-hist-split / detail rows) + chart column
  * - [2026-12-18] type=feat owner=copilot - tag column values in tabular digits; .pc-pos-tag / .pc-pos-lead (보유 평단 beside the column)
  * - [2026-12-08] type=feat - order book header row (table.ob th, left / right / centre like its cells), .q-cols for every HTS
  *   table (header row .mh-row: grab cursor, sortable headers keep the pointer)
@@ -270,7 +271,13 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .rb-prob-chip b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text); }
 .rb-prob-chip b.gain { color: var(--gain); }
 .rb-prob-chip b.loss { color: var(--loss); }
-.rb-win .rb-hist { flex: 1; min-height: 0; height: auto; max-height: none; grid-template-columns: minmax(260px, 300px) minmax(300px, 380px) minmax(320px, 1fr); }
+.rb-win .rb-hist { flex: 1; min-height: 0; height: auto; max-height: none; grid-template-columns: minmax(340px, 400px) minmax(320px, 1fr); }
+/* [2026-12-18] (user) history: list (top) / detail (bottom) rows in the left column, the border between them is dragged */
+.rb-hist-left { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-right: 1px solid var(--border); }
+.rb-hist-left .rb-hist-list { flex: 0 0 auto; min-height: 60px; border-right: 0; }
+.rb-hist-split { flex: 0 0 6px; cursor: row-resize; background: var(--border); background-clip: content-box; padding: 2px 0; box-sizing: border-box; }
+.rb-hist-split:hover { background-color: var(--accent); padding: 1px 0; }
+.rb-hist-left .rb-hist-detail { flex: 1 1 0; min-height: 80px; border-right: 0; }
 .rb-hist-detail { border-right: 1px solid var(--border); }
 .rb-hist-chart { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .rb-hist-chart.empty { align-items: center; justify-content: center; }

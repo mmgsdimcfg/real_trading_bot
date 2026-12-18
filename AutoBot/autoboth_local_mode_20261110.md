@@ -1051,3 +1051,17 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   - `EDGE_CRASH_OPEN_EXPLORE_TOP_PCT` (기본 `2.0`, 0..100): 급락 개장일 가상 탐색 상한(`0` = 급락일 탐색 차단).
   - `EDGE_CRASH_OPEN_MIN_PROB_BONUS` (기본 `0.05`, 0..0.5): 모델 메타 `crash_open_threshold` 미존재 시 기준 확률 가산.
 - 피처 `FEATURE_VERSION = 3` (`mkt_kospi_gap_pct`, `mkt_kosdaq_gap_pct`, `mkt_min_open_gap_pct`, `mkt_min_ret_pct`, `mkt_crash_open` 추가, 총 60개; 기존 `v2` 55개 모델도 `EdgeAIModel` 에서 하위 호환 로드). `edge_only_status_<date>.json` 에 `crash_open`, `mkt_open_gap_pct`, `crash_open_sl_pct` 기록.
+
+## 설정값 설명 · 적응형 청산 엔진 방식별 설정 (2026-12-18, 사용자 "r001 이외의 다른 설정값들도 설정, 정의값과 설명")
+
+- r016 `schema`: 각 키 행에 `doc` (문자열, 선택) 추가 - r001 소스 주석(같은 줄 주석, 없으면 바로 위 주석 블록; `*_ADAPTIVE_TP/SL_*`,
+  `*_PAPER_*` 는 생성한 설명). 옛 서버는 없음 -> 앱은 키만 표시.
+- r016 `schema --all`: 최상위 `engine` 추가 (r024 `engine_schema`):
+  `{"fields": [{field, group, doc, default, type: bool|int|float|str, choices?}], "strategies": {rule|edge|vwap: {key, overrides,
+  r001_fields: {field: r001 키}, effective: {field: 값} | error}}}`. 실패 시 `{"error": "..."}`.
+- r001 `EDGE_EXIT_ENGINE_CONFIG` / `VWAP_EXIT_ENGINE_CONFIG` (dict, 기본 `{}`) 신설 - 규칙 매매의 `EXIT_ENGINE_CONFIG` 와 같은
+  형식(소문자 ExitConfig 필드: 스칼라 값). `adaptive_exit_config_for(edge|vwap)` 가 쓴다. 익절 사다리 · 손절 폭 최소/최대 ·
+  VWAP 시간 청산은 종전대로 r001 스칼라 키(`r001_fields`)가 이긴다. edge / vwap dict 가 잘못되면 무시하고 기본값(경고 출력).
+- r016 `set` 이 세 dict 를 r024 `coerce_engine_values` 로 검사 (알 수 없는 필드, 표 필드, 종류 / 범위, `validate()`) -> `rejected`.
+- 앱 (AutoBotH 2.3.95_001 / AutoBotHtsH 1.1.82_001): 매매 결과 `사유` 셀에 설명 줄(`shared/reasonDoc.ts`), 더블클릭 ->
+  설정 > 고급: 전체 설정값(그 키) 또는 고급: 적응형 청산 엔진(그 방식의 필드). 전체 설정값은 키 아래 `doc` 표시 · 설명도 검색.
