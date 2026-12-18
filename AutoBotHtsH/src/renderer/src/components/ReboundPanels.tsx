@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (user 2026-12-18) HistoryTab: list and detail are stacked rows in the left column (the chart
+//   keeps the right column); the border between them is dragged to resize (double-click: back to 10 rows), first height = the list
+//   bar + 10 alert rows, the dragged height is kept (localStorage rbHistListH)
 // - [2026-12-08] type=feat (user 2026-12-08: 반등감시 표에도 매수 확률 구간별) HistoryTab: above the list, the alerts that kept an Edge AI
 //   probability (main edgeProbNow, alerts from 2026-12-08 on) grouped by 0.02 band (bot shared/paper probBuckets) - count, up / down
 //   now vs the alert price, up share, mean change; each row shows its probability. Current prices: 'quote' every 30 s (at most 40 codes)
@@ -174,6 +177,44 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
     return () => void off();
   }, []);
   const cur = items.find((x) => x.id === sel) || null;
+  // [2026-12-18] list (top) / detail (bottom) border: dragged height kept, first height = bar + 10 rows
+  const leftRef = useRef<HTMLDivElement>(null);
+  const [listH, setListH] = useState<number | null>(() => {
+    const v = Number(localStorage.getItem('rbHistListH'));
+    return Number.isFinite(v) && v >= 60 ? v : null;
+  });
+  const tenRows = () => {
+    const list = listRef.current;
+    if (!list) return 300;
+    const bar = (list.querySelector('.rb-hist-bar') as HTMLElement | null)?.offsetHeight || 34;
+    const row = (list.querySelector('.rb-hist-row') as HTMLElement | null)?.offsetHeight || 26;
+    return bar + row * 10 + 2;
+  };
+  useEffect(() => {
+    if (listH === null && items.length) setListH(tenRows());
+  }, [items.length, listH]);
+  const clampH = (h: number) => {
+    const total = leftRef.current?.clientHeight || 600;
+    return Math.round(Math.max(60, Math.min(total - 80, h)));
+  };
+  const startSplit = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = listRef.current?.offsetHeight || listH || 300;
+    let h = startH;
+    const move = (ev: PointerEvent) => setListH((h = clampH(startH + ev.clientY - startY)));
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      localStorage.setItem('rbHistListH', String(h));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const resetSplit = () => {
+    localStorage.removeItem('rbHistListH');
+    setListH(clampH(tenRows()));
+  };
   const pick = (it: ReboundHistoryItem) => {
     setSel(it.id);
     // [2026-11-28] the picked alert's symbol goes to every open symbol window - chart, current price ... (user)
@@ -269,7 +310,8 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
         bandsEl,
       )}
     <div className="rb-hist">
-      <div className="rb-hist-list" ref={listRef} tabIndex={0} onKeyDown={onKey}>
+      <div className="rb-hist-left" ref={leftRef}>
+      <div className="rb-hist-list" ref={listRef} tabIndex={0} onKeyDown={onKey} style={{ height: listH ?? 300 }}>
         <div className="rb-hist-bar">
           <span className="muted">
             {items.length}건{unread ? ` · 미확인 ${unread}건` : ''}
@@ -317,9 +359,10 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
           );
         })}
       </div>
+      <div className="rb-hist-split" onPointerDown={startSplit} onDoubleClick={resetSplit} title="끌어서 목록 높이 조절 · 더블클릭: 10줄 높이로" />
       <div className="rb-hist-detail">
         {!cur ? (
-          <p className="muted">왼쪽 목록에서 알림을 고르면 내역과 그날 분봉 차트가 표시됩니다.</p>
+          <p className="muted">위 목록에서 알림을 고르면 내역과 그날 분봉 차트가 표시됩니다.</p>
         ) : (
           <>
             <h3>
@@ -435,6 +478,7 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
             </div>
           </>
         )}
+      </div>
       </div>
       {cur ? <HistChart item={cur} /> : <div className="rb-hist-chart empty muted">분봉 차트</div>}
     </div>

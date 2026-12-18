@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-18] type=feat owner=copilot (user 2026-12-18) window 'rebound' is titled 반등감시 (the name of its toolbar button)
 // - [2026-12-16] type=feat (user 2026-12-16) window type 'balance' 잔고 (windows/BalanceWindow.tsx)
 // - [2026-12-07] type=feat (user 2026-12-07) syncAlarm: today's rebound alert symbols fill the ALARM tab (shared/watchPicks syncAlarmTab)
 // - [2026-11-30] type=feat (user 2026-11-30: syncR004 also makes the scan's "Select" / "EdgeAI" / "VWAP" tabs after the date tab -
@@ -126,7 +127,7 @@ export const WIN_TITLE: Record<WinType, string> = {
   rank: '순위',
   index: '지수',
   news: '뉴스',
-  rebound: '바닥 반등 초입 감시',
+  rebound: '반등감시',
   rules: '규칙 매매 세부 설정',
   edgecfg: 'Edge AI 매매 세부 설정',
   vwapcfg: 'VWAP 매매 세부 설정',
