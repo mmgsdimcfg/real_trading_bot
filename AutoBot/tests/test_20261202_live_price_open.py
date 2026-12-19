@@ -95,5 +95,44 @@ class HeldPaperQuote(unittest.TestCase):
             self.assertIsNone(r003._krx_live_quote_for_paper("000500"))
 
 
+@unittest.skipIf(r003 is None, "r003 needs the broker SDK")
+class HeldPaperMultiQuote(unittest.TestCase):
+    """[2026-12-20] (user, stop lag) r022 poll_held's multi quote: up to 30 KRX symbols in one intstock_multprice request"""
+
+    @staticmethod
+    def rows(*items):
+        return pd.DataFrame([{"inter_shrn_iscd": c, "inter2_prpr": str(p), "acml_vol": str(v)} for c, p, v in items])
+
+    def _q(self, df, codes=("500", "010060")):
+        with mock.patch.object(r003.dsf, "intstock_multprice", return_value=df, create=True) as m:
+            got = r003._krx_live_quotes_for_paper(list(codes))
+        return got, m
+
+    def test_one_request_with_j_market_codes(self):
+        got, m = self._q(self.rows(("000500", 255500, 120), ("010060", 10300, 5)))
+        self.assertEqual(got, {"000500": 255500.0, "010060": 10300.0})
+        m.assert_called_once()
+        kw = m.call_args.kwargs
+        self.assertEqual((kw["fid_cond_mrkt_div_code_1"], kw["fid_input_iscd_1"]), ("J", "000500"))
+        self.assertEqual((kw["fid_cond_mrkt_div_code_2"], kw["fid_input_iscd_2"]), ("J", "010060"))
+        self.assertNotIn("fid_input_iscd_3", kw)
+
+    def test_no_print_zero_price_and_foreign_codes_are_left_out(self):
+        got, _ = self._q(self.rows(("000500", 244000, 0), ("010060", 0, 5), ("999999", 100, 5)))
+        self.assertEqual(got, {})
+
+    def test_at_most_thirty_codes(self):
+        codes = [f"{i:06d}" for i in range(1, 36)]
+        _, m = self._q(self.rows(("000001", 1000, 1)), codes)
+        self.assertIn("fid_input_iscd_30", m.call_args.kwargs)
+        self.assertNotIn("fid_input_iscd_31", m.call_args.kwargs)
+
+    def test_empty_or_error_is_none(self):
+        self.assertIsNone(self._q(pd.DataFrame())[0])
+        with mock.patch.object(r003.dsf, "intstock_multprice", side_effect=RuntimeError("net"), create=True):
+            self.assertIsNone(r003._krx_live_quotes_for_paper(["000500"]))
+        self.assertIsNone(self._q(self.rows(("000500", 1, 1)), ())[0])
+
+
 if __name__ == "__main__":
     unittest.main()

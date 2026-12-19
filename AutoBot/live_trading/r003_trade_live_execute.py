@@ -3527,6 +3527,38 @@ def _krx_live_quote_for_paper(code: str) -> float | None:
         return None
 
 
+def _krx_live_quotes_for_paper(codes: list[str]) -> dict[str, float] | None:
+    """[2026-12-20] (user, Edge AI paper stop lag) r022 poll_held: the KRX prices of up to 30 held paper symbols in ONE request
+    (KIS 관심종목 멀티 시세, intstock_multprice). A symbol with no KRX print yet today (acml_vol 0: the previous close) or no
+    price is left out. None when the request fails / answers nothing (r022 then asks one symbol at a time for a while)"""
+    try:
+        fn = getattr(dsf, "intstock_multprice", None)
+        want = [str(c).zfill(6) for c in codes][:30]
+        if not callable(fn) or not want:
+            return None
+        kw = {}
+        for i, c in enumerate(want, 1):
+            kw[f"fid_cond_mrkt_div_code_{i}"] = "J"
+            kw[f"fid_input_iscd_{i}"] = c
+        df = fn(**kw)
+        if df is None or df.empty:
+            return None
+        out: dict[str, float] = {}
+        for _, row in df.iterrows():
+            code = str(row.get("inter_shrn_iscd") or "").strip().zfill(6)
+            if code not in want or _quote_has_no_trade(row):
+                continue
+            try:
+                v = float(row.get("inter2_prpr"))
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                out[code] = v
+        return out
+    except Exception:
+        return None
+
+
 def _make_rule_paper_runner(date_str: str):
     """[2026-12-11] Rule trade paper runner (r033) - None unless r001 RULE_PAPER_MODE == "paper" (or today's open positions remain)."""
     try:
@@ -3749,6 +3781,7 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
         # [2026-12-08] (review 20261208) the regular close of a symbol without a tick file: the KRX quote (= the close from 15:30 on)
         runner.quote_source = _krx_quote_for_paper
         runner.held_quote_source = _krx_live_quote_for_paper   # [2026-12-12] poll_held: tp / sl between two turns
+        runner.held_quotes_source = _krx_live_quotes_for_paper  # [2026-12-20] poll_held: every held symbol in one request
         runner.collector_poll_s =float(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_POLL_SECONDS", 5) or 0)
         log(f"  [EDGE ONLY   ] paper mode enabled (no orders) | min_prob={EDGE_ONLY_MIN_PROB} "
             f"max_positions={EDGE_ONLY_MAX_POSITIONS} max_entries={EDGE_ONLY_MAX_ENTRIES_PER_DAY} | "

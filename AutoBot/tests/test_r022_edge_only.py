@@ -988,6 +988,100 @@ class HeldPollTest(Base):
         self.assertIn("010060", r.positions)
 
 
+class HeldMultiPollTest(HeldPollTest.__base__):
+    """[2026-12-20] (user, stop lag) poll_held with held_quotes_source: every held watched position not looked at for HELD_MULTI_S
+    (3 s) priced by one multi-quote request, at most one request every HELD_MULTI_S; the one-symbol quote after a failed request"""
+
+    opened = HeldPollTest.opened
+
+    def test_all_held_positions_in_one_request(self):
+        r = self.opened("010060", "010061", "010062")
+        r.held_quote_source = mock.Mock(return_value=10300.0)
+        r.held_quotes_source = mock.Mock(return_value={"010060": 10000.0, "010061": 10300.0, "010062": 10300.0})
+        self.assertEqual(r.poll_held(self.at("09:30", 7)), 0)            # looked at 2 s ago (HELD_MULTI_S 3)
+        r.held_quotes_source.assert_not_called()
+        self.assertEqual(r.poll_held(self.at("09:30", 10)), 3)
+        r.held_quotes_source.assert_called_once()
+        self.assertEqual(sorted(r.held_quotes_source.call_args.args[0]), ["010060", "010061", "010062"])
+        r.held_quote_source.assert_not_called()
+        self.assertNotIn("010060", r.positions)                            # stopped
+        self.assertEqual(self.records()[-1]["reason"], "sl")
+        self.assertEqual({"010061", "010062"}, set(r.positions))
+
+    def test_at_most_one_request_every_held_multi_s(self):
+        r = self.opened("010060")
+        r.held_quotes_source = mock.Mock(return_value={"010060": 10300.0})
+        self.assertEqual(r.poll_held(self.at("09:31", 0)), 1)
+        self.assertEqual(r.poll_held(self.at("09:31", 2)), 0)               # 2 s later: the next request waits
+        self.assertEqual(r.poll_held(self.at("09:31", 3)), 1)
+        self.assertEqual(r.held_quotes_source.call_count, 2)
+
+    def test_symbol_left_out_waits_held_poll_s(self):
+        r = self.opened("010060", "010061")
+        r.held_quotes_source = mock.Mock(return_value={"010061": 10300.0})  # 010060: no KRX print yet
+        self.assertEqual(r.poll_held(self.at("09:31", 0)), 1)
+        self.assertEqual(r.poll_held(self.at("09:31", 5)), 1)
+        self.assertEqual(r.held_quotes_source.call_args.args[0], ["010061"])
+        self.assertEqual(r.poll_held(self.at("09:31", 15)), 1)              # HELD_POLL_S later: asked again
+        self.assertIn("010060", r.held_quotes_source.call_args.args[0])
+
+    def test_failed_request_falls_back_to_the_one_symbol_quote(self):
+        r = self.opened("010060")
+        r.held_quote_source = mock.Mock(return_value=10300.0)
+        r.held_quotes_source = mock.Mock(side_effect=RuntimeError("net"))
+        self.assertEqual(r.poll_held(self.at("09:31", 0)), 0)                  # one request this step (the failed one)
+        r.held_quote_source.assert_not_called()
+        self.assertEqual(r.poll_held(self.at("09:31", 5)), 1)               # HELD_POLL_S after the failure: one-symbol quote
+        r.held_quote_source.assert_called_once_with("010060")
+        self.assertEqual(r.poll_held(self.at("09:31", 16)), 0)              # then the multi request again (fails again)
+        self.assertEqual(r.held_quotes_source.call_count, 2)
+
+    def test_none_answer_is_a_failure_and_empty_answer_is_not(self):
+        r = self.opened("010060")
+        r.held_quote_source = mock.Mock(return_value=10300.0)
+        r.held_quotes_source = mock.Mock(return_value={})
+        self.assertEqual(r.poll_held(self.at("09:31", 0)), 0)
+        self.assertEqual(r.poll_held(self.at("09:31", 5)), 0)               # 010060 waits HELD_POLL_S, no one-symbol quote
+        r.held_quote_source.assert_not_called()
+        r.held_quotes_source.return_value = None
+        self.assertEqual(r.poll_held(self.at("09:31", 16)), 0)
+        self.assertEqual(r.poll_held(self.at("09:31", 20)), 1)              # failed -> one-symbol quote
+        r.held_quote_source.assert_called_once_with("010060")
+
+    def test_at_most_thirty_codes_oldest_first(self):
+        codes = [f"0100{i:02d}" for i in range(35)]
+        r2 = self.opened("010060")
+        pos = r2.positions["010060"]
+        for i, c in enumerate(codes):
+            r2.positions[c] = dict(pos, name="x")
+            r2.sym_state[c] = {"at": self.at("09:20", i).isoformat()}
+        r2.held_quotes_source = mock.Mock(return_value={})
+        r2.poll_held(self.at("09:31"))
+        asked = r2.held_quotes_source.call_args.args[0]
+        self.assertEqual(len(asked), 30)
+        self.assertEqual(asked[0], "010000")                                # the oldest first
+
+    def test_collector_positions_and_poll_end(self):
+        r = self.opened("010060")
+        r.held_quotes_source = mock.Mock(return_value={"010060": 10000.0})
+        self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 30)), 0)
+        r.positions["010060"]["group"] = "collector"
+        self.assertEqual(r.poll_held(self.at("09:40")), 0)
+        r.held_quotes_source.assert_not_called()
+
+    def test_answer_after_the_poll_end_is_not_used(self):
+        r = self.opened("010060")
+        fake = [100.0]
+
+        def slow(codes):
+            fake[0] += 5.0
+            return {"010060": 10000.0}
+        r.held_quotes_source = mock.Mock(side_effect=slow)
+        with mock.patch.object(r022.time, "monotonic", side_effect=lambda: fake[0]):
+            self.assertEqual(r.poll_held(datetime(2026, 11, 12, 15, 19, 29)), 0)
+        self.assertIn("010060", r.positions)
+
+
 class TrailExitTest(Base):
     """[2026-12-12] (user) Edge AI paper trailing exits: stop -1.7 % all; from +2 % track the high, -1 % from it sells half, the rest
     at max(half price -0.8 %, high since the half -1 %). Entry 10,300 + 1 tick = 10,310 (start 10,516.2, stop 10,134.7)."""

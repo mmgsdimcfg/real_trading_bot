@@ -33,6 +33,13 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-20] type=fix owner=claude
+    summary: (사용자 2026-12-20, 손절 감지 지연) poll_held 가 r003 종목 스텝마다 보유 1종목만 KRX 시세를 물어 (HELD_POLL_MAX 1, 보유 ~20)
+      관심 종목 가상 보유는 수십 초에 한 번 보였다 - 11-20..12-18 손절 202건: 1분봉 첫 돌파 -> 손절 중간 82 s, 지연 손실 평균 0.18%p
+      (합계 약 227k KRW). held_quotes_source(r003: 관심종목 멀티 시세, 한 번에 30종목)가 있으면 HELD_MULTI_S(3 s)마다 한 번의 요청으로
+      HELD_MULTI_S 넘게 안 본 보유를 모두 판정한다. 멀티 요청이 실패하면 HELD_POLL_S 동안 예전 1종목 조회로 돌아간다.
+    impact: paper (Edge AI 가상 보유의 손절 / 익절 판정 시각만, 실전 주문 무변경). KIS 요청은 스텝당 최대 1회 그대로
+    compatibility: backward-compatible (held_quotes_source 없으면 예전 동작)
 - [2026-12-15] type=change owner=claude
     summary: (사용자 결정 2026-12-15 "가상은 항상 당일 정산") Edge AI / VWAP 가상 장부는 당일 청산(DAY_CLOSE_ENABLED) 설정과 상관없이
       그날 청산 (정규장 15:20 = 15:30 단일가, NXT 보유 19:59:50). DAY_CLOSE_ENABLED 는 실전 보유만. 마감 뒤 시작(마감 전에 멈춤)이면
@@ -1310,6 +1317,82 @@ class EdgeOnlyRunner:
     HELD_POLL_S = 15.0   # [2026-12-12] a held watched paper position is looked at least this often between two r003 turns
     HELD_POLL_MAX = 1    # [2026-12-12] KIS quote requests per poll_held call (r003 calls it between two symbol steps; Codex review: 2 -> 1)
     HELD_POLL_END = dt_time(15, 19, 30)   # [2026-12-12 Codex review] a slow quote (GET timeout 3 + 10 s) must not end after 15:20
+    HELD_MULTI_S = 3.0   # [2026-12-20] (user) one multi-quote request at most this often; each held position judged this often
+    HELD_MULTI_MAX = 30  # [2026-12-20] KIS 관심종목 멀티 시세: at most 30 symbols in one request
+
+    def _held_judge(self, code: str, pos: dict, at: datetime, px: float) -> None:
+        """[2026-12-12] one held position judged from a quote (tp / sl / time through on_symbol without bars - no entries);
+        the turn's "looked at" mark (_eval_at) is kept as it was. [2026-12-20] shared by both poll_held paths"""
+        had, seen = code in self._eval_at, self._eval_at.get(code)
+        self.on_symbol(code, pos.get("name") or self.name_of(code), at, None, px, group="watch")
+        if had:
+            self._eval_at[code] = seen
+        else:
+            self._eval_at.pop(code, None)
+        if code in self.positions and (self.sym_state.get(code) or {}).get("stage") == "wait_bars":
+            # [2026-12-12 Antigravity review] a restored position first seen here: shown as held, not wait_bars
+            self._stage(code, "held", self.positions[code].get("prob"))
+
+    def _poll_held_multi(self, now: datetime, src, wait: dict) -> int | None:
+        """[2026-12-20] (user, stop lag) every held watched position not looked at for HELD_MULTI_S, oldest first, priced by ONE
+        multi-quote request (src(codes) -> {code: KRX price}; a symbol with no KRX print yet is left out) at most every HELD_MULTI_S.
+        A symbol left out of the answer waits HELD_POLL_S (same as a failed single quote). A failed request: 0 now (one KIS request
+        per symbol step), then None for HELD_POLL_S = the caller uses the one-symbol quote meanwhile. Otherwise how many positions
+        were judged."""
+        down = self.__dict__.get("_held_multi_down")
+        if down is not None and now < down:
+            return None
+        nxt = self.__dict__.get("_held_multi_next")
+        if nxt is not None and now < nxt:
+            return 0
+        every = float(getattr(self, "held_multi_s", self.HELD_MULTI_S) or 0.0)
+        cap = max(1, min(int(getattr(self, "held_multi_max", self.HELD_MULTI_MAX) or 1), self.HELD_MULTI_MAX))
+        due = []
+        for code, pos in list(self.positions.items()):
+            if pos.get("group", "watch") != "watch":
+                continue
+            if wait.get(code) is not None and now < wait[code]:
+                continue
+            at = (self.sym_state.get(code) or {}).get("at")
+            try:
+                age = (pd.Timestamp(now) - pd.Timestamp(at)).total_seconds() if at else float("inf")
+            except Exception:
+                age = float("inf")
+            if age >= every:
+                due.append((-age, code))
+        if not due:
+            return 0
+        codes = [c for _, c in sorted(due)[:cap]]
+        t0 = time.monotonic()
+        self._held_multi_next = now + timedelta(seconds=every)
+        try:
+            got = src(codes)
+        except Exception as exc:
+            self._safe_log(f"{TAG} held multi quote error: {type(exc).__name__}: {exc}")
+            got = None
+        if not isinstance(got, dict):
+            self._held_multi_down = now + timedelta(seconds=float(self.HELD_POLL_S))
+            return 0
+        at = now + timedelta(seconds=max(0.0, time.monotonic() - t0))
+        if at.time() >= self.HELD_POLL_END:
+            return 0                  # judged at the answer's time: one after HELD_POLL_END is not used (session_close's job)
+        retry = float(getattr(self, "held_poll_s", self.HELD_POLL_S) or self.HELD_POLL_S)
+        n = 0
+        for code in codes:
+            pos = self.positions.get(code)
+            if pos is None:
+                continue
+            try:
+                px = float(got.get(code) or 0.0)
+            except (TypeError, ValueError):
+                px = 0.0
+            if not (math.isfinite(px) and px > 0):
+                wait[code] = now + timedelta(seconds=retry)
+                continue
+            wait.pop(code, None)
+            n += 1
+            self._held_judge(code, pos, at, px)
+        return n
 
     def poll_held(self, now: datetime) -> int:
         """[2026-12-12] (user, paper review 12/09-12/11) a watched paper position was looked at only when r003's 1.5-2.5 min turn
@@ -1326,7 +1409,8 @@ class EdgeOnlyRunner:
         checked. Never raises."""
         try:
             src = getattr(self, "held_quote_source", None)
-            if not self.positions or not callable(src):
+            multi = getattr(self, "held_quotes_source", None)
+            if not self.positions or not (callable(src) or callable(multi)):
                 return 0
             if not (dt_time(9, 0) <= now.time() < self.HELD_POLL_END):
                 return 0
@@ -1334,7 +1418,15 @@ class EdgeOnlyRunner:
             cap = int(getattr(self, "held_poll_max", self.HELD_POLL_MAX) or 0)
             if every <= 0 or cap <= 0:
                 return 0
-            wait = self.__dict__.get("_quote_next") or {}
+            wait = self.__dict__.setdefault("_quote_next", {})
+            if callable(multi):
+                # [2026-12-20] (user, stop lag) one multi-quote request for every held position; the one-symbol quote only
+                # for HELD_POLL_S after a failed multi request
+                got = self._poll_held_multi(now, multi, wait)
+                if got is not None:
+                    return got
+                if not callable(src):
+                    return 0
             due = []
             for code, pos in list(self.positions.items()):
                 if pos.get("group", "watch") != "watch":
@@ -1371,15 +1463,7 @@ class EdgeOnlyRunner:
                 if at.time() >= self.HELD_POLL_END:
                     return n
                 n += 1
-                had, seen = code in self._eval_at, self._eval_at.get(code)
-                self.on_symbol(code, pos.get("name") or self.name_of(code), at, None, px, group="watch")
-                if had:
-                    self._eval_at[code] = seen
-                else:
-                    self._eval_at.pop(code, None)
-                if code in self.positions and (self.sym_state.get(code) or {}).get("stage") == "wait_bars":
-                    # [2026-12-12 Antigravity review] a restored position first seen here: shown as held, not wait_bars
-                    self._stage(code, "held", self.positions[code].get("prob"))
+                self._held_judge(code, pos, at, px)
             return n
         except Exception as exc:  # never break r003's symbol loop
             self._safe_log(f"{TAG} held poll error: {type(exc).__name__}: {exc}")
