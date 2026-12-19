@@ -85,6 +85,66 @@ class TestVwapTickCost(unittest.TestCase):
         self.assertNotIn("1틱이 가격의", off)
 
 
+class TestEdgePoolTickCost(unittest.TestCase):
+    """[2026-12-20] g060 Edge AI pool reads EDGE_MAX_TICK_PCT (the Edge AI buy filter's key)"""
+    PRICES = {"100001": 2100.0, "100002": 7000.0, "100003": 10000.0, "100004": 40000.0}   # 0.238 / 0.143 / 0.100 / 0.125 %
+
+    def _run(self, limit):
+        import tempfile
+        seen: list[str] = []
+        names = {"index_files", "session_bars", "vwap_metrics", "prev_close_of", "load_basic_info", "ma200_state",
+                 "edge_score", "_edge_snapshot", "_init_worker", "write_picks"}
+        old = {n: getattr(g060, n) for n in names}
+
+        def fake_score(task):
+            seen.append(task[0])
+            return task[0], {"points": 3, "n_pass": 1, "top_mean": 0.5, "max": 0.6, "threshold": 0.4, "model_id": "t"}
+
+        with tempfile.TemporaryDirectory() as td:
+            day = Path(td) / "20261218"
+            day.mkdir()
+            try:
+                g060.index_files = lambda d, suffix: {c: day / f"{c}_x{suffix}" for c in self.PRICES}
+                # session_bars hands the code on, vwap_metrics turns it into metrics with that code's price
+                g060.session_bars = lambda f, *a, **k: Path(f).name[:6]
+                g060.vwap_metrics = lambda raw, pc, *a: dict(_vwap_m(self.PRICES[raw]), rise_pct=1.0)
+                g060.prev_close_of = lambda *a: None
+                g060.load_basic_info = lambda root: {}
+                g060.ma200_state = lambda *a: "ok"
+                g060.edge_score = fake_score
+                g060._edge_snapshot = lambda: (Path(td), None)
+                g060._init_worker = lambda snap: None
+                g060.write_picks = lambda *a, **k: None
+                with _CfgPatch(EDGE_MAX_TICK_PCT=limit, VWAP_SELECT_MAX_TICK_PCT=0.0):
+                    out = g060.run("20261218", data_root=Path(td), workers=1, log=lambda *a: None)
+            finally:
+                for n, f in old.items():
+                    setattr(g060, n, f)
+        return sorted(seen), out
+
+    def test_pool_drops_over_limit(self):
+        seen, out = self._run(0.13)
+        self.assertEqual(seen, ["100003", "100004"])
+        self.assertEqual(out["edge_tick_dropped"], 2)
+        self.assertEqual(out["edge_tick_max"], 0.13)
+
+    def test_off(self):
+        seen, out = self._run(0.0)
+        self.assertEqual(seen, sorted(self.PRICES))
+        self.assertEqual(out["edge_tick_dropped"], 0)
+
+    def test_cfg_reader(self):
+        with _CfgPatch(EDGE_MAX_TICK_PCT=0.13):
+            self.assertEqual(g060.edge_tick_max(), 0.13)
+        for bad in (0, -1.0, float("nan"), "x", None):
+            with _CfgPatch(EDGE_MAX_TICK_PCT=bad):
+                self.assertEqual(g060.edge_tick_max(), 0.0, bad)
+
+    def test_report_line(self):
+        text = g060.render_report("20261218", [], [], [], {}, {}, {}, 0, {}, g060.STANDARD_VWAP_WINDOW, {}, None, 0.0, 0.13)
+        self.assertIn("Edge AI 후보 풀: 종가에서 1틱이 가격의 0.13% 이상이면 제외", text)
+
+
 class TestRuleTickCost(unittest.TestCase):
     def _run(self, *rows, limit=0.13):
         rows = [dict(r) for r in rows]

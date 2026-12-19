@@ -24,6 +24,11 @@ Usage:
 
 Update log:
 - [2026-12-20] type=feat owner=claude
+    summary: (사용자) Edge AI 후보 풀에도 호가 비용 필터 - r001 EDGE_MAX_TICK_PCT (Edge AI 매수 필터와 같은 키, 0 = 끔): 종가 1틱 비율이
+      기준 이상인 종목은 풀에 넣지 않는다 (매수 필터가 어차피 막는 종목이 목록 자리를 차지하지 않게, 12-18 재선별에서 50 중 18종목).
+    impact: scanner (Edge AI 목록 종목 변경, 주문 없음)
+    compatibility: backward-compatible (EDGE_MAX_TICK_PCT 0 이면 이전과 같음)
+- [2026-12-20] type=feat owner=claude
     summary: (사용자) VWAP 후보 호가 비용 필터 - r001 VWAP_SELECT_MAX_TICK_PCT(기본 0.13, 0 = 끔): 대상일 종가에서 1틱 / 가격 % 가 이 값
       이상이면 VWAP 목록에서 빼고(제외 사유 tick_cost, 다른 조건을 모두 통과한 종목만 셈) 다음 순위가 채운다. 판정은 r011.tick_cost_over
       (Edge AI EDGE_MAX_TICK_PCT 와 같은 계산). 근거 .ai-handoff/buy-signal-3way-20261220.md (VWAP 57일 시뮬 시험 구간 건당 +0.14%p).
@@ -280,13 +285,23 @@ def vwap_ok(m: dict | None, max_tick_pct: float = 0.0) -> tuple[bool, str]:
     return True, ""
 
 
-def vwap_tick_max() -> float:
-    """[2026-12-20] r001 VWAP_SELECT_MAX_TICK_PCT (live_overrides applied); unreadable / negative = 0 (off)"""
+def _tick_limit(key: str) -> float:
+    """[2026-12-20] an r001 tick cost limit in % (live_overrides applied); unreadable / not positive = 0 (off)"""
     try:
-        v = float(getattr(cfg, "VWAP_SELECT_MAX_TICK_PCT", 0.0) or 0.0)
+        v = float(getattr(cfg, key, 0.0) or 0.0)
     except (TypeError, ValueError):
         return 0.0
     return v if math.isfinite(v) and v > 0 else 0.0
+
+
+def vwap_tick_max() -> float:
+    """[2026-12-20] r001 VWAP_SELECT_MAX_TICK_PCT"""
+    return _tick_limit("VWAP_SELECT_MAX_TICK_PCT")
+
+
+def edge_tick_max() -> float:
+    """[2026-12-20] (user) r001 EDGE_MAX_TICK_PCT - the Edge AI buy filter's own key, so the list never holds what it cannot buy"""
+    return _tick_limit("EDGE_MAX_TICK_PCT")
 
 
 def rank_vwap(cands: dict[str, dict], max_tick_pct: float = 0.0) -> list[str]:
@@ -507,9 +522,13 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     log(f"[G060] VWAP: {len(vwap_metrics_by_code)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%}, "
         f"tick < {tick_max or 'off'}%), rejected {dict(rejects)}")
 
-    pool = sorted((c for c, m in metrics.items() if m["close"] >= MIN_PRICE and m["turnover"] >= MIN_TURNOVER
-                   and not (math.isfinite(m["rise_pct"]) and m["rise_pct"] >= UPPER_LIMIT_PCT)),
-                  key=lambda c: -metrics[c]["turnover"])[:EDGE_POOL_MAX]
+    from r011_edge_ai import tick_cost_over
+    edge_tick = edge_tick_max()   # [2026-12-20] (user) same limit as the Edge AI buy filter, 0 = off
+    base_pool = [c for c, m in metrics.items() if m["close"] >= MIN_PRICE and m["turnover"] >= MIN_TURNOVER
+                 and not (math.isfinite(m["rise_pct"]) and m["rise_pct"] >= UPPER_LIMIT_PCT)]
+    pool = [c for c in base_pool if tick_cost_over(metrics[c]["close"], edge_tick) is None]
+    edge_tick_out = len(base_pool) - len(pool)
+    pool = sorted(pool, key=lambda c: -metrics[c]["turnover"])[:EDGE_POOL_MAX]
     tasks = [(c, date, str(minute[c]), str(dailies[c]) if c in dailies else None) for c in pool]
     scores: dict[str, dict] = {}
     workers = max(1, int(workers or min(8, (os.cpu_count() or 2))))
@@ -526,8 +545,8 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     edge_ranked = rank_edge(scores)
     errors = sum(1 for s in scores.values() if s and s.get("error"))
     model = next((s for s in scores.values() if s and s.get("model_id")), {})
-    log(f"[G060] Edge AI: pool {len(pool)}, scored {len(edge_ranked)}, errors {errors}, model {model.get('model_id')} "
-        f"threshold {model.get('threshold')}")
+    log(f"[G060] Edge AI: pool {len(pool)} (tick >= {edge_tick or 'off'}% dropped {edge_tick_out}), scored {len(edge_ranked)}, "
+        f"errors {errors}, model {model.get('model_id')} threshold {model.get('threshold')}")
 
     vwap, edge = assign(select, vwap_ranked, edge_ranked)
     # status: why a list is empty (r016 says it instead of a method that silently buys nothing)
@@ -538,15 +557,16 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
                 f"picks={key} status={e_status} model={model.get('model_id') or '-'} threshold={model.get('threshold')}")
     (day / f"_{date}_method_selection.md").write_text(
         render_report(date, select, vwap, edge, vwap_metrics_by_code, scores, names, len(pool), model, window, rejects,
-                      ma200_out if ma200_on else None, tick_max), encoding="utf-8")   # [2026-12-12] ma200_out, [2026-12-20] tick_max
+                      ma200_out if ma200_on else None, tick_max, edge_tick), encoding="utf-8")   # [2026-12-12] ma200_out, [2026-12-20] tick
     log(f"[G060] Select {len(select)} / VWAP {len(vwap)} / Edge AI {len(edge)} - {time.time() - started:.0f}s")
     return {"select": select, "vwap": vwap, "edge": edge, "vwap_pass": len(vwap_ranked), "edge_scored": len(edge_ranked),
             "model": model.get("model_id"), "threshold": model.get("threshold"),
-            "ma200_dropped": dict(ma200_out), "vwap_tick_max": tick_max}   # [2026-12-12], [2026-12-20] tick_max
+            "ma200_dropped": dict(ma200_out), "vwap_tick_max": tick_max,   # [2026-12-12], [2026-12-20] tick limits
+            "edge_tick_max": edge_tick, "edge_tick_dropped": edge_tick_out}
 
 
 def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model, window=STANDARD_VWAP_WINDOW, rejects=None,
-                  ma200_out=None, tick_max=0.0) -> str:   # [2026-12-12] ma200_out: None = rule off, [2026-12-20] tick_max 0 = off
+                  ma200_out=None, tick_max=0.0, edge_tick=0.0) -> str:   # [2026-12-12] ma200_out: None = rule off, [2026-12-20] tick_max 0 = off
     f = lambda x, d=2: "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f"{x:,.{d}f}"
     lines = [f"# {date} 매매 방식별 선별 (g060)", "",
              f"- Select (규칙, g002 선별): {len(select)}종목",
@@ -558,6 +578,8 @@ def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, mode
     if ma200_out is not None:   # [2026-12-12] (user) both pools
         lines[-2:-2] = [f"- 200일선: VWAP / Edge AI 후보는 종가 > 200일선만 - 종가 200일선 이하 {ma200_out.get('below_ma200', 0)}, "
                         f"일봉 200개 미만 등 판단 불가 {ma200_out.get('ma200_unknown', 0)} 종목 제외", ""]
+    if edge_tick:   # [2026-12-20] (user) r001 EDGE_MAX_TICK_PCT
+        lines[-2:-2] = [f"- Edge AI 후보 풀: 종가에서 1틱이 가격의 {edge_tick:g}% 이상이면 제외 (Edge AI 매수 필터와 같은 기준)", ""]
     if window:
         lines += [f"- {window.eval_from:%H:%M} 직후~{window.end:%H:%M} 및 마지막 1시간 완료 봉 수집률 각각 {VWAP_MIN_COVERAGE:.0%} 이상",
                   f"- {window.anchor:%H:%M}·{window.end:%H:%M} 완료 봉 필수, VWAP 위 마감 비율 {VWAP_ABOVE_MIN:.0%} 이상, "

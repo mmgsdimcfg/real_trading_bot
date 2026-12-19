@@ -8,6 +8,7 @@
 #       (12-21 설정) 0.13 선별: 시험 구간 건당 -0.476 -> -0.335%, 일손익 +40% (일 단위 부트스트랩 5% 하한 +23%).
 #     impact: 다음 종목선별부터 (r003 재시작 불필요, 선별 결과를 적용할 때 반영). 선별 종목이 저가·고호가비율 종목에서 바뀜
 #     compatibility: backward-compatible (0 이면 이전과 같음). 롤백: r016 set VWAP_SELECT_MAX_TICK_PCT=0 RULE_SELECT_MAX_TICK_PCT=0
+#     (같은 날 추가) g060 Edge AI 선별 풀도 EDGE_MAX_TICK_PCT(매수 필터 키, 12-20 r016 0.13) 이상인 종목을 넣지 않는다.
 # - [2026-12-19] type=fix owner=claude
 #     summary: (사용자 2026-12-19 "덮어쓰이는 설정값을 1곳으로") RULE_TRADE_VARIANT=extended 의 RULE_EXTENDED_VALUES 가 앱에 저장한
 #       같은 키(live_overrides)를 덮어쓰지 않는다 - 저장한 값이 이기고(RULE_VARIANT_KEPT), r016 base 는 extended 값.
@@ -2576,6 +2577,7 @@ EDGE_PAPER_EXPLORE_TOP_PCT = 10.0
 # 실전 r005 _e09). 매수 · 매도마다 1틱씩 손해라 저가주일수록 비용이 크다. 79일 검증(직전 20일 컷, 보유 중 중복 제외, 뒤 절반 검증):
 # 0.161 % 이상 진입은 남는 진입보다 0.18~0.25 %p 나빴다(4구간 모두) - 다만 남는 진입도 평균 손실이라 수익 필터는 아니다. 0 = 끔(기본).
 # 켜려면 r016 set EDGE_MAX_TICK_PCT=0.16 후 r003 재시작.
+# [2026-12-20] (user) g060 Edge AI 선별 풀도 이 값을 읽는다 - 매수 필터가 막는 종목은 Edge AI 목록에 넣지 않는다 (다음 선별부터).
 EDGE_MAX_TICK_PCT = 0.0
 # [2026-12-08] 사용자 결정: Edge AI 시간 경과 청산 (모델 라벨 horizon 분이 지나면 잔량 매도) 켜기 / 끄기. 기본 False = 끔 - 익절 / 손절 /
 # 장 마감 청산(당일 청산이 켜져 있으면)으로만 판다. 가상 r022 + 실전 r006 _e12 모두. 모델은 라벨의 horizon 으로 학습됐으므로 끄면 학습
