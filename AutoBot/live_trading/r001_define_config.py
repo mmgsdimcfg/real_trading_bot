@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-19] type=fix owner=claude
+#     summary: (사용자 2026-12-19 "덮어쓰이는 설정값을 1곳으로") RULE_TRADE_VARIANT=extended 의 RULE_EXTENDED_VALUES 가 앱에 저장한
+#       같은 키(live_overrides)를 덮어쓰지 않는다 - 저장한 값이 이기고(RULE_VARIANT_KEPT), r016 base 는 extended 값.
+#     impact: live (r003 재시작 후, 변형 16키 중 앱에 저장한 키가 있을 때만. 2026-12-19 노트북에는 없음 -> 변화 없음)
+#     compatibility: breaking (예전엔 extended 값이 이김. 롤백: 이 커밋 되돌리기)
 # - [2026-12-19] type=change owner=claude
 #     summary: (사용자 2026-12-19 "제어 - 미적용 변경에 수정된 값들을 기본값으로") 노트북 live_overrides.json 의 값 43개를 기본값으로 옮김:
 #       AUTO_SELL_MODE all, DAILY_LOSS_LIMIT_KRW 50,000, DAY_CLOSE_ENABLED / VWAP_DAY_CLOSE_ENABLED False, MAX_OPEN_POSITIONS 10,
@@ -1767,8 +1772,9 @@ def method_is_target(method: str, code, targets: frozenset | None = None) -> boo
 	return not t or str(code).zfill(6) in t
 # [2026-11-27] 규칙 매매 변형 (사용자 결정: 규칙 매매를 normal / extended 두 가지로, 둘 중 하나 선택. 앱 제어 탭 규칙 매매 카드).
 # "normal" = 지금까지의 조건값(아래 상수와 앱에서 저장한 값) 그대로.
-# "extended" = "상승 초입 매수"용 조건값 묶음 RULE_EXTENDED_VALUES 를 라이브 오버라이드 적용 뒤에 덮어쓴다(같은 키를 앱에서 따로 저장해
-#   두었어도 extended 값이 이긴다 - RULE_VARIANT_APPLIED 에 덮어쓴 키와 값이 남는다). 조건 함수와 조건 목록은 normal 과 같고 값만 다르다.
+# "extended" = "상승 초입 매수"용 조건값 묶음 RULE_EXTENDED_VALUES 를 상수에 덮어쓴다 (RULE_VARIANT_APPLIED 에 덮어쓴 키와 값이 남는다).
+#   [2026-12-19] (사용자) 같은 키를 앱(live_overrides)에 저장해 두었으면 그 값이 이긴다 - 예전엔 extended 값이 이겨 앱에 저장한 값이
+#   조용히 무시됐다(11-17 TICK_TRIGGER_CROSS_MAX_AGE_SECONDS=300 이 실제 60). 남긴 키는 RULE_VARIANT_KEPT. 조건 함수와 조건 목록은 normal 과 같고 값만 다르다.
 #   범위로 제안된 값은 느슨한 쪽 끝을 골랐다(백테스트 초기값 - 수익성이 검증된 값이 아님):
 #     1분 트리거 룩백 12 -> 4봉, 트리거 유효 300 -> 120초, 1분 크로스 유효 240 -> 120초, 틱 크로스 유효 -> 60초,
 #     틱 피드 최신성 120 -> 15초, 1분 above 최대 나이 900 -> 300초, 틱봉 60 만(120 제외), MA 5 / 15,
@@ -1798,6 +1804,7 @@ RULE_EXTENDED_VALUES = {
 	"TRIPLE_1MIN_BELOW_TURN_PASS": False,
 }
 RULE_VARIANT_APPLIED: dict[str, object] = {}   # key -> extended value written over the constant (empty for "normal")
+RULE_VARIANT_KEPT: dict[str, object] = {}      # [2026-12-19] key -> live override kept instead of the extended value
 # [2026-11-27] 규칙 매매 매수 조건별 적용 여부 (사용자 요청: "설정에 따라 조건 적용 여부를 정확하게", Codex 검토 3회).
 #   여기에 번호가 있는 조건은 규칙 매매(normal / basic)의 매수 판정에서 적용하지 않는다(r005 check_buy_conditions 가 건너뜀).
 #   - 끌 수 없는 조건(r005 LOCKED_BUY_CONDITIONS: 1, 3, 4, 5, 6, 9, 11, 14, 19, 23, 24, 25)은 여기에 넣어도 무시된다(r016 set 은 거부).
@@ -2999,7 +3006,7 @@ def live_override_key_allowed(key: str, current) -> bool:
 		return False
 	if key.startswith("LIVE_OVERRIDES"):
 		return False
-	if key in ("RULE_EXTENDED_VALUES", "RULE_VARIANT_APPLIED"):   # [2026-11-27] the extended bundle is code, not a setting
+	if key in ("RULE_EXTENDED_VALUES", "RULE_VARIANT_APPLIED", "RULE_VARIANT_KEPT"):   # [2026-11-27] the extended bundle is code, not a setting
 		return False
 	if any(tok in key.split("_") for tok in LIVE_OVERRIDES_DENY_TOKENS):
 		return False
@@ -3144,10 +3151,16 @@ def _apply_live_overrides(path: Path | None = None, namespace: dict | None = Non
 
 def _apply_rule_variant(namespace: dict | None = None) -> dict[str, object]:
 	"""[2026-11-27] RULE_TRADE_VARIANT == "extended": write RULE_EXTENDED_VALUES over the constants (after the live overrides, so
-	the variant itself can be chosen there). Returns what was written; an unknown variant is treated as "normal" with a [WARN]."""
+	the variant itself can be chosen there). Returns what was written; an unknown variant is treated as "normal" with a [WARN].
+	[2026-12-19] A key the live overrides set keeps that value (RULE_VARIANT_KEPT); its LIVE_OVERRIDES_BASE becomes the extended
+	value, the value it has without the override (r016 base / unset)."""
 	ns = globals() if namespace is None else namespace
 	applied: dict[str, object] = {}
+	kept: dict[str, object] = {}
 	ns["RULE_VARIANT_APPLIED"] = applied
+	ns["RULE_VARIANT_KEPT"] = kept
+	overridden = dict(ns.get("LIVE_OVERRIDES_APPLIED") or {})
+	base = ns.get("LIVE_OVERRIDES_BASE")
 	variant = str(ns.get("RULE_TRADE_VARIANT", "normal")).strip().lower()
 	if variant == "normal":
 		return applied
@@ -3158,9 +3171,15 @@ def _apply_rule_variant(namespace: dict | None = None) -> dict[str, object]:
 		if key not in ns:
 			print(f"[WARN        ] RULE_EXTENDED_VALUES: unknown constant {key}")
 			continue
+		if key in overridden:
+			kept[key] = ns[key]
+			if isinstance(base, dict):
+				base[key] = value
+			continue
 		ns[key] = value
 		applied[key] = value
-	print(f"[INFO] Applied rule trade variant 'extended' ({len(applied)} keys)")
+	print(f"[INFO] Applied rule trade variant 'extended' ({len(applied)} keys"
+		  + (f", live overrides kept: {', '.join(sorted(kept))}" if kept else "") + ")")
 	return applied
 
 

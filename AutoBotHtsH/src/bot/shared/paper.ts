@@ -926,7 +926,8 @@ export const PAPER_VIEW_BOOK_KO: Record<PaperViewBook, string> = { edge: 'Edge A
 export const paperViewBookOf = (v: unknown): PaperViewBook => (v === 'vwap' || v === 'rule' ? v : 'edge');
 
 /** [2026-11-27] r001 RULE_TRADE_VARIANT: the rule strategy's condition values - 'normal' (as before) or 'extended' (the "early rise"
- *  bundle RULE_EXTENDED_VALUES written over the constants). A server without the key: null (the choice is not shown) */
+ *  bundle RULE_EXTENDED_VALUES written over the constants; [2026-12-19] a key saved in the app keeps the saved value). A server without
+ *  the key: null (the choice is not shown) */
 export const RULE_VARIANT_KEY = 'RULE_TRADE_VARIANT';
 export type RuleVariant = 'normal' | 'extended';
 export const RULE_VARIANTS: RuleVariant[] = ['normal', 'extended'];
@@ -934,7 +935,7 @@ export const RULE_VARIANT_KO: Record<RuleVariant, string> = { normal: 'Normal', 
 export const RULE_VARIANT_NOTE: Record<RuleVariant, string> = {
   normal: '지금까지의 조건값 (세부 설정에서 저장한 값 포함)',
   extended:
-    '상승 초입 매수용 조건값 묶음: 1분 트리거 룩백 4봉 · 신호 유효 120초 · 틱 크로스 유효 60초 · 틱 피드 15초 이내 · 1분 above 최대 300초 · 60틱봉만 · MA 5/15 · 체결 밀도 60건/분(3분) · BB 갭 0.8% 고정 · "아래에서 전환" 예외 진입 끔. 같은 키를 세부 설정에서 저장해 두었어도 이 값이 우선합니다',
+    '상승 초입 매수용 조건값 묶음: 1분 트리거 룩백 4봉 · 신호 유효 120초 · 틱 크로스 유효 60초 · 틱 피드 15초 이내 · 1분 above 최대 300초 · 60틱봉만 · MA 5/15 · 체결 밀도 하한 끔(3분 창) · BB 갭 0.8% 고정 · "아래에서 전환" 예외 진입 끔. 같은 키를 세부 설정에서 저장해 두었으면 저장한 값이 우선합니다',
 };
 export const parseRuleVariant = (data: unknown): PaperModeState | null => modeOf(data, RULE_VARIANT_KEY);
 export const ruleVariantOf = (v: string | null | undefined): RuleVariant => (v === 'extended' ? 'extended' : 'normal');
