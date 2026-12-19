@@ -405,12 +405,13 @@ class ControlRulesTest(unittest.TestCase):
 
 
 class DefaultsTest(unittest.TestCase):
-    def test_shipped_defaults_are_off_and_small(self):
+    def test_shipped_defaults_are_off(self):
+        # [2026-12-19] the live switch stays off by default (user); the sizes are the app's values moved into r001 (5 / 700,000)
         import importlib
         src = (ROOT / "live_trading" / "r001_define_config.py").read_text(encoding="utf-8-sig")
         self.assertIn("VWAP_TRADE_LIVE_ORDERS = False", src)
-        self.assertIn("VWAP_LIVE_MAX_POSITIONS = 1 ", src)
-        self.assertIn("VWAP_LIVE_ORDER_KRW = 100_000", src)
+        self.assertIn("VWAP_LIVE_MAX_POSITIONS = 5 ", src)
+        self.assertIn("VWAP_LIVE_ORDER_KRW = 700_000", src)
         self.assertTrue(importlib.util.find_spec("r029_vwap_trade") is not None)
 
     def test_the_vwap_conditions_are_the_shared_guards_around_the_vwap_signal(self):

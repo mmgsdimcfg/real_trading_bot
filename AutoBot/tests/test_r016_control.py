@@ -139,7 +139,8 @@ class OverrideTests(Base):
             self.run_cli("set", "DAY_CLOSE_ENABLED=false")
             rc, out = self.run_cli("unset", "DAY_CLOSE_ENABLED")
             self.assertEqual(rc, 0, out)
-            self.assertEqual(out["paper_closed"], 0)
+            # [2026-12-19] the shipped default is False now: unset turns day close off, so nothing is settled
+            self.assertNotIn("paper_closed", out)
 
     def test_set_valid_keys_writes_file_and_history(self):
         rc, out = self.run_cli("--by", "autoboth", "set", "ENABLE_PROFIT_LOCK=false", "PROFIT_LOCK_GIVEBACK_PCT=0.006", "EDGE_AI_MODE=shadow")

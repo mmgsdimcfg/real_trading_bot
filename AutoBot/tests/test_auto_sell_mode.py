@@ -43,10 +43,11 @@ def sell_ctx(price, api=None):
 
 
 class ModeListTest(unittest.TestCase):
-    def test_default_is_stop_only(self):
-        # the code default; a host's runtime/config/live_overrides.json may set another mode (r016 / AutoBotH)
+    def test_default_is_all(self):
+        # the code default ([2026-12-19] stop_only -> all, the app's override moved into r001); a host's live_overrides.json
+        # may set another mode (r016 / AutoBotH)
         default = r001.LIVE_OVERRIDES_BASE.get("AUTO_SELL_MODE", r001.AUTO_SELL_MODE)
-        self.assertEqual(default, "stop_only")
+        self.assertEqual(default, "all")
         self.assertAlmostEqual(r001.AUTO_SELL_STOP_NET_PCT, 0.02)
         with mock.patch.object(r006, "AUTO_SELL_MODE", "stop_only"):
             self.assertIs(r006.active_sell_conditions(), r006.STOP_ONLY_SELL_CONDITIONS)

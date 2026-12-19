@@ -79,7 +79,7 @@ class _DummyModel:
 
 class EdgeCrashOpenTest(unittest.TestCase):
     def test_r001_defaults_r016_ranges_and_r003_vwap_fns(self) -> None:
-        self.assertFalse(r001.LIVE_OVERRIDES_BASE.get("EDGE_NXT_TRADING", r001.EDGE_NXT_TRADING))
+        self.assertTrue(r001.LIVE_OVERRIDES_BASE.get("EDGE_NXT_TRADING", r001.EDGE_NXT_TRADING))  # [2026-12-19] False -> True
         self.assertFalse(r001.LIVE_OVERRIDES_BASE.get("EDGE_NXT_PRE_TRADING", r001.EDGE_NXT_PRE_TRADING))
         self.assertTrue(r001.LIVE_OVERRIDES_BASE.get("EDGE_REGULAR_TRADING", r001.EDGE_REGULAR_TRADING))
         self.assertEqual(r001.EDGE_CRASH_OPEN_GAP_PCT, 2.0)

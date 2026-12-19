@@ -1,6 +1,19 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-19] type=change owner=claude
+#     summary: (사용자 2026-12-19 "제어 - 미적용 변경에 수정된 값들을 기본값으로") 노트북 live_overrides.json 의 값 43개를 기본값으로 옮김:
+#       AUTO_SELL_MODE all, DAILY_LOSS_LIMIT_KRW 50,000, DAY_CLOSE_ENABLED / VWAP_DAY_CLOSE_ENABLED False, MAX_OPEN_POSITIONS 10,
+#       MAX_ORDER_AMOUNT_KRW 700,000, RULE_PAPER_MODE paper, RULE_TRADE_VARIANT extended, RULE_REGULAR_NO_BUY_AFTER "",
+#       TICK_TRIGGER_MA_SLOW 15, TICK_TRIGGER_CROSS_MAX_AGE_SECONDS 300, ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD False,
+#       GC_VOLATILITY_MIN_ATR_1MIN_PCT 0.3, VWAP_TRADE_* (paper, TP 5 / SL 2.5 / 360분 / 5종목 / VWAP 갭 1.0 / 시가 갭 0),
+#       VWAP_REBOUND_ENTRY True, VWAP_ADAPTIVE TP 1/1.5/2 SL 0.8~1.2, VWAP_LIVE_* (700,000원 / 5종목 / 10회 / 손실 100,000),
+#       EDGE_LIVE_* (500,000원 / 5종목 / 5회 / 손실 50,000 / 미체결 30초), EDGE_NXT_TRADING True, EDGE_ONLY_* (30종목 / 300회 /
+#       수집기 20 / 손절 후 재매수 허용), EDGE_PAPER_* (1,000,000원 / 손실 500,000 / 탐색 상위 10%).
+#       실주문 스위치(VWAP_TRADE_LIVE_ORDERS / EDGE_LIVE_ORDERS)는 기본 False 그대로 (사용자 결정), 감시목록(*_TARGET_CODES)은 제외.
+#       MAX_ORDER_AMOUNT_KRW 는 risk_profiles/neutral.json (기본 프로필) 이 덮어쓰므로 그 파일도 700000 으로.
+#     impact: 노트북은 실효값 변화 없음 (같은 값의 오버라이드를 r016 unset). 오버라이드가 없는 호스트(Pi 대기)는 이 값이 적용됨
+#     compatibility: breaking (기본값 변경. 롤백: 이 커밋 되돌리기)
 # - [2026-12-18] type=feat owner=copilot
 #     summary: (사용자 2026-12-18 "r001 이외의 다른 설정값들도 설정") EDGE_EXIT_ENGINE_CONFIG / VWAP_EXIT_ENGINE_CONFIG 신설 -
 #       Edge AI / VWAP 적응형 청산 엔진(r024 ExitConfig) 필드 덮어쓰기 (규칙 매매의 EXIT_ENGINE_CONFIG 와 같은 형식). 기본 {} = 변화 없음
@@ -1415,7 +1428,7 @@ REENTRY_MAX_PER_CODE_AFTER_PROFIT = 10  # [2026-11-11] 5 -> 10: 손실/이익 �
 MARKET_DAY_FAIL_CLOSED = True
 
 # --- 11. 주문/자금 관리 -------------------------------------------------------
-MAX_ORDER_AMOUNT_KRW = 500_000  # 1회 매수 주문 최대 금액(KRW)
+MAX_ORDER_AMOUNT_KRW = 700_000  # 1회 매수 주문 최대 금액(KRW). [2026-12-19] 500,000 -> 700,000 (risk_profiles/neutral.json 도 같은 값)
 
 # [2026-09-18] 신규 진입 매수 분할 - 절반은 즉시 체결(시장가), 절반은 매수1호가
 # 지정가(+기존 추격 재주문)로 낸다. 수량이 1주뿐이면 분할하지 않고 전량 시장가로
@@ -1557,9 +1570,9 @@ ENTRY_1MIN_FRAME_REQUIRE_LATEST = True
 TICK_TRIGGER_MODE = "live"                 # "off" | "live"
 TICK_TRIGGER_BAR_SIZES = (60, 120)         # 각 틱봉 크로스가 독립적으로 OR
 TICK_TRIGGER_MA_FAST = 5
-TICK_TRIGGER_MA_SLOW = 20
-# 크로스 틱봉이 완성(수신)된 시각부터의 유효시간 - 1분 크로스(HYBRID_1MIN_TRIGGER_CROSS_MAX_AGE_SECONDS)와 같은 240초.
-TICK_TRIGGER_CROSS_MAX_AGE_SECONDS = 240.0
+TICK_TRIGGER_MA_SLOW = 15  # [2026-12-19] 20 -> 15 (운영 오버라이드 값을 기본값으로)
+# 크로스 틱봉이 완성(수신)된 시각부터의 유효시간 ([2026-12-19] 240 -> 300초, 운영 오버라이드 값을 기본값으로).
+TICK_TRIGGER_CROSS_MAX_AGE_SECONDS = 300.0
 # 마지막 체결 수신이 이 초보다 오래되면 수집 정지로 보고 불인정(저유동 종목도 불인정되는 보수적 값).
 TICK_TRIGGER_FEED_STALE_SECONDS = 120.0
 # 틱 경로는 1분봉 종가가 아직 1분 BB중심선 아래일 때 더 빨리 잡는 것이 목적이라, 실시간 가드의 "1분 BB중심선 이하 반려"를
@@ -1610,7 +1623,7 @@ TRIPLE_BELOW_TURN_REQUIRE_ABOVE_MID = False
 # 손절 5건의 크로스 MA5 대비 추격 +0.04~+1.18%, 승 5건 +0.08~+0.78% - 0.5%면 손실 4건 차단/승 4건 통과(1일 표본, g003 A/B로 검증).
 # 기존 1분 BB갭 가드(159010 BB갭 2.2%를 경과봉 완화로 통과)와 ANTI_CHASE(시가/VWAP 대비)는 이 경우를 못 잡는다.
 # 롤백: ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD=False.
-ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD = True
+ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD = False
 TRIPLE_CHASE_FROM_CROSS_MAX_PCT = 0.5
 # [2026-11-11] 추격폭 가드의 기준 크로스: "earliest" = 유효한 틱 크로스 중 가장 먼저 난 것(이 상승의 시작점), "latest" = 가장
 # 최근 것(종전). 20261111 018260 삼성에스디에스: 10:13 크로스 완성 후 시장 국면 게이트/추격 가드(0.65~0.86% > 0.50%)에 막혀
@@ -1701,7 +1714,7 @@ RULE_BUY_ENABLED = True
 # runtime/data/live_runtime/rule_<variant>_paper_<날짜>.jsonl 에 기록한다.
 # RULE_BUY_ENABLED=False 와 함께 켜면 규칙 가상 단독으로 동작한다. [2026-12-12 사용자 "가상 or 실전 하나만"] RULE_BUY_ENABLED=True
 # (실전)면 가상은 새로 사지 않고 오늘 열린 가상 보유만 청산한다 (2026-12-11~12-12 는 실전+가상 병행). r003 재시작 후 적용.
-RULE_PAPER_MODE = "off"               # "off" | "paper"
+RULE_PAPER_MODE = "paper"             # "off" | "paper"
 # [2026-11-27] 매매법별 대상 종목 (사용자 요청: 매매법마다 대상 종목을 따로 지정, Codex 검토). 종목코드 6자리 문자열의 목록.
 #   빈 목록 = 지금까지와 같음(그 매매법이 보던 범위 전체: 감시 종목, Edge AI 가상은 수집기 종목 포함).
 #   목록이 있으면 그 매매법은 목록의 종목만 "새로 산다"(좁히기만 한다). 이미 산 종목의 매도 / 청산, 미체결 주문 관리는 그대로.
@@ -1762,7 +1775,7 @@ def method_is_target(method: str, code, targets: frozenset | None = None) -> boo
 #     체결 밀도 하한 끔(0, 최근 3분 창 - [2026-12-09] 아래 참고), 추격 0.5% / BB 갭 0.8% 유지, BB 갭 동적 완화 끔(DECAY 0, CEILING = 0.8),
 #     1분 "아래에서 전환" 예외 진입 끔(TRIPLE_1MIN_BELOW_TURN_PASS False).
 #   r003 재시작 후 적용. 롤백: "normal".
-RULE_TRADE_VARIANT = "normal"      # "normal" | "extended"
+RULE_TRADE_VARIANT = "extended"    # "normal" | "extended"
 RULE_EXTENDED_VALUES = {
 	"HYBRID_1MIN_TRIGGER_LOOKBACK_BARS": 4,
 	"HYBRID_1MIN_TRIGGER_MAX_AGE_SECONDS": 120.0,
@@ -1803,11 +1816,11 @@ BUY_CONDITION_OFF = (20,)
 #   정규장 감시 종목만. 앞선 검증(vwap_indicator_review_20261126.md 3)에서 VWAP 위치의 예측력은 확인되지 않았다 - 가상으로 먼저 본다.
 #   r003 재시작 후 적용. 롤백: "off".
 # =============================================================================
-VWAP_TRADE_MODE = "off"                       # "off" | "paper"
-VWAP_TRADE_TP_PCT = 3.0                       # 익절 % (가상 매수가 기준)
-VWAP_TRADE_SL_PCT = 1.27                      # 손절 %
-VWAP_TRADE_HORIZON_MIN = 300                  # 보유 시간 상한 (분)
-VWAP_TRADE_MAX_POSITIONS = 3                  # 동시 가상 보유 종목 수
+VWAP_TRADE_MODE = "paper"                     # "off" | "paper"
+VWAP_TRADE_TP_PCT = 5.0                       # 익절 % (가상 매수가 기준)
+VWAP_TRADE_SL_PCT = 2.5                       # 손절 %
+VWAP_TRADE_HORIZON_MIN = 360                  # 보유 시간 상한 (분)
+VWAP_TRADE_MAX_POSITIONS = 5                  # 동시 가상 보유 종목 수
 VWAP_TRADE_MAX_ENTRIES_PER_DAY = 20           # 하루 가상 매수 횟수 상한
 VWAP_TRADE_TICK_BAR_SIZE = 60                 # 매수 트리거 틱봉 크기
 VWAP_TRADE_TICK_MA_FAST = 5
@@ -1819,7 +1832,7 @@ VWAP_TRADE_TICK_FEED_STALE_SECONDS = 15.0     # 마지막 체결이 이보다 �
 VWAP_TRADE_MIN_PRINTS_PER_MIN = 0.0           # 최근 체결 밀도 하한 (건/분, 0 이하 = 미적용)
 VWAP_TRADE_MIN_PRINTS_WINDOW_MINUTES = 3
 VWAP_TRADE_CHASE_MAX_PCT = 0.5                # 현재가가 틱 크로스 봉 종가보다 이 % 넘게 위면 추격으로 보고 매수 안 함
-VWAP_TRADE_MAX_VWAP_GAP_PCT = 2.0             # 현재가가 VWAP 보다 이 % 넘게 위면 매수 안 함
+VWAP_TRADE_MAX_VWAP_GAP_PCT = 1.0             # 현재가가 VWAP 보다 이 % 넘게 위면 매수 안 함
 VWAP_TRADE_LIVE_DROP_MAX_PCT = 0.4            # 현재가가 직전 1분 종가보다 이 % 넘게 아래면 매수 안 함 (신호 후 급락)
 VWAP_TRADE_BAR_STALE_SECONDS = 90.0           # 마지막 확정 1분봉이 이보다 오래됐으면 매수 안 함
 VWAP_TRADE_EXCLUDE_FUNDS = True               # ETF / ETN 제외
@@ -1829,7 +1842,7 @@ VWAP_TRADE_NO_REENTRY_AFTER_SL = True         # 당일 손절된 종목은 그�
 #     모르면 사지 않는다. 가상 / 실제 공통.
 #   VWAP_TRADE_TICK_TRIGGER: 60틱봉 MA5 > MA15 골든크로스(3단계)와 크로스 봉 대비 추격 제한을 쓸지. False(기본) = 쓰지 않는다
 #     - 실제 주문을 켜면 그쪽에도 같이 적용된다(틱 조건이 빠진 만큼 신호가 늘어난다). r003 재시작 후 적용.
-VWAP_TRADE_MIN_OPEN_GAP_PCT = 1.0
+VWAP_TRADE_MIN_OPEN_GAP_PCT = 0.0
 VWAP_TRADE_TICK_TRIGGER = False
 # [2026-12-19] 사용자 결정 ("저점 반등 매수 모드 구현", 캡처 차트 디아이 / 현대약품: 저점 매수 -> 고점 대비 1~2호가 밀릴 때 매도).
 #   VWAP_REBOUND_ENTRY: True 면 VWAP 매수 1~2단계(VWAP 위 · 1분 MA5/BB 중심선 상승) 대신 저점 반등 매수 - 정규장만, 마지막 확정 1분봉:
@@ -1839,7 +1852,7 @@ VWAP_TRADE_TICK_TRIGGER = False
 #   57거래일 시뮬레이션(VWAP 대상 종목, 익절 1/1.5/2 손절 0.8~1.2 하루 10회): 손실 -92.3만 -> -40.5만(앞 34일) / -61.3만 -> -11.9만(뒤 23일),
 #     거래당 -0.44% -> -0.36% / -0.48% -> -0.19% - 손실을 줄일 뿐 아직 수익 근거는 없음 (.ai-handoff/capture-entry-20261219.md).
 #   r003 재시작 후 적용. 롤백: False.
-VWAP_REBOUND_ENTRY = False
+VWAP_REBOUND_ENTRY = True
 VWAP_REBOUND_RSI_MAX = 25.0             # 최근 N봉 1분 RSI(14) 최저값 상한 (과매도)
 VWAP_REBOUND_LOOKBACK_BARS = 5          # 과매도를 찾는 최근 봉 수 (지금 봉 포함)
 VWAP_REBOUND_BELOW_VWAP_PCT = 1.0       # 1분 종가가 VWAP 보다 이 % 이상 아래일 때만
@@ -1852,10 +1865,10 @@ VWAP_REBOUND_BELOW_VWAP_PCT = 1.0       # 1분 종가가 VWAP 보다 이 % 이�
 #   한도에 닿으면 그날 VWAP 신규 매수 중단(이미 산 수량의 청산은 계속). 규칙 매매와 동시 보유 종목 수(MAX_OPEN_POSITIONS)는 함께 센다.
 #   앞선 검증에서 VWAP 위치의 예측력은 확인되지 않았다. r003 재시작 후 적용. 롤백: False.
 VWAP_TRADE_LIVE_ORDERS = False
-VWAP_LIVE_ORDER_KRW = 100_000          # 1회 매수 금액 상한 (실제 주문가 기준)
-VWAP_LIVE_MAX_POSITIONS = 1            # VWAP 동시 보유 종목 수 (미체결·접수 불명 포함)
-VWAP_LIVE_MAX_ENTRIES_PER_DAY = 1      # 하루 매수 횟수
-VWAP_LIVE_DAILY_LOSS_KRW = 10_000      # 그날 VWAP 실현 손실(비용 포함)이 이 금액에 닿으면 신규 매수 중단
+VWAP_LIVE_ORDER_KRW = 700_000          # 1회 매수 금액 상한 (실제 주문가 기준)
+VWAP_LIVE_MAX_POSITIONS = 5            # VWAP 동시 보유 종목 수 (미체결·접수 불명 포함)
+VWAP_LIVE_MAX_ENTRIES_PER_DAY = 10     # 하루 매수 횟수
+VWAP_LIVE_DAILY_LOSS_KRW = 100_000     # 그날 VWAP 실현 손실(비용 포함)이 이 금액에 닿으면 신규 매수 중단
 VWAP_LIVE_UNFILLED_CANCEL_SECONDS = 20  # 매수 주문이 이 시간 안에 다 체결되지 않으면 잔량 취소
 # [2026-12-03] 사용자 결정 - 14:50 -> 14:30 (모의 매매도 VWAP_TRADE_ENTRY_END 14:30). g060 시뮬레이션(지금 실전 신호, 2026-07~12):
 #   14시대 진입이 1분봉 73건 평균 -0.49% / 틱 26건 -0.91% 로 가장 나빴다(15:20 마감 청산까지 시간이 짧음). 시가 갭 2% 이상
@@ -2050,7 +2063,7 @@ RULE_NXT_TRADING = True
 #   NXT 세션에는 늘 TICK_ABSTAIN_FEED_STALE 로 막혔다(11~12월 규칙 매수 모두 09:00~15:30). 지금 동작을 이름으로 남긴 것. True 로
 #   켜도 NXT 틱 연결 없이는 여전히 매수되지 않는다.
 RULE_NXT_NEW_ENTRY = False
-EDGE_NXT_TRADING = False   # [2026-12-16] 기본 True -> False (사용자: Edge AI 기본값 = 정규장 09:00~15:30만)
+EDGE_NXT_TRADING = True    # [2026-12-19] 다시 True (운영 오버라이드 값을 기본값으로). [2026-12-16] True -> False 였음
 VWAP_NXT_TRADING = True    # [2026-12-09] 기본 False -> True
 # [2026-12-09] (사용자 요청) 프리 = NXT 장전 08:00~08:50 의 매매 (그 방식의 신규 매수 / 보유분 매도). False(기본) = 장전에는 주문 없음.
 #   ENABLE_NXT_SESSION / ENABLE_NXT_TRADING 도 켜져 있어야 한다. 규칙 신규 매수는 RULE_NXT_NEW_ENTRY, Edge AI 실제 신규 매수는 정규장만인 것은 그대로.
@@ -2091,7 +2104,7 @@ REGULAR_ENTRY_WINDOW_END = dt_time(11, 0)
 # [2026-12-06] 규칙 매매 정규장 신규 매수 마감 (사용자 승인 "v1 적용"). "HHMM" 이후 정규장에서는 규칙 매매 새 매수를 하지 않는다
 #   (보유 종목 매도 / 청산, VWAP / Edge AI 매매, NXT 세션은 그대로). "" = 끔. 근거: AutoBot/g003_entry_rules_backtest_20261206.md
 #   (g003 25일, normal 변형 기준: DEV 순 -0.27% -> -0.07%, HOLD -0.46% -> -0.16%). r003 재시작 후 적용.
-RULE_REGULAR_NO_BUY_AFTER = "0935"
+RULE_REGULAR_NO_BUY_AFTER = ""
 # [2026-12-06] 규칙 매매 체결·잔량 대기 매수 (사용자 요청 "r003에 60초 체결·잔량 대기 매수 적용"). 정규장 규칙 매수 신호가 나면
 #   바로 주문하지 않고 최대 RULE_BUY_FLOW_WAIT_SECONDS 초 기다리며 g011 틱 파일을 본다: 최근 10초 체결 불균형
 #   (매수체결량 - 매도체결량) / 합 >= RULE_BUY_FLOW_OFI10_MIN 이고 1호가 잔량 불균형 (매수1잔량 - 매도1잔량) / 합
@@ -2144,7 +2157,7 @@ SESSION_FORCE_CLOSE_ALL_AT_CUTOFF = True
 #   True (기본, 이전 동작) = 매매 시간 끝에 보유분 정리 - 매매 시간 "프리 / 애프터 + 정규장"(ENABLE_NXT_TRADING)이면 NXT 거래 가능 종목은
 #   19:59:50, 그 외 종목은 15:20. "정규장만"이면 모두 15:20. (규칙 적응형 엔진의 15:15 강제 청산도 NXT 종목은 19:59 기준으로)
 #   False = 당일 청산을 하지 않고 다음 날에도 봇이 그 방식의 청산 규칙(손절 / 익절 / 시간 등)으로 관리 (전날 봇이 산 보유분 포함).
-DAY_CLOSE_ENABLED = True
+DAY_CLOSE_ENABLED = False
 # [2026-11-11] 감시목록(r004) 밖의 보유 종목을 봇이 관리할지. False(기본) = 감시목록에 없는 보유 종목은 사지도 팔지도 않는다
 # (매도 평가 제외 [HOLD SKIP] NOT_IN_WATCHLIST, 15:20/19:59 청산은 종전부터 감시목록 종목만). 20261111 12:02 GS건설을 감시목록에서
 # 뺀 뒤 재시작하자 계좌에서 복원된 당일 매수 포지션에 ATR 손절이 바로 걸려 매도됨 - 사용자: 감시 대상에서 빠지면 매매에서도 빠져야
@@ -2444,9 +2457,9 @@ V2_SLIPPAGE_EXTRA_BPS_SMALL = 5            # extra bps for the low-liquidity tie
 # --- Existing-strategy portfolio guards - all OFF by default ------------------------
 # r005 gates _025~_027. Enabling them changes live behavior: validate in shadow/demo first.
 ENABLE_DAILY_LOSS_LIMIT_GATE = True   # [2026-11-04] 사용자 결정(기본 안전장치 켜기). 롤백: False
-DAILY_LOSS_LIMIT_KRW = 150_000             # realized loss today <= -this -> block new buys (existing strategy path)
+DAILY_LOSS_LIMIT_KRW = 50_000              # realized loss today <= -this -> block new buys (existing strategy path)
 ENABLE_MAX_OPEN_POSITIONS_GATE = True  # [2026-11-04] 사용자 결정(기본 안전장치 켜기). 롤백: False
-MAX_OPEN_POSITIONS = 20  # [2026-12-18] 사용자 결정 6 -> 20 (VWAP 실제 동시 보유 20과 맞춤, 규칙·VWAP·Edge 합산). 롤백: 6
+MAX_OPEN_POSITIONS = 10  # [2026-12-19] 20 -> 10 (운영 오버라이드 값을 기본값으로, 규칙·VWAP·Edge 합산). [2026-12-18] 6 -> 20 이었음
 ENABLE_SPREAD_GATE = True  # [2026-11-04] 사용자 결정(기본 안전장치 켜기, 434480 같은 3체결/분 종목). 롤백: False
 MAX_ENTRY_SPREAD_TICKS = 2
 # [2026-11-11] 호가단위 비용 게이트: 호가단위 / 현재가 x 100 > TICK_COST_MAX_PCT 이면 신규 매수 차단 (r005 _021, 스프레드보다 먼저 판정).
@@ -2476,7 +2489,7 @@ TICK_COST_SHADOW_MAX_PCT = 0.105
 # - normal 모드에만 적용(_012 는 normal 조건 목록에만 있음). 롤백: False.
 # =============================================================================
 ENABLE_GC_VOLATILITY_GATE = True
-GC_VOLATILITY_MIN_ATR_1MIN_PCT = 0.5   # 퍼센트 단위 (0.5 = 0.5%)
+GC_VOLATILITY_MIN_ATR_1MIN_PCT = 0.3   # 퍼센트 단위 (0.5 = 0.5%)
 
 # =============================================================================
 # [2026-11-12] 자동 매도 범위 (사용자 요청: "매수만 자동, 매도는 수동. 비용 포함 -2% 손절만 자동. 자동 매도를 끄면 전부 수동")
@@ -2491,7 +2504,7 @@ GC_VOLATILITY_MIN_ATR_1MIN_PCT = 0.5   # 퍼센트 단위 (0.5 = 0.5%)
 #   없으면 봇은 그 보유분을 건드리지 않는다(손절도 안 함).
 # - 모든 TRADING_STRATEGY_MODE(normal/basic/edge)에 우선한다. 변경: r016 set AUTO_SELL_MODE=... 후 r003 재시작.
 # =============================================================================
-AUTO_SELL_MODE = "stop_only"        # "all" | "stop_only" | "off"
+AUTO_SELL_MODE = "all"              # "all" | "stop_only" | "off"
 AUTO_SELL_STOP_NET_PCT = 0.02       # 비용 포함 순손익 손절 기준 (0.02 = -2.0%)
 # [2026-11-13] 자동 매도 대상 수량 (사용자 요청: 봇이 매수한 것과 MTS 로 직접 매수한 것을 구분해서 매도)
 #   "bot_only"  봇이 매수한 수량만 자동 매도한다(기본). 같은 종목을 MTS 로 더 샀으면 봇 수량만 팔고 직접 매수분은 남긴다.
@@ -2539,7 +2552,7 @@ EDGE_ONLY_MIN_PROB = 0.0            # 매수 확률 기준 (0 = 모델 메타의
 # 비율(%)의 신호로 산다 - 가상 성능 확인용 탐색. 기준값 = 모델과 함께 배포된 확률 분포(g014 meta prob_quantiles, 학습 마지막 20일
 # 신호)의 상위 N% 지점. 가상 매수 기록에 explore 표시. 실주문은 이 값을 읽지 않는다(모델 기준 그대로 = 차단). 0 = 끔(종전).
 # 90일 검증(2026-12-06 모델): 상위 20% 평균 -0.50% / 거래, 전체 -0.56% - 이익 기대가 아니라 성능 확인용이다.
-EDGE_PAPER_EXPLORE_TOP_PCT = 20.0
+EDGE_PAPER_EXPLORE_TOP_PCT = 10.0
 # [2026-12-08] 사용자 결정: 호가 단위 비용 필터. 트리거 봉 종가에서 1틱이 가격의 이 % 이상이면 Edge AI 가 매수하지 않는다 (가상 r022 +
 # 실전 r005 _e09). 매수 · 매도마다 1틱씩 손해라 저가주일수록 비용이 크다. 79일 검증(직전 20일 컷, 보유 중 중복 제외, 뒤 절반 검증):
 # 0.161 % 이상 진입은 남는 진입보다 0.18~0.25 %p 나빴다(4구간 모두) - 다만 남는 진입도 평균 손실이라 수익 필터는 아니다. 0 = 끔(기본).
@@ -2576,21 +2589,21 @@ EDGE_CRASH_OPEN_GAP_PCT = 2.0
 EDGE_CRASH_OPEN_SL_PCT = 1.5
 EDGE_CRASH_OPEN_EXPLORE_TOP_PCT = 2.0
 EDGE_CRASH_OPEN_MIN_PROB_BONUS = 0.05
-EDGE_ONLY_MAX_POSITIONS = 3         # 동시 가상 보유 종목 수
-EDGE_ONLY_MAX_ENTRIES_PER_DAY = 100  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
+EDGE_ONLY_MAX_POSITIONS = 30        # 동시 가상 보유 종목 수
+EDGE_ONLY_MAX_ENTRIES_PER_DAY = 300  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
 # [2026-11-19] 틱 수집기 종목도 가상 매매(사용자 요청). 감시목록 밖의 수집 종목(g011 선별 채움 scan / extra)은 r003 이 KIS 분봉을
 # 받지 않으므로 그날 틱 파일(runtime/data/ticks/<날짜>/<종목>.csv, KRX 정규장 체결)로 1분봉과 현재가를 만들어 같은 규칙으로 판단한다
 # (KIS 호출 추가 없음). 상한은 감시 종목과 따로 센다(사용자 결정). 기록에 "group": "collector" (감시 종목은 "watch").
 # EDGE_ONLY_MODE="paper" 일 때만. 롤백: False.
 EDGE_ONLY_COLLECTOR = True
-EDGE_ONLY_COLLECTOR_MAX_POSITIONS = 5         # 수집기 종목 동시 가상 보유 수
+EDGE_ONLY_COLLECTOR_MAX_POSITIONS = 20        # 수집기 종목 동시 가상 보유 수
 EDGE_ONLY_COLLECTOR_MAX_ENTRIES_PER_DAY = 100  # 수집기 종목 하루 가상 매수 횟수 상한 ([2026-11-20] 20 -> 100)
 EDGE_ONLY_COLLECTOR_POLL_SECONDS = 5          # 수집기 종목 평가 간격(r003 루프 한 바퀴보다 길면 그 바퀴는 건너뜀)
 # [2026-11-20] 가상 매매 분석(20261120 청산 28건 중 손절 24, Codex 검토) 후 사용자 결정. 가상 매매에만 적용(주문 없음).
 # ETF·ETN(이름으로 판별, r011.is_fund_product) 가상 매수 제외 - 모델은 보통주 대상(g014 학습에서도 제외). 롤백: False.
 EDGE_ONLY_EXCLUDE_FUNDS = True
 # 당일 손절(sl)된 종목은 그날 다시 가상 매수하지 않는다(11/20 손절 뒤 재매수 5건 전부 손절, 평균 -2.27%). 롤백: False.
-EDGE_ONLY_NO_REENTRY_AFTER_SL = True
+EDGE_ONLY_NO_REENTRY_AFTER_SL = False
 # [2026-11-20] 가상 매매 검토 3차(Codex 합의) - 기록 전용. 65일 OOS 재생·회귀·상대강도/평균회귀 실험 모두 왕복 비용(약 0.5%)을 넘지
 # 못했다(모델은 방향이 아니라 변동폭을 순위화). True = 신규 가상 매수 없이 트리거 봉마다 후보(피처·점수·막힌 사유·가격)를
 # edge_only_candidates_<날짜>.jsonl 에 기록하고, 이미 있는 가상 보유는 그대로 청산. 롤백(가상 매수 재개): False.
@@ -2627,11 +2640,11 @@ RULE_EXIT_HORIZON_MIN = 0
 # - 켜져 있는 동안 가상 매매(r022)는 후보 기록만 한다(같은 신호를 두 번 세지 않게). r003 재시작 후 적용.
 # =============================================================================
 EDGE_LIVE_ORDERS = False
-EDGE_LIVE_ORDER_KRW = 100_000          # Edge 1회 매수 금액 상한 (실제 주문가 기준, 단일 지정가 - 분할·재주문 없음)
-EDGE_LIVE_MAX_POSITIONS = 1            # Edge 동시 보유 종목 수 (미체결·접수 불명 포함)
-EDGE_LIVE_MAX_ENTRIES_PER_DAY = 1      # Edge 하루 매수 횟수 (접수 여부를 모르는 시도도 센다)
-EDGE_LIVE_DAILY_LOSS_KRW = 10_000      # Edge 의 그날 실현 손실(비용 포함)이 이 금액에 닿으면 그날 Edge 신규 매수 중단 (0 이하면 매수 안 함)
-EDGE_LIVE_UNFILLED_CANCEL_SECONDS = 20  # Edge 매수 주문이 이 시간 안에 다 체결되지 않으면 남은 수량 취소 (재주문 없음)
+EDGE_LIVE_ORDER_KRW = 500_000          # Edge 1회 매수 금액 상한 (실제 주문가 기준, 단일 지정가 - 분할·재주문 없음)
+EDGE_LIVE_MAX_POSITIONS = 5            # Edge 동시 보유 종목 수 (미체결·접수 불명 포함)
+EDGE_LIVE_MAX_ENTRIES_PER_DAY = 5      # Edge 하루 매수 횟수 (접수 여부를 모르는 시도도 센다)
+EDGE_LIVE_DAILY_LOSS_KRW = 50_000      # Edge 의 그날 실현 손실(비용 포함)이 이 금액에 닿으면 그날 Edge 신규 매수 중단 (0 이하면 매수 안 함)
+EDGE_LIVE_UNFILLED_CANCEL_SECONDS = 30  # Edge 매수 주문이 이 시간 안에 다 체결되지 않으면 남은 수량 취소 (재주문 없음)
 # Edge 신규 매수 마감 시각(실제 시계 기준, 가상 매매의 정규장 매수 창과 같은 14:50). 이 뒤에는 판정도 주문도 하지 않는다 -
 # 15:20 청산 전에 산 수량을 정리할 시간을 남긴다 (r003 재시작 후 적용).
 EDGE_LIVE_ENTRY_END = dt_time(14, 50)
@@ -2687,14 +2700,14 @@ EDGE_ADAPTIVE_TP_SURGE_3_PCT = 5.0
 EDGE_ADAPTIVE_SL_MIN_PCT = 1.2
 EDGE_ADAPTIVE_SL_MAX_PCT = 2.0
 
-VWAP_ADAPTIVE_TP_NORMAL_1_PCT = 2.0
-VWAP_ADAPTIVE_TP_NORMAL_2_PCT = 3.0
-VWAP_ADAPTIVE_TP_NORMAL_3_PCT = 4.0
+VWAP_ADAPTIVE_TP_NORMAL_1_PCT = 1.0
+VWAP_ADAPTIVE_TP_NORMAL_2_PCT = 1.5
+VWAP_ADAPTIVE_TP_NORMAL_3_PCT = 2.0
 VWAP_ADAPTIVE_TP_SURGE_1_PCT = 3.0
 VWAP_ADAPTIVE_TP_SURGE_2_PCT = 4.0
 VWAP_ADAPTIVE_TP_SURGE_3_PCT = 5.0
-VWAP_ADAPTIVE_SL_MIN_PCT = 1.2
-VWAP_ADAPTIVE_SL_MAX_PCT = 2.0
+VWAP_ADAPTIVE_SL_MIN_PCT = 0.8
+VWAP_ADAPTIVE_SL_MAX_PCT = 1.2
 # [2026-12-18] 사용자 요청 (제일기획 12:02 매수 -> 13:04 시장가 매도 -0.1% -> 13:08 19,480 재매수): 엔진 기본 시간 청산
 #   (20분 안에 고점 +1% 못 가면 TIME_STOP / 트레일 미발동 60분이면 MAX_HOLD) 이 VWAP 신호가 살아 있는 보유분을 팔았다.
 #   VWAP 보유 시간은 VWAP_TRADE_HORIZON_MIN(300분) / 15:20 청산이 정한다. 0 = 끔 (실전 + 가상 VWAP 엔진, r003 재시작 후).
@@ -2714,8 +2727,8 @@ RULE_PAPER_MAX_POSITIONS = 6
 RULE_PAPER_MAX_ENTRIES_PER_DAY = 20
 RULE_PAPER_DAILY_LOSS_KRW = 150_000
 
-EDGE_PAPER_ORDER_KRW = 500_000
-EDGE_PAPER_DAILY_LOSS_KRW = 150_000
+EDGE_PAPER_ORDER_KRW = 1_000_000
+EDGE_PAPER_DAILY_LOSS_KRW = 500_000
 
 VWAP_PAPER_ORDER_KRW = 500_000
 VWAP_PAPER_DAILY_LOSS_KRW = 150_000
@@ -2727,7 +2740,7 @@ EDGE_DAY_CLOSE_ENABLED = True
 
 VWAP_AUTO_SELL_MODE = "all"         # "all" | "stop_only" | "off"
 VWAP_AUTO_SELL_SCOPE = "bot_only"   # "bot_only" | "all"
-VWAP_DAY_CLOSE_ENABLED = True
+VWAP_DAY_CLOSE_ENABLED = False
 
 _STRATEGY_SELL_KEY_MAP = {
 	"rule": ("AUTO_SELL_MODE", "AUTO_SELL_SCOPE", "DAY_CLOSE_ENABLED"),
