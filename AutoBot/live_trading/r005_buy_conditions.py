@@ -1790,7 +1790,8 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
             if (prev_close and math.isfinite(float(prev_close)) and float(prev_close) > 0
                     and ctx.day_open and math.isfinite(float(ctx.day_open)) and float(ctx.day_open) > 0):
                 open_gap = (float(ctx.day_open) / float(prev_close) - 1.0) * 100.0
-        ok, stage, info = r029.vwap_signal(raw, float(ctx.price), ctx.current_dt, tick, params, vwap=vwap, open_gap_pct=open_gap)
+        ok, stage, info = r029.vwap_signal(raw, float(ctx.price), ctx.current_dt, tick, params, vwap=vwap, open_gap_pct=open_gap,
+                                           session="nxt_pre" if nxt_pre else "nxt_after" if nxt_after else "regular")
     except Exception as exc:
         return reject(f"ERROR_{type(exc).__name__}: {exc}")
     try:                                          # [2026-11-27] for the timeline trace (record only; its own try - Codex round 2)
@@ -1805,6 +1806,9 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
         return reject(f"{stage.upper()} | {info.get('tick') or ''}".rstrip(" |"))
     ctx.trigger_flag = "P"
     ctx.trigger_reason = "VWAP_SIGNAL"
+    if info.get("entry") == "rebound":           # [2026-12-19] r001 VWAP_REBOUND_ENTRY: the low rebound entry ("VWAP_SIGNAL_" kept:
+        ctx.buy_reason = r029.rebound_reason("VWAP_SIGNAL_REBOUND", info)   # the app reads the method from that prefix)
+        return True
     ctx.buy_reason = (f"VWAP_SIGNAL_gap={float(info.get('vwap_gap_pct') or 0.0):+.2f}%_"
                       f"{'MA5' if info.get('ma5_up') else 'BBMID'}_UP_{info.get('tick')}")
     return True

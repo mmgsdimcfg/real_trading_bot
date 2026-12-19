@@ -53,6 +53,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-19] type=feat owner=claude
+    summary: VWAP_LIVE_RANGES 에 저점 반등 매수 키 범위 추가 - VWAP_REBOUND_RSI_MAX (5..50), VWAP_REBOUND_LOOKBACK_BARS (1..30),
+      VWAP_REBOUND_BELOW_VWAP_PCT (0..10). VWAP_REBOUND_ENTRY 는 bool (r001 kind 검사)
+    impact: control (set 검증만)
+    compatibility: backward-compatible
 - [2026-12-18] type=feat owner=copilot
     summary: (사용자 2026-12-18) schema 의 각 키에 doc (r001 소스 주석: 같은 줄 주석, 없으면 바로 위 주석 블록) 추가, schema 출력에
       engine (r024 적응형 청산 엔진 필드 설명 + 방식별 덮어쓰기 / 실효값) 추가. set 이 EXIT_ENGINE_CONFIG / EDGE_ / VWAP_EXIT_ENGINE_CONFIG
@@ -799,6 +804,10 @@ VWAP_LIVE_RANGES = {
     # [2026-12-03] limit entry: signal price - x % (0 = buy at once as before), resting this many minutes
     "VWAP_ENTRY_LIMIT_OFFSET_PCT": (0.0, 3.0),
     "VWAP_ENTRY_LIMIT_WAIT_MIN": (1.0, 60.0),
+    # [2026-12-19] low rebound entry (r001 VWAP_REBOUND_ENTRY)
+    "VWAP_REBOUND_RSI_MAX": (5.0, 50.0),
+    "VWAP_REBOUND_LOOKBACK_BARS": (1, 30),
+    "VWAP_REBOUND_BELOW_VWAP_PCT": (0.0, 10.0),
 }
 
 

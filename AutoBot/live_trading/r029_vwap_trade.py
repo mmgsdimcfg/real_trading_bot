@@ -26,7 +26,23 @@ Files: runtime/data/live_runtime/vwap_paper_YYYYMMDD.jsonl (ENTRY / EXIT) and vw
 app), same record layout as r022's edge_only files. Log lines "[VWAP PAPER  ]".
 Earlier studies found no forward edge in "price above VWAP" (vwap_indicator_review_20261126.md 3) - this runs on paper first.
 
+[2026-12-19] r001 VWAP_REBOUND_ENTRY = True (default False): the buy is a LOW REBOUND instead of steps 1-2 (user 2026-12-19,
+capture charts 디아이 / 현대약품) - regular session only, on the last completed 1-minute bar:
+  a below VWAP   last close <= VWAP x (1 - VWAP_REBOUND_BELOW_VWAP_PCT %)
+  b oversold     the 1-minute RSI(14, Wilder, the day's bars) was <= VWAP_REBOUND_RSI_MAX within the last VWAP_REBOUND_LOOKBACK_BARS bars
+  c rebound      RSI > its 6-bar average AND the last bar closed above its open
+  then the same open gap / tick / drop / freshness guards (the chase limit against VWAP does not apply below the VWAP).
+  57-day simulation (VWAP targets, exits TP 1/1.5/2 SL 0.8~1.2, 10 a day): loss -92.3 -> -40.5 (34 days) / -61.3 -> -11.9 (23 days)
+  10k KRW, still a loss per trade (-0.36 % / -0.19 %) - .ai-handoff/capture-entry-20261219.md.
+
 Update log:
+- [2026-12-19] type=feat owner=claude
+    summary: (사용자 결정 2026-12-19 "저점 반등 매수 모드 구현") VwapParams.rebound / rebound_rsi_max / rebound_lookback /
+      rebound_below_vwap_pct (r001 VWAP_REBOUND_*), vwap_signal(session=...) - 켜지면 VWAP 위 · 1분 추세(1~2단계) 대신 VWAP -x% 아래
+      + 최근 N봉 RSI(14) <= 기준 + RSI 시그널(6) 위 · 양봉. 정규장만 (NXT 세션은 regular_session_only). 새 단계 not_below_vwap /
+      no_oversold / no_rebound, trace 에 rsi / rsi_min. 가상 / 실제 공통
+    impact: live paper (VWAP_REBOUND_ENTRY=True 일 때만, 기본 False = 종전 그대로). r003 재시작 후 적용
+    compatibility: backward-compatible (기본값 그대로면 판정 동일, vwap_signal 새 인자 session 은 선택)
 - [2026-12-15] type=change owner=claude
     summary: (사용자 결정 2026-12-15 "가상은 항상 당일 정산") Edge AI / VWAP 가상 장부는 당일 청산(DAY_CLOSE_ENABLED) 설정과 상관없이
       그날 청산 (정규장 15:20 = 15:30 단일가, NXT 보유 19:59:50). DAY_CLOSE_ENABLED 는 실전 보유만. 마감 뒤 시작(마감 전에 멈춤)이면
@@ -131,6 +147,11 @@ class VwapParams:
     # [2026-12-03] > 0: the paper buy is a limit at the signal price - this %, resting limit_wait_min minutes (0 = buy now, +1 tick)
     limit_offset_pct: float = 0.0
     limit_wait_min: float = 10.0
+    # [2026-12-19] low rebound entry (r001 VWAP_REBOUND_*): replaces steps 1-2 when on (default off = the trend entry above)
+    rebound: bool = False
+    rebound_rsi_max: float = 25.0
+    rebound_lookback: int = 5
+    rebound_below_vwap_pct: float = 1.0
 
     @classmethod
     def from_config(cls, cfg) -> "VwapParams":
@@ -140,7 +161,11 @@ class VwapParams:
                    tick_trigger=bool(getattr(cfg, "VWAP_TRADE_TICK_TRIGGER", False)),
                    min_open_gap_pct=g("VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0),
                    limit_offset_pct=min(LIMIT_OFFSET_MAX_PCT, max(0.0, g("VWAP_ENTRY_LIMIT_OFFSET_PCT", 0.0))),
-                   limit_wait_min=max(0.0, g("VWAP_ENTRY_LIMIT_WAIT_MIN", 10.0)))
+                   limit_wait_min=max(0.0, g("VWAP_ENTRY_LIMIT_WAIT_MIN", 10.0)),
+                   rebound=getattr(cfg, "VWAP_REBOUND_ENTRY", False) is True,
+                   rebound_rsi_max=g("VWAP_REBOUND_RSI_MAX", 25.0),
+                   rebound_lookback=max(1, int(g("VWAP_REBOUND_LOOKBACK_BARS", 5))),
+                   rebound_below_vwap_pct=max(0.0, g("VWAP_REBOUND_BELOW_VWAP_PCT", 1.0)))
 
 
 def entry_limit_price(price: float, offset_pct: float) -> float:
@@ -164,11 +189,49 @@ def session_vwap(raw: pd.DataFrame) -> float:
     return float((raw["close"].astype(float) * vol).sum() / total) if total > 0 else float("nan")
 
 
+RSI_PERIOD = 14          # [2026-12-19] rebound entry: Wilder RSI of the 1-minute closes (r002 / app chart RSI(14))
+RSI_SIGNAL = 6           # its signal = simple average of the last 6 RSI values (app chart "RSI(14,6)")
+
+
+def rsi_wilder(close: pd.Series) -> pd.Series:
+    """[2026-12-19] Wilder RSI(14) of a close series (EWM alpha 1/14, adjust=False): 100 when there is no loss in the window"""
+    d = close.astype(float).diff()
+    gain = d.clip(lower=0).ewm(alpha=1.0 / RSI_PERIOD, adjust=False).mean()
+    loss = (-d).clip(lower=0).ewm(alpha=1.0 / RSI_PERIOD, adjust=False).mean()
+    rsi = (100.0 - 100.0 / (1.0 + gain / loss)).where(loss > 0, 100.0)
+    if len(rsi):
+        rsi.iloc[0] = float("nan")             # no change before the first close
+    return rsi
+
+
+def rebound_check(raw: pd.DataFrame, vwap: float, p: VwapParams, info: dict) -> str | None:
+    """[2026-12-19] None = the low rebound entry passes on the last completed bar of `raw`, else the stage that failed:
+    not_below_vwap / no_oversold / no_rebound. Fills info with rsi / rsi_signal / rsi_min."""
+    close = raw["close"].astype(float)
+    last = float(close.iloc[-1])
+    if not last <= vwap * (1 - p.rebound_below_vwap_pct / 100.0) + GAP_EPS:
+        return "not_below_vwap"
+    rsi = rsi_wilder(close)
+    sig = rsi.rolling(RSI_SIGNAL, min_periods=1).mean()
+    window = rsi.iloc[-int(p.rebound_lookback):]
+    rsi_min = float(window.min()) if window.notna().any() else float("nan")
+    now_rsi, now_sig = float(rsi.iloc[-1]), float(sig.iloc[-1])
+    info.update(rsi=round(now_rsi, 2) if now_rsi == now_rsi else None, rsi_signal=round(now_sig, 2) if now_sig == now_sig else None,
+                rsi_min=round(rsi_min, 2) if rsi_min == rsi_min else None)
+    if not (rsi_min == rsi_min and rsi_min <= p.rebound_rsi_max):
+        return "no_oversold"
+    if not (now_rsi == now_rsi and now_sig == now_sig and now_rsi > now_sig and last > float(raw["open"].iloc[-1])):
+        return "no_rebound"
+    return None
+
+
 def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapParams,
-                vwap: float | None = None, open_gap_pct: float | None = None) -> tuple[bool, str, dict]:
+                vwap: float | None = None, open_gap_pct: float | None = None, session: str = "regular") -> tuple[bool, str, dict]:
     """(buy?, stage or reason, info). `raw` = the day's regular 1-minute bars up to the last completed one (index = bar end),
     `tick` = r013 TickTriggerResult of the symbol (None = no tick feed). The stage names are what the app shows:
     no_history / below_vwap / no_trend / low_gap / no_tick_cross / chase / price_drop / stale / signal.
+    [2026-12-19] p.rebound (low rebound entry): regular_session_only / not_below_vwap / no_oversold / no_rebound instead of
+    below_vwap / no_trend; `session` = "regular" | "nxt_pre" | "nxt_after" (the rebound entry is regular-session only).
     `open_gap_pct`: the day's open against the previous close in % (None = not known) - needed when p.min_open_gap_pct > 0.
     `vwap`: the day's VWAP when the caller has it from elsewhere (r003's 1-minute cache holds 200 bars, so the live path passes
     the day reference price) - then `raw` need not start at the open."""
@@ -183,15 +246,25 @@ def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapPar
         return False, "stale", info
     vwap = session_vwap(raw) if vwap is None else float(vwap)
     info.update(vwap=vwap, vwap_gap_pct=(price / vwap - 1) * 100 if vwap == vwap and vwap > 0 else None)
-    if not (vwap == vwap and vwap > 0) or not (last > vwap and price > vwap):
-        return False, "below_vwap", info
-    ma = close.rolling(p.ma_fast).mean()
-    mid = close.rolling(p.bb_period).mean()
-    ma_up = bool(ma.iloc[-1] > ma.iloc[-2])
-    mid_up = bool(mid.iloc[-1] > mid.iloc[-2])
-    info.update(ma5_up=ma_up, bb_mid_up=mid_up)
-    if not (ma_up or mid_up):
-        return False, "no_trend", info
+    if p.rebound:                              # [2026-12-19] low rebound entry instead of steps 1-2
+        info["entry"] = "rebound"
+        if session != "regular":
+            return False, "regular_session_only", info
+        if not (vwap == vwap and vwap > 0):
+            return False, "not_below_vwap", info
+        failed = rebound_check(raw, vwap, p, info)
+        if failed:
+            return False, failed, info
+    else:
+        if not (vwap == vwap and vwap > 0) or not (last > vwap and price > vwap):
+            return False, "below_vwap", info
+        ma = close.rolling(p.ma_fast).mean()
+        mid = close.rolling(p.bb_period).mean()
+        ma_up = bool(ma.iloc[-1] > ma.iloc[-2])
+        mid_up = bool(mid.iloc[-1] > mid.iloc[-2])
+        info.update(ma5_up=ma_up, bb_mid_up=mid_up)
+        if not (ma_up or mid_up):
+            return False, "no_trend", info
     if p.min_open_gap_pct > 0:                 # [2026-11-28] gap-up symbols only; an unknown gap is not a pass
         gap_ok = isinstance(open_gap_pct, (int, float)) and not isinstance(open_gap_pct, bool) and math.isfinite(open_gap_pct)
         info["open_gap_pct"] = float(open_gap_pct) if gap_ok else None
@@ -208,11 +281,21 @@ def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapPar
             return False, "chase", info
     else:
         info["tick"] = "TICK_OFF"
-    if price > vwap * (1 + p.max_vwap_gap_pct / 100.0):
+    if not p.rebound and price > vwap * (1 + p.max_vwap_gap_pct / 100.0):
         return False, "chase", info
     if price < last * (1 - p.live_drop_max_pct / 100.0):
         return False, "price_drop", info
     return True, "signal", info
+
+
+def rebound_reason(prefix: str, info: dict) -> str:
+    """[2026-12-19] the buy reason text of a low rebound entry (paper ENTRY / live buy_reason)"""
+    def num(k):
+        v = info.get(k)
+        return f"{float(v):.1f}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "-"
+    gap = info.get("vwap_gap_pct")
+    gap_s = f"{float(gap):+.2f}%" if isinstance(gap, (int, float)) and not isinstance(gap, bool) else "-"
+    return f"{prefix}_gap={gap_s}_RSImin={num('rsi_min')}_RSI={num('rsi')}>SIG={num('rsi_signal')}_{info.get('tick')}"
 
 
 def trace_fields(stage: str, info: dict | None) -> dict:
@@ -220,7 +303,8 @@ def trace_fields(stage: str, info: dict | None) -> dict:
     i = info or {}
     out = {"stage": str(stage)}
     for src, dst in (("vwap", "vwap"), ("vwap_gap_pct", "gap"), ("bar_age_s", "bar_age"), ("tick", "tick"), ("open_gap_pct", "open_gap"),
-                     ("tick_cross", "tick_cross"), ("cross_close", "cross_close"), ("ma5_up", "ma5_up"), ("bb_mid_up", "mid_up")):
+                     ("tick_cross", "tick_cross"), ("cross_close", "cross_close"), ("ma5_up", "ma5_up"), ("bb_mid_up", "mid_up"),
+                     ("entry", "entry"), ("rsi", "rsi"), ("rsi_signal", "rsi_sig"), ("rsi_min", "rsi_min")):
         if i.get(src) is not None:
             out[dst] = i[src]
     return out
@@ -436,7 +520,8 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                     open_gap = (day_open / prev - 1.0) * 100.0
             except Exception:
                 open_gap = None
-        ok, stage, info = vwap_signal(store, float(price), now, tick, self.params, vwap=vwap_ref, open_gap_pct=open_gap)
+        ok, stage, info = vwap_signal(store, float(price), now, tick, self.params, vwap=vwap_ref, open_gap_pct=open_gap,
+                                      session=session)
         try:                                    # [2026-11-27] timeline trace (record only; never stops the evaluation)
             self._trace_info = {k: v for k, v in trace_fields(stage, info).items() if k != "stage"}
         except Exception:
@@ -454,6 +539,8 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                 pass
         reason = (f"VWAP_gap={info.get('vwap_gap_pct'):+.2f}%_{'MA5' if info.get('ma5_up') else 'BBMID'}_UP_{info.get('tick')}"
                   f"@{pd.Timestamp(info.get('tick_cross')).strftime('%H:%M:%S') if info.get('tick_cross') else '-'}")
+        if info.get("entry") == "rebound":       # [2026-12-19] low rebound entry
+            reason = rebound_reason("VWAP_REBOUND", info)
         # [2026-12-07] the NXT sessions buy at once (+1 tick), as the live NXT buy (best ask, no resting limit)
         if session == "regular" and self.params.limit_offset_pct > 0 and self.params.limit_wait_min > 0:
             self._place_limit(code, name, now, float(price), group, session, reason)
@@ -784,5 +871,5 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         return None
 
 
-__all__ = ["VwapParams", "VwapPaperRunner", "vwap_signal", "session_vwap", "make_runner", "tick_feed_from_config", "TAG",
+__all__ = ["VwapParams", "VwapPaperRunner", "vwap_signal", "rebound_check", "rebound_reason", "rsi_wilder", "session_vwap", "make_runner", "tick_feed_from_config", "TAG",
            "FILE_PREFIX", "krx_tick_size"]

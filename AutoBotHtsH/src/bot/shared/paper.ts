@@ -242,6 +242,11 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   chase: '추격 제한 (크로스·VWAP 대비 이격)',
   price_drop: '신호 후 급락',
   stale: '분봉 데이터 지연',
+  // [2026-12-19] low rebound entry (r029, r001 VWAP_REBOUND_ENTRY)
+  not_below_vwap: 'VWAP 아래 아님 (저점 반등: VWAP -x% 아래만)',
+  no_oversold: '최근 RSI 과매도 없음 (저점 반등)',
+  no_rebound: 'RSI 반등 · 양봉 아님 (저점 반등)',
+  regular_session_only: '정규장에서만 매수',
   // [2026-12-03] limit entry (r029)
   limit_wait: '지정가 대기 중',
   limit_expired: '지정가 미체결 취소',
@@ -801,7 +806,7 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
   vwap: [
     {
       title: '매수 신호 (60틱봉 · 안전장치)',
-      note: '1분 종가 · 현재가 > VWAP, 1분 MA5 또는 BB 중심선 상승은 고정 조건입니다. 틱 조건을 끄면 아래 틱봉 · 체결 밀도 · 크로스 봉 추격 제한은 쓰이지 않습니다.',
+      note: '1분 종가 · 현재가 > VWAP, 1분 MA5 또는 BB 중심선 상승은 고정 조건입니다 (저점 반등 매수를 켜면 이 두 조건 대신 아래 저점 반등 조건). 틱 조건을 끄면 아래 틱봉 · 체결 밀도 · 크로스 봉 추격 제한은 쓰이지 않습니다.',
       keys: [
         ['VWAP_TRADE_MIN_OPEN_GAP_PCT', '시가 갭 하한: 전일 종가 대비 당일 시가 (%, 0 = 미적용)'],
         ['VWAP_TRADE_TICK_TRIGGER', '틱 조건 사용 (60틱 골든크로스 · 기본 끔)'],
@@ -816,6 +821,17 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_TRADE_LIVE_DROP_MAX_PCT', '급락 방지: 직전 1분 종가 대비 현재가 하락 한도 (%)'],
         ['VWAP_TRADE_BAR_STALE_SECONDS', '최신성: 마지막 확정 1분봉의 허용 지연 (초)'],
         ['VWAP_TRADE_TICK_FEED_STALE_SECONDS', '최신성: 마지막 체결의 허용 지연 (초)'],
+      ],
+    },
+    {
+      // [2026-12-19] low rebound entry (r001 VWAP_REBOUND_*)
+      title: '저점 반등 매수',
+      note: '켜면 VWAP 위 추세 매수 대신, 1분 종가가 VWAP 보다 정한 % 이상 아래이고 최근 N봉 안에 1분 RSI(14) 가 기준 이하였다가 지금 RSI > RSI 6봉 평균 · 양봉일 때 삽니다. 정규장만, 시가 갭 · 급락 · 최신성 조건은 그대로, VWAP 대비 추격 제한은 쓰지 않습니다. 가상 · 실전 공통, 청산은 VWAP 청산 설정 그대로. r003 재시작 후 적용.',
+      keys: [
+        ['VWAP_REBOUND_ENTRY', '저점 반등 매수 사용 (기본 끔)'],
+        ['VWAP_REBOUND_RSI_MAX', '과매도 기준: 최근 N봉 1분 RSI(14) 최저값 상한'],
+        ['VWAP_REBOUND_LOOKBACK_BARS', '과매도를 찾는 최근 봉 수 (N)'],
+        ['VWAP_REBOUND_BELOW_VWAP_PCT', 'VWAP 대비 1분 종가 하락 하한 (%)'],
       ],
     },
     {

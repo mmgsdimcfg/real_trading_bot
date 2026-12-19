@@ -1831,6 +1831,18 @@ VWAP_TRADE_NO_REENTRY_AFTER_SL = True         # 당일 손절된 종목은 그�
 #     - 실제 주문을 켜면 그쪽에도 같이 적용된다(틱 조건이 빠진 만큼 신호가 늘어난다). r003 재시작 후 적용.
 VWAP_TRADE_MIN_OPEN_GAP_PCT = 1.0
 VWAP_TRADE_TICK_TRIGGER = False
+# [2026-12-19] 사용자 결정 ("저점 반등 매수 모드 구현", 캡처 차트 디아이 / 현대약품: 저점 매수 -> 고점 대비 1~2호가 밀릴 때 매도).
+#   VWAP_REBOUND_ENTRY: True 면 VWAP 매수 1~2단계(VWAP 위 · 1분 MA5/BB 중심선 상승) 대신 저점 반등 매수 - 정규장만, 마지막 확정 1분봉:
+#     종가 <= VWAP x (1 - VWAP_REBOUND_BELOW_VWAP_PCT %), 최근 VWAP_REBOUND_LOOKBACK_BARS 봉 안에 1분 RSI(14, 와일더, 당일 봉)
+#     <= VWAP_REBOUND_RSI_MAX, 지금 RSI > RSI 6봉 평균 이고 양봉. 시가 갭 / 틱 조건 / 급락 / 최신성 조건은 그대로, VWAP 대비 추격 제한은
+#     쓰지 않음. NXT 장전 / 장후에는 사지 않음. 가상 / 실제 공통, 청산은 VWAP 청산 설정 그대로.
+#   57거래일 시뮬레이션(VWAP 대상 종목, 익절 1/1.5/2 손절 0.8~1.2 하루 10회): 손실 -92.3만 -> -40.5만(앞 34일) / -61.3만 -> -11.9만(뒤 23일),
+#     거래당 -0.44% -> -0.36% / -0.48% -> -0.19% - 손실을 줄일 뿐 아직 수익 근거는 없음 (.ai-handoff/capture-entry-20261219.md).
+#   r003 재시작 후 적용. 롤백: False.
+VWAP_REBOUND_ENTRY = False
+VWAP_REBOUND_RSI_MAX = 25.0             # 최근 N봉 1분 RSI(14) 최저값 상한 (과매도)
+VWAP_REBOUND_LOOKBACK_BARS = 5          # 과매도를 찾는 최근 봉 수 (지금 봉 포함)
+VWAP_REBOUND_BELOW_VWAP_PCT = 1.0       # 1분 종가가 VWAP 보다 이 % 이상 아래일 때만
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
 #   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-12 사용자
 #   "가상 or 실전 하나만" (Edge AI 와 같은 구성)] 실주문이 켜져 있는 동안 VWAP 가상 매매(r029)는 새로 사지 않는다 - 오늘 열린 가상

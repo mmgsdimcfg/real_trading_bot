@@ -9,6 +9,7 @@ Update log
       판정에는 쓰이지 않는 기록 전용이다: 호출은 큐에 넣기만 하고(가득 차면 버리고 센다) 파일 쓰기는 별도 데몬 스레드가 한다 -
       디스크가 느려도 매매 루프는 기다리지 않는다. 어떤 오류도 호출한 쪽으로 올라가지 않는다. Codex 계획 검토 반영(별도 파일,
       실제 판정 경계에서 기록, 비동기 쓰기 + 누락 카운터).
+    - [2026-12-19] type=feat - VWAP 저점 반등 매수(r001 VWAP_REBOUND_ENTRY) 거절 단계 not_below_vwap / no_oversold / no_rebound 추가.
 
 Row: {"t": 판정 시각(ISO, 초), "bar": 판정한 봉 "HH:MM", "code", "mode": "live" | "paper", "stage", ...}
     stage  멈춘 단계 / 결과. VWAP: below_vwap / no_trend / no_tick_cross / chase / price_drop / stale / no_history,
@@ -149,6 +150,8 @@ _SIGNAL_STAGES = (
     ("VWAP_SIGNAL_NO_HISTORY", "no_history"), ("VWAP_SIGNAL_INSUFFICIENT_BARS", "wait_bars"),
     ("VWAP_SIGNAL_NO_DAY_VWAP", "no_history"), ("VWAP_SIGNAL_1MIN_FRAME_UNAVAILABLE", "wait_bars"),
     ("VWAP_SIGNAL_REGULAR_SESSION_ONLY", "outside_window"),
+    # [2026-12-19] low rebound entry (r001 VWAP_REBOUND_ENTRY)
+    ("VWAP_SIGNAL_NOT_BELOW_VWAP", "not_below_vwap"), ("VWAP_SIGNAL_NO_OVERSOLD", "no_oversold"), ("VWAP_SIGNAL_NO_REBOUND", "no_rebound"),
     # Edge AI signal (r005 _e09_edge_ai_signal)
     ("EDGE_SIGNAL_NO_TRIGGER_BELOW_1MIN_MID", "below_mid"), ("EDGE_SIGNAL_LIVE_BELOW_1MIN_MID", "below_mid"),
     ("EDGE_SIGNAL_NO_TRIGGER", "no_trigger"), ("EDGE_SIGNAL_LOW_PROB", "below_threshold"),
