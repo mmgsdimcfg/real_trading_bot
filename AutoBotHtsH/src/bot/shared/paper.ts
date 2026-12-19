@@ -729,6 +729,27 @@ export function parseVwapLive(data: unknown): PaperModeState | null {
   return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
 }
 export const parseVwapLiveLimits = (data: unknown): EdgeLiveLimits | null => parseEdgeLiveLimits(data, VWAP_LIVE_LIMIT_KEYS);
+// [2026-12-19] (user "앱에서 설정할 수 있는 메뉴") VWAP 매수 방식: 추세 매수 (VWAP 위) / 저점 반등 매수 (r001 VWAP_REBOUND_ENTRY, r003 재시작 후 적용)
+export const VWAP_REBOUND_KEY = 'VWAP_REBOUND_ENTRY';
+export function parseVwapRebound(data: unknown): PaperModeState | null {
+  const v = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values?.[VWAP_REBOUND_KEY];
+  if (!v || typeof v.effective !== 'boolean') return null;
+  return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
+}
+export const VWAP_ENTRY_KINDS = ['trend', 'rebound'] as const;
+export type VwapEntryKind = (typeof VWAP_ENTRY_KINDS)[number];
+export const VWAP_ENTRY_KO: Record<VwapEntryKind, string> = { trend: '추세 매수', rebound: '저점 반등 매수' };
+export const VWAP_ENTRY_SHORT: Record<VwapEntryKind, string> = {
+  trend: 'VWAP 위 · 1분 MA5 / BB 중심선 상승',
+  rebound: 'VWAP 1% 아래 · RSI 25 이하 뒤 반등 양봉 · 정규장만',
+};
+export const vwapEntryOf = (v: string | null | undefined): VwapEntryKind => (v === 'true' ? 'rebound' : 'trend');
+export const VWAP_REBOUND_ON_WARNING =
+  'VWAP 매매의 매수 방식을 저점 반등 매수로 바꿉니다 (가상 · 실전 공통).\n\n' +
+  'VWAP 보다 1% 이상 아래에서 1분 RSI(14) 가 25 이하로 내려갔다가 다시 시그널 위로 올라오는 양봉에서 삽니다 (정규장만). ' +
+  '기준값은 세부 설정 > 저점 반등 매수에서 바꿉니다.\n\n' +
+  '57일 시뮬레이션에서 손실은 지금 방식보다 56% (앞 34일) / 81% (뒤 23일) 줄었지만, 거래당 평균은 여전히 마이너스였습니다.\n\n' +
+  'r003 재시작 후 적용됩니다. 바꿀까요?';
 export function vwapLiveLimitChanges(v: Record<EdgeLiveLimitKind, number>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const k of EDGE_LIVE_LIMIT_KINDS) out[VWAP_LIVE_LIMIT_KEYS[k]] = Math.round(v[k]);
@@ -828,7 +849,7 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
       title: '저점 반등 매수',
       note: '켜면 VWAP 위 추세 매수 대신, 1분 종가가 VWAP 보다 정한 % 이상 아래이고 최근 N봉 안에 1분 RSI(14) 가 기준 이하였다가 지금 RSI > RSI 6봉 평균 · 양봉일 때 삽니다. 정규장만, 시가 갭 · 급락 · 최신성 조건은 그대로, VWAP 대비 추격 제한은 쓰지 않습니다. 가상 · 실전 공통, 청산은 VWAP 청산 설정 그대로. r003 재시작 후 적용.',
       keys: [
-        ['VWAP_REBOUND_ENTRY', '저점 반등 매수 사용 (기본 끔)'],
+        ['VWAP_REBOUND_ENTRY', '저점 반등 매수 사용 (기본 끔 · 제어 탭 VWAP 카드의 매수 방식과 같은 값)'],
         ['VWAP_REBOUND_RSI_MAX', '과매도 기준: 최근 N봉 1분 RSI(14) 최저값 상한'],
         ['VWAP_REBOUND_LOOKBACK_BARS', '과매도를 찾는 최근 봉 수 (N)'],
         ['VWAP_REBOUND_BELOW_VWAP_PCT', 'VWAP 대비 1분 종가 하락 하한 (%)'],

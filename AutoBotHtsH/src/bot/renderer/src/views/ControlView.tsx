@@ -1,6 +1,8 @@
 import { TrainingHistory } from './TrainingHistory';
 /*
  * Update log
+ * - [2026-12-19] type=feat - (user "앱에서 설정할 수 있는 메뉴 추가") VWAP 카드에 매수 방식 (추세 매수 / 저점 반등 매수) 선택 -
+ *   server VWAP_REBOUND_ENTRY 를 ctlSet quick 으로 바꾸고 (확인 창), 실행 중 값과 다르면 "r003 재시작 후 적용" 표시
  * - [2026-12-15] type=feat - (user 2026-12-15) 봇 · 주문 알림: 봇 보유분 수익률 도달 (직접 익절 알림) - levels (%) and VWAP only / every bot buy
  * - [2026-12-14] type=fix - (Codex 40th re-review) leaving the view (unmount) drops its other-host reads and the reread after an action
  * - [2026-12-13] type=fix - (Codex 39th re-review) an action that ends after a disconnect / connection or mode change does not read
@@ -115,7 +117,7 @@ import { TrainingHistory } from './TrainingHistory';
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, VWAP_REBOUND_KEY, VWAP_REBOUND_ON_WARNING, VWAP_ENTRY_KINDS, VWAP_ENTRY_KO, VWAP_ENTRY_SHORT, vwapEntryOf, type VwapEntryKind, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
@@ -678,6 +680,24 @@ export function ControlView() {
   const vwapLivePending = !!vwapLive && vwapLive.running !== null && (vwapLive.pending || vwapLive.running !== vwapLive.effective);
   const vwapLimits = control.vwapLiveLimits;
   const vwapSummary = parseVwapLiveSummary(st);
+  // [2026-12-19] (user "앱에서 설정할 수 있는 메뉴") VWAP 매수 방식: 추세 / 저점 반등 (server VWAP_REBOUND_ENTRY, r003 재시작 후 적용)
+  const vwapRebound = control.vwapRebound;
+  const vwapEntryNow = vwapEntryOf(vwapRebound?.effective);
+  const vwapEntryPending = !!vwapRebound && vwapRebound.running !== null && (vwapRebound.pending || vwapEntryOf(vwapRebound.running) !== vwapEntryNow);
+  const setVwapEntry = async (next: VwapEntryKind) => {
+    if (next === vwapEntryNow || !vwapRebound) return;
+    if (next === 'rebound' && !window.confirm(VWAP_REBOUND_ON_WARNING)) return;
+    if (next === 'trend' && !window.confirm('VWAP 매매의 매수 방식을 추세 매수 (VWAP 위)로 되돌립니다. r003 재시작 후 적용됩니다. 바꿀까요?')) return;
+    setModeBusy(true);
+    try {
+      const r = await window.api.ctlSet({ [VWAP_REBOUND_KEY]: next === 'rebound' }, { quick: true });
+      const rej = r.data?.rejected?.[VWAP_REBOUND_KEY];
+      if (!r.ok || rej) window.alert(`VWAP 매수 방식을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+      else bumpHistory();
+    } finally {
+      setModeBusy(false);
+    }
+  };
   // [2026-11-27] rule strategy variant: normal / extended (server RULE_TRADE_VARIANT, applied after an r003 restart)
   const ruleVariant = control.ruleVariant;
   const variantNow = ruleVariantOf(ruleVariant?.effective);
@@ -1665,7 +1685,7 @@ export function ControlView() {
                     <Ico n="rules" />
                     <div className="tm-name">
                       <b>VWAP 매매</b>
-                      <span>VWAP 위 + 60틱 골든크로스로 매수 / 청산</span>
+                      <span>{vwapEntryNow === 'rebound' ? 'VWAP 아래 저점 반등으로 매수 / 청산' : 'VWAP 위 추세로 매수 / 청산'}</span>
                     </div>
                   </div>
                   <div className="tm-method-options">
@@ -1687,6 +1707,26 @@ export function ControlView() {
                         {vwapLivePending && (
                           <div className="tm-notes">
                             <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapLiveRunning ? '실제 매매' : '실제 매매 꺼짐'})</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {vwapRebound && (
+                      <div className="tm-sec">
+                        <div className="tm-lab">
+                          매수 방식 <i>둘 중 하나 · 가상 · 실전 공통 · r003 재시작 후 적용 · 기준값은 세부 설정</i>
+                        </div>
+                        <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 매수 방식">
+                          {VWAP_ENTRY_KINDS.map((k) => (
+                            <MethodOption key={k} name="vwap-entry" checked={vwapEntryNow === k} disabled={busy || !connected || modeBusy} title={VWAP_ENTRY_SHORT[k]} onSelect={() => void setVwapEntry(k)}>
+                              <b>{VWAP_ENTRY_KO[k]}</b>
+                              <span>{VWAP_ENTRY_SHORT[k]}</span>
+                            </MethodOption>
+                          ))}
+                        </div>
+                        {vwapEntryPending && (
+                          <div className="tm-notes">
+                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {VWAP_ENTRY_KO[vwapEntryOf(vwapRebound.running)]})</span>
                           </div>
                         )}
                       </div>

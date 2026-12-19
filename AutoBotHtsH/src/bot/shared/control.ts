@@ -404,6 +404,8 @@ export interface ControlState {
   vwapExit?: PaperExitState;
   /** [2026-11-27] server VWAP_TRADE_LIVE_ORDERS and its limits VWAP_LIVE_* - undefined until read / older server */
   vwapLive?: PaperModeState;
+  /** [2026-12-19] VWAP_REBOUND_ENTRY (VWAP 매수 방식: 'false' 추세 / 'true' 저점 반등) */
+  vwapRebound?: PaperModeState;
   vwapLiveLimits?: EdgeLiveLimits;
   /** [2026-12-02] server EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF (shares of a side strategy once its real orders are off: exits go on /
    *  left to the user) - a method the server does not know is left out */
