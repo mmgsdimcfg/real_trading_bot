@@ -23,6 +23,12 @@ Usage:
     (g002 calls run() after it wrote the picks)
 
 Update log:
+- [2026-12-20] type=feat owner=claude
+    summary: (사용자) VWAP 후보 호가 비용 필터 - r001 VWAP_SELECT_MAX_TICK_PCT(기본 0.13, 0 = 끔): 대상일 종가에서 1틱 / 가격 % 가 이 값
+      이상이면 VWAP 목록에서 빼고(제외 사유 tick_cost, 다른 조건을 모두 통과한 종목만 셈) 다음 순위가 채운다. 판정은 r011.tick_cost_over
+      (Edge AI EDGE_MAX_TICK_PCT 와 같은 계산). 근거 .ai-handoff/buy-signal-3way-20261220.md (VWAP 57일 시뮬 시험 구간 건당 +0.14%p).
+    impact: scanner (VWAP 목록 종목 변경, 주문 없음 - r016 targets 로 적용할 때 반영)
+    compatibility: backward-compatible (0 이면 이전과 같음, vwap_ok / rank_vwap 의 max_tick_pct 기본 0)
 - [2026-12-12] type=feat owner=claude
     summary: (사용자) 종가 > 200일선 필수 - VWAP / Edge AI 후보에서 대상일 종가가 200일 단순이동평균 이하이거나 일봉 200개 미만(또는
       일봉 마지막 행이 대상일이 아님)인 종목 제외. r001 SELECT_ABOVE_MA200 (기본 True, g002 와 같은 키). 제외 수는 로그와 보고서에.
@@ -243,7 +249,8 @@ def vwap_metrics(raw: pd.DataFrame | None, prev_close: float | None, window: Vwa
             "rise_pct": rise, "close_vs_vwap_pct": (close / vwap - 1.0) * 100.0 if vwap > 0 else float("nan")}
 
 
-def vwap_ok(m: dict | None) -> tuple[bool, str]:
+def vwap_ok(m: dict | None, max_tick_pct: float = 0.0) -> tuple[bool, str]:
+    """[2026-12-20] max_tick_pct > 0: the close where one tick is that % of the price or more fails last ("tick_cost")"""
     if m is None:
         return False, "no_bars"
     if not m["has_eval_end"]:
@@ -266,12 +273,25 @@ def vwap_ok(m: dict | None) -> tuple[bool, str]:
         return False, "close_below_vwap"
     if not m["vwap"] > m["vwap_10"]:
         return False, "vwap_not_rising"
+    if max_tick_pct and max_tick_pct > 0:   # [2026-12-20] (user) r001 VWAP_SELECT_MAX_TICK_PCT
+        from r011_edge_ai import tick_cost_over
+        if tick_cost_over(m["close"], max_tick_pct) is not None:
+            return False, "tick_cost"
     return True, ""
 
 
-def rank_vwap(cands: dict[str, dict]) -> list[str]:
+def vwap_tick_max() -> float:
+    """[2026-12-20] r001 VWAP_SELECT_MAX_TICK_PCT (live_overrides applied); unreadable / negative = 0 (off)"""
+    try:
+        v = float(getattr(cfg, "VWAP_SELECT_MAX_TICK_PCT", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if math.isfinite(v) and v > 0 else 0.0
+
+
+def rank_vwap(cands: dict[str, dict], max_tick_pct: float = 0.0) -> list[str]:
     """codes that pass, by the above share then turnover"""
-    ok = [c for c, m in cands.items() if vwap_ok(m)[0]]
+    ok = [c for c, m in cands.items() if vwap_ok(m, max_tick_pct)[0]]
     return sorted(ok, key=lambda c: (-round(cands[c]["above"], 4), -cands[c]["turnover"], c))
 
 
@@ -452,6 +472,7 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     rejects: Counter[str] = Counter()
     ma200_on = bool(getattr(cfg, "SELECT_ABOVE_MA200", True))   # [2026-12-12] (user) r001, default True
     ma200_out: Counter[str] = Counter()                          # [2026-12-12] symbols dropped by the 200-day MA rule
+    tick_max = vwap_tick_max()                                   # [2026-12-20] (user) VWAP tick cost filter, 0 = off
     for code, f in minute.items():
         if not usable(code):
             continue
@@ -475,16 +496,16 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
                 m = vwap_metrics(session_bars(f, date, window), prev_close, window)
             except Exception:
                 m = None
-        ok, reason = vwap_ok(m)
+        ok, reason = vwap_ok(m, tick_max)
         if not ok:
             rejects[reason] += 1
         if m is not None:
             vwap_metrics_by_code[code] = m
-    vwap_ranked = rank_vwap(vwap_metrics_by_code)
+    vwap_ranked = rank_vwap(vwap_metrics_by_code, tick_max)
     if ma200_on:   # [2026-12-12]
         log(f"[G060] MA200: dropped {sum(ma200_out.values())} ({dict(ma200_out)})")
-    log(f"[G060] VWAP: {len(vwap_metrics_by_code)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%}), "
-        f"rejected {dict(rejects)}")
+    log(f"[G060] VWAP: {len(vwap_metrics_by_code)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%}, "
+        f"tick < {tick_max or 'off'}%), rejected {dict(rejects)}")
 
     pool = sorted((c for c, m in metrics.items() if m["close"] >= MIN_PRICE and m["turnover"] >= MIN_TURNOVER
                    and not (math.isfinite(m["rise_pct"]) and m["rise_pct"] >= UPPER_LIMIT_PCT)),
@@ -517,15 +538,15 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
                 f"picks={key} status={e_status} model={model.get('model_id') or '-'} threshold={model.get('threshold')}")
     (day / f"_{date}_method_selection.md").write_text(
         render_report(date, select, vwap, edge, vwap_metrics_by_code, scores, names, len(pool), model, window, rejects,
-                      ma200_out if ma200_on else None), encoding="utf-8")   # [2026-12-12] ma200_out
+                      ma200_out if ma200_on else None, tick_max), encoding="utf-8")   # [2026-12-12] ma200_out, [2026-12-20] tick_max
     log(f"[G060] Select {len(select)} / VWAP {len(vwap)} / Edge AI {len(edge)} - {time.time() - started:.0f}s")
     return {"select": select, "vwap": vwap, "edge": edge, "vwap_pass": len(vwap_ranked), "edge_scored": len(edge_ranked),
             "model": model.get("model_id"), "threshold": model.get("threshold"),
-            "ma200_dropped": dict(ma200_out)}   # [2026-12-12]
+            "ma200_dropped": dict(ma200_out), "vwap_tick_max": tick_max}   # [2026-12-12], [2026-12-20] tick_max
 
 
 def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model, window=STANDARD_VWAP_WINDOW, rejects=None,
-                  ma200_out=None) -> str:   # [2026-12-12] ma200_out: None = rule off
+                  ma200_out=None, tick_max=0.0) -> str:   # [2026-12-12] ma200_out: None = rule off, [2026-12-20] tick_max 0 = off
     f = lambda x, d=2: "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f"{x:,.{d}f}"
     lines = [f"# {date} 매매 방식별 선별 (g060)", "",
              f"- Select (규칙, g002 선별): {len(select)}종목",
@@ -542,13 +563,16 @@ def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, mode
                   f"- {window.anchor:%H:%M}·{window.end:%H:%M} 완료 봉 필수, VWAP 위 마감 비율 {VWAP_ABOVE_MIN:.0%} 이상, "
                   f"마감가 > VWAP, VWAP {window.anchor:%H:%M} 대비 상승",
                   f"- 거래대금 {MIN_TURNOVER / 1e8:.0f}억 이상, {MIN_PRICE:,.0f}원 이상, 유효 전일 종가 기준 상한가 근접 제외"]
+        if tick_max:   # [2026-12-20] (user)
+            lines.append(f"- 호가 비용: 종가에서 1틱이 가격의 {tick_max:g}% 이상이면 제외 (다음 순위가 채움)")
     else:
         lines.append("- 평가 가능한 정규장 일정 없음")
     if rejects:
         labels = {"no_bars": "분봉 부족", "missing_eval_end": "종료 봉 누락", "missing_vwap_anchor": "기준 봉 누락",
                   "sparse_bars": "수집률 부족", "missing_prev_close": "전일 종가 누락", "upper_limit": "상한가 근접",
                   "price": "가격 미달", "turnover": "거래대금 미달", "above_ratio": "VWAP 위 비율 미달",
-                  "close_below_vwap": "종가 VWAP 이하", "vwap_not_rising": "VWAP 상승 미충족"}
+                  "close_below_vwap": "종가 VWAP 이하", "vwap_not_rising": "VWAP 상승 미충족",
+                  "tick_cost": "호가 비용(1틱 비율)"}   # [2026-12-20]
         counts = ", ".join(f"{labels.get(k, k)} {v}" for k, v in sorted(rejects.items()))
         lines.append(f"- 제외 사유별 종목 수 (첫 탈락 조건) {counts}")
     lines += ["", "| # | 종목 | VWAP 위 비율 | 전체 / 마지막 1시간 수집률 | 마감 / VWAP | 등락 | 거래대금(억) |",

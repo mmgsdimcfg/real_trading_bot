@@ -808,6 +808,8 @@ VWAP_LIVE_RANGES = {
     "VWAP_REBOUND_RSI_MAX": (5.0, 50.0),
     "VWAP_REBOUND_LOOKBACK_BARS": (1, 30),
     "VWAP_REBOUND_BELOW_VWAP_PCT": (0.0, 10.0),
+    # [2026-12-20] selection-time tick cost filter (g060), 0 = off
+    "VWAP_SELECT_MAX_TICK_PCT": (0.0, 1.0),
 }
 
 

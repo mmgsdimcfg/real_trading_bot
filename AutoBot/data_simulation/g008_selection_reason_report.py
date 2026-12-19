@@ -125,6 +125,8 @@ FAIL_REASON_DESC = {
                           "Large bearish candle (body >= 2%) or sharp daily drop (<= -3%)"),
     "s1_short_downtrend": ("단기 우하향(3일 연속 종가 하락, 3일 연속 음봉 하락, 또는 5일선 하회 급락)",
                            "Short-term downtrend (3 lower closes, 3 bearish candles lower, or breakdown below MA5)"),
+    # [2026-12-20] r001 RULE_SELECT_MAX_TICK_PCT
+    "s1_tick_cost": ("호가 비용: 종가에서 1틱이 가격의 기준(%) 이상", "Tick cost: one tick is at or over the limit (% of the close)"),
 }
 
 # 주의 플래그(감점만, 탈락 아님) 뜻풀이: (국문, 영문)

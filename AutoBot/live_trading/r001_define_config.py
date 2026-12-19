@@ -1,6 +1,13 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-20] type=feat owner=claude
+#     summary: (사용자 2026-12-20 "매수신호 분석, 50% 이상 개선") 선별 단계 호가 비용 필터 신설 - VWAP_SELECT_MAX_TICK_PCT (g060 VWAP 후보) /
+#       RULE_SELECT_MAX_TICK_PCT (g002 s1 규칙 Select) = 0.13: 대상일 종가에서 1틱 / 가격 % 가 이 값 이상인 종목은 선별하지 않고 다음 순위로
+#       채운다. 0 = 끔. 근거: 트리거 이벤트 38만 건 129일 3구간 모두 호가 비율이 클수록 건당 손익 악화(-0.37 -> -0.72%), VWAP 57일 시뮬
+#       (12-21 설정) 0.13 선별: 시험 구간 건당 -0.476 -> -0.335%, 일손익 +40% (일 단위 부트스트랩 5% 하한 +23%).
+#     impact: 다음 종목선별부터 (r003 재시작 불필요, 선별 결과를 적용할 때 반영). 선별 종목이 저가·고호가비율 종목에서 바뀜
+#     compatibility: backward-compatible (0 이면 이전과 같음). 롤백: r016 set VWAP_SELECT_MAX_TICK_PCT=0 RULE_SELECT_MAX_TICK_PCT=0
 # - [2026-12-19] type=fix owner=claude
 #     summary: (사용자 2026-12-19 "덮어쓰이는 설정값을 1곳으로") RULE_TRADE_VARIANT=extended 의 RULE_EXTENDED_VALUES 가 앱에 저장한
 #       같은 키(live_overrides)를 덮어쓰지 않는다 - 저장한 값이 이기고(RULE_VARIANT_KEPT), r016 base 는 extended 값.
@@ -1027,6 +1034,11 @@ SCAN_PICKS_LEGACY_FILENAME = "picks.txt"
 # [2026-12-12] (user) stock selection keeps only symbols whose close is above their 200-day simple moving average (g002 Select and
 # g060 VWAP / Edge AI lists); fewer than 200 daily bars = excluded (cannot be judged). False = the selection as before
 SELECT_ABOVE_MA200 = True
+# [2026-12-20] (user) selection-time tick cost filter: the close of the selection day where one tick is this % of the price or more
+# is not selected, the next ranked symbol takes its place (g060 VWAP list / g002 s1 rule Select). 0 = off. Same measure as
+# EDGE_MAX_TICK_PCT (r011.tick_cost_over, at or over = out). Basis: .ai-handoff/buy-signal-3way-20261220.md
+VWAP_SELECT_MAX_TICK_PCT = 0.13
+RULE_SELECT_MAX_TICK_PCT = 0.13
 SCAN_PICKS_PREFIX_TEMPLATE = "_{date}_picks.txt"
 
 # [2026-09-13] R004_EXPORT_TOP_N 삭제 ("dead config 정리" 중 발견) - g002가 실제로

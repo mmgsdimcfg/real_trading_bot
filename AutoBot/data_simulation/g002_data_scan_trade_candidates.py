@@ -24,6 +24,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-20] type=feat owner=claude
+    summary: (사용자) s1 규칙 Select 호가 비용 필터 - r001 RULE_SELECT_MAX_TICK_PCT(기본 0.13, 0 = 끔): 대상일 종가에서 1틱 / 가격 % 가
+      이 값 이상이면 적격 탈락 s1_tick_cost (단계 S5), 다음 순위가 채운다. 근거 .ai-handoff/buy-signal-3way-20261220.md.
+    impact: scanner (규칙 Select 종목 변경, 주문 없음)
+    compatibility: backward-compatible (0 이면 이전과 같음, v0/v1/v2 프로파일 무변경)
 - [2026-12-14] type=feat owner=claude
     summary: (사용자 2026-12-14) g060 다음에 스윙 선별(g065_swing_selection.run)을 이어서 실행: _D_swing_picks.txt /
       _D_swing_selection.md. 부가 산출물 - 실패해도 picks / 감시목록에는 영향 없음. --no-swing-selection 으로 끔.
@@ -1739,7 +1744,18 @@ S1_STAGES = (
     ("S2 추세(종가 > MA20)", ("s1_below_ma20",)),
     ("S3 과열(MA20 이격 / RSI14)", ("s1_overheated",)),
     ("S4 캔들/단기추세(장대음봉·단기 우하향)", ("s1_bearish_candle", "s1_short_downtrend")),
+    ("S5 호가 비용(1틱 비율)", ("s1_tick_cost",)),   # [2026-12-20] r001 RULE_SELECT_MAX_TICK_PCT
 )
+
+
+def _rule_tick_max() -> float:
+    """[2026-12-20] (user) r001 RULE_SELECT_MAX_TICK_PCT (live_overrides applied, %). Unreadable / not positive = 0 (off)."""
+    try:
+        import r001_define_config as _cfg_tick
+        v = float(getattr(_cfg_tick, "RULE_SELECT_MAX_TICK_PCT", 0.0) or 0.0)
+    except Exception:
+        return 0.0
+    return v if math.isfinite(v) and v > 0 else 0.0
 
 
 def _s1_tick_ratio(price) -> float | None:
@@ -1860,6 +1876,7 @@ def apply_simple_profile(candidates: list[dict]) -> None:
     """[2026-11-28] s1: 각 후보의 fail_reasons / score / eligible 을 단순 규칙으로 다시 쓴다(위 설명). 경고(soft_flags)는
     표시용으로 남기되 점수에 쓰지 않는다. 등급 우선(pattern_tier_rank)은 0 으로 둔다."""
     ok_rows = []
+    tick_max = _rule_tick_max()   # [2026-12-20] (user) % - 0 = off
     for row in candidates:
         fails = [r for r in row.get("fail_reasons", []) if r in S1_KEEP_FAILS]
         if "derivative_etf_excluded" not in fails and _s1_is_fund(row.get("name")):
@@ -1889,6 +1906,8 @@ def apply_simple_profile(candidates: list[dict]) -> None:
                 fails.append("s1_bearish_candle")
             if row.get("s1_short_downtrend"):
                 fails.append("s1_short_downtrend")
+            if tick_max and tick * 100.0 >= tick_max:   # [2026-12-20] (user) one tick too large a share of the close
+                fails.append("s1_tick_cost")
         row["fail_reasons"] = fails
         row["pattern_tier_rank"] = 0
         row["score"] = 0.0

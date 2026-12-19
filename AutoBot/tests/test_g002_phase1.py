@@ -34,7 +34,7 @@ class TestS1Funnel(unittest.TestCase):
         f = g002.s1_stage_funnel(rows, total=50, n_selected=20, n_reserve=10)
         self.assertEqual(f["no_data"], 50 - len(rows))
         self.assertEqual(f["skipped_eval"], 1)
-        self.assertEqual(list(f["stages"].values()), [1, 0, 1, 1, 1, 1])   # [2026-12-15] S4 캔들/단기추세 단계 포함
+        self.assertEqual(list(f["stages"].values()), [1, 0, 1, 1, 1, 1, 0])   # [2026-12-15] S4 캔들/단기추세, [2026-12-20] S5 호가 비용
         self.assertEqual(f["other_fail"], 1)
         self.assertEqual(f["eligible"], 35)
         self.assertEqual(f["eligible_not_selected"], 5)
@@ -49,7 +49,7 @@ class TestS1Funnel(unittest.TestCase):
         self.assertEqual(g002.S1_RESERVE_PICKS, 10)
         self.assertEqual([r for _, rs in g002.S1_STAGES[1:] for r in rs],   # [2026-12-15] S0b 200일선 + S1~S4 단계
                          ["below_ma200", "ma200_unknown", "s1_low_turnover", "s1_below_ma20", "s1_overheated",
-                          "s1_bearish_candle", "s1_short_downtrend"])
+                          "s1_bearish_candle", "s1_short_downtrend", "s1_tick_cost"])   # [2026-12-20] S5
         self.assertIn("s1_fund_excluded", g002.S1_STAGES[0][1])
 
 
