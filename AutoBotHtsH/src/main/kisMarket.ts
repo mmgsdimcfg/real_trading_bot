@@ -1,4 +1,8 @@
 // Update log
+// - [2026-12-20] type=fix owner=claude (user 2026-12-20: 관심목록 거래량 != 차트 거래량) the watchlist's NXT symbols on the real server
+//   carry the integrated (UN) day totals like the daily chart (UN bars): KRX hours = the UN row (J if UN fails / has no price), NXT-only
+//   hours = the NX row's price / change / ask / bid (latest NXT trade) with the UN volume / amount / open / high / low. Measured
+//   12-18 동국제약 086450: J 164,034 + NX 71,949 = UN 235,983 (the chart); non-NXT symbols: J = UN
 // - [2026-12-18] type=feat owner=copilot (investorIntraday(): 외국계 순매수추이 (kept for the day) + 외인·기관 추정가집계 of one stock,
 //   the 차트+지수 window's intraday investor row)
 // - [2026-12-15] type=fix (Index day+ charts paged back: inquire_daily_indexchartprice answers 50 rows a call, so the "< 90 rows =
@@ -81,7 +85,7 @@
 // - [2026-11-30] type=feat (sectorReturns(): one page of daily index bars per sector (about 50 days, one call each, one after the
 //   other), 5 / 20 trading-day change, reused 10 minutes)
 
-import { KisClient, type KisError } from './kisClient';
+import { KisClient, KisError } from './kisClient';
 import type { ChartStore } from './chartCache';
 import {
   dailyRowsToBars,
@@ -99,6 +103,7 @@ import {
   toWatchRows,
   type TradeTick,
   type WatchRow,
+  withDayTotals,
 } from '../shared/kis';
 import { resampleMinuteBars, weekBars, monthBars, yearBars, type Bar } from '../shared/price';
 import type { ChartReq, ChartRes, TicksReq, TicksRes, DailyRow, IndexQuote, InfoField, InvestorDay, InvestorRow, MarketBackend, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, SectorRow, Breadth, BreadthCount, HighLow, MarketSample, KFutQuote, AmountDay, ExpIndex, FundsDay, ViList, SectorReturn } from '../shared/market';
@@ -1258,22 +1263,57 @@ export class KisMarket implements MarketBackend {
 
   async multi(codes: string[]) {
     const out: WatchRow[] = [];
+    // (Codex volume review 6) a rate limit / network error of this refresh: no more optional UN totals calls in its later chunks
+    let unStop = false;
+    const stopsUn = (e: unknown) => !(e instanceof KisError) || e.code === 'EGW00201';
     for (let i = 0; i < codes.length; i += 30) {
       const chunk = codes.slice(i, i + 30);
       const now = Date.now();
       const nx = new Set(chunk.filter((c) => this.watchMarket(c, now) === 'NX'));
-      if (!nx.size) {
-        const r = await this.client.get('intstock_multprice', multPriceParams(chunk));
-        out.push(...toWatchRows(rowsOf(r.output)));
+      // [2026-12-20] NXT symbols of the real server: integrated (UN) day totals, as the daily chart
+      const un = new Set(this.client.env === 'real' ? chunk.filter((c) => this.nxtHint(c) === true) : []);
+      // (Codex volume review 2) NXT-only hours with every NXT symbol of the chunk on its KRX minute (nxSkip): the J rows + UN day
+      // totals below, as in a mixed chunk - never the whole UN row (its price is not the J one the same symbol shows elsewhere)
+      const nxtTime = nxtOnlyHours(hms(new Date(now + KST)).slice(0, 4));
+      if (!nx.size && !(nxtTime && un.size)) {
+        let got = new Map<string, WatchRow>();
+        let unOk = false;
+        if (un.size) {
+          try {
+            const r = await this.client.get('intstock_multprice', multPriceParams(chunk, (c) => (un.has(c) ? 'UN' : 'J')));
+            // an NXT symbol without a UN price is asked with J; the other symbols' rows are J rows already
+            got = new Map(toWatchRows(rowsOf(r.output)).filter((x) => !un.has(x.code) || x.price > 0).map((x) => [x.code, x]));
+            unOk = true;
+          } catch (e) {
+            // UN not served (a KIS error) -> J below. (Codex volume review 1) a rate limit (EGW00201 - the client already waited
+            // and retried once) or a network error: no second call now - this refresh fails, the next poll tries again
+            if (!(e instanceof KisError) || e.code === 'EGW00201') throw e;
+          }
+        }
+        // (Codex volume review 5) after a UN answer only its NXT symbols without a UN price are asked again (J) - a non-NXT symbol was
+        // asked with J already; no answer (UN failed / no NXT symbol) = the whole chunk on J
+        const rest = unOk ? chunk.filter((c) => un.has(c) && !got.has(c)) : chunk;
+        if (rest.length) {
+          const r = await this.client.get('intstock_multprice', multPriceParams(rest));
+          for (const x of toWatchRows(rowsOf(r.output))) got.set(x.code, x);
+        }
+        for (const c of chunk) {
+          const x = got.get(c);
+          if (x) out.push(x);
+        }
         continue;
       }
       let rows: WatchRow[] = [];
       let failed = false;
+      let limited = false;                           // (Codex volume review 3) rate limit / network error: no optional UN call now
       try {
         const r = await this.client.get('intstock_multprice', multPriceParams(chunk, (c) => (nx.has(c) ? 'NX' : 'J')));
         rows = toWatchRows(rowsOf(r.output));
-      } catch {
+      } catch (e) {
+        if (!nx.size) throw e;                       // a J-only call (cooldown symbols): no second J call now, as a plain J call
         failed = true;
+        limited = stopsUn(e);
+        if (limited) unStop = true;
       }
       for (const x of rows) if (nx.has(x.code) && x.price > 0) this.nxLast.set(x.code, { row: x, at: now });
       // [2026-12-02] (user 2026-12-02: the watchlist went to 0 before 09:00 while the chart kept moving) a failed NX call (rate limit,
@@ -1289,13 +1329,36 @@ export class KisMarket implements MarketBackend {
       // an NXT symbol without an NX price (no row, or no trade on NXT yet): its KRX row, and KRX only for the next minute (not after a
       // failed call - that says nothing about the symbol)
       const bad = chunk.filter((c) => !(Number(got.get(c)?.price) > 0));
-      if (bad.length) {
+      // (Codex volume review 4) a J-only call (cooldown symbols) was the KRX request already: no second identical one
+      if (bad.length && nx.size) {
         if (!failed) for (const c of bad) if (nx.has(c)) this.nxSkip.set(c, now + 60000);
         const r = await this.client.get('intstock_multprice', multPriceParams(chunk));
         const krx = new Map(toWatchRows(rowsOf(r.output)).map((x) => [x.code, x]));
         for (const c of bad) {
           const x = krx.get(c);
           if (x) got.set(c, x);
+        }
+      }
+      // [2026-12-20] NXT-only hours: the price stays the NX one (latest NXT trade); the day totals are the integrated ones (UN), as
+      // the daily chart - a failed UN call keeps the rows as they are
+      // (Codex volume review 1) every NXT symbol of the chunk, also one on KRX for a minute (no NX price): its totals do not depend
+      // on which other symbols share the chunk
+      const tot = limited || unStop ? [] : [...un].filter((c) => got.has(c));
+      if (tot.length) {
+        try {
+          const r = await this.client.get('intstock_multprice', multPriceParams(tot, () => 'UN'));
+          for (const u of toWatchRows(rowsOf(r.output))) {
+            const x = got.get(u.code);
+            if (x && u.volume > 0) {
+              const m = withDayTotals(x, u);
+              got.set(u.code, m);
+              // (Codex volume review 3) the kept NX row carries the UN totals too: a later failed NX call shows the same totals
+              const last = this.nxLast.get(u.code);
+              if (nx.has(u.code) && !x.at && last && last.at === now) this.nxLast.set(u.code, { row: m, at: now });
+            }
+          }
+        } catch (e) {
+          if (stopsUn(e)) unStop = true;                 // keep the NX / KRX rows
         }
       }
       for (const c of chunk) {

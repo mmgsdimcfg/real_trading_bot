@@ -567,6 +567,19 @@ export function toWatchRows(rows: Record<string, string>[]): WatchRow[] {
     .filter((r) => r.code);
 }
 
+/** [2026-12-20] an NX watch row with the integrated (UN) row's day totals - volume / amount / open / high / low as the daily chart
+ *  (UN bars); price / change / ask / bid stay the NX ones (the latest NXT trade) */
+export function withDayTotals(row: WatchRow, un: WatchRow): WatchRow {
+  return {
+    ...row,
+    volume: un.volume,
+    amount: un.amount ?? row.amount,
+    open: un.open ?? row.open,
+    high: un.high ?? row.high,
+    low: un.low ?? row.low,
+  };
+}
+
 /** multi-price params for up to 30 codes; `marketOf` = market code per code (J KRX, NX NXT - the TR takes one per symbol) */
 export function multPriceParams(codes: string[], marketOf: (code: string) => string = () => 'J'): Record<string, string> {
   const p: Record<string, string> = {};
