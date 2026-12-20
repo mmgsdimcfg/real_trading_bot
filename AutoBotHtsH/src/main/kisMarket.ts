@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-21] type=fix owner=claude (user 2026-12-21: 피에스케이홀딩스 현재가 = today, the minute chart ends on an earlier day) the minute
+//   chart cache kept its market code for good: once it fell back to KRX (J - e.g. the UN past days failed at start-up), later days
+//   stayed J and missed the NXT bars (pre-market 08:00 - 08:50, after-market). J is now kept only while it holds today's bars
 // - [2026-12-20] type=fix owner=claude (user 2026-12-20: 관심목록 거래량 != 차트 거래량) the watchlist's NXT symbols on the real server
 //   carry the integrated (UN) day totals like the daily chart (UN bars): KRX hours = the UN row (J if UN fails / has no price), NXT-only
 //   hours = the NX row's price / change / ask / bid (latest NXT trade) with the UN volume / amount / open / high / low. Measured
@@ -813,7 +816,11 @@ export class KisMarket implements MarketBackend {
    */
   private async loadMinutes(code: string, days: number, hit: ChartCache | undefined): Promise<ChartCache> {
     const today = ymd(kstNow());
-    let mk: MinMarket = hit?.mk || ((await this.isNxt(code)) ? 'UN' : 'J');
+    // [2026-12-21] (user: 현재가 is today's NXT price, the chart stops at an earlier day) the market of the cache was kept for good:
+    // a KRX fallback (J - UN gave no bars once) stayed J on later days, and J has no bars before 09:00 (NXT pre-market) or after
+    // 15:30. The fallback is kept only while it holds today's bars; otherwise the symbol's own market (UN for NXT) is tried again
+    const want: MinMarket = (await this.isNxt(code)) ? 'UN' : 'J';
+    let mk: MinMarket = hit?.mk && (hit.mk === want || hit.bars.some((b) => dayOf(b.t) === today)) ? hit.mk : want;
     const cachedToday = hit && hit.mk === mk ? hit.bars.filter((b) => dayOf(b.t) === today) : [];
     let name = hit?.name;
     let todayBars: Bar[];
