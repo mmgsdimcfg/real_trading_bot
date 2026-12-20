@@ -725,6 +725,9 @@
 .bot-root .xf-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bot-root .xf-set { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 8px; }
 .bot-root .xf-set > .xf-apply { min-width: 84px; }
+/* [2026-12-20] VWAP 회복 모멘텀 card: 9 values, 3 a row, 적용 on its own line */
+.bot-root .xf-set.vrm-set { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bot-root .xf-set.vrm-set > .xf-apply { grid-column: 1 / -1; min-height: 34px; }
 /* [2026-11-26] Edge AI 실제 주문 한도: 4 equal columns, 2 x 2 in a narrow tile; 적용 on the line under them (with the 현황 text), beside them in a wide tile */
 .bot-root .lim { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bot-root .lim-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-width: 0; }

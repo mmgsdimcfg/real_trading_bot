@@ -406,6 +406,8 @@ export interface ControlState {
   vwapLive?: PaperModeState;
   /** [2026-12-19] VWAP_REBOUND_ENTRY (VWAP 매수 방식: 'false' 추세 / 'true' 저점 반등) */
   vwapRebound?: PaperModeState;
+  /** [2026-12-20] VWAP 회복 모멘텀 (r038, paper only): VRM_* - undefined until read / older server */
+  vrm?: import('./vrm').VrmState;
   vwapLiveLimits?: EdgeLiveLimits;
   /** [2026-12-02] server EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF (shares of a side strategy once its real orders are off: exits go on /
    *  left to the user) - a method the server does not know is left out */
