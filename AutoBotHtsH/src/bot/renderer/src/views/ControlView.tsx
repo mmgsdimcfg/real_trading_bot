@@ -1842,7 +1842,83 @@ export function ControlView() {
             )}
             {/* [2026-12-20] VWAP 회복 모멘텀 (r038, paper only) - shown once the server has its keys */}
             {normalMode && control.vrm && (
-              <VrmCard st={control.vrm} botRunning={botRunningOf(control)} disabled={busy || !connected || modeBusy || !!control.vrm.stale} onChanged={bumpHistory} />
+              <VrmCard
+                st={control.vrm}
+                botRunning={botRunningOf(control)}
+                disabled={busy || !connected || modeBusy || !!control.vrm.stale}
+                onChanged={bumpHistory}
+                // (user 2026-12-21, decision: 공유 값 표시) r038 uses the VWAP trade's exits / limits / sell settings: the same
+                // sections as the other cards, showing (and editing) those shared VWAP values
+                shared={{
+                  engine: (
+                    <div className="tm-sec tm-engine">
+                      <div className="tm-lab">
+                        청산 방식 <i>{VRM_SHARED_NOTE} · {control.adaptiveExit?.vwap ? '기본 엔진 · VWAP 매도 설정에 따름' : '먼저 닿는 것 · 가상 보유분은 당일 청산'}</i>
+                      </div>
+                      {control.adaptiveExit?.vwap && (
+                        <AdaptiveExitBox
+                          strategy="vwap"
+                          st={control.adaptiveExit.vwap}
+                          sellMode={sellModeVal('vwap')}
+                          hoursAll={hoursOf('vwap')}
+                          dayCloseOn={dayCloseVal('vwap')}
+                          disabled={busy || !connected || modeBusy}
+                        />
+                      )}
+                      {!control.adaptiveExit?.vwap && control.vwapExit && (
+                        <RuleExitEdit strategy="vwap" st={control.vwapExit} allowZero={false} disabled={busy || !connected || modeBusy} />
+                      )}
+                    </div>
+                  ),
+                  extra: control.adaptiveExit?.vwap && control.vwapExit && (
+                    <div className="tm-sec tm-extra">
+                      <div className="tm-lab">
+                        추가 기준 <i>{VRM_SHARED_NOTE} · 빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
+                      </div>
+                      <RuleExitEdit strategy="vwap" st={control.vwapExit} allowZero disabled={busy || !connected || modeBusy} />
+                    </div>
+                  ),
+                  limits: (liveMode: boolean) => (
+                    <OrderLimitsBox
+                      strategy="vwap"
+                      liveMode={liveMode}
+                      pair={vwapLimitPair}
+                      statusSummary={liveMode ? vwapSummary : null}
+                      disabled={busy || !connected || modeBusy}
+                      sharedNote={liveMode ? 'VWAP 매매 실전 한도 공유 (두 방식 합산)' : 'VWAP 매매 가상 한도 값 사용 (VRM 가상 장부는 따로 셈)'}
+                    />
+                  ),
+                  sell: (
+                    <StrategySellBox
+                      strategy="vwap"
+                      sell={sellStateOf('vwap')}
+                      hoursAll={hoursOf('vwap')}
+                      edgeLiveOn={liveOn}
+                      vwapLiveOn={vwapLiveOn}
+                      hasPerStrategySell={hasPerStrategySell}
+                      disabled={busy || !connected || modeBusy || !strategy}
+                      onChanged={bumpHistory}
+                      sharedNote={VRM_SHARED_NOTE}
+                    />
+                  ),
+                  hoursSeg: sessionButtons((k) => k === 'regular', true, () => {}, ' tm-hours-seg', 'VWAP 회복 모멘텀'),
+                  chips: (
+                    <div className="chips">
+                      <button
+                        type="button"
+                        className="chip link"
+                        title="공유하는 VWAP 매매 세부 설정 창 열기 (한도 · 청산 등)"
+                        onClick={() => window.dispatchEvent(new CustomEvent('strategy-settings', { detail: 'vwap' }))}
+                      >
+                        VWAP 세부 설정 →
+                      </button>
+                      <button type="button" className="chip link" title="매매 결과 탭에서 VWAP 실전 장부의 실제 주문 내역 (VRM 실전 매수 포함)" onClick={() => openResults('vwap', 'live')}>
+                        실제 결과 →
+                      </button>
+                    </div>
+                  ),
+                }}
+              />
             )}
             {tradeMode === 'edge' && (
               <div className="tm-card on">
@@ -2543,12 +2619,15 @@ function OrderLimitsBox({
   pair,
   statusSummary,
   disabled,
+  sharedNote,
 }: {
   strategy: ControlStrategy;
   liveMode: boolean;
   pair: StrategyLimitsPair | undefined;
   statusSummary: ReturnType<typeof parseEdgeLiveSummary>;
   disabled: boolean;
+  /** (user 2026-12-21) another method's card showing these values (VWAP 회복 모멘텀 = the VWAP limits): said in the label */
+  sharedNote?: string;
 }) {
   const st = liveMode ? pair?.live : pair?.paper;
   const fromState = (s: EdgeLiveLimits | null | undefined): Record<EdgeLiveLimitKind, string> => ({
@@ -2605,7 +2684,7 @@ function OrderLimitsBox({
   return (
     <div className="tm-sec tm-limits">
       <div className="tm-lab">
-        {title} <i>한도에 닿으면 그날 {liveMode ? '신규 실전 매수 중단' : '신규 가상 매수 중단'}</i>
+        {title} <i>{sharedNote ? `${sharedNote} · ` : ''}한도에 닿으면 그날 {liveMode ? '신규 실전 매수 중단' : '신규 가상 매수 중단'}</i>
       </div>
       <div className="xf-wrap">
         <div className="lim">
@@ -2652,6 +2731,7 @@ function StrategySellBox({
   edgeSellNote,
   disabled,
   onChanged,
+  sharedNote,
 }: {
   strategy: ControlStrategy;
   sell: StrategySellState;
@@ -2662,6 +2742,8 @@ function StrategySellBox({
   edgeSellNote?: string;
   disabled: boolean;
   onChanged: () => void;
+  /** (user 2026-12-21) shown in another method's card (VWAP 회복 모멘텀 = the VWAP sell settings): said in the label */
+  sharedNote?: string;
 }) {
   const [saving, setSaving] = useState(false);
   const keys = STRATEGY_SELL_KEYS[strategy];
@@ -2755,7 +2837,7 @@ function StrategySellBox({
   return (
     <div className="tm-sec tm-sell">
       <div className="tm-lab">
-        매도 설정 <i>자동 매도 · 대상 · 당일 청산</i>
+        매도 설정 <i>{sharedNote ? `${sharedNote} · ` : ''}자동 매도 · 대상 · 당일 청산</i>
       </div>
       <div className="sel-grid">
         <label className="sel-field" title={`r003 재시작 후 적용 (${keys.mode})`}>
@@ -2815,7 +2897,17 @@ function StrategySellBox({
  *  does not allow (ranges, VRM_MODE live, VRM_ENABLED without a stop loss) - its reason is shown. Every change: r003 restart */
 /** 3 per row: the gap pair + bar delay / the RSI pair + buys a day / the hours + re-entry wait */
 const VRM_CARD_ORDER: VrmField[] = ['gapMin', 'gapMax', 'stale', 'rsiMin', 'rsiMax', 'maxBuys', 'start', 'end', 'cooldown'];
-function VrmCard({ st, botRunning, disabled, onChanged }: { st: VrmState; botRunning: boolean | null; disabled: boolean; onChanged: () => void }) {
+/** (user 2026-12-21) the shared VWAP sections the main view builds for the VRM card (its own hooks / state) */
+interface VrmShared {
+  engine: ReactNode;
+  extra: ReactNode;
+  limits: (liveMode: boolean) => ReactNode;
+  sell: ReactNode;
+  hoursSeg: ReactNode;
+  chips: ReactNode;
+}
+const VRM_SHARED_NOTE = 'VWAP 매매와 공유 · 바꾸면 두 방식에 적용';
+function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState; botRunning: boolean | null; disabled: boolean; onChanged: () => void; shared: VrmShared }) {
   // [2026-12-20] (user) 실행 대상 like the other detail cards: the same switching as the board card (confirms, lock)
   const sw = useVrmSwitch(st, botRunning, disabled, onChanged);
   const fromState = (): Record<VrmField, string> =>
@@ -2882,6 +2974,12 @@ function VrmCard({ st, botRunning, disabled, onChanged }: { st: VrmState; botRun
       />
     </ExitField>
   );
+  // the limits shown: the live (shared VWAP live) ones while VRM is set to / runs live, else the paper values it uses
+  const liveLimits = sw.b.run === 'live' || sw.b.run === 'live_refused' || (sw.b.on && sw.b.mode === 'live');
+  const startKo = vrmShow('start', st.fields.start.effective);
+  const endKo = vrmShow('end', st.fields.end.effective);
+  // (user 2026-12-21) the same sections, classes and order as the other detail cards (the shared row tracks align them):
+  // top / 실행 대상 / 청산 방식 / 추가 기준 / 주문 한도 / notices / 매도 설정 | 매매 시간 / chips / 매수 조건값
   return (
     <div className={`tm-card tm-detail vrm-detail${on ? ' on' : ''}`}>
       <div className="tm-detail-body">
@@ -2894,34 +2992,56 @@ function VrmCard({ st, botRunning, disabled, onChanged }: { st: VrmState; botRun
             <span>VWAP 근처 회복 + MA · 구름 · RSI · MACD 전환 신호로 매수 / 청산</span>
           </div>
         </div>
-        {sw.b.on && (
-          <div className="tm-sec">
-            <div className="tm-lab">
-              실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
+        <div className="tm-method-options">
+          {sw.b.on && (
+            <div className="tm-sec">
+              <div className="tm-lab">
+                실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
+              </div>
+              <div className="opt-grid" role="radiogroup" aria-label="VWAP 회복 모멘텀 실행 대상">
+                <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'live'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('live')}>
+                  <b>실제 매매 <span className="tag live">LIVE</span></b>
+                  <span>실제 계좌로 주문 · VWAP 실전 한도 · 청산 공유 · normal 모드 · VWAP 자동 매도 전체 · 손절 있을 때만</span>
+                </MethodOption>
+                <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'paper'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('paper')}>
+                  <b>가상 매매</b>
+                  <span>신규 매수는 실제 주문 없이 가상 매매 탭에 기록 · 이미 실전으로 산 보유분은 VWAP 실전 장부 청산 설정대로 (실제 매도 주문이 나갈 수 있음)</span>
+                </MethodOption>
+              </div>
             </div>
-            <div className="opt-grid" role="radiogroup" aria-label="VWAP 회복 모멘텀 실행 대상">
-              <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'live'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('live')}>
-                <b>실제 매매 <span className="tag live">LIVE</span></b>
-                <span>실제 계좌로 주문 · VWAP 실전 한도 · 청산 공유 · normal 모드 · VWAP 자동 매도 전체 · 손절 있을 때만</span>
-              </MethodOption>
-              <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'paper'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('paper')}>
-                <b>가상 매매</b>
-                <span>신규 매수는 실제 주문 없이 가상 매매 탭에 기록 · 이미 실전으로 산 보유분은 VWAP 실전 장부 청산 설정대로 (실제 매도 주문이 나갈 수 있음)</span>
-              </MethodOption>
+          )}
+          {/* (Codex VRM live review 47) shown with the switch on or off: stored off while the run still buys is said too */}
+          {vrmPendingNote(sw.b, st.stale === true) && (
+            <div className="tm-notes">
+              <span className="badge-warn">{vrmPendingNote(sw.b, st.stale === true)}</span>
             </div>
+          )}
+          {st.stale && (
+            <div className="tm-notes">
+              <span className="badge-warn">서버 값을 읽지 못했습니다 · 다시 읽을 때까지 바꿀 수 없음 (표시 값은 이전 값)</span>
+            </div>
+          )}
+        </div>
+        {shared.engine}
+        {shared.extra}
+        {shared.limits(liveLimits)}
+        <div className="tm-limit-notices" />
+        {shared.sell}
+      </div>
+      <div className="tm-detail-footer">
+        <div className="tm-sec">
+          <div className="tm-lab">
+            매매 시간{' '}
+            <i>
+              정규장 {startKo}~{endKo} 신규 매수 · NXT 없음 · 가상 보유분 당일 청산 · 실전 보유분은 VWAP 매도 설정대로
+            </i>
           </div>
-        )}
-        {/* (Codex VRM live review 47) shown with the switch on or off: stored off while the run still buys is said too */}
-        {vrmPendingNote(sw.b, st.stale === true) && (
-          <div className="tm-notes">
-            <span className="badge-warn">{vrmPendingNote(sw.b, st.stale === true)}</span>
+          <div className="tm-hours-line">
+            {shared.hoursSeg}
+            <span className="muted small">시간 변경: 아래 매수 조건값의 시작 · 끝</span>
           </div>
-        )}
-        {st.stale && (
-          <div className="tm-notes">
-            <span className="badge-warn">서버 값을 읽지 못했습니다 · 다시 읽을 때까지 바꿀 수 없음 (표시 값은 이전 값)</span>
-          </div>
-        )}
+        </div>
+        {shared.chips}
         <div className="tm-sec">
           <div className="tm-lab">
             매수 조건값 <i>필수 조건 모두 충족 + 직전 봉 미충족일 때 1회 · 다음 봉에 현재가 이격 재확인 후 매수</i>
@@ -2943,13 +3063,10 @@ function VrmCard({ st, botRunning, disabled, onChanged }: { st: VrmState; botRun
               )}
             </div>
           </div>
-        </div>
-        <div className="tm-sec">
           <div className="tm-notes">
             <span className="muted small">
               고정 조건: 종가 &gt; MA5 · MA20 · MA60, 종가 &gt; 선행스팬 A · B, RSI &gt; 시그널, MACD &gt; 0 · 히스토 &gt; 0 · 보유 · 주문 중 종목 제외
             </span>
-            <span className="muted small">수량 · 손절 · 매도 = 위 VWAP 매매 카드의 설정 (가상: 가상 설정 / 실전: VWAP 실전 한도 · 청산, VWAP 실전과 한도 공유)</span>
             <span className="muted small">판정 기록 = 타임라인 탭 → 'VWAP 회복 모멘텀' 버튼 (실패 조건 이름 · 값)</span>
             <span className="muted small">백테스트 (7~12월 117일, 12-20): 거래당 평균 -0.62% · 승률 19% · 모든 날 손실</span>
           </div>

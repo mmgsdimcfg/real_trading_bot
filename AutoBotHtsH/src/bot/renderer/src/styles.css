@@ -1413,17 +1413,13 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
   .tm-details .tm-detail-footer > .chips { align-content: start; }
 }
 
-/* [2026-12-20] (user) the VWAP 회복 모멘텀 card: a fourth board card (4 columns on a wide panel), and its detail card keeps its own
-   rows - the shared 16-row subgrid of the other detail cards placed its sections on their tracks (the label was covered) */
+/* [2026-12-20] (user) the VWAP 회복 모멘텀 card: a fourth board card (4 columns on a wide panel) */
 @container tm-panel (width > 1400px) {
   .tm .method-cards.unit-cards.tiles.ctl:has(> .m-vrm) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   /* (user 2026-12-20) each method's settings right under its board card: the detail cards in the same 4 columns */
   .tm-grid.tm-details:has(> .vrm-detail) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-@container tm-panel (width > 1000px) {
-  .tm-details .tm-detail.vrm-detail { display: flex; flex-direction: column; gap: var(--tm-gap); }
-  .tm-details .vrm-detail .tm-detail-body, .tm-details .vrm-detail .tm-detail-body > .tm-sec { display: flex; flex-direction: column; grid-row: auto; }
-}
+/* (user 2026-12-21) the VRM detail card has the same sections as the others now: it joins their shared 16-row tracks (no own rows) */
 /* [2026-12-11] B-plan method cards: colored status banner on top + pill switch + 2-col radio option buttons */
 .method-card { display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; border: 1.5px solid var(--border); background: var(--surface); }
 .method-card.mc-tone-live { border-color: #f59e0b; }
