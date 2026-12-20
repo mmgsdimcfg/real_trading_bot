@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-21] type=feat owner=claude
+    summary: 사용자 결정 ("VRM 탭 고정") - VWAP 회복 모멘텀 대상 VRM_TARGET_CODES: VRM 러너 targets (목록 밖 종목은 신호를 만들지 않음,
+      r022 not_target), 실전 주문 경로(_vrm_live_try_buy)에서 다시 확인 ("VRM 대상 종목 아님", 읽을 수 없는 목록 = 거부),
+      감시 슬롯 후보는 VRM 목록이 있을 때만 그 종목 추가 (빈 목록 = 지금과 같음).
+    impact: live (r003 재시작 후, VRM 목록이 저장됐을 때만 - 빈 목록이면 동작 그대로)
+    compatibility: backward-compatible
 - [2026-12-20] type=feat owner=claude
     summary: (사용자 "VWAP 회복 모멘텀 실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) VRM_MODE live: r038 이 주문 시점 신호를
       넘기면 VWAP 실전 매수 자리 바로 뒤에서 _vrm_live_try_buy 가 VWAP 실전 장부(r023 vwap) · 한도 · 청산으로 주문 (조건 r005
@@ -3634,6 +3640,9 @@ def _make_vrm_paper_runner(date_str: str, api=None, vrm_live: dict | None = None
                           quote_source=_krx_quote_for_paper, live_ok=bool((vrm_live or {}).get("enabled")),
                           live_why=str((vrm_live or {}).get("why") or ""))
         if _vr is not None:
+            # [2026-12-21] (user) VRM_TARGET_CODES: new VRM entries (paper and the live signals) only on listed codes - r022
+            # on_symbol stops before r038 _check_entry ("not_target"); empty = every watched symbol
+            _vr.targets = _METHOD_TARGETS["vrm"]
             _vr.quote_source = _krx_quote_for_paper
             _vr.history_source = _MINUTE_HISTORY.get   # the day's bars from the open after a restart (no tick file)
             _vr.warmup_source = lambda _c, _n: _load_prior_day_warmup(str(_c).zfill(6), _n)[0]
@@ -8085,7 +8094,8 @@ def _log_side_hand_sale(note: dict) -> None:
 
 # [2026-11-27] per-method target codes (r001 RULE_ / EDGE_ / VWAP_TARGET_CODES), read once: applied after an r003 restart like
 # every other setting. Empty = no list. New buys only - holdings, exits and open orders never read them.
-_METHOD_TARGETS = {_m: method_target_codes(_m) for _m in ("rule", "edge", "vwap")}
+# [2026-12-21] (user: "VRM 탭 고정") + vrm: VWAP 회복 모멘텀 VRM_TARGET_CODES (empty = every watched symbol, as before)
+_METHOD_TARGETS = {_m: method_target_codes(_m) for _m in ("rule", "edge", "vwap", "vrm")}
 _NOT_TARGET_DECISION = BuyDecision(approved=False, failed=None)
 _target_note_at: dict = {}
 
@@ -8162,7 +8172,8 @@ def _paper_holds(code, edge_only, vwap_paper, rule_paper=None) -> bool:
     return False
 
 
-def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, edge_only, vwap_paper, rule_paper=None) -> bool:
+def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, edge_only, vwap_paper, rule_paper=None,
+                          vrm_paper=None) -> bool:
     """[2026-11-27] True when at least one trading method that can open a position may newly buy `code`: the main method (rule,
     or Edge AI when TRADING_STRATEGY_MODE=edge), the Edge AI / VWAP real-order paths that are enabled, the paper runners that
     still take new entries. Reads the per-method target lists only - no price, no condition. Used to keep symbols nobody may buy
@@ -8190,6 +8201,17 @@ def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, 
         return True
     if vwap_paper is not None and not getattr(vwap_paper, "close_only", False) and method_is_target("vwap", norm, _METHOD_TARGETS["vwap"]):
         return True
+    # [2026-12-21] (user) VWAP 회복 모멘텀 (paper or its live signals): only a symbol ON its list - with no list (every watched
+    # symbol) it adds nothing here, so the slots / turn are as before; an open VRM paper position keeps its slot as the others
+    _vt = _METHOD_TARGETS.get("vrm")
+    if vrm_paper is not None:
+        try:
+            if norm in getattr(vrm_paper, "positions", {}):
+                return True
+        except Exception:
+            pass
+        if not getattr(vrm_paper, "close_only", False) and _vt and norm in _vt:
+            return True
     return False
 
 
@@ -8507,6 +8529,10 @@ def _vrm_live_try_buy(api: TradingAPI, vrm_live: dict, vrm_runner, code: str, na
 
     if not is_regular_session(current_dt):
         return _done("live_refused", "정규장 아님")
+    # [2026-12-21] (user: "VRM 탭 고정") VRM_TARGET_CODES - the runner makes no signal outside the list (r022 "not_target"); checked
+    # again at the order (an unreadable list closes it: r001 METHOD_TARGET_INVALID)
+    if not method_is_target("vrm", norm, _METHOD_TARGETS.get("vrm")):
+        return _done("live_refused", "VRM 대상 종목 아님")
     if api.is_edge_symbol(code) or api.has_pending_order(norm):
         return _done("live_refused", "다른 방식이 보유 / 주문 중")
     _flow_waits = getattr(api, "buy_flow_waits", None)
@@ -9637,7 +9663,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     log(f"  [R003 MODE   ] RULE_PAPER_MODE={RULE_PAPER_MODE} ("
         + ('규칙 실전 매매 켜짐 - 가상 신규 매수 없음 (가상 or 실전)' if _rule_paper_on and _rule_live_on
            else '규칙 실시간 가상매매 켜짐' if _rule_paper_on else '규칙 가상매매 꺼짐') + ")")
-    for _m in ("rule", "edge", "vwap"):               # [2026-11-27] per-method target lists (new buys only)
+    for _m in ("rule", "edge", "vwap", "vrm"):        # [2026-11-27] per-method target lists (new buys only); [2026-12-21] + vrm
         _t = _METHOD_TARGETS[_m]
         if _t:
             log(f"  [R003 MODE   ] {_m} 대상 종목 {len(_t)}개만 신규 매수: {', '.join(sorted(_t))}"
@@ -10048,7 +10074,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             _any_live_method = bool(RULE_BUY_ENABLED or (edge_live or {}).get("enabled") or (vwap_live or {}).get("enabled"))
             _n_rest = _split_watchlist_by_candidate(
                 watch_codes_ordered, active_set, backup_pool, first_active_at,
-                lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper), now, ACTIVE_WATCHLIST_SIZE,
+                lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper, vrm_paper), now, ACTIVE_WATCHLIST_SIZE,
                 # [2026-12-07] (Codex review) with the real VWAP orders on, a VWAP paper holding does not go ahead of the real-buy
                 # candidates (its exits still run on the tick files, poll_orphans, or in the active loop when it has a slot)
                 first=lambda _c: _paper_holds(_c, edge_only, None if (vwap_live or {}).get("enabled") else vwap_paper, None if _any_live_method else rule_paper),
@@ -10059,7 +10085,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         (bool((vwap_live or {}).get("enabled")) and _paper_holds(_c, None, vwap_paper))
                         or (_any_live_method and _paper_holds(_c, None, None, rule_paper))
                     )
-                    and not _method_buy_candidate(_c, edge_live, vwap_live, edge_only, None, None)
+                    # [2026-12-21] a VRM live run buys for real: its listed codes are real-buy candidates too
+                    and not _method_buy_candidate(_c, edge_live, vwap_live, edge_only, None, None,
+                                                  vrm_paper if getattr(vrm_paper, "live", False) else None)
                 ),
             )
             log(f"  [WL SPLIT    ] 대상 종목 지정 반영 | active={len(active_set)} backup={len(backup_pool)} "
@@ -11270,7 +11298,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     hard_stop_today_codes, gap_blocked_codes, active_watchlist_warn_state,
                     frame_cache, reentry_state,
                     # [2026-11-27] only when a target list is set: symbols no method may newly buy leave the active slots
-                    is_candidate=((lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper))
+                    is_candidate=((lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper, vrm_paper))
                                   if any(_METHOD_TARGETS.values()) else None),
                 )
             _write_active_watchlist_state(

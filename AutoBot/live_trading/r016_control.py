@@ -53,6 +53,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-21] type=feat owner=claude
+    summary: 사용자 결정 ("VRM 탭 고정") - watchlist get selection.vrm (VRM 탭 = r031 include.vrm), targets apply 가 VRM_TARGET_CODES 도
+      저장 (빈 목록 허용 = 감시목록 전체), targets_on_day TARGET_KEYS 에 VRM.
+    impact: live (구성 적용 / 장 마감 자동 구성 - r003 재시작 후)
+    compatibility: backward-compatible (selection 필드 추가만)
 - [2026-12-20] type=feat owner=claude
     summary: (사용자 "VWAP 회복 모멘텀 실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) validate_vrm 이 VRM_MODE "live" 도 받음
       ("paper" / "live" 외 거절, 켜기는 손절 확인 그대로). r003_last_run.json live_orders 에 vrm / vrm_refused 도 전달.
@@ -2134,6 +2139,18 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS, stri
     return (out if found else None), mt
 
 
+def _vrm_tab(paths: ControlPaths, wl: dict) -> dict:
+    """[2026-12-21] (user: "VRM 탭 고정") the 'VRM' watchlist tab of AutoBotHtsH = the VWAP 회복 모멘텀 always-includes of the target
+    config (r031 include.vrm), not a scan list: {"vrm": [{code, name}]}; no key when the config cannot be read (the app keeps its tab)"""
+    import r031_method_targets as r031  # noqa: E402  (stdlib only)
+
+    cfg, state = r031.load_config(paths.config_dir)
+    if state == "broken":
+        return {}
+    names = {c["code"]: c["name"] for c in (wl or {}).get("codes") or []}
+    return {"vrm": [{"code": c, "name": names.get(c, c)} for c in r031.vrm_list(cfg)]}
+
+
 def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | None:
     """[2026-11-30] the selection lists of the scan r004 came from (header scan_date), for AutoBotHtsH's watchlist tabs (user
     2026-11-30: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists): {scan_date, select, vwap, edge,
@@ -2160,7 +2177,7 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
         # [2026-12-14] (Codex 42nd re-review) no r004 scan date: the swing list still goes out (up to today) - the method lists stay
         # empty (no scan they belong to); scan_date null. (Codex 43rd) swing null when no file is left: the app empties its tab
         sw, smt = _swing(datetime.now().strftime("%Y%m%d"))
-        return {"scan_date": None, "select": None, "vwap": None, "edge": None, **sw,
+        return {"scan_date": None, "select": None, "vwap": None, "edge": None, **sw, **_vrm_tab(paths, wl),
                 "mtime": datetime.fromtimestamp(smt).isoformat(timespec="seconds") if smt else None}
     data = paths.runtime_root / "data" / day
     picks = data / f"_{day}_picks.txt"
@@ -2177,7 +2194,7 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
     sw, _smt = _swing(day)
     return {"scan_date": day, "select": sel,
             **{m: (lst if lst is not None and r031.header_matches(h, pk) else None) for m, (lst, h) in lists.items()},
-            **sw,
+            **sw, **_vrm_tab(paths, wl),
             "mtime": datetime.fromtimestamp(mt).isoformat(timespec="seconds") if mt else None}
 
 
@@ -2295,7 +2312,8 @@ def apply_picks_to_watchlist(paths: ControlPaths, date: str, by: str, restart_co
     with contextlib.suppress(Exception):
         _ov = read_overrides(paths)
         _codes_now = {p["code"] for p in picks}
-        _left = {m: sorted(_codes_now - set(_ov.get(k) or [])) for m, k in r001.METHOD_TARGET_KEYS.items() if _ov.get(k)}
+        # [2026-12-21] the VRM list is the user's own symbols, never the picks: not a note here
+        _left = {m: sorted(_codes_now - set(_ov.get(k) or [])) for m, k in r001.METHOD_TARGET_KEYS.items() if _ov.get(k) and m != "vrm"}
         _left = {m: v for m, v in _left.items() if v}
         if _left:
             out["target_lists_note"] = ("stored target lists do not include some of these picks (those methods will not buy "
@@ -2333,7 +2351,7 @@ def _stable_read(read, path: Path, tries: int = 3):
     return (*res, None)
 
 
-TARGET_KEYS = ("RULE_TARGET_CODES", "EDGE_TARGET_CODES", "VWAP_TARGET_CODES")
+TARGET_KEYS = ("RULE_TARGET_CODES", "EDGE_TARGET_CODES", "VWAP_TARGET_CODES", "VRM_TARGET_CODES")
 
 
 def _code_list(v) -> list[str]:
@@ -2457,6 +2475,9 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
             return {**out, "ok": False, "error": "the composition changed since it was shown - look at it again and apply"}
         lists = {r001.METHOD_TARGET_KEYS[m]: sorted(comp["lists"][m]) for m in r001.METHOD_TARGET_KEYS}
         for m, k in r001.METHOD_TARGET_KEYS.items():
+            # [2026-12-21] VWAP 회복 모멘텀: an empty list is its normal state (no 'VRM' tab codes = the whole watchlist, as before)
+            if m == "vrm":
+                continue
             if not comp["lists"][m]:
                 # an empty list would mean "everything" to r003 - never what a composition with exclusions means
                 return {**out, "ok": False, "error": f"the {m} list is empty - not applied (remove exclusions or switch the method off)"}

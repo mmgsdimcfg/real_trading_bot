@@ -89,7 +89,7 @@ class LivePathTest(unittest.TestCase):
     NOW = datetime(2026, 11, 27, 10, 0, 0)
 
     def test_no_list_by_default(self):
-        self.assertEqual(r003._METHOD_TARGETS, {"rule": frozenset(), "edge": frozenset(), "vwap": frozenset()})
+        self.assertEqual(r003._METHOD_TARGETS, {"rule": frozenset(), "edge": frozenset(), "vwap": frozenset(), "vrm": frozenset()})
         self.assertFalse(r003._NOT_TARGET_DECISION.approved)
         self.assertIsNone(r003._NOT_TARGET_DECISION.failed)
 

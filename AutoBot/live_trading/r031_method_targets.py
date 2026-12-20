@@ -30,6 +30,12 @@ the tick collector's 40 subscriptions go to the two methods that need ticks (the
 in the union watchlist and the 40 tick slots. Each method uses the same target list for real and paper entry.
 
 Update log:
+- [2026-12-21] type=feat owner=claude
+    summary: 사용자 결정 ("VRM 탭 고정") - VWAP 회복 모멘텀(vrm) 대상 목록: 선별 목록 없이 항상 포함(include.vrm)만, 다른 방식의 종목을
+      가져가지 않음(claim 없음), 감시목록 끝(Edge AI 뒤, WATCH_MAX 안)에 VRM 전용 종목 추가, lists.vrm / tabs.vrm. 빈 목록 = r003 이
+      지금처럼 감시목록 전체를 판정 (r016 apply 가 빈 VRM 목록을 그대로 저장).
+    impact: live (구성 적용 / 장 마감 자동 구성과 r003 재시작 뒤 - VRM 은 목록이 있으면 그 종목만 신규 매수)
+    compatibility: backward-compatible (vrm 이 없는 설정 파일 = 빈 목록)
 - [2026-12-05] type=feat owner=claude
     summary: 사용자 결정 - split 구성의 규칙 대상에 VWAP 대상 종목을 더한다(SPLIT_RULE_WATCHES_VWAP, 규칙 항상 제외는 빼고). 한 종목은
       먼저 산 방식만 보유((가) - r003 의 기존 보유 / 주문 중 확인 그대로). 감시목록 · 틱 구독은 그대로, 구성 결과에 rule_vwap 추가.
@@ -66,6 +72,9 @@ from datetime import datetime
 from pathlib import Path
 
 METHODS = ("rule", "edge", "vwap")
+# [2026-12-21] (user) VWAP 회복 모멘텀: its own list (include only - no selection list behind it), never claims a code from another method
+VRM = "vrm"
+LIST_METHODS = METHODS + (VRM,)
 CONFIG_FILE = "method_targets.json"
 DEFAULT_SIZES = {"rule": 30, "edge": 50}
 SIZE_RANGE = {"rule": (1, 100), "edge": (1, 100)}
@@ -82,7 +91,7 @@ _CODE = re.compile(r"[0-9A-Z]{6}")
 
 def default_config() -> dict:
     return {"auto": False, "mode": "split", "sizes": dict(DEFAULT_SIZES), "split_sizes": dict(DEFAULT_SPLIT_SIZES),
-            "exclude_funds": True, "include": {m: [] for m in METHODS}, "exclude": {m: [] for m in METHODS}}
+            "exclude_funds": True, "include": {m: [] for m in LIST_METHODS}, "exclude": {m: [] for m in LIST_METHODS}}
 
 
 def _codes(value) -> list[str]:
@@ -116,9 +125,9 @@ def normalize_config(raw) -> dict:
             cfg["split_sizes"][m] = v
     for kind in ("include", "exclude"):
         src = raw.get(kind) if isinstance(raw.get(kind), dict) else {}
-        for m in METHODS:
+        for m in LIST_METHODS:
             cfg[kind][m] = _codes(src.get(m))
-    for m in METHODS:                                # a code cannot be both: the newer intent is not known, exclude wins
+    for m in LIST_METHODS:                           # a code cannot be both: the newer intent is not known, exclude wins
         cfg["include"][m] = [c for c in cfg["include"][m] if c not in cfg["exclude"][m]]
     for k in ("updated_at", "updated_by"):
         if isinstance(raw.get(k), str):
@@ -187,7 +196,7 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
         if not isinstance(patch[k], dict):
             return cfg, f"{k} must be an object"
         for m, v in patch[k].items():
-            if m not in METHODS:
+            if m not in LIST_METHODS:
                 return cfg, f"{k}: unknown method {m!r}"
             if not isinstance(v, list) or any(not isinstance(x, str) or not _CODE.fullmatch(x.strip().upper()) for x in v):
                 return cfg, f"{k}.{m} must be a list of 6-character codes"
@@ -227,7 +236,7 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
         if not isinstance(patch[kind], dict):
             return cfg, f"{kind} must be an object"
         for m, v in patch[kind].items():
-            if m not in METHODS:
+            if m not in LIST_METHODS:
                 return cfg, f"{kind}: unknown method {m!r}"
             if not isinstance(v, list) or any(not isinstance(x, str) or not _CODE.fullmatch(x.strip().upper()) for x in v):
                 return cfg, f"{kind}.{m} must be a list of 6-character codes"
@@ -241,6 +250,22 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
         if (other, m) not in sent:
             new[other][m] = [c for c in new[other][m] if c not in new[kind][m]]
     return normalize_config(new), None
+
+
+def vrm_list(cfg: dict) -> list[str]:
+    """[2026-12-21] the VWAP 회복 모멘텀 target list: its always-includes (no selection list; [] = the whole watchlist, as before)"""
+    cfg = normalize_config(cfg)
+    ex = set(cfg["exclude"][VRM])
+    return [c for c in cfg["include"][VRM] if c not in ex]
+
+
+def _add_vrm(lists: dict, order: list[str], cfg: dict) -> None:
+    """[2026-12-21] lists.vrm, and its codes no other list has at the end of the watch order (after Edge AI; the WATCH_MAX cut and
+    the dropped codes are applied after it by the caller)"""
+    lists[VRM] = vrm_list(cfg)
+    for c in lists[VRM]:
+        if c not in order:
+            order.append(c)
 
 
 def parse_scan_all(path: Path) -> list[dict]:
@@ -313,6 +338,7 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
         for c in part:
             if c not in order and any(c in lists[m] for m in METHODS):
                 order.append(c)
+    _add_vrm(lists, order, cfg)
     dropped = order[WATCH_MAX:]
     order = order[:WATCH_MAX]
     if dropped:
@@ -324,8 +350,8 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
         r = info.get(c) or {}
         src = "A" if c in a_set else "rule" if c in rule_extra else "edge" if c in edge_extra else "manual"
         rows[c] = {"name": name_of.get(c, c), "src": src, "rank": r.get("rank"), "score": r.get("score"),
-                   "eligible": r.get("eligible"), "fail": r.get("fail", ""), "in": [m for m in METHODS if c in lists[m]],
-                   "included": [m for m in METHODS if c in cfg["include"][m]]}
+                   "eligible": r.get("eligible"), "fail": r.get("fail", ""), "in": [m for m in LIST_METHODS if c in lists[m]],
+                   "included": [m for m in LIST_METHODS if c in cfg["include"][m]]}
     return {
         "mode": "ranking", "a": a, "rule_extra": rule_extra, "edge_extra": edge_extra, "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
@@ -463,6 +489,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         for c in part:
             if c not in order:
                 order.append(c)
+    _add_vrm(lists, order, cfg)
     dropped = order[WATCH_MAX:]
     order = order[:WATCH_MAX]
     if dropped:
@@ -473,7 +500,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     for c in order:
         src = "A" if c in set(a) else "vwap" if c in set(v_all) else "edge" if c in set(e_all) else "manual"
         rows[c] = {"name": name_of.get(c, c), "src": src, "rank": rank_in.get(c), "score": None, "eligible": None, "fail": "",
-                   "in": [m for m in METHODS if c in lists[m]], "included": [m for m in METHODS if c in cfg["include"][m]]}
+                   "in": [m for m in LIST_METHODS if c in lists[m]], "included": [m for m in LIST_METHODS if c in cfg["include"][m]]}
     return {
         "mode": "split", "a": a, "rule_extra": [], "edge_extra": lists["edge"], "vwap_extra": lists["vwap"], "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
@@ -490,7 +517,8 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         # the full selection lists (up to 50 each) - AutoBotHtsH shows them as the Select / EdgeAI / VWAP tabs
         "tabs": {"select": [{"code": c, "name": name_of.get(c, c)} for c in a],
                  "vwap": [{"code": c, "name": name_of.get(c, c)} for c in v_all],
-                 "edge": [{"code": c, "name": name_of.get(c, c)} for c in e_all]},
+                 "edge": [{"code": c, "name": name_of.get(c, c)} for c in e_all],
+                 "vrm": [{"code": c, "name": name_of.get(c, c)} for c in lists[VRM]]},
         "digest": digest({"date": date, "mode": "split", "lists": {m: sorted(v) for m, v in lists.items()}, "watch": order}),
     }
 

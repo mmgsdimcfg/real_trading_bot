@@ -32,7 +32,7 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(len(c["a"]), 18)
         self.assertEqual(c["rule_extra"], [f"{i:06d}" for i in range(19, 31)])        # the next 12 of the ranking
         self.assertEqual(c["edge_extra"], [f"{i:06d}" for i in range(31, 63)])        # the 32 after those
-        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 62})
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 62, "vrm": 0})
         self.assertEqual(set(c["lists"]["rule"]) & set(c["edge_extra"]), set())
         self.assertEqual(set(c["lists"]["vwap"]), set(c["lists"]["rule"]) | set(c["lists"]["edge"]))
         self.assertEqual([w["code"] for w in c["watch"]], c["a"] + c["rule_extra"] + c["edge_extra"])
@@ -183,7 +183,7 @@ class ControlTest(unittest.TestCase):
         out = r016.targets_compose(self.paths, DAY)
         self.assertTrue(out["ok"])
         self.assertEqual(out["config_state"], "ok")
-        self.assertEqual({m: len(v) for m, v in out["composition"]["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 77})
+        self.assertEqual({m: len(v) for m, v in out["composition"]["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 77, "vrm": 0})
         self.assertFalse(self.paths.watchlist.exists())
         self.assertFalse(self.paths.overrides.exists())
 
@@ -278,7 +278,7 @@ class SplitTest(unittest.TestCase):
         ed = [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 251)]
         c = r031.compose_split(sel, vw, ed, r031.default_config(), date=DAY)
         self.assertEqual(c["mode"], "split")
-        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 25, "vwap": 15, "edge": 50})
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 25, "vwap": 15, "edge": 50, "vrm": 0})
         self.assertEqual(c["lists"]["rule"], [p["code"] for p in sel[:25]])
         w = [e["code"] for e in c["watch"]]
         self.assertEqual(len(w), 90)
@@ -395,7 +395,7 @@ class SplitControlTest(ControlTest):
         out = r016.targets_compose(self.paths, DAY)
         c = out["composition"]
         self.assertEqual(c["mode"], "split")
-        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 3, "vwap": 20, "edge": 50})
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 3, "vwap": 20, "edge": 50, "vrm": 0})
         self.assertEqual(c["rule_vwap"], [])
         res = r016.targets_apply(self.paths, "test", DAY)
         self.assertTrue(res["ok"], res.get("error"))
@@ -407,6 +407,41 @@ class SplitControlTest(ControlTest):
         import r021_jobs as r021
         _pf, pk = r021.read_picks(r021.Paths(self.paths.runtime_root), DAY)
         self.assertTrue(r016.watchlist_vs_picks(self.paths, pk, DAY)["applied"])
+
+    def test_vrm_tab_list_is_its_own_and_goes_to_the_watch_end(self):
+        # [2026-12-21] (user: "VRM 탭 고정") include.vrm = the VRM list; a code of another list stays there (no claim), a new code
+        # goes after Edge AI in r004; an empty VRM list is stored as such (= every watched symbol)
+        self.assertTrue(r016.targets_config(self.paths, {"include_add": {"vrm": ["000002", "000888"]}}, "t")["ok"])
+        c = r016.targets_compose(self.paths, DAY)["composition"]
+        self.assertEqual(c["lists"]["vrm"], ["000002", "000888"])
+        self.assertIn("000002", c["lists"]["rule"])
+        self.assertEqual([e["code"] for e in c["tabs"]["vrm"]], ["000002", "000888"])
+        res = r016.targets_apply(self.paths, "test", DAY)
+        self.assertTrue(res["ok"], res.get("error"))
+        self.assertEqual(res["stored"]["vrm"], ["000002", "000888"])
+        self.assertEqual(r016.read_overrides(self.paths)["VRM_TARGET_CODES"], ["000002", "000888"])
+        codes = [e["code"] for e in r016.read_watchlist(self.paths)["codes"]]
+        self.assertEqual(codes[-1], "000888")
+        self.assertEqual(codes.count("000002"), 1)
+        sel = r016.watchlist_selection(self.paths)
+        self.assertEqual([e["code"] for e in sel["vrm"]], ["000002", "000888"])
+        # removing from the tab = include_remove (not an always-exclude): the list empties, stored empty, no refusal
+        self.assertTrue(r016.targets_config(self.paths, {"include_remove": {"vrm": ["000002", "000888"]}}, "t")["ok"])
+        res = r016.targets_apply(self.paths, "test", DAY)
+        self.assertTrue(res["ok"], res.get("error"))
+        self.assertEqual(r016.read_overrides(self.paths)["VRM_TARGET_CODES"], [])
+        self.assertNotIn("000888", [e["code"] for e in r016.read_watchlist(self.paths)["codes"]])
+        self.assertEqual(r016.watchlist_selection(self.paths)["vrm"], [])
+
+    def test_vrm_codes_fit_the_watch_cap(self):
+        # the VRM codes come last: over WATCH_MAX they are dropped from the list too (never a target r003 does not watch)
+        more = [f"{900000 + i:06d}" for i in range(r031.WATCH_MAX)]
+        self.assertTrue(r016.targets_config(self.paths, {"include_add": {"vrm": more}}, "t")["ok"])
+        c = r016.targets_compose(self.paths, DAY)["composition"]
+        self.assertLessEqual(len(c["watch"]), r031.WATCH_MAX)
+        watch = {e["code"] for e in c["watch"]}
+        self.assertTrue(set(c["lists"]["vrm"]) <= watch)
+        self.assertTrue(c["dropped"])
 
     def test_swing_files_do_not_move_the_selection_mtime(self):
         # (Codex 45th re-review) a swing file newer than the scan, read or failing to read: the same selection mtime
