@@ -348,8 +348,9 @@ export interface WatchlistDoc {
   header: string[];
   codes: WatchEntry[];
   /** [2026-11-30] r016 `watchlist get`: the selection lists of the scan r004 came from (null list = its file is missing; absent =
-   *  an older server) - AutoBotHtsH's watchlist tabs: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists */
-  selection?: { scan_date: string | null; select: WatchEntry[] | null; vwap: WatchEntry[] | null; edge: WatchEntry[] | null; mtime: string | null } | null;
+   *  an older server) - AutoBotHtsH's watchlist tabs: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists.
+   *  [2026-12-21] vrm: the VWAP 회복 모멘텀 target list (the fixed VRM tab; [] = every watched symbol; missing on an older server) */
+  selection?: { scan_date: string | null; select: WatchEntry[] | null; vwap: WatchEntry[] | null; edge: WatchEntry[] | null; vrm?: WatchEntry[]; mtime: string | null } | null;
 }
 
 export interface WatchlistSetResult {

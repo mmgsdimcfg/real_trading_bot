@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-21] type=feat (user 2026-12-21: "VRM 탭 고정") the fixed "VRM" tab = the VWAP 회복 모멘텀 target list of the bot (r016
+//   selection.vrm = r031 include.vrm): always there (made again when deleted), refreshed whenever the bot's list changes; adding a code
+//   = include_add, removing = include_remove (not an always-exclude) - syncVrmTab(), SELECTION_METHOD 'sel:VRM'
 // - [2026-12-14] type=feat (user 2026-12-14) "SWING" tab: the g065 swing picks of the last 20 trading days (r016 selection.swing,
 //   newest first, one per code - the server keeps the 20-day window), after the VWAP tab; refreshed with every new scan; no
 //   selection list of the bot behind it (an edit of the tab is not saved as a method target)
@@ -51,6 +54,8 @@ type SelectionDoc = {
   edge: { code: string }[] | null;
   /** [2026-12-14] g065 swing picks of the last 20 trading days (null: none written yet; missing: older server) */
   swing?: { code: string; name?: string; picked?: string }[] | null;
+  /** [2026-12-21] the VWAP 회복 모멘텀 target list ([] = every watched symbol; missing: older server / config not readable) */
+  vrm?: { code: string; name?: string }[];
   mtime: string | null;
 } | null | undefined;
 
@@ -75,13 +80,21 @@ export function legacySwingHash(codes: string[]): number {
   return h + 1;
 }
 
-/** [2026-11-30] trading method of a selection tab (PickGroup.src) - the bot's target lists r001 RULE_ / EDGE_ / VWAP_TARGET_CODES */
-export const SELECTION_METHOD: Record<string, 'rule' | 'edge' | 'vwap'> = { 'sel:Select': 'rule', 'sel:EdgeAI': 'edge', 'sel:VWAP': 'vwap' };
+/** [2026-12-21] the fixed VRM tab (VWAP 회복 모멘텀 target list) */
+export const VRM_TAB = 'VRM';
+export const VRM_SRC = 'sel:VRM';
+/** a new VRM tab goes after these (first found), else at the end */
+export const VRM_AFTER = [SWING_SRC, 'sel:VWAP', 'sel:EdgeAI', 'sel:Select', 'r004:'];
+
+export type SelectionMethod = 'rule' | 'edge' | 'vwap' | 'vrm';
+/** [2026-11-30] trading method of a selection tab (PickGroup.src) - the bot's target lists r001 RULE_ / EDGE_ / VWAP_TARGET_CODES;
+ *  [2026-12-21] + VRM_TARGET_CODES */
+export const SELECTION_METHOD: Record<string, SelectionMethod> = { 'sel:Select': 'rule', 'sel:EdgeAI': 'edge', 'sel:VWAP': 'vwap', [VRM_SRC]: 'vrm' };
 
 /** [2026-11-30] (user 2026-11-30) what the user added to / removed from the Select / EdgeAI / VWAP tabs between two group lists:
  *  one entry per tab that changed (a tab deleted or created as a whole, renamed or reordered gives nothing) */
-export function selectionEdits(prev: PickGroup[], next: PickGroup[]): { method: 'rule' | 'edge' | 'vwap'; id: string; tab: string; add: string[]; remove: string[] }[] {
-  const out: { method: 'rule' | 'edge' | 'vwap'; id: string; tab: string; add: string[]; remove: string[] }[] = [];
+export function selectionEdits(prev: PickGroup[], next: PickGroup[]): { method: SelectionMethod; id: string; tab: string; add: string[]; remove: string[] }[] {
+  const out: { method: SelectionMethod; id: string; tab: string; add: string[]; remove: string[] }[] = [];
   for (const g of next) {
     const method = g.src ? SELECTION_METHOD[g.src] : undefined;
     if (!method) continue;
@@ -217,6 +230,38 @@ export function mergePicks(
     }
   }
   return { groups: out, imported: imp, changed, added };
+}
+
+/** [2026-12-21] (user: "VRM 탭 고정") the VRM tab = the bot's VWAP 회복 모멘텀 list (`list`, r016 selection.vrm). The tab is always
+ *  there: made (after SWING / VWAP / EdgeAI / Select / the date tab, else last) when missing - also after the user deleted it - and its
+ *  codes follow the bot's list whenever that list changes (versioned in `imported` by its codes, so a tab edit the user did not save on
+ *  the bot stays until the bot's list changes). `list` undefined (an older server, a config the bot cannot read): nothing changes */
+export function syncVrmTab<G extends PickGroup>(
+  groups: G[],
+  imported: Record<string, number | string>,
+  list: { code: string }[] | undefined,
+  newId: () => string,
+  max: number,
+): { groups: G[]; imported: Record<string, number | string>; changed: boolean } {
+  if (!Array.isArray(list)) return { groups, imported, changed: false };
+  const codes = list.map((c) => c.code).slice(0, max);
+  const version = `codes:${codes.join(',')}`;
+  const at = groups.findIndex((g) => g.src === VRM_SRC);
+  if (at < 0) {
+    const g = { id: newId(), name: VRM_TAB, codes, src: VRM_SRC } as G;
+    const match = (src: string | undefined, a: string) => !!src && (a.endsWith(':') ? src.startsWith(a) : src === a);
+    const prev = VRM_AFTER.map((a) => groups.findIndex((x) => match(x.src, a))).find((i) => i >= 0);
+    const out = prev !== undefined ? [...groups.slice(0, prev + 1), g, ...groups.slice(prev + 1)] : [...groups, g];
+    return { groups: out, imported: { ...imported, [VRM_SRC]: version }, changed: true };
+  }
+  if (imported[VRM_SRC] === version) return { groups, imported, changed: false };
+  const tab = groups[at];
+  const same = tab.codes.length === codes.length && tab.codes.every((c, i) => c === codes[i]);
+  return {
+    groups: same ? groups : groups.map((x, i) => (i === at ? { ...x, codes } : x)),
+    imported: { ...imported, [VRM_SRC]: version },
+    changed: true,
+  };
 }
 
 /** [2026-12-07] key of the ALARM tab (PickGroup.src) - today's rebound alert symbols */

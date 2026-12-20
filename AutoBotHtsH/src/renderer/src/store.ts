@@ -39,34 +39,44 @@ import { create } from 'zustand';
 import type { AuthState } from '../../preload/index';
 import type { OrderBook, Quote, TradeTick } from '../../shared/kis';
 import { addRealtimeTrades, mergeTrades } from '../../shared/live';
-import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, syncAlarmTab, undoSelectionEdits } from '../../shared/watchPicks';
+import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, syncAlarmTab, syncVrmTab, undoSelectionEdits } from '../../shared/watchPicks';
 import { normalizeCustomPresets, PRESET_MAX, type LayoutPreset } from '../../shared/layoutPresets';
 import { todayAlerts } from './components/AlarmMark';
 
-const METHOD_KO: Record<'rule' | 'edge' | 'vwap', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
+const METHOD_KO: Record<'rule' | 'edge' | 'vwap' | 'vrm', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매', vrm: 'VWAP 회복 모멘텀' };
 /** [2026-11-30] the edits of the selection tabs -> the bot's per-method always-include / always-exclude lists (confirmed first) */
 /** returns the edits that could NOT be stored on the bot (the caller undoes exactly those in the tabs) */
 async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Promise<ReturnType<typeof selectionEdits>> {
   if (!window.api?.targetsConfig) return [];
-  const lines = edits.map(
-    (e) =>
-      `${e.tab} 탭 -> ${METHOD_KO[e.method]}: ${e.add.length ? `항상 포함 ${e.add.join(', ')}` : ''}${e.add.length && e.remove.length ? ' / ' : ''}${e.remove.length ? `항상 제외 ${e.remove.join(', ')}` : ''}`,
+  // [2026-12-21] the VRM tab is the VWAP 회복 모멘텀 list itself: added = on the list, removed = off it (no always-exclude)
+  const lines = edits.map((e) =>
+    e.method === 'vrm'
+      ? `${e.tab} 탭 -> ${METHOD_KO.vrm} 대상: ${e.add.length ? `추가 ${e.add.join(', ')}` : ''}${e.add.length && e.remove.length ? ' / ' : ''}${e.remove.length ? `뺌 ${e.remove.join(', ')}` : ''}`
+      : `${e.tab} 탭 -> ${METHOD_KO[e.method]}: ${e.add.length ? `항상 포함 ${e.add.join(', ')}` : ''}${e.add.length && e.remove.length ? ' / ' : ''}${e.remove.length ? `항상 제외 ${e.remove.join(', ')}` : ''}`,
   );
+  const vrmEdits = edits.filter((e) => e.method === 'vrm');
   if (
     !window.confirm(
       `관심종목 탭의 변경을 봇의 매매 대상에도 저장할까요?\n\n${lines.join('\n')}\n\n` +
         '저장하면 매일 장 마감 자동 구성에 계속 반영됩니다. 오늘 바로 쓰려면 이 탭의 [구성 적용]을 누르세요 (실행 중인 r003 재시작까지).\n' +
-        '(취소하면 탭에서만 바뀝니다 - 다음 선별 때 탭은 새 목록으로 바뀝니다)',
+        (vrmEdits.length ? 'VRM 탭이 비면 VWAP 회복 모멘텀은 감시목록 전체를 판정합니다. VRM 종목은 감시목록 끝에 들어갑니다.\n' : '') +
+        (vrmEdits.length
+          ? '(취소하면 VRM 탭은 봇 목록으로 되돌리고, 다른 탭은 탭에서만 바뀝니다)'
+          : '(취소하면 탭에서만 바뀝니다 - 다음 선별 때 탭은 새 목록으로 바뀝니다)'),
     )
   )
-    return [];
+    return vrmEdits; // the VRM tab always shows the bot's list: an edit not saved there is undone
   const failed: string[] = [];
   const failedEdits: ReturnType<typeof selectionEdits> = [];
   for (const e of edits) {
     const patch: Record<string, unknown> = {};
     if (e.add.length) patch.include_add = { [e.method]: e.add };
-    // removing a code = always exclude it from that method (it also leaves the method's always-include list)
-    if (e.remove.length) patch.exclude_add = { [e.method]: e.remove };
+    // removing a code = always exclude it from that method (it also leaves the method's always-include list);
+    // [2026-12-21] VRM: it only leaves the VRM list (include_remove)
+    if (e.remove.length) {
+      if (e.method === 'vrm') patch.include_remove = { vrm: e.remove };
+      else patch.exclude_add = { [e.method]: e.remove };
+    }
     const r = await window.api.targetsConfig(patch).catch((err: unknown) => ({ ok: false, error: String(err) }) as { ok: boolean; error?: string });
     if (!r.ok) {
       failed.push(`${METHOD_KO[e.method]}: ${r.error || '저장 실패'}`);
@@ -628,11 +638,14 @@ export const useStore = create<State>()((set, get) => {
       // [2026-12-14] (Codex 41st re-review) the selection tabs (SWING) are merged also when r004 gives no date tab
       const sel = selectionEntries(res.data?.selection);
       const picks = e ? [...sel.reverse(), e] : sel.reverse();
-      if (!picks.length) return [];
-      const r = mergePicks(get().watch, get().watchImported, picks, newGroupId, WATCH_MAX, true);
-      if (!r.changed) return [];
-      set({ watch: r.groups, watchImported: r.imported });
-      saveWatch(r.groups, r.imported);
+      const r = picks.length
+        ? mergePicks(get().watch, get().watchImported, picks, newGroupId, WATCH_MAX, true)
+        : { groups: get().watch, imported: get().watchImported, changed: false, added: [] as string[] };
+      // [2026-12-21] (user: "VRM 탭 고정") the fixed VRM tab = the bot's VWAP 회복 모멘텀 list (also without a scan)
+      const v = syncVrmTab(r.groups, r.imported, res.data?.selection?.vrm, newGroupId, WATCH_MAX);
+      if (!r.changed && !v.changed) return [];
+      set({ watch: v.groups, watchImported: v.imported });
+      saveWatch(v.groups, v.imported);
       return r.added;
     },
     syncAlarm: async () => {

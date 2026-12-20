@@ -1159,10 +1159,18 @@ export function createControl(deps: ControlDeps) {
               : '')
           : `규칙 매매 ${c.lists.rule.length}종목 · Edge AI 매매 ${c.lists.edge.length}종목 · VWAP 매매 ${c.lists.vwap.length}종목 (선별 A ${c.a.length}종목 기준, 스캔 ${pre.data.date}).\n` +
             `틱 수집 ${c.tick_cap}종목 밖 ${c.no_tick.length}종목은 규칙 매매 · VWAP 매매가 사지 못합니다. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다.\n`) +
+          // [2026-12-21] (user: "VRM 탭 고정") the VWAP 회복 모멘텀 list = the VRM tab (its codes at the end of the watchlist)
+          (() => {
+            const vrm = (c.lists as Partial<Record<string, string[]>>).vrm;
+            if (!Array.isArray(vrm)) return '';
+            return vrm.length
+              ? `VWAP 회복 모멘텀 ${vrm.length}종목 (관심종목 VRM 탭) - 이 종목만 신규 매수, 감시목록에 없던 종목은 끝에 추가.\n`
+              : 'VWAP 회복 모멘텀: VRM 탭 비어 있음 - 감시목록 전체를 판정합니다.\n';
+          })() +
           (pre.data.active_size && c.watch.length > pre.data.active_size
             ? `r003 은 감시 종목 중 ${pre.data.active_size}종목을 동시에 감시하고 나머지 ${c.watch.length - pre.data.active_size}종목은 대기합니다.\n`
             : '') +
-          '세 매매법의 저장된 대상 목록(직접 지정한 것 포함)을 이 구성으로 덮어씁니다. 기존 감시목록은 백업됩니다. r003 재시작 후 적용됩니다.',
+          '매매법별 저장된 대상 목록(직접 지정한 것 포함)을 이 구성으로 덮어씁니다. 기존 감시목록은 백업됩니다. r003 재시작 후 적용됩니다.',
         '적용',
       ))
     ) {
