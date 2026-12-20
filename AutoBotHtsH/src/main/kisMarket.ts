@@ -1,7 +1,8 @@
 // Update log
 // - [2026-12-21] type=fix owner=claude (user 2026-12-21: 피에스케이홀딩스 현재가 = today, the minute chart ends on an earlier day) the minute
 //   chart cache kept its market code for good: once it fell back to KRX (J - e.g. the UN past days failed at start-up), later days
-//   stayed J and missed the NXT bars (pre-market 08:00 - 08:50, after-market). J is now kept only while it holds today's bars
+//   stayed J and missed the NXT bars (pre-market 08:00 - 08:50, after-market). J is now kept only while it holds today's bars.
+//   (user: 투자자 표도) the investor table the same: its J fallback is kept for the day it was made only, then UN is asked again
 // - [2026-12-20] type=fix owner=claude (user 2026-12-20: 관심목록 거래량 != 차트 거래량) the watchlist's NXT symbols on the real server
 //   carry the integrated (UN) day totals like the daily chart (UN bars): KRX hours = the UN row (J if UN fails / has no price), NXT-only
 //   hours = the NX row's price / change / ask / bid (latest NXT trade) with the UN volume / amount / open / high / low. Measured
@@ -955,7 +956,10 @@ export class KisMarket implements MarketBackend {
   }
 
   private async loadInvestor(code: string, hit: InvCache | undefined): Promise<InvestorDay[]> {
-    const mk: 'J' | 'UN' = this.client.env === 'real' && hit?.mk !== 'J' ? 'UN' : 'J';
+    // [2026-12-21] (user: the investor table too) a KRX fallback (J - UN failed once) is kept for the day it was made only: on a
+    // later day UN (KRX + NXT) is asked again (was: J for good)
+    const keepJ = hit?.mk === 'J' && dayOf(hit.at) === ymd(kstNow());
+    const mk: 'J' | 'UN' = this.client.env === 'real' && !keepJ ? 'UN' : 'J';
     try {
       return await this.loadInvestorMk(code, hit?.mk === mk || (!hit?.mk && mk === 'J') ? hit : undefined, mk);
     } catch (e) {

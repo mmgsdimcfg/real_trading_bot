@@ -90,13 +90,14 @@ function server(days: string[], per = 30) {
   const calls: string[] = [];
   const mks: string[] = [];
   let fail = false;
+  let unDown = false;
   const client = {
     env: 'real',
     get: async (api: string, params: Record<string, string>) => {
       if (api !== 'investor_trade_by_stock_daily') throw new Error(api);
       calls.push(params.FID_INPUT_DATE_1);
       mks.push(params.FID_COND_MRKT_DIV_CODE);
-      if (fail) throw new Error('network');
+      if (fail || (unDown && params.FID_COND_MRKT_DIV_CODE === 'UN')) throw new Error('network');
       const now = new Date(Date.now() + KST).toISOString();
       if (params.FID_INPUT_DATE_1 === now.slice(0, 10).replace(/-/g, '') && now.slice(11, 16) < '15:40') {
         throw Object.assign(new Error('TIME LIMIT 00:00 ~ 15:40'), { code: 'OPSQ2001' });
@@ -109,7 +110,7 @@ function server(days: string[], per = 30) {
       return { output1: {}, output2: rows, trCont: '' };
     },
   };
-  return { calls, mks, client, setFail: (v: boolean) => (fail = v) };
+  return { calls, mks, client, setFail: (v: boolean) => (fail = v), setUnDown: (v: boolean) => (unDown = v) };
 }
 
 describe('KisMarket.investorDaily', () => {
@@ -148,5 +149,34 @@ describe('KisMarket.investorDaily', () => {
     s.setFail(true);
     const r3 = await m2.investorDaily('005930');
     expect(r3.length).toBe(r2.length);
+  });
+
+  it('a KRX fallback (UN failed) is kept for its day only - the next day asks UN again', async () => {
+    // [2026-12-21] (user: 투자자 표도) was: J for good once UN had failed
+    vi.useFakeTimers();
+    at('2026-12-18T16:00:00');
+    const days = weekdays('20251201', '20261218');
+    const s = server(days);
+    const disk = new MemStore();
+    s.setUnDown(true);
+    const m = new KisMarket(s.client as never, () => false, disk);
+    const r1 = await m.investorDaily('031980');
+    expect(r1[r1.length - 1].date).toBe('20261218');
+    expect(s.mks).toContain('J');
+    // same day, after the reuse window: still J (no UN call)
+    s.setUnDown(false);
+    s.mks.length = 0;
+    at('2026-12-18T19:00:00');
+    await m.investorDaily('031980');
+    expect(s.mks.length).toBeGreaterThan(0);
+    expect(s.mks.every((x) => x === 'J')).toBe(true);
+    // next trading day, a new run from disk: UN again
+    s.mks.length = 0;
+    at('2026-12-21T16:00:00');
+    days.push('20261221');
+    const m2 = new KisMarket(s.client as never, () => false, disk);
+    const r2 = await m2.investorDaily('031980');
+    expect(s.mks[0]).toBe('UN');
+    expect(r2[r2.length - 1].date).toBe('20261221');
   });
 });
