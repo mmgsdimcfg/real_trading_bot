@@ -36,7 +36,7 @@
 
 import { sideSummaries } from './methodBoard';
 import { buyStrategyOf, sellStrategyOf } from './strategy';
-import { STRATEGY_TAGS, parseStrategyNote, parseStrategyRest, type SideStrategy, type StrategyEvent, type StrategyNote, parseHandSale } from './strategyEvents';
+import { STRATEGY_TAGS, parseStrategyNote, parseStrategyRest, type LiveSideStrategy, type SideStrategy, type StrategyEvent, type StrategyNote, parseHandSale } from './strategyEvents';
 import type {
   ConditionsDoc,
   EvalEvent,
@@ -78,7 +78,7 @@ interface SideOrder {
   ts: number;
   price: number;
   tail: string;
-  strategy: SideStrategy;
+  strategy: LiveSideStrategy;
   filled: number;
   raw: string;
 }
@@ -451,7 +451,7 @@ export class DayEngine {
       // [Codex review] only a record with its price and cost is a result row (one without them would count as a sell with no
       // result); the line itself is still on the timeline (main log)
       if (hs && hs.qty > 0 && hs.price !== undefined && hs.cost !== undefined) {
-        const strategy = hs.strategy || STRATEGY_TAGS[hl[1]].strategy;
+        const strategy = hs.strategy || (STRATEGY_TAGS[hl[1]].strategy as LiveSideStrategy); // VWAP LIVE / EDGE LIVE only (regex above)
         const known = true;
         this.trades.push({
           code: hl[2],

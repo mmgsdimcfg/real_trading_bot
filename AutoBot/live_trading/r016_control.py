@@ -53,6 +53,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-20] type=feat owner=claude
+    summary: (사용자 2026-12-20) VWAP 회복 모멘텀 r001 VRM_* 키 검사 validate_vrm - 범위, 하한 < 상한, VRM_START / END HHMM
+      (0905~1520), VRM_MODE 는 paper 만, VRM_ENABLED true 는 VWAP 매도 설정에 손절이 있을 때만 (r038 stop_loss_ready)
+    impact: 설정 저장 검사만
+    compatibility: backward-compatible
 - [2026-12-19] type=feat owner=claude
     summary: VWAP_LIVE_RANGES 에 저점 반등 매수 키 범위 추가 - VWAP_REBOUND_RSI_MAX (5..50), VWAP_REBOUND_LOOKBACK_BARS (1..30),
       VWAP_REBOUND_BELOW_VWAP_PCT (0..10). VWAP_REBOUND_ENTRY 는 bool (r001 kind 검사)
@@ -838,6 +843,86 @@ def validate_vwap_live(accepted: dict, overrides: dict) -> dict:
     if str(eff("TRADING_STRATEGY_MODE")).strip().lower() != "normal":
         for key in touched & {"VWAP_TRADE_LIVE_ORDERS", "TRADING_STRATEGY_MODE"}:
             rejected[key] = "VWAP_TRADE_LIVE_ORDERS runs beside the rule strategy - TRADING_STRATEGY_MODE=normal only"
+    return rejected
+
+
+# [2026-12-20] VWAP recovery momentum (r038, r001 VRM_*): ranges, order of the pairs, paper only, and a stop loss to switch it on
+VRM_RANGES = {
+    "VRM_VWAP_GAP_MIN": (-5.0, 5.0),
+    "VRM_VWAP_GAP_MAX": (-5.0, 10.0),
+    "VRM_RSI_MIN": (0.0, 100.0),
+    "VRM_RSI_MAX": (0.0, 100.0),
+    "VRM_COOLDOWN_MIN": (0, 390),
+    "VRM_MAX_BUYS_PER_SYMBOL": (1, 20),
+    "VRM_BAR_STALE_SECONDS": (10, 600),
+}
+VRM_WINDOW = ("0905", "1520")     # VRM_START / VRM_END as "HHMM" inside this (r022 judges no entry before 09:05)
+# the settings stop_loss_ready() reads: touching one while the method is on checks the stop loss again
+VRM_STOP_KEYS = {"VRM_ENABLED", "VRM_MODE", "VWAP_AUTO_SELL_MODE", "EXIT_ENGINE_MODE", "VWAP_TRADE_SL_PCT",
+                 "VWAP_ADAPTIVE_SL_MIN_PCT", "VWAP_ADAPTIVE_SL_MAX_PCT", "VWAP_EXIT_ENGINE_CONFIG"}
+
+
+def _hhmm_ok(v) -> bool:
+    s = str(v if v is not None else "").strip().replace(":", "")
+    return len(s) == 4 and s.isdigit() and int(s[:2]) < 24 and int(s[2:]) < 60
+
+
+def validate_vrm(accepted: dict, overrides: dict) -> dict:
+    """{key: reason} of the accepted VRM_* assignments the rules refuse (a server without the keys: nothing)"""
+    if not hasattr(r001, "VRM_ENABLED"):
+        return {}
+
+    def eff(key: str):
+        return accepted[key] if key in accepted else overrides.get(key, base_value(key))
+
+    rejected: dict = {}
+    for key, (lo, hi) in VRM_RANGES.items():
+        v = accepted.get(key)
+        if key in accepted and (isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi):
+            rejected[key] = f"out of range ({lo:,}..{hi:,})"
+    for key in ("VRM_START", "VRM_END"):
+        if key in accepted:
+            v = accepted[key]
+            if not isinstance(v, str) or not _hhmm_ok(v) or not VRM_WINDOW[0] <= v.replace(":", "") <= VRM_WINDOW[1]:
+                rejected[key] = f"HHMM between {VRM_WINDOW[0]} and {VRM_WINDOW[1]}"
+    if "VRM_MODE" in accepted and str(accepted["VRM_MODE"]).strip().lower() != "paper":
+        rejected["VRM_MODE"] = "only 'paper' exists - real orders of VWAP recovery momentum are not built (user approval first)"
+    if "VRM_ENABLED" in accepted and not isinstance(accepted["VRM_ENABLED"], bool):
+        rejected["VRM_ENABLED"] = "true or false"
+    for lo_k, hi_k in (("VRM_VWAP_GAP_MIN", "VRM_VWAP_GAP_MAX"), ("VRM_RSI_MIN", "VRM_RSI_MAX"), ("VRM_START", "VRM_END")):
+        if (lo_k in accepted or hi_k in accepted) and lo_k not in rejected and hi_k not in rejected:
+            a, b = eff(lo_k), eff(hi_k)
+            if lo_k == "VRM_START":
+                a, b = str(a).replace(":", ""), str(b).replace(":", "")
+            try:
+                bad = not a < b if lo_k == "VRM_START" else not float(a) <= float(b)
+            except (TypeError, ValueError):
+                bad = True
+            if bad:
+                for k in (lo_k, hi_k):
+                    if k in accepted:
+                        rejected[k] = f"{lo_k} must be below {hi_k}"
+    # (Codex round 2) the stop check runs on what would be saved: the refused keys of this request are left out (VRM_ENABLED true
+    # + a refused VRM_MODE must still be checked); any stop-related key that would be saved is refused when no stop is left
+    kept = {k: v for k, v in accepted.items() if k not in rejected}
+    touched = VRM_STOP_KEYS & set(kept)
+
+    def eff_kept(key: str):
+        return kept[key] if key in kept else overrides.get(key, base_value(key))
+    if touched and eff_kept("VRM_ENABLED") is True:
+        class _Eff:
+            def __getattr__(self, key):
+                if key in kept or key in overrides:
+                    return eff_kept(key)
+                return getattr(r001, key)
+        try:
+            from r038_vwap_momentum import stop_loss_ready
+            ok, why = stop_loss_ready(_Eff())
+        except Exception as exc:          # noqa: BLE001
+            ok, why = False, f"stop loss check failed ({type(exc).__name__}: {exc})"
+        if not ok:
+            for k in touched:
+                rejected[k] = f"VWAP recovery momentum needs a stop loss in the VWAP sell settings - {why}"
     return rejected
 
 
@@ -2872,6 +2957,9 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 for _k, _why in validate_vwap_live(accepted, overrides).items():          # [2026-11-27] VWAP trade live rules
+                    rejected[_k] = _why
+                    accepted.pop(_k, None)
+                for _k, _why in validate_vrm(accepted, overrides).items():                # [2026-12-20] VWAP recovery momentum
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 for _k, _why in validate_rule_paper(accepted, overrides).items():         # [2026-12-11] rule paper rules

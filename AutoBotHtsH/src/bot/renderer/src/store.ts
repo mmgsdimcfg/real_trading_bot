@@ -175,14 +175,14 @@ export interface RowPick {
   buyEvalOnly: boolean;
   sellEvalOnly: boolean;
 }
-export type SidePicks = Record<'edge' | 'vwap', RowPick>;
+export type SidePicks = Record<'edge' | 'vwap' | 'vrm', RowPick>; // [2026-12-20] vrm = VWAP 회복 모멘텀 (r038)
 const SIDE_PICK_KEY = 'autoboth.timelineSidePick';
 const NO_PICK: RowPick = { buyHidden: [], sellHidden: [], buyEvalOnly: false, sellEvalOnly: false };
 function loadSidePicks(): SidePicks {
-  const out: SidePicks = { edge: { ...NO_PICK }, vwap: { ...NO_PICK } };
+  const out: SidePicks = { edge: { ...NO_PICK }, vwap: { ...NO_PICK }, vrm: { ...NO_PICK } };
   try {
     const raw = JSON.parse(localStorage.getItem(SIDE_PICK_KEY) || '{}');
-    for (const m of ['edge', 'vwap'] as const) {
+    for (const m of ['edge', 'vwap', 'vrm'] as const) {
       const v = raw && raw[m];
       if (!v || typeof v !== 'object') continue;
       const keys = (x: unknown) => (Array.isArray(x) ? x.filter((k): k is string => typeof k === 'string') : []);
@@ -266,7 +266,7 @@ interface State {
   setSellEvalOnly: (on: boolean) => void;
   /** [2026-12-01] timeline "y축 항목" picks of the Edge AI / VWAP tabs (one set per method, kept in localStorage) */
   sidePick: SidePicks;
-  setSidePick: (method: 'edge' | 'vwap', patch: Partial<RowPick>) => void;
+  setSidePick: (method: 'edge' | 'vwap' | 'vrm', patch: Partial<RowPick>) => void;
   /** 매매 결과 / 보유 현황: P&L shown net of the estimated costs (shared/fees), kept in localStorage */
   feesIncluded: boolean;
   setFeesIncluded: (on: boolean) => void;

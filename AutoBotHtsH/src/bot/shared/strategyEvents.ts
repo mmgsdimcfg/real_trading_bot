@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-20] type=feat - (user 2026-12-20) VWAP 회복 모멘텀 (server r038, paper only): side strategy 'vrm' - its log tag
+ *   "[VRM PAPER   ]", its stage rows (필수 조건 / 전환 / 재진입 제한 / 주문 전 VWAP 이격 재확인). Not a TradeStrategy (no real trades)
  * - [2026-12-14] type=feat - (user 2026-12-14) "신규 매수 재개 | <why> 풀림" (r003 from 2026-12-14) = kind 'resumed'
  * - [2026-12-14] type=feat - (user 2026-12-14: VWAP showed "신규 매수 중단" after 14:30 like a fault) blockShortKo: the board's short
  *   label of a stop (the closed buy window: "매수 시간 끝 (14:30) · 장후 15:35부터"); 'on' notes keep the NXT after-session start
@@ -12,7 +14,11 @@
 import { num } from './logLine';
 import type { TradeStrategy } from './strategy';
 
-export type SideStrategy = Exclude<TradeStrategy, 'rule'>;
+export type SideStrategy = Exclude<TradeStrategy, 'rule'> | 'vrm';
+/** [2026-12-20] the side methods that place real orders / have real trades (every one but the paper-only 'vrm') */
+export type LiveSideStrategy = Exclude<SideStrategy, 'vrm'>;
+/** [2026-12-20] the side methods' names ('vrm' = VWAP 회복 모멘텀, paper only - not one of TRADE_STRATEGY_KO) */
+export const SIDE_STRATEGY_KO: Record<SideStrategy, string> = { edge: 'Edge AI 매매', vwap: 'VWAP 매매', vrm: 'VWAP 회복 모멘텀' };
 export type StrategyRunMode = 'live' | 'paper';
 export type StrategyEventKind =
   | 'signal' // the buy signal of a bar (real)
@@ -83,6 +89,7 @@ export const STRATEGY_TAGS: Record<string, { strategy: SideStrategy; mode: Strat
   'EDGE LIVE': { strategy: 'edge', mode: 'live' },
   'VWAP PAPER': { strategy: 'vwap', mode: 'paper' },
   'EDGE ONLY': { strategy: 'edge', mode: 'paper' },
+  'VRM PAPER': { strategy: 'vrm', mode: 'paper' }, // [2026-12-20]
 };
 
 const pct = (s: string | undefined): number | undefined => {
@@ -128,11 +135,11 @@ export function parseStrategyRest(mode: StrategyRunMode, rest: string): Pick<Str
 
 /** [2026-11-27] "직접 매도 5주 기록 | 매도가=87,300 원가=87,900 손익=-4,012원(-0.91%) | strategy=vwap order=... | ..." (r003
  *  _log_side_hand_sale) -> its values; N/A fields are undefined. null = not that line */
-export function parseHandSale(text: string): { qty: number; price?: number; cost?: number; pnlKrw?: number; pnlPct?: number; strategy?: SideStrategy } | null {
+export function parseHandSale(text: string): { qty: number; price?: number; cost?: number; pnlKrw?: number; pnlPct?: number; strategy?: LiveSideStrategy } | null {
   const m = /^직접 매도 (\d+)주 기록\s*\|/.exec(text.trim());
   if (!m) return null;
   const p = /손익=([+-][\d,]+)원\(([+-]?[\d.]+)%\)/.exec(text);
-  const st = /\bstrategy=(edge|vwap)\b/.exec(text)?.[1] as SideStrategy | undefined;
+  const st = /\bstrategy=(edge|vwap)\b/.exec(text)?.[1] as LiveSideStrategy | undefined;
   return { qty: +m[1], price: price(/매도가=([\d,]+)/.exec(text)?.[1]), cost: price(/원가=([\d,]+)/.exec(text)?.[1]), pnlKrw: p ? price(p[1].replace('+', '')) : undefined, pnlPct: pct(p?.[2]), strategy: st };
 }
 
@@ -267,6 +274,15 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
     { key: 'trigger', label: '1분봉 트리거', stages: ['no_trigger'] },
     { key: 'mid', label: '1분 BB 중심선 위', stages: ['below_mid'] },
     ...COMMON_BOTTOM,
+  ],
+  // [2026-12-20] VWAP 회복 모멘텀 (r038): the failed condition names are in each row's failed_ko (dot text / left panel)
+  vrm: [
+    ...COMMON_TOP,
+    { key: 'recheck', label: '주문 전 확인 (다음 봉 · 이미 쓴 신호 · VWAP 이격)', stages: ['gap_recheck', 'late', 'signal_used'] },
+    { key: 'reentry', label: '재진입 제한 (봇 보유·주문 · 청산 후 대기 · 하루 횟수)', stages: ['held_elsewhere', 'cooldown', 'max_buys'] },
+    { key: 'turn', label: '전환 (직전 봉 미충족)', stages: ['no_transition', 'no_prev'] },
+    { key: 'cond', label: '필수 조건 (VWAP 이격 · MA · 구름 · RSI · MACD)', stages: ['vrm_fail'] },
+    ...COMMON_BOTTOM.map((r) => (r.key === 'data' ? { ...r, stages: [...r.stages, 'no_data'] } : r)),
   ],
 };
 /** the row a trace row is drawn on (unknown stage -> the data row, shown with its own text) */

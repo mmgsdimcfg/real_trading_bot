@@ -481,6 +481,7 @@
 .bot-root .tl-mpick .m-rule { --m: var(--m-rule); }
 .bot-root .tl-mpick .m-edge { --m: var(--m-edge); }
 .bot-root .tl-mpick .m-vwap { --m: var(--m-vwap); }
+.bot-root .tl-mpick .m-vrm { --m: #d9822b; } /* [2026-12-20] VWAP 회복 모멘텀 (paper only) */
 .bot-root .tl-mseg { display: inline-flex; align-items: center; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; align-self: flex-start; flex-wrap: wrap; }
 .bot-root .tl-mseg button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-2); font-size: var(--fs); cursor: pointer; }
 .bot-root .tl-mseg button:hover { background: var(--surface-2, var(--bg)); }

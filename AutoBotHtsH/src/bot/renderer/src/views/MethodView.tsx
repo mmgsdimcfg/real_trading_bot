@@ -183,7 +183,7 @@ export function MethodView() {
   const units = useMemo(() => unitInfos(control, botRunning, liveNow ? { dryRun: !!control.status?.dry_run, liveNote } : {}), [control, botRunning, liveNow, liveNote]);
   const edge = useSideData('edge', day, replayX, tick, hostKey);
   const vwap = useSideData('vwap', day, replayX, tick, hostKey);
-  const sideData: Record<SideStrategy, SideData> = { edge, vwap };
+  const sideData: Record<Exclude<SideStrategy, 'vrm'>, SideData> = { edge, vwap };
 
   const rowsBy = useMemo(() => {
     const out = {} as Record<TradeStrategy, MethodRow[]>;
@@ -668,7 +668,7 @@ function MethodDetail(props: {
   const conditions = useStore((s) => s.conditions);
   const selected = useStore((s) => s.selected);
   const openResults = useStore((s) => s.openResults);
-  const side: SideStrategy | null = method === 'rule' ? null : method;
+  const side: Exclude<SideStrategy, 'vrm'> | null = method === 'rule' ? null : method;
   const mode = useMemo(() => strategyModes(control)[method], [control, method]);
   const shown = useMemo(() => filterMethodRows(rows, props.filter), [rows, props.filter]);
   // [2026-11-30] "제세금 포함" like the summary

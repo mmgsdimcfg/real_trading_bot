@@ -289,7 +289,7 @@ export class PriceService {
   private evalTail: Promise<unknown> = Promise.resolve();
   strategyEvals(date: string, strategy: string): Promise<StrategyEvalRowX[]> {
     const job = this.evalTail.then(async () => {
-      if (!/^\d{8}$/.test(date) || !/^(edge|vwap)$/.test(strategy)) return [];
+      if (!/^\d{8}$/.test(date) || !/^(edge|vwap|vrm)$/.test(strategy)) return []; // [2026-12-20] vrm = VWAP 회복 모멘텀 (r038)
       const path = `${this.root()}/runtime/data/live_runtime/strategy_eval_${strategy}_${date}.jsonl`;
       const key = `${this.root()}|${path}`;
       const st = await this.host.stat(path);

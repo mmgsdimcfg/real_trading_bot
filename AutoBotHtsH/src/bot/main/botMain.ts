@@ -65,7 +65,7 @@ import { DayEngine } from '../shared/engine';
 import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
 import { parseVwapTrail, type VwapTrailResponse } from '../../shared/vwapTrail';
-import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf, type PaperStatus } from '../shared/paper';
+import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf, VRM_PAPER_PREFIX, type PaperStatus } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -715,7 +715,8 @@ ipcMain.handle('paper:get', async (_e, date: string, book?: string) => {
   if (!files.connected) return { ok: false, trades: [], error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;
   try {
-    const text = await pricesFor(mode).paperLog(String(date), PAPER_BOOK_PREFIX[paperBookOf(book)]);
+    // [2026-12-20] book 'vrm' = the VWAP 회복 모멘텀 paper book (r038), asked by the timeline
+    const text = await pricesFor(mode).paperLog(String(date), book === 'vrm' ? VRM_PAPER_PREFIX : PAPER_BOOK_PREFIX[paperBookOf(book)]);
     if (g !== hostGen) return { ok: false, trades: [], error: '실행 위치가 바뀌었습니다.' };
     return { ok: true, trades: text ? parsePaperLines(text) : [] };
   } catch (e) {

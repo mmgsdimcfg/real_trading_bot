@@ -96,10 +96,38 @@ export function parseStrategyEvalRows(text: string): StrategyEvalRowX[] {
   return out;
 }
 
+/** [2026-12-20] VWAP 회복 모멘텀 (r038) trace values: the failed condition names (failed_ko) and the condition values the bot
+ *  used - nothing is computed here. Rows of other methods have none of these keys -> [] */
+export function vrmFields(x: Record<string, unknown>): [string, string][] {
+  // (Codex round 2) cond_ok marks a r038 row also when nothing failed (the trace drops an empty failed_ko)
+  if (typeof x.failed_ko !== 'string' && typeof x.cond_ok !== 'boolean') return [];
+  const out: [string, string][] = [];
+  const num = (k: string) => (typeof x[k] === 'number' ? (x[k] as number) : undefined);
+  const f2 = (v: number | undefined) => (v === undefined ? '-' : v.toFixed(2));
+  if (typeof x.failed_ko === 'string' && x.failed_ko) out.push(['실패 조건', x.failed_ko]);
+  else if (x.cond_ok === true) out.push(['필수 조건', '모두 충족']);
+  const ma = [num('ma5'), num('ma20'), num('ma60')];
+  if (ma.some((v) => v !== undefined)) out.push(['MA5/20/60', ma.map((v) => (v === undefined ? '-' : n0(v))).join(' / ')]);
+  if (num('span_a') !== undefined || num('span_b') !== undefined) out.push(['선행 A/B', `${num('span_a') === undefined ? '-' : n0(num('span_a')!)} / ${num('span_b') === undefined ? '-' : n0(num('span_b')!)}`]);
+  if (num('rsi') !== undefined) out.push(['RSI / 시그널', `${f2(num('rsi'))} / ${f2(num('rsi_sig'))}`]);
+  if (num('macd') !== undefined) out.push(['MACD / 히스토', `${f2(num('macd'))} / ${f2(num('hist'))}`]);
+  if (num('gap_live') !== undefined) out.push(['주문 전 이격', sp(num('gap_live')!)]);
+  if (typeof x.block === 'string' && x.block) out.push(['제한', x.block]);
+  const rec: string[] = [];
+  if (typeof x.di_up === 'boolean') rec.push(`DI+>DI- ${x.di_up ? 'O' : 'X'}`);
+  if (typeof x.ma5_over_20 === 'boolean') rec.push(`MA5>MA20 ${x.ma5_over_20 ? 'O' : 'X'}`);
+  if (num('adx') !== undefined) rec.push(`ADX ${f2(num('adx'))}`);
+  if (num('vol_ratio') !== undefined) rec.push(`거래량비 ${f2(num('vol_ratio'))}`);
+  if (num('turnover') !== undefined) rec.push(`누적대금 ${(num('turnover')! / 1e8).toFixed(1)}억`);
+  if (rec.length) out.push(['기록만', rec.join(' · ')]);
+  return out;
+}
+
 /** what the bot saw on a judged bar, for people - only values of the row itself */
 export function evalRowKo(r: StrategyEvalRowX): string {
   const x = r.extra || {};
   const parts: string[] = [STAGE_KO[r.stage.toLowerCase()] || r.stage];
+  for (const [k, v] of vrmFields(x)) parts.push(k === '실패 조건' ? `실패: ${v}` : `${k} ${v}`); // [2026-12-20] VWAP 회복 모멘텀
   if (typeof x.vwap === 'number') parts.push(`VWAP ${n0(x.vwap)}`);
   if (typeof x.gap === 'number') parts.push(`VWAP 대비 ${sp(x.gap)}`);
   if (typeof x.tick === 'string' && x.tick) parts.push(`틱 ${x.tick}`);
@@ -118,7 +146,7 @@ export function evalRowKo(r: StrategyEvalRowX): string {
 export function evalRowFields(r: StrategyEvalRowX): { stage: string; ok: boolean; rows: [string, string][] } {
   const x = r.extra || {};
   const st = r.stage.toLowerCase();
-  const rows: [string, string][] = [];
+  const rows: [string, string][] = [...vrmFields(x)]; // [2026-12-20] VWAP 회복 모멘텀: failed conditions first
   if (typeof x.vwap === 'number') rows.push(['VWAP', `${n0(x.vwap)}${typeof x.gap === 'number' ? ` (${sp(x.gap)})` : ''}`]);
   else if (typeof x.gap === 'number') rows.push(['VWAP 대비', sp(x.gap)]);
   if (typeof x.tick === 'string' && x.tick) rows.push(['틱', x.tick]);
@@ -129,7 +157,8 @@ export function evalRowFields(r: StrategyEvalRowX): { stage: string; ok: boolean
   if (typeof x.cond === 'string' && x.cond) rows.push(['조건', x.cond]);
   if (r.detail) rows.push(['내용', r.detail]);
   if (typeof x.reason === 'string' && x.reason) rows.push(['사유', x.reason]);
-  return { stage: STAGE_KO[st] || r.stage, ok: st === 'ordered' || st === 'signal', rows };
+  // (Codex round 14) 'bought' = the paper runner's buy (r022): a success too, not '✕'
+  return { stage: STAGE_KO[st] || r.stage, ok: st === 'ordered' || st === 'signal' || st === 'bought', rows };
 }
 
 export interface SideTimeline {
@@ -297,10 +326,12 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
 /** paper trades of the symbol as chart markers (buy at the entry, sell at the exit with its net %) */
 export function paperTradesAsTrades(rows: PaperTrade[], code: string, strategy: SideStrategy, upTo: number | null = null): Trade[] {
   const out: Trade[] = [];
+  // [2026-12-20] VWAP 회복 모멘텀 (paper only) is not a TradeStrategy: its markers carry no method (shown on its own tab only)
+  const liveSide = strategy === 'vrm' ? undefined : strategy;
   for (const t of rows) {
     if (t.code !== code) continue;
     if (upTo === null || t.entryTs <= upTo)
-      out.push({ code, name: t.name, side: 'BUY', ts: t.entryTs, price: t.entry, qty: NaN, reason: `가상 ${t.trigger || ''}`.trim(), raw: '', strategy, paper: true });
+      out.push({ code, name: t.name, side: 'BUY', ts: t.entryTs, price: t.entry, qty: NaN, reason: `가상 ${t.trigger || ''}`.trim(), raw: '', strategy: liveSide, paper: true });
     if (t.exitTs !== undefined && (upTo === null || t.exitTs <= upTo))
       out.push({
         code,
@@ -311,7 +342,7 @@ export function paperTradesAsTrades(rows: PaperTrade[], code: string, strategy: 
         qty: NaN,
         reason: `가상 ${exitReasonKo(t.reason)}`.trim(),
         raw: '',
-        strategy,
+        strategy: liveSide,
         paper: true,
         buyPrice: t.entry,
         buyTs: t.entryTs,
@@ -325,10 +356,10 @@ export function paperTradesAsTrades(rows: PaperTrade[], code: string, strategy: 
  *  orders (rule first), else the one running paper, else rule. `side` = the symbol's strategy events (real-order ones count
  *  before paper ones). */
 export function defaultTimelineMethod(modes: Record<TradeStrategy, { live: boolean | null; paper: boolean | null }>, side: StrategyEvent[], ruleTraded = false): TradeStrategy {
-  const open = (mode: StrategyRunMode): SideStrategy | null => {
-    let held: SideStrategy | null = null;
+  const open = (mode: StrategyRunMode): Exclude<SideStrategy, 'vrm'> | null => {
+    let held: Exclude<SideStrategy, 'vrm'> | null = null;
     for (const e of side) {
-      if (e.mode !== mode) continue;
+      if (e.mode !== mode || e.strategy === 'vrm') continue; // [2026-12-20] VWAP 회복 모멘텀 has its own tab, never the automatic pick
       if (e.kind === 'order' || e.kind === 'hold' || e.kind === 'paper_buy' || (e.kind === 'fill' && e.reason !== 'sell')) held = e.strategy;
       else if ((e.kind === 'gone' || e.kind === 'paper_sell' || (e.kind === 'fill' && e.reason === 'sell')) && held === e.strategy) held = null;
     }

@@ -14,7 +14,7 @@
 import type { PaperStatusSymbol, PaperTrade } from './paper';
 import { PAPER_STAGE_KO } from './paper';
 import { evalRowKo, exitReasonKo, STAGE_KO, type StrategyEvalRowX } from './sideTimeline';
-import { stageResult, stageRowOf, type SideStrategy, type StrategyEvent } from './strategyEvents';
+import { stageResult, stageRowOf, type LiveSideStrategy, type SideStrategy, type StrategyEvent } from './strategyEvents';
 import { strategyOfTrade, type TradeStrategy } from './strategy';
 import type { SymbolSummary, Trade } from './types';
 
@@ -240,7 +240,7 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
       r.orders = r.buys; // filled buy orders; refused ones are in the state column (the bot's last order record)
     }
   } else {
-    const side = method as SideStrategy;
+    const side = method as LiveSideStrategy;
     for (const p of input.paperStatus || []) {
       const r = get(p.code, p.name);
       if (p.group === 'collector') {

@@ -2,6 +2,12 @@
 
 # Update log
 # - [2026-12-20] type=feat owner=claude
+#     summary: (사용자 2026-12-20 "VWAP 회복 모멘텀 매수 조건 추가") 새 매매 방식 VRM_* (r038_vwap_momentum) - 기본 꺼짐, 가상만.
+#       VRM_ENABLED / VRM_MODE / VRM_VWAP_GAP_MIN / _MAX / VRM_RSI_MIN / _MAX / VRM_START / VRM_END / VRM_COOLDOWN_MIN /
+#       VRM_MAX_BUYS_PER_SYMBOL / VRM_BAR_STALE_SECONDS. 수량 · 손절 · 청산은 VWAP 매매 가상 설정을 그대로 쓴다.
+#     impact: 없음 (VRM_ENABLED False). 켜면 r003 재시작 후 가상 매매만
+#     compatibility: backward-compatible (새 키)
+# - [2026-12-20] type=feat owner=claude
 #     summary: (사용자 2026-12-20 "매수신호 분석, 50% 이상 개선") 선별 단계 호가 비용 필터 신설 - VWAP_SELECT_MAX_TICK_PCT (g060 VWAP 후보) /
 #       RULE_SELECT_MAX_TICK_PCT (g002 s1 규칙 Select) = 0.13: 대상일 종가에서 1틱 / 가격 % 가 이 값 이상인 종목은 선별하지 않고 다음 순위로
 #       채운다. 0 = 끔. 근거: 트리거 이벤트 38만 건 129일 3구간 모두 호가 비율이 클수록 건당 손익 악화(-0.37 -> -0.72%), VWAP 57일 시뮬
@@ -1876,6 +1882,25 @@ VWAP_REBOUND_ENTRY = True
 VWAP_REBOUND_RSI_MAX = 25.0             # 최근 N봉 1분 RSI(14) 최저값 상한 (과매도)
 VWAP_REBOUND_LOOKBACK_BARS = 5          # 과매도를 찾는 최근 봉 수 (지금 봉 포함)
 VWAP_REBOUND_BELOW_VWAP_PCT = 1.0       # 1분 종가가 VWAP 보다 이 % 이상 아래일 때만
+# [2026-12-20] VWAP 회복 모멘텀 (사용자 요청 2026-12-20, r038_vwap_momentum) - 네 번째 매매 방식, 가상 매매만 (실주문 경로 없음).
+#   감시목록 전체(r003 순회 종목)에서 완성된 1분봉마다 판정: VWAP 이격 VRM_VWAP_GAP_MIN ~ _MAX %, 종가 > MA5 / MA20 / MA60,
+#   종가 > 일목 선행스팬 A / B (그 봉에 그려진 값), VRM_RSI_MIN <= RSI(14) <= VRM_RSI_MAX 이고 RSI > 시그널(6), MACD(5,12,4) > 0 이고
+#   히스토그램 > 0. 직전 봉 미충족 -> 이번 봉 충족(전환)일 때만 신호 1회, 다음 봉 첫 시세로 VWAP 이격을 다시 확인한 뒤 가상 매수.
+#   같은 종목 보유 / 봇 실보유 · 주문 중이면 금지, 청산 후 VRM_COOLDOWN_MIN 분 재진입 금지, 종목당 하루 VRM_MAX_BUYS_PER_SYMBOL 회.
+#   수량 · 손절 · 청산 = VWAP 매매 가상 설정 (VWAP_PAPER_* 한도, r024 엔진 "vwap" 또는 VWAP_TRADE_TP / SL / HORIZON).
+#   VWAP 매도에 손절이 없으면 켜지지 않는다 (r016 set 거절, r003 시작 때 거절). VRM_MODE 는 "paper" 만 (사용자 승인 전 실주문 없음).
+#   기준값은 12-18 하루 12개 시점에 맞춘 값 - 백테스트 전 검증 안 됨. r003 재시작 후 적용. 롤백: VRM_ENABLED False.
+VRM_ENABLED = False
+VRM_MODE = "paper"                      # "paper" 만 ("live" 는 거절)
+VRM_VWAP_GAP_MIN = -0.15                # (종가 / VWAP - 1) x 100 하한 %
+VRM_VWAP_GAP_MAX = 1.50                 # 상한 %
+VRM_RSI_MIN = 55.0
+VRM_RSI_MAX = 75.0
+VRM_START = "0905"                      # 판정 시작 (봉 종료 시각, 09:05 보다 이르게는 안 됨)
+VRM_END = "1430"                        # 신규 매수 끝 (이 시각부터 매수 안 함)
+VRM_COOLDOWN_MIN = 30                   # 이 방식의 청산 후 재진입 금지 (분)
+VRM_MAX_BUYS_PER_SYMBOL = 2             # 종목당 하루 최대 매수 횟수
+VRM_BAR_STALE_SECONDS = 90              # 마지막 완성봉이 이보다 오래되면(봉 수신 지연) 매수 안 함
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
 #   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-12 사용자
 #   "가상 or 실전 하나만" (Edge AI 와 같은 구성)] 실주문이 켜져 있는 동안 VWAP 가상 매매(r029)는 새로 사지 않는다 - 오늘 열린 가상

@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-20] type=feat owner=claude
+    summary: (사용자 2026-12-20) VWAP 회복 모멘텀 가상 러너(r038, r001 VRM_ENABLED 일 때만): 감시목록 순회의 정규장 실시간 시세로
+      on_symbol, 틱 파일 청산(poll_orphans) / 상태 파일 / 세션 종료 청산은 VWAP 가상 러너와 같은 자리. warmup_source = 전일 봉
+      (_load_prior_day_warmup), blocker = 봇 실보유 / 미체결 주문 종목. 다른 방식의 판정 · 주문 · 감시 슬롯은 무변경
+    impact: 없음 (VRM_ENABLED False). 켜면 가상 매매만 (주문 없음)
+    compatibility: backward-compatible
 - [2026-12-15] type=change owner=claude
     summary: (사용자 결정 2026-12-15 "가상은 항상 당일 정산") Edge AI / VWAP 가상 장부는 당일 청산(DAY_CLOSE_ENABLED) 설정과 상관없이
       그날 청산 (정규장 15:20 = 15:30 단일가, NXT 보유 19:59:50). DAY_CLOSE_ENABLED 는 실전 보유만. 마감 뒤 시작(마감 전에 멈춤)이면
@@ -3604,6 +3610,37 @@ def _make_vwap_paper_runner(date_str: str, live_on: bool | None = None):
         return _vr
     except Exception as exc:
         log(f"  [VWAP PAPER  ] init failed: {exc}")
+        return None
+
+
+def _make_vrm_paper_runner(date_str: str, api=None):
+    """[2026-12-20] VWAP recovery momentum paper runner (r038) - None unless r001 VRM_ENABLED (or today's VRM paper positions are
+    still open: close-only). No orders; a failure only disables it."""
+    try:
+        import r001_define_config as _cfg_vrm
+        from r038_vwap_momentum import make_runner
+        _vr = make_runner(_cfg_vrm, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
+                          quote_source=_krx_quote_for_paper)
+        if _vr is not None:
+            _vr.quote_source = _krx_quote_for_paper
+            _vr.history_source = _MINUTE_HISTORY.get   # the day's bars from the open after a restart (no tick file)
+            _vr.warmup_source = lambda _c, _n: _load_prior_day_warmup(str(_c).zfill(6), _n)[0]
+
+            def _block(_c: str) -> str | None:
+                if api is None:
+                    return None
+                _n = str(_c).zfill(6)
+                if api.has_pending_order(_n):
+                    return "봇 주문 중"
+                _p = api.get_open_positions().get(_n)
+                if _p is not None and int(_p.get("quantity", 0) or 0) > 0:
+                    return "봇 실보유"
+                return None
+            _vr.blocker = _block
+            _vr.clock = datetime.now                  # (Codex round 2) the next-bar limit is checked at the order moment
+        return _vr
+    except Exception as exc:
+        log(f"  [VRM PAPER   ] init failed: {exc}")
         return None
 
 
@@ -9714,6 +9751,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper". [2026-12-13 Codex] after vwap_live: real VWAP
     # orders refused by this run (dry-run / fills ledger) -> the paper book buys (가상 or 실전 by what really runs)
     vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))
+    vrm_paper = _make_vrm_paper_runner(date_str, api)   # [2026-12-20] VWAP recovery momentum, paper only (r038)
 
     _vw_paper_at: dict[str, datetime] = {}
     _vw_paper_wall: dict[str, datetime] = {}   # [2026-12-08 Codex] wall clock of each symbol's last paper step (stale deferred steps)
@@ -9976,6 +10014,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             _EDGE_SCORER_RUNNER = edge_only
             rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule paper state is per day
             vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))   # [2026-11-27] per day
+            vrm_paper = _make_vrm_paper_runner(date_str, api)   # [2026-12-20] per day
             if exit_shadow is not None:  # [2026-11-15] previous day's open virtual copies end as INCOMPLETE
                 try:
                     exit_shadow.close(finalize_reason="DATE_CHANGE", timeout_s=0)  # never blocks the loop
@@ -10040,6 +10079,12 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     vwap_paper.write_status(datetime.now(), force=True)
                 except Exception as exc:
                     log(f"  [VWAP PAPER  ] final session close error: {exc}")
+            if vrm_paper is not None:                # [2026-12-20] VWAP recovery momentum paper positions too
+                try:
+                    vrm_paper.session_close(datetime.now(), final=True, wait_s=0.0)
+                    vrm_paper.write_status(datetime.now(), force=True)
+                except Exception as exc:
+                    log(f"  [VRM PAPER   ] final session close error: {exc}")
             if rule_paper is not None:               # [2026-12-11] close open rule paper positions on day end
                 try:
                     rule_paper.session_close(datetime.now(), final=True)
@@ -10093,6 +10138,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     vwap_paper.session_close(datetime.now())
                 except Exception as exc:
                     log(f"  [VWAP PAPER  ] session close error: {exc}")
+            if vrm_paper is not None:                # [2026-12-20]
+                try:
+                    vrm_paper.session_close(datetime.now())
+                except Exception as exc:
+                    log(f"  [VRM PAPER   ] session close error: {exc}")
             if rule_paper is not None:
                 try:
                     rule_paper.session_close(datetime.now())
@@ -10565,6 +10615,17 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 ):
                     _vwap_paper_feed(code, name, current_dt, nxt_tradeable, price)   # [2026-12-07] one place (session / J checks there)
 
+                # [2026-12-20] VWAP recovery momentum, paper (r038, no orders) - regular session, live price only
+                if (
+                    vrm_paper is not None and is_regular_session(current_dt)
+                    and price_source in ("live", "cached_live") and price is not None and price > 0
+                ):
+                    try:
+                        _vrm_f1 = _get_or_refresh_1min_frame(code, current_dt, nxt_tradeable, frame_cache_1min, frame_last_refresh_at_1min)
+                        vrm_paper.on_symbol(code, name, current_dt, _vrm_f1, float(price))
+                    except Exception as exc:
+                        log(f"  [VRM PAPER   ] {symbol_label} error: {exc}")
+
                 # [2026-11-15] Adaptive exit SHADOW (r026, no orders) - held bot positions, real-time price only
                 if (
                     exit_shadow is not None
@@ -10873,6 +10934,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 except Exception as exc:
                     log(f"  [VWAP PAPER  ] orphan poll error: {exc}")
                 vwap_paper.write_status(datetime.now())
+
+            # [2026-12-20] VWAP recovery momentum paper: exits of positions not evaluated this turn (tick files) + status file
+            if vrm_paper is not None and is_regular_session(current_dt):
+                try:
+                    vrm_paper.poll_orphans(getattr(vrm_paper, "tick_feed", None), datetime.now(), eo_turn_at)
+                except Exception as exc:
+                    log(f"  [VRM PAPER   ] orphan poll error: {exc}")
+                vrm_paper.write_status(datetime.now())
 
             # [2026-12-11] Rule paper: orphan stops + status file
             if rule_paper is not None and (is_regular_session(current_dt)

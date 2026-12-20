@@ -246,6 +246,17 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   not_below_vwap: 'VWAP 아래 아님 (저점 반등: VWAP -x% 아래만)',
   no_oversold: '최근 RSI 과매도 없음 (저점 반등)',
   no_rebound: 'RSI 반등 · 양봉 아님 (저점 반등)',
+  // [2026-12-20] VWAP 회복 모멘텀 (server r038)
+  vrm_fail: '필수 조건 미충족',
+  no_transition: '조건 유지 중 (전환 아님 - 직전 봉도 충족)',
+  gap_recheck: '주문 전 VWAP 이격 재확인 실패',
+  late: '다음 봉이 지나 매수 안 함',
+  no_prev: '직전 봉 판정 불가 (데이터 없음 · 봉 누락) - 전환 아님',
+  signal_used: '이미 쓴 신호 봉 (재시작 후 다시 안 씀)',
+  held_elsewhere: '봇 실보유 / 주문 중 종목',
+  cooldown: '청산 후 재진입 대기',
+  max_buys: '종목당 하루 매수 횟수 도달',
+  no_data: '지표 없음 (NaN)',
   regular_session_only: '정규장에서만 매수',
   // [2026-12-03] limit entry (r029)
   limit_wait: '지정가 대기 중',
@@ -917,6 +928,8 @@ export type PaperBook = 'edge' | 'vwap';
 export const PAPER_BOOKS: PaperBook[] = ['edge', 'vwap'];
 export const PAPER_BOOK_KO: Record<PaperBook, string> = { edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 export const PAPER_BOOK_PREFIX: Record<PaperBook, string> = { edge: 'edge_only', vwap: 'vwap_paper' };
+/** [2026-12-20] the VWAP 회복 모멘텀 paper book (server r038 vrm_paper_<date>.jsonl) - read by the timeline only, not a 가상 매매 tab */
+export const VRM_PAPER_PREFIX = 'vrm_paper';
 export const paperBookOf = (v: unknown): PaperBook => (v === 'vwap' ? 'vwap' : 'edge');
 
 /** [2026-12-11] PaperView tab selector includes the rule strategy paper book alongside Edge AI and VWAP */

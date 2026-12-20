@@ -175,14 +175,14 @@ export const BLOCK_NOTE_FRESH_MS = 11 * 60 * 1000;
 
 /** the newest start / block line of each real-order strategy (`ref`: the time of the last log line read) */
 export function liveNotes(
-  notes: { strategy: 'edge' | 'vwap'; mode: string; kind: string; lastTs: number }[] | undefined,
+  notes: { strategy: string; mode: string; kind: string; lastTs: number }[] | undefined,
   ref: number,
   /** [2026-12-13, Codex review 5] the running r003's start (epoch ms): lines before it belong to an earlier run (0 / NaN = all) */
   since = 0,
 ): NonNullable<UnitHints['liveNote']> {
   const out: NonNullable<UnitHints['liveNote']> = {};
   for (const n of notes || []) {
-    if (n.mode !== 'live') continue;
+    if (n.mode !== 'live' || (n.strategy !== 'edge' && n.strategy !== 'vwap')) continue; // [2026-12-20] real-order strategies only (not vrm)
     if (Number.isFinite(since) && since > 0 && n.lastTs < since) continue;
     if (n.kind === 'on' || n.kind === 'off') out[n.strategy] = n.kind;
     else if (n.kind === 'blocked') out[n.strategy] = ref - n.lastTs <= BLOCK_NOTE_FRESH_MS ? 'blocked' : out[n.strategy] === 'blocked' ? 'on' : out[n.strategy];
@@ -195,7 +195,7 @@ export function liveNotes(
 /** [2026-12-14] (user 2026-12-14) why each real-order strategy liveNotes calls 'blocked' is stopped: the text of its newest fresh
  *  block line, and the NXT after-session start of the run's last start line (blockShortKo) */
 export function liveBlocks(
-  notes: { strategy: 'edge' | 'vwap'; mode: string; kind: string; lastTs: number; text?: string; after?: string }[] | undefined,
+  notes: { strategy: string; mode: string; kind: string; lastTs: number; text?: string; after?: string }[] | undefined,
   ref: number,
   since = 0,
 ): Partial<Record<'edge' | 'vwap', { why: string; after?: string }>> {
@@ -203,7 +203,7 @@ export function liveBlocks(
   const why: Partial<Record<'edge' | 'vwap', string>> = {};
   const after: Partial<Record<'edge' | 'vwap', string | undefined>> = {};
   for (const n of notes || []) {
-    if (n.mode !== 'live') continue;
+    if (n.mode !== 'live' || (n.strategy !== 'edge' && n.strategy !== 'vwap')) continue;
     if (Number.isFinite(since) && since > 0 && n.lastTs < since) continue;
     if (n.kind === 'on' || n.kind === 'off') after[n.strategy] = n.kind === 'on' ? n.after : undefined;
     else if (n.kind === 'blocked' && ref - n.lastTs <= BLOCK_NOTE_FRESH_MS && n.text) why[n.strategy] = n.text;
