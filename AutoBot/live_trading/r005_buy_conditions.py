@@ -1734,6 +1734,36 @@ def vwap_after_bars(frame_1min, day) -> "pd.DataFrame | None":
     return both[~both.index.duplicated(keep="last")].sort_index()
 
 
+def _r09_vrm_signal(ctx: BuyContext) -> bool:
+    """[2026-12-20] (user "VWAP 회복 모멘텀 실전매매") the VWAP recovery momentum signal r038 handed over this turn (r003
+    _vrm_live_try_buy puts it in ctx.trigger_info["vrm"]): regular session, and the VWAP gap checked again with this order's live
+    price against the signal bar's VWAP (VRM_VWAP_GAP_MIN ~ _MAX). Missing / bad values: no buy (fail-closed)."""
+    ctx.trigger_flag = "-"
+    ctx.steps_text = "vrm"
+
+    def reject(reason: str) -> bool:
+        ctx.log(f"  [REJECT      ] {ctx.symbol_label} | VRM_SIGNAL_{reason}")
+        return False
+
+    sig = ctx.trigger_info.get("vrm") if isinstance(ctx.trigger_info, dict) else None
+    if not isinstance(sig, dict):
+        return reject("MISSING")
+    if ctx.services.classify_buy_session(ctx.current_dt) != "regular":
+        return reject("REGULAR_SESSION_ONLY")
+    try:
+        vwap, lo, hi, price = float(sig["vwap"]), float(sig["gap_min"]), float(sig["gap_max"]), float(ctx.price)
+    except (KeyError, TypeError, ValueError):
+        return reject("BAD_SIGNAL")
+    if not (vwap > 0 and price > 0):
+        return reject("BAD_PRICE")
+    gap = (price / vwap - 1.0) * 100.0
+    if not (lo - 1e-9 <= gap <= hi + 1e-9):
+        return reject(f"GAP_RECHECK_{gap:+.2f}%")
+    ctx.trigger_flag = "P"
+    ctx.buy_reason = f"{sig.get('reason') or 'VRM'}_order{gap:+.2f}%"
+    return True
+
+
 def _v09_vwap_signal(ctx: BuyContext) -> bool:
     """[2026-11-27] VWAP trade live buy signal (user request): the same four steps as the paper runner (r029.vwap_signal) on the
     latest confirmed 1-minute bar of the regular session - above the day's VWAP, 1-minute MA5 or Bollinger middle rising, a
@@ -2224,5 +2254,16 @@ VWAP_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
                     ("VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_TICK_CROSS_MAX_AGE_SECONDS", "VWAP_TRADE_CHASE_MAX_PCT",
                      "VWAP_TRADE_MAX_VWAP_GAP_PCT", "VWAP_TRADE_LIVE_DROP_MAX_PCT", "VWAP_TRADE_MIN_PRINTS_PER_MIN",
                      "VWAP_TRADE_MIN_OPEN_GAP_PCT", "VWAP_TRADE_TICK_TRIGGER"), _v09_vwap_signal)]
+    + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
+)
+
+# [2026-12-20] VWAP recovery momentum live orders (user, the VWAP live book / limits shared): the same shared state conditions and
+# quantity / price / book checks as the VWAP live buy, with the r038 signal in place of the VWAP signal
+VRM_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
+    [_NORMAL_BY_NO[n] for n in range(1, 9)]
+    + [BuyCondition(9, "_r09_vrm_signal", "TRIGGER", "[vrm] VWAP 회복 모멘텀 신호",
+                    "r038 이 넘긴 이번 턴의 신호 (완성봉 전환 1회) + 주문 현재가로 신호 봉 VWAP 이격 재확인 (VRM_VWAP_GAP_MIN ~ _MAX). "
+                    "정규장만, 값 없음 / 오류는 매수 안 함",
+                    ("VRM_ENABLED", "VRM_MODE", "VRM_VWAP_GAP_MIN", "VRM_VWAP_GAP_MAX"), _r09_vrm_signal)]
     + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
 )

@@ -936,7 +936,9 @@ class EdgeOnlyRunner:
             return False
 
     def _restore(self) -> None:
-        """Positions still open and the day's counters, from the day's file (an r003 restart must not forget them)."""
+        """Positions still open and the day's counters, from the day's file (an r003 restart must not forget them).
+        (Codex VRM live review 40) a failure that empties the day is kept in restore_failed (r038 stops its live buys on it)"""
+        self.restore_failed = ""
         if not self.out_path.is_file():
             return
         try:
@@ -1012,6 +1014,7 @@ class EdgeOnlyRunner:
                     self.positions.pop(code, None)
         except Exception as exc:
             self.log(f"{TAG} restore failed ({type(exc).__name__}: {exc}) - starting the day empty")
+            self.restore_failed = f"{type(exc).__name__}: {exc}"[:80]
             self.positions, self.entries, self.closed = {}, {g: 0 for g in GROUPS}, []
             self.sl_today = set()
 
@@ -1668,7 +1671,10 @@ class EdgeOnlyRunner:
                 return
             try:                                  # [Codex round 2] only values the decision already has - nothing is asked again
                 import r030_strategy_trace as r030
-                r030.trace(self.out_path.parent, self.TRACE_STRATEGY, self.date_str, pend[1], code, "paper", stage,
+                # [2026-12-20] trace_mode: r038 VRM in live mode traces its judged bars as "live" (Codex VRM live review 8);
+                # (Codex VRM live review 37) the paper book's own stages (a paper position kept after a switch to live) stay paper
+                mode = "paper" if stage in ("bought", "held", "sold") else getattr(self, "trace_mode", "paper")
+                r030.trace(self.out_path.parent, self.TRACE_STRATEGY, self.date_str, pend[1], code, mode, stage,
                            bar=pend[2], price=(st or {}).get("price"), prob=prob, **(info if isinstance(info, dict) else {}))
             except Exception:
                 pass

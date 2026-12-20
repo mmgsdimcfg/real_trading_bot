@@ -2,6 +2,11 @@
 
 # Update log
 # - [2026-12-20] type=feat owner=claude
+#     summary: (사용자 "VWAP 회복 모멘텀 실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) VRM_MODE 에 "live" 추가 - 값은 무변경
+#       (기본 "paper", VRM_ENABLED False). live = VWAP 실전 장부 · 한도 · 청산으로 실주문 (r003 _vrm_live_try_buy)
+#     impact: 없음 (기본값 그대로). live 로 켜면 r003 재시작 후 실주문
+#     compatibility: backward-compatible
+# - [2026-12-20] type=feat owner=claude
 #     summary: (사용자 2026-12-20 "VWAP 회복 모멘텀 매수 조건 추가") 새 매매 방식 VRM_* (r038_vwap_momentum) - 기본 꺼짐, 가상만.
 #       VRM_ENABLED / VRM_MODE / VRM_VWAP_GAP_MIN / _MAX / VRM_RSI_MIN / _MAX / VRM_START / VRM_END / VRM_COOLDOWN_MIN /
 #       VRM_MAX_BUYS_PER_SYMBOL / VRM_BAR_STALE_SECONDS. 수량 · 손절 · 청산은 VWAP 매매 가상 설정을 그대로 쓴다.
@@ -1888,10 +1893,13 @@ VWAP_REBOUND_BELOW_VWAP_PCT = 1.0       # 1분 종가가 VWAP 보다 이 % 이�
 #   히스토그램 > 0. 직전 봉 미충족 -> 이번 봉 충족(전환)일 때만 신호 1회, 다음 봉 첫 시세로 VWAP 이격을 다시 확인한 뒤 가상 매수.
 #   같은 종목 보유 / 봇 실보유 · 주문 중이면 금지, 청산 후 VRM_COOLDOWN_MIN 분 재진입 금지, 종목당 하루 VRM_MAX_BUYS_PER_SYMBOL 회.
 #   수량 · 손절 · 청산 = VWAP 매매 가상 설정 (VWAP_PAPER_* 한도, r024 엔진 "vwap" 또는 VWAP_TRADE_TP / SL / HORIZON).
-#   VWAP 매도에 손절이 없으면 켜지지 않는다 (r016 set 거절, r003 시작 때 거절). VRM_MODE 는 "paper" 만 (사용자 승인 전 실주문 없음).
+#   VWAP 매도에 손절이 없으면 켜지지 않는다 (r016 set 거절, r003 시작 때 거절).
+#   [2026-12-20] VRM_MODE "live" (사용자 결정: VWAP 실전 한도 공유) = 같은 판정, 주문은 VWAP 실전 장부 · 한도(VWAP_LIVE_*) · 청산으로
+#   (r003 _vrm_live_try_buy, r005 VRM_BUY_CONDITIONS). normal 모드 + VWAP 매도 all + 한도 > 0 + dry-run 아님일 때만, 아니면 신규 매수 없음
+#   (가상으로 돌아가지 않음). 실전 중에는 VRM 가상 매수 없음. VWAP 실전 스위치(VWAP_TRADE_LIVE_ORDERS)는 필요 없음.
 #   기준값은 12-18 하루 12개 시점에 맞춘 값 - 백테스트 전 검증 안 됨. r003 재시작 후 적용. 롤백: VRM_ENABLED False.
 VRM_ENABLED = False
-VRM_MODE = "paper"                      # "paper" 만 ("live" 는 거절)
+VRM_MODE = "paper"                      # "paper" (가상) | "live" (실주문, VWAP 실전 장부 · 한도 공유)
 VRM_VWAP_GAP_MIN = -0.15                # (종가 / VWAP - 1) x 100 하한 %
 VRM_VWAP_GAP_MAX = 1.50                 # 상한 %
 VRM_RSI_MIN = 55.0

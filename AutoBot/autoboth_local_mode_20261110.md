@@ -1066,3 +1066,26 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 - r016 `set` 이 세 dict 를 r024 `coerce_engine_values` 로 검사 (알 수 없는 필드, 표 필드, 종류 / 범위, `validate()`) -> `rejected`.
 - 앱 (AutoBotH 2.3.95_001 / AutoBotHtsH 1.1.82_001): 매매 결과 `사유` 셀에 설명 줄(`shared/reasonDoc.ts`), 더블클릭 ->
   설정 > 고급: 전체 설정값(그 키) 또는 고급: 적응형 청산 엔진(그 방식의 필드). 전체 설정값은 키 아래 `doc` 표시 · 설명도 검색.
+
+## VWAP 회복 모멘텀 (r038, 2026-12-20, 사용자 "VWAP 회복 모멘텀 매수 조건 추가" / "실전매매 항목도 추가")
+
+- r001 `VRM_*` 키 (r016 `get` / `set`, 편집 가능): `VRM_ENABLED` (bool, 기본 False), `VRM_MODE` (`"paper"` | `"live"`, 기본 `"paper"`),
+  `VRM_VWAP_GAP_MIN` / `_MAX`, `VRM_RSI_MIN` / `_MAX`, `VRM_START` / `VRM_END` ("HHMM", 0905~1520), `VRM_COOLDOWN_MIN`,
+  `VRM_MAX_BUYS_PER_SYMBOL`, `VRM_BAR_STALE_SECONDS`. r016 `validate_vrm`: 범위, 하한 <= 상한, 시작 < 끝, `VRM_MODE` 는 두 값만,
+  `VRM_ENABLED` true 는 VWAP 매도 설정에 손절이 있을 때만. 적용은 r003 재시작 후.
+- `VRM_MODE "live"` (2026-12-20, 결정: VWAP 실전 한도 공유): r003 이 VWAP 실전 장부(r023 `vwap`) · 한도(`VWAP_LIVE_*`) · 청산으로
+  주문 (`buy_detail` `"VWAP_LIVE VRM_..."`). 가상 / 실전 하나만 - 실전이면 VRM 가상 매수 없음, 실전이 거부되면 신규 매수 없음.
+  VRM 실전 설정이 켜져 있으면 VWAP 장부 보유분은 `VWAP_LIVE_EXIT_WHEN_OFF` 와 상관없이 봇이 청산 (dry-run 실행은 청산 주문도
+  내지 않음 - 직접 관리; `VWAP_AUTO_SELL_SCOPE` all 이면 그 종목의 직접 매수 수량까지 매도; `VWAP_AUTO_SELL_MODE` stop_only 면
+  순손실 손절만, off 면 매도 안 함 - 둘 다 VRM 실전 신규 매수도 없음). 실전에서 가상 / 꺼짐으로 바꾸면 신규 실전
+  매수만 멈추고, 기존 VWAP 장부 보유분 청산은 VWAP 실전 스위치 / `VWAP_LIVE_EXIT_WHEN_OFF` 에 따름.
+- `r003_running.json` / `r003_last_run.json` `live_orders` 에 `vrm` (bool) / `vrm_refused` (`""` / `"off"` / `"config"` / `"dry_run"` /
+  `"fills_ledger"` = vwap_refused 와 같은 뜻, `"runner"` = r038 실행기가 실전으로 시작하지 못함, `"record"` = 신호 기록
+  `vrm_signals_<date>.jsonl` 을 읽지 / 쓰지 못함, 시작 때 거래 기록 `vrm_paper_<date>.jsonl` (가상 실행 것 포함 - 그날 매수 수 /
+  청산 시각) 에 읽을 수 없는 줄 / 끝나지 않은 마지막 줄 / 복구 실패, 또는 실행 중 거래 기록 쓰기 (디스크 동기화 포함) 실패 - 가상 / 실전
+  어느 실행이든 그날 실전 신규 매수 멈춤 (가상 매매는 계속), 실행 중에도 바뀜. 기록 실패와 시작 때 발견한 손상은
+  `vrm_live_halt_<date>.json` 에도 남아 같은 날 재시작해도 멈춤 유지 - 계좌 확인 후 그 파일을 지워야 다시 켜짐) 추가 - r016 `status.last_run.live_orders` 도 두 키를 전달.
+- 타임라인 trace `strategy_eval_vrm_<date>.jsonl`: 판정 단계 + 실전 단계 `live_signal` (r003 에 넘김), `live_ordered`, `live_unknown`
+  (브로커 응답 불명 - 주문됐을 수 있음, 1회로 셈), `live_refused`, `live_late`, `live_missed` (mode `"live"`, `why` = 사유).
+- 앱 (AutoBotHtsH 1.1.85_001): 제어 탭 상단 매매 방식 보드에 VRM 카드(자동매매 켜짐 / 꺼짐, 매매 가상 / 실전 - 다른 방식과 같이 봇 정지 중에만,
+  실전은 확인 창 2회), 아래 상세 카드는 매수 조건값.

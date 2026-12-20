@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""VWAP recovery momentum (VWAP 회복 모멘텀, user request 2026-12-20): a 1-minute buy signal of its own, PAPER only for now.
+"""VWAP recovery momentum (VWAP 회복 모멘텀, user request 2026-12-20): a 1-minute buy signal of its own, paper or live (VRM_MODE).
 
 A fourth trading method beside the rule trade, the Edge AI trade and the VWAP trade. Their behaviour is not changed: this module
 has its own switch (r001 VRM_ENABLED, default False), its own paper book (vrm_paper_<date>.jsonl, r022 record layout) and its own
-timeline trace (strategy_eval_vrm_<date>.jsonl, r030). Real orders do not exist for it (VRM_MODE "live" is refused) - the user
-approves a live path only after the backtest report.
+timeline trace (strategy_eval_vrm_<date>.jsonl, r030). Real orders: VRM_MODE "live" (below, 2026-12-20) - off by default.
 
 Indicators (the timeline chart's values, AutoBotHtsH shared/indicators.ts computeIndicators):
   1-minute regular-session bars of the day (end labels here; the chart labels a bar by its START minute = end - 1 min),
@@ -36,7 +35,23 @@ Quantity, stop loss and exits: the VWAP trade's settings (order_limits_for("vwap
 when EXIT_ENGINE_MODE = live and the VWAP sell mode is "all", else VWAP_TRADE_TP_PCT / VWAP_TRADE_SL_PCT / VWAP_TRADE_HORIZON_MIN).
 stop_loss_ready(): no stop loss in those settings -> the method cannot be switched on (r016 set refuses, make_runner refuses).
 
+Real orders (user 2026-12-20 "실전매매 항목도 추가", decision: share the VWAP trade's live limits): VRM_MODE "live" + r003 able to
+place VWAP live orders (normal mode, VWAP sell mode all, VWAP_LIVE_* limits > 0, not dry-run, fills ledger) -> the runner judges the
+same way, but at the order moment it hands the signal to r003 (live_signals) instead of a paper buy. r003 (_vrm_live_try_buy) places
+it as a VWAP live order (r023 book "vwap", buy_detail "VWAP_LIVE VRM_..."): the VWAP live limits, the shared safety conditions of
+r005 VRM_BUY_CONDITIONS and the VWAP live exits. One of paper / live: in live mode no paper buy; a refused live mode = no new buys.
+The re-entry wait also counts the bot's sell orders of the symbol today (live_exit_source). (Codex live review 1) A real buy is
+reserved in vrm_signals_<date>.jsonl BEFORE the order (live_pending, counts toward VRM_MAX_BUYS_PER_SYMBOL; a definite refusal
+writes live_released) - an unknown broker answer keeps it; a record that cannot be written stops the live buys (fail-closed). A
+signal belongs to the turn that made it: the next on_symbol of the symbol drops it (live_missed); the order carries its deadline
+(the next bar's end, VRM_BAR_STALE_SECONDS, VRM_END) to r003 place_buy_order, checked right before the broker call.
+
 Update log:
+- [2026-12-20] type=feat owner=claude
+    summary: (사용자 "실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) VRM_MODE live - 주문 시점 신호를 r003 에 넘김
+      (live_signals / take_live_signal / live_result), 실전 모드는 가상 매수 없음, 재진입 대기에 봇 매도 주문 시각 포함
+    impact: VRM_ENABLED False / VRM_MODE paper 기본값이면 무변경
+    compatibility: backward-compatible
 - [2026-12-20] type=feat owner=claude
     summary: 새 매매 방식 "VWAP 회복 모멘텀" (사용자 요청 2026-12-20, 결정: 새 독립 방식 / 감시목록 전체 / VWAP 매매의 수량·청산 /
       가상만). 지표(앱 타임라인과 같은 값), 필수 조건 5묶음, 완성봉 전환 1회 신호, 주문 직전 VWAP 이격 재확인, 09:05~14:30,
@@ -49,6 +64,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
@@ -58,12 +75,30 @@ import numpy as np
 import pandas as pd
 
 TAG = "[VRM PAPER   ]"
+LIVE_TAG = "[VRM LIVE    ]"     # (Codex VRM live review 13) live handoffs / real order outcomes: the app reads them as live
 FILE_PREFIX = "vrm_paper"
 TRACE_STRATEGY = "vrm"
 MODEL_ID = "vrm_v1"
 REGULAR_FIRST_BAR_BY = dt_time(9, 2)     # the day's bars must start here (end label) or earlier: the VWAP needs the open
 REGULAR_OPEN_BAR = dt_time(9, 1)         # the 09:00~09:01 bar (end label): a day that starts later is filled from the sources first
 NEXT_BAR_S = 60.0                        # the order belongs to the bar after the signal bar: [bar_end, bar_end + 60 s)
+# [2026-12-20] (Codex live review 4) every outcome _use_signal / live_reserve / live_result writes to vrm_signals_<date>.jsonl -
+# anything else read back is a damaged record (restore_problem)
+def _valid_code(code) -> bool:
+    """(Codex VRM live review 35) a symbol code in the VRM records: 6 ASCII letters / digits (KRX codes like 0008Z0 exist) - one
+    rule for the signal file and the trade history"""
+    return isinstance(code, str) and len(code) == 6 and code.isascii() and code.isalnum()
+
+
+# (Codex VRM live review 36) every event r022's paper book writes (vrm_paper_<date>.jsonl); a missing / other event is a damaged
+# record (a torn ENTRY must not vanish from the day's buy count) - a new event type written there must be added here
+_HISTORY_EVENTS = frozenset({"ENTRY", "EXIT", "CARRY", "CARRIED", "CANDIDATE", "LIMIT", "LIMIT_DROPPED", "LIMIT_EXPIRED", "PARTIAL",
+                             "TRAIL_PEAK", "TRAIL_START", "VWAP_OBV_CHECK"})
+# what r022 writes as an EXIT "ts" (isoformat, seconds; an aware time only as KST)
+_TS_ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\+09:00)?")
+_BAR_ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")   # (Codex live review 9) what _append_signal writes as "bar"
+_SIGNAL_OUTCOMES = frozenset({"late", "held_elsewhere", "cooldown", "max_buys", "gap_recheck", "live", "order",
+                              "live_pending", "live_released", "live_ordered", "live_unknown"})
 
 # chart parameters (AutoBotHtsH shared/indicators.ts BOT_PARAMS / MA_PERIODS) - not trading settings
 MA_PERIODS = (5, 20, 60)
@@ -355,12 +390,18 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
     blocker: Callable[[str], str | None] | None = None
     # () -> the wall clock at the order moment (r003: datetime.now). None = the poll's `now` (tests, replays). (Codex round 2)
     clock: Callable[[], datetime] | None = None
+    # [2026-12-20] live mode: the signal goes to r003 (take_live_signal) instead of a paper buy
+    live: bool = False
+    # (code) -> the last time the bot sold the symbol today (r003: its sell orders), None = none. Live mode re-entry wait
+    live_exit_source: Callable[[str], pd.Timestamp | None] | None = None
 
     def __init__(self, out_dir: Path, data_root: Path, date_str: str, log: Callable[[str], None], params: VrmParams,
                  max_positions: int = 3, max_entries: int = 20, tp_pct: float = 5.0, sl_pct: float = 2.5,
                  horizon_min: float = 360, exclude_funds: bool = True, close_only: bool = False,
-                 order_krw: float = 0.0, daily_loss_krw: float = 0.0, adaptive_cfg=None, sell_mode: str = "all"):
+                 order_krw: float = 0.0, daily_loss_krw: float = 0.0, adaptive_cfg=None, sell_mode: str = "all",
+                 live: bool = False):
         self.params = params
+        self.live = bool(live)        # (Codex VRM live review 17) known before _restore: its lines carry the live tag
         self.entry_end = params.end
         # set before the base __init__ (its _restore() fills them from the day's file)
         self.buys_today: dict[str, int] = {}
@@ -372,7 +413,16 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
         self._fill_pending: dict[str, bool] = {}     # (Codex round 3) a source has not answered: the bar is not judged yet
         self._fill_errors: set[str] = set()
         self._pending_traced: dict[str, str] = {}             # the bar (HH:MM) whose wait is already in the trace
+        self.live_signals: dict[str, dict] = {}               # [2026-12-20] live mode: code -> the signal r003 has not taken yet
+        self.record_broken = ""                               # (Codex live review 1) a signal / reservation write failed: no live buys
+        self.restore_problem = ""                             # (Codex live review 2) the day's signal file could not be read whole
+        self._need_newline = False                            # (Codex live review 5) the file's last line is torn: next append on a new line
+        self._signal_size: int | None = None                  # (Codex live review 9) the file's length after this runner's last read / write
         self.signal_path = Path(out_dir) / f"vrm_signals_{date_str}.jsonl"
+        # (Codex VRM live review 16) a live record failure stops the live buys for the whole day, also across a restart: this file
+        # (separate from the signal file, which may still read back whole) is checked when the runner starts
+        self.halt_path = Path(out_dir) / f"vrm_live_halt_{date_str}.json"
+        self._halt_unsaved = ""        # (Codex VRM live review 18) a halt whose file could not be written yet: no append until it is
         self.vrm_exits = {"tp": max(0.0, _f(tp_pct) if _f(tp_pct) == _f(tp_pct) else 0.0),
                           "sl": max(0.0, _f(sl_pct) if _f(sl_pct) == _f(sl_pct) else 0.0),
                           "horizon": max(0.0, _f(horizon_min) if _f(horizon_min) == _f(horizon_min) else 0.0)}
@@ -390,52 +440,310 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
     def _threshold(self, **_kw):
         return None
 
+    def _emit(self, rec: dict) -> bool:
+        """one trade-history record, synced (_append_synced); (Codex VRM live review 40) a file whose last line has no newline gets one first - a new
+        record never joins the line before it. False when it could not be written. (Codex VRM live review 41) a halt not on disk
+        yet is written first, or nothing is appended: an append must never repair the damage a halt was not saved for.
+        (Codex VRM live review 42) a failed append (possibly half written) in any mode: no live buys from now on (record_broken)
+        and none after a restart today (the halt file, saved before any later append) - paper goes on"""
+        try:
+            if self._halt_unsaved and not self._persist_halt(self._halt_unsaved):
+                self.record_broken = self.record_broken or self._halt_unsaved
+                self._safe_log(f"{self.tag} trade record not appended: the live halt file is not written yet")
+                return False
+            self.out_path.parent.mkdir(parents=True, exist_ok=True)
+            self._append_synced(self.out_path, json.dumps(rec, ensure_ascii=False, default=str))
+            return True
+        except Exception as exc:
+            why = f"거래 기록 쓰기 실패 ({type(exc).__name__})"
+            self._safe_log(f"{self.tag} trade record write failed ({type(exc).__name__}: {exc}) - live buys stop today")
+            try:
+                self._halt_live(why)
+            except Exception:
+                self.record_broken = self.record_broken or why
+            return False
+
+    @staticmethod
+    def _append_synced(path: Path, line: str) -> None:
+        """(Codex VRM live review 43) one trade-history line, flushed and synced before it counts (a power loss must not drop an
+        ENTRY that the day's buy count / VRM_MAX_BUYS_PER_SYMBOL rests on): a newline first when the last line has none; a new
+        file's directory entry synced too (POSIX; NTFS: the handle's fsync covers it). Raises on any failure."""
+        path = Path(path)
+        try:
+            with path.open("rb") as fh:
+                fh.seek(0, 2)
+                created = False
+                lead = b""
+                if fh.tell() > 0:
+                    fh.seek(-1, 2)
+                    lead = b"" if fh.read(1) == b"\n" else b"\n"
+        except FileNotFoundError:
+            created, lead = True, b""
+        with path.open("ab") as fh:
+            fh.write(lead + line.encode("utf-8") + b"\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        if created and os.name != "nt":
+            dfd = os.open(str(path.parent), os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+
     def _restore(self) -> None:
         super()._restore()
+        # (Codex VRM live review 40) the inherited restore emptied the day (a record it could not use): live buys stay off today
+        if getattr(self, "restore_failed", ""):
+            self.restore_problem = self.restore_problem or f"거래 기록 복구 실패 ({self.restore_failed})"
         self._restore_signals()
-        if not self.out_path.is_file():
-            return
+        self._restore_halt()
+        # (Codex VRM live review 17) damage found in the signal file (a torn last line, an unreadable line, a mismatch) stops live
+        # buys for the whole day: the halt file keeps it after a later append repairs the file and the bot restarts again. Any mode:
+        # a paper run's append can repair what an earlier live run left (the halt file only stops live buys)
+        # (Codex VRM live review 33) the day's buy counts / last exits (VRM_MAX_BUYS_PER_SYMBOL, the re-entry wait) from the trade
+        # history - also a paper run's, which a later live start of the same day counts on: a history that cannot be read whole
+        # (read error, an unreadable line, a bad exit time) is a restore problem too - live buys stay off today (halt file), paper
+        # goes on with what was read
+        self._restore_counters()
+        if self.restore_problem:
+            self._persist_halt(self.restore_problem)
+
+    def _restore_counters(self) -> None:
+        """(Codex VRM live review 33/34) every line read strictly (UTF-8, a JSON object); an ENTRY / EXIT needs a 6-character code,
+        an EXIT a time that parses - anything else is a damaged record: restore_problem (live off today), the good lines count"""
+        # (Codex VRM live review 35) only a missing file is an empty history: a directory / unreadable path there is a failure
         try:
-            for line in self.out_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                try:
-                    rec = json.loads(line)
-                except ValueError:
-                    continue
-                code = str(rec.get("code") or "")
-                if rec.get("event") == "ENTRY":
-                    self.buys_today[code] = self.buys_today.get(code, 0) + 1
-                elif rec.get("event") == "EXIT" and rec.get("ts"):
-                    self.last_exit[code] = pd.Timestamp(rec["ts"])
+            data = self.out_path.read_bytes()
+        except FileNotFoundError:
+            return
         except Exception as exc:
-            self._safe_log(f"{TAG} restore of the re-entry counters failed ({type(exc).__name__}: {exc})")
+            self.restore_problem = self.restore_problem or f"거래 기록 읽기 실패 ({type(exc).__name__})"
+            self._safe_log(f"{self.tag} restore of the re-entry counters failed ({type(exc).__name__}: {exc})")
+            return
+        # (Codex VRM live review 40) a last line without its newline is an unfinished write: live off today (the next append
+        # starts a new line - _emit)
+        if data and not data.endswith(b"\n"):
+            self.restore_problem = self.restore_problem or "거래 기록 마지막 줄 끝 없음 (쓰기 중단)"
+            self._safe_log(f"{self.tag} trade history ends without a newline: {data[-60:]!r}")
+        for raw in data.split(b"\n"):
+            if not raw.strip():
+                continue
+            try:
+                rec = json.loads(raw.decode("utf-8"))
+                if not isinstance(rec, dict):
+                    raise ValueError("not an object")
+                event = rec.get("event")
+                if not isinstance(event, str) or event not in _HISTORY_EVENTS:
+                    raise ValueError("event")
+                if event not in ("ENTRY", "EXIT"):
+                    continue
+                code = rec.get("code")
+                if not _valid_code(code):
+                    raise ValueError("code")
+                if event == "ENTRY":
+                    self.buys_today[code] = self.buys_today.get(code, 0) + 1
+                    continue
+                # (Codex VRM live review 36) the whole written form (a date alone would restore as midnight) of this trading day
+                if not isinstance(rec.get("ts"), str) or not _TS_ISO.fullmatch(rec["ts"]):
+                    raise ValueError("exit time form")
+                ts = pd.Timestamp(rec["ts"])
+                if pd.isna(ts):
+                    raise ValueError("exit time")
+                if ts.tzinfo is not None:
+                    ts = ts.tz_convert("Asia/Seoul").tz_localize(None)
+                if ts.strftime("%Y%m%d") != self.date_str:
+                    raise ValueError("exit time not today")
+                if code not in self.last_exit or ts > self.last_exit[code]:
+                    self.last_exit[code] = ts
+            except (ValueError, TypeError, AttributeError, OverflowError) as exc:   # UnicodeDecodeError is a ValueError
+                self.restore_problem = self.restore_problem or f"거래 기록 줄 읽기 실패 ({type(exc).__name__}): {raw[:60]!r}"
+                self._safe_log(f"{self.tag} unreadable trade history line ({type(exc).__name__}): {raw[:80]!r}")
+
+    def _restore_halt(self) -> None:
+        """(Codex VRM live review 16) today's live halt (a record failure earlier today): live buys stay off after a restart.
+        An unreadable halt file counts as a halt (fail-closed). Paper is not affected."""
+        try:
+            if not self.halt_path.exists():
+                return
+            try:
+                why = str(json.loads(self.halt_path.read_text(encoding="utf-8")).get("why", ""))[:80]
+            except Exception:
+                why = "읽기 실패"
+        except Exception as exc:
+            why = f"확인 실패 ({type(exc).__name__})"
+        self.restore_problem = self.restore_problem or f"오늘 실전 신규 매수 멈춤 기록 ({why}) - {self.halt_path.name}"
+
+    def _halt_live(self, why: str) -> None:
+        """(Codex VRM live review 16) a live record failure: no live buys in this process (record_broken) and none after a restart
+        today (the halt file, written + synced; its own failure is logged - this process stays stopped either way)"""
+        self.record_broken = self.record_broken or why
+        self._persist_halt(why)
+
+    def _persist_halt(self, why: str) -> bool:
+        """the day's halt file (vrm_live_halt_<date>.json): written once, flushed and synced. True = on disk. (Codex VRM live
+        review 18) a failure is remembered (_halt_unsaved): _append_signal retries it first and appends nothing while it fails -
+        an append must never repair the damage a halt was not saved for"""
+        try:
+            exists = self.halt_path.exists()
+            if exists and not self._halt_unsaved:
+                return True
+            # (Codex VRM live review 19) a file left by a write / sync that failed is synced again (file + directory) before it counts
+            with open(self.halt_path, "a" if exists else "w", encoding="utf-8") as fh:
+                if not exists:
+                    fh.write(json.dumps({"why": why, "at": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            if os.name != "nt":
+                dfd = os.open(str(self.halt_path.parent), os.O_RDONLY)
+                try:
+                    os.fsync(dfd)
+                finally:
+                    os.close(dfd)
+            self._halt_unsaved = ""
+            return True
+        except Exception as exc:
+            self._halt_unsaved = self._halt_unsaved or why
+            self._safe_log(f"{LIVE_TAG} live halt record failed ({type(exc).__name__}: {exc}) - no signal record is appended until "
+                           f"it is written")
+            return False
 
     def _restore_signals(self) -> None:
+        """(Codex live review 2) a file that cannot be read, or a line that cannot be parsed (a torn write), may hide a used
+        signal or a real buy: restore_problem - the live buys stay off today (take_live_signal); paper is not affected.
+        (Codex live review 3) each line is decoded on its own (one bad byte does not drop the other lines - paper keeps its used
+        signals), and the live records are reconciled per signal (code, bar): live_pending -> live_ordered / live_unknown (kept)
+        or live_released (one release of its own pending only). A release / order without its pending, or a second pending of
+        the same signal, is inconsistent: counted on the safe side (no release, an order without pending counts) + restore_problem"""
         try:
-            if not self.signal_path.is_file():
+            # (Codex VRM live review 35) a directory / unreadable path there is a read failure (below), not an empty file
+            if not self.signal_path.exists():
+                self._signal_size = 0
                 return
-            for line in self.signal_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            live_state: dict[tuple[str, pd.Timestamp], str] = {}
+            data = self.signal_path.read_bytes()
+            self._signal_size = len(data)
+            if data and not data.endswith(b"\n"):
+                # (Codex live review 5) the last write did not finish: not trusted for live, and the next append starts on a
+                # new line (_append_signal) so it is not glued to the torn one
+                self._need_newline = True
+                self.restore_problem = self.restore_problem or "신호 기록 마지막 줄이 끝나지 않음 (쓰기 중단)"
+            for raw in data.split(b"\n"):
+                if not raw.strip():
+                    continue
                 try:
+                    line = raw.decode("utf-8")
                     rec = json.loads(line)
-                    code, bar = str(rec["code"]), pd.Timestamp(rec["bar"])
-                except (ValueError, KeyError, TypeError):
+                    if not isinstance(rec.get("bar"), str) or not _BAR_ISO.fullmatch(rec["bar"]):   # (review 9) "today", "now" ...
+                        raise ValueError("bar not in the written form")
+                    code, bar, outcome = rec["code"], pd.Timestamp(rec["bar"]), rec.get("outcome")
+                    # (Codex live review 4) a record that parses but means nothing (a null / other-day bar, a bad code) is a
+                    # damaged record too
+                    if (not _valid_code(code) or pd.isna(bar)
+                            or bar.tzinfo is not None or bar.strftime("%Y%m%d") != self.date_str):   # (review 7) naive only
+                        raise ValueError("invalid record")
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError):   # (review 8) huge numeric bar
+                    self.restore_problem = self.restore_problem or f"신호 기록 줄 읽기 실패: {raw[:60]!r}"
                     continue
                 if code not in self.signal_used or bar > self.signal_used[code]:
                     self.signal_used[code] = bar
+                # (Codex live review 5) a good signal with an outcome this runner never writes: the signal stays spent (paper),
+                # the file is not trusted for live
+                if not isinstance(outcome, str) or outcome not in _SIGNAL_OUTCOMES:   # (Codex live review 6) a list is unhashable
+                    self.restore_problem = self.restore_problem or f"신호 기록 결과 값 이상: {raw[:60]!r}"
+                    continue
+                # [2026-12-20] (Codex live review 1) a real buy is reserved before the order; a definite refusal releases it
+                key = (code, bar)
+                if outcome not in ("live_pending", "live_released", "live_ordered", "live_unknown"):
+                    continue
+                prev = live_state.get(key)
+                if outcome == "live_pending":
+                    self.buys_today[code] = self.buys_today.get(code, 0) + 1
+                    live_state[key] = "pending"
+                    if prev is not None:
+                        self.restore_problem = self.restore_problem or f"신호 기록 불일치: {code} {bar} 예약 2번"
+                elif prev == "pending" and outcome == "live_released":
+                    self.buys_today[code] = max(0, self.buys_today.get(code, 0) - 1)
+                    live_state[key] = "released"
+                elif prev == "pending":
+                    live_state[key] = "sent"
+                else:
+                    if outcome in ("live_ordered", "live_unknown") and prev is None:
+                        self.buys_today[code] = self.buys_today.get(code, 0) + 1     # an order is a buy, whatever came before
+                        live_state[key] = "sent"
+                    self.restore_problem = self.restore_problem or f"신호 기록 불일치: {code} {bar} {outcome} (예약 상태 {prev or '없음'})"
         except Exception as exc:
-            self._safe_log(f"{TAG} restore of the used signals failed ({type(exc).__name__}: {exc})")
+            self.restore_problem = f"신호 기록 읽기 실패 ({type(exc).__name__})"
+            self._safe_log(f"{self.tag} restore of the used signals failed ({type(exc).__name__}: {exc})")
+
+    def _append_signal(self, rec: dict) -> None:
+        """one record line of vrm_signals_<date>.jsonl, flushed and synced to the disk (raises on failure - a live reservation is
+        not taken then: Codex live review 6, a power loss after the broker took the order must not erase it). (Codex live review
+        5) after a torn last line (restore) or a failed write the next record starts on a new line, never glued to the torn one"""
+        self.signal_path.parent.mkdir(parents=True, exist_ok=True)
+        # (Codex VRM live review 18) a halt not on disk yet: written first, or nothing is appended (raises: live stops, paper logs)
+        if self._halt_unsaved and not self._persist_halt(self._halt_unsaved):
+            raise OSError("vrm live halt file not written - signal record not appended")
+        # (Codex live review 9) the file is this runner's alone: deleted / cut / grown by someone else since the last read or
+        # write = records may be lost -> not trusted for live (raises: no reservation, record_broken)
+        want = getattr(self, "_signal_size", None)
+        if want is not None:
+            try:
+                have = self.signal_path.stat().st_size
+            except FileNotFoundError:
+                have = 0
+            if have != want:
+                self._signal_size = None
+                # (Codex VRM live review 19) records may be lost (live reservations too): the day's live halt, in any mode,
+                # durable before any later append (_halt_unsaved blocks them until it is)
+                self._halt_unsaved = self._halt_unsaved or f"신호 기록 파일이 밖에서 바뀜 ({want} -> {have} bytes)"
+                self._persist_halt(self._halt_unsaved)
+                raise OSError(f"signal file changed outside the runner ({want} -> {have} bytes)")
+        lead = "\n" if getattr(self, "_need_newline", False) else ""
+        self._need_newline = True                  # until this write is known to be whole
+        self._signal_size = None                   # unknown until this write is known to be whole
+        created = not getattr(self, "_signal_file_synced", False)
+        try:
+            with self.signal_path.open("ab") as fh:
+                fh.write((lead + json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
+                fh.flush()
+                os.fsync(fh.fileno())
+                size = fh.tell()
+            if created:
+                # (Codex live review 7) POSIX: the new file's directory entry is durable only after the directory is synced
+                # (Windows / NTFS: the open handle's fsync covers it; os.open of a directory is not possible there)
+                if os.name != "nt":
+                    dfd = os.open(str(self.signal_path.parent), os.O_RDONLY)
+                    try:
+                        os.fsync(dfd)
+                    finally:
+                        os.close(dfd)
+                self._signal_file_synced = True
+        except Exception as exc:
+            # (Codex VRM live review 20) a failed append (any mode) leaves the file's size unknown and maybe torn: the day's live
+            # halt, durable before any later append - no new size baseline is ever taken without it
+            self._halt_unsaved = self._halt_unsaved or f"신호 기록 쓰기 실패 ({type(exc).__name__})"
+            self._persist_halt(self._halt_unsaved)
+            raise
+        self._need_newline = False
+        self._signal_size = size
 
     def _use_signal(self, code: str, bar_end: pd.Timestamp, now: datetime, outcome: str) -> None:
         """the signal bar is spent (whatever the outcome): memory first, then the file (a write failure is logged, the memory
-        still blocks it in this process)"""
+        still blocks it in this process). (Codex VRM live review 44) a failure of any kind (directory, size check, write) in any
+        mode is the day's live halt (live: record_broken + the halt file; paper: the halt file): a same-day live restart cannot use
+        the bar again"""
         self.signal_used[code] = pd.Timestamp(bar_end)
         try:
-            self.signal_path.parent.mkdir(parents=True, exist_ok=True)
-            with self.signal_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"code": code, "bar": pd.Timestamp(bar_end).isoformat(),
-                                     "at": pd.Timestamp(now).isoformat(timespec="seconds"), "outcome": outcome},
-                                    ensure_ascii=False) + "\n")
+            self._append_signal({"code": code, "bar": pd.Timestamp(bar_end).isoformat(),
+                                 "at": pd.Timestamp(now).isoformat(timespec="seconds"), "outcome": outcome})
         except Exception as exc:
-            self._safe_log(f"{TAG} {code} used-signal record failed ({type(exc).__name__}: {exc})")
+            self._safe_log(f"{self.tag} {code} used-signal record failed ({type(exc).__name__}: {exc})")
+            why = f"신호 기록 실패 ({type(exc).__name__})"
+            if self.live:
+                self._halt_live(why)                                    # (Codex live review 1) fail-closed
+            else:   # (Codex VRM live review 44) paper goes on; the halt file (durable first) keeps a same-day live start off
+                self._halt_unsaved = self._halt_unsaved or why
+                self._persist_halt(self._halt_unsaved)
 
     def _stage(self, code: str, stage: str, prob: float | None = None) -> None:
         """r022's stage + trace. While a history source is still fetching (_fill_pending) a bar that ends at no_history or at
@@ -505,7 +813,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
                 except Exception as exc:
                     if code not in self._fill_errors:
                         self._fill_errors.add(code)
-                        self._safe_log(f"{TAG} {code} history source failed ({type(exc).__name__}: {exc}) - asked again")
+                        self._safe_log(f"{self.tag} {code} history source failed ({type(exc).__name__}: {exc}) - asked again")
                     waiting = True
                     continue
                 if tb is None:
@@ -525,7 +833,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             self._fill_tried[code] = pd.Timestamp(best.index[0])
             return best
         except Exception as exc:
-            self._safe_log(f"{TAG} {code} history fill failed: {type(exc).__name__}: {exc}")
+            self._safe_log(f"{self.tag} {code} history fill failed: {type(exc).__name__}: {exc}")
             self._fill_pending[code] = True    # not judged on a frame that may miss bars from the open
             return store
 
@@ -536,7 +844,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
                 try:
                     w = self.warmup_source(code, now)
                 except Exception as exc:
-                    self._safe_log(f"{TAG} {code} warm-up failed ({type(exc).__name__}: {exc})")
+                    self._safe_log(f"{self.tag} {code} warm-up failed ({type(exc).__name__}: {exc})")
                     w = None
             if w is None:          # not cached: asked again on the next bar (r003 retries a missing base price itself)
                 return None
@@ -546,6 +854,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
     def _check_entry(self, code: str, name: str, now: datetime, price: float, store: pd.DataFrame, group: str = "watch",
                      block: str | None = None, session: str = "regular") -> None:
         p = self.params
+        self._expire_live(code, now)                 # [2026-12-20] a new bar: a signal r003 never took is over
         if session != "regular":
             self._stage(code, "outside_window")
             return
@@ -588,7 +897,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
         if age >= NEXT_BAR_S:
             self._use_signal(code, bar_end, now, "late")
             self._stage(code, "late")
-            self.log(f"{TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 다음 봉이 지나 매수 안 함 (경과 {age:.0f}초)")
+            self.log(f"{self.tag} {code}_{name} | 신호 {bar_end:%H:%M} - 다음 봉이 지나 매수 안 함 (경과 {age:.0f}초)")
             return
         # the signal bar: the blocks that do not depend on the bar
         why = None
@@ -601,20 +910,20 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             info["block"] = str(why)[:80]
             self._use_signal(code, bar_end, now, "held_elsewhere")
             self._stage(code, "held_elsewhere")
-            self.log(f"{TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 매수 안 함 ({why})")
+            self.log(f"{self.tag} {code}_{name} | 신호 {bar_end:%H:%M} - 매수 안 함 ({why})")
             return
-        last = self.last_exit.get(code)
+        last = self._last_exit(code)
         if last is not None and p.cooldown_min > 0 and pd.Timestamp(now) < last + pd.Timedelta(minutes=p.cooldown_min):
             info["last_exit"] = last.strftime("%H:%M:%S")
             self._use_signal(code, bar_end, now, "cooldown")
             self._stage(code, "cooldown")
-            self.log(f"{TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 재진입 대기 (청산 {last:%H:%M} + {p.cooldown_min:g}분)")
+            self.log(f"{self.tag} {code}_{name} | 신호 {bar_end:%H:%M} - 재진입 대기 (청산 {last:%H:%M} + {p.cooldown_min:g}분)")
             return
         if self.buys_today.get(code, 0) >= p.max_buys_per_symbol:
             info["buys_today"] = self.buys_today.get(code, 0)
             self._use_signal(code, bar_end, now, "max_buys")
             self._stage(code, "max_buys")
-            self.log(f"{TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 오늘 이 종목 {self.buys_today.get(code, 0)}회 매수 (상한 {p.max_buys_per_symbol})")
+            self.log(f"{self.tag} {code}_{name} | 신호 {bar_end:%H:%M} - 오늘 이 종목 {self.buys_today.get(code, 0)}회 매수 (상한 {p.max_buys_per_symbol})")
             return
         # the order moment: the VWAP gap again with the live price
         gap_now = vwap_gap_pct(price, v.values["vwap"])
@@ -622,7 +931,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
         if not (gap_now == gap_now and p.vwap_gap_min - 1e-9 <= gap_now <= p.vwap_gap_max + 1e-9):
             self._use_signal(code, bar_end, now, "gap_recheck")
             self._stage(code, "gap_recheck")
-            self.log(f"{TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 주문 전 VWAP 이격 재확인 실패 "
+            self.log(f"{self.tag} {code}_{name} | 신호 {bar_end:%H:%M} - 주문 전 VWAP 이격 재확인 실패 "
                      f"(현재가 {price:,.0f} VWAP {v.values['vwap']:,.1f} 이격 {gap_now:+.2f}%)")
             return
         vals = v.values
@@ -639,8 +948,21 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             if late_s >= NEXT_BAR_S or late_s > p.bar_stale_s or wall.time() >= p.end:
                 self._use_signal(code, bar_end, now, "late")
                 self._stage(code, "late")
-                self.log(f"{TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 주문 시각 {wall:%H:%M:%S} 다음 봉 지남 / 마감 - 매수 안 함")
+                self.log(f"{self.tag} {code}_{name} | 신호 {bar_end:%H:%M} - 주문 시각 {wall:%H:%M:%S} 다음 봉 지남 / 마감 - 매수 안 함")
                 return
+        if self.live:
+            # [2026-12-20] live: r003 places it (VWAP live limits / safety conditions / order) in the same turn - no paper buy
+            self._use_signal(code, bar_end, now, "live")
+            # the last moment of the order: its next bar, the bar delay limit and VRM_END (r003 checks it before the broker call)
+            deadline = min(bar_end + pd.Timedelta(seconds=NEXT_BAR_S), bar_end + pd.Timedelta(seconds=float(p.bar_stale_s)),
+                           pd.Timestamp(datetime.combine(bar_end.date(), p.end)))
+            self.live_signals[code] = {"bar_end": bar_end, "bar": bar_end.strftime("%H:%M"), "reason": reason, "name": name,
+                                       "vwap": float(v.values["vwap"]), "price": float(price), "at": pd.Timestamp(now),
+                                       "gap_min": float(p.vwap_gap_min), "gap_max": float(p.vwap_gap_max),
+                                       "deadline": deadline.to_pydatetime()}
+            self._stage(code, "live_signal")
+            self.log(f"{LIVE_TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 실전 주문으로 넘김 | {reason}")
+            return
         before = self.entries.get(group, 0)
         self._use_signal(code, bar_end, now, "order")
         self._open_position(code, name, now, price, group, session, prob=None, threshold=None, reason=reason, model_id=MODEL_ID)
@@ -648,11 +970,121 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             self.buys_today[code] = self.buys_today.get(code, 0) + 1
 
 
+    # ---- [2026-12-20] live mode ----------------------------------------------------------------------------------------
+    def _last_exit(self, code: str) -> pd.Timestamp | None:
+        """the paper book's last exit of the symbol, and in live mode the bot's last sell order of it today (the later)"""
+        last = self.last_exit.get(code)
+        if self.live and self.live_exit_source is not None:
+            try:
+                sold = self.live_exit_source(code)
+            except Exception:
+                sold = None
+            if sold is not None and (last is None or pd.Timestamp(sold) > last):
+                last = pd.Timestamp(sold)
+        return last
+
+    def _expire_live(self, code: str, now: datetime) -> None:
+        sig = self.live_signals.pop(code, None)
+        if sig is not None:
+            self.live_result(code, now, sig, "live_missed", "주문 위치에 가지 못함 (규칙 매수 · 재확인 턴 · 보유 / 주문 중)")
+
+    def take_live_signal(self, code: str, wall: datetime) -> dict | None:
+        """r003 at the order slot: the symbol's signal (removed), or None. A signal past its next bar, the bar delay limit or
+        VRM_END is dropped (traced live_late)."""
+        sig = self.live_signals.pop(str(code).zfill(6), None)
+        if sig is None:
+            return None
+        late = (pd.Timestamp(wall) - sig["bar_end"]).total_seconds()
+        if late >= NEXT_BAR_S or late > self.params.bar_stale_s or pd.Timestamp(wall) >= pd.Timestamp(sig["deadline"]):
+            self.live_result(str(code).zfill(6), wall, sig, "live_late", f"신호 봉 후 {late:.0f}초")
+            return None
+        broken = self.record_broken or self.restore_problem
+        if broken:
+            self.live_result(str(code).zfill(6), wall, sig, "live_refused", f"{broken} - 실전 신규 매수 멈춤 (계좌 확인 + vrm_signals / vrm_paper 기록 확인 후 그날 halt 파일 삭제, 재시작)")
+            return None
+        return {**sig, "late_s": round(late, 1)}
+
+    @property
+    def tag(self) -> str:
+        """(Codex VRM live review 14) the log tag of a signal decision: a live runner's lines are live events in the app"""
+        return LIVE_TAG if self.live else TAG
+
+    @property
+    def trace_mode(self) -> str:
+        """(Codex live review 8) r022 _stage's trace mode: a live VRM runner's judged bars (live_signal included) are "live" rows"""
+        return "live" if self.live else "paper"
+
+    def end_turn(self, code: str, now: datetime) -> None:
+        """(Codex live review 4) r003 at the start of the symbol's turn, before the frame fetch: last turn's signal ends here"""
+        self._expire_live(str(code).zfill(6), now)
+
+    def on_symbol(self, code, name, now, frame_1m, live_price, group: str = "watch", nxt_tradeable=None) -> None:
+        """(Codex live review 1) a signal belongs to the turn that made it: one still here at the symbol's next look (r003 did
+        not reach its order slot: a rule buy, a re-check turn, a pending order ...) is dropped before anything else"""
+        try:
+            self._expire_live(str(code).zfill(6), now)
+        except Exception:
+            pass
+        super().on_symbol(code, name, now, frame_1m, live_price, group=group, nxt_tradeable=nxt_tradeable)
+
+    def live_reserve(self, code: str, now: datetime, sig: dict) -> bool:
+        """(Codex live review 1) before the real order: the buy is counted (VRM_MAX_BUYS_PER_SYMBOL) and written (live_pending) -
+        False = it could not be written: no order (and no more live buys today in this process)"""
+        code = str(code).zfill(6)
+        try:
+            self._append_signal({"code": code, "bar": pd.Timestamp(sig["bar_end"]).isoformat(),
+                                 "at": pd.Timestamp(now).isoformat(timespec="seconds"), "outcome": "live_pending"})
+        except Exception as exc:
+            self._halt_live(f"매수 예약 기록 실패 ({type(exc).__name__})")
+            self._safe_log(f"{LIVE_TAG} {code} live reservation record failed ({type(exc).__name__}: {exc}) - live buys stop")
+            return False
+        self.buys_today[code] = self.buys_today.get(code, 0) + 1
+        sig["reserved"] = True
+        return True
+
+    def live_result(self, code: str, now: datetime, sig: dict, stage: str, why: str = "") -> None:
+        """the outcome of a handed-over signal: live_ordered (counts toward the day's buys, kept across a restart),
+        live_refused / live_late / live_missed - a log line and a trace row (mode live) of the signal bar"""
+        code = str(code).zfill(6)
+        # (Codex live review 1) the reservation (live_reserve) counted it: a definite refusal releases it; live_ordered /
+        # live_unknown (the broker's answer was lost - it may be at the broker) keep it
+        if sig.get("reserved") and stage == "live_refused":
+            sig["reserved"] = False
+            self.buys_today[code] = max(0, self.buys_today.get(code, 0) - 1)
+            outcome = "live_released"
+        else:
+            outcome = stage if stage in ("live_ordered", "live_unknown") else ""
+        if outcome:
+            try:
+                self._append_signal({"code": code, "bar": pd.Timestamp(sig["bar_end"]).isoformat(),
+                                     "at": pd.Timestamp(now).isoformat(timespec="seconds"), "outcome": outcome})
+            except Exception as exc:
+                # a lost live_released leaves live_pending in the file: a restart counts that buy (the safe side).
+                # (Codex live review 3) a failed / partial append may have torn the file: no more live buys in this process
+                self._halt_live(f"주문 결과 기록 실패 ({type(exc).__name__})")
+                self._safe_log(f"{LIVE_TAG} {code} live outcome record failed ({type(exc).__name__}: {exc}) - live buys stop")
+        st = self.sym_state.get(code)
+        if st is not None:
+            st["stage"] = stage
+        ko = {"live_ordered": "실전 매수 주문 접수", "live_refused": "실전 주문 안 함", "live_late": "실전 주문 전에 다음 봉 지남",
+              "live_missed": "실전 주문 안 함", "live_unknown": "실전 주문 응답 불명 (브로커 확인 대기, 1회로 셈)"}.get(stage, stage)
+        self._safe_log(f"{LIVE_TAG} {code}_{sig.get('name', '')} | 신호 {sig.get('bar', '')} - {ko}" + (f" ({why})" if why else ""))
+        if not self.trace_enabled:
+            return
+        try:
+            import r030_strategy_trace as r030
+            r030.trace(self.out_path.parent, self.TRACE_STRATEGY, self.date_str, now, code, "live", stage, bar=sig.get("bar"),
+                       price=sig.get("price"), why=str(why)[:160])
+        except Exception:
+            pass
+
+
 def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], confirm_delay_s: float = 2.0,
-                quote_source: Callable[[str], float | None] | None = None):
-    """The runner r003 uses, or None. VRM_ENABLED True + VRM_MODE paper -> trading (no orders); off with today's paper positions
-    still open -> a close-only runner. VRM_MODE live is refused (no real-order path; user 2026-12-20). No stop loss in the VWAP
-    sell settings -> refused. Never raises."""
+                quote_source: Callable[[str], float | None] | None = None, live_ok: bool | None = None, live_why: str = ""):
+    """The runner r003 uses, or None. VRM_ENABLED True + VRM_MODE paper -> trading (no orders); VRM_MODE live -> the same
+    judging, the signal handed to r003 for a VWAP live order (live_ok: r003 can place them now, live_why: why not) - no paper buy;
+    off (or live refused) with today's paper positions still open -> a close-only runner. No stop loss in the VWAP sell settings
+    -> refused. Never raises."""
     try:
         out_dir = Path(out_dir)
         r022.settle_earlier_days(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
@@ -660,15 +1092,22 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         r022.close_today_after_close(out_dir, Path(cfg.TICK_DATA_DIR), date_str, lambda m: log(str(m).replace(r022.TAG, TAG)),
                                      prefix=FILE_PREFIX, quote=quote_source, nxt_open=False)
         enabled = getattr(cfg, "VRM_ENABLED", False) is True
-        mode = str(getattr(cfg, "VRM_MODE", "paper")).strip().lower()
+        # (Codex live review 5) the exact strings only (r016 validate_vrm, r003 _vrm_live_switch_on, the app): anything else buys nothing
+        _raw_mode = getattr(cfg, "VRM_MODE", "paper")
+        mode = _raw_mode if _raw_mode in ("paper", "live") else repr(_raw_mode)
         close_only = False
-        if enabled and mode != "paper":
-            log(f"{TAG} VRM_MODE={mode!r} refused - only 'paper' exists (real orders need the user's approval) - no new buys")
+        if enabled and mode not in ("paper", "live"):
+            log(f"{TAG} VRM_MODE={mode!r} refused - 'paper' or 'live' - no new buys")
             enabled = False
+        live = enabled and mode == "live"
+        if live and live_ok is not True:
+            # one of paper / live (user 2026-12-12): a refused live mode buys nothing, also not on paper
+            log(f"{LIVE_TAG} VRM_MODE=live refused ({live_why or 'r003 실전 주문 조건 확인 안 됨'}) - no new buys")
+            enabled = live = False
         if enabled:
             ok, why = stop_loss_ready(cfg)
             if not ok:
-                log(f"{TAG} refused - no stop loss in the VWAP sell settings ({why}) - no new buys")
+                log(f"{LIVE_TAG if live else TAG} refused - no stop loss in the VWAP sell settings ({why}) - no new buys")
                 enabled = False
         if not enabled:
             if not r022.open_codes_in(out_dir / f"{FILE_PREFIX}_{date_str}.jsonl"):
@@ -684,14 +1123,15 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         params = VrmParams.from_config(cfg)
         runner = VrmPaperRunner(
             out_dir, Path(getattr(cfg, "RUNTIME_DATA_DIR", out_dir.parent)), date_str, log, params,
-            max_positions=int(lim.get("positions") or getattr(cfg, "VWAP_TRADE_MAX_POSITIONS", 3)),
-            max_entries=int(lim.get("entries") or getattr(cfg, "VWAP_TRADE_MAX_ENTRIES_PER_DAY", 20)),
+            # live: the paper gates never stop the judging (r003 checks the VWAP live limits); the paper book only closes leftovers
+            max_positions=10**6 if live else int(lim.get("positions") or getattr(cfg, "VWAP_TRADE_MAX_POSITIONS", 3)),
+            max_entries=10**6 if live else int(lim.get("entries") or getattr(cfg, "VWAP_TRADE_MAX_ENTRIES_PER_DAY", 20)),
             tp_pct=float(getattr(cfg, "VWAP_TRADE_TP_PCT", 5.0)), sl_pct=float(getattr(cfg, "VWAP_TRADE_SL_PCT", 2.5)),
             horizon_min=float(getattr(cfg, "VWAP_TRADE_HORIZON_MIN", 360)),
             exclude_funds=bool(getattr(cfg, "VWAP_TRADE_EXCLUDE_FUNDS", True)), close_only=close_only,
             order_krw=float(lim.get("order") or getattr(cfg, "VWAP_PAPER_ORDER_KRW", 500_000)),
-            daily_loss_krw=float(lim.get("loss") or getattr(cfg, "VWAP_PAPER_DAILY_LOSS_KRW", 150_000)),
-            adaptive_cfg=adaptive_cfg, sell_mode=sell_mode)
+            daily_loss_krw=0.0 if live else float(lim.get("loss") or getattr(cfg, "VWAP_PAPER_DAILY_LOSS_KRW", 150_000)),
+            adaptive_cfg=adaptive_cfg, sell_mode=sell_mode, live=live)
         runner._adaptive_tick_dir = Path(cfg.TICK_DATA_DIR)
         runner._adaptive_data_dir = Path(getattr(cfg, "RUNTIME_DATA_DIR", out_dir.parent))
         runner.trace_enabled = True
@@ -699,7 +1139,14 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
         runner.tick_feed = r022.CollectorTickFeed(Path(cfg.TICK_DATA_DIR) / date_str, date_str, confirm_delay_s)
         runner.nxt_feed = None
         runner.collector_feed = None
-        if not close_only:
+        runner.live = live
+        if live and runner.restore_problem:
+            log(f"{LIVE_TAG} LIVE buys stopped today: {runner.restore_problem} ({runner.signal_path} / {runner.out_path}) - check the account, fix the record, then remove {runner.halt_path.name} (it keeps live off today after a repair) and restart")
+        if live:
+            log(f"{LIVE_TAG} LIVE mode - real VWAP orders through r003 (VWAP live limits / exits shared, no paper buys) | window "
+                f"{params.start:%H:%M}~{params.end:%H:%M} | gap {params.vwap_gap_min:g}~{params.vwap_gap_max:g}% RSI "
+                f"{params.rsi_min:g}~{params.rsi_max:g} | cooldown {params.cooldown_min:g}min max {params.max_buys_per_symbol}/symbol")
+        elif not close_only:
             lab = runner._label()
             log(f"{TAG} paper mode enabled (no orders) | window {params.start:%H:%M}~{params.end:%H:%M} | gap {params.vwap_gap_min:g}~"
                 f"{params.vwap_gap_max:g}% RSI {params.rsi_min:g}~{params.rsi_max:g} | cooldown {params.cooldown_min:g}min "
@@ -708,9 +1155,11 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
                 f"{lab['horizon']:g}min | out={runner.out_path}")
         return runner
     except Exception as exc:
-        log(f"{TAG} init failed, VWAP recovery momentum disabled: {type(exc).__name__}: {exc}")
+        # (Codex VRM live review 15) a live setting's init failure is a live line
+        _live_set = getattr(cfg, "VRM_ENABLED", False) is True and getattr(cfg, "VRM_MODE", "paper") == "live"
+        log(f"{LIVE_TAG if _live_set else TAG} init failed, VWAP recovery momentum disabled: {type(exc).__name__}: {exc}")
         return None
 
 
 __all__ = ["VrmParams", "VrmPaperRunner", "REQUIRED", "REQUIRED_KO", "chart_frame", "check_required", "judge", "trace_fields",
-           "failed_ko", "vwap_gap_pct", "stop_loss_ready", "make_runner", "TAG", "FILE_PREFIX", "TRACE_STRATEGY"]
+           "failed_ko", "vwap_gap_pct", "stop_loss_ready", "make_runner", "TAG", "LIVE_TAG", "FILE_PREFIX", "TRACE_STRATEGY"]

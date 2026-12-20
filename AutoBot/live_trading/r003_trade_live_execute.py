@@ -21,6 +21,15 @@ Update log format (append only):
 
 Update log:
 - [2026-12-20] type=feat owner=claude
+    summary: (사용자 "VWAP 회복 모멘텀 실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) VRM_MODE live: r038 이 주문 시점 신호를
+      넘기면 VWAP 실전 매수 자리 바로 뒤에서 _vrm_live_try_buy 가 VWAP 실전 장부(r023 vwap) · 한도 · 청산으로 주문 (조건 r005
+      VRM_BUY_CONDITIONS = VWAP 실전과 같은 공용 안전 · 수량 · 호가 조건 + VRM 신호). _vrm_live_setup = VWAP 실전 설정 조건 (normal,
+      VWAP 매도 all, VWAP_LIVE_* 한도 > 0, dry-run 아님, 체결 장부) - VWAP 실전 스위치 자체는 필요 없음. VRM 실전 설정이 켜져
+      있으면 side_live_exits_off("vwap") 는 False (VRM 이 산 보유분의 청산이 멈추지 않게). r003_running.json live_orders.vrm /
+      vrm_refused. VWAP 실전 매수 함수 · 조건은 무변경
+    impact: VRM_ENABLED False 또는 VRM_MODE paper 면 무변경. live 로 켜면 실주문 (사용자 승인 후, r003 재시작)
+    compatibility: backward-compatible
+- [2026-12-20] type=feat owner=claude
     summary: (사용자 2026-12-20) VWAP 회복 모멘텀 가상 러너(r038, r001 VRM_ENABLED 일 때만): 감시목록 순회의 정규장 실시간 시세로
       on_symbol, 틱 파일 청산(poll_orphans) / 상태 파일 / 세션 종료 청산은 VWAP 가상 러너와 같은 자리. warmup_source = 전일 봉
       (_load_prior_day_warmup), blocker = 봇 실보유 / 미체결 주문 종목. 다른 방식의 판정 · 주문 · 감시 슬롯은 무변경
@@ -1420,7 +1429,7 @@ from r002_strategy_core_shared import (
 from r036_rule_tick_priority import RuleTickPriority
 from r005_buy_conditions import (
     BuyContext, BuyDecision, BuyServices, BuyState, RiskState, check_buy_conditions, evaluate_entry_time_shadow, EDGE_BUY_CONDITIONS, VWAP_BUY_CONDITIONS,
-    max_positions_full,
+    VRM_BUY_CONDITIONS, max_positions_full,
 )
 from r006_sell_conditions import (
     SellContext, SellServices, SellState, evaluate_sell_conditions, auto_sell_mode, edge_exit_values, vwap_exit_values,
@@ -2001,6 +2010,7 @@ ORDER_HOLD_CHECK_SECONDS = 10.0
 ORDER_HOLD_WARN_SECONDS = 300.0
 STOP_ORDER_SETTLE_SECONDS = 40.0   # r003 stop: cancel the bot's open orders and wait for them (r020 / systemd kill after 90 s)
 _ORDER_BLOCKED = {"rt_cd": "1", "msg_cd": "R003HOLD", "msg1": "r003 order blocked (stopping / unresolved order of this symbol)"}
+_ORDER_DEADLINE = {"rt_cd": "1", "msg_cd": "R003DEADLINE", "msg1": "r003 order not sent (the signal's deadline passed)"}   # [2026-12-20]
 
 
 CCLD_URL = "/uapi/domestic-stock/v1/trading/inquire-daily-ccld"
@@ -3613,14 +3623,16 @@ def _make_vwap_paper_runner(date_str: str, live_on: bool | None = None):
         return None
 
 
-def _make_vrm_paper_runner(date_str: str, api=None):
-    """[2026-12-20] VWAP recovery momentum paper runner (r038) - None unless r001 VRM_ENABLED (or today's VRM paper positions are
-    still open: close-only). No orders; a failure only disables it."""
+def _make_vrm_paper_runner(date_str: str, api=None, vrm_live: dict | None = None):
+    """[2026-12-20] VWAP recovery momentum runner (r038) - None unless r001 VRM_ENABLED (or today's VRM paper positions are
+    still open: close-only). Paper: no orders. VRM_MODE live: vrm_live (_vrm_live_setup) says whether this run may place the real
+    orders - the runner hands its signals to _vrm_live_try_buy. A failure only disables it."""
     try:
         import r001_define_config as _cfg_vrm
         from r038_vwap_momentum import make_runner
         _vr = make_runner(_cfg_vrm, Path(LIVE_RUNTIME_DIR), date_str, log, CANDLE_CONFIRM_DELAY_SECONDS,
-                          quote_source=_krx_quote_for_paper)
+                          quote_source=_krx_quote_for_paper, live_ok=bool((vrm_live or {}).get("enabled")),
+                          live_why=str((vrm_live or {}).get("why") or ""))
         if _vr is not None:
             _vr.quote_source = _krx_quote_for_paper
             _vr.history_source = _MINUTE_HISTORY.get   # the day's bars from the open after a restart (no tick file)
@@ -3638,9 +3650,10 @@ def _make_vrm_paper_runner(date_str: str, api=None):
                 return None
             _vr.blocker = _block
             _vr.clock = datetime.now                  # (Codex round 2) the next-bar limit is checked at the order moment
+            _vr.live_exit_source = lambda _c: _bot_last_sell_today(api, _c)   # live mode re-entry wait
         return _vr
     except Exception as exc:
-        log(f"  [VRM PAPER   ] init failed: {exc}")
+        log(f"  {_vrm_tag()} init failed: {exc}")
         return None
 
 
@@ -6053,6 +6066,7 @@ class TradingAPI:
         (rt_cd 1) that the callers' existing failure handling cleans up; otherwise dsf.order_cash"""
         code = str(kwargs.get("pdno") or "").zfill(6)
         _strategy = str(self.__dict__.pop("_order_strategy", "") or "")   # [2026-11-25] set by the caller for this one order
+        _deadline = self.__dict__.pop("_order_deadline", None)   # [2026-12-20] a signal's last moment (VRM), None = no limit
         if not getattr(self, "stopping", False) and _stop_requested():
             self.stopping = True                  # a stop that arrived during the turn: no further order (A1)
         if (getattr(self, "stopping", False) or getattr(self, "holds_all", False)
@@ -6085,6 +6099,12 @@ class TradingAPI:
                 self._submit_intents.pop(iid, None)
                 log(f"  [ORDER BLOCK ] {_sym_label(code)} | r003 종료 요청 - 주문하지 않음")
                 return dict(_ORDER_BLOCKED)
+            # [2026-12-20] (Codex VRM live review 2) the record's save took the signal's last moment: not sent (a definite refusal)
+            if isinstance(_deadline, datetime) and _wall_now() >= _deadline:
+                self._submit_intents.pop(iid, None)
+                self.save_order_holds_if_changed(datetime.now().strftime("%Y%m%d"))
+                log(f"  [ORDER BLOCK ] {_sym_label(code)} | 신호 기한 {_deadline:%H:%M:%S} 지남 - 주문하지 않음")
+                return dict(_ORDER_DEADLINE)
             try:
                 res = dsf.order_cash(**kwargs)
             except Exception:
@@ -7640,7 +7660,7 @@ class TradingAPI:
             log(f"  [BUY ERROR   ] {_sym_label(code)} | {exc}")
             return None
 
-    def place_buy_order(self, code: str, price: float, qty: int, now: datetime, nxt_tradeable: bool, session: str, buy_detail: str = "", code_name: str = "", pyramid: bool = False, strategy: str = "") -> bool:
+    def place_buy_order(self, code: str, price: float, qty: int, now: datetime, nxt_tradeable: bool, session: str, buy_detail: str = "", code_name: str = "", pyramid: bool = False, strategy: str = "", deadline: datetime | None = None) -> bool:
         """strategy "edge" ([2026-11-25] Edge AI live): one limit order at the best ask on KRX, at most EDGE_LIVE_ORDER_KRW at that
         price, no split and no reprice; the limits are checked once more here and the day's entry is on disk before the order."""
         norm_code = str(code).zfill(6)
@@ -7729,6 +7749,10 @@ class TradingAPI:
             # [2026-12-07 Codex] an NXT order checks its own window again (08:39:59 pass + a slow save -> 08:40 is not 14:30)
             if not _closed and nxt_pre and not _vwap_nxt_entry_now(strategy, _wall_now(), nxt_tradeable):
                 _closed = "ENTRY_WINDOW_CLOSED_NXT 창"
+            # [2026-12-20] (Codex VRM live review 1) a signal with its own last moment (VWAP recovery momentum: its next bar) -
+            # checked here, right before the broker call (None = no such limit: every other caller)
+            if not _closed and deadline is not None and _wall_now() >= deadline:
+                _closed = f"SIGNAL_DEADLINE_신호 기한 {deadline:%H:%M:%S}"
             if _closed:   # [Codex 9th] the lookups / the save ran past the entry window
                 _eday["entries"] = max(0, int(_eday.get("entries", 0)) - 1)
                 self._save_fills(now)
@@ -7766,10 +7790,12 @@ class TradingAPI:
                 ord_dvsn, ord_unpr, log_price, is_market_order = "00", str(limit_price), limit_price, False
 
             self._order_strategy = strategy
+            self._order_deadline = deadline       # [2026-12-20] (Codex VRM live review 2) checked again right before the broker call
             try:
                 order_result = self._submit_buy_order_cash(code, leg_qty, ord_dvsn, ord_unpr, exchange, log_price)
             finally:
                 self._order_strategy = ""
+                self._order_deadline = None
             if order_result is None:
                 _answer_unknown = True
                 continue
@@ -8295,6 +8321,8 @@ def side_live_exits_off(side: str) -> bool:
     import r001_define_config as _c
     if side == r023.VWAP:
         on = bool(getattr(_c, "VWAP_TRADE_LIVE_ORDERS", False)) and str(getattr(_c, "VWAP_TRADE_MODE", "off")).lower() == "paper"
+        # [2026-12-20] VWAP recovery momentum live buys into the VWAP book: its holdings keep their exits while it is set to live
+        on = on or _vrm_live_switch_on()
         keep = bool(getattr(_c, "VWAP_LIVE_EXIT_WHEN_OFF", True))
     else:
         # this module's names, as _edge_live_config_ok reads them (TRADING_STRATEGY_MODE=edge: the Edge AI trade IS the real trade)
@@ -8314,6 +8342,232 @@ def rule_off_holds() -> bool:
 
 def _held_note(side: str) -> str:
     return "청산 안 함 - 직접 관리" if side_live_exits_off(side) else "청산은 계속"
+
+
+def _vrm_tag(runner=None) -> str:
+    """(Codex VRM live review 15) the VRM log tag of an r003 line: the runner's own (live / paper), else the live switch (setting)"""
+    tag = getattr(runner, "tag", None) if runner is not None else None
+    if isinstance(tag, str) and tag:
+        return tag
+    try:
+        return "[VRM LIVE    ]" if _vrm_live_switch_on() else "[VRM PAPER   ]"
+    except Exception:
+        return "[VRM PAPER   ]"
+
+
+def _vrm_live_switch_on() -> bool:
+    """[2026-12-20] r001 VRM_ENABLED True and VRM_MODE "live" (the setting; whether this run may order: _vrm_live_setup)"""
+    import r001_define_config as _c
+    # (Codex VRM live review 5) the exact string only, like r016 validate_vrm and the app ("LIVE" / " live " = not live)
+    return getattr(_c, "VRM_ENABLED", False) is True and getattr(_c, "VRM_MODE", "paper") == "live"
+
+
+def _vrm_live_config_ok() -> tuple[bool, str]:
+    """[2026-12-20] (user, the VWAP live book / limits shared) new VWAP recovery momentum live buys allowed by the settings, why not:
+    VRM live switch, the normal mode, the VWAP sell mode all (its exits sell what it buys), VWAP_LIVE_* limits > 0, a stop loss
+    (r038 stop_loss_ready). The VWAP live switch itself is not needed."""
+    import r001_define_config as _c
+    if not _vrm_live_switch_on():
+        return False, "VRM_ENABLED / VRM_MODE live 아님"
+    if str(TRADING_STRATEGY_MODE).lower() != "normal":
+        return False, f"TRADING_STRATEGY_MODE={TRADING_STRATEGY_MODE} (normal 에서만)"
+    _vsell = _side_sell_mode("vwap")
+    if _vsell != "all":
+        return False, f"VWAP_AUTO_SELL_MODE={_vsell} (all 일 때만 새로 산다)"
+    sp = _side_spec(r023.VWAP)
+    if min(sp.order_krw, sp.max_positions, sp.max_entries, sp.daily_loss) <= 0:
+        return False, "VWAP_LIVE_* 한도 값이 0 이하"
+    try:
+        from r038_vwap_momentum import stop_loss_ready
+        ok, why = stop_loss_ready(_c)
+    except Exception as exc:
+        ok, why = False, f"{type(exc).__name__}: {exc}"
+    if not ok:
+        return False, f"손절 없음 ({why})"
+    return True, ""
+
+
+def _vrm_live_setup(api: TradingAPI) -> dict:
+    """[2026-12-20] the run's VWAP recovery momentum live state: on / off, why, and its own per-bar state (not the VWAP one)"""
+    ok, why = _vrm_live_config_ok()
+    # (Codex VRM live review 14) "off" = the VRM switches are off; a live switch refused by the strategy mode / settings is "config"
+    refused = "" if ok else ("off" if not _vrm_live_switch_on() else "config")
+    if ok and api.dry_run:
+        ok, why, refused = False, "dry-run", "dry_run"
+    if ok and (getattr(api, "_fills", None) is None or getattr(api, "_fills_broken", False)):
+        ok, why, refused = False, "체결 장부 없음 / 손상", "fills_ledger"
+    if _vrm_live_switch_on():
+        sp = _side_spec(r023.VWAP)
+        log(f"  [VRM LIVE    ] 신규 매수 {'켜짐' if ok else '꺼짐'}" + (f" ({why})" if why else "")
+            + (f" | VWAP 실전 장부 · 한도 공유: 1회 {sp.order_krw:,.0f}원 동시 {sp.max_positions} 하루 {sp.max_entries}회 "
+               f"손실 한도 {sp.daily_loss:,.0f}원" if ok else ""))
+    return {"enabled": ok, "why": why, "refused": refused, "confirm": {}, "age": {}, "signal_bar": {}}
+
+
+def _vrm_live_report(vrm_live: dict, runner) -> dict:
+    """[2026-12-20] (Codex VRM live review 1) r003_running.json live_orders.vrm / vrm_refused: true only when the runner really
+    started in live mode (an init failure / refusal of r038 = "runner")"""
+    on = bool((vrm_live or {}).get("enabled"))
+    if on and not (runner is not None and getattr(runner, "live", False)):
+        return {"vrm": False, "vrm_refused": "runner"}
+    # (Codex VRM live review 3) the runner refuses every live signal after a signal-record problem: not shown as live
+    if on and (getattr(runner, "record_broken", "") or getattr(runner, "restore_problem", "")):
+        return {"vrm": False, "vrm_refused": "record"}
+    return {"vrm": on, "vrm_refused": "" if on else str((vrm_live or {}).get("refused") or "")}
+
+
+def _vrm_live_report_refresh(vrm_live: dict, runner) -> None:
+    """(Codex VRM live review 3) a record failure during the run (r038 record_broken) turns live_orders.vrm off for the
+    snapshot (r003_running.json) - the app no longer shows the real orders as running"""
+    try:
+        if _RUN_LIVE_ORDERS.get("vrm"):
+            rep = _vrm_live_report(vrm_live, runner)
+            if not rep.get("vrm"):
+                _vrm_live_report_apply(rep)
+    except Exception:
+        pass
+
+
+def _vrm_live_report_apply(rep: dict) -> None:
+    """(Codex VRM live review 4) a changed VRM report is written at once: r003_running.json + r003_last_run.json (the snapshot
+    is otherwise written only at the start; a failed write is retried each turn by _retry_running_snapshot)"""
+    if all(_RUN_LIVE_ORDERS.get(k) == v for k, v in rep.items()):
+        return
+    _RUN_LIVE_ORDERS.update(**rep)
+    if _RUN_SNAPSHOT.get("args"):
+        _write_running_snapshot(**_RUN_SNAPSHOT["args"])
+
+
+_RECOVERED_SELL_SEEN: dict = {}  # (Codex VRM live review 39) registry key -> the first time a sell with no known time was seen
+
+
+def _bot_last_sell_today(api, code, now: datetime | None = None) -> "pd.Timestamp | None":
+    """[2026-12-20] the last sell order the bot placed on the symbol today (r023 registry "at"), None = none / unknown.
+    (Codex VRM live review 38) an order recovered after a restart (_register_hold_orders) has no "at": its latest fill / end time
+    today (last_change), else - a sell of today whose time is not known - the first time this process saw it (kept per order:
+    the re-entry wait runs once from the restart, the safe side, and then ends)"""
+    try:
+        st = getattr(api, "_fills", None) if api is not None else None
+        if not isinstance(st, dict):
+            return None
+        now = now or datetime.now()
+        norm, today, today_c = str(code).zfill(6), now.strftime("%Y-%m-%d"), now.strftime("%Y%m%d")
+        best = None
+        for key, rec in (st.get("registry") or {}).items():
+            if not isinstance(rec, dict) or rec.get("side") != "sell" or rec.get("code") != norm:
+                continue
+            at = str(rec.get("at") or "")
+            if at:
+                if not at.startswith(today):
+                    continue
+                t = pd.Timestamp(at)
+            else:
+                lc = str(rec.get("last_change") or "")
+                if lc.startswith(today):
+                    t = pd.Timestamp(lc)
+                elif str(key).split(":", 1)[0].strip() == today_c:
+                    t = _RECOVERED_SELL_SEEN.setdefault(str(key), pd.Timestamp(now))
+                else:
+                    continue
+            if best is None or t > best:
+                best = t
+        return best
+    except Exception:
+        return None
+
+
+def _vrm_live_try_buy(api: TradingAPI, vrm_live: dict, vrm_runner, code: str, name: str, symbol_label: str,
+                      current_dt: datetime, nxt_tradeable: bool, price, price_source: str, bar_time, buy_frame, cross_info,
+                      traded_today: set, hard_stop_today_codes: set, gap_blocked_codes: set, tick_nofile_logged: set, risk,
+                      buy_services) -> bool:
+    """[2026-12-20] (user, decision: the VWAP live limits shared) the real buy of a VWAP recovery momentum signal r038 handed
+    over for this symbol (take_live_signal: once, within its next bar). A VWAP live order: the VWAP live book / limits
+    (edge_live_block_reason "vwap") / order cap, r005 VRM_BUY_CONDITIONS (the shared safety, quantity, price and book checks of
+    the VWAP live buy + the VRM signal) - the VWAP live signal state and its trace are not touched. Every outcome goes back to the
+    runner (live_result: log + the VRM timeline)."""
+    if not vrm_live.get("enabled") or vrm_runner is None or not getattr(vrm_runner, "live", False):
+        return False
+    norm = str(code).zfill(6)
+    sig = vrm_runner.take_live_signal(norm, _wall_now())
+    if sig is None:
+        _vrm_live_report_refresh(vrm_live, vrm_runner)
+        return False
+    strategy = r023.VWAP
+    _sp = _side_spec(strategy)
+
+    def _done(stage: str, why: str = "") -> bool:
+        vrm_runner.live_result(norm, _wall_now(), sig, stage, why)
+        _vrm_live_report_refresh(vrm_live, vrm_runner)
+        return stage == "live_ordered"
+
+    # (Codex VRM live review 7) no order without a real deadline: a missing / NaT / tz-aware one would skip every deadline check
+    _deadline = sig.get("deadline")
+    if (not isinstance(_deadline, datetime) or pd.isna(_deadline) or _deadline.tzinfo is not None):
+        return _done("live_refused", f"신호 기한 없음 / 잘못됨 ({_deadline!r:.40})")
+
+    if not is_regular_session(current_dt):
+        return _done("live_refused", "정규장 아님")
+    if api.is_edge_symbol(code) or api.has_pending_order(norm):
+        return _done("live_refused", "다른 방식이 보유 / 주문 중")
+    _flow_waits = getattr(api, "buy_flow_waits", None)
+    if isinstance(_flow_waits, dict) and norm in _flow_waits:
+        return _done("live_refused", "규칙 매수 체결 흐름 대기 중")
+    if price is None or price <= 0 or price_source not in ("live", "cached_live"):
+        return _done("live_refused", f"실시간 가격 없음 ({price_source})")
+    _cap = side_share_over_cap(strategy, price)
+    if _cap is not None:
+        return _done("live_refused", f"1주 가격 {float(price):,.0f}원 > 1회 한도 {_cap:,.0f}원")
+    why = api.edge_live_block_reason(norm, current_dt, strategy)
+    if why:
+        return _done("live_refused", f"VWAP 실전 한도 / 상태: {why}")
+    try:
+        from r011_edge_ai import is_fund_product
+        if _sp.exclude_funds and is_fund_product(name):
+            return _done("live_refused", "펀드 / ETF 제외")
+    except Exception as exc:
+        return _done("live_refused", f"펀드 확인 오류: {exc}")
+    import dataclasses as _dc
+    _msgs: list = []
+    ctx = BuyContext(
+        code=code, symbol_label=symbol_label, current_dt=current_dt, nxt_tradeable=nxt_tradeable,
+        price=price, price_source=price_source, bar_time=bar_time, buy_frame=buy_frame,
+        cross_info=cross_info, config=SHARED_STRATEGY_CONFIG, api=api,
+        state=BuyState(
+            buy_confirm_state=vrm_live["confirm"], buy_trigger_age_state=vrm_live["age"],
+            signal_buy_bar=vrm_live["signal_bar"],
+            hard_stop_today_codes=hard_stop_today_codes, gap_blocked_codes=gap_blocked_codes,
+            traded_today=traded_today, tick_nofile_logged=tick_nofile_logged,
+        ),
+        risk=risk, services=_dc.replace(buy_services, log=_msgs.append,
+                                       is_new_entry_allowed=lambda n, x: is_new_entry_allowed(n, x, strategy)),
+        trigger_info={"vrm": sig},
+    )
+    _decision = check_buy_conditions(ctx, VRM_BUY_CONDITIONS)
+    if not _decision.approved:
+        _f = _decision.failed
+        _last = next((str(m) for m in reversed(_msgs) if str(m).strip()), "")
+        return _done("live_refused", f"_{int(getattr(_f, 'no', 0) or 0):03d} {getattr(_f, 'title', '')}"
+                                     + (f" | {_last.strip()[:100]}" if _last else ""))
+    if _wall_now() >= _deadline:   # (Codex live review 1) the checks took the time
+        traded_today.discard(norm)
+        api.live_state["traded_today"] = traded_today
+        return _done("live_late", f"조건 확인 중 신호 기한 {_deadline:%H:%M:%S} 지남")
+    # (Codex live review 1) counted and written BEFORE the order: a crash / lost answer never frees a buy of the day
+    if not vrm_runner.live_reserve(norm, _wall_now(), sig):
+        traded_today.discard(norm)
+        api.live_state["traded_today"] = traded_today
+        return _done("live_refused", "VRM 매수 예약 기록 실패 - 실전 신규 매수 멈춤")
+    log(f"  [VRM LIVE    ] {symbol_label} | 매수 신호 {sig.get('bar')} | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
+    if api.place_buy_order(code, price, ctx.qty, current_dt, nxt_tradeable, ctx.session,
+                           buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy,
+                           deadline=_deadline):
+        return _done("live_ordered", f"{ctx.qty}주 이하 · 상한 {_sp.order_krw:,.0f}원")
+    traded_today.discard(norm)                    # the reservation of _025 is released
+    api.live_state["traded_today"] = traded_today
+    # (Codex live review 1) an answer that became an order hold (empty / lost) may be at the broker: the VRM buy stays counted
+    if norm in (getattr(api, "order_holds", None) or {}):
+        return _done("live_unknown", "브로커 응답 불명 - 주문 보류(A2), 1회로 셈")
+    return _done("live_refused", "주문 접수 안 됨")
 
 
 def _vwap_live_setup(api: TradingAPI) -> dict:
@@ -9745,13 +9999,15 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     edge_live = _edge_live_setup(api)             # [2026-11-25] Edge AI live orders beside the rule strategy
     vwap_live = _vwap_live_setup(api)             # [2026-11-27] VWAP trade live orders beside the rule strategy
     # [2026-12-13] (Codex review) what really runs, for the app (r003_running.json "live_orders" - rewritten now)
+    vrm_live = _vrm_live_setup(api)               # [2026-12-20] VWAP recovery momentum live orders (VWAP live book / limits)
+    # [2026-12-20] (Codex VRM live review 1) the runner before the report: live only when it really started in live mode
+    vrm_paper = _make_vrm_paper_runner(date_str, api, vrm_live)   # [2026-12-20] VWAP recovery momentum (r038), paper or live
     _RUN_LIVE_ORDERS.update(edge=bool(edge_live.get("enabled")), vwap=bool(vwap_live.get("enabled")),
-                            vwap_refused=str(vwap_live.get("refused") or ""))
+                            vwap_refused=str(vwap_live.get("refused") or ""), **_vrm_live_report(vrm_live, vrm_paper))
     _write_running_snapshot(dry_run=effective_dry, env_dv=effective_env, watch_file=watch_file, code_count=len(watch_map))
     # [2026-11-27] VWAP trade, paper (r029) - None unless VWAP_TRADE_MODE == "paper". [2026-12-13 Codex] after vwap_live: real VWAP
     # orders refused by this run (dry-run / fills ledger) -> the paper book buys (가상 or 실전 by what really runs)
     vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))
-    vrm_paper = _make_vrm_paper_runner(date_str, api)   # [2026-12-20] VWAP recovery momentum, paper only (r038)
 
     _vw_paper_at: dict[str, datetime] = {}
     _vw_paper_wall: dict[str, datetime] = {}   # [2026-12-08 Codex] wall clock of each symbol's last paper step (stale deferred steps)
@@ -10014,7 +10270,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             _EDGE_SCORER_RUNNER = edge_only
             rule_paper = _make_rule_paper_runner(date_str)   # [2026-12-11] Rule paper state is per day
             vwap_paper = _make_vwap_paper_runner(date_str, live_on=bool(vwap_live.get("enabled")))   # [2026-11-27] per day
-            vrm_paper = _make_vrm_paper_runner(date_str, api)   # [2026-12-20] per day
+            vrm_paper = _make_vrm_paper_runner(date_str, api, vrm_live)   # [2026-12-20] per day
+            _vrm_live_report_apply(_vrm_live_report(vrm_live, vrm_paper))   # (Codex VRM live review 1, 4) what the new day runs, written
             if exit_shadow is not None:  # [2026-11-15] previous day's open virtual copies end as INCOMPLETE
                 try:
                     exit_shadow.close(finalize_reason="DATE_CHANGE", timeout_s=0)  # never blocks the loop
@@ -10084,7 +10341,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     vrm_paper.session_close(datetime.now(), final=True, wait_s=0.0)
                     vrm_paper.write_status(datetime.now(), force=True)
                 except Exception as exc:
-                    log(f"  [VRM PAPER   ] final session close error: {exc}")
+                    log(f"  {_vrm_tag(vrm_paper)} final session close error: {exc}")
+                finally:   # (Codex VRM live review 44) a record failure while closing: live_orders.vrm off (running + last run)
+                    _vrm_live_report_refresh(vrm_live, vrm_paper)
             if rule_paper is not None:               # [2026-12-11] close open rule paper positions on day end
                 try:
                     rule_paper.session_close(datetime.now(), final=True)
@@ -10142,7 +10401,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 try:
                     vrm_paper.session_close(datetime.now())
                 except Exception as exc:
-                    log(f"  [VRM PAPER   ] session close error: {exc}")
+                    log(f"  {_vrm_tag(vrm_paper)} session close error: {exc}")
+                finally:   # (Codex VRM live review 44)
+                    _vrm_live_report_refresh(vrm_live, vrm_paper)
             if rule_paper is not None:
                 try:
                     rule_paper.session_close(datetime.now())
@@ -10615,6 +10876,13 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 ):
                     _vwap_paper_feed(code, name, current_dt, nxt_tradeable, price)   # [2026-12-07] one place (session / J checks there)
 
+                # [2026-12-20] (Codex VRM live review 4) a live signal belongs to the turn that made it: one left from the symbol's
+                # last turn ends here, before anything this turn can fail (the frame fetch below)
+                if vrm_paper is not None:
+                    try:
+                        vrm_paper.end_turn(code, current_dt)
+                    except Exception as exc:
+                        log(f"  {_vrm_tag(vrm_paper)} {symbol_label} turn end error: {exc}")
                 # [2026-12-20] VWAP recovery momentum, paper (r038, no orders) - regular session, live price only
                 if (
                     vrm_paper is not None and is_regular_session(current_dt)
@@ -10623,8 +10891,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     try:
                         _vrm_f1 = _get_or_refresh_1min_frame(code, current_dt, nxt_tradeable, frame_cache_1min, frame_last_refresh_at_1min)
                         vrm_paper.on_symbol(code, name, current_dt, _vrm_f1, float(price))
+                        # (Codex VRM live review 5) a signal-record failure in this step (r038 record_broken) is reported now,
+                        # whether or not the order slot is reached
+                        _vrm_live_report_refresh(vrm_live, vrm_paper)
                     except Exception as exc:
-                        log(f"  [VRM PAPER   ] {symbol_label} error: {exc}")
+                        log(f"  {_vrm_tag(vrm_paper)} {symbol_label} error: {exc}")
 
                 # [2026-11-15] Adaptive exit SHADOW (r026, no orders) - held bot positions, real-time price only
                 if (
@@ -10811,6 +11082,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                 risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min, strategy=r023.VWAP)
                             except Exception as exc:
                                 log(f"  [EDGE LIVE   ] {symbol_label} buy error: {exc}")
+                            # [2026-12-20] VWAP recovery momentum live: the signal r038 handed over this turn (VWAP live book)
+                            try:
+                                _vrm_live_try_buy(
+                                api, vrm_live, vrm_paper, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source,
+                                bar_time, buy_frame, cross_info, traded_today, hard_stop_today_codes, gap_blocked_codes,
+                                tick_nofile_logged, risk, buy_services)
+                            except Exception as exc:
+                                log(f"  [VRM LIVE    ] {symbol_label} buy error: {exc}")
                         if _buy_decision.approved:
                             # 모든 조건 통과 - _024가 traded_today/signal_buy_bar를 '예약'해 둔 상태다.
                             buy_reason, prev_bar, qty = buy_ctx.buy_reason, buy_ctx.prev_bar, buy_ctx.qty
@@ -10861,6 +11140,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                     risk, buy_services, frame_cache_1min, frame_last_refresh_at_1min, strategy=r023.VWAP)
                                 except Exception as exc:
                                     log(f"  [EDGE LIVE   ] {symbol_label} buy error: {exc}")
+                                # [2026-12-20] (Codex VRM live review 1) VWAP recovery momentum live here too
+                                try:
+                                    _vrm_live_try_buy(
+                                    api, vrm_live, vrm_paper, code, name, symbol_label, current_dt, nxt_tradeable, price, price_source,
+                                    bar_time, buy_frame, cross_info, traded_today, hard_stop_today_codes, gap_blocked_codes,
+                                    tick_nofile_logged, risk, buy_services)
+                                except Exception as exc:
+                                    log(f"  [VRM LIVE    ] {symbol_label} buy error: {exc}")
                                 continue
                             # [2026-12-02 Codex round 3] the symbol's look took API time: the entry window / session is checked once
                             # more on the wall clock right before the order (a look started at 15:19:58 must not order in the auction)
@@ -10940,7 +11227,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 try:
                     vrm_paper.poll_orphans(getattr(vrm_paper, "tick_feed", None), datetime.now(), eo_turn_at)
                 except Exception as exc:
-                    log(f"  [VRM PAPER   ] orphan poll error: {exc}")
+                    log(f"  {_vrm_tag(vrm_paper)} orphan poll error: {exc}")
+                finally:   # (Codex VRM live review 44) an exit's record failure: live_orders.vrm off now
+                    _vrm_live_report_refresh(vrm_live, vrm_paper)
                 vrm_paper.write_status(datetime.now())
 
             # [2026-12-11] Rule paper: orphan stops + status file

@@ -54,6 +54,12 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 
 Update log:
 - [2026-12-20] type=feat owner=claude
+    summary: (사용자 "VWAP 회복 모멘텀 실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) validate_vrm 이 VRM_MODE "live" 도 받음
+      ("paper" / "live" 외 거절, 켜기는 손절 확인 그대로). r003_last_run.json live_orders 에 vrm / vrm_refused 도 전달.
+      꺼진 상태에서 VRM_ENABLED true 만 보내면 저장된 VRM_MODE 가 live 일 때 거절 (옛 앱의 '가상으로 켜기' 가 실전이 되지 않게)
+    impact: 설정만 - 실주문은 VRM_ENABLED True + VRM_MODE live + r003 재시작 때
+    compatibility: backward-compatible
+- [2026-12-20] type=feat owner=claude
     summary: (사용자 2026-12-20) VWAP 회복 모멘텀 r001 VRM_* 키 검사 validate_vrm - 범위, 하한 < 상한, VRM_START / END HHMM
       (0905~1520), VRM_MODE 는 paper 만, VRM_ENABLED true 는 VWAP 매도 설정에 손절이 있을 때만 (r038 stop_loss_ready)
     impact: 설정 저장 검사만
@@ -885,8 +891,9 @@ def validate_vrm(accepted: dict, overrides: dict) -> dict:
             v = accepted[key]
             if not isinstance(v, str) or not _hhmm_ok(v) or not VRM_WINDOW[0] <= v.replace(":", "") <= VRM_WINDOW[1]:
                 rejected[key] = f"HHMM between {VRM_WINDOW[0]} and {VRM_WINDOW[1]}"
-    if "VRM_MODE" in accepted and str(accepted["VRM_MODE"]).strip().lower() != "paper":
-        rejected["VRM_MODE"] = "only 'paper' exists - real orders of VWAP recovery momentum are not built (user approval first)"
+    # [2026-12-20] (user) "live" = real orders through the VWAP live book / limits (r003 _vrm_live_try_buy)
+    if "VRM_MODE" in accepted and (not isinstance(accepted["VRM_MODE"], str) or accepted["VRM_MODE"] not in ("paper", "live")):
+        rejected["VRM_MODE"] = "'paper' or 'live'"
     if "VRM_ENABLED" in accepted and not isinstance(accepted["VRM_ENABLED"], bool):
         rejected["VRM_ENABLED"] = "true or false"
     for lo_k, hi_k in (("VRM_VWAP_GAP_MIN", "VRM_VWAP_GAP_MAX"), ("VRM_RSI_MIN", "VRM_RSI_MAX"), ("VRM_START", "VRM_END")):
@@ -923,6 +930,13 @@ def validate_vrm(accepted: dict, overrides: dict) -> dict:
         if not ok:
             for k in touched:
                 rejected[k] = f"VWAP recovery momentum needs a stop loss in the VWAP sell settings - {why}"
+    # [2026-12-20] (Codex VRM live review 2) switching the method on never starts real orders by itself: an older app sends
+    # VRM_ENABLED alone for "가상으로 켜기" - a stored VRM_MODE live then needs VRM_MODE in the same request
+    if kept.get("VRM_ENABLED") is True and "VRM_MODE" not in kept and "VRM_ENABLED" not in rejected:
+        was_on = overrides.get("VRM_ENABLED", base_value("VRM_ENABLED")) is True
+        if not was_on and str(eff_kept("VRM_MODE")).strip().lower() == "live":
+            rejected["VRM_ENABLED"] = ("VRM_MODE is 'live': turning VWAP recovery momentum on needs VRM_MODE in the same request "
+                                       "(paper or live) - real orders are never switched on by VRM_ENABLED alone")
     return rejected
 
 
@@ -1093,7 +1107,8 @@ def read_last_run(paths: ControlPaths) -> dict | None:
     return {"pid": data["pid"] if isinstance(data.get("pid"), int) else None,
             "started_at": data["started_at"] if isinstance(data.get("started_at"), str) else None,
             "dry_run": bool(data.get("dry_run")),
-            "live_orders": {k: v for k, v in lo.items() if k in ("edge", "vwap", "vwap_refused") and isinstance(v, (bool, str))}}
+            "live_orders": {k: v for k, v in lo.items() if k in ("edge", "vwap", "vwap_refused", "vrm", "vrm_refused")
+                            and isinstance(v, (bool, str))}}
 
 
 def desired_overrides(paths: ControlPaths) -> tuple[dict, dict]:
