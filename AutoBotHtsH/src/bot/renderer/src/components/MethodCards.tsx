@@ -34,6 +34,7 @@ import { ruleVariantOf, type PaperModeState } from '../../../shared/paper';
 import type { ControlState } from '../../../shared/control';
 import type { UnitInfo, UnitKey } from '../../../shared/methodUnits';
 import type { TradeStrategy } from '../../../shared/strategy';
+import { vrmLiveSet, vwapExitClause } from '../../../shared/vrm';
 
 const METHOD_KO: Record<TradeStrategy, string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 const PAIR: Record<TradeStrategy, [UnitKey, UnitKey]> = { rule: ['rule_normal', 'rule_ext'], edge: ['edge_paper', 'edge_live'], vwap: ['vwap_paper', 'vwap_live'] };
@@ -200,15 +201,30 @@ export function methodCardMode(p: { method: TradeStrategy; units: UnitInfo[]; bo
  *  paperExit = its paper book closes its holdings (METHOD_OFF_HOLDS false). The running bot's values while it runs (`running`),
  *  else the stored ones; null = not read / not reported / an older server (nothing is claimed) */
 export function offHoldings(
-  c: Pick<ControlState, 'offHolds' | 'exitWhenOff' | 'status'>, m: TradeStrategy, running: boolean,
-): { realExit: boolean | null; paperExit: boolean | null; dry: boolean } {
+  c: Pick<ControlState, 'offHolds' | 'exitWhenOff' | 'status'> & Partial<Pick<ControlState, 'vrm' | 'strategySell'>>, m: TradeStrategy, running: boolean,
+): { realExit: boolean | null; paperExit: boolean | null; dry: boolean; sellMode: string | null; method: TradeStrategy } {
   const v = (s: PaperModeState | undefined): string | null => (!s ? null : running ? s.running : s.effective); // bot-running-read: a mode value, not the status
   const oh = v(c.offHolds);
   const keep = oh === null ? null : oh !== 'false';
   const ex = m === 'rule' ? null : v(c.exitWhenOff?.[m]);
-  const realExit = m === 'rule' ? (keep === null ? null : !keep) : ex === null ? null : ex === 'true';
+  // [2026-12-20] (Codex VRM live review 1) VWAP 회복 모멘텀 set to live buys into the VWAP live book: r003 keeps its exits
+  // (Codex VRM live review 11) the running snapshot's live_orders.vrm true wins over the running settings
+  const vrmLive = m === 'vwap' ? vrmLiveSet(c.vrm, running, c.status?.snapshot?.live_orders) : false;
+  // (Codex VRM live review 2) VRM's state not known while the VWAP exits would be off: nothing is claimed
+  const realExit = m === 'rule' ? (keep === null ? null : !keep) : vrmLive === true ? true : ex === null ? null : ex === 'true' ? true : vrmLive === null ? null : false;
   const dry = running ? c.status?.dry_run === true : c.status?.desired?.dry_run === true;
-  return { realExit, paperExit: keep === null ? null : !keep, dry };
+  // (Codex VRM live review 26) the method's own sell mode (all / stop_only / off): what the real-holdings exits actually do
+  const sellMode = v(c.strategySell?.[m]?.mode ?? undefined);
+  return { realExit, paperExit: keep === null ? null : !keep, dry, sellMode, method: m };
+}
+
+/** (Codex VRM live review 26 / 27) the real holdings' exits in short, by the method's sell mode (all = the full exits; VWAP with the
+ *  mode not read = nothing promised - VRM live keeps its exits on; the other methods as before) */
+function realSellKo(sellMode: string | null, m?: TradeStrategy): string {
+  if (sellMode === 'off') return '실전 보유분 매도 안 함 (매도 설정 끔)';
+  if (sellMode === 'stop_only') return '실전 보유분은 순손실 손절만 실제 주문';
+  if (sellMode === null && m === 'vwap') return '실전 보유분은 매도 설정대로 (설정 확인 안 됨)';
+  return '실전 보유분은 실제 주문으로 청산';
 }
 
 /** the OFF banner's line from offHoldings */
@@ -216,21 +232,25 @@ export function offHoldingsKo(h: ReturnType<typeof offHoldings>): string {
   const { realExit, paperExit, dry } = h;
   if (realExit === null || paperExit === null) return '신규 매수 안 함 · 보유분 처리는 확인 안 됨';
   if (!realExit && !paperExit) return '신규 매수도, 보유분 매도도 하지 않음';
-  const real = !realExit ? '실전 보유분 매도 안 함' : dry ? '실전 보유분 청산 주문 없음 (dry-run)' : '실전 보유분은 실제 주문으로 청산';
+  const real = !realExit ? '실전 보유분 매도 안 함' : dry ? '실전 보유분 청산 주문 없음 (dry-run)' : realSellKo(h.sellMode, h.method);
   return `신규 매수 안 함 · ${real} · ${paperExit ? '가상 보유분은 청산 기준으로 정리' : '가상 보유분은 그대로'}`;
 }
 
 /** [2026-12-13, Codex review 4] the note under an OFF switch (the stored settings - the switch changes only while the bot is stopped);
  *  (review 5) the next start's dry-run sends no exit order either, as the banner says */
-export function offHoldNote(h: ReturnType<typeof offHoldings>): string {
+export function offHoldNote(h: ReturnType<typeof offHoldings>, m?: TradeStrategy): string {
   if (h.realExit === null) return '보유분 처리는 서버 설정을 확인하지 못했습니다.';
   if (!h.realExit) return '실전 보유분은 직접 관리하세요.';
-  return h.dry ? '실전 보유분 청산 주문도 나가지 않습니다 (다음 시작 dry-run).' : '실전 보유분은 봇이 청산 기준으로 매도합니다.';
+  if (h.dry) return '실전 보유분 청산 주문도 나가지 않습니다 (다음 시작 dry-run).';
+  // (Codex VRM live review 26) the sell mode decides what the exits do: VWAP's own sentence, else the short form
+  if (m === 'vwap' && h.sellMode !== 'all') return `실전 보유분은 ${vwapExitClause(h.sellMode)}`;
+  if (h.sellMode === 'off' || h.sellMode === 'stop_only') return `${realSellKo(h.sellMode)}.`;
+  return '실전 보유분은 봇이 청산 기준으로 매도합니다.';
 }
 
 /** [2026-12-13, Codex review 4] the card's banner input from the units and the control state - the card and the tests use this one
  *  path (the running bot's 조건값 / 후보 기록만 / holdings settings while it runs, else the stored ones) */
-export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; botRunning: boolean | null; control: Pick<ControlState, 'paperLogOnly' | 'offHolds' | 'exitWhenOff' | 'status'> & Partial<Pick<ControlState, 'ruleVariant'>> }): Parameters<typeof methodCardBanner>[0] | null {
+export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; botRunning: boolean | null; control: Pick<ControlState, 'paperLogOnly' | 'offHolds' | 'exitWhenOff' | 'status'> & Partial<Pick<ControlState, 'ruleVariant' | 'vrm' | 'strategySell'>> }): Parameters<typeof methodCardBanner>[0] | null {
   const { method: m, units, botRunning, control } = p;
   const [ka, kb] = PAIR[m];
   const ua = units.find((u) => u.key === ka);
@@ -267,7 +287,7 @@ export function methodBannerArgs(p: { method: TradeStrategy; units: UnitInfo[]; 
     lastRun: cm.lastRun,
     idleWhy: cm.idleWhy,
     offSub: offHoldingsKo(h),
-    ...(h.realExit === true && !h.dry ? { paperNote: ' · 실전 보유분은 실제 주문으로 청산' } : {}),
+    ...(h.realExit === true && !h.dry ? { paperNote: ` · ${realSellKo(h.sellMode, m)}` } : {}),
     ...(m === 'rule' && running && !!control.ruleVariant && control.ruleVariant.running === null ? { variantUnknown: true } : {}),
   };
 }
@@ -343,13 +363,15 @@ export function optionLockNotes({ method, ruleMode, rulePaper, ruleLive, pick, t
   return [...new Set(pairs.filter(([, why]) => !!why).map(([label, why]) => `${label} 선택 불가 · ${why}`))];
 }
 
-export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: {
+export function MethodCards({ units, botRunning, disabled, modeLock, setUnit, extra }: {
   units: UnitInfo[];
   botRunning: boolean | null;
   /** busy / not connected / another switch running */
   disabled: boolean;
   modeLock: (u: UnitInfo) => string;
   setUnit: (u: UnitInfo, on: boolean) => void;
+  /** [2026-12-20] cards after the three methods (the VWAP 회복 모멘텀 card, VrmBoardCard) */
+  extra?: ReactNode;
 }) {
   const control = useStore((s) => s.control);
   const lock = methodLock(botRunning);
@@ -387,7 +409,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
     const banner = methodCardBanner(args);
     // (Codex review 4) the note under an OFF switch: what the bot does with the real holdings (the stored settings - the switch
     // changes only while the bot is stopped)
-    const holdNote = offHoldNote(offHoldings(control, m, false));
+    const holdNote = offHoldNote(offHoldings(control, m, false), m);
     const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
     // [2026-12-15] (user) why an option that is not picked cannot be picked, on the card (it was only in the hover title)
     const lockNotes = optionLockNotes({ method: m, ruleMode, rulePaper: rpCur, ruleLive: rlCur, pick, targets: variantTargets, modeLock });
@@ -490,7 +512,10 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit }: 
   };
   return (
     <>
-      <div className="unit-cards tiles ctl method-cards">{(['rule', 'edge', 'vwap'] as TradeStrategy[]).map(card)}</div>
+      <div className="unit-cards tiles ctl method-cards">
+        {(['rule', 'edge', 'vwap'] as TradeStrategy[]).map(card)}
+        {extra}
+      </div>
     </>
   );
 }

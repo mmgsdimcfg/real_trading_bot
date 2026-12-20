@@ -119,11 +119,13 @@ import { TrainingHistory } from './TrainingHistory';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, VWAP_REBOUND_KEY, VWAP_REBOUND_ON_WARNING, VWAP_ENTRY_KINDS, VWAP_ENTRY_KO, VWAP_ENTRY_SHORT, vwapEntryOf, type VwapEntryKind, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
 import { useStore } from '../store';
-import { VRM_DEFAULTS, VRM_ENABLED_KEY, VRM_FIELDS, VRM_KEYS, VRM_LAB, VRM_ON_WARNING, VRM_RANGE, VRM_UNIT, vrmChanges, vrmError, vrmInput, vrmPendingFields, vrmSame, vrmShow, vrmTimeKo, type VrmField, type VrmState } from '../../../shared/vrm';
+import { useMethodWriteBusy } from '../components/methodWriteLock';
+import { VRM_DEFAULTS, VRM_FIELDS, VRM_KEYS, VRM_LAB, VRM_RANGE, VRM_UNIT, vrmChanges, vrmDetailTag, vrmError, vrmInput, vrmPendingFields, vrmPendingNote, vrmSame, vrmShow, vrmTimeKo, type VrmField, type VrmState } from '../../../shared/vrm';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
 import { botRunningOf } from '../../../shared/strategy';
 import { MethodCards, MethodOption, methodLock } from '../components/MethodCards';
+import { VrmBoardCard, useVrmSwitch } from '../components/VrmBoardCard';
 import { peek, put } from '../dataCache';
 import { pnlKrw } from '../../../shared/fees';
 import {
@@ -639,6 +641,8 @@ export function ControlView() {
   const runningMode = tradeModeOf(strategy?.running ?? strategy?.effective, paper?.running ?? paper?.effective);
   const modePending = !!strategy && strategy.running !== null && (strategy.pending || !!paper?.pending || runningMode !== tradeMode);
   const [modeBusy, setModeBusy] = useState(false);
+  // (Codex VRM live review 52) a VRM / VWAP switch write (shared lock): the method switches wait for it
+  const methodWriting = useMethodWriteBusy();
   const setTradeMode = async (next: TradeMode) => {
     const changes = tradeModeChanges(next);
     if (!changes || next === tradeMode) return;
@@ -953,7 +957,7 @@ export function ControlView() {
     if (unit.method === 'edge' && modelNotPromoted) return '승격된 Edge AI 모델이 필요합니다';
     return sellModeVal(unit.method) === 'all' ? '' : `${CONTROL_STRATEGY_KO[unit.method]} 자동 매도를 전체 자동으로 설정해야 합니다`;
   };
-  const methodControlsDisabled = busy || !connected || modeBusy || methodLocked;
+  const methodControlsDisabled = busy || !connected || modeBusy || methodWriting || methodLocked;
   const modeOption = (key: UnitKey) => {
     const unit = units.find((u) => u.key === key);
     const reason = unit ? modeLock(unit) : '';
@@ -1417,7 +1421,14 @@ export function ControlView() {
             </button>
           </span>
         </div>
-        <MethodCards units={units} botRunning={botRunningOf(control)} disabled={busy || !connected || modeBusy} modeLock={modeLock} setUnit={setUnit} />
+        <MethodCards
+          units={units}
+          botRunning={botRunningOf(control)}
+          disabled={busy || !connected || modeBusy || methodWriting}
+          modeLock={modeLock}
+          setUnit={setUnit}
+          extra={control.vrm && <VrmBoardCard st={control.vrm} botRunning={botRunningOf(control)} disabled={busy || !connected || modeBusy} onChanged={bumpHistory} />}
+        />
         {(normalMode || tradeMode === 'edge') && (
           <div className={normalMode ? 'tm-grid tm-details' : 'tm-grid'}>
             {normalMode && (
@@ -1830,7 +1841,9 @@ export function ControlView() {
               </div>
             )}
             {/* [2026-12-20] VWAP 회복 모멘텀 (r038, paper only) - shown once the server has its keys */}
-            {normalMode && control.vrm && <VrmCard st={control.vrm} disabled={busy || !connected || modeBusy || !!control.vrm.stale} onChanged={bumpHistory} />}
+            {normalMode && control.vrm && (
+              <VrmCard st={control.vrm} botRunning={botRunningOf(control)} disabled={busy || !connected || modeBusy || !!control.vrm.stale} onChanged={bumpHistory} />
+            )}
             {tradeMode === 'edge' && (
               <div className="tm-card on">
                 <div className="tm-top">
@@ -2797,12 +2810,14 @@ function StrategySellBox({
   );
 }
 
-/** [2026-12-20] (user "제어 탭에 VWAP 회복 모멘텀 카드 추가") the VWAP 회복 모멘텀 card (server r038, paper only): 꺼짐 / 가상 매매
- *  (VRM_ENABLED, a confirm first) and the condition values VRM_* (one 적용 for all, a confirm first). The server refuses what it
+/** [2026-12-20] (user "제어 탭에 VWAP 회복 모멘텀 카드 추가") the VWAP 회복 모멘텀 detail card (server r038): the condition values
+ *  VRM_* (one 적용 for all, a confirm first). On / off and 가상 / 실전: the board card above (VrmBoardCard, user 2026-12-20). The server refuses what it
  *  does not allow (ranges, VRM_MODE live, VRM_ENABLED without a stop loss) - its reason is shown. Every change: r003 restart */
 /** 3 per row: the gap pair + bar delay / the RSI pair + buys a day / the hours + re-entry wait */
 const VRM_CARD_ORDER: VrmField[] = ['gapMin', 'gapMax', 'stale', 'rsiMin', 'rsiMax', 'maxBuys', 'start', 'end', 'cooldown'];
-function VrmCard({ st, disabled, onChanged }: { st: VrmState; disabled: boolean; onChanged: () => void }) {
+function VrmCard({ st, botRunning, disabled, onChanged }: { st: VrmState; botRunning: boolean | null; disabled: boolean; onChanged: () => void }) {
+  // [2026-12-20] (user) 실행 대상 like the other detail cards: the same switching as the board card (confirms, lock)
+  const sw = useVrmSwitch(st, botRunning, disabled, onChanged);
   const fromState = (): Record<VrmField, string> =>
     Object.fromEntries(VRM_FIELDS.map((f) => [f, f === 'start' || f === 'end' ? vrmTimeKo(st.fields[f].effective) : st.fields[f].effective])) as Record<VrmField, string>;
   const [text, setText] = useState(fromState);
@@ -2826,24 +2841,8 @@ function VrmCard({ st, disabled, onChanged }: { st: VrmState; disabled: boolean;
   const changes = err ? {} : vrmChanges(st, vals);
   const changed = Object.keys(changes).length > 0;
   const on = st.enabled.effective;
-  const enRunning = st.enabled.running;
-  const enPending = enRunning !== null ? enRunning !== on || st.enabled.pending : st.enabled.pending;
   const fieldPending = vrmPendingFields(st);
   const edited = VRM_FIELDS.filter((f) => !vrmSame(f, text[f].trim(), fromState()[f]));
-  const setOn = async (next: boolean) => {
-    if (next === on) return;
-    if (next && !window.confirm(VRM_ON_WARNING)) return;
-    if (!next && !window.confirm('VWAP 회복 모멘텀 가상 매매를 끕니다. 오늘 가상 보유분은 청산만 합니다. r003 재시작 후 적용됩니다. 끌까요?')) return;
-    setSaving(true);
-    try {
-      const r = await window.api.ctlSet({ [VRM_ENABLED_KEY]: next }, { quick: true });
-      const rej = r.data?.rejected?.[VRM_ENABLED_KEY];
-      if (!r.ok || rej) window.alert(`VWAP 회복 모멘텀을 ${next ? '켜지' : '끄지'} 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
-      else onChanged();
-    } finally {
-      setSaving(false);
-    }
-  };
   const save = async () => {
     if (!changed) return;
     const lines = VRM_FIELDS.filter((f) => VRM_KEYS[f] in changes)
@@ -2884,44 +2883,45 @@ function VrmCard({ st, disabled, onChanged }: { st: VrmState; disabled: boolean;
     </ExitField>
   );
   return (
-    <div className={`tm-card tm-detail${on ? ' on' : ''}`}>
+    <div className={`tm-card tm-detail vrm-detail${on ? ' on' : ''}`}>
       <div className="tm-detail-body">
         <div className="tm-top">
           <Ico n="rules" />
           <div className="tm-name">
             <b>
-              VWAP 회복 모멘텀 <span className="tag">가상만</span>
+              VWAP 회복 모멘텀 <span className="tag">{vrmDetailTag(st, sw.b)}</span>
             </b>
-            <span>VWAP 근처 회복 + MA · 구름 · RSI · MACD 전환 신호로 가상 매수 / 청산은 VWAP 매매 설정</span>
+            <span>VWAP 근처 회복 + MA · 구름 · RSI · MACD 전환 신호로 매수 / 청산</span>
           </div>
         </div>
-        <div className="tm-method-options">
+        {sw.b.on && (
           <div className="tm-sec">
             <div className="tm-lab">
-              실행 <i>실제 주문 없음 · r003 재시작 후 적용</i>
+              실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
             </div>
-            <div className="opt-grid" role="radiogroup" aria-label="VWAP 회복 모멘텀 실행">
-              <MethodOption name="vrm-on" checked={!on} disabled={disabled || saving} onSelect={() => void setOn(false)}>
-                <b>꺼짐</b>
-                <span>판정 · 매수 안 함 (오늘 가상 보유분은 청산만)</span>
+            <div className="opt-grid" role="radiogroup" aria-label="VWAP 회복 모멘텀 실행 대상">
+              <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'live'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('live')}>
+                <b>실제 매매 <span className="tag live">LIVE</span></b>
+                <span>실제 계좌로 주문 · VWAP 실전 한도 · 청산 공유 · normal 모드 · VWAP 자동 매도 전체 · 손절 있을 때만</span>
               </MethodOption>
-              <MethodOption name="vrm-on" checked={on} disabled={disabled || saving} title="VWAP 매도 설정에 손절이 없으면 서버가 거절합니다" onSelect={() => void setOn(true)}>
+              <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'paper'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('paper')}>
                 <b>가상 매매</b>
-                <span>감시 종목 1분봉 판정 · 타임라인에 기록</span>
+                <span>신규 매수는 실제 주문 없이 가상 매매 탭에 기록 · 이미 실전으로 산 보유분은 VWAP 실전 장부 청산 설정대로 (실제 매도 주문이 나갈 수 있음)</span>
               </MethodOption>
             </div>
-            {st.stale && (
-              <div className="tm-notes">
-                <span className="badge-warn">서버 값을 읽지 못했습니다 · 다시 읽을 때까지 바꿀 수 없음 (표시 값은 이전 값)</span>
-              </div>
-            )}
-            {enPending && (
-              <div className="tm-notes">
-                <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {enRunning === null ? '확인 안 됨 (r003 꺼짐 또는 재시작 전 코드)' : enRunning ? '켜짐' : '꺼짐'})</span>
-              </div>
-            )}
           </div>
-        </div>
+        )}
+        {/* (Codex VRM live review 47) shown with the switch on or off: stored off while the run still buys is said too */}
+        {vrmPendingNote(sw.b, st.stale === true) && (
+          <div className="tm-notes">
+            <span className="badge-warn">{vrmPendingNote(sw.b, st.stale === true)}</span>
+          </div>
+        )}
+        {st.stale && (
+          <div className="tm-notes">
+            <span className="badge-warn">서버 값을 읽지 못했습니다 · 다시 읽을 때까지 바꿀 수 없음 (표시 값은 이전 값)</span>
+          </div>
+        )}
         <div className="tm-sec">
           <div className="tm-lab">
             매수 조건값 <i>필수 조건 모두 충족 + 직전 봉 미충족일 때 1회 · 다음 봉에 현재가 이격 재확인 후 매수</i>
@@ -2949,9 +2949,9 @@ function VrmCard({ st, disabled, onChanged }: { st: VrmState; disabled: boolean;
             <span className="muted small">
               고정 조건: 종가 &gt; MA5 · MA20 · MA60, 종가 &gt; 선행스팬 A · B, RSI &gt; 시그널, MACD &gt; 0 · 히스토 &gt; 0 · 보유 · 주문 중 종목 제외
             </span>
-            <span className="muted small">수량 · 손절 · 매도 = 위 VWAP 매매 카드의 가상 설정 (주문 금액 · 한도 · 청산 방식 · 자동 매도)</span>
+            <span className="muted small">수량 · 손절 · 매도 = 위 VWAP 매매 카드의 설정 (가상: 가상 설정 / 실전: VWAP 실전 한도 · 청산, VWAP 실전과 한도 공유)</span>
             <span className="muted small">판정 기록 = 타임라인 탭 → 'VWAP 회복 모멘텀' 버튼 (실패 조건 이름 · 값)</span>
-            <span className="muted small">백테스트 (7~12월, 12-20): 거래당 평균 -0.62% · 승률 19% - 가상으로만 확인용</span>
+            <span className="muted small">백테스트 (7~12월 117일, 12-20): 거래당 평균 -0.62% · 승률 19% · 모든 날 손실</span>
           </div>
         </div>
       </div>

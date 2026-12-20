@@ -1336,6 +1336,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .unit-card .uc-head .tl-mode { white-space: nowrap; flex: none; }
 .unit-cards.tiles.ctl .unit-card { cursor: default; }
 .unit-cards { --m-rule: #8a8a8a; --m-edge: #8a63d2; --m-vwap: #1f9d8f; }
+.unit-card.m-vrm { --m: #d9822b; } /* [2026-12-20] VWAP 회복 모멘텀 (the timeline's method colour) */
 .unit-card.all { --m: var(--accent); }
 .unit-card.m-rule { --m: var(--m-rule); }
 .unit-card.m-edge { --m: var(--m-edge); }
@@ -1412,6 +1413,17 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
   .tm-details .tm-detail-footer > .chips { align-content: start; }
 }
 
+/* [2026-12-20] (user) the VWAP 회복 모멘텀 card: a fourth board card (4 columns on a wide panel), and its detail card keeps its own
+   rows - the shared 16-row subgrid of the other detail cards placed its sections on their tracks (the label was covered) */
+@container tm-panel (width > 1400px) {
+  .tm .method-cards.unit-cards.tiles.ctl:has(> .m-vrm) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  /* (user 2026-12-20) each method's settings right under its board card: the detail cards in the same 4 columns */
+  .tm-grid.tm-details:has(> .vrm-detail) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container tm-panel (width > 1000px) {
+  .tm-details .tm-detail.vrm-detail { display: flex; flex-direction: column; gap: var(--tm-gap); }
+  .tm-details .vrm-detail .tm-detail-body, .tm-details .vrm-detail .tm-detail-body > .tm-sec { display: flex; flex-direction: column; grid-row: auto; }
+}
 /* [2026-12-11] B-plan method cards: colored status banner on top + pill switch + 2-col radio option buttons */
 .method-card { display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; border: 1.5px solid var(--border); background: var(--surface); }
 .method-card.mc-tone-live { border-color: #f59e0b; }
@@ -1585,6 +1597,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .tl-stage { padding: 5px 8px; border-radius: 5px; font-weight: 600; }
 .tl-stage.stop { background: color-mix(in srgb, var(--st-fail) 14%, transparent); color: var(--st-fail); }
 .tl-stage.ok { background: color-mix(in srgb, var(--st-pass) 14%, transparent); color: var(--st-pass); }
+.tl-stage.warn { background: color-mix(in srgb, var(--st-hold) 14%, transparent); color: var(--st-hold); } /* VRM live_unknown */
 .tl-kv { margin: 0; display: flex; flex-direction: column; gap: 3px; }
 .tl-kv > div { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; min-width: 0; }
 .tl-kv dt { color: var(--text-3); flex: none; display: inline-flex; align-items: center; gap: 5px; }

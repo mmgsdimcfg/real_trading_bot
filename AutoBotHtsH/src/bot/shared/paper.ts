@@ -257,6 +257,13 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   cooldown: '청산 후 재진입 대기',
   max_buys: '종목당 하루 매수 횟수 도달',
   no_data: '지표 없음 (NaN)',
+  // [2026-12-20] VWAP 회복 모멘텀 실전 (r003 _vrm_live_try_buy, VWAP 실전 장부 · 한도)
+  live_signal: '실전 주문으로 넘김',
+  live_ordered: '실전 매수 주문 접수',
+  live_refused: '실전 주문 안 함 (VWAP 실전 한도 · 안전 조건)',
+  live_late: '실전 주문 전에 다음 봉 지남',
+  live_unknown: '실전 주문 응답 불명 - 주문됐을 수 있음 (잔고 · 주문 확인, 1회로 셈)',
+  live_missed: '실전 주문 위치에 못 감 (규칙 매수 · 재확인 턴 · 보유 / 주문 중)',
   regular_session_only: '정규장에서만 매수',
   // [2026-12-03] limit entry (r029)
   limit_wait: '지정가 대기 중',

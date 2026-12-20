@@ -41,6 +41,19 @@ describe('VWAP 회복 모멘텀 trace rows', () => {
     expect(stageRowOf('vrm', { stage: 'gap_recheck' })).toBe('recheck');
     expect(stageRowOf('vrm', { stage: 'no_data' })).toBe('data');
     expect(STRATEGY_TAGS['VRM PAPER']).toEqual({ strategy: 'vrm', mode: 'paper' });
+    expect(STRATEGY_TAGS['VRM LIVE']).toEqual({ strategy: 'vrm', mode: 'live' });
+  });
+  it('(Codex VRM live review 13) a [VRM LIVE] line is a live VRM event of the symbol, a [VRM PAPER] line a paper one', async () => {
+    const { DayEngine } = await import('../../src/bot/shared/engine');
+    const e = new DayEngine('20261218', { buy: [], sell: [] } as never);
+    e.feedMainLines([
+      '2026-12-18 10:00:02,000 [INFO]   [VRM LIVE    ] 005930_삼성전자 | 신호 10:00 - 실전 주문으로 넘김 | VRM_x',
+      '2026-12-18 10:05:02,000 [INFO]   [VRM PAPER   ] 000660_SK하이닉스 | 신호 10:05 - 매수 안 함 (limit)',
+    ]);
+    const side = (code: string) => ((e as unknown as { syms: Map<string, { side: { strategy: string; mode: string }[] }> }).syms.get(code)?.side || [])
+      .map((x) => `${x.strategy}/${x.mode}`);
+    expect(side('005930')).toEqual(['vrm/live']);
+    expect(side('000660')).toEqual(['vrm/paper']);
   });
   it('paper markers carry no trade method, and it is never the real holder', () => {
     const t = paperTradesAsTrades([{ code: '006340', name: 'x', entryTs: 1, entry: 100, exitTs: 2, exit: 101, reason: 'tp' } as never], '006340', 'vrm');

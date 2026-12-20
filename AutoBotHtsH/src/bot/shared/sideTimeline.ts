@@ -138,12 +138,13 @@ export function evalRowKo(r: StrategyEvalRowX): string {
   if (typeof x.cond === 'string' && x.cond) parts.push(`조건 ${x.cond}`);
   if (r.detail) parts.push(r.detail);
   if (typeof x.reason === 'string' && x.reason) parts.push(x.reason);
+  if (typeof x.why === 'string' && x.why) parts.push(x.why); // [2026-12-20] VRM live outcome (r038 live_result)
   return parts.join(' · ');
 }
 
 /** [2026-12-08] (user 2026-12-08: timeline left panel) the same values as evalRowKo, one "항목 : 값" row each; ok = the bar reached a
  *  signal / order (a green badge), otherwise the stage it stopped at (a red badge) */
-export function evalRowFields(r: StrategyEvalRowX): { stage: string; ok: boolean; rows: [string, string][] } {
+export function evalRowFields(r: StrategyEvalRowX): { stage: string; ok: boolean; warn: boolean; rows: [string, string][] } {
   const x = r.extra || {};
   const st = r.stage.toLowerCase();
   const rows: [string, string][] = [...vrmFields(x)]; // [2026-12-20] VWAP 회복 모멘텀: failed conditions first
@@ -157,8 +158,11 @@ export function evalRowFields(r: StrategyEvalRowX): { stage: string; ok: boolean
   if (typeof x.cond === 'string' && x.cond) rows.push(['조건', x.cond]);
   if (r.detail) rows.push(['내용', r.detail]);
   if (typeof x.reason === 'string' && x.reason) rows.push(['사유', x.reason]);
-  // (Codex round 14) 'bought' = the paper runner's buy (r022): a success too, not '✕'
-  return { stage: STAGE_KO[st] || r.stage, ok: st === 'ordered' || st === 'signal' || st === 'bought', rows };
+  if (typeof x.why === 'string' && x.why) rows.push(['실전', x.why]); // [2026-12-20] VRM live outcome (r038 live_result)
+  // (Codex round 14) 'bought' = the paper runner's buy (r022): a success too, not '✕'; [2026-12-20] VRM live signal / order too
+  const ok = st === 'ordered' || st === 'signal' || st === 'bought' || st === 'live_signal' || st === 'live_ordered';
+  // (Codex VRM live review 8) live_unknown: the broker may have taken the order - neither ✓ nor ✕
+  return { stage: STAGE_KO[st] || r.stage, ok, warn: st === 'live_unknown', rows };
 }
 
 export interface SideTimeline {

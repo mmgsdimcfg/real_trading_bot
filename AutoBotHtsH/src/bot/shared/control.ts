@@ -199,7 +199,14 @@ export interface R016Status {
 /** [2026-12-13] r003_running.json "live_orders": the real side orders a run really started. vwap_refused: "" = on, "off" = the
  *  switches (VWAP live / VWAP trade / normal mode) were off, "config" = AUTO_SELL_MODE / limits / exit values, "dry_run",
  *  "fills_ledger" (none / broken) */
-export interface LiveOrders { edge?: boolean; vwap?: boolean; vwap_refused?: '' | 'off' | 'config' | 'dry_run' | 'fills_ledger' }
+export interface LiveOrders {
+  edge?: boolean;
+  vwap?: boolean;
+  vwap_refused?: '' | 'off' | 'config' | 'dry_run' | 'fills_ledger';
+  /** [2026-12-20] VWAP 회복 모멘텀 live orders (VWAP live book), the same refusal words */
+  vrm?: boolean;
+  vrm_refused?: '' | 'off' | 'config' | 'dry_run' | 'fills_ledger' | 'runner' | 'record';
+}
 
 export interface LastExit {
   /** host time, ISO seconds */

@@ -1065,7 +1065,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
         <button
           type="button"
           className={`tl-m m-vrm ${vrmPick ? 'pick' : ''}`}
-          title="VWAP 회복 모멘텀 (가상 매매만): 감시목록 전체의 1분봉 판정 기록. 실패한 필수 조건 이름은 매수 판정 점 / 왼쪽 판정 칸에 나옵니다. 꺼져 있으면(VRM_ENABLED false) 기록이 없습니다"
+          title="VWAP 회복 모멘텀 (가상 / 실전): 감시목록 전체의 1분봉 판정 기록. 실패한 필수 조건 이름은 매수 판정 점 / 왼쪽 판정 칸에 나옵니다. 실전(VRM_MODE live)이면 매수 신호는 실제 주문으로 넘어가고 체결은 VWAP 실전 장부에 기록됩니다 (사유 VRM). 꺼져 있으면(VRM_ENABLED false) 기록이 없습니다"
           onClick={() => setVrmPick(true)}
         >
           <i className="tl-dot" />
@@ -1136,8 +1136,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
             {fmtKstTime(le.ts)}
           </span>
         </div>
-        <div className={`tl-stage ${f.ok ? 'ok' : 'stop'}`} title={evalRowKo(le)}>
-          {f.ok ? '✓' : '✕'} {f.stage}
+        <div className={`tl-stage ${f.ok ? 'ok' : f.warn ? 'warn' : 'stop'}`} title={evalRowKo(le)}>
+          {f.ok ? '✓' : f.warn ? '?' : '✕'} {f.stage}
         </div>
         <dl className="tl-kv">
           {f.rows.map(([k, v]) => (

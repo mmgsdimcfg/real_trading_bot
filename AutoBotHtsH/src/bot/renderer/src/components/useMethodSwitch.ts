@@ -40,6 +40,9 @@ import {
 } from '../../../shared/paper';
 
 import { TRADE_STRATEGY_KO } from '../../../shared/strategy';
+import { vrmLiveSet, vwapLiveOnHoldingsKo, vwapPaperHoldingsKo, vwapPaperOnKo, vwapRealHoldingsKo } from '../../../shared/vrm';
+import { offHoldings } from './MethodCards';
+import { methodWriteBusy, runMethodWrite } from './methodWriteLock';
 import { UNIT_VARIANT, type UnitInfo } from '../../../shared/methodUnits';
 
 export type ServerKind = 'rules' | 'paper';
@@ -95,6 +98,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
 
   const setVwapLive = async (on: boolean): Promise<boolean> => {
     if (!vwapLive) return false;
+    if (methodWriteBusy()) return false;        // (Codex VRM live review 52) a VRM / VWAP write is running: its confirm would be stale
     if (on && vwapAutoSellMode !== 'all') {
       window.alert('VWAP 매매 실제 매매는 VWAP 자동 매도가 "전체 자동"일 때만 켤 수 있습니다 (신규 VWAP 매수의 조건).');
       return false;
@@ -107,50 +111,67 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
       ? `${VWAP_LIVE_ON_WARNING}\n\n한도: ${limText}\n` +
         '주문: 정규장 14:30 까지, 매도1호가 지정가 1회 (재주문 없음). 청산: 위 청산 기준 / 15:20.\n' +
         '제어 매매 시간의 NXT 매매(ENABLE_NXT_TRADING)가 켜져 있고 VWAP 매매 시간이 프리 / 애프터이면 NXT 종목은 장후 15:35~19:30 에도 매수하고, 당일 청산 켜짐이면 19:59:50 에 청산합니다.\n' +
-        'VWAP 매매가 산 수량은 VWAP 매매 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다. 실전을 끄면(가상 / OFF) 그 보유분은 직접 관리합니다.\n' +
+        // (Codex VRM live review 50) the sell scope and the exits after live off from the stored settings
+        vwapLiveOnHoldingsKo(control.strategySell?.vwap?.scope ? control.strategySell.vwap.scope.effective === 'all' : null,
+          vrmLiveSet(control.vrm, false), offHoldings(control, 'vwap', false).realExit, offHoldings(control, 'vwap', false).dry,
+          control.strategySell?.vwap?.mode?.effective ?? null) + '\n' +
         '켜져 있는 동안 VWAP 가상 매매는 새로 사지 않습니다 (가상 or 실전 하나만 · 이미 열린 가상 보유만 청산).'
-      : 'VWAP 매매 실제 매매를 끄고 가상 매매로 돌아갑니다 - 실제 주문 없이 가상 매수 / 매도만 하고 기록합니다.\n이미 실전으로 산 VWAP 보유분은 봇이 팔지 않습니다 (직접 관리 - 손절도 하지 않음).';
+      // (Codex VRM live review 23) only the new VWAP live buys stop; the next sentence says what happens to the real holdings
+      : 'VWAP 매매 실제 매매를 끄고 가상 매매로 돌아갑니다 - VWAP 매매의 신규 실전 매수는 하지 않고, 새 매수는 가상으로만 기록합니다.\n' +
+        // (Codex VRM live review 10/11) one sentence from the stored exit policy (VRM live / VWAP_LIVE_EXIT_WHEN_OFF)
+        vwapRealHoldingsKo(vrmLiveSet(control.vrm, false), offHoldings(control, 'vwap', false).realExit, offHoldings(control, 'vwap', false).dry, control.strategySell?.vwap?.mode?.effective ?? null);
     const restart = 'r003 재시작 후부터 적용됩니다. 미체결 주문이 있으면 정리된 뒤(또는 장 마감 후) 재시작하세요.';
     if (!window.confirm(`VWAP 매매 실제 매매: ${on ? '켬' : '끔'}\n\n${text}\n\n${restart}\n\n바꿀까요?`)) return false;
     if (on && !window.confirm('한 번 더 확인합니다.\n\n실제 계좌로 VWAP 매매 매수 주문이 나갑니다. 켤까요?')) return false;
-    setModeBusy(true);
-    try {
-      const r = await window.api.ctlSet({ [VWAP_LIVE_KEY]: on }, { quick: true });
-      const rej = r.data?.rejected?.[VWAP_LIVE_KEY];
-      if (!r.ok || rej) window.alert(`VWAP 매매 실제 주문 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
-      else {
-        bumpHistory();
-        return true;
+    let done = false;
+    await runMethodWrite(async () => {
+      setModeBusy(true);
+      try {
+        const r = await window.api.ctlSet({ [VWAP_LIVE_KEY]: on }, { quick: true });
+        const rej = r.data?.rejected?.[VWAP_LIVE_KEY];
+        if (!r.ok || rej) window.alert(`VWAP 매매 실제 주문 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+        else {
+          bumpHistory();
+          done = true;
+        }
+      } finally {
+        setModeBusy(false);
       }
-    } finally {
-      setModeBusy(false);
-    }
-    return false;
+    });
+    return done;
   };
   const setVwap = async (on: boolean): Promise<boolean> => {
     if (!vwapMode || on === vwapOn) return false;
+    if (methodWriteBusy()) return false;        // (Codex VRM live review 52)
     const text = on
-      ? 'VWAP 매매를 켭니다 - 가상 매매로 시작합니다 (실제 주문 없음, 가상 매매 탭의 "VWAP 매매" 장부). 실제 주문은 "실제 매매"를 따로 켜야 나갑니다.\n\n' +
+      // (Codex VRM live review 50) only the VWAP method's new buys are paper; VRM live and the real holdings' exits are told apart
+      ? vwapPaperOnKo(vrmLiveSet(control.vrm, false), offHoldings(control, 'vwap', false).realExit, offHoldings(control, 'vwap', false).dry,
+        control.strategySell?.vwap?.mode?.effective ?? null, strategy ? strategy.effective : null) + '\n\n' +
         VWAP_STEPS.map(([a, b], i) => `${i + 1}. ${a}: ${b}`).join('\n') +
         '\n\n앞선 검증에서 VWAP 위치의 예측력은 확인되지 않았습니다. r003 재시작 후 적용됩니다. 켤까요?'
-      : 'VWAP 매매를 끕니다. 신규 매수도, 보유분 매도도 하지 않습니다 (가상 · 실전 모두).' +
-        (vwapLive?.effective === 'true' ? '\nVWAP 실제 매매도 함께 끕니다 - 실전으로 산 보유분은 직접 관리해야 합니다 (손절도 하지 않음).' : '') +
+      : `VWAP 매매를 끕니다. 신규 매수는 하지 않고, ${vwapPaperHoldingsKo(offHoldings(control, 'vwap', false).paperExit)}` +
+        (vwapLive?.effective === 'true' ? '\nVWAP 실제 매매도 함께 끕니다.' : '') +
+        // (Codex VRM live review 11) the real holdings: one sentence from the stored exit policy
+        `\n${vwapRealHoldingsKo(vrmLiveSet(control.vrm, false), offHoldings(control, 'vwap', false).realExit, offHoldings(control, 'vwap', false).dry, control.strategySell?.vwap?.mode?.effective ?? null)}` +
         ' r003 재시작 후 적용됩니다. 끌까요?';
     if (!window.confirm(text)) return false;
-    setModeBusy(true);
-    try {
-      // the live orders go off with the trade itself (and it starts with them off): nothing stays on out of sight
-      const r = await window.api.ctlSet({ ...(vwapLive?.effective === 'true' ? { [VWAP_LIVE_KEY]: false } : {}), [VWAP_MODE_KEY]: on ? 'paper' : 'off' }, { quick: true });
-      const rej = r.data?.rejected?.[VWAP_MODE_KEY];
-      if (!r.ok || rej) window.alert(`VWAP 매매 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
-      else {
-        bumpHistory();
-        return true;
+    let done = false;
+    await runMethodWrite(async () => {
+      setModeBusy(true);
+      try {
+        // the live orders go off with the trade itself (and it starts with them off): nothing stays on out of sight
+        const r = await window.api.ctlSet({ ...(vwapLive?.effective === 'true' ? { [VWAP_LIVE_KEY]: false } : {}), [VWAP_MODE_KEY]: on ? 'paper' : 'off' }, { quick: true });
+        const rej = r.data?.rejected?.[VWAP_MODE_KEY];
+        if (!r.ok || rej) window.alert(`VWAP 매매 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+        else {
+          bumpHistory();
+          done = true;
+        }
+      } finally {
+        setModeBusy(false);
       }
-    } finally {
-      setModeBusy(false);
-    }
-    return false;
+    });
+    return done;
   };
   const setServerKind = async (kind: ServerKind, on: boolean): Promise<boolean> => {
     const next = { rules: kind === 'rules' ? on : rulesOn, paper: kind === 'paper' ? on : paperOn };

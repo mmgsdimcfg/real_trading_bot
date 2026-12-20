@@ -184,8 +184,11 @@ const holds = (offHolds: string, edge: string, vwap: string) => ({ offHolds: m(o
 
 describe('[2026-12-13] review 4: holdings, limits, running values', () => {
   it('(Codex high 1) the OFF card says what happens to the holdings from METHOD_OFF_HOLDS / *_LIVE_EXIT_WHEN_OFF', () => {
-    const off = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    // (Codex VRM live review 27) the VWAP real exits are told only with its sell mode read (VWAP_AUTO_SELL_MODE all)
+    const sellAll = { strategySell: { vwap: { mode: m('all'), scope: null, dayClose: null } } };
+    const off = { ...vwapLiveDay, ...sellAll, vwapMode: m('off'), vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
     expect(card({ ...off, ...holds('true', 'false', 'false') }, 'vwap').banner.sub).toBe('신규 매수도, 보유분 매도도 하지 않음');
+    expect(card({ ...off, strategySell: undefined, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분은 매도 설정대로 (설정 확인 안 됨) · 가상 보유분은 그대로');
     expect(card({ ...off, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분은 실제 주문으로 청산 · 가상 보유분은 그대로');
     expect(card({ ...off, ...holds('false', 'false', 'false') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분 매도 안 함 · 가상 보유분은 청산 기준으로 정리');
     // rule: its real holdings follow METHOD_OFF_HOLDS (r003 rule_off_holds)
@@ -197,7 +200,7 @@ describe('[2026-12-13] review 4: holdings, limits, running values', () => {
     expect(offHoldingsKo(offHoldings({ ...holds('true', 'true', 'true'), status: runSt({ dry_run: true }) }, 'edge', true))).toBe('신규 매수 안 함 · 실전 보유분 청산 주문 없음 (dry-run) · 가상 보유분은 그대로');
     expect(card(off, 'vwap').banner.sub).toBe('신규 매수 안 함 · 보유분 처리는 확인 안 됨');
     // paper mode: the real holdings' exits go on with real orders when the setting says so
-    const paperV = { ...vwapLiveDay, vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    const paperV = { ...vwapLiveDay, ...sellAll, vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
     expect(card({ ...paperV, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('실제 주문 없이 기록만 합니다 · 실전 보유분은 실제 주문으로 청산');
     expect(card({ ...paperV, ...holds('true', 'false', 'false') }, 'vwap').banner.sub).toBe('실제 주문 없이 기록만 합니다');
   });

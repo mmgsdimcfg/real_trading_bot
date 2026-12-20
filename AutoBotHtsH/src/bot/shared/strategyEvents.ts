@@ -90,6 +90,7 @@ export const STRATEGY_TAGS: Record<string, { strategy: SideStrategy; mode: Strat
   'VWAP PAPER': { strategy: 'vwap', mode: 'paper' },
   'EDGE ONLY': { strategy: 'edge', mode: 'paper' },
   'VRM PAPER': { strategy: 'vrm', mode: 'paper' }, // [2026-12-20]
+  'VRM LIVE': { strategy: 'vrm', mode: 'live' }, // (Codex VRM live review 13) live handoffs / real order outcomes
 };
 
 const pct = (s: string | undefined): number | undefined => {
@@ -277,7 +278,10 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
   ],
   // [2026-12-20] VWAP 회복 모멘텀 (r038): the failed condition names are in each row's failed_ko (dot text / left panel)
   vrm: [
-    ...COMMON_TOP,
+    // [2026-12-20] live: the handed-over signal is a 매수 신호, the real order a 주문
+    ...COMMON_TOP.map((r) => (r.key === 'order' ? { ...r, stages: [...r.stages, 'live_ordered'] } : r.key === 'signal' ? { ...r, stages: [...r.stages, 'live_signal'] } : r)),
+    { key: 'unknown', label: '실전 주문 응답 불명 (주문됐을 수 있음 · 잔고 확인)', stages: ['live_unknown'] },
+    { key: 'live', label: '실전 주문 확인 (VWAP 실전 한도 · 안전 조건 · 시간)', stages: ['live_refused', 'live_late', 'live_missed'] },
     { key: 'recheck', label: '주문 전 확인 (다음 봉 · 이미 쓴 신호 · VWAP 이격)', stages: ['gap_recheck', 'late', 'signal_used'] },
     { key: 'reentry', label: '재진입 제한 (봇 보유·주문 · 청산 후 대기 · 하루 횟수)', stages: ['held_elsewhere', 'cooldown', 'max_buys'] },
     { key: 'turn', label: '전환 (직전 봉 미충족)', stages: ['no_transition', 'no_prev'] },
@@ -292,4 +296,5 @@ export function stageRowOf(strategy: SideStrategy, r: Pick<StrategyEvalRow, 'sta
   return 'data';
 }
 /** a bar that reached the signal or further counts as passed, 'held' rows are neutral, everything else stopped there */
-export const stageResult = (rowKey: string): 'pass' | 'fail' | 'info' => (rowKey === 'signal' || rowKey === 'order' ? 'pass' : rowKey === 'held' ? 'info' : 'fail');
+// [2026-12-20] (Codex VRM live review 3) 'unknown' = a VRM real order whose answer was lost (it may be at the broker): not a ✕
+export const stageResult = (rowKey: string): 'pass' | 'fail' | 'info' => (rowKey === 'signal' || rowKey === 'order' ? 'pass' : rowKey === 'held' || rowKey === 'unknown' ? 'info' : 'fail');
