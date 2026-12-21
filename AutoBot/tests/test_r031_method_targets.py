@@ -617,3 +617,169 @@ class SplitControlTest(ControlTest):
         import r031_method_targets as r031m
         self.assertEqual(key, r031m.file_key(pf))
         self.assertEqual(text, "000009,X\n")
+
+
+class PerMethodApplyTest(ControlTest):
+    """[2026-12-21] (user: 규칙 매매 패널의 "구성 적용" = 규칙 매매 구성만) `targets apply --method`"""
+
+    def _keys(self):
+        ov = r016.read_overrides(self.paths)
+        return {k: ov.get(k) for k in ("RULE_TARGET_CODES", "EDGE_TARGET_CODES", "VWAP_TARGET_CODES", "VRM_TARGET_CODES")}
+
+    def test_one_method_is_stored_the_others_stay_and_r004_is_their_union(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        before = self._keys()
+        # the rule composition changes (one code excluded, one included); edge / VWAP are left as stored
+        r016.targets_config(self.paths, {"exclude": {"rule": ["000001"], "vwap": ["000005"]}, "include": {"rule": ["123456"]}}, "t")
+        res = r016.targets_apply(self.paths, "t", DAY, method="rule")
+        self.assertTrue(res["ok"], res.get("error"))
+        after = self._keys()
+        self.assertNotIn("000001", after["RULE_TARGET_CODES"])
+        self.assertIn("123456", after["RULE_TARGET_CODES"])
+        for k in ("EDGE_TARGET_CODES", "VWAP_TARGET_CODES", "VRM_TARGET_CODES"):
+            self.assertEqual(after[k], before[k], k)
+        self.assertIn("000005", after["VWAP_TARGET_CODES"])                        # its new exclusion is not applied yet
+        wl = [e["code"] for e in r016.read_watchlist(self.paths)["codes"]]
+        union = set().union(*[set(v or []) for v in after.values()])
+        self.assertEqual(set(wl), union)
+        n = len(after["RULE_TARGET_CODES"])
+        self.assertEqual(set(wl[:n]), set(after["RULE_TARGET_CODES"]))              # the rule targets first (tick slots)
+        self.assertEqual(res["written"], ["rule"])
+
+    def test_vwap_takes_the_vrm_list_along_when_it_follows(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        r016.targets_config(self.paths, {"exclude": {"vwap": ["000005"]}}, "t")
+        res = r016.targets_apply(self.paths, "t", DAY, method="vwap")
+        self.assertTrue(res["ok"], res.get("error"))
+        self.assertEqual(res["written"], ["vwap", "vrm"])
+        self.assertNotIn("000005", self._keys()["VRM_TARGET_CODES"])
+        r016.targets_config(self.paths, {"vrm_follow_vwap": False}, "t")
+        res = r016.targets_apply(self.paths, "t", DAY, method="vwap")
+        self.assertEqual(res["written"], ["vwap"])
+
+    def test_refused_without_stored_lists_of_the_others_nothing_written(self):
+        res = r016.targets_apply(self.paths, "t", DAY, method="edge")
+        self.assertFalse(res["ok"])
+        self.assertIn("전체 적용", res["error"])
+        self.assertFalse(self.paths.watchlist.exists())
+        self.assertFalse(self.paths.overrides.exists())
+
+    def test_the_plan_digest_is_what_apply_checks(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        out = r016.targets_compose(self.paths, DAY)
+        import r021_jobs as r021
+        nxt = r016._next_trading_day(DAY, r021)
+        plan = r016.targets_method_plan(out["composition"], out["config"], "rule", r016.read_overrides(self.paths),
+                                        r016.read_watchlist(self.paths)["codes"], r016._old_reserves(self.paths, nxt))
+        self.assertTrue(plan["ok"])
+        self.assertFalse(r016.targets_apply(self.paths, "t", DAY, method="rule", expect="0" * 16)["ok"])
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY, method="rule", expect=plan["digest"])["ok"])
+
+    def test_other_methods_reserves_of_the_same_day_are_kept(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        import r021_jobs as r021
+        nxt = r016._next_trading_day(DAY, r021)
+        rp = self.paths.config_dir / "method_reserves.json"
+        rp.write_text(json.dumps({"scan_date": DAY, "for_trading_day": nxt, "reserve": {"edge": ["000999"], "rule": ["000998"]}}),
+                      encoding="utf-8")
+        res = r016.targets_apply(self.paths, "t", DAY, method="rule")
+        self.assertTrue(res["ok"], res.get("error"))
+        doc = json.loads(rp.read_text(encoding="utf-8"))
+        self.assertEqual(doc["reserve"]["edge"], ["000999"])
+        self.assertEqual(doc["reserve"]["rule"], [])                                # the rule reserves come from this composition
+        wl = [e["code"] for e in r016.read_watchlist(self.paths)["codes"]]
+        self.assertEqual(wl[-1], "000999")
+        self.assertNotIn("000998", wl)
+
+    def test_a_bad_method_is_refused(self):
+        plan = r016.targets_method_plan({"lists": {}}, r031.default_config(), "vrm", {}, [], None)
+        self.assertFalse(plan["ok"])
+
+
+class PerMethodApplyReviewTest(PerMethodApplyTest):
+    """[2026-12-21] (Codex review 1 of targets-apply-per-method) priority of the methods not applied, reserves, digest"""
+
+    def test_methods_not_applied_keep_their_r004_order(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        wl0 = [e["code"] for e in r016.read_watchlist(self.paths)["codes"]]
+        ov = r016.read_overrides(self.paths)
+        r016.targets_config(self.paths, {"exclude": {"edge": [ov["EDGE_TARGET_CODES"][0]]}}, "t")
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY, method="edge")["ok"])
+        wl1 = [e["code"] for e in r016.read_watchlist(self.paths)["codes"]]
+        rule = set(ov["RULE_TARGET_CODES"])
+        self.assertEqual([c for c in wl1 if c in rule], [c for c in wl0 if c in rule])
+
+    def test_other_tick_targets_pushed_out_are_reported(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        wl0 = [e["code"] for e in r016.read_watchlist(self.paths)["codes"]][:40]
+        r016.targets_config(self.paths, {"include": {"rule": ["000500", "000501"]}}, "t")
+        out = r016.targets_compose(self.paths, DAY)
+        plan = r016.targets_method_plan(out["composition"], out["config"], "rule", r016.read_overrides(self.paths),
+                                        r016.read_watchlist(self.paths)["codes"], None)
+        self.assertTrue(plan["ok"])
+        self.assertEqual(len(plan["tick_lost"]), 2)
+        self.assertTrue(set(plan["tick_lost"]) <= set(wl0))
+
+    def test_other_methods_reserves_win_and_the_digest_covers_write_and_reserve(self):
+        comp = {"digest": "x", "lists": {"rule": ["000001"], "edge": ["000002"], "vwap": ["000003"], "vrm": []},
+                "watch": [], "reserve": {"rule": ["000009"]}}
+        ov = {"RULE_TARGET_CODES": ["000001"], "EDGE_TARGET_CODES": ["000002"], "VWAP_TARGET_CODES": ["000003"]}
+        cfg = r031.default_config()
+        p1 = r016.targets_method_plan(comp, cfg, "rule", ov, [], {"edge": ["000009"]})
+        self.assertEqual((p1["reserve"]["edge"], p1["reserve"]["rule"]), (["000009"], []))
+        p2 = r016.targets_method_plan(comp, cfg, "rule", ov, [], {"edge": ["000008"]})
+        self.assertNotEqual(p1["digest"], p2["digest"])
+        p3 = r016.targets_method_plan(comp, cfg, "vwap", ov, [], None)
+        p4 = r016.targets_method_plan(comp, {**cfg, "vrm_follow_vwap": False}, "vwap", {**ov, "VRM_TARGET_CODES": []}, [], None)
+        self.assertEqual((p3["write"], p4["write"]), (["vwap", "vrm"], ["vwap"]))
+        self.assertNotEqual(p3["digest"], p4["digest"])
+
+    def test_a_reserves_file_that_cannot_be_written_fails_before_anything_is_stored(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        before = r016.read_overrides(self.paths)
+        r016.targets_config(self.paths, {"exclude": {"rule": ["000001"]}}, "t")
+        real = Path.write_text
+        def boom(self_, *a, **k):
+            if ".tmp" in self_.name and self_.name.startswith("method_reserves"):
+                raise OSError("disk full")
+            return real(self_, *a, **k)
+        with mock.patch.object(Path, "write_text", boom):
+            res = r016.targets_apply(self.paths, "t", DAY, method="rule")
+        self.assertFalse(res["ok"])
+        self.assertIn("reserves", res["error"])
+        self.assertEqual(r016.read_overrides(self.paths), before)
+
+
+class PerMethodApplyReview2Test(PerMethodApplyTest):
+    """[2026-12-21] (Codex review 2 of targets-apply-per-method) applied state of a plan, tick_lost in the digest"""
+
+    def _plan(self, method="rule"):
+        out = r016.targets_compose(self.paths, DAY)
+        import r021_jobs as r021
+        ov = r016.read_overrides(self.paths)
+        plan = r016.targets_method_plan(out["composition"], out["config"], method, ov, r016.read_watchlist(self.paths)["codes"],
+                                        r016._old_reserves(self.paths, r016._next_trading_day(DAY, r021)))
+        return plan, ov
+
+    def test_a_partial_apply_is_not_applied_and_a_full_one_is(self):
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
+        r016.targets_config(self.paths, {"exclude": {"rule": ["000001"]}}, "t")
+        with mock.patch.object(r016, "_write_watchlist_locked", side_effect=OSError("locked")):
+            self.assertFalse(r016.targets_apply(self.paths, "t", DAY, method="rule")["ok"])
+        plan, ov = self._plan()
+        self.assertNotIn("000001", ov["RULE_TARGET_CODES"])                       # the list was stored ...
+        self.assertFalse(r016._plan_applied(self.paths, plan, ov))                  # ... r004 not: can be applied again
+        self.assertTrue(r016.targets_apply(self.paths, "t", DAY, method="rule", expect=plan["digest"])["ok"])
+        plan, ov = self._plan()
+        self.assertTrue(r016._plan_applied(self.paths, plan, ov))
+
+    def test_tick_lost_changes_the_digest(self):
+        comp = {"digest": "x", "lists": {"rule": [f"{i:06d}" for i in range(1, 41)], "edge": ["000900"], "vwap": ["000100"], "vrm": []},
+                "watch": []}
+        ov = {"RULE_TARGET_CODES": ["000001"], "EDGE_TARGET_CODES": ["000900"], "VWAP_TARGET_CODES": ["000100"]}
+        cfg = r031.default_config()
+        a = r016.targets_method_plan(comp, cfg, "rule", ov, [{"code": "000100", "name": "v"}], None)
+        b = r016.targets_method_plan(comp, cfg, "rule", ov, [{"code": "000900", "name": "e"}], None)
+        self.assertEqual((a["tick_lost"], b["tick_lost"]), (["000100"], []))
+        self.assertEqual([e["code"] for e in a["watch"]], [e["code"] for e in b["watch"]])
+        self.assertNotEqual(a["digest"], b["digest"])

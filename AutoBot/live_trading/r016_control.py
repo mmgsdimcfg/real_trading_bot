@@ -2482,8 +2482,126 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
     return {**out, "composition": comp}
 
 
+TARGET_APPLY_METHODS = ("rule", "edge", "vwap")
+_METHOD_KO = {"rule": "규칙 매매", "edge": "Edge AI 매매", "vwap": "VWAP 매매", "vrm": "VRM 매매"}
+
+
+def targets_method_plan(comp: dict, cfg: dict, method: str, overrides: dict, watch_now: list[dict],
+                        old_reserves: dict | None) -> dict:
+    """[2026-12-21] (user: "구성 적용" of one method's panel applies THAT method only) what `targets apply --method` stores: the
+    method's composed list (VWAP + VRM when the VRM list follows VWAP, r031 vrm_follow_vwap), the other methods keep their stored
+    lists, r004 = the union in the composition's order (rule, VWAP, Edge AI, VRM), then reserves (the method's from this
+    composition, the others' from the last apply when it was for the same trading day). Pure; {ok, error | write, lists, watch,
+    reserve, tick_short, digest}.
+    A non-VRM method without a stored list means "every watched symbol" to r003: it would grow with the new watchlist -> refused
+    (apply all methods once)."""
+    import r031_method_targets as r031  # noqa: E402  (stdlib only)
+
+    if method not in TARGET_APPLY_METHODS:
+        return {"ok": False, "error": f"unknown method {method!r} (rule / edge / vwap)"}
+    cfg = r031.normalize_config(cfg)
+    write = [method] + (["vrm"] if method == "vwap" and cfg["vrm_follow_vwap"] and "vrm" in (comp.get("lists") or {}) else [])
+    keys = r001.METHOD_TARGET_KEYS
+    lists: dict[str, list[str]] = {}
+    for m, k in keys.items():
+        if m in write:
+            lists[m] = [str(c) for c in comp["lists"][m]]
+            continue
+        v = overrides.get(k)
+        if v is not None and not (isinstance(v, (list, tuple)) and all(isinstance(c, str) for c in v)):
+            return {"ok": False, "error": f"the stored {k} is not a code list - nothing was written"}
+        if m != "vrm" and not v:
+            return {"ok": False, "error": f"{_METHOD_KO[m]} 대상 목록이 저장되어 있지 않습니다(= 감시 종목 전체) - "
+                                         "방식별로 적용하면 그 방식이 새 감시목록 전체를 사게 되어 적용하지 않았습니다. 전체 적용을 한 번 쓰세요."}
+        lists[m] = list(v or [])
+    if not lists[method]:
+        return {"ok": False, "error": f"the {method} list is empty - not applied (remove exclusions or switch the method off)"}
+    names = {e["code"]: e.get("name") or e["code"] for e in watch_now}
+    names.update({e["code"]: e.get("name") or e["code"] for e in comp.get("watch") or []})
+    # (Codex review 1) the methods not applied keep the priority r004 gives them now (the stored lists are sorted by code): each
+    # of their lists in its r004 order, codes not watched yet after them
+    pos = {e["code"]: i for i, e in enumerate(watch_now)}
+    def _ordered(m: str) -> list[str]:
+        v = lists.get(m) or []
+        return v if m in write else sorted(v, key=lambda c: (pos.get(c, len(pos)), c))
+    order: list[str] = []
+    for m in ("rule", "vwap", "edge", "vrm"):
+        for c in _ordered(m):
+            if c not in order:
+                order.append(c)
+    if len(order) > r031.WATCH_MAX:
+        return {"ok": False, "error": f"the targets of the four methods are {len(order)} symbols (watchlist max {r031.WATCH_MAX}) - not applied"}
+    # (Codex review 1) a rule / VWAP target of a method not applied that has a tick slot now and loses it (the new list takes the
+    # slot): that method can no longer buy it - reported (tick_lost), the confirm dialog names them (the ranking mode's VWAP list
+    # is past the 40 slots anyway, so a refusal would block every rule change)
+    tick_now = {e["code"] for e in watch_now[: r031.TICK_CAP]}
+    kept_tick = {c for m in ("rule", "vwap") if m not in write for c in lists[m] if c in tick_now}
+    tick_lost = [c for c in order[r031.TICK_CAP:] if c in kept_tick]
+    in_lists = set(order)
+    src = {m: [str(c) for c in ((comp.get("reserve") or {}).get(m) if m == method else (old_reserves or {}).get(m)) or []]
+           for m in r031.METHODS}
+    reserve: dict[str, list[str]] = {m: [] for m in r031.METHODS}
+    # (Codex review 1) the other methods' reserves of the day first: the applied method never takes one of theirs; watched in the
+    # composition's order (rule, Edge AI, VWAP) like a full apply
+    taken: set[str] = set()
+    for m in [x for x in r031.METHODS if x != method] + [method]:
+        ex = set(cfg["exclude"][m])
+        for c in src[m]:
+            if len(reserve[m]) >= r031.RESERVE_MAX[m] or len(order) + len(taken) >= r031.WATCH_MAX:
+                break
+            if c in in_lists or c in taken or c in ex or not c.isdigit():
+                continue
+            reserve[m].append(c)
+            taken.add(c)
+    for m in r031.METHODS:
+        order.extend(reserve[m])
+    tick = set(order[: r031.TICK_CAP])
+    tick_short = [c for c in order if c not in tick and (c in set(lists["rule"]) or c in set(lists["vwap"]))]
+    watch = [{"code": c, "name": names.get(c, c)} for c in order]
+    # the composition keeps a symbol in one list (split mode); the other methods' stored lists are older - say where they meet
+    others = {m: set(lists[m]) for m in ("rule", "edge", "vwap") if m != method}
+    overlap = {m: [c for c in lists[method] if c in v] for m, v in others.items()}
+    return {"ok": True, "method": method, "write": write, "lists": lists, "watch": watch, "reserve": reserve,
+            "tick_short": tick_short, "tick_lost": tick_lost, "tick_cap": r031.TICK_CAP,
+            "overlap": {m: v for m, v in overlap.items() if v},
+            "watch_now": len(watch_now),
+            "digest": r031.digest({"comp": comp.get("digest"), "method": method, "write": write,
+                                   "lists": {m: sorted(v) for m, v in lists.items()}, "watch": order,
+                                   "reserve": {m: list(v) for m, v in reserve.items()},
+                                   # (Codex review 2) the warning the user confirmed is part of what is confirmed
+                                   "tick_lost": tick_lost})}
+
+
+def _plan_applied(paths: ControlPaths, plan: dict, overrides: dict) -> bool:
+    """(Codex review 2) the plan is what is stored now: its written lists, r004 in its order and its reserves - a partial apply
+    (lists stored, reserves / r004 not) is not "applied" and can be applied again"""
+    if not plan.get("ok"):
+        return False
+    for m in plan["write"]:
+        v = overrides.get(r001.METHOD_TARGET_KEYS[m])
+        if sorted(v or []) != sorted(plan["lists"][m]):
+            return False
+    if [e["code"] for e in read_watchlist(paths)["codes"]] != [e["code"] for e in plan["watch"]]:
+        return False
+    try:
+        doc = json.loads((paths.config_dir / "method_reserves.json").read_text(encoding="utf-8"))
+    except Exception:
+        doc = {}
+    have = doc.get("reserve") or {}
+    return all(list(have.get(m) or []) == list(plan["reserve"].get(m) or []) for m in plan["reserve"])
+
+
+def _old_reserves(paths: ControlPaths, for_day: str | None) -> dict | None:
+    """the reserves of the last apply (method_reserves.json) when they were for `for_day`, else None"""
+    with contextlib.suppress(Exception):
+        doc = json.loads((paths.config_dir / "method_reserves.json").read_text(encoding="utf-8"))
+        if for_day and str(doc.get("for_trading_day") or "") == for_day:
+            return doc.get("reserve") or {}
+    return None
+
+
 def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart_collector: bool = False,
-                  expect: str | None = None) -> dict:
+                  expect: str | None = None, method: str | None = None) -> dict:
     """compose and store: RULE_ / EDGE_ / VWAP_TARGET_CODES <- the three lists, r004 <- the union (effective after an r003
     restart). [Codex review] ONE write lock holds the composition, the `expect` check and both writes: two applies cannot leave the
     lists of one and the watchlist of the other, and nothing changes between the check and the writes. The lists are written
@@ -2504,6 +2622,9 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
         if comp.get("mode_fallback"):
             return {**out, "ok": False,
                     "error": f"방식별 분리 목록을 저장할 수 없습니다. {day} 종목 선별을 다시 실행하세요."}
+        if method:
+            # [2026-12-21] (user) one method's apply: its list only, the others' stored lists stay; `expect` = the plan's digest
+            return _targets_apply_method(paths, by, out, method, expect, restart_collector, r021)
         if expect and comp.get("digest") != expect:
             return {**out, "ok": False, "error": "the composition changed since it was shown - look at it again and apply"}
         lists = {r001.METHOD_TARGET_KEYS[m]: sorted(comp["lists"][m]) for m in r001.METHOD_TARGET_KEYS}
@@ -2553,6 +2674,75 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
           "restart_required": True, "collector_missing": coll.get("missing") or [], "collector_note": ""}
     res = {**out, "applied": True, "watchlist": wl, "restart_required": True, "for_trading_day": nxt,
            "stored": {m: list(accepted[k]) for m, k in r001.METHOD_TARGET_KEYS.items()}}
+    if restart_collector and wl["collector_missing"] and coll.get("running"):
+        res["collector_restart"] = collector_restart(paths, by)
+    return res
+
+
+def _targets_apply_method(paths: ControlPaths, by: str, out: dict, method: str, expect: str | None, restart_collector: bool,
+                          r021) -> dict:
+    """targets_apply(method=...) inside its write lock: store the plan (targets_method_plan) - the written lists first, then the
+    reserves, then r004"""
+    comp = out["composition"]
+    day = out["date"]
+    overrides = read_overrides_strict(paths)
+    if overrides is None:
+        return {**out, "ok": False, "error": f"the overrides file cannot be read ({paths.overrides}) - nothing was written"}
+    nxt = _next_trading_day(day, r021)
+    plan = targets_method_plan(comp, out["config"], method, overrides, read_watchlist(paths)["codes"], _old_reserves(paths, nxt))
+    out = {**out, "method_plan": plan}
+    if not plan.get("ok"):
+        return {**out, "ok": False, "error": plan.get("error")}
+    if expect and plan["digest"] != expect:
+        return {**out, "ok": False, "error": "the composition changed since it was shown - look at it again and apply"}
+    accepted, rejected = validate_assignments({r001.METHOD_TARGET_KEYS[m]: sorted(plan["lists"][m]) for m in plan["write"]})
+    if rejected:
+        return {**out, "ok": False, "error": "target lists rejected", "rejected": rejected}
+    meta = {"scan_date": day, "for_trading_day": f"{nxt} (r014 next trading day)" if nxt else ""}
+    # (Codex review 1) the reserves file (r040 09:30) is part of the apply: prepared before anything is written, put in place
+    # right after the lists - a failure is reported, r004 is then not written (apply again)
+    _rp = paths.config_dir / "method_reserves.json"
+    _tmp = _rp.with_name(_rp.name + f".tmp{os.getpid()}")
+    try:
+        _tmp.write_text(json.dumps({"scan_date": day, "for_trading_day": nxt, "reserve": plan["reserve"],
+                                    "at": datetime.now().isoformat(timespec="seconds"), "by": by, "method": method},
+                                   ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            _tmp.unlink()
+        return {**out, "ok": False, "error": f"the reserves file cannot be written ({type(exc).__name__}: {exc}) - nothing was written"}
+    before = {k: overrides.get(k) for k in accepted}
+    overrides.update(accepted)
+    try:
+        write_overrides(paths, overrides, by)
+    except Exception:
+        with contextlib.suppress(Exception):
+            _tmp.unlink()
+        raise
+    with contextlib.suppress(Exception):
+        append_history(paths, "targets", {"method": method, **{k: {"from": _jsonable(before.get(k)), "to": _jsonable(v)}
+                                                               for k, v in accepted.items()}}, by)
+    try:
+        os.replace(_tmp, _rp)
+    except Exception as exc:
+        with contextlib.suppress(Exception):
+            _tmp.unlink()
+        return {**out, "ok": False, "restart_required": True,
+                "error": f"the target list was stored but the reserves file / watchlist were NOT written ({type(exc).__name__}: {exc}) - apply again"}
+    try:
+        backup = _write_watchlist_locked(paths, plan["watch"], by, meta)
+    except Exception as exc:
+        return {**out, "ok": False, "restart_required": True,
+                "error": f"the target list was stored but the watchlist was NOT written ({type(exc).__name__}: {exc}) - apply again"}
+    codes = [e["code"] for e in plan["watch"]]
+    try:
+        coll = collector_status(paths, codes)
+    except Exception:
+        coll = {"missing": [], "running": False}
+    wl = {"ok": True, "count": len(codes), "backup": str(backup) if backup else None, "path": str(paths.watchlist),
+          "restart_required": True, "collector_missing": coll.get("missing") or [], "collector_note": ""}
+    res = {**out, "applied": True, "method": method, "watchlist": wl, "restart_required": True, "for_trading_day": nxt,
+           "stored": {m: list(plan["lists"][m]) for m in r001.METHOD_TARGET_KEYS}, "written": list(plan["write"])}
     if restart_collector and wl["collector_missing"] and coll.get("running"):
         res["collector_restart"] = collector_restart(paths, by)
     return res
@@ -2842,6 +3032,8 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
     p.add_argument("--stdin", action="store_true", help="config: read the JSON from stdin")
     p.add_argument("--restart-collector", action="store_true", help="apply: restart a running g011 that misses the new codes")
     p.add_argument("--expect", default=None, help="apply: the digest of the composition that was shown (refused when it differs)")
+    p.add_argument("--method", default=None, choices=list(TARGET_APPLY_METHODS),
+                   help="get / apply: [2026-12-21] one method only - its list is stored, the others' stored lists stay, r004 = their union")
     p = sub.add_parser("collector")
     p.add_argument("action", choices=["status", "restart", "start", "detail", "stop", "extra", "prune"])
     p.add_argument("--force", action="store_true", help="start: ignore the session window")
@@ -3110,9 +3302,18 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
             return _emit(out, 0 if out.get("ok") else 2)
         if args.action == "get":
             out = targets_compose(paths, args.date)
+            if args.method and out.get("ok") and out.get("composition"):
+                # [2026-12-21] the plan of one method's apply (read only) - the app's confirm dialog shows it, apply checks its digest
+                import r021_jobs as _r021  # noqa: E402
+                _ov = read_overrides(paths)
+                out["method_plan"] = targets_method_plan(out["composition"], out["config"], args.method, _ov,
+                                                         read_watchlist(paths)["codes"],
+                                                         _old_reserves(paths, _next_trading_day(out["date"], _r021)))
+                out["method_plan"]["applied"] = _plan_applied(paths, out["method_plan"], _ov)
             return _emit(out, 0 if out.get("ok") else 2)
         if args.action == "apply":
-            out = targets_apply(paths, args.by, args.date, restart_collector=bool(args.restart_collector), expect=args.expect)
+            out = targets_apply(paths, args.by, args.date, restart_collector=bool(args.restart_collector), expect=args.expect,
+                                method=args.method)
             return _emit(out, 0 if out.get("ok") else 2)
         raw = sys.stdin.read() if args.stdin else (args.patch or "")
         try:

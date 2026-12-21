@@ -798,6 +798,13 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     `include_add` / `include_remove` / `exclude_add` / `exclude_remove` `{method: [codes]}`).
   - `r016 targets apply [--date D] [--expect DIGEST] [--restart-collector]`: 세 대상 목록을 먼저 저장하고 r004 를 쓴다
     (r003 재시작 후 적용). `--expect` 가 현재 구성의 digest 와 다르면 거부.
+  - [2026-12-21] `r016 targets get|apply --method rule|edge|vwap` (사용자: 방식 패널의 "구성 적용" = 그 방식만): 그 방식 목록만 저장
+    (vwap + `vrm_follow_vwap` 켜짐이면 VRM_TARGET_CODES 도), 다른 방식의 저장 목록은 그대로, r004 = 네 방식 목록의 합(규칙 -> VWAP ->
+    Edge AI -> VRM 순) + 예비(그 방식 = 이번 구성, 다른 방식 = 같은 거래일용 이전 예비). `get --method` 는 `method_plan`
+    `{ok, error | write, lists, watch, reserve, tick_short, tick_lost, tick_cap, overlap, watch_now, digest}` 를 더하고, `apply --method` 의
+    `--expect` 는 그 plan digest(write · lists · watch · reserve 포함). 다른 방식(VRM 제외) 저장 목록이 없으면(= 감시 종목 전체) 거부.
+    적용하지 않는 방식은 지금 r004 순서를 유지하고, 그 방식의 틱 칸 종목이 밀려나면 `tick_lost`(확인창에 표시). 예비는 다른 방식의
+    같은 날 예비가 먼저. method_reserves.json 을 쓰지 못하면 실패(r004 안 씀). 결과에 `method`, `written`.
   - `auto: true` 이면 장 마감 작업의 `watchlist apply --date D` 가 picks 복사 대신 이 구성을 적용한다(기본 false = 기존 동작).
     `watchlist_vs_picks` 의 `applied` 는 구성 적용 시 "picks 가 모두 감시목록에 있음"으로 판정(`composed: true`).
   - [2026-11-30] 구성 방식 `mode`: `"split"`(기본, 설정에 mode 가 없던 것도 split) | `"ranking"`(위 방식). split = 매매 방식별로 겹치지
