@@ -228,7 +228,7 @@ describe('liveNotes', () => {
   });
 });
 
-import { methodMembership } from '../../src/bot/shared/methodUnits';
+import { methodMembership, parseDayTargets } from '../../src/bot/shared/methodUnits';
 import { parseStrategyNote } from '../../src/bot/shared/strategyEvents';
 import { liveBlocks } from '../../src/bot/shared/methodUnits';
 import { blockShortKo } from '../../src/bot/shared/strategyEvents';
@@ -306,5 +306,21 @@ describe('[2026-12-11] rule paper units (가상 / 실전 - 2026-12-12 one of the
     const legacy = by(unitInfos({ ...today, ruleBuy: m('true'), ruleVariant: m('normal') }, true));
     expect(legacy.rule_normal).toMatchObject({ switchOn: true, state: 'run', locked: '' });
     expect(legacy.rule_normal_paper).toMatchObject({ switchOn: null, locked: '서버가 이 설정을 모릅니다' });
+  });
+});
+
+// [2026-12-21] (user: 타임라인 VRM 탭 = VRM 대상 종목) the VRM list is read and used like the three methods'
+describe('VRM target list', () => {
+  const val = (effective: string[], running: string[] | null) => ({ effective, running, pending: false });
+  it('parseMethodTargets / parseDayTargets read VRM_TARGET_CODES; methodMembership answers vrm', () => {
+    const t = parseMethodTargets({ values: { VWAP_TARGET_CODES: val(['000002', '000001'], ['000001', '000002']), VRM_TARGET_CODES: val(['000003'], ['000003']) } });
+    expect(t.vrm).toEqual({ effective: ['000003'], running: ['000003'], pending: false });
+    const inM = methodMembership(t, true);
+    expect(inM('vrm', '000003')).toBe(true);
+    expect(inM('vrm', '000001')).toBe(false);
+    expect(inM('vwap', '000001')).toBe(true);
+    // no VRM list known (an older server): every symbol, as for the other methods
+    expect(methodMembership({}, true)('vrm', '000009')).toBe(true);
+    expect(parseDayTargets({ values: { VRM_TARGET_CODES: { codes: ['000004'] } } }).vrm?.running).toEqual(['000004']);
   });
 });

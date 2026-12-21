@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-21] type=feat - (user: 타임라인 자동 = 4개 방식 대상, 방식 탭 = 그 방식 대상) MethodTargets.vrm (VRM_TARGET_CODES, the
+ *   running bot's VRM list) in parseMethodTargets / parseDayTargets / methodMembership ('vrm'); targetUnion (자동)
  * - [2026-12-21] type=feat - TargetSrc 'reserve' (예비, 09:30 재평가), TargetsComposition.reserve, TargetsConfig.vrm_follow_vwap
  * - [2026-12-14] type=feat - (user 2026-12-14) liveNotes: r003's "신규 매수 재개" line ends a stop at once (was shown up to 11 min longer)
  * - [2026-12-14] type=feat - (user 2026-12-14) liveBlocks: why a real-order strategy is stopped now (the board's label)
@@ -523,7 +525,11 @@ export interface MethodTargetState {
   running: string[] | null;
   pending: boolean;
 }
-export type MethodTargets = Partial<Record<TradeStrategy, MethodTargetState>>;
+/** [2026-12-21] vrm: the VRM target list (r001 VRM_TARGET_CODES; empty = every watched symbol) - not a TradeStrategy */
+export type TargetMethod = TradeStrategy | 'vrm';
+export const VRM_TARGET_KEY = 'VRM_TARGET_CODES';
+export type MethodTargets = Partial<Record<TargetMethod, MethodTargetState>>;
+const TARGET_KEYS: Record<TargetMethod, string> = { ...METHOD_TARGET_KEYS, vrm: VRM_TARGET_KEY };
 
 const codes = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]).slice().sort() : null);
 
@@ -531,8 +537,8 @@ const codes = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) 
 export function parseMethodTargets(data: unknown): MethodTargets {
   const vals = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values;
   const out: MethodTargets = {};
-  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
-    const v = vals?.[METHOD_TARGET_KEYS[m]];
+  for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) {
+    const v = vals?.[TARGET_KEYS[m]];
     const eff = codes(v?.effective);
     if (!v || !eff) continue;
     const run = v.running === null || v.running === undefined ? null : codes(v.running);
@@ -560,9 +566,9 @@ export function targetListToStore(picked: Iterable<string>, watched: string[]): 
 
 /** [2026-11-30] is `code` a target of each method? A method without a list (empty = its whole scope), one the server does not know
  *  and one whose running list is unknown count every symbol */
-export function methodMembership(targets: MethodTargets | undefined, botRunning: boolean | null): (m: TradeStrategy, code: string | null | undefined) => boolean {
-  const sets = {} as Record<TradeStrategy, Set<string> | null>;
-  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
+export function methodMembership(targets: MethodTargets | undefined, botRunning: boolean | null): (m: TargetMethod, code: string | null | undefined) => boolean {
+  const sets = {} as Record<TargetMethod, Set<string> | null>;
+  for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) {
     const t = targetsInUse(targets?.[m], botRunning);
     sets[m] = t.from === 'running' || t.from === 'stored' ? (t.list.length ? new Set(t.list) : null) : null;
   }
@@ -574,8 +580,8 @@ export function methodMembership(targets: MethodTargets | undefined, botRunning:
 export function parseDayTargets(data: unknown): MethodTargets {
   const vals = (data as { values?: Record<string, { codes?: unknown }> } | null)?.values;
   const out: MethodTargets = {};
-  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
-    const c = codes(vals?.[METHOD_TARGET_KEYS[m]]?.codes);
+  for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) {
+    const c = codes(vals?.[TARGET_KEYS[m]]?.codes);
     if (c) out[m] = { effective: c, running: c, pending: false };
   }
   return out;

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-21] type=fix - (user) the symbol list: 자동 = the union of the four methods' targets (+ held symbols), VRM = the VRM
+ *   targets (running list, VRM_TARGET_CODES) - 자동 / VRM listed every watched symbol (the reserves too)
  * - [2026-12-21] type=fix - (user: 제어 창 VRM 실전 매매인데 타임라인은 가상) the VRM badge was always '가상' (paper-only days): now the
  *   control card's state (useVrmBoard -> vrmBadge: 실제 / 가상 / 실제 · 매수 없음 / 꺼짐 / 확인 안 됨, tooltip = the card's lines)
  * - [2026-12-20] type=feat - (user 2026-12-20) "VWAP 회복 모멘텀" tab (server r038, paper only; a side method of its own, not one of
@@ -142,7 +144,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
 import { botRunningOf, strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
 import { blockReasonKo, entryClosedAt, SIDE_STRATEGY_KO, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
-import { methodMembership, parseDayTargets, runNotes, runStartMs, type MethodTargets } from '../../../shared/methodUnits';
+import { methodMembership, parseDayTargets, runNotes, runStartMs, targetsInUse, type MethodTargets } from '../../../shared/methodUnits';
 import { defaultTimelineMethod, evalRowFields, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
 import { PriceTag } from '../components/PriceTag';
@@ -1037,7 +1039,21 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     return last && last.kind === 'blocked' && ref - last.lastTs <= BLOCK_NOTE_FRESH_MS ? last : null;
   })();
   // [2026-11-30] a method tab: the symbol list / auto view walk only that method's targets (자동 = every symbol)
-  const methodOnly = useMemo(() => (methodPick === 'auto' || vrmPick ? undefined : (code: string) => inMethod(methodPick, code)), [methodPick, inMethod, vrmPick]);
+  // [2026-12-21] (user: 자동 = 4개 매매 방식의 대상 종목, 각 방식 = 그 방식에 적용 중인 대상 종목) VRM lists its own targets (was every
+  // symbol); 자동 lists the union of the four methods' targets + the symbols held (their sells are judged) - was every watched symbol,
+  // the reserves included. A method without a list (= its whole scope) or not known lets every symbol through, as before
+  const held = useMemo(() => new Set((snap?.symbols || []).filter((s) => s.position).map((s) => s.code)), [snap?.symbols]);
+  // an empty VRM list = VRM judges every watched symbol: under 자동 it would let every symbol through, so only a VRM list counts there
+  const vrmListed = targetsInUse(usedTargets?.vrm, pastDay && dayTargets?.date === pastDay ? false : botRunningX).list.length > 0;
+  const methodOnly = useMemo(
+    () =>
+      vrmPick
+        ? (code: string) => inMethod('vrm', code)
+        : methodPick === 'auto'
+          ? (code: string) => held.has(code) || (vrmListed && inMethod('vrm', code)) || TRADE_STRATEGIES.some((m) => inMethod(m, code))
+          : (code: string) => inMethod(methodPick, code),
+    [methodPick, inMethod, vrmPick, held, vrmListed],
+  );
   const methodSeg = (
     <div className="tl-mpick">
       {/* [2026-12-04] (user 2026-12-04, design A안) one colour per method: a dot + name + 실제 / 가상 badge; the picked tab (or, under 자동,

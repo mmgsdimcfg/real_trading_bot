@@ -124,7 +124,7 @@
  *   backfill job (미수집일 수집); the r003-running confirm warns about its KIS calls too
  */
 
-import { METHOD_TARGET_KEYS, parseMethodTargets, type TargetsDoc } from '../shared/methodUnits';
+import { METHOD_TARGET_KEYS, parseMethodTargets, VRM_TARGET_KEY, type TargetsDoc } from '../shared/methodUnits';
 import { botRunningOf } from '../shared/strategy';
 import { dialog, ipcMain, type BrowserWindow } from 'electron';
 import { parseVrm, VRM_ALL_KEYS } from '../shared/vrm';
@@ -872,7 +872,7 @@ export function createControl(deps: ControlDeps) {
       // [2026-11-25] + Edge AI live orders (EDGE_LIVE_ORDERS and its limits)
       // [2026-12-01] + the NXT switches (user 2026-12-01: the NXT section's change / reset): one get for every switch of the
       // control / settings tabs, so a quick change shows them all after this one read
-      const getKeys = Array.from(new Set([...NXT_ALL_KEYS, ...VRM_ALL_KEYS, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_PAPER_MODE_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), VWAP_REBOUND_KEY, EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(EDGE_EXIT_KEYS), ...ALL_ADAPTIVE_EXIT_KEYS, ...ALL_STRATEGY_LIMIT_KEYS, ...ALL_STRATEGY_SELL_KEYS, ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY, OFF_HOLDS_KEY]));
+      const getKeys = Array.from(new Set([...NXT_ALL_KEYS, ...VRM_ALL_KEYS, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_PAPER_MODE_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), VWAP_REBOUND_KEY, EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(EDGE_EXIT_KEYS), ...ALL_ADAPTIVE_EXIT_KEYS, ...ALL_STRATEGY_LIMIT_KEYS, ...ALL_STRATEGY_SELL_KEYS, ...Object.values(METHOD_TARGET_KEYS), VRM_TARGET_KEY, ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY, OFF_HOLDS_KEY]));
       const r = await cl().run(['get', ...getKeys]);
       if (myGen !== gen) return;
       const m = parseModes(r.data);
