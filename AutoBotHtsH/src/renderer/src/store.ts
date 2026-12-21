@@ -51,7 +51,7 @@ async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Pro
   // [2026-12-21] the VRM tab is the VWAP 회복 모멘텀 list itself: added = on the list, removed = off it (no always-exclude)
   const lines = edits.map((e) =>
     e.method === 'vrm'
-      ? `${e.tab} 탭 -> ${METHOD_KO.vrm} 대상: ${e.add.length ? `추가 ${e.add.join(', ')}` : ''}${e.add.length && e.remove.length ? ' / ' : ''}${e.remove.length ? `뺌 ${e.remove.join(', ')}` : ''}`
+      ? `${e.tab} 탭 -> ${METHOD_KO.vrm} 대상: ${e.add.length ? `추가 ${e.add.join(', ')}` : ''}${e.add.length && e.remove.length ? ' / ' : ''}${e.remove.length ? `항상 제외 ${e.remove.join(', ')}` : ''}`
       : `${e.tab} 탭 -> ${METHOD_KO[e.method]}: ${e.add.length ? `항상 포함 ${e.add.join(', ')}` : ''}${e.add.length && e.remove.length ? ' / ' : ''}${e.remove.length ? `항상 제외 ${e.remove.join(', ')}` : ''}`,
   );
   const vrmEdits = edits.filter((e) => e.method === 'vrm');
@@ -59,7 +59,9 @@ async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Pro
     !window.confirm(
       `관심종목 탭의 변경을 봇의 매매 대상에도 저장할까요?\n\n${lines.join('\n')}\n\n` +
         '저장하면 매일 장 마감 자동 구성에 계속 반영됩니다. 오늘 바로 쓰려면 이 탭의 [구성 적용]을 누르세요 (실행 중인 r003 재시작까지).\n' +
-        (vrmEdits.length ? 'VRM 탭이 비면 VWAP 회복 모멘텀은 감시목록 전체를 판정합니다. VRM 종목은 감시목록 끝에 들어갑니다.\n' : '') +
+        (vrmEdits.length
+          ? 'VRM 대상 = VWAP 대상 종목 + VRM 탭에서 추가한 종목 - 항상 제외한 종목 (VWAP 목록에 다시 들어와도 제외한 종목은 사지 않음). 비면 감시목록 전체를 판정합니다.\n'
+          : '') +
         (vrmEdits.length
           ? '(취소하면 VRM 탭은 봇 목록으로 되돌리고, 다른 탭은 탭에서만 바뀝니다)'
           : '(취소하면 탭에서만 바뀝니다 - 다음 선별 때 탭은 새 목록으로 바뀝니다)'),
@@ -72,11 +74,8 @@ async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Pro
     const patch: Record<string, unknown> = {};
     if (e.add.length) patch.include_add = { [e.method]: e.add };
     // removing a code = always exclude it from that method (it also leaves the method's always-include list);
-    // [2026-12-21] VRM: it only leaves the VRM list (include_remove)
-    if (e.remove.length) {
-      if (e.method === 'vrm') patch.include_remove = { vrm: e.remove };
-      else patch.exclude_add = { [e.method]: e.remove };
-    }
+    // [2026-12-21] VRM too (the VRM list follows the VWAP list: a VWAP code taken out of the VRM tab stays out of VRM)
+    if (e.remove.length) patch.exclude_add = { [e.method]: e.remove };
     const r = await window.api.targetsConfig(patch).catch((err: unknown) => ({ ok: false, error: String(err) }) as { ok: boolean; error?: string });
     if (!r.ok) {
       failed.push(`${METHOD_KO[e.method]}: ${r.error || '저장 실패'}`);

@@ -1,7 +1,8 @@
 // Update log
 // - [2026-12-21] type=feat (user 2026-12-21: "VRM 탭 고정") the fixed "VRM" tab = the VWAP 회복 모멘텀 target list of the bot (r016
 //   selection.vrm = r031 include.vrm): always there (made again when deleted), refreshed whenever the bot's list changes; adding a code
-//   = include_add, removing = include_remove (not an always-exclude) - syncVrmTab(), SELECTION_METHOD 'sel:VRM'
+//   = include_add, removing = include_remove (not an always-exclude) - syncVrmTab(), SELECTION_METHOD 'sel:VRM'.
+//   (user: VRM follows the VWAP list) the tab = the stored VWAP targets + VRM includes - VRM excludes; removing = always-exclude
 // - [2026-12-14] type=feat (user 2026-12-14) "SWING" tab: the g065 swing picks of the last 20 trading days (r016 selection.swing,
 //   newest first, one per code - the server keeps the 20-day window), after the VWAP tab; refreshed with every new scan; no
 //   selection list of the bot behind it (an edit of the tab is not saved as a method target)
@@ -56,6 +57,8 @@ type SelectionDoc = {
   swing?: { code: string; name?: string; picked?: string }[] | null;
   /** [2026-12-21] the VWAP 회복 모멘텀 target list ([] = every watched symbol; missing: older server / config not readable) */
   vrm?: { code: string; name?: string }[];
+  /** [2026-12-21] the VRM list follows the VWAP list (r031 vrm_follow_vwap) */
+  vrm_follow_vwap?: boolean;
   mtime: string | null;
 } | null | undefined;
 

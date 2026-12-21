@@ -1163,8 +1163,10 @@ export function createControl(deps: ControlDeps) {
           (() => {
             const vrm = (c.lists as Partial<Record<string, string[]>>).vrm;
             if (!Array.isArray(vrm)) return '';
+            // (user: VRM follows the VWAP list, r031 vrm_follow_vwap - default on)
+            const follow = (pre.data.config as { vrm_follow_vwap?: boolean } | undefined)?.vrm_follow_vwap !== false;
             return vrm.length
-              ? `VWAP 회복 모멘텀 ${vrm.length}종목 (관심종목 VRM 탭) - 이 종목만 신규 매수, 감시목록에 없던 종목은 끝에 추가.\n`
+              ? `VWAP 회복 모멘텀 ${vrm.length}종목 (${follow ? 'VWAP 대상 + VRM 탭 추가 - 제외' : 'VRM 탭'}) - 이 종목만 신규 매수, 감시목록에 없던 종목은 끝에 추가.\n`
               : 'VWAP 회복 모멘텀: VRM 탭 비어 있음 - 감시목록 전체를 판정합니다.\n';
           })() +
           (pre.data.active_size && c.watch.length > pre.data.active_size

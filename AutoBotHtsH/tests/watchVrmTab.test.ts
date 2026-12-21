@@ -52,9 +52,10 @@ describe('VRM tab', () => {
     expect(selectionEdits(prev, next)).toEqual([{ method: 'vrm', id: 'a', tab: VRM_TAB, add: ['3'], remove: ['1'] }]);
   });
 
-  it('the store saves VRM removals as include_remove and undoes a cancelled VRM edit', () => {
+  it('the store saves VRM removals as an always-exclude (the list follows VWAP) and undoes a cancelled VRM edit', () => {
     const src = readFileSync('src/renderer/src/store.ts', 'utf8');
-    expect(src).toMatch(/e\.method === 'vrm'\) patch\.include_remove = \{ vrm: e\.remove \}/);
+    expect(src).toMatch(/if \(e\.remove\.length\) patch\.exclude_add = \{ \[e\.method\]: e\.remove \};/);
+    expect(src).not.toMatch(/include_remove/);
     expect(src).toMatch(/return vrmEdits;/);
     expect(src).toMatch(/syncVrmTab\(r\.groups, r\.imported, res\.data\?\.selection\?\.vrm/);
   });
