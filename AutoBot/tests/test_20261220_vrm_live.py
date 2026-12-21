@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "live_trading"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import _test_env  # noqa: E402,F401  (first: pinned overrides + the live-runtime write guard, before r001 loads)
 import pandas as pd  # noqa: E402
 
 import r001_define_config as r001  # noqa: E402
@@ -171,8 +172,12 @@ class VrmLiveBuy(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._lrd = mock.patch.object(r003, "LIVE_RUNTIME_DIR", Path(self._tmp.name))
         self._lrd.start()
+        # [2026-12-21] (Codex High) an empty VRM list = no VRM buys: the symbol of these tests is on the list
+        self._vt = mock.patch.dict(r003._METHOD_TARGETS, {"vrm": frozenset({"005930"})})
+        self._vt.start()
 
     def tearDown(self):
+        self._vt.stop()
         self._lrd.stop()
         self._tmp.cleanup()
 

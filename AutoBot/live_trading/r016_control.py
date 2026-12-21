@@ -2497,6 +2497,10 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
             return out
         comp = out["composition"]
         day = out["date"]
+        # [2026-12-21] (Codex High) a method config that cannot be read composes from the defaults (no includes / excludes):
+        # never stored over the user's lists
+        if out.get("config_state") == "broken":
+            return {**out, "ok": False, "error": "method_targets.json cannot be read - nothing was written (fix or save the settings again)"}
         if comp.get("mode_fallback"):
             return {**out, "ok": False,
                     "error": f"방식별 분리 목록을 저장할 수 없습니다. {day} 종목 선별을 다시 실행하세요."}
@@ -2504,7 +2508,8 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
             return {**out, "ok": False, "error": "the composition changed since it was shown - look at it again and apply"}
         lists = {r001.METHOD_TARGET_KEYS[m]: sorted(comp["lists"][m]) for m in r001.METHOD_TARGET_KEYS}
         for m, k in r001.METHOD_TARGET_KEYS.items():
-            # [2026-12-21] VWAP 회복 모멘텀: an empty list is its normal state (no 'VRM' tab codes = the whole watchlist, as before)
+            # [2026-12-21] VWAP 회복 모멘텀: an empty list is stored - (Codex High) r003 reads it as "VRM buys nothing new"
+            # (r001 METHOD_TARGET_EMPTY_IS_NONE), never as the whole watchlist
             if m == "vrm":
                 continue
             if not comp["lists"][m]:

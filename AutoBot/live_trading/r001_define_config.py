@@ -1755,8 +1755,9 @@ RULE_TARGET_CODES = ()
 EDGE_TARGET_CODES = ()
 VWAP_TARGET_CODES = ()
 # [2026-12-21] (사용자 결정 "VRM 탭 고정") VRM_TARGET_CODES: VWAP 회복 모멘텀(r038)의 가상 / 실전 신규 매수 대상. 앱 관심종목 'VRM' 탭
-#   = r031 항상 포함(include.vrm) -> 구성 적용 / 장 마감 자동 구성이 저장. 빈 목록 = 지금까지처럼 감시목록 전체 (다른 방식과 달리 빈 목록도
-#   그대로 저장). 목록의 종목은 감시목록(r004) 끝에도 들어간다. r003 재시작 후 적용.
+#   = r031 항상 포함(include.vrm) -> 구성 적용 / 장 마감 자동 구성이 저장. 목록의 종목은 감시목록(r004) 끝에도 들어간다. r003 재시작 후 적용.
+#   [2026-12-21] (Codex High, 사용자 "high 항목은 수정") 빈 목록 = VRM 신규 매수 없음 (예전: 감시목록 전체). 구성에서 VWAP 대상을 모두
+#   빼거나 감시목록 100개 컷으로 VRM 종목이 다 빠져도 무제한 매수가 되지 않는다. 다른 방식(규칙 / Edge AI / VWAP)의 빈 목록은 그대로 전체.
 #   (사용자 12-21 "VRM 대상이 VWAP 대상 목록을 자동으로 따라가게") r031 설정 vrm_follow_vwap (기본 켜짐): 구성이 VWAP 대상 목록 + VRM 탭
 #   추가 - VRM 탭 제외 를 저장한다.
 VRM_TARGET_CODES = ()
@@ -1772,6 +1773,8 @@ OPEN_REEVAL_VOL_EXPECT = 0.2            # 09:30 까지 거래량 / 20일 평균 
 METHOD_TARGET_KEYS = {"rule": "RULE_TARGET_CODES", "edge": "EDGE_TARGET_CODES", "vwap": "VWAP_TARGET_CODES", "vrm": "VRM_TARGET_CODES"}
 METHOD_TARGET_MAX = 300
 METHOD_TARGET_INVALID = "__invalid__"         # the only element of a list that could not be read: nothing matches it
+METHOD_TARGET_NONE = "__none__"               # [2026-12-21] the only element of an empty VRM list: VRM buys nothing new
+METHOD_TARGET_EMPTY_IS_NONE = ("vrm",)        # methods whose empty list means "no symbol" (not "every symbol")
 
 
 def method_target_error(value) -> str | None:
@@ -1802,13 +1805,24 @@ def method_target_codes(method: str, namespace: dict | None = None) -> frozenset
 		text = str(msg)
 		if text.startswith(key + ":") or text.startswith("load failed") or text.startswith("invalid format"):
 			return frozenset({METHOD_TARGET_INVALID})
-	return frozenset(value)
+	return method_target_set(method, value)
+
+
+def method_target_set(method: str, codes) -> frozenset:
+	"""[2026-12-21] the set r003 keeps for a stored list of `method`: the codes, or for an empty VRM list {METHOD_TARGET_NONE}
+	(nothing matches it - an empty VRM list never means every watched symbol)"""
+	t = frozenset(str(c) for c in (codes or ()))
+	if not t and method in METHOD_TARGET_EMPTY_IS_NONE:
+		return frozenset({METHOD_TARGET_NONE})
+	return t
 
 
 def method_is_target(method: str, code, targets: frozenset | None = None) -> bool:
-	"""True when the method may newly buy `code` (no list, or the code is on it)"""
+	"""True when the method may newly buy `code` (no list, or the code is on it; an empty VRM list is {METHOD_TARGET_NONE})"""
 	t = method_target_codes(method) if targets is None else targets
-	return not t or str(code).zfill(6) in t
+	if not t:
+		return method not in METHOD_TARGET_EMPTY_IS_NONE    # [2026-12-21] an empty VRM set closes VRM (also one not built here)
+	return str(code).zfill(6) in t
 # [2026-11-27] 규칙 매매 변형 (사용자 결정: 규칙 매매를 normal / extended 두 가지로, 둘 중 하나 선택. 앱 제어 탭 규칙 매매 카드).
 # "normal" = 지금까지의 조건값(아래 상수와 앱에서 저장한 값) 그대로.
 # "extended" = "상승 초입 매수"용 조건값 묶음 RULE_EXTENDED_VALUES 를 상수에 덮어쓴다 (RULE_VARIANT_APPLIED 에 덮어쓴 키와 값이 남는다).

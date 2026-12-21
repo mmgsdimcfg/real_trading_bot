@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "live_trading"))
 
+import _test_env  # noqa: E402,F401  (first: pinned overrides + the live-runtime write guard, before r001 loads)
 import r016_control as r016  # noqa: E402
 import r031_method_targets as r031  # noqa: E402
 import r040_open_reeval as r040  # noqa: E402
@@ -123,6 +124,133 @@ class RunOnRuntime(unittest.TestCase):
         self.assertFalse(res["ok"])
         self.assertEqual(r016.read_overrides(self.paths)["VWAP_TARGET_CODES"], ["000021", "000022"])
 
+    # [2026-12-21] Codex High fixes
+    def _run(self, quotes=None):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        return r040.run(quotes or self.quotes, cfg, paths=self.paths, today=TODAY)
+
+    def _ov(self):
+        return r016.read_overrides(self.paths)
+
+    def test_broken_config_swaps_nothing(self):
+        (self.paths.config_dir / r031.CONFIG_FILE).write_text('{"include": {"vrm": "000021"}}', encoding="utf-8")
+        res = self._run()
+        self.assertFalse(res["ok"])
+        self.assertIn("config", res["why"])
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])
+
+    def test_an_excluded_reserve_is_never_taken_in(self):
+        cfg = r031.default_config()
+        cfg["exclude"]["vwap"] = ["000031"]
+        r031.save_config(self.paths.config_dir, cfg, "t")
+        res = self._run()
+        self.assertNotIn("vwap", [s["method"] for s in res["swaps"]])
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])
+        self.assertEqual(self._ov()["VRM_TARGET_CODES"], ["000021", "000022"])     # no VWAP swap: VRM as stored
+
+    def test_lists_changed_while_scoring_win(self):
+        def quotes(codes):
+            ov = r016.read_overrides(self.paths)
+            ov["VWAP_TARGET_CODES"] = ["000021"]                                   # a targets apply in between
+            r016.write_overrides(self.paths, ov, "other")
+            return self.quotes(codes)
+        res = self._run(quotes)
+        self.assertFalse(res["ok"])
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021"])
+        self.assertEqual(self._ov()["EDGE_TARGET_CODES"], ["000011", "000012", "000013"])
+        self.assertFalse((self.paths.config_dir / "open_reeval.json").exists())
+
+    def test_vrm_keeps_the_stored_list_when_follow_is_off(self):
+        cfg = r031.default_config()
+        cfg["vrm_follow_vwap"] = False
+        r031.save_config(self.paths.config_dir, cfg, "t")
+        self._run()
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000031"])
+        self.assertEqual(self._ov()["VRM_TARGET_CODES"], ["000021", "000022"])      # never rebuilt from the config (was: [])
+
+    def test_vrm_follow_keeps_its_own_include(self):
+        cfg = r031.default_config()
+        cfg["include"]["vrm"] = ["000022"]
+        r031.save_config(self.paths.config_dir, cfg, "t")
+        self._run()
+        self.assertEqual(sorted(self._ov()["VRM_TARGET_CODES"]), ["000021", "000022", "000031"])
+
+    def test_watchlist_write_failure_still_applies_the_stored_lists(self):
+        with mock.patch.object(r016, "_write_watchlist_locked", side_effect=OSError("disk")):
+            res = self._run()
+        self.assertTrue(res["ok"])
+        self.assertIn("disk", res["watchlist_error"])
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000031"])
+        state = json.loads((self.paths.config_dir / "open_reeval.json").read_text(encoding="utf-8"))
+        self.assertEqual((state["date"], state["status"]), (TODAY, "done"))
+
+    def test_the_day_is_recorded_before_the_lists(self):
+        with mock.patch.object(r016, "write_overrides", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self._run()
+        state = json.loads((self.paths.config_dir / "open_reeval.json").read_text(encoding="utf-8"))
+        self.assertEqual((state["date"], state["status"]), (TODAY, "started"))   # r003 _open_reeval_done: no second round
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])
+
+    def test_score_only_then_commit_and_a_config_edit_in_between_drops_it(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        res = r040.run(self.quotes, cfg, paths=self.paths, today=TODAY, write=False)
+        self.assertTrue(res["changed"])
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])     # nothing stored yet
+        c = r031.default_config()
+        c["exclude"]["vwap"] = ["000031"]                                          # (Codex P1) edited while scoring
+        r031.save_config(self.paths.config_dir, c, "other")
+        out = r040.commit(res, log=lambda *_: None, restart=False)
+        self.assertFalse(out["ok"])
+        self.assertIn("config changed", out["why"])
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])
+
+    def test_commit_stores_and_leaves_the_collector_to_the_caller(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        res = r040.run(self.quotes, cfg, paths=self.paths, today=TODAY, write=False)
+        out = r040.commit(res, log=lambda *_: None, restart=False)
+        self.assertTrue(out["ok"], out.get("why"))
+        self.assertNotIn("_ctx", out)
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000031"])
+        self.assertTrue(out.get("collector_restart_needed"))
+        self.assertFalse(self.restart.called)
+
+    def test_no_swap_and_a_config_edit_records_nothing(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        flat = lambda codes: {c: _q(0.0, 200) for c in codes}               # nobody weak: no swap
+        res = r040.run(flat, cfg, paths=self.paths, today=TODAY, write=False)
+        self.assertFalse(res["changed"])
+        c = r031.default_config()
+        c["vrm_follow_vwap"] = False
+        r031.save_config(self.paths.config_dir, c, "other")
+        out = r040.commit(res, log=lambda *_: None)
+        self.assertFalse(out["ok"])
+        self.assertFalse((self.paths.config_dir / "open_reeval.json").exists())   # a restart may run it again
+
+    def test_a_busy_lock_writes_nothing_and_keeps_the_run(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        res = r040.run(self.quotes, cfg, paths=self.paths, today=TODAY, write=False)
+        import r019_platform as r019
+        with r019.locked_file(self.paths.lock):
+            import threading
+            box = {}
+            t = threading.Thread(target=lambda: box.update(out=r040.commit(res, log=lambda *_: None, lock_timeout=0.3)))
+            t.start()
+            t.join(10)
+        out = box["out"]
+        self.assertTrue(out.get("lock_busy"))
+        self.assertIn("_ctx", out)
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])
+        out.pop("lock_busy")
+        self.assertTrue(r040.commit(out, log=lambda *_: None, lock_timeout=2.0)["ok"])   # tried again: stored
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000031"])
+
+    def test_unwritable_day_record_writes_nothing(self):
+        with mock.patch.object(r040, "_write_state", side_effect=OSError("disk")):
+            res = self._run()
+        self.assertFalse(res["ok"])
+        self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])
+
 
 @unittest.skipIf(r003 is None, "r003 needs the broker SDK")
 class R003Apply(unittest.TestCase):
@@ -137,6 +265,7 @@ class R003Apply(unittest.TestCase):
                    "vrm": SimpleNamespace(targets=frozenset())}
         logs = []
         with mock.patch.dict(r003._METHOD_TARGETS, {"rule": frozenset(), "edge": frozenset(), "vwap": frozenset(), "vrm": frozenset()}), \
+                mock.patch.object(r003, "_snapshot_targets") as snap, \
                 mock.patch.object(r003, "log", logs.append), mock.patch("r040_open_reeval.run", return_value=result) as run, \
                 mock.patch.object(r003, "is_regular_session", return_value=True), \
                 mock.patch.object(r003, "_open_reeval_done", return_value=False):
@@ -151,7 +280,112 @@ class R003Apply(unittest.TestCase):
             self.assertEqual(runners["vrm"].targets, frozenset({"000021", "000031"}))
             r003._open_reeval_tick(now, runners)                               # once a day
             self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_args.kwargs.get("write"), False)          # (Codex P0) the thread only scores
+            snap.assert_called_once()
         self.assertTrue(any("재시작 없음" in x for x in logs))
+
+    def test_the_main_thread_commits_before_it_applies(self):
+        now = datetime(2026, 12, 22, 9, 31)
+        order = []
+        scored = {"ok": True, "changed": True, "swaps": [], "_ctx": {"x": 1},
+                  "lists": {"rule": ["000001"], "edge": ["000011"], "vwap": ["000031"], "vrm": ["000031"]}}
+
+        def commit(res, log=None, restart=True, lock_timeout=None):
+            order.append(("commit", restart, lock_timeout, dict(r003._METHOD_TARGETS)["vwap"]))
+            res.pop("_ctx", None)
+            return res
+        with mock.patch.dict(r003._METHOD_TARGETS, {"vwap": frozenset({"000022"})}), mock.patch.object(r003, "log"), \
+                mock.patch.object(r003, "_snapshot_targets"), \
+                mock.patch("r040_open_reeval.run", return_value=scored), mock.patch("r040_open_reeval.commit", side_effect=commit), \
+                mock.patch.object(r003, "is_regular_session", return_value=True), \
+                mock.patch.object(r003, "_open_reeval_done", return_value=False):
+            r003._open_reeval_tick(now, {})
+            r003._OPEN_REEVAL["thread"].join(5)
+            r003._open_reeval_tick(now, {})
+            self.assertEqual(order, [("commit", False, 2.0, frozenset({"000022"}))])   # stored first, old list still in use
+            self.assertEqual(r003._METHOD_TARGETS["vwap"], frozenset({"000031"}))
+
+    def test_a_failed_commit_applies_nothing(self):
+        now = datetime(2026, 12, 22, 9, 31)
+        scored = {"ok": True, "changed": True, "swaps": [], "_ctx": {"x": 1}, "lists": {"vwap": ["000031"]}}
+        with mock.patch.dict(r003._METHOD_TARGETS, {"vwap": frozenset({"000022"})}), mock.patch.object(r003, "log"), \
+                mock.patch("r040_open_reeval.run", return_value=scored), \
+                mock.patch("r040_open_reeval.commit", return_value={"ok": False, "changed": False, "why": "changed"}), \
+                mock.patch.object(r003, "is_regular_session", return_value=True), \
+                mock.patch.object(r003, "_open_reeval_done", return_value=False):
+            r003._open_reeval_tick(now, {})
+            r003._OPEN_REEVAL["thread"].join(5)
+            r003._open_reeval_tick(now, {})
+            self.assertEqual(r003._METHOD_TARGETS["vwap"], frozenset({"000022"}))
+
+    def test_snapshot_gets_the_applied_lists(self):
+        import r001_define_config as r001
+        applied = {"VRM_TARGET_CODES": ["000021"]}
+        with mock.patch.object(r001, "LIVE_OVERRIDES_APPLIED", applied), \
+                mock.patch.dict(r003._RUN_SNAPSHOT, {"args": {"dry_run": True}}), \
+                mock.patch.object(r003, "_write_running_snapshot") as w:
+            r003._snapshot_targets({"vwap": ["000031", "000021"], "vrm": []})
+        self.assertEqual(applied, {"VWAP_TARGET_CODES": ["000021", "000031"], "VRM_TARGET_CODES": []})
+        w.assert_called_once_with(dry_run=True)                              # the writer with its own retry
+
+    def _tick_with(self, commit_side_effect, start=datetime(2026, 12, 22, 9, 31)):
+        scored = {"ok": True, "changed": True, "swaps": [], "_ctx": {"x": 1}, "lists": {"vwap": ["000031"]}}
+        return scored, mock.patch("r040_open_reeval.run", return_value=scored), \
+            mock.patch("r040_open_reeval.commit", side_effect=commit_side_effect)
+
+    def test_a_busy_lock_is_tried_again_then_given_up(self):
+        calls = []
+
+        def busy(res, **kw):
+            calls.append(kw.get("lock_timeout"))
+            res["lock_busy"] = True
+            return res
+        scored, p_run, p_commit = self._tick_with(busy)
+        t0 = datetime(2026, 12, 22, 9, 31)
+        with mock.patch.dict(r003._METHOD_TARGETS, {"vwap": frozenset({"000022"})}), mock.patch.object(r003, "log"), p_run, p_commit, \
+                mock.patch.object(r003, "is_regular_session", return_value=True), \
+                mock.patch.object(r003, "_open_reeval_done", return_value=False):
+            r003._open_reeval_tick(t0, {})
+            r003._OPEN_REEVAL["thread"].join(5)
+            r003._open_reeval_tick(t0, {})
+            self.assertFalse(r003._OPEN_REEVAL["applied"])                     # kept for the next turn
+            r003._open_reeval_tick(datetime(2026, 12, 22, 9, 33), {})
+            self.assertEqual(len(calls), 2)
+            r003._open_reeval_tick(datetime(2026, 12, 22, 9, 37), {})          # 6 minutes: given up
+            self.assertTrue(r003._OPEN_REEVAL["applied"])
+            self.assertEqual(r003._METHOD_TARGETS["vwap"], frozenset({"000022"}))
+
+    def test_an_error_after_the_lists_were_stored_still_applies_them(self):
+        def boom(res, **kw):
+            res["stored"] = True
+            raise OSError("after store")
+        scored, p_run, p_commit = self._tick_with(boom)
+        now = datetime(2026, 12, 22, 9, 31)
+        with mock.patch.dict(r003._METHOD_TARGETS, {"vwap": frozenset({"000022"})}), mock.patch.object(r003, "log"), p_run, p_commit, \
+                mock.patch.object(r003, "_snapshot_targets"), \
+                mock.patch.object(r003, "is_regular_session", return_value=True), \
+                mock.patch.object(r003, "_open_reeval_done", return_value=False):
+            r003._open_reeval_tick(now, {})
+            r003._OPEN_REEVAL["thread"].join(5)
+            r003._open_reeval_tick(now, {})
+            self.assertEqual(r003._METHOD_TARGETS["vwap"], frozenset({"000031"}))
+
+    def test_an_empty_vrm_list_closes_vrm(self):
+        now = datetime(2026, 12, 22, 9, 31)
+        result = {"ok": True, "changed": True, "swaps": [],
+                  "lists": {"rule": ["000001"], "edge": ["000011"], "vwap": ["000021"], "vrm": []}}
+        runners = {"vrm": SimpleNamespace(targets=frozenset({"000021"}))}
+        with mock.patch.dict(r003._METHOD_TARGETS, {"vrm": frozenset({"000021"})}), mock.patch.object(r003, "log"), \
+                mock.patch.object(r003, "_snapshot_targets"), \
+                mock.patch("r040_open_reeval.run", return_value=result), \
+                mock.patch.object(r003, "is_regular_session", return_value=True), \
+                mock.patch.object(r003, "_open_reeval_done", return_value=False):
+            r003._open_reeval_tick(now, runners)
+            r003._OPEN_REEVAL["thread"].join(5)
+            r003._open_reeval_tick(now, runners)
+            self.assertEqual(r003._METHOD_TARGETS["vrm"], frozenset({r003.METHOD_TARGET_NONE}))
+            self.assertEqual(runners["vrm"].targets, frozenset({r003.METHOD_TARGET_NONE}))
+            self.assertFalse(r003.method_is_target("vrm", "000021", r003._METHOD_TARGETS["vrm"]))
 
     def test_a_run_of_today_before_a_restart_is_not_repeated(self):
         with mock.patch.object(r003, "_open_reeval_done", return_value=True), mock.patch("r040_open_reeval.run") as run, \

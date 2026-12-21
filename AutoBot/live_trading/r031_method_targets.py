@@ -162,9 +162,36 @@ def load_config(config_dir: Path) -> tuple[dict, str]:
     if not p.is_file():
         return default_config(), "missing"
     try:
-        return normalize_config(json.loads(p.read_text(encoding="utf-8"))), "ok"
+        raw = json.loads(p.read_text(encoding="utf-8"))
     except Exception:
         return default_config(), "broken"
+    # [2026-12-21] (Codex High) an include / exclude list of the wrong shape ("vrm": "005930", a bad code) would silently become
+    # empty: the file is "broken" (nothing composed from it) instead
+    if config_error(raw):
+        return default_config(), "broken"
+    return normalize_config(raw), "ok"
+
+
+def config_error(raw) -> str | None:
+    """why a stored config cannot be used as it is (None = usable): not an object, or an include / exclude entry that is not a
+    list of 6-character codes"""
+    if not isinstance(raw, dict):
+        return "not an object"
+    for kind in ("include", "exclude"):
+        if kind not in raw:
+            continue                                  # a config stored before the key existed
+        src = raw.get(kind)
+        if not isinstance(src, dict):                 # (Codex P2) an explicit null is not "no constraint"
+            return f"{kind} is not an object"
+        for m, v in src.items():
+            if m not in LIST_METHODS:
+                continue
+            if not isinstance(v, (list, tuple)):
+                return f"{kind}.{m} is not a list"
+            for x in v:
+                if not isinstance(x, str) or not _CODE.fullmatch(x.strip().upper()):
+                    return f"{kind}.{m}: not a symbol code {x!r}"
+    return None
 
 
 def save_config(config_dir: Path, cfg: dict, by: str = "") -> dict:
@@ -274,7 +301,7 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
 
 def vrm_list(cfg: dict, vwap: list[str] | None = None) -> list[str]:
     """[2026-12-21] the VWAP 회복 모멘텀 target list: (user) the VWAP list when vrm_follow_vwap (default on), then its own
-    always-includes, without its own always-excludes. [] = the whole watchlist (r003)"""
+    always-includes, without its own always-excludes. [] = (Codex High, 2026-12-21) VRM buys nothing new (r003)"""
     cfg = normalize_config(cfg)
     ex = set(cfg["exclude"][VRM])
     base = list(vwap or []) if cfg["vrm_follow_vwap"] else []

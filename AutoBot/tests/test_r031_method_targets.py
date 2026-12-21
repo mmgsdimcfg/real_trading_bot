@@ -201,6 +201,18 @@ class ControlTest(unittest.TestCase):
         # the scan date of r004 is the default date afterwards
         self.assertEqual(r016.targets_compose(self.paths)["date"], DAY)
 
+    def test_a_broken_config_is_never_applied(self):
+        # [2026-12-21] (Codex High) an include list of the wrong shape / a bad code = broken (was: silently an empty list)
+        for raw in ('{"include": {"vrm": "005930"}}', '{"exclude": {"vwap": ["12"]}}', '{"include": 3}', 'not json',
+                    '{"include": null}', '{"exclude": {"vrm": null}}'):
+            r031.config_path(self.paths.config_dir).write_text(raw, encoding="utf-8")
+            self.assertEqual(r031.load_config(self.paths.config_dir)[1], "broken", raw)
+            res = r016.targets_apply(self.paths, "t", DAY)
+            self.assertFalse(res["ok"])
+            self.assertIn("cannot be read", res["error"])
+            self.assertFalse(self.paths.overrides.exists())
+        self.assertIsNone(r031.config_error({"include": {"vrm": ["005930"], "other": "x"}}))      # a key not there = legacy, fine
+
     def test_config_edits_are_kept_and_a_list_emptied_by_exclusions_is_not_applied(self):
         self.assertTrue(r016.targets_config(self.paths, {"exclude": {"vwap": ["000001"]}, "include": {"rule": ["123456"]}}, "t")["ok"])
         self.assertFalse(r016.targets_config(self.paths, {"sizes": {"rule": 0}}, "t")["ok"])

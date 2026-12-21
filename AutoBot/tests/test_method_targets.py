@@ -89,7 +89,9 @@ class LivePathTest(unittest.TestCase):
     NOW = datetime(2026, 11, 27, 10, 0, 0)
 
     def test_no_list_by_default(self):
-        self.assertEqual(r003._METHOD_TARGETS, {"rule": frozenset(), "edge": frozenset(), "vwap": frozenset(), "vrm": frozenset()})
+        # [2026-12-21] (Codex High) an empty VRM list = VRM buys nothing new ({METHOD_TARGET_NONE}), the others = every symbol
+        self.assertEqual(r003._METHOD_TARGETS, {"rule": frozenset(), "edge": frozenset(), "vwap": frozenset(),
+                                                "vrm": frozenset({r001.METHOD_TARGET_NONE})})
         self.assertFalse(r003._NOT_TARGET_DECISION.approved)
         self.assertIsNone(r003._NOT_TARGET_DECISION.failed)
 

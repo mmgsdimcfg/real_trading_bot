@@ -1380,6 +1380,9 @@ from r001_define_config import (
     RULE_BUY_FLOW_STALE_SECONDS,
     TICK_DATA_DIR as _FLOW_TICK_DIR,
     method_target_codes,
+    method_target_set,
+    METHOD_TARGET_NONE,
+    METHOD_TARGET_KEYS,
     method_is_target,
     PENDING_STATUS_BACKOFF_MAX_SECONDS,
     SESSION_FORCE_CLOSE_ALL_AT_CUTOFF,
@@ -8271,8 +8274,15 @@ def _log_side_hand_sale(note: dict) -> None:
 
 # [2026-11-27] per-method target codes (r001 RULE_ / EDGE_ / VWAP_TARGET_CODES), read once: applied after an r003 restart like
 # every other setting. Empty = no list. New buys only - holdings, exits and open orders never read them.
-# [2026-12-21] (user: "VRM 탭 고정") + vrm: VWAP 회복 모멘텀 VRM_TARGET_CODES (empty = every watched symbol, as before)
+# [2026-12-21] (user: "VRM 탭 고정") + vrm: VWAP 회복 모멘텀 VRM_TARGET_CODES. (Codex High) an empty VRM list = {METHOD_TARGET_NONE}:
+# VRM buys nothing new (it never means every watched symbol)
 _METHOD_TARGETS = {_m: method_target_codes(_m) for _m in ("rule", "edge", "vwap", "vrm")}
+
+
+def _any_target_list() -> bool:
+    """a method has a list that widens nothing: the active-slot split by buy candidates is needed. An empty VRM list
+    ({METHOD_TARGET_NONE}) only closes VRM - it adds no candidate, so on its own it needs no split (as before)"""
+    return any(t and t != frozenset({METHOD_TARGET_NONE}) for t in _METHOD_TARGETS.values())
 _NOT_TARGET_DECISION = BuyDecision(approved=False, failed=None)
 _target_note_at: dict = {}
 
@@ -8409,7 +8419,7 @@ def _open_reeval_tick(now: datetime, runners: dict) -> None:
         st = r040.settings(_c)
         day = now.strftime("%Y%m%d")
         if _OPEN_REEVAL["day"] != day:
-            _OPEN_REEVAL.update(day=day, thread=None, result=None, applied=False)
+            _OPEN_REEVAL.update(day=day, thread=None, result=None, applied=False, busy_since=None)
             if _open_reeval_done(_c, day):
                 _OPEN_REEVAL["applied"] = True              # ran before a restart: its lists were stored (read at start)
         if _OPEN_REEVAL["applied"]:
@@ -8418,11 +8428,12 @@ def _open_reeval_tick(now: datetime, runners: dict) -> None:
         if th is None:
             if not st["enabled"] or not is_regular_session(now) or now.strftime("%H%M") < st["at"]:
                 return
-            import threading
 
             def _work():
                 try:
-                    _OPEN_REEVAL["result"] = r040.run(_reeval_quotes, _c, log=log)
+                    # [2026-12-21] (Codex P0) score only: the lists are stored below on THIS thread, together with
+                    # _METHOD_TARGETS - no buy runs between the stored lists and the ones r003 buys with
+                    _OPEN_REEVAL["result"] = r040.run(_reeval_quotes, _c, log=log, write=False)
                 except Exception as exc:
                     _OPEN_REEVAL["result"] = {"ok": False, "changed": False, "why": f"{type(exc).__name__}: {exc}"}
             th = threading.Thread(target=_work, name="open-reeval", daemon=True)
@@ -8434,26 +8445,77 @@ def _open_reeval_tick(now: datetime, runners: dict) -> None:
             return
         _OPEN_REEVAL["applied"] = True
         res = _OPEN_REEVAL["result"] or {}
+        if res.get("ok") and "_ctx" in res:
+            # main thread: store, then apply right below (no buy runs in between). (Codex re-review) the shared write lock is
+            # waited for 2 s at most - busy: tried again on the next turns (up to 5 minutes), the loop is never held
+            try:
+                res = r040.commit(res, log=log, restart=False, lock_timeout=2.0)
+            except Exception as exc:
+                # stored before the error: r003 must buy with the stored lists (a restart would) - else nothing changed
+                res.update(ok=bool(res.get("stored")), why=f"저장 중 오류 {type(exc).__name__}: {exc}")
+            if res.get("lock_busy"):
+                since = _OPEN_REEVAL.get("busy_since") or now
+                _OPEN_REEVAL["busy_since"] = since
+                if (now - since).total_seconds() < 300:
+                    _OPEN_REEVAL["applied"] = False
+                    return
+                res = {**{k: v for k, v in res.items() if k != "_ctx"}, "ok": False, "why": "설정 잠금이 5분 동안 풀리지 않음"}
+            _OPEN_REEVAL["result"] = res
         if not res.get("ok"):
             log(f"  [OPEN REEVAL ] 적용 안 함 - {res.get('why') or '결과 없음'}")
             return
         for sw in res.get("swaps") or []:
             log(f"  [OPEN REEVAL ] {sw['method']}: {sw['out']}({sw['out_score']}) -> {sw['in']}({sw['in_score']})")
+        if res.get("watchlist_error"):
+            log(f"  [OPEN REEVAL ] 감시목록 순서 저장 실패 (대상 목록은 저장됨 - 적용): {res['watchlist_error']}")
         if not res.get("changed"):
             log("  [OPEN REEVAL ] 교체 없음")
-            return
-        lists = res.get("lists") or {}
-        for m in ("rule", "edge", "vwap", "vrm"):
-            if m in lists:
-                _METHOD_TARGETS[m] = frozenset(str(c) for c in lists[m])
-        for m, r in runners.items():
-            if r is not None and hasattr(r, "targets"):
-                r.targets = _METHOD_TARGETS[m]
-        log("  [OPEN REEVAL ] 대상 목록 적용 (재시작 없음) | "
-            + " ".join(f"{m}={len(_METHOD_TARGETS[m])}" for m in ("rule", "edge", "vwap", "vrm")))
+        else:
+            # (Codex re-review P0) the buy lists first - nothing after this (collector thread, snapshot) can leave them old
+            lists = res.get("lists") or {}
+            for m in ("rule", "edge", "vwap", "vrm"):
+                if m in lists:
+                    _METHOD_TARGETS[m] = method_target_set(m, lists[m])   # an empty VRM list = no VRM buys
+            for m, r in runners.items():
+                if r is not None and hasattr(r, "targets"):
+                    r.targets = _METHOD_TARGETS[m]
+            log("  [OPEN REEVAL ] 대상 목록 적용 (재시작 없음) | "
+                + " ".join(f"{m}={len(lists.get(m) or [])}" for m in ("rule", "edge", "vwap", "vrm")))
+            _snapshot_targets(lists)
+        if res.get("collector_restart_needed"):
+            def _restart():
+                try:
+                    import r016_control as _r016
+                    _r = _r016.collector_restart(_r016.default_paths(), "r003@open-reeval")
+                    log(f"  [OPEN REEVAL ] 틱 수집기 재시작 {'성공' if (_r or {}).get('ok') else '실패'}: {(_r or {}).get('error') or ''}")
+                except Exception as _exc:
+                    log(f"  [OPEN REEVAL ] 틱 수집기 재시작 실패: {type(_exc).__name__}: {_exc}")
+            try:
+                threading.Thread(target=_restart, name="open-reeval-collector", daemon=True).start()
+            except Exception as exc:
+                log(f"  [OPEN REEVAL ] 틱 수집기 재시작 못 함: {type(exc).__name__}: {exc}")
     except Exception as exc:
         _OPEN_REEVAL["applied"] = True
         log(f"  [OPEN REEVAL ] 오류 - 적용 안 함: {type(exc).__name__}: {exc}")
+
+
+def _snapshot_targets(lists: dict) -> None:
+    """[2026-12-21] (Codex P2) the running snapshot tells the app the lists r003 buys with now (overrides_applied): after a 09:30
+    swap the new lists (an empty VRM list as []). Written by the snapshot writer (a failed write is retried each turn). Never
+    raises."""
+    try:
+        import r001_define_config as _r001
+        applied = getattr(_r001, "LIVE_OVERRIDES_APPLIED", None)
+        if not isinstance(applied, dict):
+            applied = {}
+            _r001.LIVE_OVERRIDES_APPLIED = applied
+        for m in ("rule", "edge", "vwap", "vrm"):
+            if m in lists:
+                applied[METHOD_TARGET_KEYS[m]] = sorted(str(c) for c in lists[m])
+        if _RUN_SNAPSHOT.get("args"):
+            _write_running_snapshot(**_RUN_SNAPSHOT["args"])
+    except Exception as exc:
+        log(f"  [OPEN REEVAL ] 실행 상태 파일에 새 대상 목록 기록 실패: {type(exc).__name__}: {exc}")
 
 
 def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, edge_only, vwap_paper, rule_paper=None,
@@ -9950,8 +10012,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     for _m in ("rule", "edge", "vwap", "vrm"):        # [2026-11-27] per-method target lists (new buys only); [2026-12-21] + vrm
         _t = _METHOD_TARGETS[_m]
         if _t:
-            log(f"  [R003 MODE   ] {_m} 대상 종목 {len(_t)}개만 신규 매수: {', '.join(sorted(_t))}"
-                if "__invalid__" not in _t else f"  [WARN        ] {_m} 대상 종목 목록을 읽을 수 없음 - 이 매매법은 신규 매수하지 않음")
+            log(f"  [WARN        ] {_m} 대상 종목 목록을 읽을 수 없음 - 이 매매법은 신규 매수하지 않음" if "__invalid__" in _t
+                else f"  [R003 MODE   ] {_m} 대상 종목 없음 - 신규 매수하지 않음 (빈 VRM 목록)" if METHOD_TARGET_NONE in _t
+                else f"  [R003 MODE   ] {_m} 대상 종목 {len(_t)}개만 신규 매수: {', '.join(sorted(_t))}")
 
     try:
         print("[R003 AUTH   ] starting ka.auth()", flush=True)
@@ -10353,7 +10416,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             log(f"  [VWAP PAPER  ] {_sym_label(code)} error: {exc}")
     # [2026-11-27] per-method target lists: the active / backup split made above did not know them. Split again before the first
     # loop turn so the active slots start with symbols a method may buy (no list = nothing is done)
-    if any(_METHOD_TARGETS.values()):
+    if _any_target_list():
         try:
             _any_live_method = bool(RULE_BUY_ENABLED or (edge_live or {}).get("enabled") or (vwap_live or {}).get("enabled"))
             _n_rest = _split_watchlist_by_candidate(
@@ -10508,6 +10571,17 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     api.live_state["traded_today"] = traded_today
                     signal_buy_bar.pop(p["code"], None)
                     log(f"  [BUY WAIT    ] {p['symbol_label']} | 주문 안 함 | 대기 중 신규 매수 시간 끝 {now:%H:%M:%S} "
+                        f"({(now - w.started).total_seconds():.0f}초 대기)")
+                    continue
+                # [2026-12-21] (Codex High) the 09:30 re-evaluation (r040) can take the symbol off the list while it waits:
+                # the same target check as at the signal, again before the order
+                _wm = "edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule"
+                if not method_is_target(_wm, norm, _METHOD_TARGETS[_wm]):
+                    api.buy_flow_waits.pop(norm, None)
+                    traded_today.discard(norm)
+                    api.live_state["traded_today"] = traded_today
+                    signal_buy_bar.pop(p["code"], None)
+                    log(f"  [BUY WAIT    ] {p['symbol_label']} | 주문 안 함 | 대기 중 대상 종목에서 빠짐 {now:%H:%M:%S} "
                         f"({(now - w.started).total_seconds():.0f}초 대기)")
                     continue
                 path = Path(_FLOW_TICK_DIR) / now.strftime("%Y%m%d") / f"{norm}.csv"
@@ -11590,7 +11664,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     frame_cache, reentry_state,
                     # [2026-11-27] only when a target list is set: symbols no method may newly buy leave the active slots
                     is_candidate=((lambda _c: _method_buy_candidate(_c, edge_live, vwap_live, edge_only, vwap_paper, rule_paper, vrm_paper))
-                                  if any(_METHOD_TARGETS.values()) else None),
+                                  if _any_target_list() else None),
                 )
             _write_active_watchlist_state(
                 current_dt, watch_map, active_set, backup_pool, first_active_at, position_codes,

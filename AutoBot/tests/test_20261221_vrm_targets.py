@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "live_trading"))
 
+import _test_env  # noqa: E402,F401  (first: pinned overrides + the live-runtime write guard, before r001 loads)
 import r001_define_config as r001  # noqa: E402
 import r023_bot_holdings as r023  # noqa: E402
 import test_20261220_vrm_live as _vl  # noqa: E402  (module import: its tests are not collected again here)
@@ -27,6 +28,13 @@ class Config(unittest.TestCase):
         self.assertEqual(tuple(r001.VRM_TARGET_CODES), ())
         self.assertEqual(r001.method_target_codes("vrm", {"VRM_TARGET_CODES": ["000660"]}), frozenset({"000660"}))
         self.assertEqual(r001.method_target_codes("vrm", {"VRM_TARGET_CODES": "x"}), frozenset({r001.METHOD_TARGET_INVALID}))
+        # [2026-12-21] (Codex High) an empty VRM list closes VRM; an empty list of the other methods is still every symbol
+        self.assertEqual(r001.method_target_codes("vrm", {"VRM_TARGET_CODES": []}), frozenset({r001.METHOD_TARGET_NONE}))
+        self.assertFalse(r001.method_is_target("vrm", "005930", r001.method_target_codes("vrm", {"VRM_TARGET_CODES": []})))
+        self.assertFalse(r001.method_is_target("vrm", "005930", frozenset()))
+        self.assertTrue(r001.method_is_target("vwap", "005930", r001.method_target_codes("vwap", {"VWAP_TARGET_CODES": []})))
+        self.assertEqual(r001.method_target_set("vrm", []), frozenset({r001.METHOD_TARGET_NONE}))
+        self.assertEqual(r001.method_target_set("edge", []), frozenset())
 
 
 @unittest.skipIf(r003 is None, "r003 needs the broker SDK")
@@ -50,9 +58,11 @@ class LiveOrder(unittest.TestCase):
     def test_unreadable_list_refuses(self):
         self.assertEqual(self._go(frozenset({r001.METHOD_TARGET_INVALID}))[1], "VRM 대상 종목 아님")
 
-    def test_on_the_list_or_no_list_goes_on(self):
+    def test_on_the_list_goes_on_an_empty_list_refuses(self):
         self.assertIn("STOP_HERE", self._go(frozenset({"005930"}))[1])
-        self.assertIn("STOP_HERE", self._go(frozenset())[1])
+        # [2026-12-21] (Codex High) an empty VRM list = no VRM buys (was: every watched symbol)
+        self.assertEqual(self._go(frozenset())[1], "VRM 대상 종목 아님")
+        self.assertEqual(self._go(frozenset({r001.METHOD_TARGET_NONE}))[1], "VRM 대상 종목 아님")
 
 
 @unittest.skipIf(r003 is None, "r003 needs the broker SDK")
@@ -72,7 +82,7 @@ class Candidate(unittest.TestCase):
                 self.assertTrue(c("000007", off, off, None, None, None, holding))      # an open VRM paper position keeps its slot
                 self.assertFalse(c("000009", off, off, None, None, None, vrm))
             with mock.patch.dict(r003._METHOD_TARGETS, {**base, "vrm": frozenset()}):
-                # no list (every watched symbol): adds nothing - the slots are as before
+                # an empty list (no VRM buys): adds nothing - the slots are as before
                 self.assertFalse(r003._method_buy_candidate("000009", off, off, None, None, None, vrm))
             with mock.patch.dict(r003._METHOD_TARGETS, {**base, "vrm": frozenset({r001.METHOD_TARGET_INVALID})}):
                 self.assertFalse(r003._method_buy_candidate("000009", off, off, None, None, None, vrm))

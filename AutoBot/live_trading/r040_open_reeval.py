@@ -203,6 +203,25 @@ def plan_swaps(targets: dict[str, list[str]], reserves: dict[str, list[str]], sc
     return new, swaps
 
 
+def vrm_follow_swaps(vrm_old: list[str], swaps: list[dict], cfg31: dict) -> list[str]:
+    """[2026-12-21] (Codex High) the stored VRM list with the VWAP swaps of this run only (the applied list is the snapshot -
+    a VRM setting changed since the composition waits for the next composition, as the app says). With vrm_follow_vwap: a VWAP
+    target swapped out leaves VRM (not one of its own always-includes), the VWAP reserve swapped in joins it (not one of its own
+    excludes). Follow off / no VWAP swap -> the stored list as it is."""
+    out = list(vrm_old)
+    if not cfg31.get("vrm_follow_vwap", True):
+        return out
+    inc, ex = set(cfg31["include"].get("vrm") or []), set(cfg31["exclude"].get("vrm") or [])
+    for sw in swaps:
+        if sw.get("method") != "vwap":
+            continue
+        if sw["out"] in out and sw["out"] not in inc:
+            out.remove(sw["out"])
+        if sw["in"] not in ex and sw["in"] not in out:
+            out.append(sw["in"])
+    return out
+
+
 def watch_order(watch: list[dict], lists: dict[str, list[str]]) -> list[dict]:
     """r004 with the same symbols: the rule targets, the VWAP targets (the 40 tick subscriptions), then the rest as before"""
     by = {e["code"]: e for e in watch}
@@ -235,6 +254,10 @@ def run(quotes_fn, cfg, paths=None, today: str | None = None, log=print, by: str
     if str(rdoc.get("for_trading_day") or "") != today:
         return {"ok": False, "changed": False, "why": f"reserves are for {rdoc.get('for_trading_day')} (today {today})"}
     scan = str(rdoc.get("scan_date") or "")
+    # [2026-12-21] (Codex High) an unreadable method config: its always-includes / excludes are not known - nothing is swapped
+    cfg31, cstate = r031.load_config(paths.config_dir)
+    if cstate == "broken":
+        return {"ok": False, "changed": False, "why": "method target config cannot be read - not re-evaluated"}
     ov = r016.read_overrides(paths)
     targets = {m: [str(c) for c in (ov.get(KEYS[m]) or [])] for m in METHODS}
     if not any(targets.values()):
@@ -242,7 +265,9 @@ def run(quotes_fn, cfg, paths=None, today: str | None = None, log=print, by: str
     watch = r016.read_watchlist(paths)["codes"]
     wset = {e["code"] for e in watch}
     in_lists = set().union(*[set(v) for v in targets.values()])
-    reserves = {m: [str(c) for c in ((rdoc.get("reserve") or {}).get(m) or []) if str(c) in wset and str(c) not in in_lists]
+    # [2026-12-21] (Codex High) a reserve the user has excluded since the composition is never taken in
+    reserves = {m: [str(c) for c in ((rdoc.get("reserve") or {}).get(m) or []) if str(c) in wset and str(c) not in in_lists
+                    and str(c) not in set(cfg31["exclude"][m])]
                 for m in METHODS}
     cands = sorted(in_lists | set().union(*[set(v) for v in reserves.values()]))
     data_root = paths.runtime_root / "data"
@@ -272,20 +297,53 @@ def run(quotes_fn, cfg, paths=None, today: str | None = None, log=print, by: str
         best = max((strength[t] for t in themes.get(c, []) if t in strength), default=None)
         scores[c] = score_of(quotes.get(c), base.get(c), mkt_chg.get(mkt.get(c, "KOSDAQ")), best, st["vol_expect"])
         scores[c]["market_name"] = mkt.get(c)
-    cfg31, cstate = r031.load_config(paths.config_dir)
-    includes = {m: list(cfg31["include"][m]) for m in METHODS} if cstate != "broken" else {m: [] for m in METHODS}
+    includes = {m: list(cfg31["include"][m]) for m in METHODS}
     new, swaps = plan_swaps(targets, reserves, scores, includes, quotes, st)
     vrm_old = [str(c) for c in (ov.get(KEYS["vrm"]) or [])]
-    vrm_new = r031.vrm_list(cfg31, new["vwap"]) if cstate != "broken" else vrm_old
+    vrm_new = vrm_follow_swaps(vrm_old, swaps, cfg31)
     lists = {**new, "vrm": vrm_new}
-    out = {"ok": True, "changed": bool(swaps) or sorted(vrm_new) != sorted(vrm_old), "lists": lists, "swaps": swaps,
+    out = {"ok": True, "changed": bool(swaps), "lists": lists, "swaps": swaps,
            "scores": scores, "market": mkt_chg, "themes_priced": len(strength), "quotes": len(quotes), "why": ""}
+    # [2026-12-21] (Codex P0) what commit() needs: r003 scores in a thread (write=False) and stores + applies on its main thread
+    # in one step, so no order runs between the stored lists and the lists r003 buys with
+    out["_ctx"] = {"paths": paths, "today": today, "before": targets, "vrm_old": vrm_old, "watch": watch, "by": by,
+                   "cfg_sig": _cfg_sig(cfg31)}
     if write:
-        _store(paths, r016, today, out, targets, vrm_old, watch, by, log)
+        commit(out, log=log)
     return out
 
 
-def _store(paths, r016, today: str, out: dict, before: dict, vrm_old: list[str], watch: list[dict], by: str, log) -> None:
+def _cfg_sig(cfg31: dict) -> str:
+    """[2026-12-21] (Codex P1) the method config settings a run depends on (includes, excludes, VRM follow)"""
+    return json.dumps({k: cfg31.get(k) for k in ("include", "exclude", "vrm_follow_vwap")}, sort_keys=True)
+
+
+def commit(out: dict, log=print, restart: bool = True, lock_timeout: float | None = None) -> dict:
+    """store a scored run (run(write=False)): the lists, r004 order, the day's record. restart False = the tick collector
+    restart is left to the caller (out["collector_restart_needed"]). lock_timeout: seconds to wait for the shared write lock -
+    busy -> out["lock_busy"] and the run kept for another try (nothing written). out["stored"] = the lists were written.
+    Returns out (ok False + why when nothing was stored)."""
+    import r016_control as r016            # noqa: E402
+
+    ctx = out.pop("_ctx", None)
+    if not out.get("ok") or not ctx:
+        return out
+    try:
+        _store(ctx["paths"], r016, ctx["today"], out, ctx["before"], ctx["vrm_old"], ctx["watch"], ctx["by"], log,
+               cfg_sig=ctx["cfg_sig"], restart=restart, lock_timeout=lock_timeout)
+    except TimeoutError:
+        if out.get("stored"):
+            raise
+        out["_ctx"] = ctx
+        out["lock_busy"] = True
+    return out
+
+
+def _store(paths, r016, today: str, out: dict, before: dict, vrm_old: list[str], watch: list[dict], by: str, log,
+           cfg_sig: str | None = None, restart: bool = True, lock_timeout: float | None = None) -> None:
+    import r019_platform as r019           # noqa: E402
+    import r031_method_targets as r031     # noqa: E402
+
     lists = out["lists"]
     if out["changed"]:
         assign = {KEYS[m]: sorted(lists[m]) for m in KEYS}
@@ -293,17 +351,38 @@ def _store(paths, r016, today: str, out: dict, before: dict, vrm_old: list[str],
         if rejected:
             out.update(ok=False, why=f"lists rejected: {rejected}")
             return
-        with r016.write_lock(paths):
+        with r019.locked_file(paths.lock, timeout=lock_timeout):     # = r016.write_lock, with a bounded wait
             ov = r016.read_overrides_strict(paths)
             if ov is None:
                 out.update(ok=False, why="overrides file cannot be read - nothing written")
                 return
+            # [2026-12-21] (Codex High) a `targets apply` (or another change) while the quotes were read: its lists win - this
+            # run was scored on the old ones and is dropped (never restores an older list)
+            now_lists = {m: sorted(str(c) for c in (ov.get(KEYS[m]) or [])) for m in KEYS}
+            was = {**{m: sorted(before.get(m) or []) for m in METHODS}, "vrm": sorted(vrm_old)}
+            wl = r016.read_watchlist(paths)
+            if now_lists != was or [e["code"] for e in wl["codes"]] != [e["code"] for e in watch]:
+                out.update(ok=False, changed=False, why="target lists / watchlist changed during the re-evaluation - nothing written")
+                return
+            # [2026-12-21] (Codex P1) an edit of the method config (excludes, includes, VRM follow) since the scoring: dropped too
+            cfg_now, cstate_now = r031.load_config(paths.config_dir)
+            if cfg_sig is not None and (cstate_now == "broken" or _cfg_sig(cfg_now) != cfg_sig):
+                out.update(ok=False, changed=False, why="method target config changed during the re-evaluation - nothing written")
+                return
+            # [2026-12-21] (Codex High) the day's record BEFORE the lists: a failure after this never runs a second round of swaps
+            # the same day (r003 _open_reeval_done reads the date); a failure writing it = nothing written
+            try:
+                _write_state(paths, {"date": today, "at": datetime.now().isoformat(timespec="seconds"), "status": "started",
+                                     "before": was, "lists": {m: sorted(v) for m, v in lists.items()}, "swaps": out["swaps"]})
+            except Exception as exc:
+                out.update(ok=False, changed=False, why=f"open_reeval.json not written ({type(exc).__name__}) - nothing written")
+                return
             prev = {k: ov.get(k) for k in accepted}
             ov.update(accepted)
             r016.write_overrides(paths, ov, by)
+            out["stored"] = True
             with contextlib.suppress(Exception):
                 r016.append_history(paths, "open_reeval", {k: {"from": prev.get(k), "to": v} for k, v in accepted.items()}, by)
-            wl = r016.read_watchlist(paths)
             meta = {}
             for h in wl.get("header") or []:
                 for k in ("scan_date", "for_trading_day"):
@@ -312,24 +391,42 @@ def _store(paths, r016, today: str, out: dict, before: dict, vrm_old: list[str],
             order = watch_order(wl["codes"], lists)
             first_before = [e["code"] for e in wl["codes"][:TICK_CAP]]
             if [e["code"] for e in order] != [e["code"] for e in wl["codes"]]:
-                r016._write_watchlist_locked(paths, order, by, meta or None)
-        if set(first_before) != {e["code"] for e in order[:TICK_CAP]}:
+                # [2026-12-21] (Codex High) the lists are stored: r003 applies them (as a restart would) even when the order
+                # is not written - same symbols, only the tick subscriptions keep the old order
+                try:
+                    r016._write_watchlist_locked(paths, order, by, meta or None)
+                except Exception as exc:
+                    out["watchlist_error"] = f"{type(exc).__name__}: {exc}"
+                    order = list(wl["codes"])
+        if set(first_before) != {e["code"] for e in order[:TICK_CAP]} and not restart:
+            out["collector_restart_needed"] = True
+        elif set(first_before) != {e["code"] for e in order[:TICK_CAP]}:
             try:
                 out["collector_restart"] = r016.collector_restart(paths, by)
             except Exception as exc:
                 out["collector_restart"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    # [2026-12-21] (Codex re-review) no swap: the day's record only when the config the run used is still the stored one
+    if not out["changed"] and cfg_sig is not None:
+        cfg_now, cstate_now = r031.load_config(paths.config_dir)
+        if cstate_now == "broken" or _cfg_sig(cfg_now) != cfg_sig:
+            out.update(ok=False, why="method target config changed during the re-evaluation - not recorded")
+            return
     # report + state (also when nothing changed: the run of the day is known)
     with contextlib.suppress(Exception):
-        state = {"date": today, "at": datetime.now().isoformat(timespec="seconds"), "changed": out["changed"],
-                 "swaps": out["swaps"], "lists": {m: sorted(v) for m, v in lists.items()}, "market": out["market"]}
-        p = paths.config_dir / "open_reeval.json"
-        tmp = p.with_name(p.name + f".tmp{os.getpid()}")
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, p)
+        _write_state(paths, {"date": today, "at": datetime.now().isoformat(timespec="seconds"), "status": "done",
+                             "changed": out["changed"], "swaps": out["swaps"], "lists": {m: sorted(v) for m, v in lists.items()},
+                             "market": out["market"], **({"watchlist_error": out["watchlist_error"]} if out.get("watchlist_error") else {})})
     with contextlib.suppress(Exception):
         d = paths.runtime_root / "data" / today
         d.mkdir(parents=True, exist_ok=True)
         (d / f"_{today}_open_reeval.md").write_text(render(today, out, before), encoding="utf-8")
+
+
+def _write_state(paths, state: dict) -> None:
+    p = paths.config_dir / "open_reeval.json"
+    tmp = p.with_name(p.name + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def render(today: str, out: dict, before: dict) -> str:
