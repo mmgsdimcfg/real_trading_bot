@@ -130,6 +130,9 @@ export interface MethodBoardInput {
   paperTrades?: PaperTrade[];
   /** [2026-11-27] the method's target list in use (the running bot's, else the stored one); empty / absent = no list */
   targets?: string[];
+  /** [2026-12-21] (user: the table follows the tile picked) side methods: only the records of the real-order path ('live') or of
+   *  the paper runner ('paper'); absent = both (the method's newest record, as before) */
+  mode?: 'live' | 'paper';
 }
 
 const RESULT_KO: Record<string, string> = { pass: '전부 통과', fail: '막힘', hold: '대기', info: '' };
@@ -170,6 +173,9 @@ const blank = (code: string, name: string): MethodRow => ({
   paperSells: 0,
   paperNetPct: 0,
 });
+
+/** [2026-12-21] the mode of a bot log event: its own, else paper buys / sales are the paper runner's, the rest the real path's */
+const eventMode = (e: { kind: string; mode?: 'live' | 'paper' }): 'live' | 'paper' => e.mode ?? (e.kind.startsWith('paper_') ? 'paper' : 'live');
 
 function addTrades(method: TradeStrategy, trades: Trade[], get: (code: string, name: string) => MethodRow): void {
   for (const t of trades) {
@@ -241,14 +247,15 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
     }
   } else {
     const side = method as LiveSideStrategy;
-    for (const p of input.paperStatus || []) {
+    const mode = input.mode;
+    for (const p of mode === 'live' ? [] : input.paperStatus || []) {
       const r = get(p.code, p.name);
       if (p.group === 'collector') {
         r.collector = true;
         r.extra = false;
       }
       if (p.position) r.paperEntry = p.position.entry;
-      if (!input.paperStateOff && p.stage && p.at !== undefined && (r.stateTs === undefined || p.at > r.stateTs)) {
+      if ((mode === 'paper' || !input.paperStateOff) && p.stage && p.at !== undefined && (r.stateTs === undefined || p.at > r.stateTs)) {
         const key = stageRowOf(side, { stage: p.stage });
         r.state = `${PAPER_STAGE_KO[p.stage] || STAGE_KO[p.stage] || p.stage}${p.prob !== undefined ? ` · 확률 ${p.prob.toFixed(3)}` : ''}${p.bar ? ` · ${p.bar} 봉` : ''}`;
         r.stateKind = p.position ? 'hold' : stageResult(key);
@@ -261,20 +268,26 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
     for (const s of input.symbols) {
       const sum = (s.side as Partial<Record<SideStrategy, SideSymSummary>> | undefined)?.[side];
       if (!sum) continue;
+      const e = sum.last;
+      const eOk = !!e && (!mode || eventMode(e) === mode);
+      // a paper view takes nothing of the real path (signals / orders / holding are the real ones), a live view no paper buys
+      if (mode === 'paper' && !eOk && !sum.paperBuys) continue;
+      if (mode === 'live' && !eOk && !sum.signals && !sum.orders && !sum.holding) continue;
       const r = get(s.code, s.name);
-      r.signals = sum.signals;
-      r.orders = sum.orders;
-      r.paperBuys = sum.paperBuys;
-      if (sum.holding) {
+      if (mode !== 'paper') {
+        r.signals = sum.signals;
+        r.orders = sum.orders;
+      }
+      if (mode !== 'live') r.paperBuys = sum.paperBuys;
+      if (sum.holding && mode !== 'paper') {
         r.holdQty = sum.holding.qty;
         r.holdAvg = sum.holding.avg;
         r.holdPnlPct = sum.holding.pnlPct;
         r.holdTs = sum.holding.ts;
         r.holdExitAt = sum.exitAt;
       }
-      const e = sum.last;
       // at the same time the log line wins over a trace row: it is the more specific record (signal / order / refusal)
-      if (e && (r.stateTs === undefined || e.ts >= r.stateTs)) {
+      if (e && eOk && (r.stateTs === undefined || e.ts >= r.stateTs)) {
         const ko = EVENT_KO[e.kind] ?? '';
         // [2026-12-01] (user 2026-12-01) an exit / paper sale names its reason ("손절 (VWAP_SL_1.27PCT)", "익절 (목표가)") - was the code
         const why = e.kind === 'exit' || e.kind === 'paper_sell' ? exitReasonKo(e.reason) : e.reason || '';
@@ -287,6 +300,7 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
       }
     }
     for (const [code, row] of Object.entries(input.evalLast || {})) {
+      if (mode && row.mode && row.mode !== mode) continue; // the other path's bar judgement
       const r = get(code, '');
       r.evals = input.evalCount?.[code] || 0;
       if (r.stateTs === undefined || row.ts > r.stateTs) {
@@ -298,7 +312,7 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
         r.stateRaw = JSON.stringify({ stage: row.stage, no: row.no, detail: row.detail, ...row.extra });
       }
     }
-    addTrades(side, input.trades, get);
+    if (mode !== 'paper') addTrades(side, input.trades, get);
     // a recorded sale of everything bought ends the holding the log lines left open
     for (const r of rows.values()) {
       // ... unless the bot printed a holding check after that sale (shares carried over from an earlier day) [Codex review]
@@ -308,12 +322,12 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
     }
     // the paper book itself counts its buys and says what is open: a position the status file still lists but the book has
     // closed is not held [Codex review]
-    if (input.paperTrades)
+    if (input.paperTrades && mode !== 'live')
       for (const r of rows.values()) {
         r.paperBuys = 0;
         r.paperEntry = undefined;
       }
-    for (const t of input.paperTrades || []) {
+    for (const t of mode === 'live' ? [] : input.paperTrades || []) {
       const r = get(t.code, t.name);
       r.paperBuys++;
       if (t.group === 'collector') r.collector = true; // where the trade came from; a target only while the runner's status lists it

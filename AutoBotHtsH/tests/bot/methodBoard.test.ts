@@ -89,6 +89,39 @@ describe('methodRows', () => {
     expect(live.find((r) => r.code === '000050')).toMatchObject({ collector: true, stateSrc: '', state: '기록 없음', paperEntry: 52 });
   });
 
+  it('[2026-12-21] a 가상 / 실전 tile: only that path\'s records, holdings and trades', () => {
+    const syms = [
+      sym({ code: '000001', name: 'A', side: sideSummaries([ev({ ts: 5000, kind: 'signal', strategy: 'edge' }), ev({ ts: 6000, kind: 'hold', strategy: 'edge', qty: 5, avg: 100 })]) }),
+      sym({ code: '000002', name: 'B', side: sideSummaries([ev({ ts: 5000, kind: 'paper_buy', strategy: 'edge', mode: undefined })]) }),
+    ];
+    const input = {
+      symbols: syms,
+      trades: [trade({ code: '000001', reason: 'EDGE_LIVE', strategy: 'edge' } as never)],
+      paperStatus: [{ code: '000050', name: 'K', group: 'collector', bars: 10, stage: 'no_trigger', at: 7000, position: { entry: 52, tp: 1, sl: 1, ts: 1 } }] as never,
+      paperTrades: [{ code: '000050', name: 'K', group: 'collector', session: 'regular', entryTs: 3, entry: 52 }] as never,
+      evalLast: { '000003': { ts: 8000, code: '000003', mode: 'paper', stage: 'below_vwap' } as StrategyEvalRowX },
+      paperStateOff: true,
+    };
+    const live = methodRows('edge', { ...input, mode: 'live' });
+    const a = live.find((r) => r.code === '000001');
+    expect(a).toMatchObject({ holdQty: 5, signals: 1 });
+    expect(live.find((r) => r.code === '000002')).toMatchObject({ paperBuys: 0, stateSrc: '' }); // the paper buy is not the real path's
+    expect(live.find((r) => r.code === '000050')).toBeUndefined(); // the paper runner's collector symbol
+    expect(live.find((r) => r.code === '000003')).toBeUndefined(); // a paper bar judgement
+    const paper = methodRows('edge', { ...input, mode: 'paper' });
+    const pa = paper.find((r) => r.code === '000001');
+    expect(pa).toMatchObject({ signals: 0, orders: 0, buys: 0, stateSrc: '' });
+    expect(pa?.holdQty).toBeUndefined();
+    expect(paper.find((r) => r.code === '000002')).toMatchObject({ stateSrc: 'log' }); // its paper buy line (the book counts the buys)
+    // a paper tile shows the paper runner's stage even while the method places real orders
+    expect(paper.find((r) => r.code === '000050')).toMatchObject({ collector: true, stateSrc: 'paper', paperEntry: 52, paperBuys: 1 });
+    expect(paper.find((r) => r.code === '000003')).toMatchObject({ stateSrc: 'trace', stateMode: 'paper' });
+    // no mode: both, as before
+    const both = methodRows('edge', input);
+    expect(both.find((r) => r.code === '000001')).toMatchObject({ holdQty: 5 });
+    expect(both.find((r) => r.code === '000050')).toMatchObject({ stateSrc: '', paperEntry: 52 });
+  });
+
   it('rule: the last evaluation with the condition title, holdings from rule buys only', () => {
     const rs = [
       sym({ code: '000001', evalCount: 7, lastEval: { id: 1, ts: 4000, code: '000001', side: 'buy', tag: 'BUY', condKey: '_009', result: 'fail', reason: 'MA5_BELOW', raw: 'r' } as never, position: { qty: 3, buyPrice: 100, buyTs: 1 } }),

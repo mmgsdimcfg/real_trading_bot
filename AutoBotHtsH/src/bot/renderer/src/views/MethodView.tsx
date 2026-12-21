@@ -62,9 +62,38 @@ import {
   type PaperTrade,
 } from '../../../shared/paper';
 import { METHOD_FILTER_KO, METHOD_SRC_KO, filterMethodRows, methodRows, methodTotals, type MethodRow, type MethodRowFilter, type MethodTotals } from '../../../shared/methodBoard';
-import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnitsKo, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes, runNotes, runStartMs } from '../../../shared/methodUnits';
+import { METHOD_TARGET_KEYS, UNIT_KO, UNIT_METHOD, UNIT_MODE, UNIT_SHORT, UNIT_TAG, UNIT_VARIANT, activeRuleUnit, runningUnitsKo, targetListToStore, targetsInUse, targetsKo, unitInfos, type UnitInfo, type UnitKey, BLOCK_NOTE_FRESH_MS, liveNotes, runNotes, runStartMs } from '../../../shared/methodUnits';
 
 const REFRESH_MS = 15000;
+/** [2026-12-21] a rule tile without records of its own: the symbol and its target marks, no records / counts / holdings */
+const unitBlank = (r: MethodRow): MethodRow => ({
+  ...r,
+  state: '기록 없음',
+  stateKind: 'none',
+  stateSrc: '',
+  stateTs: undefined,
+  stateMode: undefined,
+  stateRaw: undefined,
+  evals: 0,
+  signals: 0,
+  orders: 0,
+  holdQty: undefined,
+  holdAvg: undefined,
+  holdPnlPct: undefined,
+  holdTs: undefined,
+  lastSellTs: undefined,
+  holdExitAt: undefined,
+  paperEntry: undefined,
+  buys: 0,
+  sells: 0,
+  buyQty: 0,
+  sellQty: 0,
+  buyAmt: 0,
+  realizedKrw: 0,
+  paperBuys: 0,
+  paperSells: 0,
+  paperNetPct: 0,
+});
 const FILTERS: MethodRowFilter[] = ['all', 'target', 'recorded', 'active', 'holding'];
 const TARGET_NOTE: Record<TradeStrategy, string> = {
   rule: '규칙 매매는 r003 이 감시하는 종목(r004 감시목록)을 조건 순서대로 평가합니다.',
@@ -185,23 +214,27 @@ export function MethodView() {
   const vwap = useSideData('vwap', day, replayX, tick, hostKey);
   const sideData: Record<Exclude<SideStrategy, 'vrm'>, SideData> = { edge, vwap };
 
+  // [2026-12-21] (user) one builder for the method's rows: all records (rowsBy - 종합 현황, totals, recent records) or, for a side
+  // method's 가상 / 실전 tile, only that path's records (unitRows)
+  const buildRows = (m: TradeStrategy, mode?: 'live' | 'paper'): MethodRow[] => {
+    const d = m === 'rule' ? null : sideData[m];
+    return methodRows(m, {
+      symbols: snap?.symbols || [],
+      trades,
+      condTitle: (k) => condTitle(conditions, 'buy', k),
+      reasonKo: (r) => reasonKo(r) || '',
+      evalLast: d?.evals?.last,
+      evalCount: d?.evals?.count,
+      paperStatus: d?.pst?.symbols,
+      paperTrades: d?.paperTrades,
+      paperStateOff: liveNow && modes[m].live === true,
+      targets: liveNow ? targetsInUse(control.targets?.[m], botRunning).list : undefined,
+      mode,
+    });
+  };
   const rowsBy = useMemo(() => {
     const out = {} as Record<TradeStrategy, MethodRow[]>;
-    for (const m of TRADE_STRATEGIES) {
-      const d = m === 'rule' ? null : sideData[m];
-      out[m] = methodRows(m, {
-        symbols: snap?.symbols || [],
-        trades,
-        condTitle: (k) => condTitle(conditions, 'buy', k),
-        reasonKo: (r) => reasonKo(r) || '',
-        evalLast: d?.evals?.last,
-        evalCount: d?.evals?.count,
-        paperStatus: d?.pst?.symbols,
-        paperTrades: d?.paperTrades,
-        paperStateOff: liveNow && modes[m].live === true,
-        targets: liveNow ? targetsInUse(control.targets?.[m], botRunning).list : undefined,
-      });
-    }
+    for (const m of TRADE_STRATEGIES) out[m] = buildRows(m);
     return out;
   }, [snap, conditions, edge.evals, edge.pst, edge.paperTrades, vwap.evals, vwap.pst, vwap.paperTrades, liveNow, modes, control.targets, botRunning]); // eslint-disable-line react-hooks/exhaustive-deps
   const totalsBy = useMemo(() => ({ rule: methodTotals(rowsBy.rule), edge: methodTotals(rowsBy.edge), vwap: methodTotals(rowsBy.vwap) }), [rowsBy]);
@@ -240,6 +273,15 @@ export function MethodView() {
   };
   /** the day's records of a unit: the rule records belong to the rule unit in use (the other one has none of its own) */
   const ownsData = (k: UnitKey) => !UNIT_VARIANT[k] || k === ruleUnit;
+  // [2026-12-21] (user: "감시 · 기록 종목" follows the tile picked) the rows of the picked unit: a side method's 가상 / 실전 tile shows
+  // only that path's records, a rule tile without records of its own (ownsData) shows the target list without records
+  const unitRows = useMemo(() => {
+    if (sel === 'all') return null;
+    const m = UNIT_METHOD[sel];
+    if (m !== 'rule') return buildRows(m, UNIT_MODE[sel]);
+    return ownsData(sel) ? rowsBy.rule : rowsBy.rule.filter((r) => !r.extra).map((r) => ({ ...unitBlank(r) }));
+  }, [sel, rowsBy, snap, conditions, edge.evals, edge.pst, edge.paperTrades, vwap.evals, vwap.pst, vwap.paperTrades, liveNow, modes, control.targets, botRunning, ruleUnit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unitTotals = useMemo(() => (unitRows ? methodTotals(unitRows) : null), [unitRows]);
   const watchedN = useMemo(() => {
     const set = new Set<string>();
     for (const m of TRADE_STRATEGIES) for (const r of rowsBy[m]) if (r.watched) set.add(r.code);
@@ -329,8 +371,9 @@ export function MethodView() {
       ) : (
         <MethodDetail
           method={tab}
-          rows={rowsBy[tab]}
-          totals={totalsBy[tab]}
+          rows={unitRows ?? rowsBy[tab]}
+          totals={unitTotals ?? totalsBy[tab]}
+          unitTag={sel !== 'all' ? UNIT_TAG[sel] : ''}
           filter={filter}
           setFilter={setFilter}
           cols={cols}
@@ -646,6 +689,8 @@ function MethodDetail(props: {
   method: TradeStrategy;
   rows: MethodRow[];
   totals: MethodTotals;
+  /** [2026-12-21] the tile the rows follow (its tag: 가상 / 실전 / Normal ...), '' = the method's rows */
+  unitTag?: string;
   filter: MethodRowFilter;
   setFilter: (f: MethodRowFilter) => void;
   cols: ColWidths;
@@ -944,7 +989,7 @@ function MethodDetail(props: {
         <TargetCompose method={method} enabled={liveNow && props.connected} hostKey={props.hostKey} onApplied={props.onSaved} />
 
         <div className="toolbar method-bar">
-          <h4>감시 · 기록 종목</h4>
+          <h4 title="위에서 고른 타일(실전 / 가상)의 기록만 보여 줍니다">감시 · 기록 종목{props.unitTag ? ` (${TRADE_STRATEGY_SHORT[method]} ${props.unitTag})` : ''}</h4>
           <div className="seg">
             {FILTERS.map((f) => (
               <button key={f} type="button" className={props.filter === f ? 'on' : ''} onClick={() => props.setFilter(f)}>
