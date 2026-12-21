@@ -138,7 +138,11 @@ class CodexFixesTest(unittest.TestCase):
                        {"005930": {"quantity": 10, "buy_price": 10_000.0}})
         pending = {"side": "sell", "strategy": r003.r023.EDGE, "quantity": 10, "reason": "EDGE_SL_1.70PCT", "order_no": "1"}
         api.pending_orders["005930"] = pending
-        with mock.patch.object(api, "sync_positions_from_account"), mock.patch.object(api, "sells_bot_quantity_only", return_value=False), \
+
+        def sync(force=False):                       # [2026-12-21] a successful account read with today's counts (handover check)
+            api._acct_seq = getattr(api, "_acct_seq", 0) + 1
+            api._acct_today = api._listed_today = {"005930": (10, 0)}
+        with mock.patch.object(api, "sync_positions_from_account", side_effect=sync), mock.patch.object(api, "sells_bot_quantity_only", return_value=False), \
                 mock.patch.object(api, "_refresh_bot_fills", return_value=True), \
                 mock.patch.object(r003, "get_order_spec", return_value={"exchange": "NXT"}), \
                 mock.patch.object(r003, "_fetch_bid_ask_price", return_value=(9_800.0, 9_810.0)), \

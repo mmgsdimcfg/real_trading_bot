@@ -103,6 +103,7 @@ Update log:
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -398,8 +399,29 @@ def load_fill_state(live_runtime_dir: Path) -> tuple[dict | None, str]:
         if not isinstance(ded, dict):
             raise ValueError("deducted")
         state["deducted"] = {str(k): v for k, v in ded.items()}
+        # [2026-12-21] symbols the user took over (hand_over). [Codex] absent = an older file; anything malformed = corrupt (the
+        # day's block cannot be rebuilt from it - fail closed like every other part of the ledger)
+        handed = raw.get("handed", {})
+        if handed is None:
+            handed = {}
+        if not isinstance(handed, dict):
+            raise ValueError("handed")
+        state["handed"] = {}
+        for c, e in handed.items():
+            if not isinstance(e, dict):
+                raise ValueError("handed entry")
+            d = str(e.get("date", ""))
+            if len(d) != 8 or not d.isdigit():
+                raise ValueError("handed date")
+            datetime.strptime(d, "%Y%m%d")         # [Codex] a real calendar day (20261232 -> ValueError -> corrupt)
+            q, avg = int(e.get("qty", 0)), float(e.get("avg", 0.0) or 0.0)
+            if q < 0 or not math.isfinite(avg):
+                raise ValueError("handed numbers")
+            state["handed"][_norm(c)] = {"date": d, "at": str(e.get("at", "")), "qty": q,
+                                         "key": str(e.get("key", "")), "strategy": str(e.get("strategy", "")),
+                                         "avg": avg}
         return state, "ok"
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, OverflowError):   # [2026-12-21 Codex] int(inf) -> OverflowError
         return None, "corrupt"
 
 
@@ -443,15 +465,23 @@ def _row_int(row: dict, key: str) -> int:
 
 def apply_fill_rows(state: dict, rows: list[dict], now: datetime | None = None,
                     costs: tuple[float, float] = (0.0, 0.0), partial: bool = False,
-                    notes: list | None = None) -> list[tuple[str, str, int, str]]:
+                    notes: list | None = None, handover: bool = False,
+                    held_before: set | None = None) -> list[tuple[str, str, int, str]]:
     """Apply the fills of a COMPLETE daily order/fill listing (KIS inquire_daily_ccld output1 rows) to the bot's quantities.
     Only rows of registered bot orders count; a modified order (orgn_odno = a registered order) is registered as its child.
     A row whose symbol / side does not match the registry is not applied (reported with delta 0 and a ':mismatch' key).
     Returns (code, side, delta, key).
     notes ([2026-11-27], optional): a list that receives one record per symbol whose side-strategy shares were sold BY HAND in
-    this listing (hand_sale_notes) - a record only, the ledger is computed exactly as without it."""
+    this listing (hand_sale_notes) - a record only, the ledger is computed exactly as without it.
+    handover ([2026-12-21] user decision "수동 추가매수 = 직접 관리"): a hand buy of TODAY on a symbol the bot already held before
+    this listing moves the whole bot part to the manual part (hand_over) - reported as (code, "handover", shares, key)."""
     now_s = (now or datetime.now()).isoformat(timespec="seconds")
+    today_s = (now or datetime.now()).strftime("%Y%m%d")
     reg = state["registry"]
+    # held_before: the symbols the bot held before the caller's response (r003 passes it when it applies earlier-day rows first)
+    if held_before is None:
+        held_before = {c for c, row in (state.get("codes") or {}).items() if int((row or {}).get("bot_qty", 0) or 0) > 0}
+    to_hand: dict[str, str] = {}                    # [2026-12-21] code -> the key of the hand buy that takes it over
     hand_sold: dict[str, list] = {}                 # [2026-11-27] code -> [(bot shares a hand sale took, its price, key)]
     by_key: dict[str, dict] = {}
     for r in rows or []:
@@ -564,7 +594,17 @@ def apply_fill_rows(state: dict, rows: list[dict], now: datetime | None = None,
         else:
             pay = min(debt.get(code, 0), delta)
             debt[code] = debt.get(code, 0) - pay
-            if who == "bot":
+            if who == "bot" and (handed_on(state, code, str((by_key.get(key) or {}).get("ord_dt", "")).strip())
+                                 or handed_today(state, code, today_s)):
+                # [2026-12-21 Codex] a late fill of a bot buy on a symbol the user took over today (the cancel came too late):
+                # these shares go with the rest to the user - no bot part, no side book (apply_order_status comes here too).
+                # By the ORDER's day: a fill of that day's order first seen on a later day too; and any bot buy (an earlier day's
+                # late fill) seen while the symbol is taken over today [Codex]
+                if row["manual_qty"] is not None:
+                    row["manual_qty"] += delta - pay
+                state["handed"][code]["qty"] = int(state["handed"][code].get("qty", 0)) + (delta - pay)
+                out.append((code, "handover_late", delta - pay, key))
+            elif who == "bot":
                 row["bot_qty"] += delta - pay
                 _edge_fill(state, reg.get(key), by_key.get(key), code, "buy", delta - pay, now_s, costs, key, delta, tot)
                 out.append((code, "buy", delta, key))
@@ -579,6 +619,13 @@ def apply_fill_rows(state: dict, rows: list[dict], now: datetime | None = None,
                 if row["manual_qty"] is not None:
                     row["manual_qty"] += delta - pay - seen
                 out.append((code, "manual_buy", delta, key))
+                # [2026-12-21] a hand buy on a symbol the bot held before this listing: the user takes the symbol over. Only a
+                # buy of today; a bot buy in the same listing (bot part 0 before it) does not count - the order is not known.
+                # [Codex] recorded even when a bot sell of this listing left 0 bot shares: the day's block still applies.
+                # [Codex] done after the loop: the hand-sale notes read the bot part as the sales left it
+                if (handover and code in held_before
+                        and str((by_key.get(key) or {}).get("ord_dt", "")).strip() == today_s):
+                    to_hand.setdefault(code, key)
         state["applied"][key] = tot
     for code in [c for c, q in debt.items() if q <= 0]:
         debt.pop(code, None)
@@ -588,8 +635,55 @@ def apply_fill_rows(state: dict, rows: list[dict], now: datetime | None = None,
             notes.extend(hand_sale_notes(state, hand_sold, costs))
         except Exception:
             pass
+    for code, key in to_hand.items():               # [2026-12-21] the take-overs of this listing (see the hand-buy branch)
+        new = not handed_today(state, code, today_s)
+        q = hand_over(state, code, today_s, now_s, key, cap=False)   # the side book closes just below
+        if q > 0 or new:
+            out.append((code, "handover", q, key))
     edge_cap(state)
     return out
+
+
+def hand_over(state: dict, code, today: str, at: str = "", key: str = "", cap: bool = True) -> int:
+    """[2026-12-21] the user takes the symbol over (a hand buy added to a bot position): the whole bot part becomes the manual part,
+    the side book of the symbol is closed (edge_cap) and the day's record state["handed"][code] keeps what was handed over (the bot
+    sells nothing of it and does not buy the symbol again today - handed_today). Returns the shares handed over (0 = none)."""
+    code = _norm(code)
+    row = _code_row(state, code)
+    q = max(0, int(row.get("bot_qty", 0) or 0))
+    handed = state.setdefault("handed", {})
+    rec = handed.get(code)
+    if isinstance(rec, dict) and str(rec.get("date", "")) == str(today):
+        # already taken over today: the first record stays (strategy / average of the bot's position), only the count grows
+        if q > 0:
+            row["bot_qty"] = 0
+            if row["manual_qty"] is not None:
+                row["manual_qty"] += q
+            rec["qty"] = int(rec.get("qty", 0)) + q
+            if cap:
+                edge_cap(state)
+        return q
+    side = side_of(state, code)
+    avg = edge_avg_price(state, code, side) if side else 0.0
+    row["bot_qty"] = 0
+    if row["manual_qty"] is not None:
+        row["manual_qty"] += q
+    # q 0: a bot sell of the same listing took the bot part - the day's block is recorded all the same
+    handed[code] = {"date": str(today), "at": str(at), "qty": q, "key": str(key), "strategy": side or "rule", "avg": float(avg)}
+    if cap:                                 # [Codex] apply_fill_rows caps once at its end, after the hand-sale notes read the lots
+        edge_cap(state)
+    return q
+
+
+def handed_on(state: dict | None, code, day: str) -> bool:
+    """[2026-12-21] the user took the symbol over on `day` (hand_over)"""
+    e = ((state or {}).get("handed") or {}).get(_norm(code))
+    return isinstance(e, dict) and bool(day) and str(e.get("date", "")) == str(day)
+
+
+def handed_today(state: dict | None, code, today: str) -> bool:
+    """[2026-12-21] the user took the symbol over today (hand_over): the bot neither sells nor buys it today"""
+    return handed_on(state, code, today)
 
 
 # ---- [2026-11-25] Edge AI live orders: the edge book (fills of orders registered with strategy "edge") -----------------------
@@ -1123,6 +1217,15 @@ def prune_fill_state(state: dict, today: str, keep_days: int = FILL_KEEP_DAYS) -
             pass
     for key in [k for k in (state.get("applied_amt") or {}) if k not in state["applied"]]:
         state["applied_amt"].pop(key, None)
+    # [2026-12-21] a takeover blocks the bot for its day only (handed_today), but the record is kept like the registry: a late fill
+    # of that day's bot order seen on a later day is still the user's ([Codex] handed_on with the order's date)
+    for code, e in list((state.get("handed") or {}).items()):
+        try:
+            old = datetime.strptime(str((e or {}).get("date", "")), "%Y%m%d").toordinal() < cutoff
+        except ValueError:
+            old = True
+        if old:
+            state["handed"].pop(code, None)
     for key in list(state.get("deducted") or {}):
         try:
             if datetime.strptime(key.split(":", 1)[0], "%Y%m%d").toordinal() < cutoff:

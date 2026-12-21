@@ -17,7 +17,7 @@ import r023_bot_holdings as r023  # noqa: E402
 
 try:
     import r003_trade_live_execute as r003  # noqa: E402
-except Exception:  # broker SDK missing on this machine
+except ImportError:  # broker SDK missing on this machine ([2026-12-21] anything else - e.g. the runtime guard - fails loudly)
     r003 = None
 
 DAY = "20261125"
@@ -154,6 +154,9 @@ class EdgeLiveTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
         self.patches = [mock.patch.object(r003, "LIVE_RUNTIME_DIR", self.dir),
+                        # [2026-12-21] the day's live state (<date>.json) and today_buys.txt: also in the temp folder (were written
+                        # to the live runtime by test_the_1520_close_cancels_the_rest_of_an_open_edge_buy_first)
+                        mock.patch.object(r003, "LIVE_STATE_DIR", self.dir), mock.patch.object(r003, "DATA_DIR", self.dir),
                         mock.patch.object(r003, "_stop_requested", return_value=False),
                         mock.patch.object(r003, "log_trade"), mock.patch.object(r003, "_entry_note"),
                         mock.patch.object(r003, "_log_trade_event_banner"),
@@ -618,6 +621,7 @@ class EdgeLiveTest(unittest.TestCase):
             def fresh(force=False):                                                          # a real answer: with the counts
                 api._acct_seq = getattr(api, "_acct_seq", 0) + 1
                 api._acct_today = {"005930": (10, 0)}
+                api._listed_today = {"005930": (10, 0)}                                      # the listing agrees
             api.sync_positions_from_account = fresh
             self.assertTrue(api.place_sell_order("005930", 10, NOW, "EDGE_SL_1.70PCT", False, price=9_800.0, strategy=r023.EDGE))
         self.assertEqual(seen, [10_000.0])
@@ -826,6 +830,8 @@ class EdgeLiveTest(unittest.TestCase):
                 r023.apply_fill_rows(api._fills, [row("1", "005930", "buy", 10, 10, 10_000), row("9005", "005930", "sell", 8, 8, 9_900)],
                                      NOW, COSTS)
                 api.positions["005930"]["quantity"] = 7
+                api._late_acct_fresh = True                          # this look read the account ([2026-12-21] handover check)
+                api._acct_today, api._listed_today = {"005930": (10, 8)}, {"005930": (10, 8)}
                 return min(qty, 7)
             with mock.patch.object(r003, "AUTO_SELL_SCOPE", scope), mock.patch.object(api, "_in_cooldown", return_value=False), \
                     mock.patch.object(api, "sync_positions_from_account"), mock.patch.object(api, "_refresh_bot_fills", return_value=True), \

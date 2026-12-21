@@ -42,3 +42,83 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
     except Exception:           # a replaced stream without reconfigure (a test runner's buffer): left as it is
         pass
+
+
+# 3. [2026-12-21] No test writes the live runtime folder. A test that saved through r003 without patching LIVE_RUNTIME_DIR wrote an
+#    empty test ledger over <runtime>/data/live_runtime/bot_fill_ledger.json while r003 was trading (2026-12-21 09:44); the next
+#    r003 start read it and took the day's bot positions for bought by hand. Every write under the runtime root now raises
+#    PermissionError (reads stay allowed), so such a test fails instead of touching the live files.
+#    [Codex] a Python audit hook (sys.addaudithook): it sees every way of writing - builtins / io / _io.FileIO / os.open, functions
+#    captured before this module, rename / replace (source and target), remove, rmdir, truncate, copyfile, rmtree, a new folder -
+#    and it cannot be removed. A path that cannot be resolved is refused (fail closed). LIVE_ROOTS can take more roots (tests of
+#    the guard itself use a temporary one).
+import builtins as _builtins
+import threading as _threading
+
+LIVE_RUNTIME_ROOT = Path(os.environ.get("AUTO_TRADING_RUNTIME") or _HERE.parents[2] / "runtime").resolve()
+LIVE_ROOTS: list[str] = sorted({os.path.normcase(str(LIVE_RUNTIME_ROOT)),   # resolved, and as written ([Codex] a linked root)
+                                 os.path.normcase(os.path.abspath(os.environ.get("AUTO_TRADING_RUNTIME")
+                                                                  or str(_HERE.parents[2] / "runtime")))})
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+_busy = _threading.local()
+
+
+def _norm_paths(path) -> list[str] | None:
+    """the path as given (absolute) and resolved (links followed); None = not a path (a file descriptor). [Codex] both: removing or
+    moving a link that sits under the root changes the root even when the link points outside it"""
+    if isinstance(path, int) or path is None:
+        return None
+    # os.path only (no pathlib): a test that patches os.name to "posix" must not make the check raise
+    raw = os.fsdecode(os.fspath(path))
+    out = [os.path.normcase(os.path.abspath(raw))]
+    try:
+        out.append(os.path.normcase(os.path.realpath(raw)))
+    except Exception:
+        pass
+    return out
+
+
+def _is_live(path) -> bool:
+    try:
+        ps = _norm_paths(path)
+    except Exception:
+        return True                                  # [Codex] cannot tell: refused
+    if ps is None:
+        return False
+    return any(p == r or p.startswith(r.rstrip(os.sep) + os.sep) for p in ps for r in LIVE_ROOTS)
+
+
+def _refuse(path):
+    raise PermissionError(f"test tried to write the live runtime folder: {path} (patch LIVE_RUNTIME_DIR / use a temp dir)")
+
+
+def _audit(event, args):
+    if getattr(_busy, "on", False):
+        return
+    _busy.on = True
+    try:
+        if event == "open":
+            path, mode, flags = (tuple(args) + (None, None, None))[:3]
+            writes = (isinstance(mode, str) and any(c in mode for c in "wax+")) or (isinstance(flags, int) and flags & _WRITE_FLAGS)
+            if writes and _is_live(path):
+                _refuse(path)
+        elif event == "os.rename":                   # os.rename and os.replace: the source goes away too
+            for p in args[:2]:
+                if _is_live(p):
+                    _refuse(p)
+        elif event == "shutil.copyfile":
+            if _is_live(args[1]):
+                _refuse(args[1])
+        elif event in ("os.remove", "os.rmdir", "os.truncate", "shutil.rmtree", "os.chmod", "os.utime"):
+            if args and _is_live(args[0]):
+                _refuse(args[0])
+        elif event == "os.mkdir":
+            if args and _is_live(args[0]) and not os.path.isdir(args[0]):   # an existing folder (makedirs exist_ok) changes nothing
+                _refuse(args[0])
+    finally:
+        _busy.on = False
+
+
+if not getattr(_builtins, "_autobot_runtime_guard", False):
+    sys.addaudithook(_audit)
+    _builtins._autobot_runtime_guard = True

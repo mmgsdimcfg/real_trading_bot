@@ -1401,6 +1401,7 @@ from r001_define_config import (
     EDGE_ONLY_MODE,
     AUTO_SELL_MODE,
     AUTO_SELL_SCOPE,
+    MANUAL_ADD_HANDOVER,
     EDGE_ONLY_MIN_PROB,
     EDGE_ONLY_MAX_POSITIONS,
     EDGE_ONLY_MAX_ENTRIES_PER_DAY,
@@ -5253,6 +5254,9 @@ class TradingAPI:
         before = json.dumps(state, sort_keys=True, default=str)
         early: list = []
         _hand_notes: list = []                  # [2026-11-27] side-strategy shares sold by hand in this listing (record only)
+        # [2026-12-21 Codex] the take-over looks at what the bot held BEFORE this response: an earlier day's late bot fill applied
+        # just below must not make today's hand buy of the same response a take-over
+        held0 = {c for c, row in (state.get("codes") or {}).items() if int((row or {}).get("bot_qty", 0) or 0) > 0}
         if (state.get("day_anchor") or {}).get("date") != today:   # [Codex 12th] the ledger before today's fills
             # [Codex 13th] fills of earlier days first (yesterday's late ones) - the anchor is the ledger after them
             old_rows = [r for r in rows if str(r.get("ord_dt", "")).strip() < today]
@@ -5264,7 +5268,8 @@ class TradingAPI:
                     log(f"  [BOT LEDGER  ] {_sym_label(code)} | {prev_day} 체결 순서를 알 수 없어 봇 몫 {old}->{new}주 (차이는 직접 몫으로)")
             r023.set_day_anchor(state, today, {str(c).zfill(6) for c, p in (self.positions or {}).items()
                                                if int((p or {}).get("quantity", 0) or 0) > 0})
-        changes = early + r023.apply_fill_rows(state, rows, now, (V2_COMMISSION_PCT, V2_SELL_TAX_PCT), notes=_hand_notes)
+        changes = early + r023.apply_fill_rows(state, rows, now, (V2_COMMISSION_PCT, V2_SELL_TAX_PCT), notes=_hand_notes,
+                                               handover=bool(MANUAL_ADD_HANDOVER), held_before=held0)
         self._fill_rows = rows                  # [Codex 14th] this round's listing, for the anchor of a manual part set now
         self._listed_today = r023.day_fill_totals(rows, today)   # [Codex 15th] compared with the account's counts of today
         for code, old, new in r023.clamp_to_day_bound(state, rows, today):
@@ -5284,6 +5289,12 @@ class TradingAPI:
                 log(f"  [BOT FILLS   ] {key[:-8]} 지난 날짜 주문이 조회되지 않음 - 등록 삭제")
             elif key.endswith(":baseline"):
                 log(f"  [BOT FILLS   ] {_sym_label(code)} | {key[:-9]} 기준점 설정 (전환 전 체결은 이어받은 봇 수량에 포함)")
+            elif side == "handover":
+                log(f"  [HANDOVER    ] {_sym_label(code)} | 봇 보유 종목에 직접 추가매수 체결 (order {key}) -> 봇 몫 {delta}주를 "
+                    f"직접 관리로 넘김 (봇은 이 종목을 팔지 않음: 손절·익절·당일 청산 없음, 오늘 다시 사지 않음)")
+            elif side == "handover_late":
+                log(f"  [HANDOVER    ] {_sym_label(code)} | 직접 관리로 넘긴 종목의 봇 매수 주문 늦은 체결 {delta}주 (order {key}) "
+                    f"-> 직접 몫으로")
             elif side.startswith("manual"):
                 log(f"  [BOT FILLS   ] {_sym_label(code)} | 직접 {'매수' if side == 'manual_buy' else '매도'} {delta}주 (order {key}) -> "
                     f"봇 몫 {r023.fill_bot_quantity(state, code)}")
@@ -5291,11 +5302,137 @@ class TradingAPI:
                 log(f"  [BOT FILLS   ] {_sym_label(code)} | {side} {delta}주 체결 반영 (order {key}) -> 봇 몫 "
                     f"{r023.fill_bot_quantity(state, code)}")
         if self._fills_dirty or json.dumps(state, sort_keys=True, default=str) != before:
-            self._save_fills(now)
+            if not self._save_fills(now) and any(side == "handover" for _c, side, _d, _k in changes):
+                # the take-over is kept in memory (no bot order of the symbol while r003 runs); the save is retried while
+                # _fills_dirty (account sync / next listing)
+                log("  [HANDOVER    ] 체결 장부 저장 실패 - 직접 관리 전환은 메모리에 유지, 저장 재시도")
         # [Codex review] after the ledger is stored: a stop between the two loses the record, it is never written twice
         for _n in _hand_notes:
             _log_side_hand_sale(_n)
+        self._cancel_handed_orders(now)
         return True
+
+    def _cancel_handed_orders(self, now: datetime) -> None:
+        """[2026-12-21] a symbol the user took over today: the bot's open orders of it are cancelled (a resting bot sell would take
+        the user's shares, a bot buy would start a new bot part). [Codex] every symbol handed over today, on every listing and
+        every pending poll - a cancel that failed / was rejected is asked again (at most every 30 s per order). Never raises."""
+        if getattr(self, "dry_run", False):
+            return
+        state = getattr(self, "_fills", None)
+        today = now.strftime("%Y%m%d")
+        for code, pending in list((getattr(self, "pending_orders", None) or {}).items()):
+            if not r023.handed_today(state, code, today):
+                continue
+            targets = [leg for leg in (pending.get("legs") or []) if not leg.get("done")] if pending.get("legs") else [pending]
+            last = pending.get("handover_cancel_at")
+            due = [x for x in targets if not x.get("cancel_inflight")]
+            if not due or (last and (now - datetime.fromisoformat(last)).total_seconds() < 30):
+                continue
+            pending["handover_cancel_at"] = now.isoformat(timespec="seconds")
+            try:
+                self._cancel_for_stop(str(code).zfill(6), pending, why="직접 관리 전환")
+            except Exception as exc:
+                log(f"  [HANDOVER    ] {_sym_label(code)} | 미체결 봇 주문 취소 오류: {exc}")
+        # [Codex] bot orders the broker still lists as open that no pending record covers (a buy whose record a later sell
+        # replaced, an order of an earlier r003 run): cancelled from the listing row (its branch number), retried every 30 s
+        covered: set[str] = set()       # orders the pending loop above can cancel itself (both numbers, not market) or already did
+        for pending in (getattr(self, "pending_orders", None) or {}).values():
+            for t in ([leg for leg in (pending.get("legs") or [])] if pending.get("legs") else [pending]):
+                if t.get("cancel_inflight") or (t.get("order_no") and t.get("order_org_no") and not t.get("is_market_order")):
+                    covered.add(str(t.get("order_no") or "").lstrip("0"))
+        asked = self.__dict__.setdefault("_handover_cancel_rows", {})
+        reg = (state or {}).get("registry") or {}
+        for r in (getattr(self, "_fill_rows", None) or []):
+            code = str(r.get("pdno", "")).strip().zfill(6)
+            odno = str(r.get("odno", "")).strip().lstrip("0")
+            key = r023.fill_key(str(r.get("ord_dt", "")).strip(), odno)
+            e = reg.get(key) or {}
+            side = {"01": "sell", "02": "buy"}.get(str(r.get("sll_buy_dvsn_cd", "")).strip(), "")
+            # [Codex] only today's orders, and only a row that is the registered bot order (symbol and side match)
+            if (not odno or odno in covered or str(r.get("ord_dt", "")).strip() != today or not e
+                    or e.get("code") != code or e.get("side") != side or not r023.handed_today(state, code, today)
+                    or self._to_int(r.get("rmn_qty"), 0) <= 0 or str(r.get("cncl_yn", "")).strip().upper() == "Y"):
+                continue
+            last = asked.get(key)
+            if last == "ok" or (last and (now - datetime.fromisoformat(last)).total_seconds() < 30):
+                continue
+            asked[key] = now.isoformat(timespec="seconds")
+            try:
+                res = dsf.order_rvsecncl(
+                    env_dv=self.env_dv, cano=self.cano, acnt_prdt_cd=self.acnt_prdt_cd,
+                    krx_fwdg_ord_orgno=str(r.get("ord_gno_brno") or "").strip(), orgn_odno=str(r.get("odno", "")).strip(),
+                    ord_dvsn="00", rvse_cncl_dvsn_cd="02", ord_qty=str(self._to_int(r.get("rmn_qty"), 0)), ord_unpr="0",
+                    qty_all_ord_yn="Y",
+                    excg_id_dvsn_cd=str(r.get("excg_id_dvsn_cd") or r.get("excg_id_dvsn_Cd") or "KRX").strip() or "KRX")
+            except Exception as exc:
+                log(f"  [HANDOVER    ] {_sym_label(code)} | order_no={odno} 미체결 봇 주문 취소 오류: {exc}")
+                continue
+            if _order_succeeded(res):
+                asked[key] = "ok"
+                log(f"  [HANDOVER    ] {_sym_label(code)} | order_no={odno} 미체결 봇 주문 - 직접 관리 전환 취소 요청")
+            else:
+                log(f"  [HANDOVER    ] {_sym_label(code)} | order_no={odno} 취소 거부 (이미 체결/종료 가능): "
+                    f"{_extract_order_error_detail(res)}")
+
+    def handed_today(self, code: str, now: datetime | None = None) -> bool:
+        """[2026-12-21] the user took the symbol over today (a hand buy added to a bot position): the bot neither sells nor buys it"""
+        return r023.handed_today(getattr(self, "_fills", None), code, (now or datetime.now()).strftime("%Y%m%d"))
+
+    def _handover_sell_ok(self, code: str, reason: str = "", fresh: bool = False) -> bool:
+        """[2026-12-21 Codex] the last check before a live sell goes out (place_sell_order and a sell's replacement): no sell of a
+        symbol the user took over, none on a corrupt ledger, none while the account counts a buy the listing does not show yet.
+        fresh: the account and the listing were just read (the bot_only late check) - else both are read here (no listing, no
+        sell)."""
+        if getattr(self, "dry_run", False) or not MANUAL_ADD_HANDOVER:
+            return True
+        if getattr(self, "_fills_broken", False):
+            log(f"  [SELL HOLD   ] {_sym_label(code)} | 체결 장부 손상 - 직접 관리 여부를 확인할 수 없어 매도 보류 | reason={reason}")
+            return False
+        if getattr(self, "_fills", None) is None:
+            return True
+        if fresh and not getattr(self, "_late_acct_fresh", False):
+            fresh = False                       # [Codex] the late check went on with an old account read: read it here
+        if not fresh:
+            seq = getattr(self, "_acct_seq", 0)
+            self.sync_positions_from_account(force=True)
+            if getattr(self, "_acct_seq", 0) == seq:
+                log(f"  [SELL HOLD   ] {_sym_label(code)} | 계좌 재조회 실패 - 직접 추가매수 여부를 확인할 수 없어 이번 매도 보류 | reason={reason}")
+                return False
+            if not self._refresh_bot_fills(datetime.now(), force=True):
+                log(f"  [SELL HOLD   ] {_sym_label(code)} | 체결 조회 실패 - 직접 추가매수 여부를 확인할 수 없어 이번 매도 보류 | reason={reason}")
+                return False
+        if code not in (getattr(self, "_acct_today", None) or {}):
+            # [Codex] the account row gives no usable bought-today count for the symbol: a hand buy cannot be ruled out
+            log(f"  [SELL HOLD   ] {_sym_label(code)} | 계좌의 오늘 매수 수량을 알 수 없어 매도 보류 | reason={reason}")
+            return False
+        if r023.handed_today(self._fills, code, datetime.now().strftime("%Y%m%d")):
+            log(f"  [SELL SKIP   ] {_sym_label(code)} | HANDED_TO_USER (주문 직전 확인 - 직접 관리로 넘긴 종목) | reason={reason}")
+            return False
+        return self._listing_has_todays_buys(code, reason)
+
+    def _listing_has_todays_buys(self, code: str, reason: str = "") -> bool:
+        """[2026-12-21 Codex] the account counts more shares bought today than the listing shows: a buy (maybe by hand, a take-over)
+        the ledger has not seen yet - no sell until the listing shows it (no time limit: it may be the user's). Logged when the gap
+        appears or changes, then once a minute while it lasts."""
+        acct = (getattr(self, "_acct_today", None) or {}).get(code)
+        listed = (getattr(self, "_listed_today", None) or {}).get(code, (0, 0))
+        gaps = self.__dict__.setdefault("_buy_gap", {})
+        if acct is None or int(acct[0]) <= int(listed[0]):
+            if code in gaps:
+                log(f"  [SELL HOLD   ] {_sym_label(code)} | 계좌·체결 조회 오늘 매수 수량 일치 - 매도 보류 해제")
+            gaps.pop(code, None)
+            return True
+        now = datetime.now()
+        gap = (int(acct[0]), int(listed[0]))
+        e = gaps.get(code)
+        if e is None or e["gap"] != gap:
+            e = gaps[code] = {"gap": gap, "since": now, "logged": None}
+        if e["logged"] is None or (now - e["logged"]).total_seconds() >= 60:
+            mins = int((now - e["since"]).total_seconds() // 60)
+            log(f"  [SELL HOLD   ] {_sym_label(code)} | 계좌 오늘 매수 {gap[0]}주 > 체결 조회 {gap[1]}주 - 직접 추가매수 확인 전 "
+                f"매도 보류" + (f" ({mins}분째 - 체결 조회 확인 필요)" if mins >= 1 else "") + f" | reason={reason}")
+            e["logged"] = now
+        return False
 
     def _unlisted_sell_qty(self, code: str) -> int:
         """[Codex 16th] shares the account counts as sold today that the listing does not show yet (0 when the account row has no
@@ -5313,6 +5450,8 @@ class TradingAPI:
         now = datetime.now()
         seq = getattr(self, "_acct_seq", 0)
         self.sync_positions_from_account(force=True)
+        # [2026-12-21 Codex] whether THIS look read the account (the handover check does not take a stale read as fresh)
+        self._late_acct_fresh = getattr(self, "_acct_seq", 0) != seq
         if getattr(self, "_acct_seq", 0) == seq:        # the read failed or came back empty: the counts are old
             since = self.__dict__.setdefault("_acct_stale_since", now)
             # need_account ([Codex 4th] Edge AI live sells): never on an old account read, however long it fails
@@ -6089,6 +6228,16 @@ class TradingAPI:
             log(f"  [ORDER BLOCK ] {_sym_label(code)} | {kwargs.get('ord_dv')} qty={kwargs.get('ord_qty')} | "
                 + ("r003 종료 중" if getattr(self, "stopping", False) else "이전 r003 의 미확인 주문 보류 중"))
             return dict(_ORDER_BLOCKED)
+        if not getattr(self, "dry_run", False) and MANUAL_ADD_HANDOVER and getattr(self, "_fills_broken", False):
+            # [2026-12-21 Codex] a corrupt ledger cannot tell a symbol the user took over: no live order until it is fixed
+            log(f"  [ORDER BLOCK ] {_sym_label(code)} | {kwargs.get('ord_dv')} qty={kwargs.get('ord_qty')} | 체결 장부 손상")
+            return dict(_ORDER_BLOCKED)
+        if not getattr(self, "dry_run", False) and r023.handed_today(getattr(self, "_fills", None), code,
+                                                                      datetime.now().strftime("%Y%m%d")):
+            # [2026-12-21 Codex] every submission (a split buy's leg, a reprice, a replacement): none for a symbol the user took over
+            log(f"  [ORDER BLOCK ] {_sym_label(code)} | {kwargs.get('ord_dv')} qty={kwargs.get('ord_qty')} | "
+                f"HANDED_TO_USER (직접 관리로 넘긴 종목)")
+            return dict(_ORDER_BLOCKED)
         if not self.dry_run and "_submit_intents" in self.__dict__:   # a TradingAPI made by __init__ (not a bare test object)
             # write-ahead: an order the broker may accept is on disk before it is sent (a stop right after it is covered, A2).
             # No record -> no order (Codex review)
@@ -6276,8 +6425,9 @@ class TradingAPI:
             return True
         return False
 
-    def _cancel_for_stop(self, code: str, pending: dict) -> None:
-        """A1: cancel request for a bot order (the existing cancel flags: confirmed -> closed without a resubmit)"""
+    def _cancel_for_stop(self, code: str, pending: dict, why: str = "종료 전") -> None:
+        """A1: cancel request for a bot order (the existing cancel flags: confirmed -> closed without a resubmit).
+        why: the reason in the log ([2026-12-21] also used when the user takes a symbol over)"""
         targets = [leg for leg in (pending.get("legs") or []) if not leg.get("done")] if pending.get("legs") else [pending]
         for t in targets:
             order_no, org_no = str(t.get("order_no") or ""), str(t.get("order_org_no") or "")
@@ -6296,7 +6446,7 @@ class TradingAPI:
                 continue
             if _order_succeeded(res):
                 t["cancel_inflight"] = True
-                log(f"  [STOP CANCEL ] {_sym_label(code)} | side={pending.get('side')} order_no={order_no} - 종료 전 취소 요청")
+                log(f"  [STOP CANCEL ] {_sym_label(code)} | side={pending.get('side')} order_no={order_no} - {why} 취소 요청")
             else:
                 log(f"  [STOP CANCEL ] {_sym_label(code)} | order_no={order_no} cancel rejected (이미 체결/종료 가능): "
                     f"{_extract_order_error_detail(res)}")
@@ -6625,6 +6775,10 @@ class TradingAPI:
 
         self._last_pending_poll_at = now
         self.sync_positions_from_account(force=False)
+        try:
+            self._cancel_handed_orders(now)       # [2026-12-21 Codex] retry the cancel of a taken-over symbol's bot orders
+        except Exception as exc:
+            log(f"  [HANDOVER    ] 미체결 봇 주문 취소 확인 오류: {exc}")
 
         for code, pending in list(self.pending_orders.items()):
             # [Codex code review] Edge AI live: the time limit of an edge buy is checked whatever the status polling does
@@ -7575,6 +7729,11 @@ class TradingAPI:
                 self.pending_orders.pop(norm_code, None)
                 return
             qty = min(int(qty), side_q)
+        # [2026-12-21 Codex] the replacement gets the same last check as a first sell
+        if not self._handover_sell_ok(norm_code, "reprice", fresh=self.sells_bot_quantity_only() and getattr(self, "_fills", None) is not None):
+            log(f"  [SEL RP ABORT] {_sym_label(code)} | 직접 관리 확인 - 재주문 생략 (매도 조건이 다시 판단)")
+            self.pending_orders.pop(norm_code, None)
+            return
 
         if self.dry_run:
             log(f"DRY_RUN SELL REPRICE | {code} | qty={qty} | price={candidate:,.0f}")
@@ -7679,6 +7838,9 @@ class TradingAPI:
         """strategy "edge" ([2026-11-25] Edge AI live): one limit order at the best ask on KRX, at most EDGE_LIVE_ORDER_KRW at that
         price, no split and no reprice; the limits are checked once more here and the day's entry is on disk before the order."""
         norm_code = str(code).zfill(6)
+        if not getattr(self, "dry_run", False) and r023.handed_today(getattr(self, "_fills", None), norm_code, now.strftime("%Y%m%d")):
+            log(f"  [BUY SKIP    ] {_sym_label(code)} | HANDED_TO_USER (오늘 직접 관리로 넘긴 종목 - 다시 사지 않음)")
+            return False
         edge = strategy in r023.SIDE              # [2026-11-27] a side strategy's order (edge / vwap): same order form, own limits
         if not edge and str(TRADING_STRATEGY_MODE).lower() != "edge":
             from r001_define_config import RULE_TRADE_VARIANT, RULE_LIVE_MAX_ENTRIES_PER_DAY
@@ -7912,6 +8074,9 @@ class TradingAPI:
             return False
 
         norm_code = str(code).zfill(6)
+        if not getattr(self, "dry_run", False) and r023.handed_today(getattr(self, "_fills", None), norm_code, now.strftime("%Y%m%d")):
+            log(f"  [SELL SKIP   ] {_sym_label(code)} | HANDED_TO_USER (직접 관리로 넘긴 종목 - 봇은 팔지 않음) | reason={reason}")
+            return False
         qty = min(int(qty), int(pos["quantity"]))
         if strategy in r023.SIDE and not bypass_edge_cap:                 # [2026-11-25] bot_only scope caps to side book shares
             qty = min(qty, self.edge_quantity(norm_code))
@@ -7961,7 +8126,9 @@ class TradingAPI:
             ord_unpr = str(ord_limit)
 
         # [2026-11-25] Codex review: the price lookups above take time - account and fills once more right before the order goes out
+        _late_read = False
         if (self.sells_bot_quantity_only() if strategy not in r023.SIDE else (not bypass_edge_cap)) and getattr(self, "_fills", None) is not None:
+            _late_read = True
             late = self._late_bot_sell_qty(norm_code, qty, "SELL HOLD   ", reason, need_account=strategy in r023.SIDE)
             if not late:
                 if late == 0:
@@ -7973,6 +8140,10 @@ class TradingAPI:
                 if qty <= 0:
                     log(f"  [SELL LIMIT  ] {_sym_label(code)} | 주문 직전 Edge 수량 0 - 매도 안 함 | reason={reason}")
                     return False
+        # [2026-12-21 Codex] a hand buy the cached ledger has not seen yet (AUTO_SELL_SCOPE "all", side liquidation with
+        # bypass_edge_cap): the listing once more before a live sell - no listing, no sell; then the take-over check again
+        if not self._handover_sell_ok(norm_code, reason, fresh=_late_read):
+            return False
         if deadline is not None and datetime.now().time() >= deadline:
             log(f"  [SELL MISS   ] {_sym_label(code)} | 마감 {deadline:%H:%M} 지남 (주문 직전 확인) - 주문 안 함 | reason={reason}")
             return False
@@ -10861,6 +11032,11 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     continue
                 # [2026-11-13] AUTO_SELL_SCOPE="bot_only": 봇이 산 수량이 없는 보유분(MTS 직접 매수)은 매도 평가하지 않는다.
                 # 대기 중인 봇 주문이 있으면(체결 직후 장부 반영 전) 건너뛰지 않는다.
+                if (pos is not None and pos.get("quantity", 0) > 0 and not getattr(api, "dry_run", False)
+                        and r023.handed_today(getattr(api, "_fills", None), code, date_str)):
+                    log(f"  [🔴HOLD SKIP ] {symbol_label} | HANDED_TO_USER (직접 추가매수로 넘긴 종목 - sell left to the user)")
+                    _run_rule_paper_skip_fallback()
+                    continue
                 if (pos is not None and pos.get("quantity", 0) > 0 and api.sells_bot_quantity_only()
                         and api.bot_quantity(code) <= 0 and not api.has_pending_order(code)):
                     log(f"  [🔴HOLD SKIP ] {symbol_label} | NOT_BOT_POSITION (bought outside the bot - sell left to the user)")

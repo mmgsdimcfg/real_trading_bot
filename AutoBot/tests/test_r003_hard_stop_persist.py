@@ -64,7 +64,8 @@ class HardStopPersistTest(unittest.TestCase):
             active: set = set()
             with mock.patch.object(r003, "REENTRY_MODE", "live"), mock.patch.object(r003, "REENTRY_MAX_PER_CODE", 1), \
                     mock.patch.object(r003, "HARD_STOP_BLOCK_REENTRY_TODAY", flag), \
-                    mock.patch.object(r003, "log", lambda *a, **k: None):
+                    mock.patch.object(r003, "log", lambda *a, **k: None), \
+                    mock.patch.object(r003, "RUNTIME_LOG_DIR", Path(tempfile.gettempdir()) / "autobot_test_log"):
                 r003._rebalance_active_watchlist(
                     current_dt=datetime(2026, 11, 4, 13, 40), api=api, watch_map={}, active_set=active,
                     backup_pool=collections.deque(), first_active_at={}, hard_stop_today_codes={code},

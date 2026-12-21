@@ -164,6 +164,18 @@ class VrmLiveConfig(unittest.TestCase):
 
 @unittest.skipIf(r003 is None, "r003 needs the broker SDK")
 class VrmLiveBuy(unittest.TestCase):
+    def setUp(self):
+        # [2026-12-21] a ledger save (place_buy_order -> _save_fills) goes to a temp folder: without this patch the test wrote
+        # an empty test ledger over the live <runtime>/data/live_runtime/bot_fill_ledger.json (2026-12-21 09:44)
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self._lrd = mock.patch.object(r003, "LIVE_RUNTIME_DIR", Path(self._tmp.name))
+        self._lrd.start()
+
+    def tearDown(self):
+        self._lrd.stop()
+        self._tmp.cleanup()
+
     def call(self, api, runner, enabled=True, price=10_040.0, now=NOW):
         state = {"enabled": enabled, "confirm": {}, "age": {}, "signal_bar": {}}
         return r003._vrm_live_try_buy(api, state, runner, "005930", "삼성전자", "005930_삼성전자", now, False, price, "live",

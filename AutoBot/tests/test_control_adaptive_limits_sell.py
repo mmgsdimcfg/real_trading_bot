@@ -162,7 +162,7 @@ class LiveIndependenceAndRuleLimitsTests(unittest.TestCase):
     def test_rule_daily_count_and_last_order_guard(self):
         import r003_trade_live_execute as live
         with tempfile.TemporaryDirectory() as td, patch.object(live, "LIVE_RUNTIME_DIR", Path(td)), \
-                patch.object(live, "save_today_buy_codes"):
+                patch.object(live, "LIVE_STATE_DIR", Path(td)), patch.object(live, "save_today_buy_codes"):
             live.save_live_state({"rule_entries_today": 5}, "20261217")
             self.assertEqual(live.load_live_state("20261217")["rule_entries_today"], 5)
             self.assertEqual(live.load_live_state("20261218").get("rule_entries_today", 0), 0)

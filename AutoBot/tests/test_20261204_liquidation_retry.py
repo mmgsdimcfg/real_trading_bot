@@ -234,7 +234,10 @@ class SellDeadlineTest(unittest.TestCase):
 
     def sell(self, wall):
         api = tel._api(tel.edge_state("000660", 0, 0), {"000660": {"quantity": 5, "buy_price": 100.0, "current_price": 101.0}})
-        with mock.patch.object(api, "sync_positions_from_account"), mock.patch.object(api, "_in_cooldown", return_value=False),                 mock.patch.object(api, "sells_bot_quantity_only", return_value=False),                 mock.patch.object(r003, "get_order_spec", return_value={"exchange": "KRX", "ord_dvsn": "01", "excg_id_dvsn_cd": "KRX"}),                 mock.patch.object(api, "_order_cash", return_value={"rt_cd": "1", "msg1": "test"}) as order,                 mock.patch.object(r003, "datetime", mock.Mock(wraps=datetime, now=mock.Mock(return_value=wall))),                 mock.patch.object(r003, "log") as lg:
+        def sync(force=False):                       # [2026-12-21] a successful account read with today's counts
+            api._acct_seq = getattr(api, "_acct_seq", 0) + 1
+            api._acct_today = api._listed_today = {"000660": (5, 0)}
+        with mock.patch.object(api, "sync_positions_from_account", side_effect=sync), mock.patch.object(api, "_in_cooldown", return_value=False),                 mock.patch.object(api, "sells_bot_quantity_only", return_value=False),                 mock.patch.object(api, "_refresh_bot_fills", return_value=True),                 mock.patch.object(r003, "get_order_spec", return_value={"exchange": "KRX", "ord_dvsn": "01", "excg_id_dvsn_cd": "KRX"}),                 mock.patch.object(api, "_order_cash", return_value={"rt_cd": "1", "msg1": "test"}) as order,                 mock.patch.object(r003, "datetime", mock.Mock(wraps=datetime, now=mock.Mock(return_value=wall))),                 mock.patch.object(r003, "log") as lg:
             api.place_sell_order("000660", 5, at(15, 29, 59), "REGULAR_CLOSE_X", False, price=101.0, deadline=r003.REGULAR_END)
         return order.call_count, [str(c.args[0]) for c in lg.call_args_list]
 

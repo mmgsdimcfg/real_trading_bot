@@ -490,8 +490,13 @@ class WiringTest(unittest.TestCase):
         self.p.start()
         self.p2 = mock.patch.object(r003, "_stop_requested", return_value=False)
         self.p2.start()
+        # [2026-12-21] these tests check the ledger arithmetic of hand fills next to bot fills (bot part kept, AUTO_SELL_SCOPE
+        # bot_only): the takeover of a symbol by a hand buy (MANUAL_ADD_HANDOVER, test_20261221_manual_handover) is off here
+        self.p3 = mock.patch.object(r003, "MANUAL_ADD_HANDOVER", False)
+        self.p3.start()
 
     def tearDown(self):
+        self.p3.stop()
         self.p2.stop()
         self.p.stop()
         self.tmp.cleanup()
