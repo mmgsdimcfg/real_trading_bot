@@ -287,6 +287,17 @@ export function vrmBoard(st: VrmState, botRunning: boolean | null, liveOrders?: 
 }
 /** (Codex VRM live review 46) the note under a VRM card whose stored switch is off: '' = none (on, or stale settings - nothing
  *  claimed); a running bot still buying (its run live / paper) stops only after a restart */
+/** [2026-12-21] the timeline's short badge of a VRM banner state: [text, class (tl-mode live / paper / off), tooltip] */
+export function vrmBadge(b: VrmBoard | null): [string, 'live' | 'paper' | 'off', string] {
+  if (!b) return ['확인 안 됨', 'off', 'VRM 설정을 아직 읽지 못함'];
+  const t = `${b.headline} · ${b.sub}`;
+  if (b.run === 'live') return ['실제', 'live', t];
+  if (b.run === 'paper') return ['가상', 'paper', t];
+  if (b.run === 'live_refused') return ['실제 · 매수 없음', 'off', t];
+  if (b.run === 'off') return ['꺼짐', 'off', t];
+  return [b.run === 'loading' ? '확인 중' : '확인 안 됨', 'off', t];
+}
+
 export function vrmOffNote(b: Pick<VrmBoard, 'on' | 'run'>, botRunning: boolean | null, stale: boolean): string {
   // (Codex VRM live review 47) whether a bot runs is not known yet: no claim
   if (b.on || stale || botRunning === null) return '';

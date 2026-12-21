@@ -5,7 +5,7 @@
 import { useStore } from '../store';
 import { methodLock } from './MethodCards';
 import { methodWriteBusy, runMethodWrite, useMethodWriteBusy } from './methodWriteLock';
-import { vrmLiveWarning1, VRM_LIVE_WARNING_2, VRM_ON_WARNING, vrmBoard, vrmLeaveLiveNote, vrmOffNote, vrmSwitchChanges, type VrmMode, type VrmState } from '../../../shared/vrm';
+import { vrmLiveWarning1, VRM_LIVE_WARNING_2, VRM_ON_WARNING, vrmBoard, vrmLeaveLiveNote, vrmOffNote, vrmSwitchChanges, type VrmBoard, type VrmMode, type VrmState } from '../../../shared/vrm';
 
 /** (Codex VRM live review 27 / 52) the shared VRM / VWAP switch write lock (methodWriteLock) under the names the tests use */
 export const vrmWriteBusy = methodWriteBusy;
@@ -13,6 +13,18 @@ export const runVrmWrite = runMethodWrite;
 
 /** [2026-12-20] (user "vwap 회복 모멘텀도 가상/실정 부분도 다른 매매 방식과 같도록") the on / off and 가상 / 실전 switching of the
  *  board card, shared with the detail card's 실행 대상 options (ControlView VrmCard): the same confirms, the same lock */
+/** [2026-12-21] (user: 제어 창 VRM 실전인데 타임라인은 가상) the VRM banner state from the control store - the board card and the
+ *  timeline's VRM badge read the same (vrmBoard with the same inputs); null without VRM values */
+export function useVrmBoard(st: VrmState | null | undefined, botRunning: boolean | null): VrmBoard | null {
+  const status = useStore((s) => s.control.status);
+  const liveOrders = botRunning === true ? status?.snapshot?.live_orders : status?.last_run?.live_orders;
+  const vwapSell = useStore((s) => s.control.strategySell?.vwap);
+  const strategy = useStore((s) => s.control.strategy);
+  const dryOfRun = botRunning === true ? status?.dry_run === true : status?.desired?.dry_run === true;
+  if (!st) return null;
+  return vrmBoard(st, botRunning, liveOrders, dryOfRun, vwapSell?.mode ? vwapSell.mode.effective : null, strategy ? strategy.effective : null);
+}
+
 export function useVrmSwitch(st: VrmState, botRunning: boolean | null, disabled: boolean, onChanged: () => void) {
   const status = useStore((s) => s.control.status);
   const vwapLive = useStore((s) => s.control.vwapLive);

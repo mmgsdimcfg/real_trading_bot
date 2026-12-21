@@ -1,6 +1,6 @@
 // [2026-12-20] 제어 탭 VWAP 회복 모멘텀 카드: server values -> state, input checks, the r016 set changes
 import { describe, expect, it, vi } from 'vitest';
-import { parseVrm, VRM_ALL_KEYS, VRM_FIELDS, vrmBoard, vrmLiveWarning1, vrmLeaveLiveNote, vrmLiveSet, vrmOffNote, vrmDetailTag, vrmPendingNote, vrmChanges, vrmError, vrmInput, vrmPendingFields, vrmRefusedKo, vwapRealHoldingsKo, VRM_VWAP_EXIT_NOTE, VRM_ON_WARNING, vrmSame, vrmShow, vrmSwitchChanges, vrmTime, vwapExitClause, vwapPaperHoldingsKo, vwapLiveOnHoldingsKo, vwapPaperOnKo, type VrmField } from '../../src/bot/shared/vrm';
+import { parseVrm, VRM_ALL_KEYS, VRM_FIELDS, vrmBadge, vrmBoard, vrmLiveWarning1, vrmLeaveLiveNote, vrmLiveSet, vrmOffNote, vrmDetailTag, vrmPendingNote, vrmChanges, vrmError, vrmInput, vrmPendingFields, vrmRefusedKo, vwapRealHoldingsKo, VRM_VWAP_EXIT_NOTE, VRM_ON_WARNING, vrmSame, vrmShow, vrmSwitchChanges, vrmTime, vwapExitClause, vwapPaperHoldingsKo, vwapLiveOnHoldingsKo, vwapPaperOnKo, type VrmField } from '../../src/bot/shared/vrm';
 import { stageRowOf, stageResult } from '../../src/bot/shared/strategyEvents';
 import { evalRowFields } from '../../src/bot/shared/sideTimeline';
 import { PAPER_STAGE_KO } from '../../src/bot/shared/paper';
@@ -545,5 +545,21 @@ describe('VWAP 회복 모멘텀 control card', () => {
       const t = vwapRealHoldingsKo(a, b);
       expect(t.includes('직접 관리') && t.includes('계속')).toBe(false);          // never both
     }
+  });
+});
+
+// [2026-12-21] (user: 제어 창 VRM 실전 매매인데 타임라인은 가상) the timeline badge follows the control card's state
+describe('VRM timeline badge', () => {
+  const st = (en: boolean, mode: string) => parseVrm({ values: { ...server.values, VRM_ENABLED: v(en, en), VRM_MODE: v(mode, mode) } })!;
+  it('says 실제 when the running bot started its VRM real orders, like the card', () => {
+    const b = vrmBoard(st(true, 'live'), true, { vrm: true });
+    expect(b.run).toBe('live');
+    expect(vrmBadge(b).slice(0, 2)).toEqual(['실제', 'live']);
+  });
+  it('가상 / refused / off / not known', () => {
+    expect(vrmBadge(vrmBoard(st(true, 'paper'), true)).slice(0, 2)).toEqual(['가상', 'paper']);
+    expect(vrmBadge(vrmBoard(st(true, 'live'), true, { vrm: false, vrm_refused: 'dry_run' })).slice(0, 2)).toEqual(['실제 · 매수 없음', 'off']);
+    expect(vrmBadge(vrmBoard(st(false, 'paper'), true)).slice(0, 2)).toEqual(['꺼짐', 'off']);
+    expect(vrmBadge(null)[0]).toBe('확인 안 됨');
   });
 });

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-21] type=fix - (user: 제어 창 VRM 실전 매매인데 타임라인은 가상) the VRM badge was always '가상' (paper-only days): now the
+ *   control card's state (useVrmBoard -> vrmBadge: 실제 / 가상 / 실제 · 매수 없음 / 꺼짐 / 확인 안 됨, tooltip = the card's lines)
  * - [2026-12-20] type=feat - (user 2026-12-20) "VWAP 회복 모멘텀" tab (server r038, paper only; a side method of its own, not one of
  *   the stored timeline methods): its trace (strategy_eval_vrm) on the buy-judgement chart with the failed condition names, its
  *   paper trades (vrm_paper) as markers. Every symbol is listed (it judges the whole watchlist)
@@ -148,6 +150,8 @@ import { NxtMark } from '../components/NxtTag';
 import { CartesianGrid, Customized, ReferenceDot, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from 'recharts';
 import { reasonKo } from '../../../shared/reasonKo';
 import { useStore } from '../store';
+import { useVrmBoard } from '../components/VrmBoardCard';
+import { vrmBadge } from '../../../shared/vrm';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
@@ -550,6 +554,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   const methodPick = useStore((s) => s.timelineMethod);
   const setMethodPick = useStore((s) => s.setTimelineMethod);
   const modes = useMemo(() => strategyModes(control), [control]);
+  // [2026-12-21] the VRM badge: what the control tab's VRM card says (running bot's live_orders.vrm / running and stored values)
+  const vrmMode = vrmBadge(useVrmBoard(control.vrm, botRunningOf(control)));
   const sideEvents = timeline && timeline.code === selected ? timeline.strategy || NO_SIDE : NO_SIDE;
   const ruleTraded = !!timeline && timeline.code === selected && timeline.trades.some((t) => strategyOfTrade(t) === 'rule');
   // [2026-11-30] (user 2026-11-30) which methods have this symbol as a target; 자동 picks among them (the symbol's own method), and a
@@ -1070,7 +1076,12 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
         >
           <i className="tl-dot" />
           {SIDE_STRATEGY_KO.vrm}
-          {status.live && <i className="tl-mode paper">가상</i>}
+          {/* [2026-12-21] (user: 제어 창은 실전인데 여기는 가상) the same state as the control tab's VRM card (was always 가상) */}
+          {status.live && (
+            <i className={`tl-mode ${vrmMode[1]}`} title={vrmMode[2]}>
+              {vrmMode[0]}
+            </i>
+          )}
         </button>
       </div>
     </div>
