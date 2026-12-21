@@ -1760,6 +1760,15 @@ VWAP_TARGET_CODES = ()
 #   (사용자 12-21 "VRM 대상이 VWAP 대상 목록을 자동으로 따라가게") r031 설정 vrm_follow_vwap (기본 켜짐): 구성이 VWAP 대상 목록 + VRM 탭
 #   추가 - VRM 탭 제외 를 저장한다.
 VRM_TARGET_CODES = ()
+# [2026-12-21] (사용자) 09:30 재평가 (r040): 선별(전 거래일 데이터) 뒤 당일 09:30 까지의 거래량 · 종목 / 시장 방향 · 테마 강도로 대상과
+#   예비를 다시 점수 매겨, 약한 대상을 더 나은 예비로 바꾼다 (사용자 결정 "빼고 예비 종목으로 채우기", r003 재시작 없이 적용).
+#   가중치 / 기준은 과거 데이터로 검증 안 됨 (사용자 인지). False = 실행 안 함.
+OPEN_REEVAL_ENABLED = True
+OPEN_REEVAL_AT = "0930"                 # HHMM, 정규장
+OPEN_REEVAL_WEAK_BELOW = -1.0           # 점수가 이보다 낮은 대상만 교체 후보
+OPEN_REEVAL_MARGIN = 1.0                # 예비 점수가 뺄 대상보다 이만큼 높아야 교체
+OPEN_REEVAL_MAX_SWAP_FRAC = 0.3         # 방식별 목록의 최대 30% 까지 교체
+OPEN_REEVAL_VOL_EXPECT = 0.2            # 09:30 까지 거래량 / 20일 평균 거래량의 보통 비율 (거래량 점수 0 기준)
 METHOD_TARGET_KEYS = {"rule": "RULE_TARGET_CODES", "edge": "EDGE_TARGET_CODES", "vwap": "VWAP_TARGET_CODES", "vrm": "VRM_TARGET_CODES"}
 METHOD_TARGET_MAX = 300
 METHOD_TARGET_INVALID = "__invalid__"         # the only element of a list that could not be read: nothing matches it

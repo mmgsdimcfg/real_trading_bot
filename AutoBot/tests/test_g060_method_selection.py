@@ -87,6 +87,25 @@ def test_rank_vwap_by_share_then_turnover():
     assert g.rank_vwap(cands) == ["000030", "000020", "000010"]
 
 
+def test_vwap_fill_after_the_strict_passes():
+    # [2026-12-21] (user: VWAP list up to 20) fill = only the above share (>= 50 %) / the VWAP rise missed; hard checks and close > VWAP kept
+    base = {"has_eval_end": True, "coverage": 1.0, "late_coverage": 1.0,
+            "close": 45000.0, "vwap": 44000.0, "vwap_10": 43000.0, "rise_pct": 3.0, "turnover": 5e9}   # tick 50 = 0.11 %
+    cands = {
+        "000010": {**base, "above": 0.90},                             # strict pass - not a fill
+        "000020": {**base, "above": 0.60},                             # fill
+        "000030": {**base, "above": 0.65, "vwap_10": 44500.0},         # fill (VWAP not rising, share < 70 %)
+        "000040": {**base, "above": 0.40},                             # below 50 %
+        "000050": {**base, "above": 0.60, "close": 43000.0},           # close below VWAP
+        "000060": {**base, "above": 0.60, "turnover": 1e9},            # turnover (hard)
+        "000070": {**base, "above": 0.60, "rise_pct": 29.9},           # upper limit (hard)
+        "000080": {**base, "above": 0.60, "close": 5000.0, "vwap": 4900.0},   # tick 10 / 5,000 = 0.2 % >= 0.13 %
+    }
+    assert g.rank_vwap(cands, 0.13) == ["000010"]
+    assert g.rank_vwap_fill(cands, 0.13) == ["000030", "000020"]
+    assert "000080" in g.rank_vwap_fill(cands, 0.0)                     # tick check off
+
+
 def test_rank_edge_pass_count_then_probability():
     s = {
         "000010": {"points": 3, "n_pass": 0, "top_mean": 0.60, "max": 0.70},

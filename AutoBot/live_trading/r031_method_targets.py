@@ -31,6 +31,12 @@ in the union watchlist and the 40 tick slots. Each method uses the same target l
 
 Update log:
 - [2026-12-21] type=feat owner=claude
+    summary: 사용자 요청 - VWAP 대상 최대 20 (VWAP_LIST_MAX: split_sizes.vwap + 규칙이 남긴 틱 칸, 20 을 넘지 않음), 예비 종목
+      (09:30 재평가 r040 이 약한 대상과 바꿈): reserves={rule: g002 _D_reserve, vwap: VWAP 선별에서 목록 밖 다음 순위, edge: g060
+      _D_edgeai_reserve} 를 방식별 RESERVE_MAX 까지 감시목록 끝(VRM 뒤, WATCH_MAX 안)에 - 어느 방식의 대상도 아님. 구성 결과 reserve.
+    impact: live (구성 적용 뒤 - 감시목록에 예비 종목 추가, 매수 대상은 그대로; VWAP 대상 20 까지)
+    compatibility: backward-compatible (reserves 없으면 예비 없음)
+- [2026-12-21] type=feat owner=claude
     summary: 사용자 요청 "VRM 대상이 VWAP 대상 목록을 자동으로 따라가게" - 설정 vrm_follow_vwap (기본 켜짐): VRM 목록 = VWAP 목록 +
       VRM 항상 포함 - VRM 항상 제외 (vrm_list(cfg, vwap)). 끄면 VRM 항상 포함만 (이전 동작).
     impact: live (구성 적용 / 장 마감 자동 구성과 r003 재시작 뒤 - VWAP 회복 모멘텀이 VWAP 대상 종목만 신규 매수)
@@ -88,6 +94,8 @@ SPLIT_ORDER = ("rule", "vwap", "edge")  # split mode: watchlist order (tick meth
 DEFAULT_SPLIT_SIZES = {"rule": 25, "vwap": 15, "edge": 50}
 SPLIT_SIZE_RANGE = {"rule": (1, 100), "vwap": (1, 100), "edge": (1, 100)}
 SPLIT_FILES = {"vwap": "_{d}_vwap_picks.txt", "edge": "_{d}_edgeai_picks.txt"}
+VWAP_LIST_MAX = 20               # [2026-12-21] (user) the VWAP target list never above 20 (the size + the rule's free tick slots)
+RESERVE_MAX = {"rule": 10, "vwap": 10, "edge": 10}   # [2026-12-21] reserves per method watched for the 09:30 swap (r040)
 TICK_CAP = 40                    # g011 MAX_SUBSCRIPTIONS / r003 _TICK_COLLECTOR_MAX_CODES
 WATCH_MAX = 100                  # r016 WATCHLIST_MAX_CODES
 EDIT_MAX = 100                   # codes in one include / exclude list
@@ -466,14 +474,14 @@ def split_rule_head(codes: list[str], cfg: dict) -> list[str]:
 
 
 def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: dict, names: dict | None = None,
-                  date: str = "") -> dict:
+                  date: str = "", reserves: dict | None = None) -> dict:
     """[2026-11-30] mode "split": the target lists from the three selection lists (no symbol in two lists - g060 made them so;
     a code that still is in two is kept by the first: Select, then VWAP), the watchlist in the order rule, VWAP, Edge AI.
     Same shape as compose() plus mode / vwap_extra / tabs (the full lists, for the watchlist tabs)."""
     cfg = normalize_config(cfg)
     sz = cfg["split_sizes"]
     name_of = {**(names or {})}
-    for lst in (picks, vwap, edge):
+    for lst in (picks, vwap, edge, *((reserves or {}).values())):
         for p in lst:
             name_of[p["code"]] = p.get("name") or name_of.get(p["code"]) or p["code"]
     a = [p["code"] for p in picks]
@@ -495,7 +503,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
             # [2026-12-01] (user 2026-12-01) tick slots the rule list leaves empty (g002 s1 picks at most 20 < rule 25) go to VWAP:
             # the rule + VWAP tick budget (rule 25 + VWAP 15 = 40) stays used; never past what the rule size had reserved
             free_slots = max(0, min(sz["rule"], TICK_CAP - sz["vwap"]) - len(lists["rule"]))
-            head["vwap"] = sz["vwap"] + free_slots
+            head["vwap"] = min(VWAP_LIST_MAX, sz["vwap"] + free_slots)   # [2026-12-21] (user) at most 20
         out = [c for c in full[m] if c not in ex and claim.get(c, m) == m][: head[m]]
         if m == "vwap":
             vwap_extra_slots = out[sz["vwap"]:]
@@ -513,10 +521,26 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     if dropped:
         gone = set(dropped)
         lists = {m: [c for c in v if c not in gone] for m, v in lists.items()}
+    # [2026-12-21] (user: 09:30 re-evaluation swaps weak targets for reserves) reserves are watched after every target (WATCH_MAX
+    # room only), no method buys them until r040 moves one into a list; VWAP's own = its next selection ranks
+    src_res = {"rule": [p["code"] for p in (reserves or {}).get("rule") or []],
+               "vwap": [c for c in v_all if c not in set(lists["vwap"])],
+               "edge": [p["code"] for p in (reserves or {}).get("edge") or []]}
+    reserve: dict[str, list[str]] = {m: [] for m in METHODS}
+    for m in METHODS:
+        ex = set(cfg["exclude"][m])
+        for c in src_res[m]:
+            if len(reserve[m]) >= RESERVE_MAX[m] or len(order) >= WATCH_MAX:
+                break
+            if c in order or c in ex or c in set(a) or not c.isdigit():
+                continue
+            reserve[m].append(c)
+            order.append(c)
     rows: dict[str, dict] = {}
     rank_in = {**{c: i + 1 for i, c in enumerate(e_all)}, **{c: i + 1 for i, c in enumerate(v_all)}, **{c: i + 1 for i, c in enumerate(a)}}
     for c in order:
-        src = "A" if c in set(a) else "vwap" if c in set(v_all) else "edge" if c in set(e_all) else "manual"
+        src = ("reserve" if any(c in reserve[m] for m in METHODS)   # [2026-12-21]
+               else "A" if c in set(a) else "vwap" if c in set(v_all) else "edge" if c in set(e_all) else "manual")
         rows[c] = {"name": name_of.get(c, c), "src": src, "rank": rank_in.get(c), "score": None, "eligible": None, "fail": "",
                    "in": [m for m in METHODS if c in lists[m]], "included": [m for m in METHODS if c in cfg["include"][m]]}
     return {
@@ -529,6 +553,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         # [2026-12-01] VWAP targets added on the tick slots the rule list left empty
         "vwap_fill": len(set(vwap_extra_slots).intersection(order[:TICK_CAP])),
         "rule_vwap": [],  # legacy preview field, now always empty in split mode
+        "reserve": reserve,   # [2026-12-21] watched, no method's target (r040 09:30 swap)
         # fewer than asked for: the selection had fewer symbols
         "short": {"rule": max(0, sz["rule"] - len(a)), "vwap": max(0, sz["vwap"] - len(v_all)), "edge": max(0, sz["edge"] - len(e_all))},
         "excluded": {m: [c for c in cfg["exclude"][m] if c in full[m]] for m in METHODS},

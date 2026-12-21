@@ -23,6 +23,13 @@ Usage:
     (g002 calls run() after it wrote the picks)
 
 Update log:
+- [2026-12-21] type=feat owner=claude
+    summary: 사용자 요청 "VWAP 관심종목이 2개뿐 - 최대 20개가 될 수 있도록" - VWAP 목록 = 엄격 통과(지금 조건 그대로) 먼저, 남는 자리를
+      보충 후보로 채움: 하드 조건(데이터 · 가격 · 거래대금 · 수집률 · 전일 종가 · 상한가 · 호가 비용 · 200일선) 통과 + 종가 > VWAP 이고
+      VWAP 위 비율 / VWAP 상승만 못 미친 종목, VWAP 위 비율 순 (VWAP_FILL_ABOVE_MIN 50% 이상). 목록 크기는 r031 이 자름 (VWAP 최대 20).
+      보고서 "보충" 표시. _D_edgeai_reserve.txt (Edge AI 순위에서 목록 밖 다음 30종목 - 09:30 재평가 r040 의 예비).
+    impact: scanner (VWAP 목록 종목 수 증가, 주문 없음 - r016 targets 적용 때 반영)
+    compatibility: backward-compatible (파일 추가, 엄격 통과 종목 순서 그대로 앞)
 - [2026-12-20] type=feat owner=claude
     summary: (사용자) Edge AI 후보 풀에도 호가 비용 필터 - r001 EDGE_MAX_TICK_PCT (Edge AI 매수 필터와 같은 키, 0 = 끔): 종가 1틱 비율이
       기준 이상인 종목은 풀에 넣지 않는다 (매수 필터가 어차피 막는 종목이 목록 자리를 차지하지 않게, 12-18 재선별에서 50 중 18종목).
@@ -84,6 +91,9 @@ MIN_TURNOVER = 3e9          # KRW of the day's regular session (sum close x volu
 MIN_PRICE = 1000.0
 VWAP_ABOVE_MIN = 0.70
 VWAP_MIN_COVERAGE = 0.90
+# [2026-12-21] (user: VWAP list up to 20) fill candidates after the strict passes: every hard check, close > VWAP, above share >= this
+VWAP_FILL_ABOVE_MIN = 0.50
+EDGE_RESERVE_N = 30          # [2026-12-21] Edge AI reserves (the 09:30 re-evaluation, r040)
 UPPER_LIMIT_PCT = 29.5      # a close this far above the previous close = locked at the upper limit (no fills to buy)
 EDGE_POOL_MAX = 300
 EDGE_MIN_GAP = 5            # bars between two scored points of one symbol (g013 --min-gap)
@@ -310,6 +320,27 @@ def rank_vwap(cands: dict[str, dict], max_tick_pct: float = 0.0) -> list[str]:
     return sorted(ok, key=lambda c: (-round(cands[c]["above"], 4), -cands[c]["turnover"], c))
 
 
+def vwap_fill_ok(m: dict | None, max_tick_pct: float = 0.0) -> bool:
+    """[2026-12-21] (user: VWAP list up to 20) a fill candidate: fails the strict list only on the above share (>= VWAP_FILL_ABOVE_MIN)
+    and / or the VWAP rise; every data / price / turnover / limit / tick check passes and the close is above the VWAP"""
+    ok, why = vwap_ok(m, max_tick_pct)
+    if ok or why not in ("above_ratio", "vwap_not_rising"):
+        return False
+    if not (m["above"] >= VWAP_FILL_ABOVE_MIN and m["close"] > m["vwap"]):
+        return False
+    if max_tick_pct and max_tick_pct > 0:   # vwap_ok stopped before the tick check
+        from r011_edge_ai import tick_cost_over
+        if tick_cost_over(m["close"], max_tick_pct) is not None:
+            return False
+    return True
+
+
+def rank_vwap_fill(cands: dict[str, dict], max_tick_pct: float = 0.0) -> list[str]:
+    """[2026-12-21] the fill candidates, by the above share then turnover (after every strict pass)"""
+    ok = [c for c, m in cands.items() if vwap_fill_ok(m, max_tick_pct)]
+    return sorted(ok, key=lambda c: (-round(cands[c]["above"], 4), -cands[c]["turnover"], c))
+
+
 # ---------------------------------------------------------------------------
 # Edge AI
 # ---------------------------------------------------------------------------
@@ -517,10 +548,14 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
         if m is not None:
             vwap_metrics_by_code[code] = m
     vwap_ranked = rank_vwap(vwap_metrics_by_code, tick_max)
+    vwap_strict = set(vwap_ranked)
+    vwap_fill = rank_vwap_fill(vwap_metrics_by_code, tick_max)   # [2026-12-21] (user) after the strict passes
+    vwap_ranked = vwap_ranked + [c for c in vwap_fill if c not in vwap_strict]
     if ma200_on:   # [2026-12-12]
         log(f"[G060] MA200: dropped {sum(ma200_out.values())} ({dict(ma200_out)})")
-    log(f"[G060] VWAP: {len(vwap_metrics_by_code)} symbols measured, {len(vwap_ranked)} pass (above >= {VWAP_ABOVE_MIN:.0%}, "
-        f"tick < {tick_max or 'off'}%), rejected {dict(rejects)}")
+    log(f"[G060] VWAP: {len(vwap_metrics_by_code)} symbols measured, {len(vwap_strict)} pass (above >= {VWAP_ABOVE_MIN:.0%}, "
+        f"tick < {tick_max or 'off'}%) + {len(vwap_ranked) - len(vwap_strict)} fill (above >= {VWAP_FILL_ABOVE_MIN:.0%}, "
+        f"close > VWAP), rejected {dict(rejects)}")
 
     from r011_edge_ai import tick_cost_over
     edge_tick = edge_tick_max()   # [2026-12-20] (user) same limit as the Edge AI buy filter, 0 = off
@@ -555,9 +590,13 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
     write_picks(day / f"_{date}_vwap_picks.txt", [(c, names.get(c, c)) for c in vwap], f"picks={key} status={v_status}")
     write_picks(day / f"_{date}_edgeai_picks.txt", [(c, names.get(c, c)) for c in edge],
                 f"picks={key} status={e_status} model={model.get('model_id') or '-'} threshold={model.get('threshold')}")
+    # [2026-12-21] the next Edge AI candidates outside both lists: reserves of the 09:30 re-evaluation (r040)
+    _taken = set(select) | set(vwap) | set(edge)
+    edge_reserve = [c for c in edge_ranked if c not in _taken][:EDGE_RESERVE_N]
+    write_picks(day / f"_{date}_edgeai_reserve.txt", [(c, names.get(c, c)) for c in edge_reserve], f"picks={key} status=reserve")
     (day / f"_{date}_method_selection.md").write_text(
         render_report(date, select, vwap, edge, vwap_metrics_by_code, scores, names, len(pool), model, window, rejects,
-                      ma200_out if ma200_on else None, tick_max, edge_tick), encoding="utf-8")   # [2026-12-12] ma200_out, [2026-12-20] tick
+                      ma200_out if ma200_on else None, tick_max, edge_tick, vwap_strict), encoding="utf-8")   # [2026-12-12] ma200_out, [2026-12-20] tick
     log(f"[G060] Select {len(select)} / VWAP {len(vwap)} / Edge AI {len(edge)} - {time.time() - started:.0f}s")
     return {"select": select, "vwap": vwap, "edge": edge, "vwap_pass": len(vwap_ranked), "edge_scored": len(edge_ranked),
             "model": model.get("model_id"), "threshold": model.get("threshold"),
@@ -566,7 +605,7 @@ def run(date: str, data_root: Path | None = None, picks_file: Path | None = None
 
 
 def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, model, window=STANDARD_VWAP_WINDOW, rejects=None,
-                  ma200_out=None, tick_max=0.0, edge_tick=0.0) -> str:   # [2026-12-12] ma200_out: None = rule off, [2026-12-20] tick_max 0 = off
+                  ma200_out=None, tick_max=0.0, edge_tick=0.0, strict=None) -> str:   # [2026-12-21] strict: None = no fill marks   # [2026-12-12] ma200_out: None = rule off, [2026-12-20] tick_max 0 = off
     f = lambda x, d=2: "-" if x is None or (isinstance(x, float) and not math.isfinite(x)) else f"{x:,.{d}f}"
     lines = [f"# {date} 매매 방식별 선별 (g060)", "",
              f"- Select (규칙, g002 선별): {len(select)}종목",
@@ -587,6 +626,9 @@ def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, mode
                   f"- 거래대금 {MIN_TURNOVER / 1e8:.0f}억 이상, {MIN_PRICE:,.0f}원 이상, 유효 전일 종가 기준 상한가 근접 제외"]
         if tick_max:   # [2026-12-20] (user)
             lines.append(f"- 호가 비용: 종가에서 1틱이 가격의 {tick_max:g}% 이상이면 제외 (다음 순위가 채움)")
+        # [2026-12-21] (user: up to 20)
+        lines.append(f"- 보충: 엄격 통과 뒤 남는 자리는 위 하드 조건을 모두 통과하고 마감가 > VWAP 이며 VWAP 위 비율 {VWAP_FILL_ABOVE_MIN:.0%} 이상인 "
+                     "종목으로 VWAP 위 비율 순 채움 (표의 '보충'). 대상 목록 크기는 구성(r031)에서 최대 20")
     else:
         lines.append("- 평가 가능한 정규장 일정 없음")
     if rejects:
@@ -601,7 +643,8 @@ def render_report(date, select, vwap, edge, metrics, scores, names, pool_n, mode
               "|---|---|---|---|---|---|---|"]
     for i, c in enumerate(vwap, 1):
         m = metrics.get(c, {})
-        lines.append(f"| {i} | {c} {names.get(c, '')} | {f(m.get('above', 0) * 100, 1)}% | "
+        fill = " (보충)" if strict is not None and c not in strict else ""   # [2026-12-21]
+        lines.append(f"| {i} | {c} {names.get(c, '')}{fill} | {f(m.get('above', 0) * 100, 1)}% | "
                      f"{m.get('coverage', 0):.0%} / {m.get('late_coverage', 0):.0%} | {f(m.get('close_vs_vwap_pct'))}% | "
                      f"{f(m.get('rise_pct'))}% | {f(m.get('turnover', 0) / 1e8, 0)} |")
     lines += ["", "## Edge AI", "", "| # | 종목 | 기준 통과 | 상위 평균 | 최고 | 평가 지점 |", "|---|---|---|---|---|---|"]

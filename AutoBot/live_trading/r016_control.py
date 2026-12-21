@@ -2141,7 +2141,7 @@ def swing_selection(data_root: Path, day: str, keep: int = SWING_KEEP_DAYS, stri
     return (out if found else None), mt
 
 
-def _vrm_tab(paths: ControlPaths, wl: dict) -> dict:
+def _vrm_tab(paths: ControlPaths, wl: dict) -> dict:   # [2026-12-21] + "targets" (the other methods' stored lists)
     """[2026-12-21] (user: "VRM 탭 고정") the 'VRM' watchlist tab of AutoBotHtsH = the VWAP 회복 모멘텀 always-includes of the target
     config (r031 include.vrm), not a scan list: {"vrm": [{code, name}]}; no key when the config cannot be read (the app keeps its tab)"""
     import r031_method_targets as r031  # noqa: E402  (stdlib only)
@@ -2152,13 +2152,25 @@ def _vrm_tab(paths: ControlPaths, wl: dict) -> dict:
     # [2026-12-21] (user: VRM follows the VWAP list) the tab shows the list `targets apply` would store: the VWAP target list stored
     # now + the VRM always-includes - the VRM always-excludes (vrm_follow_vwap off: the includes only)
     try:
-        _vw = read_overrides(paths).get("VWAP_TARGET_CODES")
+        ov = read_overrides(paths)
     except Exception:
         return {}
+    _vw = ov.get("VWAP_TARGET_CODES")
     vwap = [str(c) for c in _vw] if isinstance(_vw, (list, tuple)) else []
     names = {c["code"]: c["name"] for c in (wl or {}).get("codes") or []}
-    return {"vrm": [{"code": c, "name": names.get(c, c)} for c in r031.vrm_list(cfg, vwap)],
-            "vrm_follow_vwap": bool(cfg.get("vrm_follow_vwap"))}
+    out = {"vrm": [{"code": c, "name": names.get(c, c)} for c in r031.vrm_list(cfg, vwap)],
+           "vrm_follow_vwap": bool(cfg.get("vrm_follow_vwap"))}
+    # [2026-12-21] (user: each method's targets in its watchlist tab - Select / EdgeAI / VWAP) the stored target lists, in the
+    # watchlist (r004) order; a method without a stored list is left out (the app keeps the selection list in that tab)
+    order = {c["code"]: i for i, c in enumerate((wl or {}).get("codes") or [])}
+    tg = {}
+    for tab, key in (("select", "RULE_TARGET_CODES"), ("edge", "EDGE_TARGET_CODES"), ("vwap", "VWAP_TARGET_CODES")):
+        v = ov.get(key)
+        if isinstance(v, (list, tuple)) and v:
+            codes = sorted({str(c) for c in v}, key=lambda c: (order.get(c, 10**6), c))
+            tg[tab] = [{"code": c, "name": names.get(c, c)} for c in codes]
+    out["targets"] = tg
+    return out
 
 
 def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | None:
@@ -2437,7 +2449,14 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
         stale = [sf[m].name for m, lst, h in (("vwap", vw, vh), ("edge", ed, eh))
                  if lst is not None and not r031.header_matches(h, pk, allow_legacy=False)]
         if vw is not None and ed is not None and not stale:
-            comp = r031.compose_split(picks, vw, ed, cfg, names, date=day)
+            # [2026-12-21] reserves for the 09:30 swap (r040): g002 _D_reserve (rule), g060 _D_edgeai_reserve (Edge AI) - a missing /
+            # unreadable file = none
+            _dd = paths.runtime_root / "data" / day
+            reserves = {}
+            for _m, _f in (("rule", f"_{day}_reserve.txt"), ("edge", f"_{day}_edgeai_reserve.txt")):
+                with contextlib.suppress(Exception):
+                    reserves[_m] = r031.read_list_file(_dd / _f) or []
+            comp = r031.compose_split(picks, vw, ed, cfg, names, date=day, reserves=reserves)
             comp["split_files"] = {m: str(p) for m, p in sf.items()}
             # an empty target list (Edge AI model failed, no VWAP symbol that day, nothing included): not applied - said, not silent
             warn = [f"{m}: {h.get('status') or 'empty'}" for m, h in (("vwap", vh), ("edge", eh)) if not comp["lists"][m]]
@@ -2506,6 +2525,14 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
         write_overrides(paths, overrides, by)
         with contextlib.suppress(Exception):
             append_history(paths, "targets", {k: {"from": _jsonable(before.get(k)), "to": _jsonable(v)} for k, v in accepted.items()}, by)
+        # [2026-12-21] the reserves of this composition for the 09:30 re-evaluation (r040) - for the trading day r004 is for
+        with contextlib.suppress(Exception):
+            _rp = paths.config_dir / "method_reserves.json"
+            _tmp = _rp.with_name(_rp.name + f".tmp{os.getpid()}")
+            _tmp.write_text(json.dumps({"scan_date": day, "for_trading_day": nxt, "reserve": comp.get("reserve") or {},
+                                        "at": datetime.now().isoformat(timespec="seconds"), "by": by},
+                                       ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(_tmp, _rp)
         try:
             backup = _write_watchlist_locked(paths, comp["watch"], by, meta)
         except Exception as exc:

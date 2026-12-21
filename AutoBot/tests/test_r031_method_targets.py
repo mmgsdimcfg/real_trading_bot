@@ -281,10 +281,12 @@ class SplitTest(unittest.TestCase):
         self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 25, "vwap": 15, "edge": 50, "vrm": 15})
         self.assertEqual(c["lists"]["rule"], [p["code"] for p in sel[:25]])
         w = [e["code"] for e in c["watch"]]
-        self.assertEqual(len(w), 90)
+        self.assertEqual(len(w), 100)                                    # [2026-12-21] 90 targets + 10 VWAP reserves
         self.assertEqual(w[:25], c["lists"]["rule"])
         self.assertEqual(w[25:40], c["lists"]["vwap"])                   # the 40 tick subscriptions: rule + VWAP
-        self.assertEqual(set(c["no_tick"]), set(c["lists"]["edge"]))
+        self.assertEqual(w[90:], c["reserve"]["vwap"])
+        self.assertEqual(c["reserve"]["vwap"], [p["code"] for p in vw[15:25]])
+        self.assertEqual(set(c["no_tick"]), set(c["lists"]["edge"]) | set(c["reserve"]["vwap"]))
         self.assertEqual([len(c["tabs"][k]) for k in ("select", "vwap", "edge")], [50, 50, 50])
         self.assertFalse(set(c["lists"]["rule"]) & set(c["lists"]["vwap"]) or set(c["lists"]["vwap"]) & set(c["lists"]["edge"]))
 
@@ -340,7 +342,22 @@ class SplitTest(unittest.TestCase):
         vw = [{"code": f"{i:06d}", "name": f"V{i}"} for i in range(101, 151)]
         c = r031.compose_split(picks(20), vw, [], r031.default_config())
         self.assertEqual((len(c["lists"]["rule"]), len(c["lists"]["vwap"]), c["vwap_fill"]), (20, 20, 5))
-        self.assertEqual(c["no_tick"], [])
+        self.assertEqual(c["no_tick"], c["reserve"]["vwap"])               # [2026-12-21] only the reserves past the 40
+        # [2026-12-21] (user) VWAP never above 20 even when the rule list leaves more tick slots
+        c = r031.compose_split(picks(10), vw, [], r031.default_config())
+        self.assertEqual((len(c["lists"]["rule"]), len(c["lists"]["vwap"])), (10, 20))
+        # reserves: rule / edge from their files, never a target, not past RESERVE_MAX, not an excluded code
+        ed = [{"code": f"{i:06d}", "name": f"E{i}"} for i in range(201, 203)]
+        res = {"rule": [{"code": f"{i:06d}", "name": "R"} for i in range(301, 320)], "edge": [{"code": "000201"}, {"code": "000401"}]}
+        cfg = r031.default_config()
+        cfg["exclude"]["rule"] = ["000302"]
+        c = r031.compose_split(picks(10), vw, ed, cfg, reserves=res)
+        self.assertEqual(c["reserve"]["rule"], ["000301"] + [f"{i:06d}" for i in range(303, 312)])
+        self.assertEqual(c["reserve"]["edge"], ["000401"])                # 000201 is an Edge AI target already
+        targets = set().union(*map(set, c["lists"].values()))
+        self.assertFalse(targets & set(sum(c["reserve"].values(), [])))
+        self.assertEqual(c["rows"]["000301"]["src"], "reserve")
+        self.assertEqual(c["rows"]["000301"]["in"], [])
         # a rule include uses a slot too; a full rule list gives nothing
         cfg = r031.default_config()
         cfg["include"]["rule"] = ["999999"]

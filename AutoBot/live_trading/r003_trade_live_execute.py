@@ -21,6 +21,12 @@ Update log format (append only):
 
 Update log:
 - [2026-12-21] type=feat owner=claude
+    summary: 사용자 요청 09:30 재평가 - r001 OPEN_REEVAL_AT 에 r040 을 스레드로 실행 (멀티 시세 intstock_multprice), 결과 대상 목록을
+      재시작 없이 적용 (_METHOD_TARGETS + 가상 러너 targets, 사용자 결정 "재시작 없이 다시 읽기"). 그날 이미 실행했으면(open_reeval.json)
+      다시 하지 않음 (저장된 목록은 재시작 때 그대로 읽힘).
+    impact: live (09:30 이후 신규 매수 대상 종목이 바뀔 수 있음, 주문 없음)
+    compatibility: backward-compatible (OPEN_REEVAL_ENABLED=False / 예비 없음 = 이전과 같음)
+- [2026-12-21] type=feat owner=claude
     summary: 사용자 결정 ("VRM 탭 고정") - VWAP 회복 모멘텀 대상 VRM_TARGET_CODES: VRM 러너 targets (목록 밖 종목은 신호를 만들지 않음,
       r022 not_target), 실전 주문 경로(_vrm_live_try_buy)에서 다시 확인 ("VRM 대상 종목 아님", 읽을 수 없는 목록 = 거부),
       감시 슬롯 후보는 VRM 목록이 있을 때만 그 종목 추가 (빈 목록 = 지금과 같음).
@@ -8172,6 +8178,113 @@ def _paper_holds(code, edge_only, vwap_paper, rule_paper=None) -> bool:
     return False
 
 
+# [2026-12-21] (user) 09:30 re-evaluation (r040) - one run a day in a thread; the main loop applies its lists
+_OPEN_REEVAL: dict = {"day": "", "thread": None, "result": None, "applied": False}
+
+
+def _reeval_quotes(codes: list[str]) -> dict[str, dict]:
+    """[2026-12-21] r040 quotes: KRX multi-price (30 a request, a pause between) -> {code: {price, chg, vol}}, symbols with a print"""
+    import time as _t
+    out: dict[str, dict] = {}
+    fn = getattr(dsf, "intstock_multprice", None)
+    if not callable(fn):
+        return out
+    want = [str(c).zfill(6) for c in codes]
+    for i in range(0, len(want), 30):
+        part = want[i:i + 30]
+        kw = {}
+        for j, c in enumerate(part, 1):
+            kw[f"fid_cond_mrkt_div_code_{j}"] = "J"
+            kw[f"fid_input_iscd_{j}"] = c
+        try:
+            df = fn(**kw)
+        except Exception as exc:
+            log(f"  [OPEN REEVAL ] 시세 조회 실패 ({type(exc).__name__}: {exc})")
+            df = None
+        if df is not None and not df.empty:
+            for _, row in df.iterrows():
+                code = str(row.get("inter_shrn_iscd") or "").strip().zfill(6)
+                if code not in part or _quote_has_no_trade(row):
+                    continue
+                try:
+                    price = float(row.get("inter2_prpr"))
+                    chg = float(row.get("prdy_ctrt"))
+                    vol = float(row.get("acml_vol"))
+                except (TypeError, ValueError):
+                    continue
+                if str(row.get("prdy_vrss_sign") or "") in ("4", "5") and chg > 0:
+                    chg = -chg                       # an unsigned rate with a falling sign
+                if price > 0:
+                    out[code] = {"price": price, "chg": chg, "vol": vol}
+        _t.sleep(0.3)                                 # leave room for the main loop's requests
+    return out
+
+
+def _open_reeval_done(cfg, day: str) -> bool:
+    """[2026-12-21] the run of `day` is recorded in <runtime>/config/open_reeval.json"""
+    try:
+        doc = json.loads((Path(cfg.RUNTIME_ROOT) / "config" / "open_reeval.json").read_text(encoding="utf-8"))
+        return str(doc.get("date")) == day
+    except Exception:
+        return False
+
+
+def _open_reeval_tick(now: datetime, runners: dict) -> None:
+    """[2026-12-21] (user) start r040 at OPEN_REEVAL_AT (regular session, once a day - also not again after a restart the same day);
+    apply a finished run: _METHOD_TARGETS (read live by every buy path) and the paper / VRM runners' targets. Never raises."""
+    try:
+        import r001_define_config as _c
+        import r040_open_reeval as r040
+        st = r040.settings(_c)
+        day = now.strftime("%Y%m%d")
+        if _OPEN_REEVAL["day"] != day:
+            _OPEN_REEVAL.update(day=day, thread=None, result=None, applied=False)
+            if _open_reeval_done(_c, day):
+                _OPEN_REEVAL["applied"] = True              # ran before a restart: its lists were stored (read at start)
+        if _OPEN_REEVAL["applied"]:
+            return
+        th = _OPEN_REEVAL["thread"]
+        if th is None:
+            if not st["enabled"] or not is_regular_session(now) or now.strftime("%H%M") < st["at"]:
+                return
+            import threading
+
+            def _work():
+                try:
+                    _OPEN_REEVAL["result"] = r040.run(_reeval_quotes, _c, log=log)
+                except Exception as exc:
+                    _OPEN_REEVAL["result"] = {"ok": False, "changed": False, "why": f"{type(exc).__name__}: {exc}"}
+            th = threading.Thread(target=_work, name="open-reeval", daemon=True)
+            _OPEN_REEVAL["thread"] = th
+            log(f"  [OPEN REEVAL ] {st['at'][:2]}:{st['at'][2:]} 재평가 시작 (대상 + 예비, 거래량 · 시장 방향 · 테마)")
+            th.start()
+            return
+        if th.is_alive():
+            return
+        _OPEN_REEVAL["applied"] = True
+        res = _OPEN_REEVAL["result"] or {}
+        if not res.get("ok"):
+            log(f"  [OPEN REEVAL ] 적용 안 함 - {res.get('why') or '결과 없음'}")
+            return
+        for sw in res.get("swaps") or []:
+            log(f"  [OPEN REEVAL ] {sw['method']}: {sw['out']}({sw['out_score']}) -> {sw['in']}({sw['in_score']})")
+        if not res.get("changed"):
+            log("  [OPEN REEVAL ] 교체 없음")
+            return
+        lists = res.get("lists") or {}
+        for m in ("rule", "edge", "vwap", "vrm"):
+            if m in lists:
+                _METHOD_TARGETS[m] = frozenset(str(c) for c in lists[m])
+        for m, r in runners.items():
+            if r is not None and hasattr(r, "targets"):
+                r.targets = _METHOD_TARGETS[m]
+        log("  [OPEN REEVAL ] 대상 목록 적용 (재시작 없음) | "
+            + " ".join(f"{m}={len(_METHOD_TARGETS[m])}" for m in ("rule", "edge", "vwap", "vrm")))
+    except Exception as exc:
+        _OPEN_REEVAL["applied"] = True
+        log(f"  [OPEN REEVAL ] 오류 - 적용 안 함: {type(exc).__name__}: {exc}")
+
+
 def _method_buy_candidate(code, edge_live: dict | None, vwap_live: dict | None, edge_only, vwap_paper, rule_paper=None,
                           vrm_paper=None) -> bool:
     """[2026-11-27] True when at least one trading method that can open a position may newly buy `code`: the main method (rule,
@@ -10412,6 +10525,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 api._cancel_recovered_edge_buys(current_dt.strftime("%Y%m%d"))
             traded_today = {str(c).zfill(6) for c in (api.live_state.get("traded_today") or [])}
             api.live_state["traded_today"] = traded_today
+            # [2026-12-21] (user) 09:30 re-evaluation of the target lists (thread; applied here without a restart)
+            _open_reeval_tick(current_dt, {"rule": rule_paper, "edge": edge_only, "vwap": vwap_paper, "vrm": vrm_paper})
             run_scheduled_liquidations(current_dt, api, nxt_map, watch_map, liquidation_state, date_str, traded_today)
             # [2026-11-25] paper session closes (r022: 15:20 auction / NXT 19:59:50) - after the real scheduled liquidations, before
             # the branches below that skip the symbol loop (15:20~15:30 auction, NXT close wait)
