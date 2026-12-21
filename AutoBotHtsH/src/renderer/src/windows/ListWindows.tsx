@@ -167,6 +167,11 @@ function LinkHint({ win }: { win: Win }) {
   );
 }
 
+/** [2026-12-22] a watchlist row without a quote yet: the name from the symbol master (the code when the master has none) */
+function MasterName({ code }: { code: string }) {
+  return <>{useSymbol(code)?.name || code}</>;
+}
+
 /** watchlist manager: groups (tabs) shared by every watchlist window; click = link colour, double click = every open window */
 export function WatchWindow({ win }: { win: Win }) {
   const setOpts = useStore((s) => s.setOpts);
@@ -239,6 +244,23 @@ export function WatchWindow({ win }: { win: Win }) {
     setWatch(next);
   };
   const byCode = useMemo(() => new Map((r.data || []).map((x) => [x.code, x])), [r.data]);
+  // [2026-12-22] (user: 관심목록 - every row "-" with the code as its name, no error) the state of the quotes is said: still loading,
+  // late (no answer for 20 s - the next poll asks again), or symbols the answer did not hold
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setClock(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, []);
+  const missing = r.data ? codes.filter((c) => !byCode.has(c)).length : 0;
+  const quoteNote = !codes.length || r.error
+    ? ''
+    : !r.data
+      ? '시세 불러오는 중…'
+      : r.at && clock - r.at > 20_000
+        ? `시세 갱신 지연 - 마지막 ${new Date(r.at).toLocaleTimeString('ko-KR', { hour12: false })}`
+        : missing
+          ? `시세 없는 종목 ${missing}개 (KIS 응답에 없음)`
+          : '';
   const sort = listSortOf(win.opts);
   const shown = useMemo(() => sortWatch(codes, byCode, sort), [codes, byCode, sort?.key, sort?.dir]); // eslint-disable-line react-hooks/exhaustive-deps
   shownRef.current = shown;
@@ -445,6 +467,7 @@ export function WatchWindow({ win }: { win: Win }) {
         <span className="muted small watch-hint">클릭·Enter → 열린 창 모두 · {sort ? '열 제목 → 정렬 (세 번째 클릭: 등록순)' : '끌어서 순서 변경 · 열 제목 → 정렬'} · 우클릭 → 메뉴</span>
       </div>
       {r.error && <p className="err">{r.error}</p>}
+      {quoteNote && <p className="muted small watch-note">{quoteNote}</p>}
       <div className="tab-scroll">
         <table className="grid hover q-cols">
           <MovableHead win={win} cols={wcols} all={wall} oKey="wcols" wKey="ww" />
@@ -468,7 +491,7 @@ export function WatchWindow({ win }: { win: Win }) {
                   {wshown.map((k) =>
                     k === 'name' ? (
                       <td key={k}>
-                        <b>{x?.name || c}</b> {showCode && <span className="mono muted small">{c}</span>} <NxtTag code={c} /> <AlarmMark alerts={alerts.get(c)} />
+                        <b>{x?.name || <MasterName code={c} />}</b> {showCode && <span className="mono muted small">{c}</span>} <NxtTag code={c} /> <AlarmMark alerts={alerts.get(c)} />
                       </td>
                     ) : k === 'price' ? (
                       <td key={k} className={`num ${upDown(s)}`}>{fmtInt(x?.price)}</td>

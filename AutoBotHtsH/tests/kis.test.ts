@@ -304,3 +304,43 @@ describe('KisClient telemetry stats', () => {
     }
   }, 10000);
 });
+
+describe('[2026-12-22] KisClient inquiry time limit', () => {
+  it('an inquiry with no answer fails after the limit (not a KisError) and the next one goes through; order calls carry no limit', async () => {
+    const { KisClient, INQUIRY_TIMEOUT_MS } = await import('../src/main/kisClient');
+    expect(INQUIRY_TIMEOUT_MS).toBe(15_000);
+    const origFetch = globalThis.fetch;
+    const origTimeout = AbortSignal.timeout;
+    // the limit itself is shortened through AbortSignal.timeout (the client asks for INQUIRY_TIMEOUT_MS)
+    const asked: number[] = [];
+    AbortSignal.timeout = ((ms: number) => (asked.push(ms), origTimeout.call(AbortSignal, 30))) as typeof AbortSignal.timeout;
+    let step = 0;
+    const seen: (AbortSignal | undefined)[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      step++;
+      seen.push(init?.signal ?? undefined);
+      if (step === 1) return new Response(JSON.stringify({ access_token: 'tok-1', expires_in: 86400 }), { status: 200 });
+      if (step === 2) {
+        // a dead connection: no answer until the signal aborts
+        return new Promise<Response>((_res, rej) => init?.signal?.addEventListener('abort', () => rej(init.signal?.reason)));
+      }
+      return new Response(JSON.stringify({ rt_cd: '0', output: { stck_prpr: '70000' } }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const client = new KisClient({ env: 'real', appKey: 'APPKEY123456789012', appSecret: 'APPSECRET1234567890' }, { load: () => null, save: () => undefined });
+      const p = client.get('inquire_price', { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: '005930' });
+      await expect(p).rejects.toThrow('KIS 응답 없음 (15초, inquire_price)');
+      await expect(p).rejects.not.toHaveProperty('code');
+      expect(client.stats().lastError).toContain('KIS 응답 없음');
+      const r = await client.get('inquire_price', { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: '005930' });
+      expect((r.output as { stck_prpr: string }).stck_prpr).toBe('70000');
+      expect(asked).toEqual([20_000, 15_000, 15_000]);
+      await client.trade('balance', {}).catch(() => undefined);
+      expect(seen.length).toBe(4);
+      expect(seen[3]).toBeUndefined();
+    } finally {
+      globalThis.fetch = origFetch;
+      AbortSignal.timeout = origTimeout;
+    }
+  }, 10000);
+});

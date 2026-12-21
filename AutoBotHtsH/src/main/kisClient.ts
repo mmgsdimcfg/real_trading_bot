@@ -38,6 +38,13 @@ export interface KisResponse {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** [2026-12-22] (user: 관심목록 - after a tab change every row "-" with the code as its name, no error) an inquiry / token call had no
+ *  time limit: a request on a connection that died (PC sleep, network change) waited up to Node's 5-minute default, and the watchlist
+ *  poll waited behind it. Now an inquiry fails after 15 s (the token call after 20 s) and the next poll asks again. Order calls
+ *  (trade) keep no limit: a timed-out order may still have reached the broker, so it must not look like a failure to send again */
+export const INQUIRY_TIMEOUT_MS = 15_000;
+const TOKEN_TIMEOUT_MS = 20_000;
+const timedOut = (e: unknown) => (e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError';
 export const keyHash = (k: string) => createHash('sha256').update(k).digest('hex').slice(0, 12);
 
 export interface KisClientStats {
@@ -94,12 +101,23 @@ export class KisClient {
   }
 
   private async postJson(path: string, body: unknown): Promise<Record<string, unknown>> {
-    const res = await fetch(this.base + path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(body),
-    });
-    const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    let res: Response;
+    let j: Record<string, unknown>;
+    try {
+      res = await fetch(this.base + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+      });
+      j = (await res.json().catch((e) => {
+        if (timedOut(e)) throw e;
+        return {};
+      })) as Record<string, unknown>;
+    } catch (e) {
+      if (timedOut(e)) throw new Error(`KIS 응답 없음 (${TOKEN_TIMEOUT_MS / 1000}초) - 다시 시도하세요.`);
+      throw e;
+    }
     if (!res.ok || j.error_code || j.error_description) {
       throw new KisError(String(j.error_description || j.msg1 || `HTTP ${res.status}`), String(j.error_code || j.msg_cd || ''), res.status);
     }
@@ -166,19 +184,35 @@ export class KisClient {
     this.calls++;
     this.callsByApi[api] = (this.callsByApi[api] || 0) + 1;
     const qs = new URLSearchParams(params).toString();
-    const res = await fetch(`${this.base}${ep.path}?${qs}`, {
-      method: 'GET',
-      headers: {
-        'content-type': 'application/json; charset=utf-8',
-        authorization: `Bearer ${token}`,
-        appkey: this.creds.appKey,
-        appsecret: this.creds.appSecret,
-        tr_id: ep.trId,
-        tr_cont: trCont,
-        custtype: 'P',
-      },
-    });
-    const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    let res: Response;
+    let j: Record<string, unknown>;
+    try {
+      res = await fetch(`${this.base}${ep.path}?${qs}`, {
+        method: 'GET',
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          authorization: `Bearer ${token}`,
+          appkey: this.creds.appKey,
+          appsecret: this.creds.appSecret,
+          tr_id: ep.trId,
+          tr_cont: trCont,
+          custtype: 'P',
+        },
+        signal: AbortSignal.timeout(INQUIRY_TIMEOUT_MS),
+      });
+      j = (await res.json().catch((e) => {
+        if (timedOut(e)) throw e;
+        return {};
+      })) as Record<string, unknown>;
+    } catch (e) {
+      if (!timedOut(e)) throw e;
+      // a network-like error (not a KisError): callers treat it as "this refresh failed", the next poll asks again
+      const text = `KIS 응답 없음 (${INQUIRY_TIMEOUT_MS / 1000}초, ${api})`;
+      this.errors++;
+      this.lastError = text;
+      this.lastErrorAt = Date.now();
+      throw new Error(text);
+    }
     const code = String(j.msg_cd || '');
     if (j.rt_cd !== '0') {
       if (code === 'EGW00201') this.rateLimitHits++;
