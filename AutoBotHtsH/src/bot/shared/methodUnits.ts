@@ -525,7 +525,7 @@ export interface MethodTargetState {
   running: string[] | null;
   pending: boolean;
 }
-/** [2026-12-21] vrm: the VRM target list (r001 VRM_TARGET_CODES; empty = every watched symbol) - not a TradeStrategy */
+/** [2026-12-21] vrm: the VRM target list (r001 VRM_TARGET_CODES; empty = VRM buys nothing, Codex High 12-21) - not a TradeStrategy */
 export type TargetMethod = TradeStrategy | 'vrm';
 export const VRM_TARGET_KEY = 'VRM_TARGET_CODES';
 export type MethodTargets = Partial<Record<TargetMethod, MethodTargetState>>;
@@ -570,7 +570,8 @@ export function methodMembership(targets: MethodTargets | undefined, botRunning:
   const sets = {} as Record<TargetMethod, Set<string> | null>;
   for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) {
     const t = targetsInUse(targets?.[m], botRunning);
-    sets[m] = t.from === 'running' || t.from === 'stored' ? (t.list.length ? new Set(t.list) : null) : null;
+    // [2026-12-21] (Codex High) a known empty VRM list = VRM buys nothing (bot r001 METHOD_TARGET_EMPTY_IS_NONE) - not every symbol
+    sets[m] = t.from === 'running' || t.from === 'stored' ? (t.list.length ? new Set(t.list) : m === 'vrm' ? new Set() : null) : null;
   }
   return (m, code) => !!code && (sets[m] === null || sets[m]!.has(code));
 }
@@ -693,4 +694,15 @@ export function targetsApplied(doc: TargetsDoc | null | undefined, m: TradeStrat
   const a = [...c.lists[m]].sort().join(',');
   const b = [...(doc.stored[m] || [])].sort().join(',');
   return a === b;
+}
+
+/** [2026-12-21] (Codex High) the composed VRM list equals the stored VRM_TARGET_CODES (order ignored). Only when the bot sends
+ *  both (older bots have no VRM list: true = not part of the check) - a VRM-only change keeps the apply button on */
+export function vrmApplied(doc: TargetsDoc | null | undefined): boolean | null {
+  const c = doc?.composition;
+  if (!doc || !c) return null;
+  const composed = (c.lists as Record<string, string[] | undefined>).vrm;
+  const stored = (doc.stored as Record<string, string[] | undefined>).vrm;
+  if (!Array.isArray(composed) || !Array.isArray(stored)) return true;
+  return [...composed].sort().join(',') === [...stored].sort().join(',');
 }

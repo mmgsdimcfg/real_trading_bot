@@ -2927,7 +2927,7 @@ function VrmFollowSwitch({ disabled }: { disabled: boolean }) {
     const next = !follow;
     if (!window.confirm(next
       ? 'VRM 대상이 VWAP 대상 목록을 따라갑니다 (VWAP 대상 + VRM 탭 추가 - VRM 제외).\n\n다음 구성 적용(장 마감 후 자동 또는 대상 종목 구성 적용)부터 바뀌고, r003 다음 시작부터 사용됩니다. 바꿀까요?'
-      : 'VRM 대상이 VWAP 대상을 따라가지 않고 VRM 탭에 직접 넣은 종목만 씁니다 (비어 있으면 감시목록 전체를 판정).\n\n다음 구성 적용부터 바뀌고, r003 다음 시작부터 사용됩니다. 바꿀까요?')) return;
+      : 'VRM 대상이 VWAP 대상을 따라가지 않고 VRM 탭에 직접 넣은 종목만 씁니다 (비어 있으면 VRM 은 신규 매수하지 않음).\n\n다음 구성 적용부터 바뀌고, r003 다음 시작부터 사용됩니다. 바꿀까요?')) return;
     setBusy(true);
     setMsg('');
     try {

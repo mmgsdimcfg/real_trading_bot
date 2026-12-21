@@ -1043,7 +1043,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   // symbol); 자동 lists the union of the four methods' targets + the symbols held (their sells are judged) - was every watched symbol,
   // the reserves included. A method without a list (= its whole scope) or not known lets every symbol through, as before
   const held = useMemo(() => new Set((snap?.symbols || []).filter((s) => s.position).map((s) => s.code)), [snap?.symbols]);
-  // an empty VRM list = VRM judges every watched symbol: under 자동 it would let every symbol through, so only a VRM list counts there
+  // only a VRM list counts under 자동 (an empty VRM list = VRM buys nothing; a list not known lets every symbol through)
   const vrmListed = targetsInUse(usedTargets?.vrm, pastDay && dayTargets?.date === pastDay ? false : botRunningX).list.length > 0;
   const methodOnly = useMemo(
     () =>

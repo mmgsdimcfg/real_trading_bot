@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { staysHere, syncCode } from '../showCode';
 import { fmtInt } from '../lib';
 import { TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
-import { METHOD_TARGET_KEYS, targetSrcKo, targetsApplied, type TargetsDoc } from '../../../shared/methodUnits';
+import { METHOD_TARGET_KEYS, targetSrcKo, targetsApplied, vrmApplied, type TargetsDoc } from '../../../shared/methodUnits';
 import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from './useColWidths';
 
 const SIZE_KEY: Partial<Record<TradeStrategy, 'rule' | 'edge'>> = { rule: 'rule', edge: 'edge' };
@@ -84,7 +84,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
   const sizeKey = cfgSplit ? method : SIZE_KEY[method];
   const sizeNow = cfg ? (cfgSplit ? cfg.split_sizes?.[method] : sizeKey ? cfg.sizes[sizeKey as 'rule' | 'edge'] : undefined) : undefined;
   const applied = targetsApplied(doc, method);
-  const allApplied = doc && comp ? (['rule', 'edge', 'vwap'] as const).every((m) => targetsApplied(doc, m)) && comp.watch.map((w) => w.code).join(',') === doc.watch_now.join(',') : null;
+  const allApplied = doc && comp ? (['rule', 'edge', 'vwap'] as const).every((m) => targetsApplied(doc, m)) && vrmApplied(doc) !== false && comp.watch.map((w) => w.code).join(',') === doc.watch_now.join(',') : null;
   const counts = useMemo(() => {
     if (!comp) return null;
     const rows = list.map((c) => comp.rows[c]).filter(Boolean);

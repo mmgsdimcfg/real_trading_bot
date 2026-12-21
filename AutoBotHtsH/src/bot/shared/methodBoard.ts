@@ -84,6 +84,8 @@ export interface MethodRow {
   stateMode?: 'live' | 'paper';
   /** the record's own text (tooltip) */
   stateRaw?: string;
+  /** [2026-12-21] (user: 매수 판정 프로세스) the stage row (STAGE_ROWS key) of the newest side record - the step it stopped at */
+  stageKey?: string;
   /** bars judged today (trace) / condition evaluations (rule) */
   evals: number;
   signals: number;
@@ -259,6 +261,7 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
         const key = stageRowOf(side, { stage: p.stage });
         r.state = `${PAPER_STAGE_KO[p.stage] || STAGE_KO[p.stage] || p.stage}${p.prob !== undefined ? ` · 확률 ${p.prob.toFixed(3)}` : ''}${p.bar ? ` · ${p.bar} 봉` : ''}`;
         r.stateKind = p.position ? 'hold' : stageResult(key);
+        r.stageKey = p.position ? 'held' : key;
         r.stateSrc = 'paper';
         r.stateMode = 'paper';
         r.stateTs = p.at;
@@ -293,6 +296,8 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
         const why = e.kind === 'exit' || e.kind === 'paper_sell' ? exitReasonKo(e.reason) : e.reason || '';
         r.state = [ko, e.kind === 'note' || e.kind === 'gone' || e.kind === 'hand_sell' || !ko ? e.text : why].filter(Boolean).join(' · ');
         r.stateKind = EVENT_KIND[e.kind] || 'info';
+        // a log line: a signal / order reached those steps, a held / sold symbol is past them, anything else is not a step
+        r.stageKey = e.kind === 'signal' ? 'signal' : e.kind === 'order' || e.kind === 'paper_buy' ? 'order' : e.kind === 'fill' || e.kind === 'exit' || e.kind === 'paper_sell' ? 'held' : undefined;
         r.stateSrc = 'log';
         r.stateMode = e.mode;
         r.stateTs = e.ts;
@@ -307,6 +312,7 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
         r.state = evalRowKo(row);
         r.stateMode = row.mode;
         r.stateKind = stageResult(stageRowOf(side, row));
+        r.stageKey = stageRowOf(side, row);
         r.stateSrc = 'trace';
         r.stateTs = row.ts;
         r.stateRaw = JSON.stringify({ stage: row.stage, no: row.no, detail: row.detail, ...row.extra });

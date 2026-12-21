@@ -60,7 +60,7 @@ async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Pro
       `관심종목 탭의 변경을 봇의 매매 대상에도 저장할까요?\n\n${lines.join('\n')}\n\n` +
         '저장하면 매일 장 마감 자동 구성에 계속 반영됩니다. 오늘 바로 쓰려면 이 탭의 [구성 적용]을 누르세요 (실행 중인 r003 재시작까지).\n' +
         (vrmEdits.length
-          ? 'VRM 대상 = VWAP 대상 종목 + VRM 탭에서 추가한 종목 - 항상 제외한 종목 (VWAP 목록에 다시 들어와도 제외한 종목은 사지 않음). 비면 감시목록 전체를 판정합니다.\n'
+          ? 'VRM 대상 = VWAP 대상 종목 + VRM 탭에서 추가한 종목 - 항상 제외한 종목 (VWAP 목록에 다시 들어와도 제외한 종목은 사지 않음). 비면 VRM 은 신규 매수하지 않습니다.\n'
           : '') +
         (vrmEdits.length
           ? '(취소하면 VRM 탭은 봇 목록으로 되돌리고, 다른 탭은 탭에서만 바뀝니다)'
