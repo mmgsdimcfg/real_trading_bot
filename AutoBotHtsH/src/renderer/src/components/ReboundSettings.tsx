@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-21] type=feat owner=claude (user) the history tab's chart = the chart window (embed); its settings in opts.chart
 // - [2026-12-09] type=feat (user 2026-12-09: 팝업 유지 시간 = 계속 유지 / N 초, default 10 s - alert.autoCloseSec 0 = 계속 유지)
 // - [2026-12-04] type=feat (추가 유형: 모멘텀 전환 (참고) - on / off (default off), bars, MACD zero distance, RSI cap, popup option)
 // - [2026-11-21] type=feat (☰ > 반등 감시 설정 (user 2026-11-21): the rebound watcher is set here instead of editing config.json by hand -
@@ -18,7 +19,7 @@ import { newGroupId, useStore, WATCH_MAX, type Win } from '../store';
 import { SymbolSearch } from './SymbolSearch';
 import { REBOUND_DEFAULTS, type ReboundConfig } from '../../../shared/rebound';
 import type { ReboundStatus } from '../../../preload/index';
-import { HistoryTab, KakaoTab } from './ReboundPanels';
+import { HistoryTab, KakaoTab, type ReboundChart } from './ReboundPanels';
 
 type Tab = 'settings' | 'history' | 'kakao';
 
@@ -336,10 +337,15 @@ export function ReboundWindow({ win }: { win: Win }) {
   const close = useStore((s) => s.close);
   const tab = (['settings', 'history', 'kakao'] as Tab[]).includes(win.opts.tab as Tab) ? (win.opts.tab as Tab) : 'settings';
   const focus = typeof win.opts.histFocus === 'string' ? `${win.opts.histFocus}@${String(win.opts.histFocusAt ?? '')}` : '';
-  return <ReboundSettings tab={tab} setTab={(t) => setOpts(win.id, { tab: t })} onClose={() => close(win.id)} focus={focus} />;
+  // [2026-12-21] the history tab's chart (the chart window inside this window): its settings are kept with this window
+  const chart: ReboundChart = {
+    opts: win.opts.chart && typeof win.opts.chart === 'object' ? (win.opts.chart as Record<string, unknown>) : undefined,
+    put: (o) => setOpts(win.id, { chart: o }),
+  };
+  return <ReboundSettings tab={tab} setTab={(t) => setOpts(win.id, { tab: t })} onClose={() => close(win.id)} focus={focus} chart={chart} />;
 }
 
-export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose: () => void; tab: Tab; setTab: (t: Tab) => void; focus?: string }) {
+export function ReboundSettings({ onClose, tab, setTab, focus = '', chart }: { onClose: () => void; tab: Tab; setTab: (t: Tab) => void; focus?: string; chart?: ReboundChart }) {
   const [bandsEl, setBandsEl] = useState<HTMLElement | null>(null); // the tab row slot of the history tab's probability chips
   const watch = useStore((s) => s.watch);
   const setWatch = useStore((s) => s.setWatch);
@@ -445,7 +451,7 @@ export function ReboundSettings({ onClose, tab, setTab, focus = '' }: { onClose:
           </span>
           {tab === 'history' ? <span className="rb-tab-extra" ref={setBandsEl} /> : <span className="muted small rb-sub">감지·알림 전용 - 주문은 내지 않습니다</span>}
         </nav>
-        {tab === 'history' && <HistoryTab focus={focus} bandsEl={bandsEl} />}
+        {tab === 'history' && <HistoryTab focus={focus} bandsEl={bandsEl} chart={chart} />}
         {tab === 'kakao' && <KakaoTab enabled={cfg.alert.kakao} onEnabled={(on) => set('alert.kakao', on)} />}
         <div className="rb-body" style={tab === 'settings' ? undefined : { display: 'none' }}>
           <section className="rb-top">

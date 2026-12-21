@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-21] type=feat owner=claude (user "반등감시 창 차트를 일반 차트 창과 동일하게, 틱/분/일/주/월 봉 등 차트 창을 가져오면")
+//   HistoryTab: the chart is the chart window itself (ChartWindow embed) - its toolbar and every bar kind; the alert's bell / bar /
+//   day stay; its settings are kept with the rebound window (opts.chart, first copied from an open chart window)
 // - [2026-12-18] type=feat owner=copilot (user 2026-12-18) HistoryTab: list and detail are stacked rows in the left column (the chart
 //   keeps the right column); the border between them is dragged to resize (double-click: back to 10 rows), first height = the list
 //   bar + 10 alert rows, the dragged height is kept (localStorage rbHistListH)
@@ -18,12 +21,10 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { SYMBOL_WINS, useStore } from '../store';
+import { SYMBOL_WINS, useStore, type Win } from '../store';
 import { VwapTrailPanel } from './VwapTrailPanel';
-import { PriceChart } from './PriceChart';
-import { normalizeParams, OSCILLATORS, type IndicatorKey, type IndicatorParams } from '../../../shared/indicators';
+import { ChartWindow, type ChartEmbed } from '../windows/ChartWindow';
 import type { Bar } from '../../../shared/price';
-import type { ChartRes } from '../../../shared/market';
 import { alertSummary, BONUS_KEYS, BONUS_LABEL, COND_KEYS, COND_LABEL, hhmm, kindLabel, lowerHighLabel, lowerLowLabel, SETUP_LABEL, setupKeysOf, STAGE_KEYS, STAGE_LABEL, stageSummary, vwapHoldLabel } from '../../../shared/rebound';
 import type { KakaoState, ReboundHistoryItem } from '../../../preload/index';
 import type { Quote } from '../../../shared/kis';
@@ -57,10 +58,6 @@ export function splitDay(bars: Bar[], t: number): { day: Bar[]; warm: Bar[] } {
   return { day: bars.filter((b) => b.t >= d0 && b.t < d0 + DAY), warm: bars.filter((b) => b.t < d0) };
 }
 
-type ChartOpts = { ind?: IndicatorKey[]; params?: IndicatorParams; style?: 'candle' | 'line' | 'ohlc'; vol?: boolean; sig?: boolean; tags?: boolean; paneH?: Record<string, number> };
-
-const REQUIRED_IND: IndicatorKey[] = ['ma', 'vwap', 'rsi', 'macd', 'adx'];
-
 /** [2026-11-28] the box beside the bell: what raised the alert, in a few lines (the alert text without the name line) */
 function bellNote(item: ReboundHistoryItem): string[] {
   const body = alertSummary({ code: item.code, name: item.name, res: item.res }, 400).split('\n').slice(1);
@@ -68,106 +65,64 @@ function bellNote(item: ReboundHistoryItem): string[] {
   return [`🔔 ${kindLabel(item.res)}`, ...req, ...body].filter(Boolean).slice(0, 8);
 }
 
-/** [2026-11-23] 1-minute chart of the alert's day - same chart and settings as the chart window */
-function HistChart({ item }: { item: ReboundHistoryItem }) {
-  // the chart window's choices (indicators, periods, style, volume, signals); its defaults when no chart window is open
-  const o = (useStore((s) => s.wins.find((w) => w.type === 'chart'))?.opts || {}) as ChartOpts;
-  const ind = o.ind || ['ma', 'bb', 'macd'];
-  const params = useMemo(() => normalizeParams(o.params), [o.params]);
+/** [2026-12-21] (user "반등감시 창에서 보여지는 차트를 일반 차트 창과 동일하게 - 틱/분/일/주/월 봉 등 차트 창을 가져오면") the chart
+ *  window itself (ChartWindow, its toolbar: 틱 / 분 / 일 / 주 / 월 / 년, 지표, 기간 설정, 형태, 그리기 ...) for the picked alert's symbol,
+ *  with the alert's bell, the view placed on the alert bar and a minute chart reaching back to the alert's day. Its settings are its
+ *  own, kept with the rebound window (`chart` - first taken from an open chart window, minute bars to start); a symbol picked in its
+ *  search is shown until another alert is picked. (Was HistChart: a 1-minute chart only, 2026-11-23) */
+const CHART_SEED_KEYS = ['ind', 'indV', 'stackChosen', 'params', 'style', 'vol', 'sig', 'tags', 'posOverlay', 'invM'];
+export type ReboundChart = { opts: Record<string, unknown> | undefined; put: (opts: Record<string, unknown>) => void };
+function HistChart({ item, chart }: { item: ReboundHistoryItem; chart?: ReboundChart }) {
+  const chartWinOpts = useStore((s) => s.wins.find((w) => w.type === 'chart'))?.opts;
+  const [local, setLocal] = useState<Record<string, unknown> | undefined>(undefined);
+  const stored = chart ? chart.opts : local;
+  // the first use: the chart window's indicator / style choices, minute bars of 1 minute
+  const opts = useMemo<Record<string, unknown>>(() => {
+    if (stored) return stored;
+    const seed: Record<string, unknown> = { kind: 'min', minN: 1 };
+    for (const k of CHART_SEED_KEYS) if (chartWinOpts && chartWinOpts[k] !== undefined) seed[k] = chartWinOpts[k];
+    return seed;
+  }, [stored, chartWinOpts]);
+  const optsRef = useRef(opts);
+  optsRef.current = opts;
+  const [picked, setPicked] = useState<{ id: string; code: string } | null>(null);
+  const code = picked && picked.id === item.id ? picked.code : item.code;
+  const own = code === item.code;
   const t = item.res.snap.t;
-  const days = Math.min(20, daysBack(t) + 1);
-  const [res, setRes] = useState<{ key: string; bars: Bar[]; err: string }>({ key: '', bars: [], err: '' });
-  const key = `${item.code}|${days}|${kstDay0(t)}`;
-  useEffect(() => {
-    let alive = true;
-    void window.hts.call<ChartRes>('chart', { code: item.code, kind: 'min', n: 1, days }).then((r) => {
-      if (alive) setRes({ key, bars: r.ok ? r.data.bars : [], err: r.ok ? '' : r.error });
-    });
-    return () => {
-      alive = false;
-    };
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { day, warm } = useMemo(() => splitDay(res.key === key ? res.bars : [], t), [res, key, t]);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const [h, setH] = useState(300);
-  useEffect(() => {
-    const el = bodyRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setH(el.clientHeight));
-    ro.observe(el);
-    setH(el.clientHeight);
-    return () => ro.disconnect();
-  }, []);
-  const chartH = Math.max(200, h);
-  // [2026-11-28] what the user changed on this chart stays when another alert is picked (user): the zoom (bar count) and the
-  // pane heights. Kept for this window only - the chart window's own settings are not written
-  const [zoom, setZoom] = useState(0);
-  const [paneH, setPaneH] = useState<Record<string, number> | undefined>(undefined);
-  // [2026-11-28] always drawn here (user), whatever the chart window shows: the VWAP line (the alert's "VWAP 대비" figures) and
-  // the indicators of the required conditions - B RSI, C MACD, D DI+ (ADX/DMI), E / F MA5 · MA20
-  const shown = useMemo(() => {
-    const list: IndicatorKey[] = ind.filter((k) => k !== 'investor');
-    for (const k of REQUIRED_IND) if (!list.includes(k)) list.push(k);
-    return list;
-  }, [ind.join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nOsc = shown.filter((k) => OSCILLATORS.includes(k)).length + (o.vol === false ? 0 : 1);
-  // more panes than the chart window may show (the required indicators): each one a little lower so the price pane keeps its room
-  // [2026-11-28] default split (user): the price pane about 45 % of the height, the volume and indicator panes share the rest
-  // (about 12 % each with four of them); it was capped at 100 px, which left a tall window almost all price pane
-  const oscH = Math.max(44, Math.min(180, Math.floor((chartH * 0.48) / Math.max(1, nOsc)) - 8));
+  const win = useMemo<Win>(() => ({ id: 'rebound-chart', type: 'chart', x: 0, y: 0, w: 0, h: 0, z: 0, min: false, max: false, link: 0, code, opts }), [code, opts]);
   const bell = useMemo(
     () => [{ t, id: item.id, title: `${kindLabel(item.res)} 알림 · 봉 ${hhmm(t)}${item.res.setup ? '' : ` · 가점 ${item.res.score}점`}`, note: bellNote(item) }],
     [t, item],
   );
-  const loading = res.key !== key;
+  const embed: ChartEmbed = {
+    setOpts: (patch) => {
+      const next = { ...optsRef.current, ...patch };
+      optsRef.current = next;
+      if (chart) chart.put(next);
+      else setLocal(next);
+    },
+    setCode: (c) => setPicked({ id: item.id, code: c }),
+    alerts: own ? bell : undefined,
+    focusT: own ? t : undefined,
+    minDays: own ? Math.min(20, daysBack(t) + 1) : 0,
+    viewKey: `${item.id}|${code}`,
+  };
   return (
     <div className="rb-hist-chart">
       <div className="rb-hist-chart-bar">
-        <b>{item.name}</b> <span className="muted">1분봉 · {new Date(kstDay0(t) + KST).toISOString().slice(0, 10)} · 알림 봉 {hhmm(t)}</span>
-        <span className="muted small">{loading ? '불러오는 중…' : res.err ? `조회 오류: ${res.err}` : `${day.length}봉`} · 지표·기간·형태는 차트 창 설정을 따릅니다</span>
+        <b>{item.name}</b> <span className="muted">알림 {new Date(kstDay0(t) + KST).toISOString().slice(0, 10)} · 알림 봉 {hhmm(t)}</span>
+        {!own && <span className="muted small">다른 종목 표시 중 ({code}) · 알림을 다시 고르면 돌아옵니다</span>}
+        <span className="muted small">차트 창과 같은 차트 · 설정은 이 창에 따로 저장 · 지난 날짜 분봉은 최근 20거래일 (실전 서버)</span>
       </div>
-      <div className="rb-hist-chart-body" ref={bodyRef}>
-        {!loading && !res.err && !day.length && <div className="empty">그날 분봉을 받지 못했습니다 (지난 날짜 분봉은 최근 20거래일, 실전 서버에서만).</div>}
-        {day.length > 0 && (
-          <PriceChart
-            key={`${key}|${item.id}`}
-            bars={day}
-            warm={warm}
-            kind="min"
-            n={1}
-            indicators={shown}
-            volume={o.vol !== false}
-            paneHeights={paneH ?? o.paneH}
-            onPaneHeights={setPaneH}
-            defaultZoomSteps={5}
-            viewCount={zoom || undefined}
-            onViewCount={setZoom}
-            trades={[]}
-            alerts={bell}
-            onAlertClick={(id) => void window.hts.reboundHistoryPopup(id)}
-            focusT={t}
-            date=""
-            mode="index"
-            axis="right"
-            left={6}
-            right={70}
-            height={chartH}
-            oscHeight={oscH}
-            interactive
-            tooltip={false}
-            signals={o.sig ?? true}
-            lineLabels={o.tags ?? true}
-            params={params}
-            style={o.style || 'candle'}
-          />
-        )}
+      <div className="rb-hist-chart-body">
+        <ChartWindow win={win} embed={embed} />
       </div>
     </div>
   );
 }
 
 /** focus: "<history id>@<nonce>" - the popup's 열기 picks that alert (once per nonce) */
-export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; bandsEl?: HTMLElement | null }) {
+export function HistoryTab({ focus = '', bandsEl = null, chart }: { focus?: string; bandsEl?: HTMLElement | null; chart?: ReboundChart }) {
   const [items, setItems] = useState<ReboundHistoryItem[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const load = () => void window.hts.reboundHistory().then(setItems);
@@ -480,7 +435,7 @@ export function HistoryTab({ focus = '', bandsEl = null }: { focus?: string; ban
         )}
       </div>
       </div>
-      {cur ? <HistChart item={cur} /> : <div className="rb-hist-chart empty muted">분봉 차트</div>}
+      {cur ? <HistChart item={cur} chart={chart} /> : <div className="rb-hist-chart empty muted">분봉 차트</div>}
     </div>
     </div>
   );

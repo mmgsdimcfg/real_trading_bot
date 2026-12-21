@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-21] type=feat (user "반등감시 창 차트를 일반 차트 창과 동일하게") `embed`: the chart window drawn inside another window
+//   (the rebound window's history) - its settings / symbol are kept by the host (embed.setOpts / setCode, not the store's window),
+//   extra bells (the picked alert, embed.alerts), the bar to show (focusT) and the trading days a minute chart loads at least (minDays)
 // - [2026-12-15] type=fix ((Codex 76) a refresh answered from the cache after a failed KIS call (ChartRes.cached) keeps the shown
 //   data and its fetch time - the realtime trades rolled in since then stay - and shows the note)
 // - [2026-12-02] type=feat (user 2026-12-02: RSI / ADX / VWAP on by default - default 이동평균 / 볼린저 / VWAP / RSI / MACD / ADX; a window
@@ -178,9 +181,25 @@ function useThrottled<T>(v: T, ms: number, key: string): T {
   return st.key === key ? st.v : v;
 }
 
-export function ChartWindow({ win }: { win: Win }) {
-  const setOpts = useStore((s) => s.setOpts);
-  const setCode = useStore((s) => s.setCode);
+/** [2026-12-21] a chart window drawn inside another window: the host keeps its settings and symbol */
+export interface ChartEmbed {
+  setOpts: (patch: Record<string, unknown>) => void;
+  setCode: (code: string) => void;
+  /** bells besides today's rebound alerts (deduplicated by id) */
+  alerts?: { t: number; id: string; title: string; note?: string[] }[];
+  /** the bar placed in view until the user zooms / pans */
+  focusT?: number;
+  /** minute charts load at least this many trading days (an alert of an earlier day) */
+  minDays?: number;
+  /** a new value draws the chart afresh (zoom / pan reset, focusT placed again) - the picked alert */
+  viewKey?: string;
+}
+
+export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
+  const setOptsWin = useStore((s) => s.setOpts);
+  const setCodeWin = useStore((s) => s.setCode);
+  const put = (patch: Record<string, unknown>) => (embed ? embed.setOpts(patch) : setOptsWin(win.id, patch));
+  const pick = (c: string) => (embed ? embed.setCode(c) : setCodeWin(win.id, c));
   const auth = useStore((s) => s.auth);
   const sym = useSymbol(win.code);
   const rtOn = auth?.rt.status === 'on';
@@ -224,7 +243,7 @@ export function ChartWindow({ win }: { win: Win }) {
   const ind = (stacked && (!o.ind || oldDefault) ? defaults : chartIndOf(o.ind, o.indV)).filter((k) => !INDEX_ONLY_PANES.includes(k));
   // [2026-12-02] the one-time RSI / ADX / VWAP addition is saved with the window (a box unchecked afterwards stays off)
   useEffect(() => {
-    if (o.ind && (o.indV !== 2 || (stacked && oldDefault))) setOpts(win.id, { ind, indV: 2, stackChosen: stacked });
+    if (o.ind && (o.indV !== 2 || (stacked && oldDefault))) put({ ind, indV: 2, stackChosen: stacked });
   }, [o.ind, o.indV]); // eslint-disable-line react-hooks/exhaustive-deps
   const params = useMemo(() => normalizeParams(o.params), [o.params]);
   const draw = o.draw?.[win.code] || { h: [], t: [] };
@@ -233,16 +252,20 @@ export function ChartWindow({ win }: { win: Win }) {
   const refQuote = useCall<Quote>('quote', [win.code], 60000, intraday);
   // [2026-11-23] today's rebound alerts of this symbol as bells on tick / minute charts
   const todayAlerts = useTodayAlerts().get(win.code);
-  const bells = useMemo(
-    () =>
+  const extraBells = embed?.alerts;
+  const bells = useMemo(() => {
+    const today: { t: number; id: string; title: string; note?: string[] }[] =
       intraday && todayAlerts
         ? todayAlerts.map((a) => {
             const hm = (t: number) => new Date(t + 9 * 3600000).toISOString().slice(11, 16);
             return { t: a.res.snap.t, id: a.id, title: `${kindLabel(a.res)} 알림 · ${hm(a.at)} 감지 (봉 ${hm(a.res.snap.t)})${a.res.setup ? '' : ` · 가점 ${a.res.score}점`} · 누르면 내역 표시` };
           })
-        : undefined,
-    [intraday, todayAlerts],
-  );
+        : [];
+    // [2026-12-21] the host's bells (the picked alert) on tick / minute charts; one bell per alert
+    const extra = intraday ? extraBells || [] : [];
+    const all = [...extra, ...today.filter((b) => !extra.some((x) => x.id === b.id))];
+    return all.length ? all : undefined;
+  }, [intraday, todayAlerts, extraBells]);
   const shown = useMemo(() => ind.filter((k) => (k !== 'vwap' || intraday) && (k !== 'investor' || !intraday)), [ind.join(), intraday]); // eslint-disable-line react-hooks/exhaustive-deps
   const invOn = shown.includes('investor');
   const invM: InvMonths = INV_MONTHS.includes(o.invM as InvMonths) ? (o.invM as InvMonths) : 3;
@@ -254,7 +277,7 @@ export function ChartWindow({ win }: { win: Win }) {
   // most the chosen days). Not stored: a new symbol / bar size / day choice starts from the chosen days again
   const [more, setMore] = useState<{ key: string; days: number }>({ key: '', days: 0 });
   const moreDays = more.key === reqKey ? more.days : 0;
-  const loadDays = kind === 'min' ? Math.min(MAX_DAYS, days + moreDays) : days;
+  const loadDays = kind === 'min' ? Math.min(MAX_DAYS, Math.max(days, embed?.minDays || 0) + moreDays) : days;
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
   const [chartKey, setChartKey] = useState(0);
@@ -490,7 +513,7 @@ export function ChartWindow({ win }: { win: Win }) {
   // REST and realtime trades must share one accumulated-volume basis, or the same trade is counted twice - shown when it happens
   const mismatch = useMemo(() => (kind === 'tick' ? acmlMismatches(trades) : 0), [kind, trades]);
 
-  const saveDraw = (d: Draw) => setOpts(win.id, { draw: { ...(o.draw || {}), [win.code]: d } });
+  const saveDraw = (d: Draw) => put({ draw: { ...(o.draw || {}), [win.code]: d } });
   const chartH = Math.max(stacked ? 440 : 200, h);
   const nOsc = shown.filter((k) => OSCILLATORS.includes(k)).length + (o.vol === false ? 0 : 1);
   const autoOsc = Math.max(56, Math.min(100, Math.floor((chartH * 0.42) / Math.max(1, nOsc)) - 8));
@@ -501,19 +524,19 @@ export function ChartWindow({ win }: { win: Win }) {
   return (
     <div className="chart-win">
       <div className="win-tb">
-        <SymbolSearch compact value={win.code} onPick={(c) => setCode(win.id, c)} />
+        <SymbolSearch compact value={win.code} onPick={(c) => pick(c)} />
         <NxtTag code={win.code} />
         <WatchStar code={win.code} />
         <PriceAlertBell code={win.code} name={sym?.name || win.code} price={refQuote.data?.price || (bars.length ? bars[bars.length - 1].c : undefined)} />
         <span className="seg">
           {KINDS.map(([k, l]) => (
-            <button key={k} className={kind === k ? 'on' : ''} onClick={() => setOpts(win.id, { kind: k })}>
+            <button key={k} className={kind === k ? 'on' : ''} onClick={() => put({ kind: k })}>
               {l}
             </button>
           ))}
         </span>
         {kind === 'tick' && (
-          <select value={n} onChange={(e) => setOpts(win.id, { tickN: Number(e.target.value) })}>
+          <select value={n} onChange={(e) => put({ tickN: Number(e.target.value) })}>
             {TICK_SIZES.map((v) => (
               <option key={v} value={v}>
                 {v}틱
@@ -523,14 +546,14 @@ export function ChartWindow({ win }: { win: Win }) {
         )}
         {kind === 'min' && (
           <>
-            <select value={n} onChange={(e) => setOpts(win.id, { minN: Number(e.target.value) })}>
+            <select value={n} onChange={(e) => put({ minN: Number(e.target.value) })}>
               {MIN_SIZES.map((v) => (
                 <option key={v} value={v}>
                   {v}분
                 </option>
               ))}
             </select>
-            <select value={days} onChange={(e) => setOpts(win.id, { days: Number(e.target.value) })} title={`불러올 거래일 수 (지난 날짜 분봉은 실전 서버에서만). 차트를 가장 오래된 봉까지 옮기면 이전 날짜를 ${MORE_DAYS}일씩 더 불러옵니다 (최대 ${MAX_DAYS}일)`}>
+            <select value={days} onChange={(e) => put({ days: Number(e.target.value) })} title={`불러올 거래일 수 (지난 날짜 분봉은 실전 서버에서만). 차트를 가장 오래된 봉까지 옮기면 이전 날짜를 ${MORE_DAYS}일씩 더 불러옵니다 (최대 ${MAX_DAYS}일)`}>
               {DAYS.map((v) => (
                 <option key={v} value={v}>
                   {v}일
@@ -544,7 +567,7 @@ export function ChartWindow({ win }: { win: Win }) {
             )}
           </>
         )}
-        <select value={o.style || 'candle'} onChange={(e) => setOpts(win.id, { style: e.target.value })} title="차트 형태">
+        <select value={o.style || 'candle'} onChange={(e) => put({ style: e.target.value })} title="차트 형태">
           <option value="candle">캔들</option>
           <option value="ohlc">OHLC 바</option>
           <option value="line">라인</option>
@@ -555,19 +578,19 @@ export function ChartWindow({ win }: { win: Win }) {
           </button>
           {panel === 'ind' && (
             <FloatPop className="popover ind-pop" onMouseDown={(e) => e.stopPropagation()}>
-              <IndicatorToggles value={ind} onChange={(v) => setOpts(win.id, { ind: v, indV: 2, stackChosen: stacked })} kind={kind} keys={CHART_IND_KEYS} params={params} volume={o.vol !== false} onVolume={(on) => setOpts(win.id, { vol: on })} />
+              <IndicatorToggles value={ind} onChange={(v) => put({ ind: v, indV: 2, stackChosen: stacked })} kind={kind} keys={CHART_IND_KEYS} params={params} volume={o.vol !== false} onVolume={(on) => put({ vol: on })} />
               <span className="ind-pop-foot">
-                <button className="mini" onClick={() => setOpts(win.id, { ind: defaults, indV: 2, stackChosen: stacked, vol: true })} title={stacked ? "이동평균 · 볼린저 · VWAP + 거래량" : "이동평균 · 볼린저 · VWAP · RSI · MACD · ADX + 거래량"}>
+                <button className="mini" onClick={() => put({ ind: defaults, indV: 2, stackChosen: stacked, vol: true })} title={stacked ? "이동평균 · 볼린저 · VWAP + 거래량" : "이동평균 · 볼린저 · VWAP · RSI · MACD · ADX + 거래량"}>
                   기본값으로
                 </button>
                 <label className="check" title="보조지표 창에 매수(빨강 ▲) / 매도(파랑 ▼) 신호 표시">
-                  <input type="checkbox" checked={sig} onChange={(e) => setOpts(win.id, { sig: e.target.checked })} /> 매수/매도 신호
+                  <input type="checkbox" checked={sig} onChange={(e) => put({ sig: e.target.checked })} /> 매수/매도 신호
                 </label>
                 <label className="check" title="이동평균·VWAP 등 가격 차트의 선마다 이름을 빈 곳에 표시">
-                  <input type="checkbox" checked={tags} onChange={(e) => setOpts(win.id, { tags: e.target.checked })} /> 선 이름
+                  <input type="checkbox" checked={tags} onChange={(e) => put({ tags: e.target.checked })} /> 선 이름
                 </label>
                 <label className="check" title="현재 보유 종목의 평균단가 선과 오늘 체결 마커를 차트에 표시">
-                  <input type="checkbox" checked={posOverlay} onChange={(e) => setOpts(win.id, { posOverlay: e.target.checked })} /> 보유·체결
+                  <input type="checkbox" checked={posOverlay} onChange={(e) => put({ posOverlay: e.target.checked })} /> 보유·체결
                 </label>
                 <button className="mini" onClick={() => setPanel('params')}>
                   기간 설정…
@@ -575,12 +598,12 @@ export function ChartWindow({ win }: { win: Win }) {
               </span>
             </FloatPop>
           )}
-          {panel === 'params' && <ParamsDialog value={params} onSave={(p) => setOpts(win.id, { params: p })} onClose={() => setPanel('')} />}
+          {panel === 'params' && <ParamsDialog value={params} onSave={(p) => put({ params: p })} onClose={() => setPanel('')} />}
         </span>
         {invOn && (
           <span className="seg" title={`투자자 누적 순매수 기간${inv.err && inv.code === win.code ? ` - 조회 오류: ${inv.err}` : ''}`}>
             {INV_MONTHS.map((m) => (
-              <button key={m} className={invM === m ? 'on' : ''} onClick={() => setOpts(win.id, { invM: m })}>
+              <button key={m} className={invM === m ? 'on' : ''} onClick={() => put({ invM: m })}>
                 {INV_MONTHS_LABEL[m]}
               </button>
             ))}
@@ -626,7 +649,7 @@ export function ChartWindow({ win }: { win: Win }) {
         {!err && !loading && !bars.length && <div className="empty">{kind === 'tick' ? '체결을 기다리는 중입니다 (거래가 있는 시간에만 쌓입니다).' : '봉이 없습니다.'}</div>}
         {bars.length > 0 && (
           <PriceChart
-            key={`${chartKey}/${win.code}/${kind}/${n}/${days}`}
+            key={`${chartKey}/${win.code}/${kind}/${n}/${days}/${embed?.viewKey ?? ''}`}
             bars={bars}
             kind={kind}
             n={n}
@@ -636,17 +659,18 @@ export function ChartWindow({ win }: { win: Win }) {
             invNote={invNote}
             volume={o.vol !== false}
             paneHeights={o.paneH}
-            onPaneHeights={(m) => setOpts(win.id, { paneH: m })}
+            onPaneHeights={(m) => put({ paneH: m })}
             viewCount={zoom[`${kind}/${n}`] || undefined}
             onViewCount={(c) => setZoom((z) => ({ ...z, [`${kind}/${n}`]: c }))}
             onReachStart={kind === 'min' && loadDays < MAX_DAYS ? () => setMore({ key: reqKey, days: Math.min(MAX_DAYS - days, moreDays + MORE_DAYS) }) : undefined}
-            onRemovePane={(k) => (k === 'volume' ? setOpts(win.id, { vol: false }) : setOpts(win.id, { ind: ind.filter((x) => x !== k), indV: 2, stackChosen: stacked }))}
+            onRemovePane={(k) => (k === 'volume' ? put({ vol: false }) : put({ ind: ind.filter((x) => x !== k), indV: 2, stackChosen: stacked }))}
             trades={overlayTrades}
             buyPrice={overlayBuyPrice}
             refClose={refQuote.data?.prevClose}
             priceLimits
             alerts={bells}
             onAlertClick={(id) => void window.hts.reboundHistoryPopup(id)}
+            focusT={embed?.focusT}
             date=""
             mode="index"
             axis="right"
