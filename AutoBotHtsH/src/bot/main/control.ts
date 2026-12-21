@@ -125,7 +125,7 @@
  */
 
 import { METHOD_TARGET_KEYS, parseMethodTargets, VRM_TARGET_KEY, type TargetsDoc } from '../shared/methodUnits';
-import { botRunningOf } from '../shared/strategy';
+import { botRunningOf, TRADE_STRATEGY_KO } from '../shared/strategy';
 import { dialog, ipcMain, type BrowserWindow } from 'electron';
 import { parseVrm, VRM_ALL_KEYS } from '../shared/vrm';
 import { RULE_VARIANT_KEY, parseRuleVariant, RULE_PAPER_MODE_KEY, parseRulePaperMode, VWAP_MODE_KEY, VWAP_EXIT_KEYS, parseVwapMode, parseVwapExit, VWAP_LIVE_KEY, VWAP_LIVE_LIMIT_KEYS, parseVwapLive, parseVwapLiveLimits, VWAP_REBOUND_KEY, parseVwapRebound, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_KEY, STRATEGY_KEY, parseAutoSell, parseAutoSellScope, parseModes, parsePaperLogOnly, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, parseRuleBuy, EDGE_LIVE_KEY, EDGE_LIVE_LIMIT_KEYS, parseEdgeLive, parseEdgeLiveLimits, RULE_EXIT_KEYS, parseRuleExit, EDGE_EXIT_KEYS, parseEdgeExit, ALL_ADAPTIVE_EXIT_KEYS, parseAdaptiveExit, ALL_STRATEGY_LIMIT_KEYS, parseStrategyLimits, ALL_STRATEGY_SELL_KEYS, parseStrategySell, EXIT_WHEN_OFF_KEYS, parseExitWhenOff, DAY_CLOSE_KEY, parseDayClose, OFF_HOLDS_KEY, parseOffHolds } from '../shared/paper';
@@ -1100,11 +1100,13 @@ export function createControl(deps: ControlDeps) {
   // [2026-11-27] per-method target symbols composed from the scan (server r031 / r016 `targets`): read the composition, change
   // the stored config (sizes, always-include / always-exclude, auto), apply it (r004 + the three target lists; native
   // confirmation here, then the same collector restart / r003 restart offer as a watchlist save). Applied by an r003 restart.
-  handle('ctl:targetsGet', async (date?: string) => {
+  handle('ctl:targetsGet', async (date?: string, method?: string) => {
     const nc = needConn();
     if (nc) return nc;
     const d = date && /^\d{8}$/.test(String(date)) ? ['--date', String(date)] : [];
-    const r = await cl().run<TargetsDoc>(['targets', 'get', ...d]);
+    // [2026-12-21] one method's apply plan too (method_plan, its applied state)
+    const m = method === 'rule' || method === 'edge' || method === 'vwap' ? ['--method', method] : [];
+    const r = await cl().run<TargetsDoc>(['targets', 'get', ...d, ...m]);
     return { ok: r.ok || !!r.data, error: r.error, data: r.data };
   });
   // [2026-12-05] the per-method lists the bot traded with on a past day (read-only; rebuilt by r016 from the change history)
@@ -1122,10 +1124,13 @@ export function createControl(deps: ControlDeps) {
     const r = await cl().run<{ ok: boolean; config?: unknown; error?: string }>(['targets', 'config', '--stdin'], { stdin: JSON.stringify(patch) });
     return { ok: r.ok, error: r.error || r.data?.error, data: r.data };
   });
-  handle('ctl:targetsApply', async (date?: string, shown?: string) => {
+  handle('ctl:targetsApply', async (date?: string, shown?: string, method?: string) => {
     const nc = needConn();
     if (nc) return nc;
     const d = date && /^\d{8}$/.test(String(date)) ? ['--date', String(date)] : [];
+    // [2026-12-21] (user: 방식 패널의 "구성 적용" = 그 방식만) one method: its list only, the others' stored lists stay
+    if (method !== undefined && method !== 'rule' && method !== 'edge' && method !== 'vwap') return { ok: false, error: `알 수 없는 매매 방식: ${String(method)}` };
+    const m = method ? ['--method', method] : [];
     // [Codex review] one client and one host for the whole flow: what is confirmed is stored on the host it was read from
     const client = cl();
     const host = deps.hostLabel();
@@ -1138,14 +1143,42 @@ export function createControl(deps: ControlDeps) {
         : null;
     // [Codex review] the read is bound to the same connection as the write: it is refused too when the target changed while it
     // waited in the queue (so a composition read on another host / root is never the one that gets confirmed)
-    const pre = await client.run<TargetsDoc>(['targets', 'get', ...d], { guard: moved });
+    const pre = await client.run<TargetsDoc>(['targets', 'get', ...d, ...m], { guard: moved });
     // [Codex review] the composition the card showed must be the one confirmed and stored
     if (shown && pre.data?.composition?.digest && pre.data.composition.digest !== shown)
       return { ok: false, error: '구성이 화면에 보인 것과 달라졌습니다. 다시 확인한 뒤 적용하세요.', data: pre.data };
     const c = pre.data?.composition;
     if (!pre.data?.ok || !c) return { ok: false, error: pre.data?.error || pre.error || '구성을 읽지 못했습니다.', data: pre.data };
     if (!c.digest) return { ok: false, error: '서버가 구성 확인값(digest)을 주지 않아 적용할 수 없습니다 (봇 코드 갱신 필요).', data: pre.data };
-    if (
+    const plan = method ? pre.data.method_plan : undefined;
+    if (method) {
+      if (!plan) return { ok: false, error: '서버가 방식별 구성 적용을 모릅니다 (봇 코드 갱신 필요).', data: pre.data };
+      if (!plan.ok || !plan.digest || !plan.lists || !plan.watch) return { ok: false, error: plan.error || '방식별 구성을 만들지 못했습니다.', data: pre.data };
+    }
+    if (method && plan?.ok && plan.lists && plan.watch) {
+      const ko = TRADE_STRATEGY_KO[method as 'rule' | 'edge' | 'vwap'];
+      const n = (k: string) => (plan.lists as Record<string, string[] | undefined>)[k]?.length ?? 0;
+      const others = (['rule', 'edge', 'vwap'] as const).filter((x) => x !== method);
+      const ov = Object.entries(plan.overlap || {}).filter(([, v]) => v && v.length);
+      if (
+        !(await confirm(
+          '대상 종목 구성 적용',
+          `${ko} 대상만 ${n(method)}종목으로 저장하고, 감시목록을 ${plan.watch.length}종목으로 맞춥니다 (${deps.hostLabel()}).`,
+          `${others.map((x) => `${TRADE_STRATEGY_KO[x]} ${n(x)}종목`).join(' · ')}은 저장된 그대로 둡니다 (스캔 ${pre.data.date}).\n` +
+            (plan.write?.includes('vrm') ? `VRM 매매 ${n('vrm')}종목도 함께 저장합니다 (VWAP 대상 따라가기 켜짐: VWAP 대상 + VRM 탭 추가 - 제외).\n` : `VRM 매매 ${n('vrm')}종목은 그대로 둡니다.\n`) +
+            `감시목록 = 네 방식 대상의 합${plan.watch.length - new Set(Object.values(plan.lists).flat()).size > 0 ? ` + 09:30 예비 ${plan.watch.length - new Set(Object.values(plan.lists).flat()).size}종목` : ''} (지금 ${plan.watch_now ?? '?'}종목). 틱 수집 ${plan.tick_cap ?? c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP).\n` +
+            (plan.tick_short?.length ? `주의: 규칙 / VWAP 대상 ${plan.tick_short.length}종목은 틱 수집 밖이라 사지 못합니다.\n` : '') +
+            // (Codex review 1) targets of the other methods that have tick slots now and lose them with this list
+            (plan.tick_lost?.length
+              ? `주의: 다른 방식(규칙 / VWAP)의 대상 ${plan.tick_lost.length}종목이 지금은 틱 수집 안인데 이 적용 뒤 밖으로 밀려 그 방식이 사지 못하게 됩니다: ${plan.tick_lost.join(', ')}\n`
+              : '') +
+            (ov.length ? `주의: 다른 방식의 저장 목록과 겹치는 종목: ${ov.map(([x, v]) => `${TRADE_STRATEGY_KO[x as 'rule' | 'edge' | 'vwap']} ${v!.length}`).join(', ')} (두 방식이 같은 종목을 살 수 있습니다).\n` : '') +
+            `${ko}의 저장된 대상 목록(직접 지정한 것 포함)을 이 구성으로 덮어씁니다. 기존 감시목록은 백업됩니다. r003 재시작 후 적용됩니다.`,
+          '적용',
+        ))
+      )
+        return { ok: false, cancelled: true };
+    } else if (
       !(await confirm(
         '대상 종목 구성 적용',
         `감시목록을 ${c.watch.length}종목으로 바꾸고 매매법별 대상을 저장합니다 (${deps.hostLabel()}).`,
@@ -1182,7 +1215,7 @@ export function createControl(deps: ControlDeps) {
     if (why) return { ok: false, error: why };
     // the server checks the digest again inside its write lock: nothing changes between this check and the writes
     const at = { gen: myGen, host: hostId, sid }; // (connection pinning) the connection the composition was read / confirmed on
-    const r = await client.run<TargetsDoc & { watchlist?: WatchlistSetResult }>(['targets', 'apply', ...d, '--expect', c.digest], {
+    const r = await client.run<TargetsDoc & { watchlist?: WatchlistSetResult }>(['targets', 'apply', ...d, ...m, '--expect', method && plan?.digest ? plan.digest : c.digest], {
       timeoutMs: R016_SERVICE_TIMEOUT,
       guard: moved, // again at the moment the command is started (it may have waited in the queue)
       pin: sid,

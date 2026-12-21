@@ -54,7 +54,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
   hostRef.current = props.hostKey;
   const load = useCallback(async (): Promise<TargetsDoc | null> => {
     const mine = ++seq.current;
-    const r = await window.api.targetsGet();
+    const r = await window.api.targetsGet(undefined, method);
     if (mine !== seq.current) return null;
     if (r.data) {
       setDoc(r.data);
@@ -63,7 +63,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
     }
     setErr(r.error || '구성을 읽지 못했습니다.');
     return null;
-  }, []);
+  }, [method]);
   useEffect(() => {
     setDoc(null);
     setErr('');
@@ -84,6 +84,19 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
   const sizeKey = cfgSplit ? method : SIZE_KEY[method];
   const sizeNow = cfg ? (cfgSplit ? cfg.split_sizes?.[method] : sizeKey ? cfg.sizes[sizeKey as 'rule' | 'edge'] : undefined) : undefined;
   const applied = targetsApplied(doc, method);
+  // [2026-12-21] this method's apply is done: its list (and VRM when VWAP's apply takes it along) equals the stored one
+  const follow = cfg?.vrm_follow_vwap !== false;
+  // (Codex review 1) ... and every one of those targets is in r004 now: a list stored but a watchlist not written can be applied again
+  // (Codex review 2) the server's own check of the plan (lists, r004 order, reserves); an older server without it: the lists + every
+  // target watched
+  const oneApplied =
+    applied === null || !doc || !comp
+      ? null
+      : doc.method_plan && typeof doc.method_plan.applied === 'boolean'
+        ? doc.method_plan.applied
+        : applied &&
+          (method !== 'vwap' || !follow || vrmApplied(doc) !== false) &&
+          [...list, ...(method === 'vwap' && follow ? (comp.lists as Partial<Record<string, string[]>>).vrm || [] : [])].every((c) => doc.watch_now.includes(c));
   const allApplied = doc && comp ? (['rule', 'edge', 'vwap'] as const).every((m) => targetsApplied(doc, m)) && vrmApplied(doc) !== false && comp.watch.map((w) => w.code).join(',') === doc.watch_now.join(',') : null;
   const counts = useMemo(() => {
     if (!comp) return null;
@@ -171,16 +184,20 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
       await load();
     })();
   };
-  const apply = async () => {
+  // [2026-12-21] (user: 방식 패널의 "구성 적용" = 그 방식만) one = this method's list only (the others' stored lists stay, r004 = the
+  // union); all = every method (as before)
+  const apply = async (scope: 'one' | 'all' = 'one') => {
     if (!enabled || busy || comp?.mode_fallback) return;
     setBusy(true);
     setMsg('');
     try {
-      const r = await window.api.targetsApply(undefined, comp?.digest);
+      const r = await window.api.targetsApply(undefined, comp?.digest, scope === 'one' ? method : undefined);
       if (r.cancelled) return;
       if (!r.ok) setMsg(`적용하지 못했습니다: ${r.error || '알 수 없는 오류'}`);
       else {
-        setMsg('적용했습니다 - 감시목록과 세 방식의 대상을 저장했습니다 (r003 재시작 후 적용)');
+        setMsg(scope === 'one'
+          ? `적용했습니다 - ${TRADE_STRATEGY_KO[method]} 대상${r.data?.written?.includes('vrm') ? '(+ VRM)' : ''}과 감시목록을 저장했습니다. 다른 방식 대상은 그대로입니다 (r003 재시작 후 적용)`
+          : '적용했습니다 - 감시목록과 모든 방식의 대상을 저장했습니다 (r003 재시작 후 적용)');
         props.onApplied();
       }
       await load();
@@ -264,7 +281,7 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
                 상한 초과로 빠짐 {comp.dropped.length}
               </span>
             )}
-            <span className={applied ? 'muted small' : 'badge-warn'}>{applied ? '저장된 대상과 같음' : '저장된 대상과 다름 (적용 전)'}</span>
+            <span className={oneApplied ? 'muted small' : 'badge-warn'}>{oneApplied ? '저장된 대상과 같음' : '저장된 대상과 다름 (적용 전)'}</span>
           </div>
           <div className="tc-line muted small">
             감시목록 전체 {comp.watch.length}종목
@@ -297,8 +314,17 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
                 항상 포함
               </button>
             </span>
-            <button type="button" className="primary" disabled={busy || allApplied === true || !!comp.mode_fallback} onClick={() => void apply()} title="감시목록(r004)과 세 방식의 대상 종목을 이 구성으로 저장합니다 (확인 창, r003 재시작 후 적용)">
-              {allApplied ? '구성 적용됨' : '구성 적용 (감시목록 + 대상)'}
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || oneApplied === true || !!comp.mode_fallback}
+              onClick={() => void apply('one')}
+              title={`${TRADE_STRATEGY_KO[method]} 대상${method === 'vwap' && follow ? '(+ 따라가는 VRM 대상)' : ''}만 이 구성으로 저장하고, 감시목록(r004)을 네 방식 대상의 합으로 맞춥니다. 다른 방식의 저장 대상은 그대로 (확인 창, r003 재시작 후 적용)`}
+            >
+              {oneApplied ? `${TRADE_STRATEGY_KO[method]} 구성 적용됨` : `구성 적용 (${TRADE_STRATEGY_KO[method]}만)`}
+            </button>
+            <button type="button" className="chip link" disabled={busy || allApplied === true || !!comp.mode_fallback} onClick={() => void apply('all')} title="감시목록(r004)과 모든 방식의 대상 종목을 이 구성으로 한 번에 저장합니다 (예전 구성 적용, 확인 창, r003 재시작 후 적용)">
+              {allApplied ? '전체 적용됨' : '전체 적용'}
             </button>
           </div>
           {(cfg.include[method].length > 0 || cfg.exclude[method].length > 0) && (

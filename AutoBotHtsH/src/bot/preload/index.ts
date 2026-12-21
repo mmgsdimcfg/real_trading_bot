@@ -138,7 +138,8 @@ export const api = {
   watchlistSet: (rows: WatchEntry[]): Promise<CtlResult<WatchlistSetResult> & { r003Restart?: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed' | 'unconfirmed'; r003RestartError?: string }> =>
     ipcRenderer.invoke('ctl:watchlistSet', rows),
   /** [2026-11-27] per-method target symbols composed from the scan: read / change the stored config / apply (confirmed in a native dialog) */
-  targetsGet: (date?: string): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc>> => ipcRenderer.invoke('ctl:targetsGet', date),
+  targetsGet: (date?: string, method?: 'rule' | 'edge' | 'vwap'): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc>> =>
+    ipcRenderer.invoke('ctl:targetsGet', date, method),
   /** [2026-12-05] the per-method lists the bot traded with on `date` (YYYYMMDD), from the change history */
   targetsHistory: (date: string): Promise<CtlResult<{ ok: boolean; date?: string; values?: Record<string, { codes: string[]; source: string }>; error?: string }>> =>
     ipcRenderer.invoke('ctl:targetsHistory', date),
@@ -148,6 +149,8 @@ export const api = {
   targetsApply: (
     date?: string,
     shown?: string,
+    /** [2026-12-21] one method only (rule / edge / vwap); absent = every method */
+    method?: 'rule' | 'edge' | 'vwap',
   ): Promise<
     CtlResult<import('../shared/methodUnits').TargetsDoc> & {
       cancelled?: boolean;
@@ -155,7 +158,7 @@ export const api = {
       r003RestartError?: string;
     }
   > =>
-    ipcRenderer.invoke('ctl:targetsApply', date, shown),
+    ipcRenderer.invoke('ctl:targetsApply', date, shown, method),
   onControl: (cb: (s: ControlState) => void) => on('control', cb),
 
   // [2026-11-10] local mode: host role, tick collector, data jobs, doctor (connected host)

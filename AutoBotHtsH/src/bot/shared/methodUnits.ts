@@ -664,6 +664,28 @@ export interface TargetsComposition {
   /** fingerprint of the lists + the watch order: sent back with `apply` so what is stored is what was shown */
   digest?: string;
 }
+/** [2026-12-21] (user: 방식별 구성 적용) r016 targets_method_plan */
+export interface TargetsMethodPlan {
+  ok: boolean;
+  error?: string;
+  method?: TradeStrategy;
+  /** the methods whose lists are stored ('vwap' takes 'vrm' along when the VRM list follows VWAP) */
+  write?: string[];
+  lists?: Partial<Record<TradeStrategy | 'vrm', string[]>>;
+  watch?: { code: string; name: string }[];
+  reserve?: Partial<Record<TradeStrategy, string[]>>;
+  tick_short?: string[];
+  /** targets of the other methods with a tick slot now that lose it with this plan */
+  tick_lost?: string[];
+  tick_cap?: number;
+  /** codes of the method's new list that another method's stored list also has */
+  overlap?: Partial<Record<TradeStrategy, string[]>>;
+  watch_now?: number;
+  digest?: string;
+  /** `targets get --method`: the plan is what is stored now (lists, r004 order, reserves) */
+  applied?: boolean;
+}
+
 export interface TargetsDoc {
   ok: boolean;
   error?: string;
@@ -681,6 +703,11 @@ export interface TargetsDoc {
   active_size?: number;
   applied?: boolean;
   for_trading_day?: string | null;
+  /** [2026-12-21] `targets get / apply --method`: what one method's apply stores (the others' stored lists stay) */
+  method_plan?: TargetsMethodPlan;
+  /** [2026-12-21] apply --method: the method applied and the lists it stored */
+  method?: TradeStrategy;
+  written?: string[];
 }
 export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)' };
 /** [2026-11-30] the source label of a row: in a split composition the lists are selections of their own */
