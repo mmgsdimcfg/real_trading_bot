@@ -3,6 +3,9 @@
 //   selection.vrm = r031 include.vrm): always there (made again when deleted), refreshed whenever the bot's list changes; adding a code
 //   = include_add, removing = include_remove (not an always-exclude) - syncVrmTab(), SELECTION_METHOD 'sel:VRM'.
 //   (user: VRM follows the VWAP list) the tab = the stored VWAP targets + VRM includes - VRM excludes; removing = always-exclude
+// - [2026-12-21] type=feat (user: 각 매매 방식의 대상 종목은 관심종목의 각 탭에) Select / EdgeAI / VWAP = the bot's stored target lists
+//   (r016 selection.targets, versioned by their codes like VRM: they change with 구성 적용 / the 09:30 re-evaluation); a method without
+//   a stored list keeps the scan's selection list as before
 // - [2026-12-14] type=feat (user 2026-12-14) "SWING" tab: the g065 swing picks of the last 20 trading days (r016 selection.swing,
 //   newest first, one per code - the server keeps the 20-day window), after the VWAP tab; refreshed with every new scan; no
 //   selection list of the bot behind it (an edit of the tab is not saved as a method target)
@@ -59,6 +62,8 @@ type SelectionDoc = {
   vrm?: { code: string; name?: string }[];
   /** [2026-12-21] the VRM list follows the VWAP list (r031 vrm_follow_vwap) */
   vrm_follow_vwap?: boolean;
+  /** [2026-12-21] the stored target lists of the bot per tab (a key missing = no stored list) */
+  targets?: { select?: { code: string; name?: string }[]; edge?: { code: string; name?: string }[]; vwap?: { code: string; name?: string }[] };
   mtime: string | null;
 } | null | undefined;
 
@@ -139,10 +144,17 @@ export function selectionEntries(sel: SelectionDoc): PicksEntry[] {
     : [];
   // [2026-12-01 Codex review] with a selection (the Select list is there) an EdgeAI / VWAP list the bot does not give (missing,
   // empty, or made from older picks - null) empties its tab instead of leaving the previous scan's symbols in it
-  if (!sel.scan_date || !sel.select || !sel.select.length) return swing;
+  // [2026-12-21] (user) a stored target list wins: the tab shows what the method buys (versioned by its codes)
+  const hasSel = !!(sel.scan_date && sel.select && sel.select.length);
   for (const [k, name] of SELECTION_TABS) {
+    const t = sel.targets?.[k];
+    if (t && t.length) {
+      out.push({ file: `sel:${name}`, date: sel.scan_date ?? '', mtime, codes: t.map((c) => c.code), name, byCodes: true });
+      continue;
+    }
+    if (!hasSel) continue;
     const list = sel[k];
-    out.push({ file: `sel:${name}`, date: sel.scan_date, mtime, codes: (list || []).map((c) => c.code), name });
+    out.push({ file: `sel:${name}`, date: sel.scan_date!, mtime, codes: (list || []).map((c) => c.code), name });
   }
   return [...out, ...swing];
 }

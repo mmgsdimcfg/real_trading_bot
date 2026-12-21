@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-21] type=feat - (user 09:30 재평가) 방식별 예비 종목 수 표시 (composition.reserve)
  * - [2026-12-01] type=perf - storing the method target lists = ctlSet { quick } (user 2026-12-01: every save that waits on re-reads)
  * - [2026-11-27] type=feat - 대상 구성 (user 2026-11-27): the target symbols of a trading method composed from the scan - A (the
  *   scanner's picks) + the scan ranking up to the method's size (rule 30, Edge AI 50), VWAP = the union - with the user's
@@ -237,6 +238,11 @@ export function TargetCompose(props: { method: TradeStrategy; enabled: boolean; 
               {counts.manual ? ` + 수동 포함 ${counts.manual}` : ''}
               {comp.excluded[method].length ? ` (제외 ${comp.excluded[method].length})` : ''}
             </span>
+            {(comp.reserve?.[method]?.length ?? 0) > 0 && (
+              <span className="muted small" title={`감시목록 뒤쪽에 넣는 예비 종목 (매수 대상 아님) - 09:30 재평가 때 약한 대상과 바뀔 수 있음: ${comp.reserve![method]!.join(', ')}`}>
+                예비 {comp.reserve![method]!.length}
+              </span>
+            )}
             {!split && (
               <span className={counts.eligible < list.length ? 'badge-warn' : 'muted small'} title="스캔에서 선별 적격(eligible)으로 판정된 종목 수. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다">
                 선별 적격 {counts.eligible} / {list.length}

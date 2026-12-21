@@ -18,7 +18,7 @@ export type SideStrategy = Exclude<TradeStrategy, 'rule'> | 'vrm';
 /** [2026-12-20] the side methods that place real orders / have real trades (every one but the paper-only 'vrm') */
 export type LiveSideStrategy = Exclude<SideStrategy, 'vrm'>;
 /** [2026-12-20] the side methods' names ('vrm' = VWAP 회복 모멘텀, paper only - not one of TRADE_STRATEGY_KO) */
-export const SIDE_STRATEGY_KO: Record<SideStrategy, string> = { edge: 'Edge AI 매매', vwap: 'VWAP 매매', vrm: 'VWAP 회복 모멘텀' };
+export const SIDE_STRATEGY_KO: Record<SideStrategy, string> = { edge: 'Edge AI 매매', vwap: 'VWAP 매매', vrm: 'VRM 매매' };
 export type StrategyRunMode = 'live' | 'paper';
 export type StrategyEventKind =
   | 'signal' // the buy signal of a bar (real)

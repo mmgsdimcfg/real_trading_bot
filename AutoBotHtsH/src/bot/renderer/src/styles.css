@@ -881,6 +881,11 @@ details.adv .actions { margin: 8px 0; }
 .adv-table { max-height: 520px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; }
 .settings details summary { cursor: pointer; list-style-position: inside; }
 .settings h3.inline { display: inline; }
+/* [2026-12-21] the trading-method manual (settings) */
+.method-manual h4 { font-size: 14px; font-weight: 700; margin: 16px 0 6px; color: var(--text); }
+.method-manual ul { margin: 0; padding-left: 20px; line-height: 1.6; }
+.method-manual li { margin: 2px 0; }
+.method-manual .mm-method h4 .muted { font-weight: 400; margin-left: 6px; }
 .search { min-width: 280px; }
 
 .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 50; display: flex; align-items: center; justify-content: center; }
@@ -1440,10 +1445,10 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .method-card .mc-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
 .method-card .mc-toggle-row { justify-content: space-between; }
 .method-card .mc-lbl { color: var(--text-2); min-width: 48px; flex: none; font-weight: 500; }
-.method-card .mc-pill-sw { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 66px; height: 28px; padding: 3px 10px 3px 4px; border-radius: 999px; border: none; background: #4b5563; color: #f3f4f6; font-size: 12px; font-weight: 700; cursor: pointer; flex-direction: row-reverse; transition: background 0.15s ease; }
-.method-card .mc-pill-sw.on { background: #22c55e; color: #ffffff; flex-direction: row; padding: 3px 4px 3px 10px; }
-.method-card .mc-pill-knob { width: 22px; height: 22px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28); flex: none; }
-.method-card .mc-pill-sw.dis, .method-card .mc-pill-sw:disabled { opacity: 0.55; cursor: default; }
+.method-card .mc-pill-sw, .vrm-detail .mc-pill-sw { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 66px; height: 28px; padding: 3px 10px 3px 4px; border-radius: 999px; border: none; background: #4b5563; color: #f3f4f6; font-size: 12px; font-weight: 700; cursor: pointer; flex-direction: row-reverse; transition: background 0.15s ease; }
+.method-card .mc-pill-sw.on, .vrm-detail .mc-pill-sw.on { background: #22c55e; color: #ffffff; flex-direction: row; padding: 3px 4px 3px 10px; }
+.method-card .mc-pill-knob, .vrm-detail .mc-pill-knob { width: 22px; height: 22px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28); flex: none; }
+.method-card .mc-pill-sw.dis, .method-card .mc-pill-sw:disabled, .vrm-detail .mc-pill-sw.dis, .vrm-detail .mc-pill-sw:disabled { opacity: 0.55; cursor: default; }
 .method-card .mc-opt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex: 1; min-width: 0; }
 .method-card .mc-opt-grid.dis { opacity: 0.58; }
 .method-card .mc-opt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 8px; border-radius: 8px; border: 1.5px solid var(--border); background: transparent; color: var(--text-2); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; min-width: 0; }

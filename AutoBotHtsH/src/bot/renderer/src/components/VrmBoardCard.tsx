@@ -41,7 +41,7 @@ export function useVrmSwitch(st: VrmState, botRunning: boolean | null, disabled:
   const send = async (target: 'off' | VrmMode) => {
     if (vrmWriteBusy()) return;                      // (Codex VRM live review 27) the other card is writing
     if (target === 'off') {
-      if (!window.confirm('VWAP 회복 모멘텀 자동매매를 끕니다. 신규 매수를 하지 않고, 오늘 가상 보유분은 청산만 합니다 (다시 켜면 가상으로 시작). '
+      if (!window.confirm('VRM 자동매매를 끕니다. 신규 매수를 하지 않고, 오늘 가상 보유분은 청산만 합니다 (다시 켜면 가상으로 시작). '
         + `실전으로 산 보유분은 VWAP 실전 장부의 청산 설정대로 처리됩니다.${leaveNote} r003 재시작 후 적용됩니다. 끌까요?`)) return;
     } else if (target === 'live') {
       // (Codex VRM live review 19) the switch changes only while r003 is stopped: the next start's dry-run setting
@@ -49,7 +49,7 @@ export function useVrmSwitch(st: VrmState, botRunning: boolean | null, disabled:
       if (!window.confirm(VRM_LIVE_WARNING_2)) return;
     } else if (!b.on) {
       if (!window.confirm(VRM_ON_WARNING)) return;
-    } else if (!window.confirm(`VWAP 회복 모멘텀을 가상 매매로 바꿉니다 (이 방식의 신규 실전 매수 없음).${leaveNote} r003 재시작 후 적용됩니다. 바꿀까요?`)) return;
+    } else if (!window.confirm(`VRM 매매를 가상 매매로 바꿉니다 (이 방식의 신규 실전 매수 없음).${leaveNote} r003 재시작 후 적용됩니다. 바꿀까요?`)) return;
     await runVrmWrite(async () => {
       const changes = vrmSwitchChanges(target);
       const r = await window.api.ctlSet(changes, { quick: true });
@@ -57,7 +57,7 @@ export function useVrmSwitch(st: VrmState, botRunning: boolean | null, disabled:
       const acc = Object.keys(r.data?.accepted || {});
       if (!r.ok || Object.keys(rej).length) {
         const lines = Object.entries(rej).map(([k, v]) => `${k}: ${v}`).join('\n');
-        window.alert(`VWAP 회복 모멘텀 설정을 ${acc.length ? '일부만 ' : ''}바꾸지 못했습니다.\n\n${lines || r.error || '알 수 없는 오류'}`
+        window.alert(`VRM 매매 설정을 ${acc.length ? '일부만 ' : ''}바꾸지 못했습니다.\n\n${lines || r.error || '알 수 없는 오류'}`
           + (acc.length ? `\n\n저장됨: ${acc.join(', ')}` : ''));
       }
       if (acc.length) onChanged();
@@ -89,7 +89,7 @@ export function VrmBoardCard({ st, botRunning, disabled, onChanged }: {
             type="button"
             role="switch"
             aria-checked={b.on}
-            aria-label="VWAP 회복 모멘텀 자동매매"
+            aria-label="VRM 자동매매"
             className={`mc-pill-sw${b.on ? ' on' : ''}${off ? ' dis' : ''}`}
             disabled={off}
             title={title || '켜기 / 끄기 (r003 다음 시작부터 적용) · 켜면 가상 매매로 시작'}
@@ -102,7 +102,7 @@ export function VrmBoardCard({ st, botRunning, disabled, onChanged }: {
         {b.on && (
           <div className="mc-row mc-opt-row">
             <span className="mc-lbl">매매</span>
-            <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label="VWAP 회복 모멘텀 매매">
+            <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label="VRM 매매">
               {(['paper', 'live'] as VrmMode[]).map((m) => {
                 // (Codex live review 5) a stored VRM_MODE that is not exactly paper / live: neither is selected, both can fix it
                 const selected = !st.mode.invalid && b.mode === m;

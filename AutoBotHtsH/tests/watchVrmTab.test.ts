@@ -1,7 +1,7 @@
 // [2026-12-21] (user: "VRM 탭 고정") the fixed VRM watchlist tab = the bot's VWAP 회복 모멘텀 target list
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { selectionEdits, syncVrmTab, VRM_SRC, VRM_TAB } from '../src/shared/watchPicks';
+import { selectionEdits, selectionEntries, syncVrmTab, VRM_SRC, VRM_TAB } from '../src/shared/watchPicks';
 
 type G = { id: string; name: string; codes: string[]; src?: string };
 let n = 0;
@@ -58,5 +58,22 @@ describe('VRM tab', () => {
     expect(src).not.toMatch(/include_remove/);
     expect(src).toMatch(/return vrmEdits;/);
     expect(src).toMatch(/syncVrmTab\(r\.groups, r\.imported, res\.data\?\.selection\?\.vrm/);
+  });
+});
+
+// [2026-12-21] (user: 각 매매 방식의 대상 종목은 관심종목의 각 탭에) the stored target lists fill the Select / EdgeAI / VWAP tabs
+describe('method target tabs', () => {
+  const base = { scan_date: '20261218', select: L('1', '2'), vwap: L('3'), edge: L('4'), mtime: '2026-12-18T16:00:00' };
+  it('a stored list wins and is versioned by its codes; a method without one keeps the selection list', () => {
+    const e = selectionEntries({ ...base, targets: { select: L('2', '9'), vwap: L('3', '5', '6') } });
+    const by = Object.fromEntries(e.map((x) => [x.name, x]));
+    expect(by.Select).toMatchObject({ codes: ['2', '9'], byCodes: true });
+    expect(by.VWAP).toMatchObject({ codes: ['3', '5', '6'], byCodes: true });
+    expect(by.EdgeAI.codes).toEqual(['4']);
+    expect(by.EdgeAI.byCodes).toBeUndefined();
+  });
+  it('shows the stored lists even without a selection of the scan', () => {
+    const e = selectionEntries({ scan_date: null, select: null, vwap: null, edge: null, mtime: null, targets: { edge: L('7') } });
+    expect(e.map((x) => [x.name, x.codes])).toEqual([['EdgeAI', ['7']]]);
   });
 });

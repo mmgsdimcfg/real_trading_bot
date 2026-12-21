@@ -1,6 +1,7 @@
 import { TrainingHistory } from './TrainingHistory';
 /*
  * Update log
+ * - [2026-12-21] type=feat - (user) VRM 카드: 대상 종목 'VWAP 대상 따라가기' 스위치 (r031 vrm_follow_vwap, targets config), 표시 이름 'VRM 매매'
  * - [2026-12-19] type=feat - (user "앱에서 설정할 수 있는 메뉴 추가") VWAP 카드에 매수 방식 (추세 매수 / 저점 반등 매수) 선택 -
  *   server VWAP_REBOUND_ENTRY 를 ctlSet quick 으로 바꾸고 (확인 창), 실행 중 값과 다르면 "r003 재시작 후 적용" 표시
  * - [2026-12-15] type=feat - (user 2026-12-15) 봇 · 주문 알림: 봇 보유분 수익률 도달 (직접 익절 알림) - levels (%) and VWAP only / every bot buy
@@ -1901,7 +1902,7 @@ export function ControlView() {
                       sharedNote={VRM_SHARED_NOTE}
                     />
                   ),
-                  hoursSeg: sessionButtons((k) => k === 'regular', true, () => {}, ' tm-hours-seg', 'VWAP 회복 모멘텀'),
+                  hoursSeg: sessionButtons((k) => k === 'regular', true, () => {}, ' tm-hours-seg', 'VRM 매매'),
                   chips: (
                     <div className="chips">
                       <button
@@ -2907,6 +2908,62 @@ interface VrmShared {
   chips: ReactNode;
 }
 const VRM_SHARED_NOTE = 'VWAP 매매와 공유 · 바꾸면 두 방식에 적용';
+/** [2026-12-21] (user "제어 화면에 VRM 따라가기 켜기/끄기 스위치") the VRM target list follows the VWAP list (server r031
+ *  vrm_follow_vwap): read from the target config, stored by `targets config`; the lists change at the next 구성 적용 */
+function VrmFollowSwitch({ disabled }: { disabled: boolean }) {
+  const [follow, setFollow] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const load = async () => {
+    const r = await window.api.targetsGet().catch(() => null);
+    const cfg = r?.ok ? r.data?.config : undefined;
+    setFollow(cfg ? cfg.vrm_follow_vwap !== false : null);
+  };
+  useEffect(() => {
+    void load();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const flip = async () => {
+    if (follow === null || busy) return;
+    const next = !follow;
+    if (!window.confirm(next
+      ? 'VRM 대상이 VWAP 대상 목록을 따라갑니다 (VWAP 대상 + VRM 탭 추가 - VRM 제외).\n\n다음 구성 적용(장 마감 후 자동 또는 대상 종목 구성 적용)부터 바뀌고, r003 다음 시작부터 사용됩니다. 바꿀까요?'
+      : 'VRM 대상이 VWAP 대상을 따라가지 않고 VRM 탭에 직접 넣은 종목만 씁니다 (비어 있으면 감시목록 전체를 판정).\n\n다음 구성 적용부터 바뀌고, r003 다음 시작부터 사용됩니다. 바꿀까요?')) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await window.api.targetsConfig({ vrm_follow_vwap: next });
+      if (!r.ok || !r.data?.ok) setMsg(`저장하지 못했습니다: ${r.error || r.data?.error || '알 수 없는 오류'}`);
+      else setMsg('저장됨 · 다음 구성 적용부터 반영');
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const off = disabled || busy || follow === null;
+  return (
+    <div className="tm-sec">
+      <div className="tm-lab">
+        대상 종목 <i>VRM 탭 · {follow === null ? '설정 확인 안 됨' : follow ? 'VWAP 대상 + VRM 탭 추가 - 제외' : 'VRM 탭에 넣은 종목만'}</i>
+      </div>
+      <div className="tm-hours-line">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={!!follow}
+          aria-label="VRM 대상이 VWAP 대상 따라가기"
+          className={`mc-pill-sw${follow ? ' on' : ''}${off ? ' dis' : ''}`}
+          disabled={off}
+          title="켜기: VRM 대상 = VWAP 대상 목록 (+ VRM 탭에 추가한 종목, - 뺀 종목) · 끄기: VRM 탭 종목만"
+          onClick={() => void flip()}
+        >
+          <span className="mc-pill-txt">{follow === null ? '?' : follow ? '켜짐' : '꺼짐'}</span>
+          <span className="mc-pill-knob" aria-hidden="true" />
+        </button>
+        <span className="muted small">VWAP 대상 따라가기{msg ? ` · ${msg}` : ''}</span>
+      </div>
+    </div>
+  );
+}
 function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState; botRunning: boolean | null; disabled: boolean; onChanged: () => void; shared: VrmShared }) {
   // [2026-12-20] (user) 실행 대상 like the other detail cards: the same switching as the board card (confirms, lock)
   const sw = useVrmSwitch(st, botRunning, disabled, onChanged);
@@ -2940,7 +2997,7 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
     const lines = VRM_FIELDS.filter((f) => VRM_KEYS[f] in changes)
       .map((f) => `${VRM_LAB[f]}: ${vrmShow(f, st.fields[f].effective)} -> ${vrmShow(f, String(changes[VRM_KEYS[f]]))}`)
       .join('\n');
-    if (!window.confirm(`VWAP 회복 모멘텀 조건값\n\n${lines}\n\nr003 재시작 후 적용됩니다. 바꿀까요?`)) return;
+    if (!window.confirm(`VRM 매매 조건값\n\n${lines}\n\nr003 재시작 후 적용됩니다. 바꿀까요?`)) return;
     setSaving(true);
     try {
       const r = await window.api.ctlSet(changes, { quick: true });
@@ -2950,7 +3007,7 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
       if (!r.ok || Object.keys(rej).length) {
         const rejLines = Object.entries(rej).map(([k, v]) => `${k}: ${v}`).join('\n');
         window.alert(
-          `VWAP 회복 모멘텀 조건값을 ${acc.length ? '일부만 ' : ''}바꾸지 못했습니다.\n\n${rejLines || r.error || '알 수 없는 오류'}` +
+          `VRM 매매 조건값을 ${acc.length ? '일부만 ' : ''}바꾸지 못했습니다.\n\n${rejLines || r.error || '알 수 없는 오류'}` +
             (acc.length ? `\n\n저장됨: ${acc.join(', ')}` : ''),
         );
       }
@@ -2987,7 +3044,7 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
           <Ico n="rules" />
           <div className="tm-name">
             <b>
-              VWAP 회복 모멘텀 <span className="tag">{vrmDetailTag(st, sw.b)}</span>
+              VRM 매매 <span className="tag">{vrmDetailTag(st, sw.b)}</span>
             </b>
             <span>VWAP 근처 회복 + MA · 구름 · RSI · MACD 전환 신호로 매수 / 청산</span>
           </div>
@@ -2998,7 +3055,7 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
               <div className="tm-lab">
                 실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
               </div>
-              <div className="opt-grid" role="radiogroup" aria-label="VWAP 회복 모멘텀 실행 대상">
+              <div className="opt-grid" role="radiogroup" aria-label="VRM 매매 실행 대상">
                 <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'live'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('live')}>
                   <b>실제 매매 <span className="tag live">LIVE</span></b>
                   <span>실제 계좌로 주문 · VWAP 실전 한도 · 청산 공유 · normal 모드 · VWAP 자동 매도 전체 · 손절 있을 때만</span>
@@ -3010,6 +3067,7 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
               </div>
             </div>
           )}
+          <VrmFollowSwitch disabled={disabled} />
           {/* (Codex VRM live review 47) shown with the switch on or off: stored off while the run still buys is said too */}
           {vrmPendingNote(sw.b, st.stale === true) && (
             <div className="tm-notes">
@@ -3067,7 +3125,7 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
             <span className="muted small">
               고정 조건: 종가 &gt; MA5 · MA20 · MA60, 종가 &gt; 선행스팬 A · B, RSI &gt; 시그널, MACD &gt; 0 · 히스토 &gt; 0 · 보유 · 주문 중 종목 제외
             </span>
-            <span className="muted small">판정 기록 = 타임라인 탭 → 'VWAP 회복 모멘텀' 버튼 (실패 조건 이름 · 값)</span>
+            <span className="muted small">판정 기록 = 타임라인 탭 → 'VRM 매매' 버튼 (실패 조건 이름 · 값)</span>
             <span className="muted small">백테스트 (7~12월 117일, 12-20): 거래당 평균 -0.62% · 승률 19% · 모든 날 손실</span>
           </div>
         </div>

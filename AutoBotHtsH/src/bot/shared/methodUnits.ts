@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-21] type=feat - TargetSrc 'reserve' (예비, 09:30 재평가), TargetsComposition.reserve, TargetsConfig.vrm_follow_vwap
  * - [2026-12-14] type=feat - (user 2026-12-14) liveNotes: r003's "신규 매수 재개" line ends a stop at once (was shown up to 11 min longer)
  * - [2026-12-14] type=feat - (user 2026-12-14) liveBlocks: why a real-order strategy is stopped now (the board's label)
  * - [2026-12-13] type=fix - (Codex 14th re-review) runStartMs: a status without its running field is a running bot's (not 0)
@@ -597,11 +598,14 @@ export interface TargetsConfig {
   exclude_funds: boolean;
   include: Record<TradeStrategy, string[]>;
   exclude: Record<TradeStrategy, string[]>;
+  /** [2026-12-21] (user) the VRM list follows the VWAP list (server r031, default on); missing on an older server */
+  vrm_follow_vwap?: boolean;
   updated_at?: string;
   updated_by?: string;
 }
 /** where a watched symbol of the composition comes from */
-export type TargetSrc = 'A' | 'rule' | 'edge' | 'vwap' | 'manual';
+/** [2026-12-21] 'reserve': a method's reserve symbol (watched, not a target - the 09:30 re-evaluation may swap it in) */
+export type TargetSrc = 'A' | 'rule' | 'edge' | 'vwap' | 'manual' | 'reserve';
 export interface TargetRow {
   name: string;
   src: TargetSrc;
@@ -639,6 +643,9 @@ export interface TargetsComposition {
   tick_cap: number;
   /** watched symbols past the tick collector's limit: no tick feed (the rule trade and the VWAP trade cannot buy them) */
   no_tick: string[];
+  /** [2026-12-21] the reserve symbols of each method (watched after the targets, not bought - the 09:30 re-evaluation may swap
+   *  them in); missing on an older server */
+  reserve?: Partial<Record<TradeStrategy, string[]>>;
   dropped: string[];
   sizes: { rule: number; edge: number };
   /** extras the ranking could not supply (split: symbols a selection list was short of, per method) */
@@ -668,10 +675,10 @@ export interface TargetsDoc {
   applied?: boolean;
   for_trading_day?: string | null;
 }
-export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: 'VWAP 선별', manual: '수동 포함' };
+export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)' };
 /** [2026-11-30] the source label of a row: in a split composition the lists are selections of their own */
 export const targetSrcKo = (src: TargetSrc, split: boolean): string =>
-  split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
+  split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
 
 /** the composed list of a method equals what is stored for it (order ignored) */
 export function targetsApplied(doc: TargetsDoc | null | undefined, m: TradeStrategy): boolean | null {

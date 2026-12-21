@@ -874,6 +874,11 @@
 .bot-root .adv-table { max-height: 520px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; }
 .bot-root .settings details summary { cursor: pointer; list-style-position: inside; }
 .bot-root .settings h3.inline { display: inline; }
+/* [2026-12-21] the trading-method manual (settings) */
+.bot-root .method-manual h4 { font-size: var(--fs); font-weight: 700; margin: 16px 0 6px; color: var(--text); }
+.bot-root .method-manual ul { margin: 0; padding-left: 20px; line-height: 1.6; }
+.bot-root .method-manual li { margin: 2px 0; }
+.bot-root .method-manual .mm-method h4 .muted { font-weight: 400; margin-left: 6px; }
 .bot-root .search { min-width: 280px; }
 
 .bot-root .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 50; display: flex; align-items: center; justify-content: center; }
@@ -1432,10 +1437,10 @@
 .bot-root .method-card .mc-row { display: flex; align-items: center; gap: 10px; font-size: var(--fs); }
 .bot-root .method-card .mc-toggle-row { justify-content: space-between; }
 .bot-root .method-card .mc-lbl { color: var(--text-2); min-width: 48px; flex: none; font-weight: 500; }
-.bot-root .method-card .mc-pill-sw { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 66px; height: 28px; padding: 3px 10px 3px 4px; border-radius: 999px; border: none; background: #4b5563; color: #f3f4f6; font-size: var(--fs); font-weight: 700; cursor: pointer; flex-direction: row-reverse; transition: background 0.15s ease; }
-.bot-root .method-card .mc-pill-sw.on { background: #22c55e; color: #ffffff; flex-direction: row; padding: 3px 4px 3px 10px; }
-.bot-root .method-card .mc-pill-knob { width: 22px; height: 22px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28); flex: none; }
-.bot-root .method-card .mc-pill-sw.dis, .bot-root .method-card .mc-pill-sw:disabled { opacity: 0.55; cursor: default; }
+.bot-root .method-card .mc-pill-sw, .bot-root .vrm-detail .mc-pill-sw { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 66px; height: 28px; padding: 3px 10px 3px 4px; border-radius: 999px; border: none; background: #4b5563; color: #f3f4f6; font-size: var(--fs); font-weight: 700; cursor: pointer; flex-direction: row-reverse; transition: background 0.15s ease; }
+.bot-root .method-card .mc-pill-sw.on, .bot-root .vrm-detail .mc-pill-sw.on { background: #22c55e; color: #ffffff; flex-direction: row; padding: 3px 4px 3px 10px; }
+.bot-root .method-card .mc-pill-knob, .bot-root .vrm-detail .mc-pill-knob { width: 22px; height: 22px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28); flex: none; }
+.bot-root .method-card .mc-pill-sw.dis, .bot-root .method-card .mc-pill-sw:disabled, .bot-root .vrm-detail .mc-pill-sw.dis, .bot-root .vrm-detail .mc-pill-sw:disabled { opacity: 0.55; cursor: default; }
 .bot-root .method-card .mc-opt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; flex: 1; min-width: 0; }
 .bot-root .method-card .mc-opt-grid.dis { opacity: 0.58; }
 .bot-root .method-card .mc-opt { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 8px; border-radius: 8px; border: 1.5px solid var(--border); background: transparent; color: var(--text-2); font-size: var(--fs); font-weight: 600; cursor: pointer; white-space: nowrap; min-width: 0; }

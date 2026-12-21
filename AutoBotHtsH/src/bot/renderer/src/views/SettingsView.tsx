@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-21] type=feat - (user) 매매 방식 설명서 (규칙 · Edge AI · VWAP · VRM = VWAP 회복 모멘텀) 맨 위 (MethodManual)
  * - [2026-12-18] type=feat - (user 2026-12-18) 고급: 전체 설정값 - each key with its description (r001 comment), the search looks in it
  *   too; a trade reason double-clicked in 매매 결과 opens the section at its key (store settingsFocus). New 고급: 적응형 청산 엔진 - the
  *   r024 engine fields of each method (field + description + default / effective), saved as EXIT_ / EDGE_EXIT_ / VWAP_EXIT_ENGINE_CONFIG
@@ -64,6 +65,7 @@ import {
   type NxtMethod,
   type SchemaDoc,
 } from '../../../shared/control';
+import { MethodManual } from '../components/MethodManual';
 import { EditorActions, focusValueRow, useValueEditing, ValuesEditor, type EditItem } from '../components/ValuesEditor';
 import { ColGrip, ColGroup, ColTr, colTable, useColWidths } from '../components/useColWidths';
 
@@ -132,6 +134,8 @@ export function SettingsView() {
 
   return (
     <div className="settings">
+      {/* [2026-12-21] (user) the trading-method manual (규칙 · Edge AI · VWAP · VRM) */}
+      <MethodManual />
       <RunModeSection form={form} set={set} onConnect={connect} onSave={save} msg={msg} connecting={connecting} />
 
       <section>

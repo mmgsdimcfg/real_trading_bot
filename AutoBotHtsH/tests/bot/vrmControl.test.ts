@@ -101,7 +101,7 @@ describe('VWAP 회복 모멘텀 control card', () => {
   it('board banner: stopped = the stored switches, running = the running bot, restart pending told', () => {
     let b = vrmBoard(withSw(false, null, 'paper', null), false);
     expect([b.tone, b.headline, b.on, b.pending]).toEqual(['off', '꺼짐', false, false]);
-    expect(b.eyebrow).toBe('VWAP 회복 모멘텀 · 봇 꺼짐 · 설정 OFF');
+    expect(b.eyebrow).toBe('VRM 매매 · 봇 꺼짐 · 설정 OFF');
     b = vrmBoard(withSw(true, null, 'live', null), false);
     expect([b.tone, b.headline]).toEqual(['live', '실전 매매']);
     b = vrmBoard(withSw(true, true, 'paper', 'paper'), true);
@@ -393,7 +393,7 @@ describe('VWAP 회복 모멘텀 control card', () => {
     // paper-on: only the VWAP method's buys are paper; VRM live is told apart
     const p = vwapPaperOnKo(true, true, false, 'all');
     expect(p).toContain('VWAP 매매의 신규 매수는 실제 주문 없이');
-    expect(p).toContain('VWAP 회복 모멘텀이 실전으로 설정돼 있어');
+    expect(p).toContain('VRM 매매가 실전으로 설정돼 있어');
     expect(p).toContain(VRM_VWAP_EXIT_NOTE);
     expect(p).not.toMatch(/\(실제 주문 없음,/);
     expect(vwapPaperOnKo(null, null)).toContain('실전 여부는 확인 안 됨');
@@ -409,7 +409,7 @@ describe('VWAP 회복 모멘텀 control card', () => {
     expect(vwapPaperOnKo(true, true, false, 'all', 'normal')).toContain('나갈 수 있습니다');
     expect(vwapPaperOnKo(true, true, false, null, null)).toContain('(VWAP 매도 설정이 전체 · 매매 방식이 normal이면)');
     const plain = vwapPaperOnKo(false, false);
-    expect(plain).not.toContain('VWAP 회복 모멘텀');
+    expect(plain).not.toContain('VRM 매매');
     expect(plain).toContain('직접 관리');
   });
   it('(Codex VRM live review 52) one write lock for the VRM and VWAP switches: overlapping writes are refused both ways', async () => {

@@ -43,7 +43,7 @@ import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries
 import { normalizeCustomPresets, PRESET_MAX, type LayoutPreset } from '../../shared/layoutPresets';
 import { todayAlerts } from './components/AlarmMark';
 
-const METHOD_KO: Record<'rule' | 'edge' | 'vwap' | 'vrm', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매', vrm: 'VWAP 회복 모멘텀' };
+const METHOD_KO: Record<'rule' | 'edge' | 'vwap' | 'vrm', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매', vrm: 'VRM 매매' };
 /** [2026-11-30] the edits of the selection tabs -> the bot's per-method always-include / always-exclude lists (confirmed first) */
 /** returns the edits that could NOT be stored on the bot (the caller undoes exactly those in the tabs) */
 async function saveSelectionEdits(edits: ReturnType<typeof selectionEdits>): Promise<ReturnType<typeof selectionEdits>> {

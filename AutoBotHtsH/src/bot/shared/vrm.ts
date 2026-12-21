@@ -176,7 +176,7 @@ export function vrmShow(f: VrmField, v: string): string {
 
 export const VRM_ON_WARNING =
   // (Codex VRM live review 25) no new real buys; real holdings bought earlier keep the VWAP live book's exits
-  'VWAP 회복 모멘텀 가상 매매를 켭니다 - 이 방식의 신규 매수는 가상으로만 기록합니다 (실제 매수 주문 없음). ' +
+  'VRM 가상 매매를 켭니다 - 이 방식의 신규 매수는 가상으로만 기록합니다 (실제 매수 주문 없음). ' +
   '이전에 실전으로 산 보유분은 VWAP 실전 장부의 청산 설정대로 처리됩니다.\n\n' +
   '수량 · 손절 · 매도는 VWAP 매매의 가상 설정을 그대로 씁니다. VWAP 매도 설정에 손절이 없으면 서버가 거절합니다.\n\n' +
   '참고: 7~12월 전 기간 백테스트는 거래당 평균 -0.62%, 승률 19%로 음수였습니다 (2026-12-20).\n\n' +
@@ -240,7 +240,7 @@ export function vrmBoard(st: VrmState, botRunning: boolean | null, liveOrders?: 
   const pending = running && run !== 'unknown' && !st.stale && ((run === 'live_refused' ? 'live' : run) !== stored || st.enabled.pending || st.mode.pending);
   const tone: VrmBoard['tone'] = run === 'live' || run === 'live_refused' ? 'live' : run === 'paper' ? 'paper' : 'off';
   const status = botRunning === null ? '확인 중' : running ? (pending ? '실행 중 · 재시작 대기' : '봇 실행 중') : '봇 꺼짐';
-  const eyebrow = `VWAP 회복 모멘텀 · ${status} · 설정 ${st.stale ? '확인 안 됨' : on ? 'ON' : 'OFF'}`;
+  const eyebrow = `VRM 매매 · ${status} · 설정 ${st.stale ? '확인 안 됨' : on ? 'ON' : 'OFF'}`;
   const after = pending ? ` · 재시작 후 ${on && st.mode.invalid ? 'VRM_MODE 값 오류 (신규 매수 없음)' : RUN_KO[stored]}` : '';
   const suffix = running && (run === 'paper' || run === 'live') ? ' 중' : '';
   let sub: string;
@@ -360,7 +360,7 @@ export function vwapRealHoldingsKo(vrmLive: boolean | null, realExit: boolean | 
     return '다음 시작이 dry-run 이라 이미 실전으로 산 VWAP 보유분의 청산 주문도 나가지 않습니다 (봇이 팔지 않음 - 직접 관리하세요).';
   if (vrmLive === true)
     return sellMode === 'all' ? VRM_VWAP_EXIT_NOTE
-      : 'VWAP 회복 모멘텀이 실전으로 설정돼 있어, 이미 실전으로 산 VWAP 실전 장부 보유분(VRM이 산 것 포함)은 ' + vwapExitClause(sellMode, true);
+      : 'VRM 매매가 실전으로 설정돼 있어, 이미 실전으로 산 VWAP 실전 장부 보유분(VRM이 산 것 포함)은 ' + vwapExitClause(sellMode, true);
   if (realExit === true)
     return sellMode === 'all' ? '이미 실전으로 산 VWAP 보유분은 봇이 계속 청산 기준으로 매도합니다 (실전 꺼짐 후에도 청산 설정).'
       : '이미 실전으로 산 VWAP 보유분은 (실전 꺼짐 후에도) ' + vwapExitClause(sellMode, true);
@@ -390,11 +390,11 @@ export function vwapPaperOnKo(vrmLive: boolean | null, realExit: boolean | null,
   const ifs = [sellMode === null ? 'VWAP 매도 설정이 전체' : '', strategyMode === null ? '매매 방식이 normal' : ''].filter(Boolean).join(' · ');
   const may = `그 방식의 실제 매수 주문은 이와 별개로 나갈 수 있습니다${ifs ? ` (${ifs}이면)` : ''} (VWAP 실전 장부 · 한도 공유, 다음 시작 때 실전 조건 확인).`;
   const vrm = vrmLive === true
-    ? (blocked ? ` VWAP 회복 모멘텀이 실전으로 설정돼 있지만 ${blocked} 그 방식의 실제 매수 주문은 나가지 않습니다.`
-      : ` 주의: VWAP 회복 모멘텀이 실전으로 설정돼 있어, ${may}`)
+    ? (blocked ? ` VRM 매매가 실전으로 설정돼 있지만 ${blocked} 그 방식의 실제 매수 주문은 나가지 않습니다.`
+      : ` 주의: VRM 매매가 실전으로 설정돼 있어, ${may}`)
     : vrmLive === null
-      ? (blocked ? ` VWAP 회복 모멘텀의 실전 여부는 확인 안 됨 - 다만 ${blocked} 그 방식의 실제 매수 주문은 나가지 않습니다.`
-        : ` VWAP 회복 모멘텀의 실전 여부는 확인 안 됨 - 실전이면 ${may}`)
+      ? (blocked ? ` VRM 매매의 실전 여부는 확인 안 됨 - 다만 ${blocked} 그 방식의 실제 매수 주문은 나가지 않습니다.`
+        : ` VRM 매매의 실전 여부는 확인 안 됨 - 실전이면 ${may}`)
       : '';
   return 'VWAP 매매를 켭니다 - 가상 매매로 시작합니다 (VWAP 매매의 신규 매수는 실제 주문 없이 가상 매매 탭의 "VWAP 매매" 장부에 기록). ' +
     `VWAP 매매의 실제 매수는 "실제 매매"를 따로 켜야 나갑니다.${vrm}\n${vwapRealHoldingsKo(vrmLive, realExit, dry, sellMode)}`;
@@ -406,7 +406,7 @@ export function vwapPaperHoldingsKo(paperExit: boolean | null): string {
   return '가상 보유분 처리는 확인 안 됨 (설정을 읽지 못함).';
 }
 // (Codex live review 10) replaces the "직접 관리" sentence of the VWAP confirms (never next to it)
-export const VRM_VWAP_EXIT_NOTE = 'VWAP 회복 모멘텀이 실전으로 설정돼 있어, 이미 실전으로 산 VWAP 실전 장부 보유분(VRM이 산 것 포함)은 봇이 계속 청산 기준으로 매도합니다.';
+export const VRM_VWAP_EXIT_NOTE = 'VRM 매매가 실전으로 설정돼 있어, 이미 실전으로 산 VWAP 실전 장부 보유분(VRM이 산 것 포함)은 봇이 계속 청산 기준으로 매도합니다.';
 /** the r016 set changes of the board's switches */
 export function vrmSwitchChanges(target: 'off' | VrmMode): Record<string, boolean | string> {
   // (Codex live review 2) off also stores paper: a later 'on' (also an older app's VRM_ENABLED alone) never starts real orders
@@ -428,14 +428,14 @@ export function vrmLiveWarning1(dry: boolean, vwapScopeAll: boolean | null = fal
   // (Codex VRM live review 25) r003 buys VRM live only with VWAP_AUTO_SELL_MODE all (_vrm_live_config_ok): never promised otherwise
   // (Codex VRM live review 30) r003 buys VRM live only in TRADING_STRATEGY_MODE normal; the other start conditions are told, not promised
   const head = strategyMode !== null && strategyMode !== 'normal'
-    ? `VWAP 회복 모멘텀을 실전 매매로 설정합니다 - 하지만 매매 방식이 '${strategyMode}' 라 이 설정에서는 실전 신규 매수가 나가지 않습니다 (normal 에서만 매수).\n\n`
+    ? `VRM 매매를 실전으로 설정합니다 - 하지만 매매 방식이 '${strategyMode}' 라 이 설정에서는 실전 신규 매수가 나가지 않습니다 (normal 에서만 매수).\n\n`
     : sellMode === 'stop_only' || sellMode === 'off'
-    ? `VWAP 회복 모멘텀을 실전 매매로 설정합니다 - 하지만 VWAP 매도 설정이 ${sellMode === 'off' ? '끔(off)' : '손절만(stop_only)'}이라 이 설정에서는 실전 신규 매수가 나가지 않습니다 (매도 설정이 전체일 때만 매수).\n\n`
+    ? `VRM 매매를 실전으로 설정합니다 - 하지만 VWAP 매도 설정이 ${sellMode === 'off' ? '끔(off)' : '손절만(stop_only)'}이라 이 설정에서는 실전 신규 매수가 나가지 않습니다 (매도 설정이 전체일 때만 매수).\n\n`
     : sellMode === null
-      ? 'VWAP 회복 모멘텀을 실전 매매로 설정합니다 - VWAP 매도 설정이 전체이면' + (dry ? ' dry-run 이 아닌 실행부터' : '') + ' 실제 계좌로 매수 주문이 나갑니다 (매도 설정 확인 안 됨).\n\n'
+      ? 'VRM 매매를 실전으로 설정합니다 - VWAP 매도 설정이 전체이면' + (dry ? ' dry-run 이 아닌 실행부터' : '') + ' 실제 계좌로 매수 주문이 나갑니다 (매도 설정 확인 안 됨).\n\n'
       : dry
-        ? 'VWAP 회복 모멘텀을 실전 매매로 설정합니다 - dry-run 이 아닌 실행부터 실제 계좌로 매수 주문이 나갑니다.\n\n'
-        : `VWAP 회복 모멘텀을 실전 매매로 바꿉니다 - 다음 시작 때 실전 조건(${VRM_LIVE_CONDITIONS_KO})이 맞으면 실제 계좌로 매수 주문이 나갑니다.\n\n`;
+        ? 'VRM 매매를 실전으로 설정합니다 - dry-run 이 아닌 실행부터 실제 계좌로 매수 주문이 나갑니다.\n\n'
+        : `VRM 매매를 실전으로 바꿉니다 - 다음 시작 때 실전 조건(${VRM_LIVE_CONDITIONS_KO})이 맞으면 실제 계좌로 매수 주문이 나갑니다.\n\n`;
   return head +
     '주문 금액 · 동시 보유 · 하루 매수 · 하루 손실 한도와 청산은 VWAP 매매의 실전 설정을 그대로 쓰고, VWAP 실전과 한도를 나눠 씁니다. ' +
     '산 종목은 VWAP 실전 장부에 기록됩니다 (사유 VRM).\n\n' + exits + scope + '\n\n' +
