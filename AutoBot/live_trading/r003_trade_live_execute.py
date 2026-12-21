@@ -9880,10 +9880,16 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
         _RUN_SNAPSHOT["started_at"] = datetime.now().isoformat(timespec="seconds")
     try:
         import r001_define_config as _r001
-        try:
-            wl_mtime = watch_file.stat().st_mtime
-        except OSError:
-            wl_mtime = None
+        # [2026-12-21] (Codex re-review 3) the mtime of the watchlist this run LOADED (first write) - a later rewrite of the
+        # snapshot (live orders, 09:30 targets) must not hide a watchlist change the loop has not read
+        if "watch_mtime" in _RUN_SNAPSHOT:
+            wl_mtime = _RUN_SNAPSHOT["watch_mtime"]
+        else:
+            try:
+                wl_mtime = watch_file.stat().st_mtime
+            except OSError:
+                wl_mtime = None
+            _RUN_SNAPSHOT["watch_mtime"] = wl_mtime
         payload = {
             "pid": os.getpid(),
             "started_at": _RUN_SNAPSHOT["started_at"],
@@ -10037,6 +10043,12 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
 
     watch_file = _resolve_watchlist_file(target_date, watchlist_source=watchlist_source or "auto")
     print(f"[R003 WL FILE] {watch_file}", flush=True)
+    # [2026-12-22] (Codex re-review 4 P2) the watchlist mtime BEFORE the list is read: a file replaced between the read and the
+    # first snapshot shows as changed (never an unread list taken as the loaded one)
+    try:
+        _RUN_SNAPSHOT["watch_mtime"] = watch_file.stat().st_mtime
+    except OSError:
+        _RUN_SNAPSHOT["watch_mtime"] = None
     try:
         watch_map = load_today_codes(watch_file)
     except Exception as exc:

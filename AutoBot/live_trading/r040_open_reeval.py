@@ -326,6 +326,7 @@ def commit(out: dict, log=print, restart: bool = True, lock_timeout: float | Non
     import r016_control as r016            # noqa: E402
 
     ctx = out.pop("_ctx", None)
+    out.pop("lock_busy", None)            # (Codex re-review 3 P0) a busy flag of an earlier try never survives this one
     if not out.get("ok") or not ctx:
         return out
     try:
@@ -358,10 +359,9 @@ def _store(paths, r016, today: str, out: dict, before: dict, vrm_old: list[str],
                 return
             # [2026-12-21] (Codex High) a `targets apply` (or another change) while the quotes were read: its lists win - this
             # run was scored on the old ones and is dropped (never restores an older list)
-            now_lists = {m: sorted(str(c) for c in (ov.get(KEYS[m]) or [])) for m in KEYS}
             was = {**{m: sorted(before.get(m) or []) for m in METHODS}, "vrm": sorted(vrm_old)}
             wl = r016.read_watchlist(paths)
-            if now_lists != was or [e["code"] for e in wl["codes"]] != [e["code"] for e in watch]:
+            if _inputs_changed(ov, was, wl, watch):
                 out.update(ok=False, changed=False, why="target lists / watchlist changed during the re-evaluation - nothing written")
                 return
             # [2026-12-21] (Codex P1) an edit of the method config (excludes, includes, VRM follow) since the scoring: dropped too
@@ -405,21 +405,44 @@ def _store(paths, r016, today: str, out: dict, before: dict, vrm_old: list[str],
                 out["collector_restart"] = r016.collector_restart(paths, by)
             except Exception as exc:
                 out["collector_restart"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
-    # [2026-12-21] (Codex re-review) no swap: the day's record only when the config the run used is still the stored one
+    done = {"date": today, "at": datetime.now().isoformat(timespec="seconds"), "status": "done",
+            "changed": out["changed"], "swaps": out["swaps"], "lists": {m: sorted(v) for m, v in lists.items()},
+            "market": out["market"], **({"watchlist_error": out["watchlist_error"]} if out.get("watchlist_error") else {})}
     if not out["changed"] and cfg_sig is not None:
-        cfg_now, cstate_now = r031.load_config(paths.config_dir)
-        if cstate_now == "broken" or _cfg_sig(cfg_now) != cfg_sig:
-            out.update(ok=False, why="method target config changed during the re-evaluation - not recorded")
-            return
-    # report + state (also when nothing changed: the run of the day is known)
-    with contextlib.suppress(Exception):
-        _write_state(paths, {"date": today, "at": datetime.now().isoformat(timespec="seconds"), "status": "done",
-                             "changed": out["changed"], "swaps": out["swaps"], "lists": {m: sorted(v) for m, v in lists.items()},
-                             "market": out["market"], **({"watchlist_error": out["watchlist_error"]} if out.get("watchlist_error") else {})})
+        # [2026-12-21] (Codex re-review 2 / 3) no swap: the day's record only when the config the run used is still the stored
+        # one - checked and written under the shared write lock (a busy lock -> TimeoutError -> commit tries again)
+        with r019.locked_file(paths.lock, timeout=lock_timeout):
+            # [2026-12-22] (Codex re-review 4 P2) the lists / watchlist the run scored are still the stored ones too (as a swapped
+            # run checks): else the day is not recorded - a restart runs it again on the new lists
+            ov = r016.read_overrides_strict(paths)
+            was = {**{m: sorted(before.get(m) or []) for m in METHODS}, "vrm": sorted(vrm_old)}
+            if ov is None or _inputs_changed(ov, was, r016.read_watchlist(paths), watch):
+                out.update(ok=False, why="target lists / watchlist changed during the re-evaluation - not recorded")
+                return
+            cfg_now, cstate_now = r031.load_config(paths.config_dir)
+            if cstate_now == "broken" or _cfg_sig(cfg_now) != cfg_sig:
+                out.update(ok=False, why="method target config changed during the re-evaluation - not recorded")
+                return
+            # (Codex re-review 4 P2) a failed day record is a failure (not "done"): the caller logs it, a restart runs it again
+            try:
+                _write_state(paths, done)
+            except Exception as exc:
+                out.update(ok=False, why=f"open_reeval.json not written ({type(exc).__name__}) - not recorded")
+                return
+    else:
+        # report + state (the swapped run: its "started" record is replaced)
+        with contextlib.suppress(Exception):
+            _write_state(paths, done)
     with contextlib.suppress(Exception):
         d = paths.runtime_root / "data" / today
         d.mkdir(parents=True, exist_ok=True)
         (d / f"_{today}_open_reeval.md").write_text(render(today, out, before), encoding="utf-8")
+
+
+def _inputs_changed(ov: dict, was: dict, wl: dict, watch: list[dict]) -> bool:
+    """[2026-12-21] (Codex High) the stored target lists or the watchlist differ from the ones the run was scored on"""
+    now_lists = {m: sorted(str(c) for c in (ov.get(KEYS[m]) or [])) for m in KEYS}
+    return now_lists != was or [e["code"] for e in wl["codes"]] != [e["code"] for e in watch]
 
 
 def _write_state(paths, state: dict) -> None:

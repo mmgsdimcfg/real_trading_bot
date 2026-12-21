@@ -241,9 +241,54 @@ class RunOnRuntime(unittest.TestCase):
         self.assertTrue(out.get("lock_busy"))
         self.assertIn("_ctx", out)
         self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000022"])
-        out.pop("lock_busy")
-        self.assertTrue(r040.commit(out, log=lambda *_: None, lock_timeout=2.0)["ok"])   # tried again: stored
+        again = r040.commit(out, log=lambda *_: None, lock_timeout=2.0)                  # tried again (flag not cleared by hand)
+        self.assertTrue(again["ok"])
+        self.assertNotIn("lock_busy", again)
         self.assertEqual(self._ov()["VWAP_TARGET_CODES"], ["000021", "000031"])
+
+    def test_a_no_swap_record_waits_for_the_lock_too(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        res = r040.run(lambda codes: {c: _q(0.0, 200) for c in codes}, cfg, paths=self.paths, today=TODAY, write=False)
+        import r019_platform as r019
+        import threading
+        box = {}
+        with r019.locked_file(self.paths.lock):
+            t = threading.Thread(target=lambda: box.update(out=r040.commit(res, log=lambda *_: None, lock_timeout=0.3)))
+            t.start()
+            t.join(10)
+        self.assertTrue(box["out"].get("lock_busy"))
+        self.assertFalse((self.paths.config_dir / "open_reeval.json").exists())
+        self.assertTrue(r040.commit(box["out"], log=lambda *_: None, lock_timeout=2.0)["ok"])
+        state = json.loads((self.paths.config_dir / "open_reeval.json").read_text(encoding="utf-8"))
+        self.assertEqual((state["date"], state["status"], state["changed"]), (TODAY, "done", False))
+
+    # [2026-12-22] Codex re-review 4 P2
+    def test_no_swap_and_a_list_edit_records_nothing(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        res = r040.run(lambda codes: {c: _q(0.0, 200) for c in codes}, cfg, paths=self.paths, today=TODAY, write=False)
+        self.assertFalse(res["changed"])
+        r016.write_overrides(self.paths, {**self._ov(), "VWAP_TARGET_CODES": ["000021"]}, "other")   # targets apply meanwhile
+        out = r040.commit(res, log=lambda *_: None)
+        self.assertFalse(out["ok"])
+        self.assertIn("changed", out["why"])
+        self.assertFalse((self.paths.config_dir / "open_reeval.json").exists())
+
+    def test_no_swap_and_a_watchlist_edit_records_nothing(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        res = r040.run(lambda codes: {c: _q(0.0, 200) for c in codes}, cfg, paths=self.paths, today=TODAY, write=False)
+        wl = r016.read_watchlist(self.paths)
+        r016.write_watchlist(self.paths, list(reversed(wl["codes"])), "other", meta={"scan_date": SCAN, "for_trading_day": TODAY})
+        out = r040.commit(res, log=lambda *_: None)
+        self.assertFalse(out["ok"])
+        self.assertFalse((self.paths.config_dir / "open_reeval.json").exists())
+
+    def test_no_swap_and_an_unwritable_day_record_is_a_failure(self):
+        cfg = SimpleNamespace(OPEN_REEVAL_ENABLED=True, OPEN_REEVAL_MAX_SWAP_FRAC=0.5)
+        res = r040.run(lambda codes: {c: _q(0.0, 200) for c in codes}, cfg, paths=self.paths, today=TODAY, write=False)
+        with mock.patch.object(r040, "_write_state", side_effect=OSError("disk")):
+            out = r040.commit(res, log=lambda *_: None)
+        self.assertFalse(out["ok"])
+        self.assertIn("open_reeval.json not written", out["why"])
 
     def test_unwritable_day_record_writes_nothing(self):
         with mock.patch.object(r040, "_write_state", side_effect=OSError("disk")):
@@ -354,6 +399,66 @@ class R003Apply(unittest.TestCase):
             r003._open_reeval_tick(datetime(2026, 12, 22, 9, 37), {})          # 6 minutes: given up
             self.assertTrue(r003._OPEN_REEVAL["applied"])
             self.assertEqual(r003._METHOD_TARGETS["vwap"], frozenset({"000022"}))
+
+    def test_busy_then_stored_applies_the_lists(self):
+        # (Codex re-review 3 P0) the real commit: a busy lock on the first try, stored on the second -> applied in memory
+        tries = []
+        real_commit = r040.commit
+
+        def commit(res, **kw):
+            tries.append(1)
+            if len(tries) == 1:
+                ctx = res.pop("_ctx")
+                res.update(_ctx=ctx, lock_busy=True)
+                return res
+            raise AssertionError("the second try goes through the real commit")
+        scored, p_run, p_commit = self._tick_with(commit)
+        scored["_ctx"] = {"paths": None, "today": "20261222", "before": {}, "vrm_old": [], "watch": [], "by": "t", "cfg_sig": "s"}
+        t0 = datetime(2026, 12, 22, 9, 31)
+        with mock.patch.dict(r003._METHOD_TARGETS, {"vwap": frozenset({"000022"})}), mock.patch.object(r003, "log"), p_run, p_commit, \
+                mock.patch.object(r003, "_snapshot_targets"), \
+                mock.patch.object(r003, "is_regular_session", return_value=True), \
+                mock.patch.object(r003, "_open_reeval_done", return_value=False):
+            r003._open_reeval_tick(t0, {})
+            r003._OPEN_REEVAL["thread"].join(5)
+            r003._open_reeval_tick(t0, {})                                       # busy
+            self.assertEqual(r003._METHOD_TARGETS["vwap"], frozenset({"000022"}))
+            with mock.patch("r040_open_reeval.commit", side_effect=lambda res, **kw: real_commit(res, **kw)), \
+                    mock.patch("r040_open_reeval._store", side_effect=lambda *a, **kw: a[3].update(stored=True)):
+                r003._open_reeval_tick(datetime(2026, 12, 22, 9, 32), {})         # stored: the busy flag of try 1 is gone
+            self.assertEqual(r003._METHOD_TARGETS["vwap"], frozenset({"000031"}))
+            self.assertTrue(r003._OPEN_REEVAL["applied"])
+
+    def test_snapshot_keeps_the_loaded_watchlist_mtime(self):
+        with tempfile.TemporaryDirectory() as d:
+            wl = Path(d) / "r004.txt"
+            wl.write_text("x", encoding="utf-8")
+            snap = Path(d) / "r003_running.json"
+            with mock.patch.object(r003, "R003_RUNNING_SNAPSHOT_PATH", snap), mock.patch.dict(r003._RUN_SNAPSHOT, {"started_at": "t", "retry": False}), \
+                    mock.patch.object(r003, "_write_last_run"):
+                r003._RUN_SNAPSHOT.pop("watch_mtime", None)
+                r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1)
+                first = json.loads(snap.read_text(encoding="utf-8"))["watchlist_mtime"]
+                __import__("os").utime(wl, (first + 100, first + 100))       # the user edits r004 later
+                r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1)
+                self.assertEqual(json.loads(snap.read_text(encoding="utf-8"))["watchlist_mtime"], first)
+                r003._RUN_SNAPSHOT.pop("watch_mtime", None)
+
+    def test_first_snapshot_uses_the_mtime_taken_before_the_read(self):
+        # [2026-12-22] (Codex re-review 4 P2) main() takes the mtime before load_today_codes: a file replaced before the first
+        # snapshot shows as changed
+        with tempfile.TemporaryDirectory() as d:
+            wl = Path(d) / "r004.txt"
+            wl.write_text("x", encoding="utf-8")
+            snap = Path(d) / "r003_running.json"
+            with mock.patch.object(r003, "R003_RUNNING_SNAPSHOT_PATH", snap), mock.patch.dict(r003._RUN_SNAPSHOT, {"started_at": "t", "retry": False}), \
+                    mock.patch.object(r003, "_write_last_run"):
+                r003._RUN_SNAPSHOT["watch_mtime"] = 12345.0                      # read before the list
+                r003._write_running_snapshot(dry_run=True, env_dv="real", watch_file=wl, code_count=1)
+                self.assertEqual(json.loads(snap.read_text(encoding="utf-8"))["watchlist_mtime"], 12345.0)
+                r003._RUN_SNAPSHOT.pop("watch_mtime", None)
+        src = Path(r003.__file__).read_text(encoding="utf-8")
+        self.assertLess(src.index('_RUN_SNAPSHOT["watch_mtime"] = watch_file.stat().st_mtime'), src.index("watch_map = load_today_codes(watch_file)"))
 
     def test_an_error_after_the_lists_were_stored_still_applies_them(self):
         def boom(res, **kw):
