@@ -56,6 +56,8 @@ Update log:
 - [2026-12-21] type=feat owner=claude
     summary: 사용자 결정 ("VRM 탭 고정") - watchlist get selection.vrm (VRM 탭 = r031 include.vrm), targets apply 가 VRM_TARGET_CODES 도
       저장 (빈 목록 허용 = 감시목록 전체), targets_on_day TARGET_KEYS 에 VRM.
+      (사용자 "VRM 대상이 VWAP 대상 목록을 자동으로 따라가게") selection.vrm = 저장된 VWAP 대상 + VRM 항상 포함 - VRM 항상 제외,
+      selection.vrm_follow_vwap.
     impact: live (구성 적용 / 장 마감 자동 구성 - r003 재시작 후)
     compatibility: backward-compatible (selection 필드 추가만)
 - [2026-12-20] type=feat owner=claude
@@ -2147,8 +2149,16 @@ def _vrm_tab(paths: ControlPaths, wl: dict) -> dict:
     cfg, state = r031.load_config(paths.config_dir)
     if state == "broken":
         return {}
+    # [2026-12-21] (user: VRM follows the VWAP list) the tab shows the list `targets apply` would store: the VWAP target list stored
+    # now + the VRM always-includes - the VRM always-excludes (vrm_follow_vwap off: the includes only)
+    try:
+        _vw = read_overrides(paths).get("VWAP_TARGET_CODES")
+    except Exception:
+        return {}
+    vwap = [str(c) for c in _vw] if isinstance(_vw, (list, tuple)) else []
     names = {c["code"]: c["name"] for c in (wl or {}).get("codes") or []}
-    return {"vrm": [{"code": c, "name": names.get(c, c)} for c in r031.vrm_list(cfg)]}
+    return {"vrm": [{"code": c, "name": names.get(c, c)} for c in r031.vrm_list(cfg, vwap)],
+            "vrm_follow_vwap": bool(cfg.get("vrm_follow_vwap"))}
 
 
 def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | None:

@@ -1757,6 +1757,8 @@ VWAP_TARGET_CODES = ()
 # [2026-12-21] (사용자 결정 "VRM 탭 고정") VRM_TARGET_CODES: VWAP 회복 모멘텀(r038)의 가상 / 실전 신규 매수 대상. 앱 관심종목 'VRM' 탭
 #   = r031 항상 포함(include.vrm) -> 구성 적용 / 장 마감 자동 구성이 저장. 빈 목록 = 지금까지처럼 감시목록 전체 (다른 방식과 달리 빈 목록도
 #   그대로 저장). 목록의 종목은 감시목록(r004) 끝에도 들어간다. r003 재시작 후 적용.
+#   (사용자 12-21 "VRM 대상이 VWAP 대상 목록을 자동으로 따라가게") r031 설정 vrm_follow_vwap (기본 켜짐): 구성이 VWAP 대상 목록 + VRM 탭
+#   추가 - VRM 탭 제외 를 저장한다.
 VRM_TARGET_CODES = ()
 METHOD_TARGET_KEYS = {"rule": "RULE_TARGET_CODES", "edge": "EDGE_TARGET_CODES", "vwap": "VWAP_TARGET_CODES", "vrm": "VRM_TARGET_CODES"}
 METHOD_TARGET_MAX = 300

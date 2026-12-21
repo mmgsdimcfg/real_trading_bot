@@ -31,6 +31,11 @@ in the union watchlist and the 40 tick slots. Each method uses the same target l
 
 Update log:
 - [2026-12-21] type=feat owner=claude
+    summary: 사용자 요청 "VRM 대상이 VWAP 대상 목록을 자동으로 따라가게" - 설정 vrm_follow_vwap (기본 켜짐): VRM 목록 = VWAP 목록 +
+      VRM 항상 포함 - VRM 항상 제외 (vrm_list(cfg, vwap)). 끄면 VRM 항상 포함만 (이전 동작).
+    impact: live (구성 적용 / 장 마감 자동 구성과 r003 재시작 뒤 - VWAP 회복 모멘텀이 VWAP 대상 종목만 신규 매수)
+    compatibility: backward-compatible (설정 키 추가, 없는 설정 = 켜짐)
+- [2026-12-21] type=feat owner=claude
     summary: 사용자 결정 ("VRM 탭 고정") - VWAP 회복 모멘텀(vrm) 대상 목록: 선별 목록 없이 항상 포함(include.vrm)만, 다른 방식의 종목을
       가져가지 않음(claim 없음), 감시목록 끝(Edge AI 뒤, WATCH_MAX 안)에 VRM 전용 종목 추가, lists.vrm / tabs.vrm. 빈 목록 = r003 이
       지금처럼 감시목록 전체를 판정 (r016 apply 가 빈 VRM 목록을 그대로 저장).
@@ -91,7 +96,9 @@ _CODE = re.compile(r"[0-9A-Z]{6}")
 
 def default_config() -> dict:
     return {"auto": False, "mode": "split", "sizes": dict(DEFAULT_SIZES), "split_sizes": dict(DEFAULT_SPLIT_SIZES),
-            "exclude_funds": True, "include": {m: [] for m in LIST_METHODS}, "exclude": {m: [] for m in LIST_METHODS}}
+            "exclude_funds": True, "include": {m: [] for m in LIST_METHODS}, "exclude": {m: [] for m in LIST_METHODS},
+            # [2026-12-21] (user) the VWAP 회복 모멘텀 list follows the VWAP list (+ its own includes - its own excludes)
+            "vrm_follow_vwap": True}
 
 
 def _codes(value) -> list[str]:
@@ -110,6 +117,7 @@ def normalize_config(raw) -> dict:
         return cfg
     cfg["auto"] = raw.get("auto") is True
     cfg["exclude_funds"] = raw.get("exclude_funds") is not False
+    cfg["vrm_follow_vwap"] = raw.get("vrm_follow_vwap") is not False
     sizes = raw.get("sizes") if isinstance(raw.get("sizes"), dict) else {}
     for m, (lo, hi) in SIZE_RANGE.items():
         v = sizes.get(m)
@@ -171,7 +179,7 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
     new = json.loads(json.dumps(normalize_config(cfg)))
     edits = ("include_add", "include_remove", "exclude_add", "exclude_remove")
     for k in patch:
-        if k not in ("auto", "mode", "sizes", "split_sizes", "exclude_funds", "include", "exclude", *edits):
+        if k not in ("auto", "mode", "sizes", "split_sizes", "exclude_funds", "include", "exclude", "vrm_follow_vwap", *edits):
             return cfg, f"unknown field {k!r}"
     if "mode" in patch:
         if patch["mode"] not in MODES:
@@ -215,6 +223,10 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
         if not isinstance(patch["auto"], bool):
             return cfg, "auto must be true / false"
         new["auto"] = patch["auto"]
+    if "vrm_follow_vwap" in patch:
+        if not isinstance(patch["vrm_follow_vwap"], bool):
+            return cfg, "vrm_follow_vwap must be true / false"
+        new["vrm_follow_vwap"] = patch["vrm_follow_vwap"]
     if "exclude_funds" in patch:
         if not isinstance(patch["exclude_funds"], bool):
             return cfg, "exclude_funds must be true / false"
@@ -252,17 +264,23 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
     return normalize_config(new), None
 
 
-def vrm_list(cfg: dict) -> list[str]:
-    """[2026-12-21] the VWAP 회복 모멘텀 target list: its always-includes (no selection list; [] = the whole watchlist, as before)"""
+def vrm_list(cfg: dict, vwap: list[str] | None = None) -> list[str]:
+    """[2026-12-21] the VWAP 회복 모멘텀 target list: (user) the VWAP list when vrm_follow_vwap (default on), then its own
+    always-includes, without its own always-excludes. [] = the whole watchlist (r003)"""
     cfg = normalize_config(cfg)
     ex = set(cfg["exclude"][VRM])
-    return [c for c in cfg["include"][VRM] if c not in ex]
+    base = list(vwap or []) if cfg["vrm_follow_vwap"] else []
+    out: list[str] = []
+    for c in base + cfg["include"][VRM]:
+        if c not in ex and c not in out:
+            out.append(c)
+    return out
 
 
 def _add_vrm(lists: dict, order: list[str], cfg: dict) -> None:
     """[2026-12-21] lists.vrm, and its codes no other list has at the end of the watch order (after Edge AI; the WATCH_MAX cut and
     the dropped codes are applied after it by the caller)"""
-    lists[VRM] = vrm_list(cfg)
+    lists[VRM] = vrm_list(cfg, lists.get("vwap"))
     for c in lists[VRM]:
         if c not in order:
             order.append(c)
@@ -350,8 +368,8 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
         r = info.get(c) or {}
         src = "A" if c in a_set else "rule" if c in rule_extra else "edge" if c in edge_extra else "manual"
         rows[c] = {"name": name_of.get(c, c), "src": src, "rank": r.get("rank"), "score": r.get("score"),
-                   "eligible": r.get("eligible"), "fail": r.get("fail", ""), "in": [m for m in LIST_METHODS if c in lists[m]],
-                   "included": [m for m in LIST_METHODS if c in cfg["include"][m]]}
+                   "eligible": r.get("eligible"), "fail": r.get("fail", ""), "in": [m for m in METHODS if c in lists[m]],
+                   "included": [m for m in METHODS if c in cfg["include"][m]]}
     return {
         "mode": "ranking", "a": a, "rule_extra": rule_extra, "edge_extra": edge_extra, "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
@@ -500,7 +518,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
     for c in order:
         src = "A" if c in set(a) else "vwap" if c in set(v_all) else "edge" if c in set(e_all) else "manual"
         rows[c] = {"name": name_of.get(c, c), "src": src, "rank": rank_in.get(c), "score": None, "eligible": None, "fail": "",
-                   "in": [m for m in LIST_METHODS if c in lists[m]], "included": [m for m in LIST_METHODS if c in cfg["include"][m]]}
+                   "in": [m for m in METHODS if c in lists[m]], "included": [m for m in METHODS if c in cfg["include"][m]]}
     return {
         "mode": "split", "a": a, "rule_extra": [], "edge_extra": lists["edge"], "vwap_extra": lists["vwap"], "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
