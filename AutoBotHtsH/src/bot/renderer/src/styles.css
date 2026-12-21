@@ -1669,7 +1669,7 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .mv-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 4px 16px 10px; }
 .mv-card { --m: var(--text-3); position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.12s, box-shadow 0.12s; }
 .mv-card.sel { border-color: var(--m); box-shadow: 0 0 0 1px var(--m), 0 0 14px color-mix(in srgb, var(--m) 28%, transparent); background: color-mix(in srgb, var(--m) 6%, var(--surface)); }
-.mv-card.all, .mv-card.m-vrm { cursor: pointer; }
+.mv-card.all { cursor: pointer; }
 .mv-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; }
 .mv-card-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mv-card:not(.all) .mv-card-head::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--m); flex: none; }
@@ -1688,6 +1688,19 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .mv-sub.sel { box-shadow: 0 0 0 2px var(--m) inset; }
 .mv-sub.static { cursor: inherit; }
 .mv-sub:not(.static):hover { border-color: var(--text-3); }
+/* [2026-12-21] (user) only what runs can be picked: the other tiles / card heads are dimmed and inert */
+.mv-sub.disabled, .mv-sub:disabled { cursor: not-allowed; opacity: 0.5; }
+.mv-sub:disabled:hover { border-color: var(--border); }
+.mv-card-head.disabled { cursor: default; }
+.mv-card.idle .mv-card-title { color: var(--text-3); }
+/* [2026-12-21] (user) 대상 구성 + 감시 대상 종목 현황 = one panel */
+.mv-targets { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mv-targets-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.mv-targets-head h4 { margin: 0; }
+.mv-targets .tcompose { border: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 6px 0; margin: 0; }
+.mv-targets .toolbar.method-bar { margin: 0; }
+.mv-targets .method-line { margin: 0; }
+.method-all th.m-vrm { color: var(--m-vrm); }
 .mv-now { margin: 0; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mv-sum { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .mv-sum p { margin: 3px 0 0; }

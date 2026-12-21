@@ -1661,7 +1661,7 @@
 .bot-root .mv-cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 4px 16px 10px; }
 .bot-root .mv-card { --m: var(--text-3); position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 12px 12px 10px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.12s, box-shadow 0.12s; }
 .bot-root .mv-card.sel { border-color: var(--m); box-shadow: 0 0 0 1px var(--m), 0 0 14px color-mix(in srgb, var(--m) 28%, transparent); background: color-mix(in srgb, var(--m) 6%, var(--surface)); }
-.bot-root .mv-card.all, .bot-root .mv-card.m-vrm { cursor: pointer; }
+.bot-root .mv-card.all { cursor: pointer; }
 .bot-root .mv-card-head { display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; }
 .bot-root .mv-card-title { font-size: var(--fs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bot-root .mv-card:not(.all) .mv-card-head::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--m); flex: none; }
@@ -1680,6 +1680,19 @@
 .bot-root .mv-sub.sel { box-shadow: 0 0 0 2px var(--m) inset; }
 .bot-root .mv-sub.static { cursor: inherit; }
 .bot-root .mv-sub:not(.static):hover { border-color: var(--text-3); }
+/* [2026-12-21] (user) only what runs can be picked: the other tiles / card heads are dimmed and inert */
+.bot-root .mv-sub.disabled, .bot-root .mv-sub:disabled { cursor: not-allowed; opacity: 0.5; }
+.bot-root .mv-sub:disabled:hover { border-color: var(--border); }
+.bot-root .mv-card-head.disabled { cursor: default; }
+.bot-root .mv-card.idle .mv-card-title { color: var(--text-3); }
+/* [2026-12-21] (user) 대상 구성 + 감시 대상 종목 현황 = one panel */
+.bot-root .mv-targets { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.bot-root .mv-targets-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.bot-root .mv-targets-head h4 { margin: 0; }
+.bot-root .mv-targets .tcompose { border: 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; padding: 6px 0; margin: 0; }
+.bot-root .mv-targets .toolbar.method-bar { margin: 0; }
+.bot-root .mv-targets .method-line { margin: 0; }
+.bot-root .method-all th.m-vrm { color: var(--m-vrm); }
 .bot-root .mv-now { margin: 0; font-size: var(--fs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bot-root .mv-sum { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .bot-root .mv-sum p { margin: 3px 0 0; }

@@ -189,11 +189,10 @@ export function MethodView() {
   const bumpHistory = useStore((s) => s.bumpHistory);
   const cols = useColWidths('autoboth.cols.methodCols2', 9);   // [2026-12-21] 종목명 / 코드 in one column
   const fillCols = useColWidths('autoboth.cols.methodFillCols', 7);
-  const allCols = useColWidths('autoboth.cols.methodAllCols', 9);
+  const allCols = useColWidths('autoboth.cols.methodAllCols2', 10); // [2026-12-21] + VRM 매매 column
   const [filter, setFilter] = useState<MethodRowFilter>('all');
   const [allFilter, setAllFilter] = useState<AllFilter>('all');
 
-  const method: TradeStrategy | null = tab === 'all' ? null : tab;
   // [2026-11-30] "제세금 포함" (shared with 보유 현황 / 매매 결과): every realized figure below comes from these trades
   const net = useStore((s) => s.feesIncluded);
   const setNet = useStore((s) => s.setFeesIncluded);
@@ -219,9 +218,30 @@ export function MethodView() {
   const units = useMemo(() => unitInfos(control, botRunning, liveNow ? { dryRun: !!control.status?.dry_run, liveNote } : {}), [control, botRunning, liveNow, liveNote]);
   const edge = useSideData('edge', day, replayX, tick, hostKey);
   const vwap = useSideData('vwap', day, replayX, tick, hostKey);
+  const vrmD = useSideData('vrm', day, replayX, tick, hostKey);
   const sideData: Record<Exclude<SideStrategy, 'vrm'>, SideData> = { edge, vwap };
-  // [2026-12-21] the VRM card: the control tab's VRM banner state (status only - VRM is not one of the board's methods)
+  // [2026-12-21] the VRM card: the control tab's VRM banner state; (user) its 현황 shows here too (was a link to the control tab)
   const vrmB = useVrmBoard(control.vrm, botRunning);
+  const vrmRun = botRunning === true && vrmB && (vrmB.run === 'paper' || vrmB.run === 'live') ? vrmB.run : null;
+  const [vrmView, setVrmView] = useState(false);
+  // another page (or a tile) picks a method: the VRM view gives way
+  useEffect(() => setVrmView(false), [tab]);
+  const vrmTg = targetsInUse(control.targets?.vrm, botRunning);
+  const vrmRows = useMemo(
+    () =>
+      methodRows('vrm', {
+        symbols: snap?.symbols || [],
+        trades,
+        evalLast: vrmD.evals?.last,
+        evalCount: vrmD.evals?.count,
+        paperStatus: vrmD.pst?.symbols,
+        paperTrades: vrmD.paperTrades,
+        targets: liveNow && vrmTg.from !== 'unknown' && vrmTg.from !== 'none' ? vrmTg.list : undefined,
+        emptyIsNone: true,
+        mode: vrmRun ?? undefined,
+      }),
+    [snap, trades, vrmD.evals, vrmD.pst, vrmD.paperTrades, liveNow, control.targets, botRunning, vrmRun], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // [2026-12-21] (user) one builder for the method's rows: all records (rowsBy - 종합 현황, totals, recent records) or, for a side
   // method's 가상 / 실전 tile, only that path's records (unitRows)
@@ -269,23 +289,32 @@ export function MethodView() {
   // [2026-11-29] the tile picked: 종합 현황 or one of the six units (the store keeps the method - other pages open it by method)
   const [unitPick, setUnitPick] = useState<UnitKey | null>(null);
   const ruleUnit = activeRuleUnit(control, botRunning);
-  const unitOfTab = (m: TradeStrategy): UnitKey => {
-    if (unitPick && UNIT_METHOD[unitPick] === m) return unitPick;
-    if (m === 'rule') return ruleUnit;
-    const us = units.filter((u) => u.method === m);
-    return (us.find((u) => u.entryRunning) || us.find((u) => u.switchOn) || us[0]).key;
+  // [2026-12-21] (user) only what runs now can be picked: a tile whose entry the running bot confirmed (entryRunning), VRM while it
+  // runs. A method with nothing running (also one another window opened) shows 종합 현황
+  const running = (k: UnitKey) => units.some((u) => u.key === k && u.entryRunning === true);
+  const unitOfTab = (m: TradeStrategy): UnitKey | null => {
+    if (unitPick && UNIT_METHOD[unitPick] === m && running(unitPick)) return unitPick;
+    if (m === 'rule' && running(ruleUnit)) return ruleUnit;
+    return units.find((u) => u.method === m && u.entryRunning === true)?.key ?? null;
   };
-  const sel: UnitKey | 'all' = tab === 'all' ? 'all' : unitOfTab(tab);
+  const sel: UnitKey | 'all' | 'vrm' = vrmView && vrmRun ? 'vrm' : tab === 'all' ? 'all' : (unitOfTab(tab) ?? 'all');
+  const method: TradeStrategy | null = sel === 'all' || sel === 'vrm' ? null : UNIT_METHOD[sel];
   const pickUnit = (k: UnitKey) => {
+    if (!running(k)) return;
+    setVrmView(false);
     setUnitPick(k);
     setTabM(UNIT_METHOD[k]);
+  };
+  const pickAll = () => {
+    setVrmView(false);
+    setTabM('all');
   };
   /** the day's records of a unit: the rule records belong to the rule unit in use (the other one has none of its own) */
   const ownsData = (k: UnitKey) => !UNIT_VARIANT[k] || k === ruleUnit;
   // [2026-12-21] (user: "감시 · 기록 종목" follows the tile picked) the rows of the picked unit: a side method's 가상 / 실전 tile shows
   // only that path's records, a rule tile without records of its own (ownsData) shows the target list without records
   const unitRows = useMemo(() => {
-    if (sel === 'all') return null;
+    if (sel === 'all' || sel === 'vrm') return null;
     const m = UNIT_METHOD[sel];
     if (m !== 'rule') return buildRows(m, UNIT_MODE[sel]);
     return ownsData(sel) ? rowsBy.rule : rowsBy.rule.filter((r) => !r.extra).map((r) => ({ ...unitBlank(r) }));
@@ -299,7 +328,11 @@ export function MethodView() {
 
   // recent records: the last thing the bot wrote per symbol and method + the real fills
   const logItems = useMemo(() => {
-    const items: { ts: number; method: TradeStrategy; mode?: 'live' | 'paper'; code: string; name: string; text: string }[] = [];
+    const items: { ts: number; method: TradeStrategy | 'vrm'; mode?: 'live' | 'paper'; code: string; name: string; text: string }[] = [];
+    if (sel === 'vrm') {
+      for (const r of vrmRows) if (r.stateTs && r.stateSrc) items.push({ ts: r.stateTs, method: 'vrm', mode: r.stateMode, code: r.code, name: r.name, text: r.state });
+      return items.sort((a, b) => b.ts - a.ts).slice(0, 6);
+    }
     for (const m of TRADE_STRATEGIES) {
       if (method && m !== method) continue;
       for (const r of rowsBy[m]) if (r.stateTs && r.stateSrc) items.push({ ts: r.stateTs, method: m, mode: r.stateMode ?? (m === 'rule' ? 'live' : undefined), code: r.code, name: r.name, text: r.state });
@@ -310,7 +343,7 @@ export function MethodView() {
       items.push({ ts: t.ts, method: m, mode: 'live', code: t.code, name: t.name, text: `${t.side === 'BUY' ? '매수' : '매도'} 체결 ${fmtInt(t.qty)}주 @ ${t.approx ? '≈' : ''}${fmtInt(t.price)}${t.side === 'SELL' && Number.isFinite(t.pnlKrw) ? ` · ${fmtKrw(t.pnlKrw)}` : ''}` });
     }
     return items.sort((a, b) => b.ts - a.ts).slice(0, 6);
-  }, [rowsBy, trades, method]);
+  }, [rowsBy, trades, method, sel, vrmRows]);
 
   const dayKo = liveNow || !day ? '오늘' : `${day.slice(4, 6)}-${day.slice(6, 8)}`;
   return (
@@ -348,11 +381,14 @@ export function MethodView() {
         ruleUnit={ruleUnit}
         unitOfTab={unitOfTab}
         pickUnit={pickUnit}
-        pickAll={() => setTabM('all')}
+        pickAll={pickAll}
         vrm={vrmB}
-        botRunning={botRunning}
-        openControl={() => setTab('control')}
+        vrmRun={vrmRun}
+        pickVrm={() => vrmRun && setVrmView(true)}
       />
+      {sel === 'vrm' ? (
+        <VrmBanner vrm={vrmB} run={vrmRun} rows={vrmRows} tg={vrmTg} evals={vrmD.evals?.total} onClose={pickAll} />
+      ) : (
       <CommonPanel
         sel={sel}
         units={units}
@@ -365,18 +401,21 @@ export function MethodView() {
         ruleUnit={ruleUnit}
         targetsOf={(m) => targetsInUse(control.targets?.[m], botRunning)}
         evalsOf={(m) => (m === 'rule' ? undefined : sideData[m].evals?.total)}
-        onClose={() => setTabM('all')}
+        onClose={pickAll}
       />
+      )}
       {!liveNow && <p className="muted small method-line">지난 날짜 · 리플레이에서는 방식의 상태 · 대상이 지금 설정 기준입니다.</p>}
 
-      {tab === 'all' ? (
-        <Overview units={units} rowsBy={rowsBy} totalsBy={totalsBy} allFilter={allFilter} setAllFilter={setAllFilter} cols={allCols} selected={selected} go={go} />
+      {sel === 'vrm' ? (
+        <VrmDetail vrm={vrmB} run={vrmRun} rows={vrmRows} side={vrmD} tg={vrmTg} filter={filter} setFilter={setFilter} cols={cols} selected={selected} go={go} inSnap={inSnap} />
+      ) : sel === 'all' || !method ? (
+        <Overview units={units} rowsBy={rowsBy} vrmRows={vrmRows} totalsBy={totalsBy} allFilter={allFilter} setAllFilter={setAllFilter} cols={allCols} selected={selected} go={go} />
       ) : (
         <MethodDetail
-          method={tab}
-          rows={unitRows ?? rowsBy[tab]}
-          totals={unitTotals ?? totalsBy[tab]}
-          unitTag={sel !== 'all' ? UNIT_TAG[sel] : ''}
+          method={method}
+          rows={unitRows ?? rowsBy[method]}
+          totals={unitTotals ?? totalsBy[method]}
+          unitTag={UNIT_TAG[sel]}
           filter={filter}
           setFilter={setFilter}
           cols={cols}
@@ -386,8 +425,8 @@ export function MethodView() {
           busy={swBusy}
           botRunning={botRunning}
           hostKey={hostKey}
-          lastTs={lastTsBy[tab]}
-          side={tab === 'rule' ? null : sideData[tab]}
+          lastTs={lastTsBy[method]}
+          side={method === 'rule' ? null : sideData[method]}
           go={go}
           inSnap={inSnap}
           onSaved={bumpHistory}
@@ -398,10 +437,10 @@ export function MethodView() {
         <b>최근 기록</b>
         {logItems.length ? (
           logItems.map((l, i) => (
-            <span key={`${l.ts}-${l.code}-${i}`} className="log-item" onClick={() => go(l.code, l.method)}>
+            <span key={`${l.ts}-${l.code}-${i}`} className="log-item" onClick={() => go(l.code, l.method === 'vrm' ? 'auto' : l.method)}>
               <i className="mono">{fmtKstTime(l.ts)}</i>
               <em className={`m-${l.method}`}>
-                [{TRADE_STRATEGY_SHORT[l.method]}
+                [{l.method === 'vrm' ? 'VRM' : TRADE_STRATEGY_SHORT[l.method]}
                 {l.mode ? `-${l.mode === 'live' ? '실전' : '가상'}` : ''}]
               </em>
               {l.name || l.code} {l.text}
@@ -530,23 +569,23 @@ const MODE_KO = { paper: '가상 매매', live: '실전 매매' } as const;
 
 function MethodCards(props: {
   units: UnitInfo[];
-  sel: UnitKey | 'all';
+  sel: UnitKey | 'all' | 'vrm';
   ruleUnit: UnitKey;
-  unitOfTab: (m: TradeStrategy) => UnitKey;
+  unitOfTab: (m: TradeStrategy) => UnitKey | null;
   pickUnit: (k: UnitKey) => void;
   pickAll: () => void;
   vrm: VrmBoard | null;
-  botRunning: boolean | null;
-  openControl: () => void;
+  /** VRM runs now (the running bot, paper / live) - null: not selectable */
+  vrmRun: 'paper' | 'live' | null;
+  pickVrm: () => void;
 }) {
-  const { units, sel, vrm } = props;
-  // the rule card shows one variant's 가상 / 실전 pair: the picked tile's, else the one last shown, else the one in use
+  const { units, vrm, vrmRun } = props;
+  const sel = props.sel === 'vrm' ? 'all' : props.sel; // the unit tiles' selection
+  // the rule card shows one variant's 가상 / 실전 pair: the one last shown, else the picked tile's, else the one in use
   const [ruleView, setRuleView] = useState<RuleVariant | null>(null);
-  const ruleV: RuleVariant = (sel !== 'all' && UNIT_VARIANT[sel]) || ruleView || UNIT_VARIANT[props.ruleUnit] || 'normal';
+  const ruleV: RuleVariant = ruleView || (sel !== 'all' && UNIT_VARIANT[sel]) || UNIT_VARIANT[props.ruleUnit] || 'normal';
   const byKey = (k: UnitKey) => units.find((u) => u.key === k);
   const pairOf = (m: TradeStrategy): UnitKey[] => (m === 'rule' ? [RULE_PAPER_UNIT[ruleV], RULE_UNIT[ruleV]] : m === 'edge' ? ['edge_paper', 'edge_live'] : ['vwap_paper', 'vwap_live']);
-  const running = props.botRunning === true;
-  const vrmRun = running && vrm && (vrm.run === 'paper' || vrm.run === 'live') ? vrm.run : null;
   const paperN = units.filter((u) => u.mode === 'paper' && u.entryRunning === true).length + (vrmRun === 'paper' ? 1 : 0);
   const liveN = units.filter((u) => u.mode === 'live' && u.entryRunning === true).length + (vrmRun === 'live' ? 1 : 0);
   const methodsN = TRADE_STRATEGIES.length + (vrm ? 1 : 0);
@@ -563,11 +602,11 @@ function MethodCards(props: {
     if (vrm.run === 'unknown') return '확인 안 됨';
     if (mode === 'live' && vrm.run === 'live_refused') return '실전 · 매수 없음';
     if (vrm.run !== mode) return '중지';
-    return running ? '실행 중' : '켜짐 · 봇 꺼짐';
+    return vrmRun ? '실행 중' : '켜짐 · 봇 꺼짐';
   };
   return (
     <div className="mv-cards">
-      <div className={`mv-card all ${sel === 'all' ? 'sel' : ''}`} onClick={props.pickAll} title="모든 매매 방식의 합계와 종목별 현황">
+      <div className={`mv-card all ${props.sel === 'all' ? 'sel' : ''}`} onClick={props.pickAll} title="모든 매매 방식의 합계와 종목별 현황">
         <div className="mv-sum">
           <div>
             <b className="mv-card-title">종합 현황</b>
@@ -601,9 +640,14 @@ function MethodCards(props: {
           .map(byKey)
           .filter((u): u is UnitInfo => !!u);
         const selM = sel !== 'all' && UNIT_METHOD[sel] === m;
+        const runK = props.unitOfTab(m);
         return (
-          <div key={m} className={`mv-card m-${m} ${selM ? 'sel' : ''}`}>
-            <div className="mv-card-head" onClick={() => props.pickUnit(props.unitOfTab(m))} title="누르면 아래 현황과 상세가 이 방식으로 바뀝니다 (매매를 켜거나 끄지 않습니다)">
+          <div key={m} className={`mv-card m-${m} ${selM ? 'sel' : ''} ${runK ? '' : 'idle'}`}>
+            <div
+              className={`mv-card-head ${runK ? '' : 'disabled'}`}
+              onClick={() => runK && (setRuleView(null), props.pickUnit(runK))}
+              title={runK ? '누르면 아래 현황과 상세가 실행 중인 타일로 바뀝니다 (매매를 켜거나 끄지 않습니다)' : '실행 중인 타일이 없어 고를 수 없습니다'}
+            >
               <b className="mv-card-title">
                 {TRADE_STRATEGY_KO[m]}
                 {m === 'rule' ? ' (Rule)' : ''}
@@ -618,8 +662,7 @@ function MethodCards(props: {
                       title={`${v === 'normal' ? 'Normal' : 'Extended'} 조건값의 가상 / 실전 타일${RULE_UNIT[v] === props.ruleUnit ? ' (지금 쓰는 조건값)' : ' (지금 쓰지 않는 조건값 - 기록 없음)'}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setRuleView(v);
-                        if (sel !== 'all' && UNIT_METHOD[sel] === 'rule') props.pickUnit(UNIT_MODE[sel] === 'paper' ? RULE_PAPER_UNIT[v] : RULE_UNIT[v]);
+                        setRuleView(v); // shows that variant's tiles; only a running one can be picked
                       }}
                     >
                       {v === 'normal' ? 'Normal' : 'Extended'}
@@ -630,12 +673,22 @@ function MethodCards(props: {
               )}
             </div>
             <div className="mv-subs">
-              {us.map((u) => (
-                <button key={u.key} type="button" className={`mv-sub ${u.mode} ${sel === u.key ? 'sel' : ''} ${u.entryRunning === true ? 'on' : ''}`} onClick={() => props.pickUnit(u.key)} title={`${UNIT_SHORT[u.key]}: ${u.stateKo}${u.locked ? ` · ${u.locked}` : ''}`}>
-                  <span>{MODE_KO[u.mode]}</span>
-                  <b className={`ust-${u.state}`}>{u.stateKo}</b>
-                </button>
-              ))}
+              {us.map((u) => {
+                const on = u.entryRunning === true;
+                return (
+                  <button
+                    key={u.key}
+                    type="button"
+                    className={`mv-sub ${u.mode} ${sel === u.key ? 'sel' : ''} ${on ? 'on' : 'disabled'}`}
+                    disabled={!on}
+                    onClick={() => props.pickUnit(u.key)}
+                    title={`${UNIT_SHORT[u.key]}: ${u.stateKo}${u.locked ? ` · ${u.locked}` : ''}${on ? '' : '\n실행 중이 아니라 고를 수 없습니다'}`}
+                  >
+                    <span>{MODE_KO[u.mode]}</span>
+                    <b className={`ust-${u.state}`}>{u.stateKo}</b>
+                  </button>
+                );
+              })}
             </div>
             <p className="mv-now">
               현재: <span className={us.some((u) => u.entryRunning === true) ? 'ust-run' : 'muted'}>{nowOf(us)}</span>
@@ -645,16 +698,23 @@ function MethodCards(props: {
         );
       })}
       {vrm !== undefined && (
-        <div className="mv-card m-vrm" onClick={props.openControl} title={vrm ? `${vrm.eyebrow}\n${vrm.headline}\n${vrm.sub}\n\n상세 · 켜고 끄기: 제어 창 VRM 카드 (누르면 이동) · 종목별 판정: 타임라인 VRM 매매` : 'VRM 설정을 읽지 못했습니다 (서버가 VRM 설정을 모름)'}>
-          <div className="mv-card-head">
+        <div className={`mv-card m-vrm ${props.sel === 'vrm' ? 'sel' : ''} ${vrmRun ? '' : 'idle'}`} title={vrm ? `${vrm.eyebrow}\n${vrm.headline}\n${vrm.sub}\n\n켜고 끄기: 제어 창 VRM 카드` : 'VRM 설정을 읽지 못했습니다 (서버가 VRM 설정을 모름)'}>
+          <div className={`mv-card-head ${vrmRun ? '' : 'disabled'}`} onClick={props.pickVrm} title={vrmRun ? '누르면 아래 현황과 상세가 VRM 매매로 바뀝니다 (매매를 켜거나 끄지 않습니다)' : '실행 중이 아니라 고를 수 없습니다'}>
             <b className="mv-card-title">VRM 매매</b>
           </div>
           <div className="mv-subs">
             {(['paper', 'live'] as const).map((md) => (
-              <div key={md} className={`mv-sub static ${md} ${vrmRun === md ? 'on' : ''}`}>
+              <button
+                key={md}
+                type="button"
+                className={`mv-sub ${md} ${props.sel === 'vrm' && vrmRun === md ? 'sel' : ''} ${vrmRun === md ? 'on' : 'disabled'}`}
+                disabled={vrmRun !== md}
+                onClick={props.pickVrm}
+                title={vrmRun === md ? `VRM ${MODE_KO[md]} 현황` : '실행 중이 아니라 고를 수 없습니다'}
+              >
                 <span>{MODE_KO[md]}</span>
                 <b className={vrmRun === md ? 'ust-run' : vrm?.run === 'live_refused' && md === 'live' ? 'ust-pending' : ''}>{vrmKo(md)}</b>
-              </div>
+              </button>
             ))}
           </div>
           <p className="mv-now">
@@ -681,6 +741,8 @@ function cellOf(r: MethodRow | undefined): { text: string; cls: string; title: s
 function Overview(props: {
   units: UnitInfo[];
   rowsBy: Record<TradeStrategy, MethodRow[]>;
+  /** [2026-12-21] (user) the VRM column: its last record per symbol */
+  vrmRows: MethodRow[];
   totalsBy: Record<TradeStrategy, MethodTotals>;
   allFilter: AllFilter;
   setAllFilter: (f: AllFilter) => void;
@@ -691,14 +753,17 @@ function Overview(props: {
   const { rowsBy, totalsBy: tb, cols } = props;
   const dayKo = useContext(DayCtx);
   const by = useMemo(() => {
-    const m = {} as Record<TradeStrategy, Map<string, MethodRow>>;
+    const m = {} as Record<TradeStrategy | 'vrm', Map<string, MethodRow>>;
     for (const s of TRADE_STRATEGIES) m[s] = new Map(rowsBy[s].map((r) => [r.code, r]));
+    m.vrm = new Map(props.vrmRows.map((r) => [r.code, r]));
     return m;
-  }, [rowsBy]);
+  }, [rowsBy, props.vrmRows]);
+  // [2026-12-21] (user: 종합 현황 = 네 방식의 대상 전체) a symbol is listed when it is a target of one of the four methods (or one
+  // of them holds it) - a symbol only in the log (기록) or outside every target list is not
   const all = useMemo(() => {
     const codes = new Map<string, { code: string; name: string; nxt?: boolean; watched: boolean; collector: boolean }>();
-    for (const s of TRADE_STRATEGIES)
-      for (const r of rowsBy[s]) {
+    for (const s of OV_METHODS)
+      for (const r of onlyTargets(s === 'vrm' ? props.vrmRows : rowsBy[s])) {
         const e = codes.get(r.code) || { code: r.code, name: r.name, nxt: r.nxt, watched: false, collector: false };
         e.watched = e.watched || r.watched;
         e.collector = e.collector || r.collector;
@@ -713,12 +778,12 @@ function Overview(props: {
       return 3;
     };
     return [...codes.values()].sort((a, b) => rank(a.code) - rank(b.code) || a.code.localeCompare(b.code));
-  }, [rowsBy, by]);
+  }, [rowsBy, by, props.vrmRows]);
   const pick = (f: AllFilter) =>
     all.filter((c) => {
       const rs = TRADE_STRATEGIES.map((s) => by[s].get(c.code));
       if (f === 'watch') return c.watched;
-      if (f === 'traded') return rs.some((r) => r && r.buys + r.sells > 0);
+      if (f === 'traded') return rs.some((r) => r && r.buys + r.sells > 0); // VRM real fills are VWAP live fills (counted there)
       if (f === 'holding') return rs.some((r) => r?.holdQty);
       return true;
     });
@@ -749,7 +814,7 @@ function Overview(props: {
       </div>
 
       <div className="toolbar method-bar">
-        <h4>종목별 현황 (방식별 마지막 기록)</h4>
+        <h4 title="규칙 · Edge AI · VWAP · VRM 중 한 방식이라도 대상으로 삼거나 보유한 종목">종목별 현황 · 네 방식의 대상 종목 (방식별 마지막 기록)</h4>
         <div className="seg">
           {(Object.keys(ALL_FILTER_KO) as AllFilter[]).map((f) => (
             <button key={f} type="button" className={props.allFilter === f ? 'on' : ''} onClick={() => props.setAllFilter(f)}>
@@ -772,8 +837,9 @@ function Overview(props: {
               {th(4, '규칙 매매', 'm-rule')}
               {th(5, 'Edge AI 매매', 'm-edge')}
               {th(6, 'VWAP 매매', 'm-vwap')}
-              {th(7, `${dayKo} 매매 (실전)`, 'num', '실제 체결: 방식 매수 / 매도')}
-              {th(8, '실현 · 가상', 'num', '실제 실현 손익 · 가상 매매 순수익률 합 (따로 표시)')}
+              {th(7, 'VRM 매매', 'm-vrm', 'VWAP 회복 모멘텀: 봇이 마지막으로 남긴 기록 (VRM 실전 체결은 VWAP 실전 장부에 함께 기록됩니다)')}
+              {th(8, `${dayKo} 매매 (실전)`, 'num', '실제 체결: 방식 매수 / 매도')}
+              {th(9, '실현 · 가상', 'num', '실제 실현 손익 · 가상 매매 순수익률 합 (따로 표시)')}
             </ColTr>
           </thead>
           <tbody>
@@ -817,6 +883,14 @@ function Overview(props: {
                       </td>
                     );
                   })}
+                  {(() => {
+                    const cell = cellOf(by.vrm.get(c.code));
+                    return (
+                      <td className={`reason mcell ${cell.cls}`} title={cell.title}>
+                        {cell.text}
+                      </td>
+                    );
+                  })()}
                   <td className="num">{traded.join(' · ')}</td>
                   <td className="num">
                     {sold ? <span className={pnlClass(pnl)}>{fmtKrw(pnl)}</span> : null}
@@ -827,7 +901,7 @@ function Overview(props: {
             })}
             {!shown.length && (
               <ColTr cols={cols} className="nohover">
-                <td colSpan={9} className="muted center">
+                <td colSpan={10} className="muted center">
                   표시할 종목이 없습니다.
                 </td>
               </ColTr>
@@ -836,6 +910,328 @@ function Overview(props: {
         </table>
       </div>
     </>
+  );
+}
+
+const OV_METHODS = [...TRADE_STRATEGIES, 'vrm'] as const;
+
+/** [2026-12-21] (user) a method's list: its targets (watched / collector, not "대상 아님") and what it holds */
+const onlyTargets = (rows: MethodRow[]): MethodRow[] => rows.filter((r) => (!r.notTarget && !r.extra) || !!r.holdQty || r.paperEntry !== undefined);
+
+/** [2026-12-21] (user picture: 매수 판정 프로세스) the steps from the data to the order, and where the picked symbol's newest record
+ *  stopped (rows.stageKey - the bot's record, nothing judged here). VWAP: the low-rebound row replaces the trend / VWAP rows */
+function ProcessPanel(props: {
+  side: SideStrategy | null;
+  method: TradeStrategy | 'vrm';
+  rows: MethodRow[];
+  selected: string | null;
+  buyConds: { no: number; order: number; title: string; description?: string; apply?: string; apply_running?: string | null }[];
+  condFromRunning: boolean;
+}) {
+  const { side, method, buyConds, condFromRunning } = props;
+  // [2026-12-21] (user picture: 매수 판정 프로세스) the steps from the data to the order, and where the picked symbol's newest record
+  // stopped (rows.stageKey - the bot's record, nothing judged here). VWAP: the low-rebound row replaces the trend / VWAP rows
+  const selRow = props.rows.find((r) => r.code === props.selected);
+  const at = selRow?.stageKey;
+  const steps = side
+    ? [...STAGE_ROWS[side]]
+        .reverse()
+        .filter((r) => r.key !== 'held')
+        .filter((r) => side !== 'vwap' || (at === 'rebound' ? r.key !== 'trend' && r.key !== 'vwap' : r.key !== 'rebound'))
+    : [];
+  const atIdx = at ? steps.findIndex((r) => r.key === at) : -1;
+  const stepOf = (i: number, key: string): { t: string; c: 'pass' | 'fail' | 'wait' | 'info' | 'none' } => {
+    if (!selRow || !at) return { t: '', c: 'none' };
+    if (at === 'held') return { t: '통과', c: 'pass' };
+    if (atIdx < 0) return { t: '', c: 'none' };
+    if (i < atIdx) return { t: '통과', c: 'pass' };
+    if (i > atIdx) return { t: '대기', c: 'wait' };
+    const res = stageResult(key);
+    return res === 'pass' ? { t: key === 'signal' ? '신호' : key === 'order' ? '주문' : '통과', c: 'pass' } : res === 'info' ? { t: '확인', c: 'info' } : { t: '멈춤', c: 'fail' };
+  };
+  return (
+    <section className={`method-side mv-process m-${props.method}`}>
+      <h5>
+        매수 판정 프로세스 <i>{method === 'rule' ? (condFromRunning ? '실행 중인 봇 기준' : '저장된 설정 기준') : '위에서 아래로 주문까지'}</i>
+      </h5>
+      <p className="mv-pick" title={selRow?.stateRaw || undefined}>
+        {selRow ? (
+          <>
+            <b>{selRow.name || selRow.code}</b> <span className={`res-${selRow.stateKind === 'none' || selRow.stateKind === 'info' ? '' : selRow.stateKind}`}>{selRow.state}</span>
+          </>
+        ) : (
+          <span className="muted">오른쪽 표에서 종목을 고르면 그 종목의 마지막 기록이 멈춘 단계를 표시합니다</span>
+        )}
+      </p>
+      {method === 'rule' ? (
+        buyConds.length ? (
+          <ol className="mv-steps rule">
+            {buyConds.map((c, i) => {
+              const ap = c.apply_running ?? c.apply;
+              return (
+                <li key={c.no} className={ap === 'off' ? 'st-off' : ap === 'record' ? 'st-rec' : 'st-on'} title={c.description}>
+                  <span className="dot">{ap === 'off' ? '' : '✓'}</span>
+                  <span className="lbl">
+                    {i + 1}. {c.title} <i className="mono muted">{String(c.no).padStart(3, '0')}</i>
+                  </span>
+                  <em>{ap === 'off' ? '끔' : ap === 'record' ? '기록만' : '적용'}</em>
+                </li>
+              );
+            })}
+          </ol>
+        ) : (
+          <p className="muted small">조건 목록을 읽지 못했습니다.</p>
+        )
+      ) : (
+        <ol className="mv-steps">
+          {steps.map((r, i) => {
+            const st = stepOf(i, r.key);
+            return (
+              <li key={r.key} className={`st-${st.c}`}>
+                <span className="dot">{st.c === 'pass' ? '✓' : st.c === 'fail' ? '✕' : st.c === 'info' ? '!' : ''}</span>
+                <span className="lbl">
+                  {i + 1}. {r.label}
+                </span>
+                <em>{st.t}</em>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <p className="muted small">{method === 'rule' ? '규칙 매매는 조건 순서대로 평가합니다. 종목별로 멈춘 조건은 타임라인에서 봅니다.' : '봇이 남긴 마지막 기록 기준입니다 (앱이 판정하지 않습니다). 봉마다의 판정은 타임라인.'} 세부 값은 세부 설정 창.</p>
+    </section>
+  );
+}
+
+function RowsTable(props: {
+  rows: MethodRow[];
+  anyRows: boolean;
+  cols: ColWidths;
+  isRule: boolean;
+  draft: Set<string> | null;
+  toggle: (code: string) => void;
+  selected: string | null;
+  onRow: (code: string) => void;
+  inSnap: (code: string) => boolean;
+}) {
+  const { cols, draft, toggle, selected } = props;
+  const dayKo = useContext(DayCtx);
+  const shown = props.rows;
+  const th = (i: number, label: string, cls = '', title?: string) => (
+    <th className={cls} title={title}>
+      {label}
+      <ColGrip cols={cols} i={i} />
+    </th>
+  );
+  return (
+        <div className="table-wrap">
+      <ColReset cols={cols} />
+      <table {...colTable(cols, 'grid compact method-grid')}>
+        <ColGroup cols={cols} />
+        <thead>
+          <ColTr cols={cols} head>
+            {th(0, '종목명 / 코드')}
+            {th(1, '현재가 (전일 대비)', 'num')}
+            {th(2, '구분', '', '감시 = r003 이 지금 감시 · 수집기 = 틱 수집기 종목(Edge AI 가상) · 기록 = 감시 대상은 아니지만 보유 / 체결 / 기록 있음 · 대상 아님 = 대상 종목 지정에 없음')}
+            {th(3, '현재 상태 (봇의 마지막 기록)', '', '이 방식에 대해 봇이 마지막으로 남긴 기록입니다. 앱이 판정하지 않습니다')}
+            {th(4, '시간')}
+            {th(5, props.isRule ? '평가 수 · 매수 체결' : '판정 봉 · 신호 · 주문', 'num')}
+            {th(6, '보유', 'num', '실제 보유: 수량 @ 원가 · 가상 보유는 "가상"')}
+            {th(7, `${dayKo} 매수 / 매도`, 'num')}
+            {th(8, '실현 손익', 'num', '실제 매매의 실현 손익 · 가상 매매는 순수익률 합')}
+          </ColTr>
+        </thead>
+        <tbody>
+          {shown.map((r) => (
+            <ColTr cols={cols}
+              key={r.code}
+              className={`${r.code === selected ? 'sel' : ''}${r.holdQty || r.paperEntry !== undefined ? ' row-held' : ''}${r.notTarget ? ' not-target' : ''}`}
+              onClick={() => (draft ? undefined : props.onRow(r.code))}
+              onDoubleClick={() => showCode(r.code)}
+              title={draft ? undefined : staysHere() ? '누르면 다른 창(차트 · 현재가 · 타임라인 등)에 이 종목 표시' : props.inSnap(r.code) ? '누르면 타임라인 · 두 번 누르면 다른 창에 종목 표시' : '봇의 오늘 로그에 없는 종목이라 타임라인이 없습니다. 누르면 다른 창에 종목을 표시합니다'}
+            >
+              <td title={`${r.name} ${r.code}`}>
+                <div className="mv-name">
+                  {r.name || r.code} {r.nxt && <NxtMark />}
+                </div>
+                <div className="mono mv-code">{r.code}</div>
+              </td>
+              <td className="num">
+                <PriceTag code={r.code} />
+              </td>
+              <td>
+                {draft && (r.watched || r.collector) ? (
+                  <label className="check" onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" checked={draft.has(r.code)} onChange={() => toggle(r.code)} /> 대상
+                  </label>
+                ) : (
+                  <>
+                    {r.watched && <span className="tag">감시</span>}
+                    {r.collector && <span className="tag">수집기</span>}
+                    {r.extra && <span className="tag lock">기록</span>}
+                    {r.notTarget && <span className="tag lock">대상 아님</span>}
+                    {r.holdQty ? <span className="tag apply-on">보유</span> : null}
+                    {r.paperEntry !== undefined && <span className="tag apply-record">가상 보유</span>}
+                  </>
+                )}
+              </td>
+              <td className={`reason res-${r.stateKind === 'none' || r.stateKind === 'info' ? '' : r.stateKind}`} title={r.stateRaw ? `${METHOD_SRC_KO[r.stateSrc]}: ${r.state}\n${r.stateRaw}` : r.state}>
+                {r.stateSrc && r.stateSrc !== 'rule' && (
+                  <i className="src">
+                    {METHOD_SRC_KO[r.stateSrc]}
+                    {r.stateMode ? ` · ${r.stateMode === 'live' ? '실제' : '가상'}` : ''}
+                  </i>
+                )}
+                {r.state}
+              </td>
+              <td className="mono">{r.stateTs ? fmtKstTime(r.stateTs) : '-'}</td>
+              <td className="num">{props.isRule ? `${fmtInt(r.evals)} · ${r.orders}` : `${r.evals || '-'} · ${r.signals} · ${r.orders}`}</td>
+              <td className="num">
+                {r.holdQty ? `${r.holdQty}주${r.holdAvg ? ` @ ${fmtInt(r.holdAvg)}` : ''}` : ''}
+                {r.holdQty && r.holdPnlPct !== undefined ? <span className={pnlClass(r.holdPnlPct)}> {sp(r.holdPnlPct)}</span> : null}
+                {r.holdQty && r.holdExitAt ? (
+                  <span className="badge-warn" title={`봇이 ${fmtKstTime(r.holdExitAt)} 에 청산을 결정했지만 그 뒤 매도 체결 기록이 없습니다. 계좌에서 확인하세요`}>
+                    {' '}
+                    청산 결정 {fmtKstTime(r.holdExitAt).slice(0, 5)} · 체결 기록 없음
+                  </span>
+                ) : null}
+                {r.paperEntry !== undefined ? `${r.holdQty ? ' · ' : ''}가상 @ ${fmtInt(r.paperEntry)}` : ''}
+              </td>
+              <td className="num">
+                {r.buys || r.sells ? `${r.buys} / ${r.sells}` : ''}
+                {r.paperBuys || r.paperSells ? <span className="muted">{`${r.buys || r.sells ? ' · ' : ''}가상 ${r.paperBuys} / ${r.paperSells}`}</span> : null}
+              </td>
+              <td className={`num ${pnlClass(r.sells ? r.realizedKrw : undefined)}`}>
+                {r.sells ? fmtKrw(r.realizedKrw) : ''}
+                {r.paperSells ? <span className={`muted ${pnlClass(r.paperNetPct)}`}>{`${r.sells ? ' · ' : ''}가상 ${sp(r.paperNetPct)}`}</span> : null}
+              </td>
+            </ColTr>
+          ))}
+          {!shown.length && (
+            <ColTr cols={cols} className="nohover">
+              <td colSpan={9} className="muted center">
+                {props.anyRows ? '이 조건에 맞는 종목이 없습니다.' : '표시할 종목이 없습니다 (이 날짜의 봇 로그에 감시 종목이 없습니다).'}
+              </td>
+            </ColTr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ---- [2026-12-21] (user: VRM 매매 누르면 이 창의 VRM 매매 현황) VRM: banner + detail ---------------------------------------------
+
+type VrmTg = { list: string[]; from: 'running' | 'stored' | 'none' | 'unknown' };
+const vrmTargetsKo = (tg: VrmTg): string =>
+  tg.from === 'unknown' ? '실행 중인 봇의 목록 확인 불가' : tg.from === 'none' ? '확인 불가 (서버가 VRM 대상 설정을 모름)' : `${tg.from === 'running' ? '실행 중' : '저장'}: ${tg.list.length ? `${tg.list.length}종목` : '없음 - 신규 매수 안 함'}`;
+
+function VrmBanner(props: { vrm: VrmBoard | null; run: 'paper' | 'live' | null; rows: MethodRow[]; tg: VrmTg; evals: number | undefined; onClose: () => void }) {
+  const dayKo = useContext(DayCtx);
+  const { rows, run } = props;
+  const n = (f: (r: MethodRow) => number) => rows.reduce((a, r) => a + f(r), 0);
+  const targets = rows.filter((r) => !r.notTarget && !r.extra).length;
+  const lastTs = rows.reduce((a, r) => Math.max(a, r.stateTs || 0), 0);
+  const item = (k: string, v: ReactNode, title?: string) => (
+    <div className="mv-stat" title={title}>
+      <span>{k}</span>
+      <b>{v}</b>
+    </div>
+  );
+  return (
+    <div className={`mv-banner m-vrm ${run ?? ''}`}>
+      <div className="mv-banner-head">
+        <b>VRM 매매</b>
+        <i className={`tl-mode ${run === 'live' ? 'live' : 'paper'}`}>{run === 'live' ? '실전' : '가상'}</i>
+        <button type="button" className="mv-x" title="종합 현황으로" onClick={props.onClose}>
+          ×
+        </button>
+      </div>
+      <div className="mv-stats">
+        {item('선택 방식', <>VRM 매매 <i className={`tl-mode ${run === 'live' ? 'live' : 'paper'}`}>{run === 'live' ? '실전 매매' : '가상 매매'}</i></>, 'VWAP 회복 모멘텀 (r038)')}
+        {item('봇 상태', <span className="ust-run">{props.vrm?.headline || '실행 중'}</span>, props.vrm ? `${props.vrm.eyebrow}\n${props.vrm.sub}` : undefined)}
+        {item('대상', `${targets}종목`, vrmTargetsKo(props.tg))}
+        {run === 'live'
+          ? item(dayKo, <>신호 {n((r) => r.signals)} · 주문 {n((r) => r.orders)} · 보유 {rows.filter((r) => r.holdQty).length}</>, 'VRM 실전 기록 (봇 로그 기준). 체결 · 손익은 VWAP 실전 장부에 함께 기록됩니다')
+          : item(dayKo, <>가상 매수 {n((r) => r.paperBuys)} · 청산 {n((r) => r.paperSells)} · 보유 {rows.filter((r) => r.paperEntry !== undefined).length}</>, 'VRM 가상 매매 장부 기준 (실제 주문 없음)')}
+        {item('마지막 갱신', <span className="mono">{lastTs ? fmtKstTime(lastTs) : '-'}</span>, '봇이 VRM 에 대해 마지막으로 남긴 기록 시각')}
+        {item('봉별 판정', props.evals !== undefined ? `${fmtInt(props.evals)}행` : '-', '오늘 VRM 이 1분봉마다 남긴 판정 기록 수')}
+      </div>
+    </div>
+  );
+}
+
+function VrmDetail(props: {
+  vrm: VrmBoard | null;
+  run: 'paper' | 'live' | null;
+  rows: MethodRow[];
+  side: SideData;
+  tg: VrmTg;
+  filter: MethodRowFilter;
+  setFilter: (f: MethodRowFilter) => void;
+  cols: ColWidths;
+  selected: string | null;
+  go: Go;
+  inSnap: (code: string) => boolean;
+}) {
+  const { rows, run } = props;
+  const listRows = onlyTargets(rows);
+  const shown = filterMethodRows(listRows, props.filter);
+  const lastTs = rows.reduce((a, r) => Math.max(a, r.stateTs || 0), 0);
+  return (
+    <div className="mv-detail">
+      <aside className="method-side m-vrm">
+        <section>
+          <h5>기본 정보 &amp; 규칙</h5>
+          <dl>
+            <dt>방식</dt>
+            <dd>
+              <b>VRM 매매</b> <span className={`tl-mode ${run === 'live' ? 'live' : 'paper'}`}>{run === 'live' ? '실전' : '가상'}</span>
+            </dd>
+            <dt>상태</dt>
+            <dd title={props.vrm?.sub}>
+              {props.vrm?.headline || '-'}
+              {props.vrm?.pending ? <span className="badge-warn"> 저장값 다름 → 재시작 후 적용</span> : null}
+            </dd>
+            <dt>대상 종목</dt>
+            <dd>{vrmTargetsKo(props.tg)}</dd>
+            <dt>마지막 기록</dt>
+            <dd className="mono">{lastTs ? fmtKstTime(lastTs) : '-'}</dd>
+            <dt>봉별 판정</dt>
+            <dd>{props.side.evals ? `${fmtInt(props.side.evals.total)}행` : '-'}</dd>
+          </dl>
+        </section>
+        <section>
+          <h5>매매 설정 &amp; 규칙</h5>
+          <ul className="mv-bullets">
+            <li>VWAP 회복 모멘텀 신호로 매수합니다 (r038).</li>
+            <li>대상: VWAP 대상을 따르고 관심종목 VRM 탭으로 더합니다. 목록이 비면 신규 매수하지 않습니다.</li>
+            {run === 'live' ? <li>실전 주문은 VWAP 실전 한도 · 장부를 함께 씁니다 (체결 · 손익은 VWAP 실전에 기록).</li> : <li>가상 매매: 실제 주문 없이 장부에만 기록합니다.</li>}
+            <li>켜고 끄기 · 가상 / 실전 전환: 제어 창 VRM 카드 (r003 재시작 후 적용).</li>
+          </ul>
+        </section>
+      </aside>
+      <ProcessPanel side="vrm" method="vrm" rows={rows} selected={props.selected} buyConds={[]} condFromRunning={false} />
+      <div className="method-main">
+        <section className="mv-targets">
+          <div className="mv-targets-head">
+            <h4 title="VRM 의 대상 종목과 그 기록만 보여 줍니다">감시 대상 종목 현황 (VRM {run === 'live' ? '실전' : '가상'})</h4>
+            <span className="muted small">대상 {listRows.filter((r) => !r.notTarget && !r.extra).length}종목 · {vrmTargetsKo(props.tg)}</span>
+          </div>
+          <p className="muted small method-line">대상 바꾸기: 대상 구성(VWAP)의 "항상 포함" 또는 관심종목 VRM 탭 → 구성 적용 → r003 재시작. 행을 누르면 다른 창에 종목 표시.</p>
+          <div className="toolbar method-bar">
+            <div className="mv-pills">
+              {FILTERS.map((f) => (
+                <button key={f} type="button" className={props.filter === f ? 'on' : ''} onClick={() => props.setFilter(f)}>
+                  {METHOD_FILTER_KO[f]} {filterMethodRows(listRows, f).length}
+                </button>
+              ))}
+            </div>
+          </div>
+          <RowsTable rows={shown} anyRows={rows.length > 0} cols={props.cols} isRule={false} draft={null} toggle={() => undefined} selected={props.selected} onRow={(code) => props.go(code, 'auto')} inSnap={props.inSnap} />
+        </section>
+      </div>
+    </div>
   );
 }
 
@@ -878,7 +1274,6 @@ function MethodDetail(props: {
   const openResults = useStore((s) => s.openResults);
   const side: Exclude<SideStrategy, 'vrm'> | null = method === 'rule' ? null : method;
   const mode = useMemo(() => strategyModes(control)[method], [control, method]);
-  const shown = useMemo(() => filterMethodRows(rows, props.filter), [rows, props.filter]);
   // [2026-11-30] "제세금 포함" like the summary
   const net = useStore((s) => s.feesIncluded);
   const trades = useMemo(() => netTrades(snap?.trades || [], net), [snap, net]);
@@ -942,6 +1337,9 @@ function MethodDetail(props: {
       return n;
     });
   const draftOutside = draft ? [...draft].filter((c) => !watchedCodes.includes(c)).sort() : [];
+  // [2026-12-21] (user) only this method's targets (+ what it holds); picking targets shows every watched symbol
+  const listRows = draft ? rows : onlyTargets(rows);
+  const shown = filterMethodRows(listRows, props.filter);
   const saveTargets = async () => {
     if (!draft || !tg || !canEdit) return;
     const forMethod = method;
@@ -976,26 +1374,6 @@ function MethodDetail(props: {
   );
   const buyConds = method === 'rule' ? [...(conditions?.buy || [])].sort((a, b) => a.order - b.order) : [];
   const condFromRunning = buyConds.some((c) => c.apply_running !== undefined && c.apply_running !== null);
-  // [2026-12-21] (user picture: 매수 판정 프로세스) the steps from the data to the order, and where the picked symbol's newest record
-  // stopped (rows.stageKey - the bot's record, nothing judged here). VWAP: the low-rebound row replaces the trend / VWAP rows
-  const selRow = rows.find((r) => r.code === selected);
-  const at = selRow?.stageKey;
-  const steps = side
-    ? [...STAGE_ROWS[side]]
-        .reverse()
-        .filter((r) => r.key !== 'held')
-        .filter((r) => side !== 'vwap' || (at === 'rebound' ? r.key !== 'trend' && r.key !== 'vwap' : r.key !== 'rebound'))
-    : [];
-  const atIdx = at ? steps.findIndex((r) => r.key === at) : -1;
-  const stepOf = (i: number, key: string): { t: string; c: 'pass' | 'fail' | 'wait' | 'info' | 'none' } => {
-    if (!selRow || !at) return { t: '', c: 'none' };
-    if (at === 'held') return { t: '통과', c: 'pass' };
-    if (atIdx < 0) return { t: '', c: 'none' };
-    if (i < atIdx) return { t: '통과', c: 'pass' };
-    if (i > atIdx) return { t: '대기', c: 'wait' };
-    const res = stageResult(key);
-    return res === 'pass' ? { t: key === 'signal' ? '신호' : key === 'order' ? '주문' : '통과', c: 'pass' } : res === 'info' ? { t: '확인', c: 'info' } : { t: '멈춤', c: 'fail' };
-  };
   const exitBullets = exits ? exits.text.split(' · ').filter(Boolean) : [];
 
   return (
@@ -1121,56 +1499,7 @@ function MethodDetail(props: {
         </section>
       </aside>
 
-      <section className={`method-side mv-process m-${method}`}>
-        <h5>
-          매수 판정 프로세스 <i>{method === 'rule' ? (condFromRunning ? '실행 중인 봇 기준' : '저장된 설정 기준') : '위에서 아래로 주문까지'}</i>
-        </h5>
-        <p className="mv-pick" title={selRow?.stateRaw || undefined}>
-          {selRow ? (
-            <>
-              <b>{selRow.name || selRow.code}</b> <span className={`res-${selRow.stateKind === 'none' || selRow.stateKind === 'info' ? '' : selRow.stateKind}`}>{selRow.state}</span>
-            </>
-          ) : (
-            <span className="muted">오른쪽 표에서 종목을 고르면 그 종목의 마지막 기록이 멈춘 단계를 표시합니다</span>
-          )}
-        </p>
-        {method === 'rule' ? (
-          buyConds.length ? (
-            <ol className="mv-steps rule">
-              {buyConds.map((c, i) => {
-                const ap = c.apply_running ?? c.apply;
-                return (
-                  <li key={c.no} className={ap === 'off' ? 'st-off' : ap === 'record' ? 'st-rec' : 'st-on'} title={c.description}>
-                    <span className="dot">{ap === 'off' ? '' : '✓'}</span>
-                    <span className="lbl">
-                      {i + 1}. {c.title} <i className="mono muted">{String(c.no).padStart(3, '0')}</i>
-                    </span>
-                    <em>{ap === 'off' ? '끔' : ap === 'record' ? '기록만' : '적용'}</em>
-                  </li>
-                );
-              })}
-            </ol>
-          ) : (
-            <p className="muted small">조건 목록을 읽지 못했습니다.</p>
-          )
-        ) : (
-          <ol className="mv-steps">
-            {steps.map((r, i) => {
-              const st = stepOf(i, r.key);
-              return (
-                <li key={r.key} className={`st-${st.c}`}>
-                  <span className="dot">{st.c === 'pass' ? '✓' : st.c === 'fail' ? '✕' : st.c === 'info' ? '!' : ''}</span>
-                  <span className="lbl">
-                    {i + 1}. {r.label}
-                  </span>
-                  <em>{st.t}</em>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        <p className="muted small">{method === 'rule' ? '규칙 매매는 조건 순서대로 평가합니다. 종목별로 멈춘 조건은 타임라인에서 봅니다.' : '봇이 남긴 마지막 기록 기준입니다 (앱이 판정하지 않습니다). 봉마다의 판정은 타임라인.'} 세부 값은 세부 설정 창.</p>
-      </section>
+      <ProcessPanel side={side} method={method} rows={rows} selected={selected} buyConds={buyConds} condFromRunning={condFromRunning} />
 
       <div className="method-main">
         {(blockNote || liveSum || traceNote) && (
@@ -1189,14 +1518,21 @@ function MethodDetail(props: {
           </div>
         )}
 
-        <TargetCompose method={method} enabled={liveNow && props.connected} hostKey={props.hostKey} onApplied={props.onSaved} />
+        {/* [2026-12-21] (user) 대상 구성 + 감시 대상 종목 현황 = one panel; the table lists this method's targets (and what it holds) */}
+        <section className="mv-targets">
+          <div className="mv-targets-head">
+            <h4 title="위에서 고른 타일(실전 / 가상)의 대상 종목과 그 기록만 보여 줍니다">
+              감시 대상 종목 현황{props.unitTag ? ` (${TRADE_STRATEGY_SHORT[method]} ${props.unitTag})` : ''}
+            </h4>
+            <span className="muted small">대상 {listRows.filter((r) => !r.notTarget && !r.extra).length}종목{draft ? ' · 대상 지정 중 (감시 종목 전체 표시)' : ''}</span>
+          </div>
+          <TargetCompose method={method} enabled={liveNow && props.connected} hostKey={props.hostKey} onApplied={props.onSaved} />
 
         <div className="toolbar method-bar">
-          <h4 title="위에서 고른 타일(실전 / 가상)의 기록만 보여 줍니다">감시 대상 종목 현황{props.unitTag ? ` (${TRADE_STRATEGY_SHORT[method]} ${props.unitTag})` : ''}</h4>
           <div className="mv-pills">
             {FILTERS.map((f) => (
               <button key={f} type="button" className={props.filter === f ? 'on' : ''} onClick={() => props.setFilter(f)}>
-                {METHOD_FILTER_KO[f]} {filterMethodRows(rows, f).length}
+                {METHOD_FILTER_KO[f]} {filterMethodRows(listRows, f).length}
               </button>
             ))}
           </div>
@@ -1242,99 +1578,18 @@ function MethodDetail(props: {
             {TARGET_NOTE[method]} 행을 누르면 타임라인({TRADE_STRATEGY_KO[method]} 탭).
           </p>
         )}
-        <div className="table-wrap">
-          <ColReset cols={cols} />
-          <table {...colTable(cols, 'grid compact method-grid')}>
-            <ColGroup cols={cols} />
-            <thead>
-              <ColTr cols={cols} head>
-                {th(0, '종목명 / 코드')}
-                {th(1, '현재가 (전일 대비)', 'num')}
-                {th(2, '구분', '', '감시 = r003 이 지금 감시 · 수집기 = 틱 수집기 종목(Edge AI 가상) · 기록 = 감시 대상은 아니지만 보유 / 체결 / 기록 있음 · 대상 아님 = 대상 종목 지정에 없음')}
-                {th(3, '현재 상태 (봇의 마지막 기록)', '', '이 방식에 대해 봇이 마지막으로 남긴 기록입니다. 앱이 판정하지 않습니다')}
-                {th(4, '시간')}
-                {th(5, method === 'rule' ? '평가 수 · 매수 체결' : '판정 봉 · 신호 · 주문', 'num')}
-                {th(6, '보유', 'num', '실제 보유: 수량 @ 원가 · 가상 보유는 "가상"')}
-                {th(7, `${dayKo} 매수 / 매도`, 'num')}
-                {th(8, '실현 손익', 'num', '실제 매매의 실현 손익 · 가상 매매는 순수익률 합')}
-              </ColTr>
-            </thead>
-            <tbody>
-              {shown.map((r) => (
-                <ColTr cols={cols}
-                  key={r.code}
-                  className={`${r.code === selected ? 'sel' : ''}${r.holdQty || r.paperEntry !== undefined ? ' row-held' : ''}${r.notTarget ? ' not-target' : ''}`}
-                  onClick={() => (draft ? undefined : props.go(r.code, method))}
-                  onDoubleClick={() => showCode(r.code)}
-                  title={draft ? undefined : staysHere() ? '누르면 다른 창(차트 · 현재가 · 타임라인 등)에 이 종목 표시' : props.inSnap(r.code) ? '누르면 타임라인 · 두 번 누르면 다른 창에 종목 표시' : '봇의 오늘 로그에 없는 종목이라 타임라인이 없습니다. 누르면 다른 창에 종목을 표시합니다'}
-                >
-                  <td title={`${r.name} ${r.code}`}>
-                    <div className="mv-name">
-                      {r.name || r.code} {r.nxt && <NxtMark />}
-                    </div>
-                    <div className="mono mv-code">{r.code}</div>
-                  </td>
-                  <td className="num">
-                    <PriceTag code={r.code} />
-                  </td>
-                  <td>
-                    {draft && (r.watched || r.collector) ? (
-                      <label className="check" onClick={(e) => e.stopPropagation()}>
-                        <input type="checkbox" checked={draft.has(r.code)} onChange={() => toggle(r.code)} /> 대상
-                      </label>
-                    ) : (
-                      <>
-                        {r.watched && <span className="tag">감시</span>}
-                        {r.collector && <span className="tag">수집기</span>}
-                        {r.extra && <span className="tag lock">기록</span>}
-                        {r.notTarget && <span className="tag lock">대상 아님</span>}
-                        {r.holdQty ? <span className="tag apply-on">보유</span> : null}
-                        {r.paperEntry !== undefined && <span className="tag apply-record">가상 보유</span>}
-                      </>
-                    )}
-                  </td>
-                  <td className={`reason res-${r.stateKind === 'none' || r.stateKind === 'info' ? '' : r.stateKind}`} title={r.stateRaw ? `${METHOD_SRC_KO[r.stateSrc]}: ${r.state}\n${r.stateRaw}` : r.state}>
-                    {r.stateSrc && r.stateSrc !== 'rule' && (
-                      <i className="src">
-                        {METHOD_SRC_KO[r.stateSrc]}
-                        {r.stateMode ? ` · ${r.stateMode === 'live' ? '실제' : '가상'}` : ''}
-                      </i>
-                    )}
-                    {r.state}
-                  </td>
-                  <td className="mono">{r.stateTs ? fmtKstTime(r.stateTs) : '-'}</td>
-                  <td className="num">{method === 'rule' ? `${fmtInt(r.evals)} · ${r.orders}` : `${r.evals || '-'} · ${r.signals} · ${r.orders}`}</td>
-                  <td className="num">
-                    {r.holdQty ? `${r.holdQty}주${r.holdAvg ? ` @ ${fmtInt(r.holdAvg)}` : ''}` : ''}
-                    {r.holdQty && r.holdPnlPct !== undefined ? <span className={pnlClass(r.holdPnlPct)}> {sp(r.holdPnlPct)}</span> : null}
-                    {r.holdQty && r.holdExitAt ? (
-                      <span className="badge-warn" title={`봇이 ${fmtKstTime(r.holdExitAt)} 에 청산을 결정했지만 그 뒤 매도 체결 기록이 없습니다. 계좌에서 확인하세요`}>
-                        {' '}
-                        청산 결정 {fmtKstTime(r.holdExitAt).slice(0, 5)} · 체결 기록 없음
-                      </span>
-                    ) : null}
-                    {r.paperEntry !== undefined ? `${r.holdQty ? ' · ' : ''}가상 @ ${fmtInt(r.paperEntry)}` : ''}
-                  </td>
-                  <td className="num">
-                    {r.buys || r.sells ? `${r.buys} / ${r.sells}` : ''}
-                    {r.paperBuys || r.paperSells ? <span className="muted">{`${r.buys || r.sells ? ' · ' : ''}가상 ${r.paperBuys} / ${r.paperSells}`}</span> : null}
-                  </td>
-                  <td className={`num ${pnlClass(r.sells ? r.realizedKrw : undefined)}`}>
-                    {r.sells ? fmtKrw(r.realizedKrw) : ''}
-                    {r.paperSells ? <span className={`muted ${pnlClass(r.paperNetPct)}`}>{`${r.sells ? ' · ' : ''}가상 ${sp(r.paperNetPct)}`}</span> : null}
-                  </td>
-                </ColTr>
-              ))}
-              {!shown.length && (
-                <ColTr cols={cols} className="nohover">
-                  <td colSpan={9} className="muted center">
-                    {rows.length ? '이 조건에 맞는 종목이 없습니다.' : '표시할 종목이 없습니다 (이 날짜의 봇 로그에 감시 종목이 없습니다).'}
-                  </td>
-                </ColTr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <RowsTable
+          rows={shown}
+          anyRows={rows.length > 0}
+          cols={cols}
+          isRule={method === 'rule'}
+          draft={draft}
+          toggle={toggle}
+          selected={selected}
+          onRow={(code) => props.go(code, method)}
+          inSnap={props.inSnap}
+        />
+      </section>
 
         <div className="toolbar method-bar">
           <h4>{dayKo} 실제 체결 ({TRADE_STRATEGY_KO[method]})</h4>

@@ -132,6 +132,8 @@ export interface MethodBoardInput {
   paperTrades?: PaperTrade[];
   /** [2026-11-27] the method's target list in use (the running bot's, else the stored one); empty / absent = no list */
   targets?: string[];
+  /** [2026-12-21] an empty `targets` means no targets (VRM), not every watched symbol */
+  emptyIsNone?: boolean;
   /** [2026-12-21] (user: the table follows the tile picked) side methods: only the records of the real-order path ('live') or of
    *  the paper runner ('paper'); absent = both (the method's newest record, as before) */
   mode?: 'live' | 'paper';
@@ -179,9 +181,12 @@ const blank = (code: string, name: string): MethodRow => ({
 /** [2026-12-21] the mode of a bot log event: its own, else paper buys / sales are the paper runner's, the rest the real path's */
 const eventMode = (e: { kind: string; mode?: 'live' | 'paper' }): 'live' | 'paper' => e.mode ?? (e.kind.startsWith('paper_') ? 'paper' : 'live');
 
-function addTrades(method: TradeStrategy, trades: Trade[], get: (code: string, name: string) => MethodRow): void {
+/** [2026-12-21] a VRM real order is a VWAP live order (VWAP live book / limits) whose reason names VRM (r003 _vrm_live_try_buy) */
+export const isVrmTrade = (t: Pick<Trade, 'strategy' | 'reason'>): boolean => strategyOfTrade(t) === 'vwap' && /VRM/i.test(t.reason || '');
+
+function addTrades(method: TradeStrategy | ((t: Trade) => boolean), trades: Trade[], get: (code: string, name: string) => MethodRow): void {
   for (const t of trades) {
-    if (t.paper || strategyOfTrade(t) !== method) continue;
+    if (t.paper || (typeof method === 'function' ? !method(t) : strategyOfTrade(t) !== method)) continue;
     const r = get(t.code, t.name);
     const q = Number.isFinite(t.qty) ? t.qty : 0;
     if (t.side === 'BUY') {
@@ -198,7 +203,9 @@ function addTrades(method: TradeStrategy, trades: Trade[], get: (code: string, n
 }
 
 /** rows of one method, sorted: holdings first, then symbols with a signal / order, then by code */
-export function methodRows(method: TradeStrategy, input: MethodBoardInput): MethodRow[] {
+/** [2026-12-21] (user: VRM 매매 현황도 이 창에서) 'vrm' = the VWAP 회복 모멘텀 rows: its log lines / bar trace / paper book, its real
+ *  orders = the VWAP live fills whose reason names VRM (isVrmTrade) */
+export function methodRows(method: TradeStrategy | 'vrm', input: MethodBoardInput): MethodRow[] {
   const rows = new Map<string, MethodRow>();
   const byCode = new Map(input.symbols.map((s) => [s.code, s]));
   const get = (code: string, name: string): MethodRow => {
@@ -248,7 +255,7 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
       r.orders = r.buys; // filled buy orders; refused ones are in the state column (the bot's last order record)
     }
   } else {
-    const side = method as LiveSideStrategy;
+    const side = method as SideStrategy;
     const mode = input.mode;
     for (const p of mode === 'live' ? [] : input.paperStatus || []) {
       const r = get(p.code, p.name);
@@ -318,7 +325,7 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
         r.stateRaw = JSON.stringify({ stage: row.stage, no: row.no, detail: row.detail, ...row.extra });
       }
     }
-    if (mode !== 'paper') addTrades(side, input.trades, get);
+    if (mode !== 'paper') addTrades(side === 'vrm' ? isVrmTrade : side, input.trades, get);
     // a recorded sale of everything bought ends the holding the log lines left open
     for (const r of rows.values()) {
       // ... unless the bot printed a holding check after that sale (shares carried over from an earlier day) [Codex review]
@@ -347,7 +354,8 @@ export function methodRows(method: TradeStrategy, input: MethodBoardInput): Meth
     for (const r of rows.values()) if (r.holdQty && r.stateKind !== 'pass') r.stateKind = r.stateKind === 'none' ? 'hold' : r.stateKind;
   }
 
-  if (input.targets && input.targets.length) {
+  // [2026-12-21] VRM: a known empty list = no targets (r001 METHOD_TARGET_EMPTY_IS_NONE), the others: empty = every watched symbol
+  if (input.targets && (input.targets.length || input.emptyIsNone)) {
     const t = new Set(input.targets);
     for (const r of rows.values()) r.notTarget = !t.has(r.code);
   }
