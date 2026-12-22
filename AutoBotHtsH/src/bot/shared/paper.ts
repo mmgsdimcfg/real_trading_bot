@@ -257,6 +257,14 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   cooldown: '청산 후 재진입 대기',
   max_buys: '종목당 하루 매수 횟수 도달',
   no_data: '지표 없음 (NaN)',
+  // [2026-12-22] 60틱봉 판정 (server r041, r001 VWAP_BAR_BASIS / VRM_BAR_BASIS "60t")
+  no_tick: '60틱 데이터 없음 (틱 수집 40 밖 · 수신 끊김)',
+  invalid_bar: '60틱봉 무효 (체결 누락)',
+  no_vwap: '거래소 VWAP 없음',
+  no_shares: '상장주식수 없음 (회전율 불가)',
+  low_turnover: '누적 회전율 부족',
+  vwap_falling: 'VWAP 기울기 (30분) 상승 아님',
+  below_vwap_time: '최근 30분 VWAP 위 체류 부족',
   // [2026-12-20] VWAP 회복 모멘텀 실전 (r003 _vrm_live_try_buy, VWAP 실전 장부 · 한도)
   live_signal: '실전 주문으로 넘김',
   live_ordered: '실전 매수 주문 접수',
