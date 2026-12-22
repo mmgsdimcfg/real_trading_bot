@@ -1964,6 +1964,14 @@ VRM_ABOVE_VWAP_MIN = 0.8                # 최근 30분 VWAP 위 체류 비율 �
 VRM_TURNOVER_MIN_PCT = 0.25             # 누적 회전율 하한 %
 VWAP_BAR_BASIS = "60t"                  # "60t" | "1m"
 VWAP_TURNOVER_MIN_PCT = 0.25            # 누적 회전율 하한 %
+# [2026-12-23] (사용자 "VWAP 틱봉이 하락중인 경우에는 매수 지양", vwap-exit-design-20261223) VWAP 매수 (추세 · 저점 반등 공통, 60t 정규장 경로,
+#   r029 tick_vwap_signal) 에 VWAP 기울기 조건: 거래소 VWAP 30분 기울기 (r041 vwap_slope_pct) 가 VWAP_ENTRY_SLOPE_MIN_PCT 보다 커야
+#   산다 (stage vwap_falling). 기울기를 못 구하면 (30분 전 봉 없음 등) 사지 않는다. 가상 / 실제 공통. VWAP_BAR_BASIS "1m" 경로에는
+#   없음. 시뮬레이션: 저점 반등 신호는 98.6% 가 기울기 <= 0 (거의 다 막힘), 추세형 (VWAP 위) 신호는
+#   ~99% 가 기울기 > 0 (거의 안 막힘) - 수익 근거 아님
+#   (.ai-handoff/study-review-20261222.md). r003 재시작 후 적용. 롤백: VWAP_ENTRY_SLOPE_GATE False.
+VWAP_ENTRY_SLOPE_GATE = True
+VWAP_ENTRY_SLOPE_MIN_PCT = 0.0          # VWAP 기울기 (30분 전 대비 %) 가 이 값보다 커야 함
 TICK_BASIS_FEED_STALE_SECONDS = 120.0   # 60틱 판정: 마지막 체결 수신이 이보다 오래되면 매수 안 함
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
 #   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-12 사용자

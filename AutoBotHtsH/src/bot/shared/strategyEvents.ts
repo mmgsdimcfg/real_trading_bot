@@ -264,7 +264,8 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
     { key: 'chase', label: '추격 · 급락 제한', stages: ['chase', 'price_drop'] },
     { key: 'tick', label: '60틱 골든크로스', stages: ['no_tick_cross'] },
     // [2026-12-22] 60-tick basis (r029 tick_vwap_signal): turnover after the signal, the tick bars' own data checks
-    { key: 'turnover', label: '누적 회전율', stages: ['low_turnover', 'no_shares'] },
+    // [2026-12-23] + vwap_falling (r001 VWAP_ENTRY_SLOPE_GATE: exchange VWAP 30-minute slope not rising -> no buy)
+    { key: 'turnover', label: '누적 회전율 · VWAP 기울기', stages: ['low_turnover', 'no_shares', 'vwap_falling'] },
     { key: 'tick60', label: '60틱봉 데이터', stages: ['no_tick', 'invalid_bar', 'no_vwap'] },
     { key: 'gap', label: '시가 갭', stages: ['low_gap'] },
     { key: 'trend', label: '1분 추세 (MA5 · BB 중심선)', stages: ['no_trend'] },

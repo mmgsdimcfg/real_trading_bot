@@ -1140,3 +1140,21 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 - 근거: 118일 x 상위 200 종목 1분봉 백테스트 (runtime/data/sim/combo_rules_20261222) - 호가 <= 0.07% 만 두 기간 모두 건당 +0.05 ~ +0.09%p
   (무작위 진입에서도 같음 = 비용 효과). 손실을 줄일 뿐 수익화 근거는 아님.
 - 앱 (AutoBotHtsH 1.1.97_003): 매매 방식 설정 VWAP "가상 · 실제 주문 한도" 에 `VWAP_LIVE_MAX_TICK_PCT` 한 줄. 응답 형식 변경 없음.
+
+## VWAP 매수 VWAP 기울기 조건 · VWAP 손절 0.5% (2026-12-23, 사용자 "VWAP 틱봉이 하락중인 경우에는 매수 지양", 수정안)
+
+- r001 `VWAP_ENTRY_SLOPE_GATE` (bool, 기본 True) / `VWAP_ENTRY_SLOPE_MIN_PCT` (float %, 기본 0.0, r016 `VWAP_LIVE_RANGES` -5..5).
+  r029 `tick_vwap_signal` (60틱 정규장 경로) 이 회전율 검사 다음에 거래소 VWAP 30분 기울기 (r041 `vwap_slope_pct`) > 기준을 본다.
+  아니거나 모르면 (30분 전 봉 없음 등) 판정 단계 `vwap_falling` 으로 매수 안 함 (가상 / 실제 공통). `VWAP_BAR_BASIS` "1m" 경로에는 없음.
+  r003 재시작 후 적용. 롤백: `r016 set VWAP_ENTRY_SLOPE_GATE=false`.
+- 같은 날 r016 설정 (live_overrides, 코드 아님): `VWAP_ADAPTIVE_SL_MIN_PCT` / `VWAP_ADAPTIVE_SL_MAX_PCT` 1.8 / 2.6 -> 0.5 / 0.5. 익절
+  (일반 2/3.5/5, 급등 4/6/10) 은 그대로. VRM 실매수도 VWAP 청산 설정을 같이 쓴다. 롤백: 1.8 / 2.6.
+  주의 (Antigravity 검토): r024 `pnl_basis` 기본 "net" (수수료 · 세금 뺀 순수익률) 이라 0.5 는 가격 -0.27% (약 3~4틱) 에서 손절한다.
+  시뮬레이션의 "손절 0.5%" 는 가격 -0.5% = net 0.73. 사용자 결정 대기 (0.73 으로 맞출지).
+- 60틱이 없는 NXT 장후 (1분봉 경로, 추세 모드 + `VWAP_NXT_TRADING` True) 에는 기울기 조건이 없다 (이번 범위 밖).
+- 판정 기록 (strategy_eval_vwap) 에 `vwap_slope`. 기울기 inf / nan / None / bool / 문자열 = 매수 안 함.
+- 추세 · 저점 반등 공통 (12-23 00:02 사용자가 `VWAP_REBOUND_ENTRY` false = 추세 모드로 바꿈).
+- 근거: .ai-handoff/study-review-20261222.md - 저점 반등 신호의 98.6% 가 VWAP 기울기 <= 0 (거의 다 막힘), 추세형 (60t VWAP 위 눌림 ·
+  고점 돌파) 은 ~99% 가 > 0 (거의 안 막힘), 손절 0.5%
+  (익절 그대로) VWAP 반등 거래당 두 기간 +0.06~0.10%p (여전히 손실), VRM 은 두 기간 반대 방향. 수익화 근거 아님.
+- 앱 (AutoBotHtsH 1.1.98_001): 판정 단계 표 VWAP "누적 회전율 · VWAP 기울기" 행에 `vwap_falling`, 매매 방식 설정 VWAP "매수 신호" 에 두 키. 응답 형식 변경 없음.

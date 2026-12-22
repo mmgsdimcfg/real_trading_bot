@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-23] type=feat owner=claude - v1.1.98_001: 매매 방식 설정 VWAP \"저점 반등 매수\" 에 VWAP 하락 중 매수 안 함 (서버 AutoBot r001 VWAP_ENTRY_SLOPE_GATE, 기본 켬) 과 VWAP 30분 기울기 기준 (VWAP_ENTRY_SLOPE_MIN_PCT, 기본 0%) - 60틱 판정에서 거래소 VWAP 30분 기울기가 기준 이하이거나 모르면 VWAP 매수 안 함. 판정 단계 표 VWAP \"누적 회전율 · VWAP 기울기\" 행에 vwap_falling (r003 재시작 후)",
     "[2026-12-22] type=feat owner=claude - v1.1.97_003: 매매 방식 설정 VWAP \"가상 · 실제 주문 한도\" 에 실제 매수 호가 비용 상한 (서버 AutoBot r001 VWAP_LIVE_MAX_TICK_PCT, 기본 0.07%, 0 = 끔) - 1틱이 가격의 이 % 이상인 종목은 VWAP · VRM 실제 매수 안 함 (r003 재시작 후)",
     "[2026-12-22] type=fix owner=claude - v1.1.97_002: 차트 창 틱 모드(봇 틱 파일) - 같은 실행 위치에서 SSH 연결 대상이 바뀌거나(재연결 포함) 서버가 틱 파일을 처음부터 다시 만든 경우(파일 교체 · 축소 · 재작성) 하루 전체를 다시 받음 (예전: 마지막 봉 시각만 맞으면 이전 원본 봉에 새 원본 봉을 이어 붙일 수 있었음). 서버 AutoBot r017 응답 src_gen (원본 세대) 사용 - 예전 서버는 연결 기준만",
     "[2026-12-22] type=feat owner=claude - v1.1.97_001: 차트 창 틱 모드 - 봇 틱 파일이 있는 종목(틱 수집 40)은 틱을 고르는 즉시 오늘 장 시작부터 하루 전체 틱봉을 한 번에 그림 (서버 AutoBot r016 bars --kind tick - 봇 판정과 같은 r009 틱봉: 거래소 체결번호 기준 경계, 체결 누락이 경계를 걸친 무효봉은 회색, 범례에 무효봉 표시). 이후 마지막 봉부터 5초마다 갱신 (09:00 - 15:40 밖 · 최소화 중 60초), 이 종목들은 KIS 체결 조회(역방향 백필 · 3초 따라잡기 · 이전 틱)를 하지 않음. 파일 없는 종목은 기존 KIS 방식 그대로 (5분 뒤 다시 확인). 실시간 · 조회 체결은 파일 봉에 섞지 않음 (NXT 종목 KIS 체결은 KRX+NXT 합산 누적거래량, 파일은 KRX만)",
@@ -453,7 +454,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.97",
+  "version": "1.1.98",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -507,7 +508,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

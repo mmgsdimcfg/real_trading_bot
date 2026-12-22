@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-23] type=feat owner=claude - (user "VWAP 틱봉이 하락중인 경우에는 매수 지양") VWAP "매수 신호" 에
+ *   VWAP_ENTRY_SLOPE_GATE / VWAP_ENTRY_SLOPE_MIN_PCT (server r001, r016 -5..5): 60틱 판정에서 VWAP 30분 기울기 <= 기준이면 매수 안 함
  * - [2026-12-22] type=feat owner=claude - (user "1+2 진행하자") VWAP "가상 · 실제 주문 한도" 에 VWAP_LIVE_MAX_TICK_PCT (server r001,
  *   r016 0..1, 기본 0.07, 0 = 끔): 1틱이 가격의 이 % 이상인 종목은 VWAP · VRM 실제 매수 안 함 (r003)
  * - [2026-12-18] type=change owner=copilot - (user) limitRangeFor: VWAP live 동시 보유 1..20 (server r016 VWAP_LIVE_RANGES), 하루 횟수 1..50;
@@ -870,6 +872,9 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_TRADE_LIVE_DROP_MAX_PCT', '급락 방지: 직전 1분 종가 대비 현재가 하락 한도 (%)'],
         ['VWAP_TRADE_BAR_STALE_SECONDS', '최신성: 마지막 확정 1분봉의 허용 지연 (초)'],
         ['VWAP_TRADE_TICK_FEED_STALE_SECONDS', '최신성: 마지막 체결의 허용 지연 (초)'],
+        // [2026-12-23] (user "VWAP 틱봉이 하락중인 경우에는 매수 지양") r001 VWAP_ENTRY_SLOPE_GATE / _MIN_PCT - r029 60틱 경로, 추세 · 저점 반등 공통
+        ['VWAP_ENTRY_SLOPE_GATE', 'VWAP 하락 중 매수 안 함 - 60틱 판정에서 거래소 VWAP 30분 기울기가 기준 이하이거나 모르면 매수 안 함 (추세 · 저점 반등 공통)'],
+        ['VWAP_ENTRY_SLOPE_MIN_PCT', 'VWAP 30분 기울기 기준 (%) - 이 값보다 커야 매수'],
       ],
     },
     {

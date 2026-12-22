@@ -53,6 +53,10 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-23] type=feat owner=claude
+    summary: VWAP_LIVE_RANGES 에 VWAP_ENTRY_SLOPE_MIN_PCT (-5..5) 추가 (r001 VWAP_ENTRY_SLOPE_GATE 는 bool, r001 kind 검사)
+    impact: 설정 검증만
+    compatibility: backward-compatible
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 2026-12-22) VWAP_LIVE_RANGES 에 VWAP_LIVE_MAX_TICK_PCT (0..1, 0 = 끔) - VWAP · VRM 실매수 호가 비용 상한 (r003)
     impact: control (set 검증만)
@@ -836,6 +840,8 @@ VWAP_LIVE_RANGES = {
     "VWAP_SELECT_MAX_TICK_PCT": (0.0, 1.0),
     # [2026-12-22] 60-tick basis (r041): cumulative turnover floor %
     "VWAP_TURNOVER_MIN_PCT": (0.0, 100.0),
+    # [2026-12-23] VWAP 60t buy (trend and rebound): exchange VWAP 30-minute slope floor % (r001 VWAP_ENTRY_SLOPE_GATE is a bool, r001 kind check)
+    "VWAP_ENTRY_SLOPE_MIN_PCT": (-5.0, 5.0),
 }
 BAR_BASES = ("1m", "60t")     # [2026-12-22] r001 VWAP_BAR_BASIS / VRM_BAR_BASIS (r041 BASES)
 

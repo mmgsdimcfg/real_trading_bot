@@ -40,6 +40,13 @@ judged on the day's completed 60-tick bars (r041 - g011 tick files, VWAP = the e
 turnover >= VWAP_TURNOVER_MIN_PCT (tick_vwap_signal). The NXT sessions keep the 1-minute bars. "1m" = the earlier behaviour.
 
 Update log:
+- [2026-12-23] type=feat owner=claude
+    summary: (사용자 "VWAP 틱봉이 하락중인 경우에는 매수 지양", 수정안 승인) VwapParams.slope_gate / slope_min (r001
+      VWAP_ENTRY_SLOPE_GATE / VWAP_ENTRY_SLOPE_MIN_PCT): 60t 경로에서 회전율 다음에 거래소 VWAP 30분 기울기 > 기준이어야 매수,
+      아니거나 모르면 stage vwap_falling. 데이터클래스 기본 off (테스트 · 재생), from_config 는 r001 값
+    impact: live (실전 VWAP 매수 + 가상, 추세 · 저점 반등 공통) - r003 재시작 후. 시뮬레이션상 저점 반등은 ~99% 막힘, 추세형은 ~1%
+    compatibility: breaking (매수 감소), 롤백 VWAP_ENTRY_SLOPE_GATE False
+    review: Antigravity PASS - 반영: trace_fields 에 vwap_slope, 기울기 inf 도 매수 안 함 (math.isfinite)
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 결정, 그림자 장부 없이 바로 실전) VwapParams.bar_basis / turnover_min, tick_vwap_signal (정규장 60틱 완성봉 +
       회전율), 가상 러너 정규장 판정도 같은 함수. trace basis / tick_basis / turn_pct, 매수 사유 _T60_TO=.
@@ -165,6 +172,10 @@ class VwapParams:
     # "1m" = the 1-minute bars (dataclass default, tests / replays); r001 VWAP_BAR_BASIS = "60t"
     bar_basis: str = "1m"
     turnover_min: float = 0.25
+    # [2026-12-23] (user "VWAP 틱봉이 하락중인 경우에는 매수 지양") 60t path: exchange VWAP 30-minute slope must be > slope_min
+    # (nan = no buy). Dataclass default off (tests / replays); r001 VWAP_ENTRY_SLOPE_GATE = True
+    slope_gate: bool = False
+    slope_min: float = 0.0
 
     @classmethod
     def from_config(cls, cfg) -> "VwapParams":
@@ -172,7 +183,10 @@ class VwapParams:
         import r041_tick_basis as r041
         return cls(
                    bar_basis=r041.basis_of(cfg, "VWAP_BAR_BASIS"),
-                   turnover_min=max(0.0, g("VWAP_TURNOVER_MIN_PCT", 0.25)),chase_max_pct=g("VWAP_TRADE_CHASE_MAX_PCT", 0.5), max_vwap_gap_pct=g("VWAP_TRADE_MAX_VWAP_GAP_PCT", 2.0),
+                   turnover_min=max(0.0, g("VWAP_TURNOVER_MIN_PCT", 0.25)),
+                   slope_gate=getattr(cfg, "VWAP_ENTRY_SLOPE_GATE", False) is True,
+                   slope_min=g("VWAP_ENTRY_SLOPE_MIN_PCT", 0.0),
+                   chase_max_pct=g("VWAP_TRADE_CHASE_MAX_PCT", 0.5), max_vwap_gap_pct=g("VWAP_TRADE_MAX_VWAP_GAP_PCT", 2.0),
                    live_drop_max_pct=g("VWAP_TRADE_LIVE_DROP_MAX_PCT", 0.4), bar_stale_s=g("VWAP_TRADE_BAR_STALE_SECONDS", 90.0),
                    tick_trigger=bool(getattr(cfg, "VWAP_TRADE_TICK_TRIGGER", False)),
                    min_open_gap_pct=g("VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0),
@@ -309,7 +323,8 @@ def tick_vwap_signal(code: str, price: float, now: datetime, tick, p: VwapParams
     """[2026-12-22] (user) the regular-session VWAP signal on the day's completed 60-tick bars (r041 frames: index = when the bar
     was known complete, VWAP = the exchange's at the last bar) - vwap_signal unchanged on those bars, then the cumulative turnover
     >= p.turnover_min %. Stages added: no_tick / wait_bars / stale / invalid_bar / no_vwap (the tick frame), no_shares /
-    low_turnover. Fail-closed; never raises."""
+    low_turnover, [2026-12-23] vwap_falling (p.slope_gate: exchange VWAP 30-minute slope <= p.slope_min or unknown).
+    Fail-closed; never raises."""
     import r041_tick_basis as r041
     info: dict = {"basis": "60t"}
     try:
@@ -333,6 +348,10 @@ def tick_vwap_signal(code: str, price: float, now: datetime, tick, p: VwapParams
         turn = ctx["turnover"]
         if not (turn == turn and turn >= p.turnover_min - GAP_EPS):
             return False, "low_turnover", info
+        if p.slope_gate:          # [2026-12-23] no buy while the exchange VWAP falls (or its 30-minute slope is unknown)
+            slope = ctx.get("vwap_slope")
+            if not (isinstance(slope, (int, float)) and not isinstance(slope, bool) and math.isfinite(slope) and slope > p.slope_min):
+                return False, "vwap_falling", info
         return True, "signal", info
     except Exception as exc:
         info["tick_basis"] = f"error_{type(exc).__name__}"
@@ -360,7 +379,9 @@ def trace_fields(stage: str, info: dict | None) -> dict:
                      ("tick_cross", "tick_cross"), ("cross_close", "cross_close"), ("ma5_up", "ma5_up"), ("bb_mid_up", "mid_up"),
                      ("entry", "entry"), ("rsi", "rsi"), ("rsi_signal", "rsi_sig"), ("rsi_min", "rsi_min"),
                      # [2026-12-22] 60-tick basis
-                     ("basis", "basis"), ("tick_basis", "tick_basis"), ("turn_pct", "turn_pct"), ("tick_bar", "tick_bar")):
+                     ("basis", "basis"), ("tick_basis", "tick_basis"), ("turn_pct", "turn_pct"), ("tick_bar", "tick_bar"),
+                     # [2026-12-23] the exchange VWAP 30-minute slope the vwap_falling stage reads (agy review P2)
+                     ("vwap_slope", "vwap_slope")):
         if i.get(src) is not None:
             out[dst] = i[src]
     return out
