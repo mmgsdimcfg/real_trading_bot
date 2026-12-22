@@ -12,6 +12,7 @@ import type { MarketSelection } from '../../../shared/chartContext';
 // - [2026-11-24] type=feat (Last-price tag on the right axis: price, then the change % on a second line (user 2026-11-24); colour by
 //   the sign against the previous close - red up, blue down, black flat)
  * Update log
+ * - [2026-12-22] type=feat - tick bars with bad (the bot's file, r009 invalid) are grey candles; the legend says 무효봉 (체결 누락)
  * - [2026-12-18] type=feat owner=copilot - (user 2026-12-18) the tag column right of the newest bar reads "25,090 MA5": values
  *   right-aligned on their last digit (the widest value sets the column), names after them; the 보유 평단 tag moves above or below
  *   that column when its height falls inside it, joined to its line by a leader, so the MA values stay in order
@@ -149,7 +150,8 @@ export function refCloseAt(bars: Bar[], i: number, intraday: boolean): number | 
 function barWhen(b: Bar, kind: ChartKind): string {
   if (kind === 'tick' || kind === 'min') {
     const head = fmtKstDateTime(b.t).slice(0, kind === 'tick' ? 19 : 16);
-    return kind === 'tick' && b.t2 && b.t2 !== b.t ? `${head} ~ ${fmtKstTime(b.t2)}` : head;
+    const when = kind === 'tick' && b.t2 && b.t2 !== b.t ? `${head} ~ ${fmtKstTime(b.t2)}` : head;
+    return b.bad ? `${when} · 무효봉 (체결 누락)` : when;
   }
   if (kind === 'year') return `${fmtKstDateTime(b.t).slice(0, 4)}년`;
   if (kind === 'month') return fmtKstDateTime(b.t).slice(0, 7);
@@ -719,6 +721,9 @@ export function PriceChart(props: Props) {
     let dnB = '';
     let upV = '';
     let dnV = '';
+    // [2026-12-22] tick bars of the bot's file marked invalid (r009: prints missed across the bar's boundary) - grey candles
+    let badW = '';
+    let badB = '';
     for (const s of slots) {
       const { b, x, w } = s;
       const up = b.c >= b.o;
@@ -732,11 +737,18 @@ export function PriceChart(props: Props) {
         // OHLC bar: high-low line, open tick left, close tick right (drawn as "wick" paths)
         const tw = Math.max(1.5, w / 2);
         const bar = `${wick}M${(x - tw).toFixed(1)} ${sy(b.o).toFixed(1)}H${x.toFixed(1)}M${x.toFixed(1)} ${sy(b.c).toFixed(1)}H${(x + tw).toFixed(1)}`;
-        if (up) (upW += bar), (upV += vol);
-        else (dnW += bar), (dnV += vol);
+        if (b.bad) badW += bar;
+        else if (up) upW += bar;
+        else dnW += bar;
+        if (up) upV += vol;
+        else dnV += vol;
         continue;
       }
-      if (up) (upW += wick), (upB += body), (upV += vol);
+      if (b.bad) {
+        (badW += wick), (badB += body);
+        if (up) upV += vol;
+        else dnV += vol;
+      } else if (up) (upW += wick), (upB += body), (upV += vol);
       else (dnW += wick), (dnB += body), (dnV += vol);
     }
     const closeLine = chartStyle === 'line' ? line(slots.map((sl) => [sl.x, sl.b.c]), sy) : '';
@@ -898,7 +910,7 @@ export function PriceChart(props: Props) {
         }
       });
     }
-    return { empty: false as const, vMax, sv, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, dayLines, step, closeLine, xAtTime, sarUp, sarDn, labelLines };
+    return { empty: false as const, vMax, sv, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, badW, badB, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, dayLines, step, closeLine, xAtTime, sarUp, sarDn, labelLines };
   }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, refPrice, date, width, intraday, L, W, priceH, volTop, volH, hs.join(), osc.join(), vp, shift, slot, barRight, chartStyle, showSignals, invMonths, showVol, props.invUnit, cmpClose, props.compare, axis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- interaction ----
@@ -1277,6 +1289,8 @@ export function PriceChart(props: Props) {
                 <path d={model.dnW} className={`pc-dn-line ${chartStyle === 'ohlc' ? 'ohlc' : ''}`} />
                 <path d={model.upB} className="pc-up" />
                 <path d={model.dnB} className="pc-dn" />
+                {model.badW && <path d={model.badW} className={`pc-bad-line ${chartStyle === 'ohlc' ? 'ohlc' : ''}`} />}
+                {model.badB && <path d={model.badB} className="pc-bad" />}
               </>
             )}
             {showVol && <rect x={L} y={volTop} width={W} height={volH} className="pc-pane" />}

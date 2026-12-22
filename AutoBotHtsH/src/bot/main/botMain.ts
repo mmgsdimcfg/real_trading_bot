@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-22] type=feat - (HtsH chart window tick mode) 'market:tickBars': the bot's N-tick bars of today's g011 tick file through
+ *   r016 `bars --kind tick` (r009 bars + invalid flag, --since-ts for refreshes); noFile when the code has no tick file
  * - [2026-12-14] type=fix - (Codex 40th re-review) day:open checks the connection where the date read and its failure meet (an
  *   automatic SSH reconnect too); checkDate also compares the host's session id; the remote session id is marked stale when the
  *   open link is not the target of the current SSH settings
@@ -87,7 +89,7 @@ import { createScheduler, type SchedState } from './scheduler';
 import { createSharedSched } from './sharedSched';
 import { PriceService } from './prices';
 import { PriceFileCache, prunePriceCache } from './priceCache';
-import type { MarketQuote, PriceRequest, PriceResponse } from '../shared/price';
+import type { MarketQuote, PriceRequest, PriceResponse, ServerBars } from '../shared/price';
 import { CHART_CACHE_MS, dayRollTarget, localYmd, quoteCacheMs, nxtSessionOn, resolveSessionOpen, statusPollMs, writerName, type ControlState, type R016Status } from '../shared/control';
 import { botRunningOf } from '../shared/strategy';
 import { LocalDirSource, RemoteDaySource, cacheDirFor, cachedDates, pruneCache } from './sources';
@@ -1005,6 +1007,32 @@ async function fetchQuote(code: string, g: number): Promise<QuoteAnswer> {
     return { ok: false, error: errMsg(e) };
   }
 }
+// [2026-12-22] (HtsH chart window tick mode, user 2026-12-22) the bot's N-tick bars of today's g011 tick file: r016 `bars --kind
+// tick` (r017 -> r009, the bars the bot judges; read-only, no KIS call). since = only the bars from that bar time on (a refresh).
+// noFile = the host has no tick file of the code / day (not among the collector's 40) - the window keeps its KIS trade path
+ipcMain.handle('market:tickBars', async (_e, req: { code?: unknown; date?: unknown; ticks?: unknown; since?: unknown }) => {
+  if (!files.connected) return { ok: false, offline: true, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
+  const code = String(req?.code ?? '');
+  const date = String(req?.date ?? '');
+  const ticks = Number(req?.ticks);
+  const since = req?.since == null || req.since === '' ? '' : String(req.since);
+  if (!/^[0-9A-Z]{6}$/.test(code) || !/^\d{8}$/.test(date)) return { ok: false, error: '날짜/종목 코드 형식 오류' };
+  if (!Number.isInteger(ticks) || ticks < 1 || ticks > 1000) return { ok: false, error: '틱 수 형식 오류' };
+  if (since && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(since)) return { ok: false, error: '시각 형식 오류' };
+  const g = hostGen;
+  try {
+    const args = ['bars', '--kind', 'tick', '--ticks', String(ticks), '--code', code, '--date', date, ...(since ? ['--since-ts', since] : [])];
+    // the market-data lane is serial (bot charts / quotes too): queue + run end 30 s after the ask (the window asks again)
+    const r = await activeClient().run<ServerBars>(args, { timeoutMs: 30000, deadline: Date.now() + 30000 });
+    if (g !== hostGen) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
+    // gen: the host connection the answer came from - (Codex 1 P1) the window drops its bars when it changes
+    if (r.ok && r.data?.ok) return { ok: true, data: r.data, gen: `${mode}:${g}` };
+    const error = r.data?.error || r.error || 'bars 실패';
+    return { ok: false, error, noFile: /tick collector|invalid choice/.test(`${error} ${r.stderr || ''}`) };
+  } catch (e) {
+    return { ok: false, error: errMsg(e) };
+  }
+});
 ipcMain.handle('timeline:get', async (_e, code: string) => (session ? session.timeline(code) : { events: [], trades: [] }));
 ipcMain.handle('replay:cursor', async (_e, ts: number | null) => {
   const cur = session;

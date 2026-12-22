@@ -11,7 +11,8 @@
       (일봉 지표는 HTS 기본 기간: MACD 12/26/9, ADX 14 - g001 참조).
   bars --date YYYYMMDD --code CODE --kind tick|min|day|week|month [--n N] [--interval M] [--ticks T] [--warmup K]
        [--since-ts ISO] [--all-sessions]
-      tick: g011 틱 CSV 에서 T틱(기본 60) 봉. min: 틱 CSV 가 있으면 틱으로 M분봉(기본 1), 없으면 _10s 원본 분봉.
+      tick: g011 틱 CSV 에서 T틱(기본 60) 봉 - [2026-12-22] 봇과 같은 r009 TickBarBuilder(거래소 체결번호 정렬, 누락 체결 포함,
+      무효 봉). 열 t,o,h,l,c,v,t2(봉 마지막 체결),bad(1 = r009 invalid), 마지막 봉은 미완성일 수 있음, 최근 TICK_BARS_KEEP 봉. min: 틱 CSV 가 있으면 틱으로 M분봉(기본 1), 없으면 _10s 원본 분봉.
       day/week/month: runtime/data/daily_history/<code>.csv (g025) 가 있으면 그것, 없으면 날짜 폴더 _daily.csv.
       그 앞에 runtime/data/daily_backfill/<code>.csv (g040, 2018~ 장기 일봉) 의 더 오래된 행을 이어 붙인다(겹치는 날은 앞의 것이 이김).
       --since-ts 는 그 시각 이후 봉만(마지막 봉 포함 - 갱신될 수 있음). 정규장+동시호가 체결만 쓰고 --all-sessions 면 전부.
@@ -20,6 +21,14 @@
 종료 코드: 0 성공, 2 입력/파일 없음.
 
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 결정 - AutoBotHtsH 차트 창 틱 모드를 봇 틱 파일로) bars --kind tick 을 r009 TickBarBuilder 로 만든다(봇 r013 /
+      r041 과 같은 봉: 거래소 체결번호 절대 정렬, 누락 체결 계산, 무효 봉). 이전 pandas 집계는 받은 체결을 정규장 첫 체결부터 N개씩
+      세어 봇 60틱봉과 경계가 대부분 달랐다(12-22 파일 실측). 파일의 모든 체결을 파일 순서로 넣고, 정규장(시작 ~ 마감+10분) 봉만 답한다
+      (--all-sessions 면 전부). 빌더 상태를 runtime/cache/bars/<날짜>/<code>_r009t<N>.json 에 저장해 다음 호출은 새 체결만 처리.
+      응답 columns = t,o,h,l,c,v,t2,bad (t2 = 봉 마지막 체결 시각, bad 1 = 무효), 마지막 봉은 미완성일 수 있음.
+    impact: tooling (차트 데이터, 읽기 전용). 봇 판단 / 틱 수집기 무관 (r009 는 그대로 import 만)
+    compatibility: kind=tick 응답의 열 2개 추가 + 봉 경계 변경 (이 응답을 쓰는 앱은 AutoBotHtsH 차트 창뿐, AutoBotH 는 tick 을 묻지 않음)
 - [2026-11-19] type=fix owner=claude
     summary: bars day/week/month - join_recent 뒤에도 마지막 행 이후 거래일(r014 달력, 오늘은 정규장 시작 후 + 틱 파일이 없을 때만)이
       비면 KIS 일봉(r018.daily_since, 호출 1회)으로 채움(kis_missing_days). 11/18 g001 수집이 ~1400/3000 종목만 받아 403870 HPSP 등은
@@ -722,6 +731,8 @@ def _intraday_bars(date_str: str, code: str, kind: str, ticks: int, interval: in
     """Bars from the tick file with a byte-offset cache: a later call parses only the appended prints (10 s polling
     during the session must not re-read 5 MB). Past dates are cached whole; a cache that does not match the file
     (shrunk / header changed) is rebuilt from scratch."""
+    if kind == "tick":
+        return _tick_bars_r009(date_str, code, ticks, all_sessions)   # [2026-12-22] the bot's tick bars (r009)
     tf = tick_file(date_str, code)
     if tf is None:
         return minute_bars_from_10s(date_str, code, interval) if kind == "min" else None
@@ -772,6 +783,137 @@ def _intraday_bars(date_str: str, code: str, kind: str, ticks: int, interval: in
             out.write(json.dumps(payload))
         os.replace(tmp, cache)
     return bars_df, str(tf)
+
+
+# ---------------------------------------------------------------------------
+# [2026-12-22] tick bars exactly like the bot (r009 TickBarBuilder, exchange print number alignment, invalid flag)
+# ---------------------------------------------------------------------------
+TICK_COLUMNS = ["t", "o", "h", "l", "c", "v", "t2", "bad"]
+TICK_BARS_KEEP = 30000          # newest bars kept in the cache / answer (1-tick charts of a busy day: ~80,000 prints)
+TICK_CACHE_VERSION = 1
+_BAR_DT_FIELDS = ("start_ts", "end_ts", "end_recv", "closed_at")
+
+
+def _tick_bar_to_row(b) -> list:
+    import dataclasses
+    return [(getattr(b, f.name).isoformat() if f.name in _BAR_DT_FIELDS and getattr(b, f.name) is not None else getattr(b, f.name))
+            for f in dataclasses.fields(b)]
+
+
+def _tick_bar_from_row(row: list, names: list[str]):
+    from r009_tick_bars import TickBar
+    kw = dict(zip(names, row))
+    for k in _BAR_DT_FIELDS:
+        if kw.get(k) is not None:
+            kw[k] = datetime.fromisoformat(kw[k])
+    return TickBar(**kw)
+
+
+def _builder_to_json(b) -> dict:
+    """TickBarBuilder -> JSON (bars as value lists in TickBar field order, the newest TICK_BARS_KEEP only)"""
+    import dataclasses
+    from r009_tick_bars import TickBar
+    return {"bar_fields": [f.name for f in dataclasses.fields(TickBar)], "code": b.code, "n": b.n,
+            "count_missing": b.count_missing, "count_reliable": b.count_reliable,
+            "bars": [_tick_bar_to_row(x) for x in b.bars[-TICK_BARS_KEEP:]], "stats": dataclasses.asdict(b.stats),
+            "cur": _tick_bar_to_row(b._cur) if b._cur is not None else None, "cur_id": b._cur_id, "last_acml": b._last_acml,
+            "last_k": b._last_k, "unaligned": b._unaligned, "session": b._session}
+
+
+def _builder_from_json(d: dict):
+    import dataclasses
+    from r009_tick_bars import TickBar, TickBarBuilder, TickStats
+    names = d["bar_fields"]
+    if names != [f.name for f in dataclasses.fields(TickBar)]:
+        raise ValueError("TickBar fields changed")      # r009 changed since the cache was written -> rebuild
+    return TickBarBuilder(code=d["code"], n=int(d["n"]), count_missing=d["count_missing"], count_reliable=d["count_reliable"],
+                          bars=[_tick_bar_from_row(r, names) for r in d["bars"]], stats=TickStats(**d["stats"]),
+                          _cur=_tick_bar_from_row(d["cur"], names) if d["cur"] is not None else None, _cur_id=d["cur_id"],
+                          _last_acml=d["last_acml"], _last_k=d["last_k"], _unaligned=d["unaligned"], _session=d["session"])
+
+
+def _hms_plus(hms: str, minutes: int) -> str:
+    t = datetime.strptime(hms, "%H%M%S") + timedelta(minutes=minutes)
+    return t.strftime("%H%M%S") if t.day == 1 else "235959"
+
+
+def _tick_frame_r009(builder, date_str: str, all_sessions: bool) -> pd.DataFrame:
+    """The builder's bars of date_str (+ the unfinished last bar) as t,o,h,l,c,v,t2,bad. Without all_sessions only the bars
+    of the regular session: ending at / after the open, starting before close + 10 min (the closing-auction print)."""
+    bars = [b for b in builder.bars if b.end_ts.strftime("%Y%m%d") == date_str]
+    if builder._cur is not None and builder._cur.end_ts.strftime("%Y%m%d") == date_str:
+        bars.append(builder._cur)
+    if not all_sessions:
+        lo, hi = _regular_hms(date_str)
+        hi = _hms_plus(hi, 10)
+        bars = [b for b in bars if b.end_ts.strftime("%H%M%S") >= lo and b.start_ts.strftime("%H%M%S") < hi]
+    if not bars:
+        return pd.DataFrame(columns=TICK_COLUMNS)
+    return pd.DataFrame({"t": [pd.Timestamp(b.start_ts) for b in bars], "o": [b.open for b in bars], "h": [b.high for b in bars],
+                         "l": [b.low for b in bars], "c": [b.close for b in bars], "v": [b.volume for b in bars],
+                         "t2": [pd.Timestamp(b.end_ts) for b in bars], "bad": [1 if b.invalid else 0 for b in bars]})
+
+
+def _tick_bars_json(df: pd.DataFrame) -> list[list]:
+    return [[_ts(r.t), _num(r.o), _num(r.h), _num(r.l), _num(r.c), _num(r.v), _ts(r.t2), int(r.bad)] for r in df.itertuples()]
+
+
+def _tick_bars_r009(date_str: str, code: str, ticks: int, all_sessions: bool) -> tuple[pd.DataFrame, str] | None:
+    """[2026-12-22] N-tick bars of the g011 file built by r009 TickBarBuilder from every print in file (receive) order - the
+    same bars the bot judges (r013 / r041: boundaries on the exchange print number, missed prints counted, invalid flag).
+    Byte-offset cache of the builder state (runtime/cache/bars/<date>/<code>_r009t<N>.json): a later call feeds only the
+    appended prints. A cache that does not match the file (replaced / shrunk / rewritten / other r009 fields) is rebuilt."""
+    from r009_tick_bars import TickBarBuilder, parse_tick_row
+    tf = tick_file(date_str, code)
+    if tf is None:
+        return None
+    n = max(1, int(ticks))
+    cache = _cache_path(date_str, code, f"r009t{n}")
+    st = tf.stat()
+    size = st.st_size
+    file_id = [st.st_dev, st.st_ino]
+    builder = None
+    with open(tf, "rb") as fb:
+        header = fb.readline().decode("utf-8", "replace")
+        state = None
+        if cache.is_file():
+            with contextlib.suppress(Exception):
+                state = json.loads(cache.read_text(encoding="utf-8"))
+                ok = (state.get("v") == TICK_CACHE_VERSION and state.get("header") == header and state.get("offset", 0) <= size
+                      and state.get("file_id") == file_id and state.get("fingerprint") == _tail_fingerprint(fb, int(state.get("offset", 0))))
+                builder = _builder_from_json(state["builder"]) if ok else None
+        if builder is None:
+            state = None                           # no / stale / unreadable cache: from the first print
+        if state is not None and state.get("offset") == size:
+            return _tick_frame_r009(builder, date_str, all_sessions), f"{tf} (r009, cache)"
+        offset = state["offset"] if state else len(header.encode("utf-8"))
+        # (Codex 1 P2) the fingerprint comes from the bytes read here (one snapshot): the bytes before offset + the new ones
+        fb.seek(max(0, offset - 256))
+        pre = fb.read(offset - max(0, offset - 256))
+        data = fb.read()
+    cut = data.rfind(b"\n")
+    consumed = cut + 1 if cut >= 0 else 0      # an incomplete trailing line waits for the next call
+    fingerprint = hashlib.sha1((pre + data[:consumed])[-256:]).hexdigest()
+    if builder is None:
+        builder = TickBarBuilder(code=code, n=n)
+    cols = next(csv.reader([header]))
+    for fields in csv.reader(io.StringIO(data[:consumed].decode("utf-8", "replace"))):
+        if len(fields) != len(cols):
+            continue                               # torn row (r013 rule)
+        tick = parse_tick_row(dict(zip(cols, fields)))
+        if tick is not None:
+            builder.ingest(tick)
+    if len(builder.bars) > TICK_BARS_KEEP:
+        del builder.bars[:-TICK_BARS_KEEP]
+    with contextlib.suppress(Exception):
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"v": TICK_CACHE_VERSION, "header": header, "offset": offset + consumed, "file_id": file_id,
+                   "fingerprint": fingerprint, "builder": _builder_to_json(builder), "source": str(tf)}
+        fd, tmp = tempfile.mkstemp(prefix=f".{cache.name}.", suffix=".tmp", dir=str(cache.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(json.dumps(payload))
+        os.replace(tmp, cache)
+    return _tick_frame_r009(builder, date_str, all_sessions), f"{tf} (r009)"
 
 
 def _prev_days(date_str: str, max_back: int = 10):
@@ -860,7 +1002,7 @@ def bars(date_str: str, code: str, kind: str, n: int | None = None, interval: in
                         kp = None
                     prev = (kp[0], kp[1]) if kp else None
                 if prev is not None and not prev[0].empty:
-                    warm_rows, warm_date = _bars_json(prev[0].tail(int(warmup))), d
+                    warm_rows, warm_date = (_tick_bars_json if kind == "tick" else _bars_json)(prev[0].tail(int(warmup))), d
                     break
     else:
         return {"ok": False, "error": "kind must be tick|min|day|week|month"}
@@ -884,7 +1026,8 @@ def bars(date_str: str, code: str, kind: str, n: int | None = None, interval: in
     return {"ok": True, "kind": kind, "code": code, "date": date_str, "source": src, **out_name,
             "ticks": ticks if kind == "tick" else None, "interval": interval if kind == "min" else None,
             "sessions": "all" if all_sessions else "+".join(TRADING_SESSIONS),
-            "columns": ["t", "o", "h", "l", "c", "v"], "bars": _bars_json(df), "count": int(len(df)),
+            "columns": TICK_COLUMNS if kind == "tick" else ["t", "o", "h", "l", "c", "v"],
+            "bars": (_tick_bars_json if kind == "tick" else _bars_json)(df), "count": int(len(df)),
             "warm": warm_rows, "warm_date": warm_date, "next_since": next_since,
             "elapsed_ms": int((time.time() - t0) * 1000)}
 

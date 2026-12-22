@@ -1,4 +1,10 @@
 // Update log
+// - [2026-12-22] type=feat (user 2026-12-22: tick mode from the bot's tick file) a symbol with a g011 tick file today (the collector's
+//   40) draws the whole day at once from the bot's N-tick bars (window.api.getTickBars -> r016 `bars --kind tick`: r009 bars, the same
+//   boundaries the bot judges on, invalid bars grey) and refreshes them from its last bar every 5 s (60 s outside 09:00 - 15:40 / while
+//   minimised) - no KIS call for it: the REST back-fill, the 3 s REST catch-up and '이전 틱' run only for symbols without a file (as
+//   before; a code the host has no file for is asked again after 5 minutes). Realtime / REST trades do not roll into file bars (NXT
+//   symbols' KIS trades count KRX + NXT volume, the file KRX only)
 // - [2026-12-21] type=feat (user "반등감시 창 차트를 일반 차트 창과 동일하게") `embed`: the chart window drawn inside another window
 //   (the rebound window's history) - its settings / symbol are kept by the host (embed.setOpts / setCode, not the store's window),
 //   extra bells (the picked alert, embed.alerts), the bar to show (focusT) and the trading days a minute chart loads at least (minDays)
@@ -89,6 +95,7 @@ import { WatchStar } from './ListWindows';
 import { ParamsDialog } from '../components/ParamsDialog';
 import { FloatPop } from '../components/FloatPop';
 import { acmlMismatches, applyTrades, tickBarsFromTrades, TRADE_CAP } from '../../../shared/live';
+import { botTickPollMs, botTickRowsToBars, botTickSince, kstIsoToEpoch, spliceBotTicks } from '../../../shared/botTicks';
 import type { ChartRes, InvestorDay, TicksCursor, TicksRes } from '../../../shared/market';
 import type { TradeTick } from '../../../shared/kis';
 
@@ -148,6 +155,13 @@ const MAX_DAYS = 20;
 const MORE_DAYS = 3;
 const NO_BARS: Bar[] = [];
 const NO_TRADES: TradeTick[] = [];
+/** [2026-12-22] codes the bot's host has no tick file for today (or could not answer): `${code}|${ymd}` -> when to ask again.
+ *  Shared by the windows, so switching symbols back and forth does not start a Python run each time */
+const fileOff = new Map<string, number>();
+const FILE_RETRY_NOFILE_MS = 5 * 60000;
+const FILE_RETRY_ERR_MS = 60000;
+const fileOffNow = (k: string) => (fileOff.get(k) ?? 0) > Date.now();
+type FileTicks = { key: string; mode: 'probe' | 'on' | 'off'; bars: Bar[]; err: string; at: number };
 type Draw = { h: number[]; t: { t1: number; p1: number; t2: number; p2: number }[] };
 
 /** [2026-11-30] `v`, passed on at most every `ms` (the newest value after the wait); a new `key` passes at once */
@@ -431,19 +445,99 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
     const t = setInterval(() => setDay(kstDay()), 60000);
     return () => clearInterval(t);
   }, [kind]);
+
+  // [2026-12-22] the bot's tick file: the whole day's N-tick bars at once, then a refresh from the last bar (r016 `bars --kind tick`)
+  const ymd = day.replace(/-/g, '');
+  const ftKey = `${win.code}|${n}|${ymd}`;
+  const offKey = `${win.code}|${ymd}`;
+  const [ft, setFt] = useState<FileTicks>({ key: '', mode: 'off', bars: NO_BARS, err: '', at: 0 });
+  const minimised = !!win.min;
+  const minRef = useRef(minimised);
+  minRef.current = minimised;
   useEffect(() => {
     if (kind !== 'tick') return;
+    const getTickBars = window.api?.getTickBars;
+    const offState = (err: string): FileTicks => ({ key: ftKey, mode: 'off', bars: NO_BARS, err, at: Date.now() });
+    if (!getTickBars) {
+      setFt(offState(''));
+      return;
+    }
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let held: Bar[] = NO_BARS;
+    let heldGen = '';
+    const later = (ms: number) => (timer = setTimeout(() => void step(), ms));
+    const step = async (): Promise<void> => {
+      const since = held.length ? botTickSince(held) : undefined;
+      let r: Awaited<ReturnType<typeof getTickBars>>;
+      try {
+        r = await getTickBars({ code: win.code, date: ymd, ticks: n, since });
+      } catch (e) {
+        r = { ok: false, error: (e as Error)?.message || String(e) }; // (Codex 1 P2) a rejected call takes the failure path (retried)
+      }
+      if (!alive) return;
+      if (r.ok && r.data) {
+        const fresh = botTickRowsToBars(r.data.columns, r.data.bars);
+        // (Codex 1 P1) a refresh starts with the bar it was asked from, from the same host connection - else the source changed
+        // (another host, the file rewritten): the whole day again instead of mixing two sources
+        if (since && (r.gen !== heldGen || !fresh.length || fresh[0].t !== kstIsoToEpoch(since))) {
+          held = NO_BARS;
+          heldGen = '';
+          return step();
+        }
+        if (!held.length && !fresh.length) {
+          // a file without a regular-session bar yet (before 09:00): the KIS trades meanwhile, the file again in a minute
+          fileOff.set(offKey, Date.now() + FILE_RETRY_ERR_MS);
+          setFt(offState(''));
+          return void later(FILE_RETRY_ERR_MS);
+        }
+        const next = since ? spliceBotTicks(held, fresh, kstIsoToEpoch(since)) : fresh;
+        const changed = next !== held;
+        held = next;
+        heldGen = r.gen || '';
+        fileOff.delete(offKey);
+        setFt((f) => (!changed && f.key === ftKey && f.mode === 'on' && !f.err ? f : { key: ftKey, mode: 'on', bars: held, err: '', at: Date.now() }));
+      } else if (held.length) {
+        setFt((f) => (f.key === ftKey ? { ...f, err: r.error || '갱신 실패' } : f)); // keep the bars, ask again
+      } else {
+        const wait = r.noFile ? FILE_RETRY_NOFILE_MS : FILE_RETRY_ERR_MS;
+        fileOff.set(offKey, Date.now() + wait);
+        setFt(offState(r.noFile || r.offline ? '' : r.error || ''));
+        return void later(wait);
+      }
+      later(botTickPollMs(Date.now(), minRef.current));
+    };
+    const until = fileOff.get(offKey) ?? 0;
+    if (until > Date.now()) {
+      setFt(offState(''));
+      later(until - Date.now());
+    } else {
+      setFt({ key: ftKey, mode: 'probe', bars: NO_BARS, err: '', at: 0 });
+      void step();
+    }
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [kind, ftKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fileOn = kind === 'tick' && ft.key === ftKey && ft.mode === 'on';
+  // the KIS trade path (back-fill, catch-up, 이전 틱): only for a symbol without a file. Before this window's first answer the shared
+  // 'no file' note decides, so a new tick size of a REST symbol does not restart its back-fill
+  const restMode = kind === 'tick' && (ft.key === ftKey ? ft.mode === 'off' : fileOffNow(offKey));
+
+  useEffect(() => {
+    if (!restMode) return;
     const gen = ++fillGen.current;
     cursor.current = null;
     setFill({ busy: true, loaded: 0, done: false, skipped: 0 });
     void loadOlder(fillTarget, gen);
     return () => void fillGen.current++;
-  }, [kind, win.code, day]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [restMode, win.code, day]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // catch up with REST while realtime is not delivering (every 3 s while it is down; every 10 s while it is on but this symbol had no
   // realtime trade for 15 s - a refused subscription), from now back to the newest trade already held
   useEffect(() => {
-    if (kind !== 'tick') return;
+    if (!restMode) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     /** an unfinished catch-up (gap longer than one poll's calls): the next poll continues it before looking at new trades */
@@ -478,7 +572,7 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [kind, win.code, rtOn, mergeTrades]);
+  }, [restMode, win.code, rtOn, mergeTrades]);
 
   // tick chart: the previous trading day's 1-minute bars in front of today's tick bars (KIS has no trade list of earlier days)
   const [prevMin, setPrevMin] = useState<{ key: string; bars: Bar[] }>({ key: '', bars: NO_BARS });
@@ -500,18 +594,22 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
 
   const allBars: Bar[] = useMemo(() => {
     if (kind === 'tick') {
-      const tb = tickBarsFromTrades(trades, n);
-      return prevBars.length ? [...prevBars, ...tb] : tb;
+      // [2026-12-22] the file's bars as they are (no trades rolled in); nothing while the file is still being asked for
+      if (!fileOn && !restMode) return NO_BARS;
+      const tb = fileOn ? ft.bars : tickBarsFromTrades(trades, n);
+      return prevBars.length ? [...prevBars, ...tb] : tb; // (Codex 1 P2) the previous day also while today has no bar yet
     }
     // [2026-11-20] only the data of the current request (another kind's bars must not be drawn with these settings)
     if (res.key !== reqKey) return NO_BARS;
     // trades after the REST fetch time roll into the bars (REST data is newest up to about its fetch time)
     return applyTrades(res.bars, trades, kind, n, res.at - 1000);
-  }, [res, trades, kind, n, prevBars, reqKey]);
+  }, [res, trades, kind, n, prevBars, reqKey, fileOn, restMode, ft.bars]);
   const bars = allBars;   // [2026-11-23] every bar - the bot's operating hours do not limit the HTS chart
 
   // REST and realtime trades must share one accumulated-volume basis, or the same trade is counted twice - shown when it happens
-  const mismatch = useMemo(() => (kind === 'tick' ? acmlMismatches(trades) : 0), [kind, trades]);
+  const mismatch = useMemo(() => (restMode ? acmlMismatches(trades) : 0), [restMode, trades]);
+  const badBars = useMemo(() => (fileOn ? ft.bars.reduce((k, b) => k + (b.bad ? 1 : 0), 0) : 0), [fileOn, ft.bars]);
+  const lastFileT = fileOn && ft.bars.length ? ft.bars[ft.bars.length - 1].t2 ?? ft.bars[ft.bars.length - 1].t : 0;
 
   const saveDraw = (d: Draw) => put({ draw: { ...(o.draw || {}), [win.code]: d } });
   const chartH = Math.max(stacked ? 440 : 200, h);
@@ -623,7 +721,7 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
             지우기
           </button>
         </span>
-        {kind === 'tick' && (
+        {restMode && (
           <button className="mini" disabled={fill.busy || fill.done} onClick={() => void loadOlder(fillTarget, fillGen.current)} title={`오늘 이전 체결을 ${fillTarget.toLocaleString()}건 더 불러옵니다 (30건씩 조회)`}>
             ◀ 이전 틱
           </button>
@@ -633,12 +731,20 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
         </button>
         <span className="muted small">
           {loading ? '불러오는 중…' : err ? '' : `${bars.length.toLocaleString()}봉`}
-          {kind === 'tick'
+          {fileOn
+            ? ` · 봇 틱 파일 (봇 판정과 같은 틱 경계, 마지막 체결 ${new Date(lastFileT + 9 * 3600000).toISOString().slice(11, 19)})` +
+              (badBars ? ` · 회색 ${badBars}봉 = 무효봉 (체결 누락 - 봇은 판정 안 함)` : '') +
+              (prevBars.length ? ' · 이전 거래일은 1분봉' : '') +
+              (ft.err ? ` · ⚠ 갱신 실패: ${ft.err}` : ` · ${minimised ? 60 : botTickPollMs(Date.now(), false) / 1000}초마다 갱신`)
+            : kind === 'tick' && !restMode
+            ? ' · 봇 틱 파일 확인 중…'
+            : kind === 'tick'
             ? ` · ${fill.busy ? `이전 체결 불러오는 중… ${fill.loaded.toLocaleString()}건` : fill.done ? '오늘 첫 체결까지 불러옴' : `이전 체결 ${fill.loaded.toLocaleString()}건 불러옴`}` +
               (fill.skipped ? ` (초당 30건 넘는 ${fill.skipped}개 구간은 일부 누락)` : '') +
               (prevBars.length ? ' · 이전 거래일은 1분봉 (지난 날짜 틱은 KIS 미제공)' : '') +
               (mismatch >= 3 ? ` · ⚠ 실시간·조회 체결 대조 불일치 ${mismatch}건 (중복 가능)` : '') +
-              (rtOn ? ' · 실시간' : ` · 실시간 미연결${rtMsg ? ` (${rtMsg})` : ''} - 3초마다 조회`)
+              (rtOn ? ' · 실시간' : ` · 실시간 미연결${rtMsg ? ` (${rtMsg})` : ''} - 3초마다 조회`) +
+              (ft.key === ftKey && ft.err ? ` · 봇 틱 파일 조회 실패: ${ft.err}` : '')
             : res.note
               ? ` · ${res.note}`
               : ''}
@@ -646,7 +752,7 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
       </div>
       <div className="chart-body" style={stacked ? {overflowY:"auto"} : undefined} ref={bodyRef} onMouseDown={() => panel && setPanel('')}>
         {err && <div className="empty">{err}</div>}
-        {!err && !loading && !bars.length && <div className="empty">{kind === 'tick' ? '체결을 기다리는 중입니다 (거래가 있는 시간에만 쌓입니다).' : '봉이 없습니다.'}</div>}
+        {!err && !loading && !bars.length && <div className="empty">{kind === 'tick' ? (restMode || fileOn ? '체결을 기다리는 중입니다 (거래가 있는 시간에만 쌓입니다).' : '봇 틱 파일을 불러오는 중입니다…') : '봉이 없습니다.'}</div>}
         {bars.length > 0 && (
           <PriceChart
             key={`${chartKey}/${win.code}/${kind}/${n}/${days}/${embed?.viewKey ?? ''}`}

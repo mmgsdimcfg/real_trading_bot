@@ -29,7 +29,7 @@ import { ipcRenderer } from 'electron';
 import type { EdgeModelInfo, PaperStatus, PaperTrade } from '../shared/paper';
 import type { LiveQuote } from '../shared/liveQuote';
 import type { AppStatus, ConditionsDoc, ConfirmRequest, Settings, Snapshot } from '../shared/types';
-import type { MarketQuote, PriceRequest, PriceResponse } from '../shared/price';
+import type { MarketQuote, PriceRequest, PriceResponse, ServerBars } from '../shared/price';
 import type {
   ControlState,
   DoctorReport,
@@ -118,6 +118,9 @@ export const api = {
   /** current price per watched symbol (r003 quote log); upTo = replay cursor of a past day */
   getQuotes: (date: string, upTo?: number | null): Promise<Record<string, LiveQuote>> => ipcRenderer.invoke('quotes:get', date, upTo),
   getQuote: (code: string): Promise<{ ok: boolean; data?: MarketQuote; error?: string; unsupported?: boolean }> => ipcRenderer.invoke('market:quote', code),
+  /** [2026-12-22] (HtsH chart window) the bot's N-tick bars of today's tick file (r016 bars --kind tick); since = refresh from that bar */
+  getTickBars: (req: { code: string; date: string; ticks: number; since?: string }): Promise<{ ok: boolean; data?: ServerBars; gen?: string; error?: string; noFile?: boolean; offline?: boolean }> =>
+    ipcRenderer.invoke('market:tickBars', req),
   onStatus: (cb: (s: AppStatus) => void) => on('status', cb),
   onSnapshot: (cb: (s: Snapshot | null) => void) => on('snapshot', cb),
   onConditions: (cb: (c: ConditionsDoc) => void) => on('conditions', cb),

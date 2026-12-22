@@ -140,6 +140,52 @@ class BarsTests(Base):
         rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7")
         self.assertEqual(out["bars"], full)
 
+    def test_tick_bars_are_the_bots_r009_bars_with_invalid_flag(self):
+        # [2026-12-22] a missed print (exchange count + volume jump) -> the bar holding the gap is invalid, later boundaries stay
+        # on the exchange print number (r009); the answer = r009 TickBarBuilder over the same file
+        import r009_tick_bars as r009
+        lines = self.lines[:]
+        del lines[59:63]                           # prints k = 59..62 never reached the collector (across the 60 / 61 boundary)
+        self.tick_path.write_text("".join(lines), encoding="utf-8")
+        rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "60")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out["columns"], ["t", "o", "h", "l", "c", "v", "t2", "bad"])
+        b = r009.build_tick_bars(r009.iter_tick_file(self.tick_path), CODE, 60)
+        ref = b.bars + ([b._cur] if b._cur is not None else [])
+        self.assertEqual(len(out["bars"]), len(ref))
+        for row, x in zip(out["bars"], ref):
+            self.assertEqual(row, [x.start_ts.isoformat(), x.open, x.high, x.low, x.close, x.volume, x.end_ts.isoformat(), int(x.invalid)])
+        # bar 1 lost its last prints, bar 2 its first ones: both invalid (r009 - a gap inside one bar is not)
+        self.assertEqual([r[7] for r in out["bars"]][:3], [1, 1, 0])
+        # 700 exchange prints / 60: bar 12 is unfinished (prints 661..700) and last
+        self.assertEqual(len(out["bars"]), 12)
+        self.assertTrue((self.root / "cache" / "bars" / DAY / f"{CODE}_r009t60.json").is_file())
+
+    def test_tick_bars_r009_incremental_matches_full_with_torn_lines(self):
+        full = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7")[1]["bars"]
+        (self.root / "cache" / "bars" / DAY / f"{CODE}_r009t7.json").unlink()
+        for cut in (1, 8, 9, 300, 301, 650, len(self.lines)):
+            torn = self.lines[cut][:15] if cut < len(self.lines) else ""
+            self.tick_path.write_text("".join(self.lines[:cut]) + torn, encoding="utf-8")
+            rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7")
+            self.assertEqual(rc, 0, out)
+        self.assertEqual(out["bars"], full)
+        rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7", "--since-ts", full[-3][0])
+        self.assertEqual(out["bars"], full[-3:])
+        self.assertTrue(out["source"].endswith("(r009, cache)"))
+        # a shorter rewritten file is rebuilt from its first print, not continued from the old builder
+        self.tick_path.write_text("".join(self.lines[:200]), encoding="utf-8")
+        rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7")
+        self.assertEqual(len(out["bars"]), 29)                       # 199 prints -> 28 full bars + 3 prints
+        self.assertEqual(out["bars"][:28], full[:28])
+
+    def test_tick_bars_regular_session_only_unless_all_sessions(self):
+        self.tick_path.write_text("".join(_tick_lines(DAY, 120, start=(8, 56, 0))), encoding="utf-8")   # 08:56 ~ 09:09
+        rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "30")
+        self.assertTrue(all(r[6] >= "2026-11-05T09:00:00" for r in out["bars"]), out["bars"])
+        rc, out_all = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "30", "--all-sessions")
+        self.assertLess(out_all["bars"][0][0], "2026-11-05T09:00:00")
+
     def test_v1_file_without_session_column_and_all_sessions(self):
         lines = _tick_lines(DAY, 50, start=(8, 30, 0), with_session=False) + _tick_lines(DAY, 50, start=(9, 0, 0), with_session=False)[1:]
         self.tick_path.write_text("".join(lines), encoding="utf-8")

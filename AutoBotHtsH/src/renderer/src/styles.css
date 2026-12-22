@@ -406,6 +406,10 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-up-line { stroke: var(--up); stroke-width: 1; fill: none; }
 .pc-dn-line { stroke: var(--down); stroke-width: 1; fill: none; }
 .pc-up-line.ohlc, .pc-dn-line.ohlc { stroke-width: 1.4; }
+/* [2026-12-22] invalid tick bars of the bot's file (r009: prints missed across the boundary) */
+.pc-bad { fill: var(--text-3); opacity: 0.55; stroke: none; }
+.pc-bad-line { stroke: var(--text-3); stroke-width: 1; fill: none; opacity: 0.8; }
+.pc-bad-line.ohlc { stroke-width: 1.4; }
 .pc-close-line { stroke: var(--accent); stroke-width: 1.6; fill: none; }
 .pc-today { fill: var(--accent); opacity: 0.08; }
 .pc-pos { stroke: var(--st-hold); stroke-dasharray: 6 4; }
