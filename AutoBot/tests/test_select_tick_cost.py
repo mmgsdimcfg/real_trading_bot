@@ -44,7 +44,7 @@ class _CfgPatch:
 
 class TestDefaults(unittest.TestCase):
     def test_r001_defaults(self):
-        self.assertEqual(cfg.VWAP_SELECT_MAX_TICK_PCT, 0.13)
+        self.assertEqual(cfg.VWAP_SELECT_MAX_TICK_PCT, 0.07)   # [2026-12-22] (user, combo-rules-20261222) 0.13 -> 0.07
         self.assertEqual(cfg.RULE_SELECT_MAX_TICK_PCT, 0.13)
 
 

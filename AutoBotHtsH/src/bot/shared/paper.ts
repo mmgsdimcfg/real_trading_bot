@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-22] type=feat owner=claude - (user "1+2 진행하자") VWAP "가상 · 실제 주문 한도" 에 VWAP_LIVE_MAX_TICK_PCT (server r001,
+ *   r016 0..1, 기본 0.07, 0 = 끔): 1틱이 가격의 이 % 이상인 종목은 VWAP · VRM 실제 매수 안 함 (r003)
  * - [2026-12-18] type=change owner=copilot - (user) limitRangeFor: VWAP live 동시 보유 1..20 (server r016 VWAP_LIVE_RANGES), 하루 횟수 1..50;
  *   Edge AI live keeps 1..5 / 1..20
  * - [2026-12-12] type=feat - (user) Edge AI paper fixed tp / sl (server r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT, default +6 / -3.5):
@@ -917,6 +919,8 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_LIVE_MAX_ENTRIES_PER_DAY', '실제 하루 매수 횟수'],
         ['VWAP_LIVE_DAILY_LOSS_KRW', '실제 하루 손실 한도 (원) - 닿으면 그날 신규 매수 중단'],
         ['VWAP_LIVE_UNFILLED_CANCEL_SECONDS', '매수 미체결 잔량 취소까지 (초)'],
+        // [2026-12-22] (user "1+2 진행하자") r001 VWAP_LIVE_MAX_TICK_PCT - r003 checks it before the VWAP / VRM real buy
+        ['VWAP_LIVE_MAX_TICK_PCT', '실제 매수 호가 비용 상한 (%) - 1틱이 가격의 이 값 이상인 종목은 VWAP · VRM 실제 매수 안 함 (0 = 끔)'],
         ['VWAP_PAPER_ORDER_KRW', '가상 1회 매수 금액 상한 (원)'],
         ['VWAP_PAPER_DAILY_LOSS_KRW', '가상 하루 손실 한도 (원) - 닿으면 그날 신규 가상 매수 중단'],
       ],

@@ -53,6 +53,10 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 2026-12-22) VWAP_LIVE_RANGES 에 VWAP_LIVE_MAX_TICK_PCT (0..1, 0 = 끔) - VWAP · VRM 실매수 호가 비용 상한 (r003)
+    impact: control (set 검증만)
+    compatibility: backward-compatible
 - [2026-12-21] type=feat owner=claude
     summary: 사용자 결정 ("VRM 탭 고정") - watchlist get selection.vrm (VRM 탭 = r031 include.vrm), targets apply 가 VRM_TARGET_CODES 도
       저장 (빈 목록 허용 = 감시목록 전체), targets_on_day TARGET_KEYS 에 VRM.
@@ -815,6 +819,8 @@ VWAP_LIVE_RANGES = {
     "VWAP_LIVE_MAX_ENTRIES_PER_DAY": (1, 50),   # [2026-12-18] user: 20 -> 50 (Edge AI live stays 1..20)
     "VWAP_LIVE_DAILY_LOSS_KRW": (1_000, 1_000_000),
     "VWAP_LIVE_UNFILLED_CANCEL_SECONDS": (5, 300),
+    # [2026-12-22] (user) the VWAP / VRM live buy's tick cost cap % (r003 side_tick_over), 0 = off
+    "VWAP_LIVE_MAX_TICK_PCT": (0.0, 1.0),
     "VWAP_TRADE_TP_PCT": (0.0, 30.0),
     "VWAP_TRADE_SL_PCT": (0.0, 30.0),
     "VWAP_TRADE_HORIZON_MIN": (0, 720),

@@ -1,5 +1,5 @@
 {
-  "_comment": "Test-only: the r001 values before 2026-12-19 (overrides moved to defaults). _test_env.py loads this file as the live overrides so the test fixtures keep the premises they were written for. Shipped defaults: r001_define_config.py.",
+  "_comment": "Test-only: the r001 values before 2026-12-19 (overrides moved to defaults). _test_env.py loads this file as the live overrides so the test fixtures keep the premises they were written for. Shipped defaults: r001_define_config.py. [2026-12-22] + VWAP_LIVE_MAX_TICK_PCT 0.0: the fixtures were written before the VWAP / VRM live tick cost cap (their prices sit over it); the cap itself: test_20261222_vwap_live_tick_cap.py.",
   "overrides": {
     "AUTO_SELL_MODE": "stop_only",
     "DAILY_LOSS_LIMIT_KRW": 150000,
@@ -35,6 +35,7 @@
     "VWAP_LIVE_DAILY_LOSS_KRW": 10000,
     "VWAP_LIVE_MAX_ENTRIES_PER_DAY": 1,
     "VWAP_LIVE_MAX_POSITIONS": 1,
+    "VWAP_LIVE_MAX_TICK_PCT": 0.0,
     "VWAP_LIVE_ORDER_KRW": 100000,
     "VWAP_REBOUND_ENTRY": false,
     "VWAP_TRADE_HORIZON_MIN": 300,

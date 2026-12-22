@@ -711,7 +711,8 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   보냄), 상태줄에 표시가 이전 호스트 기준임을 알린다. 서버 변경 없음.
   한도: `VWAP_LIVE_ORDER_KRW`(10,000..1,000,000) / `VWAP_LIVE_MAX_POSITIONS`(1..20, 2026-12-18 사용자 결정 5 -> 20; 규칙 매매와 함께 세는
   `MAX_OPEN_POSITIONS` 도 VWAP 매수를 막는다) / `VWAP_LIVE_MAX_ENTRIES_PER_DAY`(1..50, 2026-12-18 20 -> 50) /
-  `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
+  `VWAP_LIVE_DAILY_LOSS_KRW`(1,000..1,000,000) / `VWAP_LIVE_UNFILLED_CANCEL_SECONDS`(5..300) / `VWAP_LIVE_MAX_TICK_PCT`(float %, 0..1,
+  2026-12-22 신설 기본 0.07, 0 = 끔 - 아래 "VWAP · VRM 실매수 호가 비용 상한"). 청산값 `VWAP_TRADE_TP_PCT` / `VWAP_TRADE_SL_PCT`
   (0.1..30) / `VWAP_TRADE_HORIZON_MIN`(1..400). 범위를 벗어난 `set` 은 `out of range (lo..hi)` 로 거부.
 - (2026-12-03) VWAP 지정가 대기 매수: `VWAP_ENTRY_LIMIT_OFFSET_PCT`(float %, 0..3, 기본 0 = 종전대로 바로 매수) /
   `VWAP_ENTRY_LIMIT_WAIT_MIN`(float 분, 1..60, 기본 10). 0 보다 크면 매수 지정가 = 신호 시점 현재가 x (1 - %) 호가 단위 내림.
@@ -1125,3 +1126,17 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 - min / day 응답은 그대로. AutoBotH 는 tick 을 묻지 않음 (틱 파일 직접 읽음). 쓰는 앱: AutoBotHtsH 1.1.97_001 차트 창 틱 모드
   (`market:tickBars`, 파일 없음 = "tick bars need the tick collector" 오류 -> 기존 KIS 체결 방식).
 - Pi: 이 r017 로 동기화 전에는 예전 6열 응답 - 앱은 t2 / bad 없이 그린다 (경계는 예전 방식).
+
+## VWAP · VRM 실매수 호가 비용 상한 (2026-12-22, 사용자 "1+2 진행하자. 실전주문은 유지하자")
+
+- r001 `VWAP_LIVE_MAX_TICK_PCT` (float %, 기본 0.07, r016 `VWAP_LIVE_RANGES` 0..1, 0 = 끔). r003 는 1틱 / 가격 % 가 이 값 이상인 종목을
+  VWAP 실매수 · VRM 실매수 (VWAP 실전 장부 공유) 하지 않는다 (r011 `tick_cost_over`, `EDGE_MAX_TICK_PCT` 와 같은 판정). 세 곳:
+  VWAP 신규 매수 평가 전 (로그 `신규 매수 평가 안 함 | 호가 비용 x% >= 상한 y%`, 종목당 1시간 1회, 판정 기록 없음), VRM 실주문 직전
+  (VRM 판정 기록 `live_refused` 이유 `호가 비용 x% >= 상한 y% (VWAP_LIVE_MAX_TICK_PCT)` - 예약 전이라 하루 횟수 무변경),
+  `place_buy_order` 실제 주문가 (매도1호가) 기준 (하루 매수 횟수 세기 전, 로그 `매수 안 함 | 호가 비용 ...`).
+  보유분 청산 · 규칙 매매 · Edge AI 는 무변경. r003 재시작 후 적용. 롤백: `r016 set VWAP_LIVE_MAX_TICK_PCT=0`.
+- 같은 날 `VWAP_SELECT_MAX_TICK_PCT` (g060 VWAP 선별) 기본 0.13 -> 0.07. 구성 방식 `ranking` (r031 method_targets) 에서는 VWAP / VRM 목록이
+  스캔 순위라 이 선별 상한이 쓰이지 않아 실매수 직전 상한을 따로 둔다. 하루 매수 상한 `VWAP_LIVE_MAX_ENTRIES_PER_DAY` 는 그대로 (사용자 "40 유지").
+- 근거: 118일 x 상위 200 종목 1분봉 백테스트 (runtime/data/sim/combo_rules_20261222) - 호가 <= 0.07% 만 두 기간 모두 건당 +0.05 ~ +0.09%p
+  (무작위 진입에서도 같음 = 비용 효과). 손실을 줄일 뿐 수익화 근거는 아님.
+- 앱 (AutoBotHtsH 1.1.97_003): 매매 방식 설정 VWAP "가상 · 실제 주문 한도" 에 `VWAP_LIVE_MAX_TICK_PCT` 한 줄. 응답 형식 변경 없음.

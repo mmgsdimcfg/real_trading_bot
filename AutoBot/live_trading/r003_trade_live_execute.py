@@ -21,6 +21,13 @@ Update log format (append only):
 
 Update log:
 - [2026-12-22] type=feat owner=claude
+    summary: (사용자 2026-12-22 "1+2 진행하자. 실전주문은 유지하자", combo-rules-20261222) VWAP · VRM 실매수 호가 비용 상한 - side_tick_over
+      (r001 VWAP_LIVE_MAX_TICK_PCT 0.07, 1틱 / 가격 % >= 값이면 매수 안 함, r011 tick_cost_over). 세 곳: VWAP 신규 매수 평가 전 (1주 가격 >
+      1회 한도 검사 옆, 로그 1시간 1회), VRM 실주문 직전 (live_refused - 예약 전이라 횟수 무변경), place_buy_order 주문가 기준 (하루 횟수
+      세기 전). 하루 매수 상한 40 그대로 (사용자 "40 유지").
+    impact: live (r003 재시작 후 VWAP · VRM 새 실매수만 줄어듦 - 보유분 청산 · 규칙 · Edge 무변경)
+    compatibility: breaking (매수 대상 축소). 롤백: r016 set VWAP_LIVE_MAX_TICK_PCT=0
+- [2026-12-22] type=feat owner=claude
     summary: (사용자 결정, 바로 실전) VWAP 60틱 판정 (r001 VWAP_BAR_BASIS "60t") - _edge_live_try_buy 의 "판정한 봉" 키를 정규장 VWAP 은
       마지막 완성 60틱봉으로 (새 틱봉마다 다시 판정, 판정 기록 봉 HH:MM:SS). VWAP / VRM 이 60틱이면 g011 자동 기동 조건에 포함.
     impact: live (r003 재시작 후 VWAP 실전 판정 빈도 / 기준) - 주문 경로 · 한도 무변경
@@ -7951,6 +7958,13 @@ class TradingAPI:
             if qty <= 0:
                 log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 1주 가격 {cross_price:,.0f} > 상한 {_sp.order_krw:,.0f}")
                 return False
+            # [2026-12-22] (user) the VWAP live book's tick cost cap once more at the price the order carries (the callers check the
+            # signal price: a best ask over a tick band edge, e.g. 19,990 -> 20,000, is caught here) - before the day's count
+            _tick = side_tick_over(strategy, cross_price)
+            if _tick is not None:
+                log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 호가 비용 {_tick[0]:.3f}% >= 상한 {_tick[1]:g}% "
+                    f"(주문가 {cross_price:,}, VWAP_LIVE_MAX_TICK_PCT)")
+                return False
             _eday = r023.edge_day(self._fills, now.strftime("%Y%m%d"), strategy)
             _eday["entries"] = int(_eday.get("entries", 0)) + 1     # counted before the order: an unknown answer keeps the slot
             if not self._save_fills(now):
@@ -8668,6 +8682,30 @@ def side_share_over_cap(strategy: str, price) -> float | None:
     return cap if p > cap else None
 
 
+def side_tick_over(strategy: str, price) -> tuple[float, float] | None:
+    """[2026-12-22] (user 2026-12-22 "1+2 진행하자", combo-rules-20261222) the VWAP live book's tick cost cap (r001
+    VWAP_LIVE_MAX_TICK_PCT, read when called): (tick %, cap %) when one tick at price is cap % of the price or more
+    (r011.tick_cost_over, the same at-or-over test as EDGE_MAX_TICK_PCT / g060) - such a VWAP / VRM real buy is not made.
+    None = under the cap / off (0) / not VWAP / no or bad price or cap."""
+    if strategy != r023.VWAP:
+        return None
+    import math
+    import r001_define_config as _c
+    try:
+        from r011_edge_ai import tick_cost_over
+    except Exception:   # never raised into the order paths: both callers' fund check (the same import) refuses the buy then
+        return None
+    try:
+        cap = float(getattr(_c, "VWAP_LIVE_MAX_TICK_PCT", 0.0) or 0.0)
+        p = float(price)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(cap) and math.isfinite(p) and cap > 0 and p > 0):
+        return None
+    pct = tick_cost_over(p, cap)
+    return (float(pct), cap) if pct is not None else None
+
+
 def _vwap_nxt_pre_now(strategy: str, now: datetime, nxt_tradeable: bool) -> bool:
     """[2026-11-30] a VWAP live buy / exit of this symbol runs in the NXT pre-market now: VWAP strategy, NXT trading on, morning NXT
     session, NXT symbol, r001 VWAP_LIVE_NXT_PRE (r005 vwap_nxt_pre_session) - [2026-12-04] VWAP_NXT_TRADING"""
@@ -8943,6 +8981,9 @@ def _vrm_live_try_buy(api: TradingAPI, vrm_live: dict, vrm_runner, code: str, na
     _cap = side_share_over_cap(strategy, price)
     if _cap is not None:
         return _done("live_refused", f"1주 가격 {float(price):,.0f}원 > 1회 한도 {_cap:,.0f}원")
+    _tick = side_tick_over(strategy, price)       # [2026-12-22] (user) the VWAP live book's tick cost cap
+    if _tick is not None:
+        return _done("live_refused", f"호가 비용 {_tick[0]:.3f}% >= 상한 {_tick[1]:g}% (VWAP_LIVE_MAX_TICK_PCT)")
     why = api.edge_live_block_reason(norm, current_dt, strategy)
     if why:
         return _done("live_refused", f"VWAP 실전 한도 / 상태: {why}")
@@ -9307,6 +9348,11 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
     if _cap is not None:                          # [2026-12-03] (user) one share costs more than the per-order cap: never buyable
         _edge_note(api, norm, "over_cap", f"{_sp.tag} {symbol_label} | 신규 매수 평가 안 함 | 1주 가격 {float(price):,.0f}원 > "
                                           f"1회 한도 {_cap:,.0f}원", 3600.0)
+        return False
+    _tick = side_tick_over(strategy, price)
+    if _tick is not None:                         # [2026-12-22] (user) one tick costs VWAP_LIVE_MAX_TICK_PCT % or more: no real buy
+        _edge_note(api, norm, "tick_cost", f"{_sp.tag} {symbol_label} | 신규 매수 평가 안 함 | 호가 비용 {_tick[0]:.3f}% >= "
+                                           f"상한 {_tick[1]:g}% (VWAP_LIVE_MAX_TICK_PCT)", 3600.0)
         return False
     why = api.edge_live_block_reason(norm, current_dt, strategy)
     # [2026-12-14] STOPPED_OUT_TODAY is one symbol's reason, not a stop of the method's new buys (it was written as "신규 매수

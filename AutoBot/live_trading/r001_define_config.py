@@ -1,6 +1,15 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-22] type=feat owner=claude
+#     summary: (사용자 2026-12-22 "1+2 진행하자. 실전주문은 유지하자", combo-rules-20261222) VWAP · VRM 실제 매수 호가 비용 상한 신설 -
+#       VWAP_LIVE_MAX_TICK_PCT = 0.07: 1틱 / 가격 % 가 이 값 이상이면 VWAP 실매수 · VRM 실매수 (VWAP 실전 장부 공유) 안 함 (r003 세 곳,
+#       0 = 끔). 구성 방식 ranking 에서는 VWAP / VRM 목록이 스캔 순위라 선별 상한이 적용되지 않아 매수 직전에 건다.
+#       + VWAP_SELECT_MAX_TICK_PCT 0.13 -> 0.07 (g060 VWAP 선별, split 구성에서 쓰임). 하루 매수 상한은 그대로 (사용자 "40 유지").
+#       근거: 118일 x 상위 200 종목 1분봉 백테스트 - 호가 <= 0.07% 만 두 기간 모두 건당 +0.05 ~ +0.09%p (무작위 진입도 같음 = 비용 효과,
+#       손실 축소일 뿐 수익화 아님). runtime/data/sim/combo_rules_20261222. 2026-12-22 VWAP / VRM 목록 40 중 0.07% 이하 9.
+#     impact: live (r003 재시작 후 VWAP · VRM 새 실매수부터, 보유분 청산 무변경). 선별 상한은 다음 g060 선별부터
+#     compatibility: breaking (매수 대상 축소). 롤백: r016 set VWAP_LIVE_MAX_TICK_PCT=0 VWAP_SELECT_MAX_TICK_PCT=0.13
 # - [2026-12-20] type=feat owner=claude
 #     summary: (사용자 "VWAP 회복 모멘텀 실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) VRM_MODE 에 "live" 추가 - 값은 무변경
 #       (기본 "paper", VRM_ENABLED False). live = VWAP 실전 장부 · 한도 · 청산으로 실주문 (r003 _vrm_live_try_buy)
@@ -1049,7 +1058,8 @@ SELECT_ABOVE_MA200 = True
 # [2026-12-20] (user) selection-time tick cost filter: the close of the selection day where one tick is this % of the price or more
 # is not selected, the next ranked symbol takes its place (g060 VWAP list / g002 s1 rule Select). 0 = off. Same measure as
 # EDGE_MAX_TICK_PCT (r011.tick_cost_over, at or over = out). Basis: .ai-handoff/buy-signal-3way-20261220.md
-VWAP_SELECT_MAX_TICK_PCT = 0.13
+# [2026-12-22] (user, combo-rules-20261222) VWAP 0.13 -> 0.07 (the live buys of VWAP / VRM have VWAP_LIVE_MAX_TICK_PCT too)
+VWAP_SELECT_MAX_TICK_PCT = 0.07
 RULE_SELECT_MAX_TICK_PCT = 0.13
 SCAN_PICKS_PREFIX_TEMPLATE = "_{date}_picks.txt"
 
@@ -1969,6 +1979,9 @@ VWAP_LIVE_MAX_POSITIONS = 5            # VWAP 동시 보유 종목 수 (미체�
 VWAP_LIVE_MAX_ENTRIES_PER_DAY = 10     # 하루 매수 횟수
 VWAP_LIVE_DAILY_LOSS_KRW = 100_000     # 그날 VWAP 실현 손실(비용 포함)이 이 금액에 닿으면 신규 매수 중단
 VWAP_LIVE_UNFILLED_CANCEL_SECONDS = 20  # 매수 주문이 이 시간 안에 다 체결되지 않으면 잔량 취소
+# [2026-12-22] (사용자, combo-rules-20261222) 실제 매수 호가 비용 상한 % - 1틱 / 가격 % 가 이 값 이상인 종목은 VWAP · VRM 실매수 안 함
+#   (r011 tick_cost_over, EDGE_MAX_TICK_PCT 와 같은 판정). 구성 방식과 무관하게 매수 직전에 본다. 0 = 끔. 롤백: 0
+VWAP_LIVE_MAX_TICK_PCT = 0.07
 # [2026-12-03] 사용자 결정 - 14:50 -> 14:30 (모의 매매도 VWAP_TRADE_ENTRY_END 14:30). g060 시뮬레이션(지금 실전 신호, 2026-07~12):
 #   14시대 진입이 1분봉 73건 평균 -0.49% / 틱 26건 -0.91% 로 가장 나빴다(15:20 마감 청산까지 시간이 짧음). 시가 갭 2% 이상
 #   (VWAP_TRADE_MIN_OPEN_GAP_PCT, r016)과 함께 14:00 마감이면 신호당 평균 -0.38% -> -0.17%(1분봉) / -0.40% -> -0.12%(틱) - 손실을 줄일 뿐

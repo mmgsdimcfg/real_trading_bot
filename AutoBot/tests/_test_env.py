@@ -10,6 +10,8 @@ Imported by test_000_env.py (the first module `python -m unittest discover -s te
    [2026-12-19] Instead of "off", the overrides file is _pinned_values_pre_20261219.json: the 43 r001 values from before the
    user moved the app's overrides into the r001 defaults (RULE_TRADE_VARIANT normal, DAY_CLOSE_ENABLED True, chase guard on, ...).
    The fixtures here were written for those values. Tests of the shipped defaults read r001 source (shipped_default below).
+   [2026-12-22] + VWAP_LIVE_MAX_TICK_PCT 0.0 (the VWAP / VRM live tick cost cap off): the fixtures' prices (10,000, 50,000 ...) sit
+   over the shipped 0.07 %; the cap is tested with its own values in test_20261222_vwap_live_tick_cap.py.
 2. stdout / stderr in UTF-8. With the output piped, Windows Python uses the ANSI code page (cp1252 here) and a Korean print raises
    UnicodeEncodeError inside the code under test (g007 send_text).
 """
