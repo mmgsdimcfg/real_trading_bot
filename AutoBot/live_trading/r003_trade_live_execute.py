@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 결정, 바로 실전) VWAP 60틱 판정 (r001 VWAP_BAR_BASIS "60t") - _edge_live_try_buy 의 "판정한 봉" 키를 정규장 VWAP 은
+      마지막 완성 60틱봉으로 (새 틱봉마다 다시 판정, 판정 기록 봉 HH:MM:SS). VWAP / VRM 이 60틱이면 g011 자동 기동 조건에 포함.
+    impact: live (r003 재시작 후 VWAP 실전 판정 빈도 / 기준) - 주문 경로 · 한도 무변경
+    compatibility: backward-compatible ("1m" 이면 종전)
 - [2026-12-21] type=feat owner=claude
     summary: 사용자 요청 09:30 재평가 - r001 OPEN_REEVAL_AT 에 r040 을 스레드로 실행 (멀티 시세 intstock_multprice), 결과 대상 목록을
       재시작 없이 적용 (_METHOD_TARGETS + 가상 러너 targets, 사용자 결정 "재시작 없이 다시 읽기"). 그날 이미 실행했으면(open_reeval.json)
@@ -4046,12 +4051,23 @@ def _tick_collector_until(now: datetime) -> datetime:
     return now.replace(hour=hh, minute=mm, second=0, microsecond=0)
 
 
+def _tick_basis_in_use() -> bool:
+    """[2026-12-22] the VWAP trade or VRM judges on 60-tick bars (r041): the tick collector is needed for them too"""
+    try:
+        import r001_define_config as _cfg_tb
+        import r041_tick_basis as _r041
+        return any(_r041.basis_of(_cfg_tb, k) == _r041.BASIS_60T for k in ("VWAP_BAR_BASIS", "VRM_BAR_BASIS"))
+    except Exception:
+        return False
+
+
 def _supervise_tick_collector(now: datetime, codes: list[str], held: list[str] | None = None) -> None:
     """Start g011 if it is not running (rate-limited), then warn when tick files stop updating in the regular session.
     Never raises - the tick feed is optional for the loop (the triple trigger itself fails closed without it)."""
     if not TICK_COLLECTOR_AUTOSTART:
         return
-    if str(TICK_TRIGGER_MODE).lower() != "live" and str(ENTRY_TRIGGER_MODE).lower() != "triple":
+    if (str(TICK_TRIGGER_MODE).lower() != "live" and str(ENTRY_TRIGGER_MODE).lower() != "triple"
+            and not _tick_basis_in_use()):
         return
     st = _TICK_COLLECTOR_STATE
     try:
@@ -6224,6 +6240,7 @@ class TradingAPI:
         code = str(kwargs.get("pdno") or "").zfill(6)
         _strategy = str(self.__dict__.pop("_order_strategy", "") or "")   # [2026-11-25] set by the caller for this one order
         _deadline = self.__dict__.pop("_order_deadline", None)   # [2026-12-20] a signal's last moment (VRM), None = no limit
+        _guard = self.__dict__.pop("_order_guard", None)         # [2026-12-22] a signal's own check (VRM 60-tick bar), None = none
         if not getattr(self, "stopping", False) and _stop_requested():
             self.stopping = True                  # a stop that arrived during the turn: no further order (A1)
         if (getattr(self, "stopping", False) or getattr(self, "holds_all", False)
@@ -6266,7 +6283,22 @@ class TradingAPI:
                 self._submit_intents.pop(iid, None)
                 log(f"  [ORDER BLOCK ] {_sym_label(code)} | r003 종료 요청 - 주문하지 않음")
                 return dict(_ORDER_BLOCKED)
-            # [2026-12-20] (Codex VRM live review 2) the record's save took the signal's last moment: not sent (a definite refusal)
+            # [2026-12-22] (Codex 60t P0) the signal's own check (VRM: its 60-tick bar is still the newest) - BEFORE the deadline
+            # check below, so the time it takes (a tick file read) is inside the deadline (Codex re-review P0)
+            _g = _order_guard_why(_guard) if _guard is not None else None
+            if _g:
+                self._submit_intents.pop(iid, None)
+                self.save_order_holds_if_changed(datetime.now().strftime("%Y%m%d"))
+                log(f"  [ORDER BLOCK ] {_sym_label(code)} | {_g} - 주문하지 않음")
+                return dict(_ORDER_DEADLINE)
+            if _guard is not None and _stop_requested():   # (Codex 60t re-review 4 P0) a stop that arrived during the guard's read
+                self.stopping = True
+                self._submit_intents.pop(iid, None)
+                self.save_order_holds_if_changed(datetime.now().strftime("%Y%m%d"))
+                log(f"  [ORDER BLOCK ] {_sym_label(code)} | r003 종료 요청 - 주문하지 않음")
+                return dict(_ORDER_BLOCKED)
+            # [2026-12-20] (Codex VRM live review 2) the record's save took the signal's last moment: not sent (a definite refusal);
+            # the last check before dsf.order_cash
             if isinstance(_deadline, datetime) and _wall_now() >= _deadline:
                 self._submit_intents.pop(iid, None)
                 self.save_order_holds_if_changed(datetime.now().strftime("%Y%m%d"))
@@ -7837,7 +7869,7 @@ class TradingAPI:
             log(f"  [BUY ERROR   ] {_sym_label(code)} | {exc}")
             return None
 
-    def place_buy_order(self, code: str, price: float, qty: int, now: datetime, nxt_tradeable: bool, session: str, buy_detail: str = "", code_name: str = "", pyramid: bool = False, strategy: str = "", deadline: datetime | None = None) -> bool:
+    def place_buy_order(self, code: str, price: float, qty: int, now: datetime, nxt_tradeable: bool, session: str, buy_detail: str = "", code_name: str = "", pyramid: bool = False, strategy: str = "", deadline: datetime | None = None, guard=None) -> bool:
         """strategy "edge" ([2026-11-25] Edge AI live): one limit order at the best ask on KRX, at most EDGE_LIVE_ORDER_KRW at that
         price, no split and no reprice; the limits are checked once more here and the day's entry is on disk before the order."""
         norm_code = str(code).zfill(6)
@@ -7933,10 +7965,18 @@ class TradingAPI:
             # checked here, right before the broker call (None = no such limit: every other caller)
             if not _closed and deadline is not None and _wall_now() >= deadline:
                 _closed = f"SIGNAL_DEADLINE_신호 기한 {deadline:%H:%M:%S}"
+            # [2026-12-22] (Codex 60t P0) guard(): None = the signal still holds (VRM 60-tick: its bar is still the newest)
+            if not _closed and guard is not None:
+                _g = _order_guard_why(guard)
+                if _g:
+                    _closed = f"SIGNAL_STALE_{_g}"
             if _closed:   # [Codex 9th] the lookups / the save ran past the entry window
                 _eday["entries"] = max(0, int(_eday.get("entries", 0)) - 1)
                 self._save_fills(now)
-                log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 신규 매수 마감 {_closed.rsplit('_', 1)[-1]} 지남")
+                if _closed.startswith("SIGNAL_STALE_"):
+                    log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | {_closed[len('SIGNAL_STALE_'):]}")
+                else:
+                    log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 신규 매수 마감 {_closed.rsplit('_', 1)[-1]} 지남")
                 return False
             legs_spec = [("edge", qty)]
         elif pyramid or not ENABLE_BUY_SPLIT_MARKET_LIMIT or qty < 2:
@@ -7971,11 +8011,13 @@ class TradingAPI:
 
             self._order_strategy = strategy
             self._order_deadline = deadline       # [2026-12-20] (Codex VRM live review 2) checked again right before the broker call
+            self._order_guard = guard             # [2026-12-22] (Codex 60t P0) as the deadline
             try:
                 order_result = self._submit_buy_order_cash(code, leg_qty, ord_dvsn, ord_unpr, exchange, log_price)
             finally:
                 self._order_strategy = ""
                 self._order_deadline = None
+                self._order_guard = None
             if order_result is None:
                 _answer_unknown = True
                 continue
@@ -8229,6 +8271,18 @@ class TradingAPI:
 def _wall_now() -> datetime:
     """the wall clock (the turn's current_dt is the turn's start; tests replace this)"""
     return datetime.now()
+
+
+def _order_guard_why(guard) -> str | None:
+    """[2026-12-22] (Codex 60t P0) a signal's own pre-order check: None = send; a reason = do not send. A guard that raises or
+    gives a non-string = do not send (fail-closed)."""
+    try:
+        why = guard()
+    except Exception as exc:
+        return f"신호 확인 오류 ({type(exc).__name__})"
+    if why is None:
+        return None
+    return str(why) or "신호 확인 실패"
 
 
 def _edge_live_config_ok() -> tuple[bool, str]:
@@ -8924,6 +8978,16 @@ def _vrm_live_try_buy(api: TradingAPI, vrm_live: dict, vrm_runner, code: str, na
         traded_today.discard(norm)
         api.live_state["traded_today"] = traded_today
         return _done("live_late", f"조건 확인 중 신호 기한 {_deadline:%H:%M:%S} 지남")
+
+    # [2026-12-22] (Codex 60t P0) a 60-tick signal: a newer completed bar during the checks / the order = not sent
+    def _vrm_guard() -> str | None:
+        return vrm_runner.signal_current(norm, sig, _wall_now())
+
+    _stale = _vrm_guard()
+    if _stale:
+        traded_today.discard(norm)
+        api.live_state["traded_today"] = traded_today
+        return _done("live_late", f"조건 확인 중 {_stale}")
     # (Codex live review 1) counted and written BEFORE the order: a crash / lost answer never frees a buy of the day
     if not vrm_runner.live_reserve(norm, _wall_now(), sig):
         traded_today.discard(norm)
@@ -8932,7 +8996,7 @@ def _vrm_live_try_buy(api: TradingAPI, vrm_live: dict, vrm_runner, code: str, na
     log(f"  [VRM LIVE    ] {symbol_label} | 매수 신호 {sig.get('bar')} | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
     if api.place_buy_order(code, price, ctx.qty, current_dt, nxt_tradeable, ctx.session,
                            buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy,
-                           deadline=_deadline):
+                           deadline=_deadline, guard=_vrm_guard):
         return _done("live_ordered", f"{ctx.qty}주 이하 · 상한 {_sp.order_krw:,.0f}원")
     traded_today.discard(norm)                    # the reservation of _025 is released
     api.live_state["traded_today"] = traded_today
@@ -9271,13 +9335,33 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
         from r011_edge_ai import is_fund_product
         if _sp.exclude_funds and is_fund_product(name):
             return False
-        frame_1m = _get_or_refresh_1min_frame(code, current_dt, nxt_tradeable, frame_cache_1min, frame_last_refresh_at_1min)
     except Exception as exc:
-        log(f"{_sp.tag} {symbol_label} | 1분봉 조회 오류: {exc}")
+        log(f"{_sp.tag} {symbol_label} | 펀드 확인 오류: {exc}")
         return False
-    if frame_1m is None or frame_1m.empty:
-        return False
-    last_bar = frame_1m.index[-1]
+    # [2026-12-22] (user) VWAP 60-tick basis (r001 VWAP_BAR_BASIS "60t", regular session): judged again on each new completed
+    # 60-tick bar (r041), not once per 1-minute bar - (Codex 60t P1) without the 1-minute frame (r005 does not use it then)
+    last_bar = None
+    frame_1m = None
+    if strategy == r023.VWAP and is_regular_session(current_dt):
+        try:
+            import r001_define_config as _cfg_tb
+            import r041_tick_basis as _r041
+            if _r041.basis_of(_cfg_tb, "VWAP_BAR_BASIS") == _r041.BASIS_60T:
+                _tb = _r041.last_bar_time(norm, current_dt, _cfg_tb)
+                # no tick bar: once a minute (r005 rejects it as no_tick - a trace row per minute); (Codex re-review P2) its
+                # own key kind, never equal to a real bar's key
+                last_bar = ("60t", _tb) if _tb is not None else ("60t-none", pd.Timestamp(current_dt).floor("min"))
+        except Exception:
+            last_bar = None
+    if last_bar is None:
+        try:
+            frame_1m = _get_or_refresh_1min_frame(code, current_dt, nxt_tradeable, frame_cache_1min, frame_last_refresh_at_1min)
+        except Exception as exc:
+            log(f"{_sp.tag} {symbol_label} | 1분봉 조회 오류: {exc}")
+            return False
+        if frame_1m is None or frame_1m.empty:
+            return False
+        last_bar = frame_1m.index[-1]
     if edge_live["bar_seen"].get(norm) == last_bar:
         return False                              # this bar was judged already
     edge_live["bar_seen"][norm] = last_bar
@@ -9297,7 +9381,18 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
                                        is_new_entry_allowed=lambda n, x: is_new_entry_allowed(n, x, strategy)),   # [2026-12-04] its own 매매 시간   # kept for the one reject line below, not written as they are
     )
     _decision = check_buy_conditions(ctx, _conds)
-    _bar_label = pd.Timestamp(last_bar).strftime("%H:%M")
+    if isinstance(last_bar, tuple):
+        # [2026-12-22] (Codex 60t P2) the bar r005 actually judged (its own read of the tick file) is the one marked judged and
+        # written on the trace row - a bar completed between the two reads is not judged twice
+        try:
+            _judged = (ctx.side_eval or {}).get("tick_bar") if isinstance(getattr(ctx, "side_eval", None), dict) else None
+            if _judged:
+                last_bar = ("60t", pd.Timestamp(_judged))
+                edge_live["bar_seen"][norm] = last_bar
+        except Exception:
+            pass
+    _bar_label = (pd.Timestamp(last_bar[1]).strftime("%H:%M:%S") if isinstance(last_bar, tuple)   # [2026-12-22] a 60-tick bar
+                  else pd.Timestamp(last_bar).strftime("%H:%M"))
     if not _decision.approved:
         _side_trace(strategy, current_dt, norm, ctx, _bar_label, failed=_decision.failed, msgs=_msgs)   # [2026-11-27] timeline trace
         try:                                      # [2026-11-26] why not (a log line only - never changes the decision)
@@ -9314,7 +9409,8 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
             pass
         return False
     if strategy == r023.VWAP:                     # [2026-12-08] (user) the Edge AI probability of this bar, trace row only
-        _es = _edge_score_for_vwap(norm, frame_1m, current_dt)
+        # [2026-12-22] 60-tick basis: no 1-minute fetch for this trace value (Codex re-review P2: a slow fetch before the order)
+        _es = _edge_score_for_vwap(norm, frame_1m, current_dt) if frame_1m is not None and not frame_1m.empty else None
         if _es:
             ctx.side_eval = {**(ctx.side_eval if isinstance(getattr(ctx, "side_eval", None), dict) else {}), **_es}
     log(f"{_sp.tag} {symbol_label} | 매수 신호 | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
@@ -11294,8 +11390,17 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                     and price_source in ("live", "cached_live") and price is not None and price > 0
                 ):
                     try:
-                        _vrm_f1 = _get_or_refresh_1min_frame(code, current_dt, nxt_tradeable, frame_cache_1min, frame_last_refresh_at_1min)
-                        vrm_paper.on_symbol(code, name, current_dt, _vrm_f1, float(price))
+                        _vrm_f1 = None
+                        if getattr(getattr(vrm_paper, "params", None), "bar_basis", "1m") != "60t":
+                            # (Codex re-review P2) the 60-tick basis needs no 1-minute frame: none fetched (a slow fetch would
+                            # let a newer tick bar complete before the signal is handed over)
+                            try:
+                                _vrm_f1 = _get_or_refresh_1min_frame(code, current_dt, nxt_tradeable, frame_cache_1min, frame_last_refresh_at_1min)
+                            except Exception as _f1_exc:
+                                log(f"  {_vrm_tag(vrm_paper)} {symbol_label} 1분봉 조회 오류: {_f1_exc}")
+                        # [2026-12-22] (Codex 60t P1) no 1-minute frame = an empty one (None means an exits-only poll to r022 /
+                        # r038): the 60-tick basis judges its entries without it, the 1-minute basis judges none as before
+                        vrm_paper.on_symbol(code, name, current_dt, _vrm_f1 if _vrm_f1 is not None else pd.DataFrame(), float(price))
                         # (Codex VRM live review 5) a signal-record failure in this step (r038 record_broken) is reported now,
                         # whether or not the order slot is reached
                         _vrm_live_report_refresh(vrm_live, vrm_paper)

@@ -30,6 +30,11 @@ the tick collector's 40 subscriptions go to the two methods that need ticks (the
 in the union watchlist and the 40 tick slots. Each method uses the same target list for real and paper entry.
 
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: 사용자 요청 - VWAP · VRM 대상 최대 40 (틱 수집 한도, 60틱 판정): 두 목록은 감시목록 앞 TICK_CAP(40) 안 종목만
+      (_tick_cap, 구성 결과 tick_cut), VRM 전용 종목은 Edge AI 앞 (틱 칸 우선). 앱 구성 적용과 장 마감 자동 구성 (watchlist apply) 공통.
+    impact: live (구성 적용 뒤 r003 재시작부터 - ranking 구성의 VWAP / VRM 60 -> 40)
+    compatibility: backward-compatible (구성 결과 필드 추가)
 - [2026-12-21] type=feat owner=claude
     summary: 사용자 요청 - VWAP 대상 최대 20 (VWAP_LIST_MAX: split_sizes.vwap + 규칙이 남긴 틱 칸, 20 을 넘지 않음), 예비 종목
       (09:30 재평가 r040 이 약한 대상과 바꿈): reserves={rule: g002 _D_reserve, vwap: VWAP 선별에서 목록 밖 다음 순위, edge: g060
@@ -97,6 +102,7 @@ SPLIT_FILES = {"vwap": "_{d}_vwap_picks.txt", "edge": "_{d}_edgeai_picks.txt"}
 VWAP_LIST_MAX = 20               # [2026-12-21] (user) the VWAP target list never above 20 (the size + the rule's free tick slots)
 RESERVE_MAX = {"rule": 10, "vwap": 10, "edge": 10}   # [2026-12-21] reserves per method watched for the 09:30 swap (r040)
 TICK_CAP = 40                    # g011 MAX_SUBSCRIPTIONS / r003 _TICK_COLLECTOR_MAX_CODES
+TICK_METHODS = ("vwap", VRM)     # [2026-12-22] (user) judged on 60-tick bars (r041): their lists stay inside the TICK_CAP slots
 WATCH_MAX = 100                  # r016 WATCHLIST_MAX_CODES
 EDIT_MAX = 100                   # codes in one include / exclude list
 _CODE = re.compile(r"[0-9A-Z]{6}")
@@ -312,13 +318,28 @@ def vrm_list(cfg: dict, vwap: list[str] | None = None) -> list[str]:
     return out
 
 
-def _add_vrm(lists: dict, order: list[str], cfg: dict) -> None:
-    """[2026-12-21] lists.vrm, and its codes no other list has at the end of the watch order (after Edge AI; the WATCH_MAX cut and
-    the dropped codes are applied after it by the caller)"""
+def _vrm_only(lists: dict, cfg: dict) -> list[str]:
+    """[2026-12-21] lists.vrm (set here); returns its codes no other list has - [2026-12-22] the caller puts them in the watch
+    order after the rule / VWAP codes and before the Edge AI-only ones (they need a tick slot), then cuts with _tick_cap"""
     lists[VRM] = vrm_list(cfg, lists.get("vwap"))
-    for c in lists[VRM]:
-        if c not in order:
-            order.append(c)
+    others = {c for m in METHODS for c in lists.get(m, [])}
+    return [c for c in lists[VRM] if c not in others]
+
+
+def _tick_cap(lists: dict, order: list[str]) -> dict[str, list[str]]:
+    """[2026-12-22] (user: VWAP / VRM targets at most 40, the tick collector's subscriptions) the methods judged on 60-tick bars
+    (TICK_METHODS) keep only their codes inside the first TICK_CAP codes of the watch order (g011 subscribes those; the others
+    have no tick file and could never be bought). A cut code no list keeps leaves the order (in place). Changes lists / order;
+    returns the cut codes per method."""
+    tick = set(order[:TICK_CAP])
+    cut: dict[str, list[str]] = {}
+    for m in TICK_METHODS:
+        v = lists.get(m) or []
+        cut[m] = [c for c in v if c not in tick]
+        lists[m] = [c for c in v if c in tick][:TICK_CAP]
+    kept = {c for v in lists.values() for c in v}
+    order[:] = [c for c in order if c in kept]
+    return cut
 
 
 def parse_scan_all(path: Path) -> list[dict]:
@@ -386,12 +407,20 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
         out += [c for c in cfg["include"][m] if c not in ex and c not in out]
         lists[m] = out
 
+    vrm_only = _vrm_only(lists, cfg)
     order: list[str] = []
-    for part in (a, rule_extra, cfg["include"]["rule"], cfg["include"]["vwap"], edge_extra, cfg["include"]["edge"]):
+    # [2026-12-22] the VRM-only codes before the Edge AI extras: VRM judges 60-tick bars and needs a tick slot, Edge AI does not.
+    # (Codex 60t P1) the Edge AI extras the VWAP list keeps before the ones it excludes: an Edge-only code never takes a tick slot
+    # ahead of a VWAP code
+    vw = set(lists["vwap"])
+    edge_vwap = [c for c in edge_extra if c in vw]
+    edge_rest = [c for c in edge_extra if c not in vw]
+    for part in (a, rule_extra, cfg["include"]["rule"], cfg["include"]["vwap"], vrm_only, edge_vwap, edge_rest,
+                 cfg["include"]["edge"]):
         for c in part:
-            if c not in order and any(c in lists[m] for m in METHODS):
+            if c not in order and (any(c in lists[m] for m in METHODS) or c in vrm_only):
                 order.append(c)
-    _add_vrm(lists, order, cfg)
+    tick_cut = _tick_cap(lists, order)
     dropped = order[WATCH_MAX:]
     order = order[:WATCH_MAX]
     if dropped:
@@ -409,6 +438,7 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
         "mode": "ranking", "a": a, "rule_extra": rule_extra, "edge_extra": edge_extra, "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
         "rows": rows, "tick_cap": TICK_CAP, "no_tick": order[TICK_CAP:], "dropped": dropped,
+        "tick_cut": tick_cut,   # [2026-12-22] VWAP / VRM codes left out: past the 40 tick slots (no 60-tick bars)
         "sizes": dict(cfg["sizes"]),
         # fewer extras than asked for: the ranking ran out (a short / missing scan_all file)
         "short": {"rule": n_rule - len(rule_extra), "edge": n_edge - len(edge_extra)},
@@ -537,12 +567,16 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         out += [c for c in cfg["include"][m] if c not in ex and c not in out and claim.get(c) == m]
         lists[m] = out
     lists = {m: lists[m] for m in METHODS}
+    vrm_only = _vrm_only(lists, cfg)
     order: list[str] = []
-    for part in (lists["rule"], lists["vwap"], lists["edge"]):
+    # [2026-12-22] the tick slots: rule, the user's VWAP includes, the VRM-only codes, then the automatic VWAP codes and Edge AI
+    # (1-minute bars, no tick slot needed); then the VWAP / VRM lists are cut to the tick slots
+    v_inc = [c for c in lists["vwap"] if c in set(cfg["include"]["vwap"])]
+    for part in (lists["rule"], v_inc, vrm_only, lists["vwap"], lists["edge"]):
         for c in part:
             if c not in order:
                 order.append(c)
-    _add_vrm(lists, order, cfg)
+    tick_cut = _tick_cap(lists, order)
     dropped = order[WATCH_MAX:]
     order = order[:WATCH_MAX]
     if dropped:
@@ -574,6 +608,7 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
         "mode": "split", "a": a, "rule_extra": [], "edge_extra": lists["edge"], "vwap_extra": lists["vwap"], "lists": lists,
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
         "rows": rows, "tick_cap": TICK_CAP, "no_tick": order[TICK_CAP:], "dropped": dropped,
+        "tick_cut": tick_cut,   # [2026-12-22] VWAP / VRM codes left out: past the 40 tick slots (no 60-tick bars)
         # [2026-12-01 Codex review] rule / VWAP targets past the tick slots (many always-includes): they get no ticks and cannot buy
         "tick_short": [c for c in order[TICK_CAP:] if c in set(lists["rule"]) or c in set(lists["vwap"])],
         "sizes": dict(cfg["sizes"]), "split_sizes": dict(sz),

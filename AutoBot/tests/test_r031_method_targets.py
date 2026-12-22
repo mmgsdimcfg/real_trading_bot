@@ -32,11 +32,15 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(len(c["a"]), 18)
         self.assertEqual(c["rule_extra"], [f"{i:06d}" for i in range(19, 31)])        # the next 12 of the ranking
         self.assertEqual(c["edge_extra"], [f"{i:06d}" for i in range(31, 63)])        # the 32 after those
-        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 62, "vrm": 62})
+        # [2026-12-22] (user) VWAP / VRM at most 40: the codes inside the tick collector's 40 slots only
+        self.assertEqual({m: len(v) for m, v in c["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 40, "vrm": 40})
         self.assertEqual(set(c["lists"]["rule"]) & set(c["edge_extra"]), set())
-        self.assertEqual(set(c["lists"]["vwap"]), set(c["lists"]["rule"]) | set(c["lists"]["edge"]))
-        self.assertEqual([w["code"] for w in c["watch"]], c["a"] + c["rule_extra"] + c["edge_extra"])
+        self.assertEqual(c["lists"]["vwap"], [w["code"] for w in c["watch"]][:40])
+        self.assertEqual(c["lists"]["vrm"], c["lists"]["vwap"])
+        self.assertEqual(c["tick_cut"], {"vwap": [f"{i:06d}" for i in range(41, 63)], "vrm": [f"{i:06d}" for i in range(41, 63)]})
+        self.assertEqual([w["code"] for w in c["watch"]], c["a"] + c["rule_extra"] + c["edge_extra"])   # Edge AI keeps them
         self.assertEqual(c["no_tick"], [f"{i:06d}" for i in range(41, 63)])           # past the tick collector's 40
+        self.assertEqual(c["rows"]["000045"]["in"], ["edge"])
         self.assertEqual(c["rows"]["000001"]["src"], "A")
         self.assertEqual(c["rows"]["000020"], {"name": "S20", "src": "rule", "rank": 20, "score": 80.0, "eligible": True,
                                                "fail": "", "in": ["rule", "vwap"], "included": []})
@@ -183,7 +187,8 @@ class ControlTest(unittest.TestCase):
         out = r016.targets_compose(self.paths, DAY)
         self.assertTrue(out["ok"])
         self.assertEqual(out["config_state"], "ok")
-        self.assertEqual({m: len(v) for m, v in out["composition"]["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 77, "vrm": 77})
+        # [2026-12-22] VWAP / VRM cut to the 40 tick slots
+        self.assertEqual({m: len(v) for m, v in out["composition"]["lists"].items()}, {"rule": 30, "edge": 50, "vwap": 40, "vrm": 40})
         self.assertFalse(self.paths.watchlist.exists())
         self.assertFalse(self.paths.overrides.exists())
 
@@ -196,7 +201,8 @@ class ControlTest(unittest.TestCase):
         stored = r016.read_overrides(self.paths)
         self.assertEqual(len(stored["RULE_TARGET_CODES"]), 30)
         self.assertEqual(len(stored["EDGE_TARGET_CODES"]), 50)
-        self.assertEqual(len(stored["VWAP_TARGET_CODES"]), 77)
+        self.assertEqual(len(stored["VWAP_TARGET_CODES"]), 40)
+        self.assertEqual(set(stored["VWAP_TARGET_CODES"]), {e["code"] for e in wl["codes"][:40]})
         self.assertEqual(stored["RULE_TARGET_CODES"], sorted(stored["RULE_TARGET_CODES"]))
         # the scan date of r004 is the default date afterwards
         self.assertEqual(r016.targets_compose(self.paths)["date"], DAY)
@@ -347,7 +353,10 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(len(L["edge"]), 51)
         for a, b in (("rule", "vwap"), ("rule", "edge"), ("vwap", "edge")):
             self.assertFalse(set(L[a]) & set(L[b]), (a, b))
-        self.assertEqual(len(c["tick_short"]), 26 + 17 - 40)    # the includes pushed 3 VWAP codes past the 40 tick slots
+        # [2026-12-22] the includes take the tick slots first; the 3 automatic VWAP codes past the 40 slots are cut (not tick_short)
+        self.assertEqual(c["tick_cut"]["vwap"], ["000113", "000114", "000115"])
+        self.assertEqual(len(L["vwap"]), 14)
+        self.assertEqual(c["tick_short"], [])
 
     def test_split_rule_short_of_its_size_gives_the_tick_slots_to_vwap(self):
         # [2026-12-01] (user) g002 s1 picks 20 < rule 25: VWAP takes 15 + 5, rule + VWAP = 40 tick slots
@@ -451,7 +460,8 @@ class SplitControlTest(ControlTest):
         self.assertEqual(res["stored"]["vrm"], ["000002", "000888"])
         self.assertEqual(r016.read_overrides(self.paths)["VRM_TARGET_CODES"], ["000002", "000888"])
         codes = [e["code"] for e in r016.read_watchlist(self.paths)["codes"]]
-        self.assertEqual(codes[-1], "000888")
+        # [2026-12-22] a VRM-only code goes before the VWAP auto codes and Edge AI (it needs a tick slot): rule 3, then 000888
+        self.assertEqual(codes.index("000888"), 3)
         self.assertEqual(codes.count("000002"), 1)
         sel = r016.watchlist_selection(self.paths)
         self.assertEqual([e["code"] for e in sel["vrm"]], ["000002", "000888"])
@@ -494,9 +504,11 @@ class SplitControlTest(ControlTest):
         self.assertTrue(r016.targets_config(self.paths, {"include_add": {"vrm": more}}, "t")["ok"])
         c = r016.targets_compose(self.paths, DAY)["composition"]
         self.assertLessEqual(len(c["watch"]), r031.WATCH_MAX)
-        watch = {e["code"] for e in c["watch"]}
-        self.assertTrue(set(c["lists"]["vrm"]) <= watch)
-        self.assertTrue(c["dropped"])
+        watch = [e["code"] for e in c["watch"]]
+        # [2026-12-22] (user) VRM at most 40, inside the tick slots; the rest is cut (and not watched for VRM)
+        self.assertTrue(set(c["lists"]["vrm"]) <= set(watch[: r031.TICK_CAP]))
+        self.assertEqual(len(c["lists"]["vrm"]), r031.TICK_CAP - 3)          # after the 3 rule codes
+        self.assertEqual(len(c["tick_cut"]["vrm"]), r031.WATCH_MAX - (r031.TICK_CAP - 3))
 
     def test_swing_files_do_not_move_the_selection_mtime(self):
         # (Codex 45th re-review) a swing file newer than the scan, read or failing to read: the same selection mtime
@@ -629,13 +641,20 @@ class PerMethodApplyTest(ControlTest):
     def test_one_method_is_stored_the_others_stay_and_r004_is_their_union(self):
         self.assertTrue(r016.targets_apply(self.paths, "t", DAY)["ok"])
         before = self._keys()
-        # the rule composition changes (one code excluded, one included); edge / VWAP are left as stored
-        r016.targets_config(self.paths, {"exclude": {"rule": ["000001"], "vwap": ["000005"]}, "include": {"rule": ["123456"]}}, "t")
+        # [2026-12-22] (Codex 60t P1) a rule code more (an include) pushes a stored VWAP / VRM code out of the 40 tick slots:
+        # refused, nothing written
+        r016.targets_config(self.paths, {"include": {"rule": ["123456"]}}, "t")
+        res = r016.targets_apply(self.paths, "t", DAY, method="rule")
+        self.assertFalse(res["ok"])
+        self.assertIn("40칸 밖", res["error"])
+        self.assertEqual(self._keys(), before)
+        r016.targets_config(self.paths, {"include_remove": {"rule": ["123456"]}}, "t")
+        # the rule composition changes (one code excluded); edge / VWAP are left as stored
+        r016.targets_config(self.paths, {"exclude": {"rule": ["000001"], "vwap": ["000005"]}}, "t")
         res = r016.targets_apply(self.paths, "t", DAY, method="rule")
         self.assertTrue(res["ok"], res.get("error"))
         after = self._keys()
         self.assertNotIn("000001", after["RULE_TARGET_CODES"])
-        self.assertIn("123456", after["RULE_TARGET_CODES"])
         for k in ("EDGE_TARGET_CODES", "VWAP_TARGET_CODES", "VRM_TARGET_CODES"):
             self.assertEqual(after[k], before[k], k)
         self.assertIn("000005", after["VWAP_TARGET_CODES"])                        # its new exclusion is not applied yet
@@ -716,9 +735,10 @@ class PerMethodApplyReviewTest(PerMethodApplyTest):
         out = r016.targets_compose(self.paths, DAY)
         plan = r016.targets_method_plan(out["composition"], out["config"], "rule", r016.read_overrides(self.paths),
                                         r016.read_watchlist(self.paths)["codes"], None)
-        self.assertTrue(plan["ok"])
-        self.assertEqual(len(plan["tick_lost"]), 2)
-        self.assertTrue(set(plan["tick_lost"]) <= set(wl0))
+        # [2026-12-22] (Codex 60t P1) the VWAP / VRM codes pushed out: refused (was: applied with a tick_lost warning)
+        self.assertFalse(plan["ok"])
+        self.assertEqual(len(plan["tick_pushed"]["vwap"]), 2)
+        self.assertTrue(set(plan["tick_pushed"]["vwap"]) <= set(wl0))
 
     def test_other_methods_reserves_win_and_the_digest_covers_write_and_reserve(self):
         comp = {"digest": "x", "lists": {"rule": ["000001"], "edge": ["000002"], "vwap": ["000003"], "vrm": []},
@@ -780,6 +800,12 @@ class PerMethodApplyReview2Test(PerMethodApplyTest):
         cfg = r031.default_config()
         a = r016.targets_method_plan(comp, cfg, "rule", ov, [{"code": "000100", "name": "v"}], None)
         b = r016.targets_method_plan(comp, cfg, "rule", ov, [{"code": "000900", "name": "e"}], None)
-        self.assertEqual((a["tick_lost"], b["tick_lost"]), (["000100"], []))
-        self.assertEqual([e["code"] for e in a["watch"]], [e["code"] for e in b["watch"]])
-        self.assertNotEqual(a["digest"], b["digest"])
+        # [2026-12-22] (Codex 60t P1) the stored VWAP code past the 40 slots: refused whatever r004 says now
+        self.assertFalse(a["ok"])
+        self.assertEqual(a["tick_pushed"], {"vwap": ["000100"]})
+        self.assertFalse(b["ok"])
+        # a VWAP code that keeps its slot: applied, no warning
+        comp["lists"]["rule"] = comp["lists"]["rule"][:39]
+        c = r016.targets_method_plan(comp, cfg, "rule", ov, [{"code": "000100", "name": "v"}], None)
+        self.assertTrue(c["ok"], c.get("error"))
+        self.assertEqual(c["tick_lost"], [])

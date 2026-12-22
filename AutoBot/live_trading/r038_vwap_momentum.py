@@ -46,7 +46,19 @@ writes live_released) - an unknown broker answer keeps it; a record that cannot 
 signal belongs to the turn that made it: the next on_symbol of the symbol drops it (live_missed); the order carries its deadline
 (the next bar's end, VRM_BAR_STALE_SECONDS, VRM_END) to r003 place_buy_order, checked right before the broker call.
 
+60-tick basis (user decision 2026-12-22, r001 VRM_BAR_BASIS "60t", r041): the same required conditions on the day's completed
+60-tick bars (g011 tick files, index = the moment the bar was known complete, prior-day 60-tick bars as the warm-up, VWAP = the
+exchange's), the transition against the 60-tick bar before, then VWAP slope over 30 minutes > VRM_VWAP_SLOPE_MIN_PCT, time above
+the VWAP in the last 30 minutes >= VRM_ABOVE_VWAP_MIN and cumulative turnover >= VRM_TURNOVER_MIN_PCT. Only the newest completed
+bar is judged (a newer bar ends the old signal). No tick file / stale feed / an invalid bar / no listed shares = no buy.
+
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 결정, 그림자 장부 없이 바로 실전) VRM_BAR_BASIS "60t" - 60틱 완성봉 판정 (_on_symbol / _check_entry_tick) +
+      VWAP 기울기 / VWAP 위 체류 / 회전율 단계 (vwap_falling / below_vwap_time / low_turnover / no_shares / no_tick ...).
+      신호 봉 뒤 처리 (_signal_bar) 는 1분봉과 같은 코드 (_check_entry 에서 옮김, 동작 무변경).
+    impact: live (r003 재시작 후 VRM 신규 매수 판정) - "1m" 이면 종전
+    compatibility: breaking (판정 봉 변경, 롤백 VRM_BAR_BASIS "1m")
 - [2026-12-20] type=feat owner=claude
     summary: (사용자 "실전매매 항목도 추가", 결정: VWAP 실전 한도 공유) VRM_MODE live - 주문 시점 신호를 r003 에 넘김
       (live_signals / take_live_signal / live_result), 실전 모드는 가상 매수 없음, 재진입 대기에 봇 매도 주문 시각 포함
@@ -147,6 +159,12 @@ class VrmParams:
     cooldown_min: float = 30.0
     max_buys_per_symbol: int = 2
     bar_stale_s: float = 90.0
+    # [2026-12-22] (user) the bars the entry is judged on: "1m" (the earlier behaviour) | "60t" (r041: completed 60-tick bars, exchange
+    # VWAP, + VWAP slope / time above VWAP / turnover). The dataclass default stays "1m" (tests, replays); r001 VRM_BAR_BASIS = "60t"
+    bar_basis: str = "1m"
+    slope_min: float = 0.0          # VWAP slope over 30 minutes (%) must be above this
+    above_min: float = 0.8          # share of the last 30 minutes above the VWAP (0..1)
+    turnover_min: float = 0.25      # cumulative turnover (% of listed shares)
 
     @classmethod
     def from_config(cls, cfg) -> "VrmParams":
@@ -157,12 +175,17 @@ class VrmParams:
             except (TypeError, ValueError):
                 return float(dv)
             return v if math.isfinite(v) else float(dv)
+        import r041_tick_basis as r041
         return cls(vwap_gap_min=g("VRM_VWAP_GAP_MIN", d.vwap_gap_min), vwap_gap_max=g("VRM_VWAP_GAP_MAX", d.vwap_gap_max),
                    rsi_min=g("VRM_RSI_MIN", d.rsi_min), rsi_max=g("VRM_RSI_MAX", d.rsi_max),
                    start=_hhmm(getattr(cfg, "VRM_START", None), d.start), end=_hhmm(getattr(cfg, "VRM_END", None), d.end),
                    cooldown_min=max(0.0, g("VRM_COOLDOWN_MIN", d.cooldown_min)),
                    max_buys_per_symbol=max(0, int(g("VRM_MAX_BUYS_PER_SYMBOL", d.max_buys_per_symbol))),
-                   bar_stale_s=max(1.0, g("VRM_BAR_STALE_SECONDS", d.bar_stale_s)))
+                   bar_stale_s=max(1.0, g("VRM_BAR_STALE_SECONDS", d.bar_stale_s)),
+                   bar_basis=r041.basis_of(cfg, "VRM_BAR_BASIS"),
+                   slope_min=g("VRM_VWAP_SLOPE_MIN_PCT", d.slope_min),
+                   above_min=min(1.0, max(0.0, g("VRM_ABOVE_VWAP_MIN", d.above_min))),
+                   turnover_min=max(0.0, g("VRM_TURNOVER_MIN_PCT", d.turnover_min)))
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
@@ -195,11 +218,13 @@ def _shift_fwd(x: np.ndarray, k: int) -> np.ndarray:
     return out
 
 
-def chart_frame(day: pd.DataFrame, warm: pd.DataFrame | None = None) -> pd.DataFrame:
+def chart_frame(day: pd.DataFrame, warm: pd.DataFrame | None = None, vwap=None) -> pd.DataFrame:
     """The day's bars with the indicator columns the conditions use (index = the day's end labels).
 
     day  : the day's regular-session 1-minute OHLCV bars (end labels), from the open
     warm : the previous trading day's last bars (r012 load_prior_day_warmup), or None
+    vwap : [2026-12-22] the VWAP of each day bar from elsewhere (60-tick basis: the exchange VWAP at the bar's end), or None = the
+           day's bars' close x volume
     Columns: close vwap ma5 ma20 ma60 span_a span_b rsi rsi_sig macd hist adx di_p di_m bb_pctb bb_width vol_ratio turnover"""
     import r011_edge_ai as r011
     cols = ["open", "high", "low", "close", "volume"]
@@ -221,6 +246,9 @@ def chart_frame(day: pd.DataFrame, warm: pd.DataFrame | None = None) -> pd.DataF
     cum_pv = np.cumsum(d["close"].to_numpy() * dv)
     with np.errstate(invalid="ignore", divide="ignore"):
         out["vwap"] = np.where(cum_v > 0, cum_pv / np.where(cum_v > 0, cum_v, 1.0), np.nan)
+    if vwap is not None:
+        ext = np.asarray(vwap, dtype="float64")
+        out["vwap"] = np.where(ext > 0, ext, np.nan)       # 0 = the print carried no VWAP: no_data
     for n in MA_PERIODS:
         out[f"ma{n}"] = _sma_full(c, n)[nw:]
     tenkan = _mid_full(h, lo, ICHI_TENKAN)
@@ -303,15 +331,16 @@ class BarVerdict:
 LOG_ONLY = ("adx", "di_p", "di_m", "bb_pctb", "bb_width", "vol_ratio", "turnover")
 
 
-def judge(frame: pd.DataFrame, p: VrmParams = VrmParams(), i: int = -1) -> BarVerdict:
-    """the verdict of bar i of chart_frame() (transition against bar i-1)"""
+def judge(frame: pd.DataFrame, p: VrmParams = VrmParams(), i: int = -1, consecutive: bool = False) -> BarVerdict:
+    """the verdict of bar i of chart_frame() (transition against bar i-1). consecutive [2026-12-22]: the rows are consecutive bars
+    whatever their times (60-tick bars - the caller dropped the day's frame when a bar is invalid), else 1 minute apart"""
     n = len(frame)
     i = i if i >= 0 else n + i
     row = frame.iloc[i]
     ok, failed, vals = check_required(row, p)
     prev_ok = None
     # (Codex round 2) the bar before must be the minute right before this one: a missing minute (no row) = not judged
-    if i >= 1 and pd.Timestamp(frame.index[i]) - pd.Timestamp(frame.index[i - 1]) == pd.Timedelta(minutes=1):
+    if i >= 1 and (consecutive or pd.Timestamp(frame.index[i]) - pd.Timestamp(frame.index[i - 1]) == pd.Timedelta(minutes=1)):
         pok, pfailed, _ = check_required(frame.iloc[i - 1], p)
         prev_ok = None if (not pok and any(k.startswith("no_data:") for k in pfailed)) else pok
     extra = {k: _f(row.get(k)) for k in LOG_ONLY}
@@ -888,6 +917,13 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             # (Codex round 2) the bar before had no data / is missing: not "the bar before passed too"
             self._stage(code, "no_prev" if v.prev_ok is None else "no_transition")
             return
+        self._signal_bar(code, name, now, price, group, session, bar_end, age, v, info)
+
+    def _signal_bar(self, code: str, name: str, now: datetime, price: float, group: str, session: str, bar_end: pd.Timestamp,
+                    age: float, v: BarVerdict, info: dict, reason_tail: str = "") -> None:
+        """a transition bar (1-minute or [2026-12-22] 60-tick): one use, blocks, re-entry wait, day count, the VWAP gap with the
+        live price, the order moment - then the live hand-over or the paper buy (moved out of _check_entry unchanged)"""
+        p = self.params
         # (Codex round 1) one use per signal bar, also across a restart (a cancelled or blocked signal is not tried again)
         if self.signal_used.get(code) is not None and self.signal_used[code] >= bar_end:
             info["used_at"] = self.signal_used[code].strftime("%H:%M")
@@ -936,7 +972,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             return
         vals = v.values
         reason = (f"VRM_gap={vals['gap']:+.2f}%/live{gap_now:+.2f}%_RSI={vals['rsi']:.1f}>SIG={vals['rsi_sig']:.1f}"
-                  f"_MACD={vals['macd']:.2f}_H={vals['hist']:.2f}")
+                  f"_MACD={vals['macd']:.2f}_H={vals['hist']:.2f}{reason_tail}")
         if self.clock is not None:
             try:
                 wall = pd.Timestamp(self.clock())
@@ -956,12 +992,15 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             # the last moment of the order: its next bar, the bar delay limit and VRM_END (r003 checks it before the broker call)
             deadline = min(bar_end + pd.Timedelta(seconds=NEXT_BAR_S), bar_end + pd.Timedelta(seconds=float(p.bar_stale_s)),
                            pd.Timestamp(datetime.combine(bar_end.date(), p.end)))
-            self.live_signals[code] = {"bar_end": bar_end, "bar": bar_end.strftime("%H:%M"), "reason": reason, "name": name,
+            # [2026-12-22] (Codex 60t P0 / P3) a 60-tick signal belongs to ITS bar only (signal_current); its label keeps seconds
+            tick = p.bar_basis == "60t"
+            self.live_signals[code] = {"bar_end": bar_end, "bar": bar_end.strftime("%H:%M:%S" if tick else "%H:%M"),
+                                       "reason": reason, "name": name,
                                        "vwap": float(v.values["vwap"]), "price": float(price), "at": pd.Timestamp(now),
                                        "gap_min": float(p.vwap_gap_min), "gap_max": float(p.vwap_gap_max),
-                                       "deadline": deadline.to_pydatetime()}
+                                       "deadline": deadline.to_pydatetime(), "basis": "60t" if tick else "1m"}
             self._stage(code, "live_signal")
-            self.log(f"{LIVE_TAG} {code}_{name} | 신호 {bar_end:%H:%M} - 실전 주문으로 넘김 | {reason}")
+            self.log(f"{LIVE_TAG} {code}_{name} | 신호 {bar_end.strftime('%H:%M:%S' if tick else '%H:%M')} - 실전 주문으로 넘김 | {reason}")
             return
         before = self.entries.get(group, 0)
         self._use_signal(code, bar_end, now, "order")
@@ -969,6 +1008,114 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
         if self.entries.get(group, 0) > before:
             self.buys_today[code] = self.buys_today.get(code, 0) + 1
 
+    # ---- [2026-12-22] 60-tick basis (r001 VRM_BAR_BASIS "60t") -----------------------------------------------------------
+    _TICK_STAGE = (("no_tick", "no_tick"), ("few_bars", "wait_bars"), ("bar_stale", "stale"), ("invalid_bar", "invalid_bar"),
+                   ("no_vwap", "no_vwap"))
+
+    def _on_symbol(self, code: str, name: str, now: datetime, frame_1m, price: float, group: str = "watch") -> None:
+        """60-tick basis: r022's poll (exits, close-only, held / sold, window, target list, limits) with the day's completed
+        60-tick bars (r041) as "the new bar" instead of the 1-minute frame; 1-minute basis: r022 unchanged."""
+        if self.params.bar_basis != "60t":
+            super()._on_symbol(code, name, now, frame_1m, price, group)
+            return
+        import r041_tick_basis as r041
+        if not (price > 0):
+            return
+        p = self.params
+        st = self.sym_state.setdefault(code, {"stage": "wait_bars", "prob": None, "bar": None, "bars": 0})
+        st.update(name=name, group=group, price=price, at=now.isoformat(timespec="seconds"))
+        self._trace_pending = None
+        self._trace_info = None
+        was_open = code in self.positions
+        if was_open:
+            self._check_exit(code, now, price)
+            if code not in self.positions:
+                self._stage(code, "sold")
+        if self.close_only:
+            if code in self.positions:
+                self._stage(code, "held", self.positions[code].get("prob"))
+            return
+        if frame_1m is None:   # as r022: an exits-only poll (no frame) judges no entry. (Codex 60t P1) an EMPTY frame (r003:
+            return             # the 1-minute fetch failed) still judges - the 60-tick entries do not use the 1-minute bars
+        t_now = now.time()
+        if not (dt_time(9, 0) <= t_now < dt_time(15, 30)):
+            return                                      # regular session only (VRM has no NXT entries)
+        day, warm, why = r041.frames(code, now, p.bar_stale_s)
+        # the "new bar" of r022: the day's last completed 60-tick bar; without bars, once a minute (a trace row per minute)
+        has_bar = day is not None and len(day) > 0
+        key = pd.Timestamp(day.index[-1]) if has_bar else pd.Timestamp(now).floor("min")
+        # (Codex 60t re-review P2) the no-bar minute key is its own kind: never equal to a real bar at the same second
+        seen = ("60t", key) if has_bar else ("none", key)
+        if self.last_bar.get(code) == seen:
+            return
+        self.last_bar[code] = seen
+        self._trace_pending = (code, now, key.strftime("%H:%M:%S"))
+        st.update(bar=key.strftime("%H:%M:%S"), bars=int(len(day)) if day is not None else 0)
+        if was_open:
+            self._stage(code, "held" if code in self.positions else "sold",
+                        self.positions[code].get("prob") if code in self.positions else None)
+            return
+        if key.time() < p.start or key.time() >= p.end or t_now >= p.end:
+            self._stage(code, "outside_window")
+            return
+        if self.targets and code not in self.targets:
+            self._stage(code, "not_target")
+            return
+        if self.exclude_funds and r022.r011.is_fund_product(name):
+            self._stage(code, "fund")
+            return
+        max_pos, max_ent = self.limits[group]
+        if (self._open_count(group) >= max_pos or self.entries[group] >= max_ent
+                or (self.daily_loss_krw > 0 and self.daily_realized_krw <= -self.daily_loss_krw)):
+            self._stage(code, "limit")
+            return
+        self._expire_live(code, now)
+        if why:
+            self._trace_info = {"tick": str(why)[:80], "basis": "60t"}
+            self._stage(code, next((s for k, s in self._TICK_STAGE if why.startswith(k)), "no_tick"))
+            return
+        self._check_entry_tick(code, name, now, float(price), day, warm, group)
+
+    def _check_entry_tick(self, code: str, name: str, now: datetime, price: float, day: pd.DataFrame,
+                          warm: pd.DataFrame | None, group: str = "watch") -> None:
+        """the required conditions on the day's last completed 60-tick bar (exchange VWAP, prior-day 60-tick warm-up), the
+        transition against the 60-tick bar before, then VWAP slope / time above VWAP / turnover (r041) - then _signal_bar.
+        The bar is the newest completed one (r041 frames at `now`): a newer bar replaces the signal."""
+        import r041_tick_basis as r041
+        p = self.params
+        bar_end = pd.Timestamp(day.index[-1])
+        age = (pd.Timestamp(now) - bar_end).total_seconds()
+        frame = chart_frame(day, warm if warm is not None and len(warm) else None, vwap=day["vwap"].to_numpy())
+        v = judge(frame, p, consecutive=True)
+        ctx = r041.context(day, code)
+        info = trace_fields(v)
+        info.update(r041.round_ctx(ctx))
+        info["bar_age"] = round(age, 1)
+        info["basis"] = "60t"
+        self._trace_info = info
+        if not v.ok:
+            self._stage(code, "no_data" if any(k.startswith("no_data:") for k in v.failed) else "vrm_fail")
+            return
+        if not v.transition:
+            self._stage(code, "no_prev" if v.prev_ok is None else "no_transition")
+            return
+        eps = 1e-9
+        turn, slope, above = ctx["turnover"], ctx["vwap_slope"], ctx["above_vwap"]
+        if not ctx["shares"]:
+            stage = "no_shares"
+        elif not (turn == turn and turn >= p.turnover_min - eps):
+            stage = "low_turnover"
+        elif not (slope == slope and slope > p.slope_min):
+            stage = "vwap_falling"
+        elif not (above == above and above >= p.above_min - eps):
+            stage = "below_vwap_time"
+        else:
+            stage = ""
+        if stage:
+            self._stage(code, stage)
+            return
+        self._signal_bar(code, name, now, price, group, "regular", bar_end, age, v, info,
+                         reason_tail=f"_T60_TO={turn:.2f}%_SL={slope:+.3f}%_AB={above:.2f}")
 
     # ---- [2026-12-20] live mode ----------------------------------------------------------------------------------------
     def _last_exit(self, code: str) -> pd.Timestamp | None:
@@ -1002,7 +1149,29 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
         if broken:
             self.live_result(str(code).zfill(6), wall, sig, "live_refused", f"{broken} - 실전 신규 매수 멈춤 (계좌 확인 + vrm_signals / vrm_paper 기록 확인 후 그날 halt 파일 삭제, 재시작)")
             return None
+        stale = self.signal_current(code, sig, wall)
+        if stale:
+            self.live_result(str(code).zfill(6), wall, sig, "live_late", stale)
+            return None
         return {**sig, "late_s": round(late, 1)}
+
+    def signal_current(self, code: str, sig: dict, wall: datetime) -> str | None:
+        """[2026-12-22] (Codex 60t P0) None = the signal's bar is still the newest completed 60-tick bar at `wall`; else why not
+        (a newer bar completed during the checks / quotes: its own verdict replaces this one; bars unreadable = not current).
+        1-minute signals: always None (their next-bar deadline covers it). r003 asks at the hand-over, after the buy conditions
+        and right before the broker call (place_buy_order guard). Never raises."""
+        if sig.get("basis") != "60t":
+            return None
+        try:
+            import r041_tick_basis as r041
+            t = r041.last_bar_time(str(code).zfill(6), wall, known=True)   # (Codex re-review P0) known, not only judgeable
+            if t is None:
+                return "60틱봉 확인 불가"
+            if pd.Timestamp(t) != pd.Timestamp(sig["bar_end"]):
+                return f"새 60틱봉 {pd.Timestamp(t):%H:%M:%S} 완성 (신호 봉 {pd.Timestamp(sig['bar_end']):%H:%M:%S})"
+            return None
+        except Exception as exc:
+            return f"60틱봉 확인 오류 ({type(exc).__name__})"
 
     @property
     def tag(self) -> str:
@@ -1146,6 +1315,12 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             log(f"{LIVE_TAG} LIVE mode - real VWAP orders through r003 (VWAP live limits / exits shared, no paper buys) | window "
                 f"{params.start:%H:%M}~{params.end:%H:%M} | gap {params.vwap_gap_min:g}~{params.vwap_gap_max:g}% RSI "
                 f"{params.rsi_min:g}~{params.rsi_max:g} | cooldown {params.cooldown_min:g}min max {params.max_buys_per_symbol}/symbol")
+        if not close_only:   # [2026-12-22] the bars the entry is judged on
+            log(f"{LIVE_TAG if live else TAG} bars={params.bar_basis}"
+                + (f" (60-tick, exchange VWAP) | VWAP slope 30m > {params.slope_min:g}% | above VWAP 30m >= {params.above_min:g} | "
+                   f"turnover >= {params.turnover_min:g}% | no tick file / stale / invalid bar = no buy" if params.bar_basis == "60t" else ""))
+        if live:
+            pass
         elif not close_only:
             lab = runner._label()
             log(f"{TAG} paper mode enabled (no orders) | window {params.start:%H:%M}~{params.end:%H:%M} | gap {params.vwap_gap_min:g}~"

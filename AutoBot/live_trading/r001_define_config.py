@@ -1938,6 +1938,23 @@ VRM_END = "1430"                        # 신규 매수 끝 (이 시각부터 �
 VRM_COOLDOWN_MIN = 30                   # 이 방식의 청산 후 재진입 금지 (분)
 VRM_MAX_BUYS_PER_SYMBOL = 2             # 종목당 하루 최대 매수 횟수
 VRM_BAR_STALE_SECONDS = 90              # 마지막 완성봉이 이보다 오래되면(봉 수신 지연) 매수 안 함
+# [2026-12-22] 60틱봉 판정 (사용자 결정 2026-12-22, r041_tick_basis; 연구 .ai-handoff/vwap-200-20261222.md - 같은 규칙이 60틱봉에서
+#   1분봉보다 종목일 짝 +0.039%p 19/24일, 단 새 조건도 백테스트상 손실 건당 ~ -0.3%). 그림자 장부 없이 바로 실전 (사용자 2026-12-22 10:40).
+#   *_BAR_BASIS "60t": 매수 판정을 g011 틱 파일의 완성 60틱봉 (봉 완성이 알려진 시각 기준, 전일 틱봉으로 지표 워밍업, VWAP = 거래소
+#     가중평균가 wghn) 으로 한다 - 청산 (r024 엔진) 은 그대로. 틱 파일 없음 (g011 구독 40 밖) / 수신 끊김 / 최근 20봉 안 무효 봉 /
+#     상장주식수 없음 = 매수 안 함. "1m" = 이전 1분봉 판정 (롤백).
+#   VRM 60t: 기존 필수 조건 (이격 / MA / 구름 / RSI / MACD) 을 60틱봉으로 + 직전 틱봉 미충족 -> 이번 틱봉 충족 전환 + VWAP 기울기
+#     (30분 전 대비) > VRM_VWAP_SLOPE_MIN_PCT + 최근 30분 VWAP 위 체류 (시간 가중) >= VRM_ABOVE_VWAP_MIN + 누적 회전율 (누적 거래량 /
+#     상장주식수 x 100) >= VRM_TURNOVER_MIN_PCT. 신호는 그 틱봉이 마지막 완성봉일 때만 (더 새 봉이 나오면 지난 신호).
+#   VWAP 60t (저점 반등 모드): 반등 조건을 60틱봉으로 + 누적 회전율 >= VWAP_TURNOVER_MIN_PCT (체류 / 기울기 없음).
+#   r003 재시작 후 적용. 롤백: "1m".
+VRM_BAR_BASIS = "60t"                   # "60t" | "1m"
+VRM_VWAP_SLOPE_MIN_PCT = 0.0            # VWAP 기울기 (30분 전 대비 %) 가 이 값보다 커야 함
+VRM_ABOVE_VWAP_MIN = 0.8                # 최근 30분 VWAP 위 체류 비율 하한 (0~1)
+VRM_TURNOVER_MIN_PCT = 0.25             # 누적 회전율 하한 %
+VWAP_BAR_BASIS = "60t"                  # "60t" | "1m"
+VWAP_TURNOVER_MIN_PCT = 0.25            # 누적 회전율 하한 %
+TICK_BASIS_FEED_STALE_SECONDS = 120.0   # 60틱 판정: 마지막 체결 수신이 이보다 오래되면 매수 안 함
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
 #   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-12 사용자
 #   "가상 or 실전 하나만" (Edge AI 와 같은 구성)] 실주문이 켜져 있는 동안 VWAP 가상 매매(r029)는 새로 사지 않는다 - 오늘 열린 가상

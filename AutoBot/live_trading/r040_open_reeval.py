@@ -25,6 +25,11 @@ returned lists to its runners without a restart (user decision "재시작 없이
 Nothing here places an order.
 
 Update log:
+- [2026-12-22] type=fix owner=claude
+    summary: (VWAP / VRM 60틱봉, Codex) r004 순서에 VRM 대상 포함 (규칙 -> VWAP -> VRM), 교체 뒤 VWAP / VRM 종목이 틱 40칸 밖이면
+      아무것도 저장하지 않음.
+    impact: live (09:30 재평가)
+    compatibility: backward-compatible
 - [2026-12-21] type=feat owner=claude
     summary: 신규 - 09:30 재평가 (당일 거래량 · 종목 / 시장 방향 · 테마 강도), 약한 대상 <-> 예비 교체, 저장 + r004 순서 + 수집기.
     impact: live (r003 이 09:30 에 실행 - 그날 매수 대상 종목이 바뀜, 주문 없음)
@@ -223,10 +228,11 @@ def vrm_follow_swaps(vrm_old: list[str], swaps: list[dict], cfg31: dict) -> list
 
 
 def watch_order(watch: list[dict], lists: dict[str, list[str]]) -> list[dict]:
-    """r004 with the same symbols: the rule targets, the VWAP targets (the 40 tick subscriptions), then the rest as before"""
+    """r004 with the same symbols: the rule targets, the VWAP targets, [2026-12-22] the VRM targets (60-tick bars: the 40 tick
+    subscriptions), then the rest as before"""
     by = {e["code"]: e for e in watch}
     head: list[str] = []
-    for m in ("rule", "vwap"):
+    for m in ("rule", "vwap", "vrm"):
         for c in lists.get(m) or []:
             if c in by and c not in head:
                 head.append(c)
@@ -368,6 +374,15 @@ def _store(paths, r016, today: str, out: dict, before: dict, vrm_old: list[str],
             cfg_now, cstate_now = r031.load_config(paths.config_dir)
             if cfg_sig is not None and (cstate_now == "broken" or _cfg_sig(cfg_now) != cfg_sig):
                 out.update(ok=False, changed=False, why="method target config changed during the re-evaluation - nothing written")
+                return
+            # [2026-12-22] (Codex 60t P1) the VWAP / VRM lists judge 60-tick bars: every code of theirs inside the first TICK_CAP of
+            # the new r004 order (a swap must not push a kept VRM code out of the tick subscriptions) - else nothing is written
+            _order = watch_order(wl["codes"], lists)
+            _tick = {e["code"] for e in _order[:TICK_CAP]}
+            _out = sorted({c for m in ("vwap", "vrm") for c in (lists.get(m) or []) if c not in _tick})
+            if _out:
+                out.update(ok=False, changed=False,
+                           why=f"VWAP / VRM targets outside the {TICK_CAP} tick slots after the swaps ({' '.join(_out[:5])}) - nothing written")
                 return
             # [2026-12-21] (Codex High) the day's record BEFORE the lists: a failure after this never runs a second round of swaps
             # the same day (r003 _open_reeval_done reads the date); a failure writing it = nothing written

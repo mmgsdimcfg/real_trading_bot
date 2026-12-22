@@ -62,6 +62,11 @@ class _Runner:
     def live_result(self, code, now, sig, stage, why=""):
         self.results.append((stage, why))
 
+    stale = None                      # [2026-12-22] r038 signal_current: None = the 60-tick signal bar is still the newest
+
+    def signal_current(self, code, sig, wall):
+        return self.stale
+
 
 def _vrm_switch(on=True, mode="live"):
     return mock.patch.multiple(r001, create=True, VRM_ENABLED=on, VRM_MODE=mode)
@@ -235,6 +240,30 @@ class VrmLiveBuy(unittest.TestCase):
         self.assertEqual(runner.reserved, 1)                           # reserved before the order
         self.assertTrue(kw["buy_detail"].startswith("VWAP_LIVE VRM_gap="))
         self.assertEqual(runner.results, [("live_ordered", runner.results[0][1])])
+        # [2026-12-22] (Codex 60t P0) the bar check goes to the broker call too (place_buy_order guard -> submit)
+        self.assertIsNone(kw["guard"]())
+        runner.stale = "새 60틱봉 10:00:09 완성"
+        self.assertEqual(kw["guard"](), "새 60틱봉 10:00:09 완성")
+
+    def test_a_newer_tick_bar_after_the_conditions_sends_no_order(self):
+        """[2026-12-22] (Codex 60t P0) the 60-tick signal bar is no longer the newest after the buy conditions: live_late,
+        no reservation, no order, the _025 slot released"""
+        api = _api(r023.new_fill_state())
+
+        def decide(ctx, conds):
+            ctx.buy_reason, ctx.qty, ctx.session = "VRM", 19, "regular"
+            return r005.BuyDecision(approved=True)
+        with mock.patch.object(api, "is_edge_symbol", return_value=False), mock.patch.object(api, "has_pending_order", return_value=False), \
+                mock.patch.object(r003, "side_share_over_cap", return_value=None), \
+                mock.patch.object(api, "edge_live_block_reason", return_value=""), \
+                mock.patch.object(r003, "check_buy_conditions", side_effect=decide), \
+                mock.patch.object(api, "place_buy_order", return_value=True) as place:
+            runner = _Runner()
+            runner.stale = "새 60틱봉 10:00:09 완성"
+            self.assertFalse(self.call(api, runner))
+        self.assertEqual((place.call_count, runner.reserved), (0, 0))
+        self.assertEqual(runner.results[0][0], "live_late")
+        self.assertIn("새 60틱봉", runner.results[0][1])
 
     def test_no_order_without_a_real_deadline(self):
         # (Codex live review 7) missing / NaT / tz-aware deadline: refused before any check, no reservation, no order
@@ -345,6 +374,60 @@ class VrmLiveBuy(unittest.TestCase):
                 mock.patch.object(r003, "_stop_requested", return_value=False), \
                 mock.patch.object(r003.dsf, "order_cash", return_value=None) as broker:
             api._order_cash(pdno="005930", ord_dv="buy", ord_qty="5")   # no deadline: sent as before
+        self.assertEqual(broker.call_count, 1)
+
+    def test_order_cash_guard_then_the_deadline_last(self):
+        """[2026-12-22] (Codex 60t re-review 3 P2) the guard runs first; a guard that answers "still current" but takes the clock
+        to the deadline: nothing reaches the broker (the deadline is the last check), the intent is removed. A guard that says
+        stale: not sent either."""
+        clock = {"t": datetime(2026, 11, 25, 10, 0, 30)}
+        deadline = datetime(2026, 11, 25, 10, 1, 0)
+
+        def slow_guard():
+            clock["t"] = deadline                                      # the tick read took the time to the deadline
+            return None
+        for guard, why in ((slow_guard, "R003DEADLINE"), (lambda: "새 60틱봉 10:00:41 완성", "R003DEADLINE")):
+            clock["t"] = datetime(2026, 11, 25, 10, 0, 30)
+            api = _api(r023.new_fill_state())
+            api._submit_intents = {}
+            api._order_deadline = deadline
+            api._order_guard = guard
+            with mock.patch.object(api, "save_order_holds_if_changed", return_value=True), \
+                    mock.patch.object(r003, "_stop_requested", return_value=False), \
+                    mock.patch.object(r003, "_wall_now", side_effect=lambda: clock["t"]), \
+                    mock.patch.object(r003.dsf, "order_cash") as broker:
+                res = api._order_cash(pdno="005930", ord_dv="buy", ord_qty="5")
+            self.assertEqual(broker.call_count, 0)
+            self.assertEqual(res["msg_cd"], why)
+            self.assertEqual(api._submit_intents, {})
+            self.assertNotIn("_order_guard", api.__dict__)
+        # (Codex 60t re-review 4 P0) a stop requested while the guard read the ticks: not sent, the intent removed
+        stop = {"on": False}
+
+        def guard_then_stop():
+            stop["on"] = True
+            return None
+        api = _api(r023.new_fill_state())
+        api._submit_intents = {}
+        api._order_deadline, api._order_guard = deadline, guard_then_stop
+        with mock.patch.object(api, "save_order_holds_if_changed", return_value=True), \
+                mock.patch.object(r003, "_stop_requested", side_effect=lambda: stop["on"]), \
+                mock.patch.object(r003, "_wall_now", return_value=datetime(2026, 11, 25, 10, 0, 30)), \
+                mock.patch.object(r003.dsf, "order_cash") as broker:
+            res = api._order_cash(pdno="005930", ord_dv="buy", ord_qty="5")
+        self.assertEqual(broker.call_count, 0)
+        self.assertEqual(res["msg_cd"], r003._ORDER_BLOCKED["msg_cd"])
+        self.assertEqual(api._submit_intents, {})
+        self.assertTrue(api.stopping)
+        # a guard that says current, inside the deadline: sent
+        api = _api(r023.new_fill_state())
+        api._submit_intents = {}
+        api._order_deadline, api._order_guard = deadline, (lambda: None)
+        with mock.patch.object(api, "save_order_holds_if_changed", return_value=True), \
+                mock.patch.object(r003, "_stop_requested", return_value=False), \
+                mock.patch.object(r003, "_wall_now", return_value=datetime(2026, 11, 25, 10, 0, 30)), \
+                mock.patch.object(r003.dsf, "order_cash", return_value=None) as broker:
+            api._order_cash(pdno="005930", ord_dv="buy", ord_qty="5")
         self.assertEqual(broker.call_count, 1)
 
     def test_live_orders_report(self):

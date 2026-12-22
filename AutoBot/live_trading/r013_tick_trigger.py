@@ -21,6 +21,11 @@ This module never raises into the caller: TickTriggerFeed.evaluate() turns any e
 1-min trigger keeps working when the tick feed is broken.
 
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 결정 - VWAP / VRM 매수 판단 60틱봉) TickTriggerFeed.tick_bars(code, now, n) - 완성 틱봉 목록과 사용 불가 사유
+      (no_file / no_ticks / feed_stale), 생성자 prior_ticks (전일 워밍업 체결 수 하한, r041 이 MA60 / 구름 워밍업용으로 늘림).
+    impact: live (r041 이 만든 별도 피드만) - 규칙 틱 트리거 피드는 prior_ticks 0 = 종전
+    compatibility: backward-compatible
 - [2026-12-09] type=fix owner=claude
     summary: (사용자 승인, 규칙 조건 검토 20261209 결함 4) prints_per_minute - 개장 직후 5분 판정을 당일 경과 봉 기준으로 하고 밀도는
       창(window_min)으로 잰다. 종전에는 min(창, 경과) < 5분 이면 nan 이라 창이 5분 미만(extended 규칙 / VWAP: 3분)이면 하한이 한 번도
@@ -327,9 +332,11 @@ class _CodeFeed:
 class TickTriggerFeed:
     def __init__(self, data_dir: Path, sizes: tuple[int, ...], fast: int, slow: int, max_age_s: float,
                  stale_s: float, log: Callable[[str], None] | None = None, prior_day_warmup: bool = False,
-                 min_prints_per_min: float = 0.0, density_window_min: float = 30.0, warmup_extra_bars: int = 0):
+                 min_prints_per_min: float = 0.0, density_window_min: float = 30.0, warmup_extra_bars: int = 0,
+                 prior_ticks: int = 0):
         self.data_dir = Path(data_dir)
         self.prior_day_warmup = bool(prior_day_warmup)
+        self.prior_ticks = max(0, int(prior_ticks or 0))   # [2026-12-22] (r041) at least this many prior-day prints for the warm-up
         self.warmup_extra_bars = int(warmup_extra_bars or 0)  # [2026-11-11] r001 TICK_CROSS_WARMUP_EXTRA_BARS
         self.min_prints_per_min = float(min_prints_per_min)  # [2026-11-04] 0 = no density floor
         self.density_window_min = float(density_window_min)
@@ -353,9 +360,35 @@ class TickTriggerFeed:
         if feed is None:
             prior = find_prior_tick_file(self.data_dir, day, code) if self.prior_day_warmup else None
             feed = _CodeFeed(code, self.data_dir / day / f"{code}.csv", self.sizes, prior,
-                             prior_tail_ticks(self.sizes, self.slow))
+                             max(prior_tail_ticks(self.sizes, self.slow), self.prior_ticks))
             self._feeds[code] = feed
         return feed
+
+    def tick_bars(self, code: str, now: datetime, n: int | None = None, cut: bool = True) -> tuple[list[TickBar], str]:
+        """[2026-12-22] (r041: 60-tick VWAP / VRM entries) the completed n-tick bars available at `now` (prior-day warm-up bars
+        first when prior_day_warmup) and why they cannot be used: "" = usable, else no_size_<n> / no_file / no_ticks /
+        feed_stale_<s>s / error_<type>. Same incremental read as evaluate(). Never raises.
+        cut False (Codex 60t re-review 3 P0, the VRM order guard): every bar completed by the prints read so far, also those
+        received while this read ran (after `now`)."""
+        try:
+            code = str(code).zfill(6)
+            n = int(n or self.sizes[0])
+            if n not in self.sizes:
+                return [], f"no_size_{n}"
+            feed = self._feed(code, now)
+            if not feed.path.exists():
+                return [], "no_file"
+            feed.poll()
+            if feed.last_recv is None:
+                return [], "no_ticks"
+            idle = (now - feed.last_recv).total_seconds()
+            if idle > self.stale_s:
+                return [], f"feed_stale_{idle:.0f}s"
+            if not cut:
+                return list(feed.builders[n].bars), ""
+            return feed.builders[n].bars_until(now), ""
+        except Exception as exc:  # never break the caller
+            return [], f"error_{type(exc).__name__}"
 
     def evaluate(self, code: str, now: datetime) -> TickTriggerResult:
         try:

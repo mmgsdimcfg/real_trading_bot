@@ -16,6 +16,11 @@ Tick count vs volume: a "tick" is one execution print (count), CNTG_VOL is share
 aligned with the exchange tape; such bars carry gap_ticks > 0 and the momentum filter abstains on them.
 
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 결정 - VWAP / VRM 매수 판단 60틱봉) Tick.vwap (wghn_avrg_stck_prc), TickBar.vwap_end / acml_vol_end
+      (봉 마지막 체결의 거래소 VWAP / 누적 거래량, r041 회전율 · VWAP 판정용). 기본값 있는 필드 추가만.
+    impact: live (r041 / r038 / r029 / r005 60틱 판정) - 규칙 틱 트리거 무변경
+    compatibility: backward-compatible
 - [2026-11-17] type=feat owner=claude
     summary: 사용자 요청(호가 잔량 수집) - TICK_FILE_COLUMNS v3: 끝에 TICK_DEPTH_COLUMNS 9열(1호가 잔량, 총 매도/매수 호가 잔량,
       체결강도, 누적 매도/매수 체결량, 가중평균가, VI 기준가). v2 는 TICK_FILE_COLUMNS_V2. 판독기는 헤더 기반이라 영향 없음.
@@ -69,6 +74,7 @@ class Tick:
     ask1: float = 0.0
     bid1: float = 0.0
     recv: datetime | None = None  # local receive time; availability for decisions (late prints are not usable earlier)
+    vwap: float = 0.0      # [2026-12-22] exchange VWAP of the day at this print (wghn_avrg_stck_prc; 0 = not in the file)
 
 
 @dataclass
@@ -89,6 +95,10 @@ class TickBar:
     unattributed_volume: int = 0  # missed volume that spans several bars (cannot be assigned to one)
     end_recv: datetime | None = None  # receive time of the bar's last print
     closed_at: datetime | None = None  # receive (else exchange) time of the print that completed the bar
+    # [2026-12-22] (60-tick VWAP / VRM entries) the exchange VWAP and cumulative volume at the bar's last received print
+    # (0 = the file has no VWAP column / no print) - not used by the rule tick trigger
+    vwap_end: float = 0.0
+    acml_vol_end: int = 0
 
     @property
     def available_at(self) -> datetime:
@@ -277,6 +287,10 @@ class TickBarBuilder:
         b.end_recv = t.recv
         b.gap_ticks += missed
         b.volume += vol
+        # [2026-12-22] (Codex 60t P0) always the LAST print's values: a missing one is 0 (r041: no_vwap / no turnover = no buy),
+        # never an earlier print's VWAP kept for the bar
+        b.vwap_end = t.vwap if t.vwap > 0 else 0.0
+        b.acml_vol_end = t.acml_vol if t.acml_vol > 0 else 0
         if inconsistent:
             b.invalid = True
         if t.side == 1:
@@ -377,6 +391,7 @@ def parse_tick_row(row: dict) -> Tick | None:
         side=_to_int(row.get("ccld_dvsn")), cum_count=cum,
         ask1=_to_float(row.get("askp1")), bid1=_to_float(row.get("bidp1")),
         recv=_parse_recv(row.get("recv_ts")),
+        vwap=_to_float(row.get("wghn_avrg_stck_prc")),
     )
 
 

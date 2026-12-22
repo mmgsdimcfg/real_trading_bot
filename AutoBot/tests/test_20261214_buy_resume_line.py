@@ -31,7 +31,8 @@ class BuyResumeLineTest(unittest.TestCase):
         with mock.patch.dict(r003._METHOD_TARGETS, {}), mock.patch.object(r003, "log", logs.append), \
                 mock.patch.object(r003, "is_regular_session", return_value=True), \
                 mock.patch.object(r003, "_get_or_refresh_1min_frame", return_value=None), \
-                mock.patch.object(r003, "side_share_over_cap", return_value=None):
+                mock.patch.object(r003, "side_share_over_cap", return_value=None), \
+                mock.patch.object(sys.modules["r001_define_config"], "VWAP_BAR_BASIS", "1m"):   # [2026-12-22] 1-minute path (no frame = stop)
             return r003._edge_live_try_buy(api, {"enabled": True, "bar_seen": {}}, code, "비아트론", f"{code}_비아트론", self.NOW,
                                            False, 14100, "live", self.NOW, None, {}, set(), set(), set(), set(), None, None,
                                            {}, {}, strategy=r003.r023.VWAP)

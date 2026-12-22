@@ -805,6 +805,18 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     `--expect` 는 그 plan digest(write · lists · watch · reserve 포함). 다른 방식(VRM 제외) 저장 목록이 없으면(= 감시 종목 전체) 거부.
     적용하지 않는 방식은 지금 r004 순서를 유지하고, 그 방식의 틱 칸 종목이 밀려나면 `tick_lost`(확인창에 표시). 예비는 다른 방식의
     같은 날 예비가 먼저. method_reserves.json 을 쓰지 못하면 실패(r004 안 씀). 결과에 `method`, `written`.
+  - [2026-12-22] (사용자: VWAP · VRM 대상 최대 40 = 틱 구독 한도) VWAP 매매와 VRM 은 60틱봉으로 판정하므로(r001 `VWAP_BAR_BASIS` /
+    `VRM_BAR_BASIS` "60t", r041) 구성(전체 적용 · `--method` 적용 · 장 마감 `watchlist apply` 자동 구성 공통)이 두 목록을 감시목록 앞
+    40(`tick_cap`) 안 종목만 남긴다. 감시목록 순서 = 규칙 -> VWAP -> VRM 전용 -> Edge AI (VRM 전용 항상 포함이 Edge AI 보다 틱 칸 우선).
+    잘린 종목은 `composition.tick_cut{vwap, vrm}` / `method_plan.tick_cut{...}` (어느 목록에도 없으면 감시목록에서도 빠짐). 자른 뒤
+    VWAP 목록이 비면 적용 거부(빈 목록 = 감시 종목 전체). 새 r001 키: `VWAP_BAR_BASIS` / `VRM_BAR_BASIS` ("1m" | "60t"),
+    `VWAP_TURNOVER_MIN_PCT` / `VRM_TURNOVER_MIN_PCT` (0..100), `VRM_ABOVE_VWAP_MIN` (0..1), `VRM_VWAP_SLOPE_MIN_PCT` (-5..5).
+    판정 기록(strategy_eval_vwap / vrm) 에 `basis`, `turn_pct`, `vwap_slope`, `above_vwap`, `tick_basis` 와 새 단계 `no_tick` /
+    `invalid_bar` / `no_vwap` / `no_shares` / `low_turnover` / `vwap_falling` / `below_vwap_time`; 60틱 판정 봉 `bar` 는 "HH:MM:SS".
+    (Codex 검토 1) `--method` 적용이 저장된 다른 방식의 VWAP / VRM 종목을 40칸 밖으로 밀면 거부: `{ok: false, error, tick_pushed{vwap,
+    vrm}}` (아무것도 쓰지 않음; 예전엔 `tick_lost` 경고 후 적용). r040 09:30 교체도 VWAP / VRM 이 40칸 밖이 되면 저장 안 함. VWAP 판정
+    기록에 `tick_bar` (판정한 60틱봉 시각 ISO). VRM 실전 신호는 그 60틱봉이 여전히 마지막 완성봉일 때만 주문 (넘김 · 조건 확인 뒤 ·
+    브로커 호출 직전 확인, 아니면 `live_late` "새 60틱봉 ... 완성").
   - `auto: true` 이면 장 마감 작업의 `watchlist apply --date D` 가 picks 복사 대신 이 구성을 적용한다(기본 false = 기존 동작).
     `watchlist_vs_picks` 의 `applied` 는 구성 적용 시 "picks 가 모두 감시목록에 있음"으로 판정(`composed: true`).
   - [2026-11-30] 구성 방식 `mode`: `"split"`(기본, 설정에 mode 가 없던 것도 split) | `"ranking"`(위 방식). split = 매매 방식별로 겹치지

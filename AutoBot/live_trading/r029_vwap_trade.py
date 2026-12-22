@@ -35,7 +35,16 @@ capture charts 디아이 / 현대약품) - regular session only, on the last com
   57-day simulation (VWAP targets, exits TP 1/1.5/2 SL 0.8~1.2, 10 a day): loss -92.3 -> -40.5 (34 days) / -61.3 -> -11.9 (23 days)
   10k KRW, still a loss per trade (-0.36 % / -0.19 %) - .ai-handoff/capture-entry-20261219.md.
 
+[2026-12-22] r001 VWAP_BAR_BASIS = "60t" (user decision 2026-12-22, live at once): in the regular session the signal above is
+judged on the day's completed 60-tick bars (r041 - g011 tick files, VWAP = the exchange's at the bar) and needs a cumulative
+turnover >= VWAP_TURNOVER_MIN_PCT (tick_vwap_signal). The NXT sessions keep the 1-minute bars. "1m" = the earlier behaviour.
+
 Update log:
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 결정, 그림자 장부 없이 바로 실전) VwapParams.bar_basis / turnover_min, tick_vwap_signal (정규장 60틱 완성봉 +
+      회전율), 가상 러너 정규장 판정도 같은 함수. trace basis / tick_basis / turn_pct, 매수 사유 _T60_TO=.
+    impact: live (r005 _v09 실전 VWAP 매수 + 가상) - r003 재시작 후, "1m" 이면 종전
+    compatibility: breaking (판정 봉 변경, 롤백 VWAP_BAR_BASIS "1m")
 - [2026-12-19] type=feat owner=claude
     summary: (사용자 결정 2026-12-19 "저점 반등 매수 모드 구현") VwapParams.rebound / rebound_rsi_max / rebound_lookback /
       rebound_below_vwap_pct (r001 VWAP_REBOUND_*), vwap_signal(session=...) - 켜지면 VWAP 위 · 1분 추세(1~2단계) 대신 VWAP -x% 아래
@@ -152,11 +161,18 @@ class VwapParams:
     rebound_rsi_max: float = 25.0
     rebound_lookback: int = 5
     rebound_below_vwap_pct: float = 1.0
+    # [2026-12-22] (user) regular-session entry on completed 60-tick bars (r041) + cumulative turnover >= turnover_min %;
+    # "1m" = the 1-minute bars (dataclass default, tests / replays); r001 VWAP_BAR_BASIS = "60t"
+    bar_basis: str = "1m"
+    turnover_min: float = 0.25
 
     @classmethod
     def from_config(cls, cfg) -> "VwapParams":
         g = lambda k, d: float(getattr(cfg, k, d))   # noqa: E731
-        return cls(chase_max_pct=g("VWAP_TRADE_CHASE_MAX_PCT", 0.5), max_vwap_gap_pct=g("VWAP_TRADE_MAX_VWAP_GAP_PCT", 2.0),
+        import r041_tick_basis as r041
+        return cls(
+                   bar_basis=r041.basis_of(cfg, "VWAP_BAR_BASIS"),
+                   turnover_min=max(0.0, g("VWAP_TURNOVER_MIN_PCT", 0.25)),chase_max_pct=g("VWAP_TRADE_CHASE_MAX_PCT", 0.5), max_vwap_gap_pct=g("VWAP_TRADE_MAX_VWAP_GAP_PCT", 2.0),
                    live_drop_max_pct=g("VWAP_TRADE_LIVE_DROP_MAX_PCT", 0.4), bar_stale_s=g("VWAP_TRADE_BAR_STALE_SECONDS", 90.0),
                    tick_trigger=bool(getattr(cfg, "VWAP_TRADE_TICK_TRIGGER", False)),
                    min_open_gap_pct=g("VWAP_TRADE_MIN_OPEN_GAP_PCT", 1.0),
@@ -288,6 +304,41 @@ def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapPar
     return True, "signal", info
 
 
+def tick_vwap_signal(code: str, price: float, now: datetime, tick, p: VwapParams, open_gap_pct: float | None = None,
+                     cfg=None) -> tuple[bool, str, dict]:
+    """[2026-12-22] (user) the regular-session VWAP signal on the day's completed 60-tick bars (r041 frames: index = when the bar
+    was known complete, VWAP = the exchange's at the last bar) - vwap_signal unchanged on those bars, then the cumulative turnover
+    >= p.turnover_min %. Stages added: no_tick / wait_bars / stale / invalid_bar / no_vwap (the tick frame), no_shares /
+    low_turnover. Fail-closed; never raises."""
+    import r041_tick_basis as r041
+    info: dict = {"basis": "60t"}
+    try:
+        day, _warm, why = r041.frames(code, now, p.bar_stale_s, cfg)
+        if why:
+            info["tick_basis"] = str(why)[:80]
+            stage = next((s for k, s in (("no_tick", "no_tick"), ("few_bars", "wait_bars"), ("bar_stale", "stale"),
+                                          ("invalid_bar", "invalid_bar"), ("no_vwap", "no_vwap")) if why.startswith(k)), "no_tick")
+            return False, stage, info
+        info["tick_bar"] = pd.Timestamp(day.index[-1]).isoformat()   # (Codex 60t P2) the judged bar (r003 marks it judged)
+        raw = day[["open", "high", "low", "close", "volume"]]
+        vwap = float(day["vwap"].iloc[-1])
+        ok, stage, sig_info = vwap_signal(raw, float(price), now, tick, p, vwap=vwap, open_gap_pct=open_gap_pct, session="regular")
+        info.update(sig_info)
+        ctx = r041.context(day, code)
+        info.update(r041.round_ctx(ctx))
+        if not ok:
+            return False, stage, info
+        if not ctx["shares"]:
+            return False, "no_shares", info
+        turn = ctx["turnover"]
+        if not (turn == turn and turn >= p.turnover_min - GAP_EPS):
+            return False, "low_turnover", info
+        return True, "signal", info
+    except Exception as exc:
+        info["tick_basis"] = f"error_{type(exc).__name__}"
+        return False, "no_tick", info
+
+
 def rebound_reason(prefix: str, info: dict) -> str:
     """[2026-12-19] the buy reason text of a low rebound entry (paper ENTRY / live buy_reason)"""
     def num(k):
@@ -295,7 +346,10 @@ def rebound_reason(prefix: str, info: dict) -> str:
         return f"{float(v):.1f}" if isinstance(v, (int, float)) and not isinstance(v, bool) else "-"
     gap = info.get("vwap_gap_pct")
     gap_s = f"{float(gap):+.2f}%" if isinstance(gap, (int, float)) and not isinstance(gap, bool) else "-"
-    return f"{prefix}_gap={gap_s}_RSImin={num('rsi_min')}_RSI={num('rsi')}>SIG={num('rsi_signal')}_{info.get('tick')}"
+    _to = info.get("turn_pct")
+    tail = (f"_T60_TO={float(_to):.2f}%" if isinstance(_to, (int, float)) and not isinstance(_to, bool) else "_T60") \
+        if info.get("basis") == "60t" else ""     # [2026-12-22]
+    return f"{prefix}_gap={gap_s}_RSImin={num('rsi_min')}_RSI={num('rsi')}>SIG={num('rsi_signal')}_{info.get('tick')}{tail}"
 
 
 def trace_fields(stage: str, info: dict | None) -> dict:
@@ -304,7 +358,9 @@ def trace_fields(stage: str, info: dict | None) -> dict:
     out = {"stage": str(stage)}
     for src, dst in (("vwap", "vwap"), ("vwap_gap_pct", "gap"), ("bar_age_s", "bar_age"), ("tick", "tick"), ("open_gap_pct", "open_gap"),
                      ("tick_cross", "tick_cross"), ("cross_close", "cross_close"), ("ma5_up", "ma5_up"), ("bb_mid_up", "mid_up"),
-                     ("entry", "entry"), ("rsi", "rsi"), ("rsi_signal", "rsi_sig"), ("rsi_min", "rsi_min")):
+                     ("entry", "entry"), ("rsi", "rsi"), ("rsi_signal", "rsi_sig"), ("rsi_min", "rsi_min"),
+                     # [2026-12-22] 60-tick basis
+                     ("basis", "basis"), ("tick_basis", "tick_basis"), ("turn_pct", "turn_pct"), ("tick_bar", "tick_bar")):
         if i.get(src) is not None:
             out[dst] = i[src]
     return out
@@ -520,8 +576,11 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
                     open_gap = (day_open / prev - 1.0) * 100.0
             except Exception:
                 open_gap = None
-        ok, stage, info = vwap_signal(store, float(price), now, tick, self.params, vwap=vwap_ref, open_gap_pct=open_gap,
-                                      session=session)
+        if session == "regular" and self.params.bar_basis == "60t":   # [2026-12-22] the 60-tick basis (r041), regular session only
+            ok, stage, info = tick_vwap_signal(code, float(price), now, tick, self.params, open_gap_pct=open_gap)
+        else:
+            ok, stage, info = vwap_signal(store, float(price), now, tick, self.params, vwap=vwap_ref, open_gap_pct=open_gap,
+                                          session=session)
         try:                                    # [2026-11-27] timeline trace (record only; never stops the evaluation)
             self._trace_info = {k: v for k, v in trace_fields(stage, info).items() if k != "stage"}
         except Exception:

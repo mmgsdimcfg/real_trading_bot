@@ -229,6 +229,7 @@ class LiveTraceTest(unittest.TestCase):
             frames["bars"] = pd.DataFrame({"close": [2.0, 3.0]}, index=pd.to_datetime(["2026-11-25 09:00", f"2026-11-25 {label}"]))
 
         with mock.patch.object(r003, "_get_or_refresh_1min_frame", side_effect=lambda *a: frames["bars"]), \
+                mock.patch.object(sys.modules["r001_define_config"], "VWAP_BAR_BASIS", "1m"), \
                 mock.patch.object(r003, "check_buy_conditions", side_effect=check), \
                 mock.patch.object(dataclasses, "replace", side_effect=lambda obj, **kw: obj), \
                 mock.patch.object(r003, "BuyContext", side_effect=lambda **kw: mock.Mock(**kw)), \
@@ -254,6 +255,7 @@ class LiveTraceTest(unittest.TestCase):
         # the trace failing changes nothing of the outcome
         next_bar("10:03")
         with mock.patch.object(r003, "_get_or_refresh_1min_frame", side_effect=lambda *a: frames["bars"]), \
+                mock.patch.object(sys.modules["r001_define_config"], "VWAP_BAR_BASIS", "1m"), \
                 mock.patch.object(r003, "check_buy_conditions", side_effect=check), \
                 mock.patch.object(dataclasses, "replace", side_effect=lambda obj, **kw: obj), \
                 mock.patch.object(r003, "BuyContext", side_effect=lambda **kw: mock.Mock(**kw)), \
@@ -278,8 +280,11 @@ class LiveTraceTest(unittest.TestCase):
             return SimpleNamespace(services=services, current_dt=T, code="005930", nxt_tradeable=False, price=103.1, symbol_label="005930",
                                    day_open=None, day_vwap=None, prev_close=98.0, log=logs.append, side_eval="unset", trigger_flag="", steps_text="",
                                    trigger_reason="", buy_reason="")
+        import r001_define_config as r001
+        # [2026-12-22] the 1-minute path (r001 VWAP_BAR_BASIS default is "60t" since 2026-12-22: tick bars, tests/test_r041_tick_basis.py)
         with mock.patch.object(r011, "session_raw_1min", side_effect=lambda frame, day: frame), \
-                mock.patch.object(r005, "_vwap_tick_eval", return_value=tick()):
+                mock.patch.object(r005, "_vwap_tick_eval", return_value=tick()), \
+                mock.patch.object(r001, "VWAP_BAR_BASIS", "1m"):
             a = ctx()
             self.assertTrue(r005._v09_vwap_signal(a))
             self.assertEqual((a.side_eval["stage"], a.side_eval["vwap"]), ("signal", 102.0))

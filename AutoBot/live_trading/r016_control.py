@@ -828,7 +828,10 @@ VWAP_LIVE_RANGES = {
     "VWAP_REBOUND_BELOW_VWAP_PCT": (0.0, 10.0),
     # [2026-12-20] selection-time tick cost filter (g060), 0 = off
     "VWAP_SELECT_MAX_TICK_PCT": (0.0, 1.0),
+    # [2026-12-22] 60-tick basis (r041): cumulative turnover floor %
+    "VWAP_TURNOVER_MIN_PCT": (0.0, 100.0),
 }
+BAR_BASES = ("1m", "60t")     # [2026-12-22] r001 VWAP_BAR_BASIS / VRM_BAR_BASIS (r041 BASES)
 
 
 def validate_vwap_live(accepted: dict, overrides: dict) -> dict:
@@ -844,6 +847,8 @@ def validate_vwap_live(accepted: dict, overrides: dict) -> dict:
         v = accepted.get(key)
         if key in accepted and (isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi):
             rejected[key] = f"out of range ({lo:,}..{hi:,})"
+    if "VWAP_BAR_BASIS" in accepted and accepted["VWAP_BAR_BASIS"] not in BAR_BASES:   # [2026-12-22]
+        rejected["VWAP_BAR_BASIS"] = "'1m' or '60t'"
     touched = {"VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_MODE", "VWAP_AUTO_SELL_MODE", "TRADING_STRATEGY_MODE"} & set(accepted)
     if not touched or not bool(eff("VWAP_TRADE_LIVE_ORDERS")):
         return rejected
@@ -868,6 +873,10 @@ VRM_RANGES = {
     "VRM_COOLDOWN_MIN": (0, 390),
     "VRM_MAX_BUYS_PER_SYMBOL": (1, 20),
     "VRM_BAR_STALE_SECONDS": (10, 600),
+    # [2026-12-22] 60-tick basis (r041)
+    "VRM_VWAP_SLOPE_MIN_PCT": (-5.0, 5.0),
+    "VRM_ABOVE_VWAP_MIN": (0.0, 1.0),
+    "VRM_TURNOVER_MIN_PCT": (0.0, 100.0),
 }
 VRM_WINDOW = ("0905", "1520")     # VRM_START / VRM_END as "HHMM" inside this (r022 judges no entry before 09:05)
 # the settings stop_loss_ready() reads: touching one while the method is on checks the stop loss again
@@ -903,6 +912,8 @@ def validate_vrm(accepted: dict, overrides: dict) -> dict:
         rejected["VRM_MODE"] = "'paper' or 'live'"
     if "VRM_ENABLED" in accepted and not isinstance(accepted["VRM_ENABLED"], bool):
         rejected["VRM_ENABLED"] = "true or false"
+    if "VRM_BAR_BASIS" in accepted and accepted["VRM_BAR_BASIS"] not in BAR_BASES:   # [2026-12-22]
+        rejected["VRM_BAR_BASIS"] = "'1m' or '60t'"
     for lo_k, hi_k in (("VRM_VWAP_GAP_MIN", "VRM_VWAP_GAP_MAX"), ("VRM_RSI_MIN", "VRM_RSI_MAX"), ("VRM_START", "VRM_END")):
         if (lo_k in accepted or hi_k in accepted) and lo_k not in rejected and hi_k not in rejected:
             a, b = eff(lo_k), eff(hi_k)
@@ -2523,12 +2534,40 @@ def targets_method_plan(comp: dict, cfg: dict, method: str, overrides: dict, wat
     pos = {e["code"]: i for i, e in enumerate(watch_now)}
     def _ordered(m: str) -> list[str]:
         v = lists.get(m) or []
-        return v if m in write else sorted(v, key=lambda c: (pos.get(c, len(pos)), c))
+        if m in write:
+            # [2026-12-22] the user's includes first (r031 compose: they win the tick slots over the automatic codes)
+            inc = set(cfg["include"].get(m) or [])
+            return [c for c in v if c in inc] + [c for c in v if c not in inc]
+        return sorted(v, key=lambda c: (pos.get(c, len(pos)), c))
     order: list[str] = []
-    for m in ("rule", "vwap", "edge", "vrm"):
+    # [2026-12-22] VRM before Edge AI (60-tick bars need a tick slot, r031 compose does the same)
+    for m in ("rule", "vwap", "vrm", "edge"):
         for c in _ordered(m):
             if c not in order:
                 order.append(c)
+    # [2026-12-22] (user: VWAP / VRM at most 40, inside the tick slots) the lists written now keep only their codes inside the first
+    # TICK_CAP of this order (a stored list of another method is left as stored; its codes past the slots are reported below)
+    _tick = set(order[: r031.TICK_CAP])
+    tick_cut = {}
+    for m in write:
+        if m in r031.TICK_METHODS:
+            tick_cut[m] = [c for c in lists[m] if c not in _tick]
+            lists[m] = [c for c in lists[m] if c in _tick][: r031.TICK_CAP]
+    _kept = {c for v in lists.values() for c in v}
+    order = [c for c in order if c in _kept]
+    if not lists[method]:    # an empty non-VRM list = "every watched symbol" to r003: never stored
+        return {"ok": False, "error": f"the {method} list has no code inside the {r031.TICK_CAP} tick slots - not applied"}
+    # [2026-12-22] (Codex 60t P1) the stored VWAP / VRM lists of the methods NOT applied must stay inside the tick slots of the new
+    # order too (a longer rule list would push them out: subscribed no more, never bought) - refused, nothing written
+    _tick_final = set(order[: r031.TICK_CAP])
+    _pushed = {m: [c for c in lists[m] if c not in _tick_final] for m in r031.TICK_METHODS if m not in write and lists.get(m)}
+    _pushed = {m: v for m, v in _pushed.items() if v}
+    if _pushed:
+        _txt = ", ".join(f"{_METHOD_KO.get(m, m.upper())} {len(v)}종목 ({' '.join(v[:5])}{' ...' if len(v) > 5 else ''})"
+                         for m, v in _pushed.items())
+        return {"ok": False, "tick_pushed": _pushed,
+                "error": f"이 방식만 적용하면 저장된 {_txt}이(가) 틱 수집 {r031.TICK_CAP}칸 밖으로 밀립니다 - 적용하지 않았습니다. "
+                         "VWAP 구성 적용 또는 전체 적용을 쓰세요."}
     if len(order) > r031.WATCH_MAX:
         return {"ok": False, "error": f"the targets of the four methods are {len(order)} symbols (watchlist max {r031.WATCH_MAX}) - not applied"}
     # (Codex review 1) a rule / VWAP target of a method not applied that has a tick slot now and loses it (the new list takes the
@@ -2562,7 +2601,7 @@ def targets_method_plan(comp: dict, cfg: dict, method: str, overrides: dict, wat
     others = {m: set(lists[m]) for m in ("rule", "edge", "vwap") if m != method}
     overlap = {m: [c for c in lists[method] if c in v] for m, v in others.items()}
     return {"ok": True, "method": method, "write": write, "lists": lists, "watch": watch, "reserve": reserve,
-            "tick_short": tick_short, "tick_lost": tick_lost, "tick_cap": r031.TICK_CAP,
+            "tick_short": tick_short, "tick_lost": tick_lost, "tick_cap": r031.TICK_CAP, "tick_cut": tick_cut,
             "overlap": {m: v for m, v in overlap.items() if v},
             "watch_now": len(watch_now),
             "digest": r031.digest({"comp": comp.get("digest"), "method": method, "write": write,

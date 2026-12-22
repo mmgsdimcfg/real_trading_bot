@@ -132,6 +132,11 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
   order-book query (_025) are API calls: they run only when reached, in this order.
 
 Update log (append only):
+- [2026-12-22] type=feat owner=claude
+    summary: (사용자 결정, 바로 실전) _v09_vwap_signal - r001 VWAP_BAR_BASIS "60t" 면 정규장 신호를 60틱 완성봉 + 회전율
+      (r029 tick_vwap_signal, r041) 로. NXT 장전 / 장후는 1분봉 그대로. 틱 없음 / 끊김 / 무효 봉 / 상장주식수 없음 = 매수 안 함.
+    impact: live (VWAP 실전 매수, r003 재시작 후)
+    compatibility: breaking (판정 봉 변경, 롤백 "1m")
 - [2026-12-09] type=fix owner=claude
     summary: (사용자 승인, 규칙 조건 검토 20261209 결함 3) check_buy_conditions - _022 보다 앞 조건에서 막힌 폴링은 연속 확인 상태를
       공통으로 지운다. 종전에는 스스로 지우는 조건만 지워서, 통과 -> SPREAD_TOO_WIDE / SPREAD_NO_QUOTE 차단 -> 통과가 같은 봉 45초 안이면
@@ -1785,14 +1790,25 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
     nxt_after = vwap_nxt_after_session(session, ctx.nxt_tradeable)
     if session != "regular" and not nxt_pre and not nxt_after:
         return reject("REGULAR_SESSION_ONLY")
-    frame_1min = ctx.services.get_frame_1min(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
-    if frame_1min is None or len(frame_1min) < 2:
-        return reject("1MIN_FRAME_UNAVAILABLE")
     try:
         import r001_define_config as _cfg
-        import r011_edge_ai as r011
         import r029_vwap_trade as r029
-        if nxt_pre:
+        params = r029.VwapParams.from_config(_cfg)
+    except Exception as exc:
+        return reject(f"ERROR_{type(exc).__name__}: {exc}")
+    # [2026-12-22] (user) VWAP_BAR_BASIS "60t": the regular-session signal on the day's completed 60-tick bars (r029
+    # tick_vwap_signal, r041) - (Codex 60t P1) no 1-minute frame is needed then (NXT sessions / "1m" keep the 1-minute bars)
+    tick_basis = params.bar_basis == "60t" and not nxt_pre and not nxt_after
+    frame_1min = None
+    if not tick_basis:
+        frame_1min = ctx.services.get_frame_1min(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
+        if frame_1min is None or len(frame_1min) < 2:
+            return reject("1MIN_FRAME_UNAVAILABLE")
+    try:
+        import r011_edge_ai as r011
+        if tick_basis:
+            raw = None
+        elif nxt_pre:
             import r022_edge_only as r022
             raw = r022.nxt_raw_1min(frame_1min, ctx.current_dt.date(), "nxt_pre")
             first_by = getattr(_cfg, "VWAP_NXT_PRE_FIRST_BAR_BY", None)
@@ -1802,7 +1818,7 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
             raw = vwap_after_bars(frame_1min, ctx.current_dt.date())
         else:
             raw = r011.session_raw_1min(frame_1min, ctx.current_dt.date())
-        if raw is None or len(raw) < r029.MIN_BARS:
+        if not tick_basis and (raw is None or len(raw) < r029.MIN_BARS):
             return reject("INSUFFICIENT_BARS")
         if nxt_pre:
             ctx.day_vwap = r029.session_vwap(raw)
@@ -1810,9 +1826,8 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
         elif ctx.day_open is None or ctx.day_vwap is None:
             ctx.day_open, ctx.day_vwap = ctx.services.fetch_day_ref_prices(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
         vwap = float(ctx.day_vwap) if ctx.day_vwap is not None and math.isfinite(float(ctx.day_vwap)) and float(ctx.day_vwap) > 0 else None
-        if vwap is None:
+        if vwap is None and not tick_basis:
             return reject("NO_DAY_VWAP")
-        params = r029.VwapParams.from_config(_cfg)
         tick = _vwap_tick_eval(str(ctx.code).zfill(6), ctx.current_dt) if params.tick_trigger else None
         open_gap = None                       # [2026-11-28] VWAP_TRADE_MIN_OPEN_GAP_PCT: the day's open against the previous close
         if params.min_open_gap_pct > 0:
@@ -1820,8 +1835,12 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
             if (prev_close and math.isfinite(float(prev_close)) and float(prev_close) > 0
                     and ctx.day_open and math.isfinite(float(ctx.day_open)) and float(ctx.day_open) > 0):
                 open_gap = (float(ctx.day_open) / float(prev_close) - 1.0) * 100.0
-        ok, stage, info = r029.vwap_signal(raw, float(ctx.price), ctx.current_dt, tick, params, vwap=vwap, open_gap_pct=open_gap,
-                                           session="nxt_pre" if nxt_pre else "nxt_after" if nxt_after else "regular")
+        if tick_basis:
+            ok, stage, info = r029.tick_vwap_signal(str(ctx.code).zfill(6), float(ctx.price), ctx.current_dt, tick, params,
+                                                    open_gap_pct=open_gap, cfg=_cfg)
+        else:
+            ok, stage, info = r029.vwap_signal(raw, float(ctx.price), ctx.current_dt, tick, params, vwap=vwap, open_gap_pct=open_gap,
+                                               session="nxt_pre" if nxt_pre else "nxt_after" if nxt_after else "regular")
     except Exception as exc:
         return reject(f"ERROR_{type(exc).__name__}: {exc}")
     try:                                          # [2026-11-27] for the timeline trace (record only; its own try - Codex round 2)
@@ -1833,7 +1852,7 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
     except Exception:
         ctx.side_eval = None
     if not ok:
-        return reject(f"{stage.upper()} | {info.get('tick') or ''}".rstrip(" |"))
+        return reject(f"{stage.upper()} | {info.get('tick_basis') or info.get('tick') or ''}".rstrip(" |"))
     ctx.trigger_flag = "P"
     ctx.trigger_reason = "VWAP_SIGNAL"
     if info.get("entry") == "rebound":           # [2026-12-19] r001 VWAP_REBOUND_ENTRY: the low rebound entry ("VWAP_SIGNAL_" kept:
