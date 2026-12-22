@@ -164,20 +164,30 @@ class BarsTests(Base):
     def test_tick_bars_r009_incremental_matches_full_with_torn_lines(self):
         full = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7")[1]["bars"]
         (self.root / "cache" / "bars" / DAY / f"{CODE}_r009t7.json").unlink()
+        gens = set()
         for cut in (1, 8, 9, 300, 301, 650, len(self.lines)):
             torn = self.lines[cut][:15] if cut < len(self.lines) else ""
             self.tick_path.write_text("".join(self.lines[:cut]) + torn, encoding="utf-8")
             rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7")
             self.assertEqual(rc, 0, out)
+            gens.add(out["src_gen"])
         self.assertEqual(out["bars"], full)
+        # (Codex 2 P1) one source generation while the cache goes on (appends only)
+        self.assertEqual(len(gens), 1, gens)
+        gen = gens.pop()
+        self.assertTrue(gen)
         rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7", "--since-ts", full[-3][0])
         self.assertEqual(out["bars"], full[-3:])
         self.assertTrue(out["source"].endswith("(r009, cache)"))
-        # a shorter rewritten file is rebuilt from its first print, not continued from the old builder
+        self.assertEqual(out["src_gen"], gen)
+        # a shorter rewritten file is rebuilt from its first print, not continued from the old builder - with a new generation
         self.tick_path.write_text("".join(self.lines[:200]), encoding="utf-8")
         rc, out = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7")
         self.assertEqual(len(out["bars"]), 29)                       # 199 prints -> 28 full bars + 3 prints
         self.assertEqual(out["bars"][:28], full[:28])
+        self.assertNotEqual(out["src_gen"], gen)
+        rc, again = self.cli("bars", "--date", DAY, "--code", CODE, "--kind", "tick", "--ticks", "7", "--since-ts", out["bars"][-1][0])
+        self.assertEqual(again["src_gen"], out["src_gen"])           # unchanged file (cache hit): same generation
 
     def test_tick_bars_regular_session_only_unless_all_sessions(self):
         self.tick_path.write_text("".join(_tick_lines(DAY, 120, start=(8, 56, 0))), encoding="utf-8")   # 08:56 ~ 09:09

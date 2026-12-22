@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-22] type=fix - (Codex 2nd review P1) 'market:tickBars' gen = run mode + host generation + connection session id + r017
+ *   src_gen: another SSH target in the same mode, or a tick file the host rebuilt from its first print, reloads the window's day
  * - [2026-12-22] type=feat - (HtsH chart window tick mode) 'market:tickBars': the bot's N-tick bars of today's g011 tick file through
  *   r016 `bars --kind tick` (r009 bars + invalid flag, --since-ts for refreshes); noFile when the code has no tick file
  * - [2026-12-14] type=fix - (Codex 40th re-review) day:open checks the connection where the date read and its failure meet (an
@@ -1020,13 +1022,20 @@ ipcMain.handle('market:tickBars', async (_e, req: { code?: unknown; date?: unkno
   if (!Number.isInteger(ticks) || ticks < 1 || ticks > 1000) return { ok: false, error: '틱 수 형식 오류' };
   if (since && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(since)) return { ok: false, error: '시각 형식 오류' };
   const g = hostGen;
+  const client = activeClient();
+  const sid = client.sessionId(); // (Codex 2 P1) the SSH session (number + target) / local paths - another SSH target in one mode
   try {
     const args = ['bars', '--kind', 'tick', '--ticks', String(ticks), '--code', code, '--date', date, ...(since ? ['--since-ts', since] : [])];
-    // the market-data lane is serial (bot charts / quotes too): queue + run end 30 s after the ask (the window asks again)
-    const r = await activeClient().run<ServerBars>(args, { timeoutMs: 30000, deadline: Date.now() + 30000 });
-    if (g !== hostGen) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
-    // gen: the host connection the answer came from - (Codex 1 P1) the window drops its bars when it changes
-    if (r.ok && r.data?.ok) return { ok: true, data: r.data, gen: `${mode}:${g}` };
+    // the market-data lane is serial (bot charts / quotes too): queue + run end 30 s after the ask (the window asks again).
+    // Not pinned (a pinned call is refused while SSH settings wait for a reconnect): the session is compared after the run
+    const r = await client.run<ServerBars>(args, { timeoutMs: 30000, deadline: Date.now() + 30000 });
+    if (g !== hostGen || activeClient() !== client || client.sessionId() !== sid) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
+    // gen: where the answer came from - (Codex 1 P1) the run mode, (Codex 2 P1) the connection + r017 src_gen (a new one when the
+    // host rebuilt the bars from the first print: file replaced / shrunk / rewritten). The window reloads the day when it changes
+    if (r.ok && r.data?.ok) {
+      const srcGen = (r.data as ServerBars & { src_gen?: unknown }).src_gen;
+      return { ok: true, data: r.data, gen: `${mode}:${g}:${sid}:${srcGen == null ? '' : String(srcGen)}` };
+    }
     const error = r.data?.error || r.error || 'bars 실패';
     return { ok: false, error, noFile: /tick collector|invalid choice/.test(`${error} ${r.stderr || ''}`) };
   } catch (e) {

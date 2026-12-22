@@ -98,6 +98,7 @@ import json
 import math
 import os
 import re
+import secrets
 import sys
 import tempfile
 import time
@@ -790,7 +791,7 @@ def _intraday_bars(date_str: str, code: str, kind: str, ticks: int, interval: in
 # ---------------------------------------------------------------------------
 TICK_COLUMNS = ["t", "o", "h", "l", "c", "v", "t2", "bad"]
 TICK_BARS_KEEP = 30000          # newest bars kept in the cache / answer (1-tick charts of a busy day: ~80,000 prints)
-TICK_CACHE_VERSION = 1
+TICK_CACHE_VERSION = 2   # 2: + src_gen (Codex 2 P1)
 _BAR_DT_FIELDS = ("start_ts", "end_ts", "end_recv", "closed_at")
 
 
@@ -884,8 +885,15 @@ def _tick_bars_r009(date_str: str, code: str, ticks: int, all_sessions: bool) ->
                 builder = _builder_from_json(state["builder"]) if ok else None
         if builder is None:
             state = None                           # no / stale / unreadable cache: from the first print
+        # (Codex 2 P1) the source generation: kept while the cache goes on, a new one whenever the bars are built from the first
+        # print (file replaced / shrunk / rewritten, cache gone) - the chart window reloads the whole day when it changes
+        src_gen = str(state.get("src_gen") or "") if state is not None else ""
+        if not src_gen:
+            src_gen = secrets.token_hex(6)
         if state is not None and state.get("offset") == size:
-            return _tick_frame_r009(builder, date_str, all_sessions), f"{tf} (r009, cache)"
+            df = _tick_frame_r009(builder, date_str, all_sessions)
+            df.attrs["src_gen"] = src_gen
+            return df, f"{tf} (r009, cache)"
         offset = state["offset"] if state else len(header.encode("utf-8"))
         # (Codex 1 P2) the fingerprint comes from the bytes read here (one snapshot): the bytes before offset + the new ones
         fb.seek(max(0, offset - 256))
@@ -908,12 +916,14 @@ def _tick_bars_r009(date_str: str, code: str, ticks: int, all_sessions: bool) ->
     with contextlib.suppress(Exception):
         cache.parent.mkdir(parents=True, exist_ok=True)
         payload = {"v": TICK_CACHE_VERSION, "header": header, "offset": offset + consumed, "file_id": file_id,
-                   "fingerprint": fingerprint, "builder": _builder_to_json(builder), "source": str(tf)}
+                   "fingerprint": fingerprint, "builder": _builder_to_json(builder), "source": str(tf), "src_gen": src_gen}
         fd, tmp = tempfile.mkstemp(prefix=f".{cache.name}.", suffix=".tmp", dir=str(cache.parent))
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(json.dumps(payload))
         os.replace(tmp, cache)
-    return _tick_frame_r009(builder, date_str, all_sessions), f"{tf} (r009)"
+    df = _tick_frame_r009(builder, date_str, all_sessions)
+    df.attrs["src_gen"] = src_gen
+    return df, f"{tf} (r009)"
 
 
 def _prev_days(date_str: str, max_back: int = 10):
@@ -931,6 +941,7 @@ def bars(date_str: str, code: str, kind: str, n: int | None = None, interval: in
     code = str(code).zfill(6)
     name = None
     nxt_known = None
+    src_gen = None
     if kind in ("day", "week", "month"):
         res = day_bars(date_str, code, kind)
         if res is None:
@@ -988,6 +999,8 @@ def bars(date_str: str, code: str, kind: str, n: int | None = None, interval: in
             kis_used = True
         else:
             df, src = res
+            if kind == "tick":
+                src_gen = df.attrs.get("src_gen")   # read before the frame is cut / filtered below
         warm_rows, warm_date = [], None
         if warmup and warmup > 0:
             kis_tries = 0
@@ -1023,6 +1036,8 @@ def bars(date_str: str, code: str, kind: str, n: int | None = None, interval: in
             with contextlib.suppress(Exception):
                 nxt_known = _kis().nxt_flag(code)
         out_name.update(hours=_hours_json(date_str), nxt=nxt_known)
+    if kind == "tick":
+        out_name["src_gen"] = src_gen   # (Codex 2 P1) a new value = the bars were rebuilt from the first print: reload the day
     return {"ok": True, "kind": kind, "code": code, "date": date_str, "source": src, **out_name,
             "ticks": ticks if kind == "tick" else None, "interval": interval if kind == "min" else None,
             "sessions": "all" if all_sessions else "+".join(TRADING_SESSIONS),
