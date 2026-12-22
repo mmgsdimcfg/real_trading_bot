@@ -161,6 +161,7 @@ const hts = {
   botAlertConfig: (): Promise<BotAlertConfig> => ipcRenderer.invoke('botAlert:config'),
   botAlertSave: (cfg: BotAlertConfig): Promise<BotAlertConfig> => ipcRenderer.invoke('botAlert:save', cfg),
   botAlertHistory: (): Promise<BotAlertEvent[]> => ipcRenderer.invoke('botAlert:history'),
+  botAlertHistoryClear: (): Promise<BotAlertEvent[]> => ipcRenderer.invoke('botAlert:historyClear'),
   botAlertTest: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('botAlert:test'),
   botAlertLossCfg: (enabled: boolean, limitKrw: number): void => ipcRenderer.send('botAlert:lossCfg', enabled, limitKrw),
   botAlertNotify: (ev: BotAlertEvent): Promise<void> => ipcRenderer.invoke('botAlert:notify', ev),

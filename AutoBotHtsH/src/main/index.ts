@@ -749,6 +749,7 @@ setBotAlertHook({
 ipcMain.handle('botAlert:config', () => botNotifier.getConfig());
 ipcMain.handle('botAlert:save', (_e, raw: unknown) => botNotifier.saveConfig(raw));
 ipcMain.handle('botAlert:history', () => botNotifier.getHistory());
+ipcMain.handle('botAlert:historyClear', () => botNotifier.clearHistory());
 ipcMain.handle('botAlert:test', () => botNotifier.testAlert());
 ipcMain.on('botAlert:lossCfg', (_e, enabled: boolean, limitKrw: number) => botNotifier.setLossLimit(enabled, limitKrw));
 ipcMain.handle('botAlert:notify', (_e, ev: unknown) => {

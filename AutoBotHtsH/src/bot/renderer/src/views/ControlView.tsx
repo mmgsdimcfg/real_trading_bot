@@ -596,6 +596,7 @@ interface HtsAlertBridge {
   botAlertConfig?: () => Promise<BotAlertConfig>;
   botAlertSave?: (cfg: BotAlertConfig) => Promise<BotAlertConfig>;
   botAlertHistory?: () => Promise<BotAlertEvent[]>;
+  botAlertHistoryClear?: () => Promise<BotAlertEvent[]>;
   botAlertTest?: () => Promise<{ ok: boolean; error?: string }>;
   botAlertLossCfg?: (enabled: boolean, limitKrw: number) => void;
 }
@@ -1032,11 +1033,25 @@ export function ControlView() {
     if (!bridge?.botAlertConfig) return;
     let alive = true;
     void bridge.botAlertConfig().then((c) => alive && setAlertCfg(c)).catch(() => undefined);
-    void bridge.botAlertHistory?.().then((h) => alive && setAlertHist(h)).catch(() => undefined);
+    // [2026-12-22] (user: 알림 히스토리) the stored history, read again every 5 s (it was read once - later alerts showed 0)
+    const readHist = () => void bridge.botAlertHistory?.().then((h) => alive && setAlertHist(h)).catch(() => undefined);
+    readHist();
+    const id = window.setInterval(readHist, 5000);
     return () => {
       alive = false;
+      window.clearInterval(id);
     };
   }, []);
+
+  const clearAlertHist = async () => {
+    const bridge = getHtsAlerts();
+    if (!bridge?.botAlertHistoryClear || !window.confirm(`봇 · 주문 알림 기록 ${alertHist.length}건을 모두 지울까요?`)) return;
+    try {
+      setAlertHist(await bridge.botAlertHistoryClear());
+    } catch (e) {
+      setAlertNote(`기록 지우기 실패: ${(e as Error).message}`);
+    }
+  };
 
   const saveAlertCfg = async (next: BotAlertConfig) => {
     const bridge = getHtsAlerts();
@@ -2144,11 +2159,8 @@ export function ControlView() {
             {alertCfg.kinds.profitReach && (
               <ProfitAlertFields cfg={alertCfg} disabled={alertBusy || !alertCfg.enabled} onSave={(c) => void saveAlertCfg(c)} />
             )}
-            <p className="muted small" style={{ marginTop: 8 }}>
-              최근 세션 알림 {alertHist.length}건
-              {alertHist[0] ? ` · 최신: ${alertHist[0].title} (${new Date(alertHist[0].at).toLocaleTimeString('ko-KR', { hour12: false })})` : ''}
-              {alertNote ? ` · ${alertNote}` : ''}
-            </p>
+            {alertNote && <p className="muted small" style={{ marginTop: 8 }}>{alertNote}</p>}
+            <BotAlertHistoryList items={alertHist} onClear={getHtsAlerts()?.botAlertHistoryClear ? () => void clearAlertHist() : undefined} />
           </div>
         </section>
       )}
@@ -2191,6 +2203,72 @@ export function ControlView() {
 }
 
 const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`;
+
+const kstDay = (t: number) => new Date(t + 9 * 3600_000).toISOString().slice(0, 10);
+const two = (n: number) => String(n).padStart(2, '0');
+/** "12-22 09:31:05" (local time) */
+const alertTime = (t: number) => {
+  const d = new Date(t);
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+};
+
+/** [2026-12-22] (user: 매수 알림이 계속 왔는데 히스토리가 없다) the stored bot / order alerts (30 days, kept over a restart): kind and
+ *  day filters, newest first */
+export function BotAlertHistoryList({ items, onClear }: { items: BotAlertEvent[]; onClear?: () => void }) {
+  const [kind, setKind] = useState<'' | BotAlertKind>('');
+  const [today, setToday] = useState(true);
+  const day = kstDay(Date.now());
+  const shown = items.filter((e) => (!kind || e.kind === kind) && (!today || kstDay(e.at) === day));
+  const todayCount = items.filter((e) => kstDay(e.at) === day).length;
+  return (
+    <div className="bot-alert-hist" style={{ marginTop: 10 }}>
+      <div className="row" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <b className="small">알림 기록</b>
+        <span className="muted small">
+          오늘 {todayCount}건 · 전체 {items.length}건 (최근 30일, 앱을 다시 켜도 남음)
+        </span>
+        <span className="seg">
+          <button type="button" className={today ? 'on' : ''} onClick={() => setToday(true)}>오늘</button>
+          <button type="button" className={!today ? 'on' : ''} onClick={() => setToday(false)}>전체</button>
+        </span>
+        <select value={kind} onChange={(e) => setKind(e.target.value as '' | BotAlertKind)} aria-label="알림 종류">
+          <option value="">모든 종류</option>
+          {BOT_ALERT_KINDS.map((k) => (
+            <option key={k} value={k}>{BOT_ALERT_KIND_KO[k]}</option>
+          ))}
+        </select>
+        {onClear && (
+          <button type="button" className="ghost small" disabled={!items.length} onClick={onClear} style={{ marginLeft: 'auto' }}>
+            기록 지우기
+          </button>
+        )}
+      </div>
+      <div style={{ maxHeight: 280, overflow: 'auto', marginTop: 6 }}>
+        <table className="hist">
+          <tbody>
+            {shown.map((e) => (
+              <tr key={e.id}>
+                <td className="t mono" title={new Date(e.at).toLocaleString('ko-KR', { hour12: false })}>{alertTime(e.at)}</td>
+                <td className={`a ${e.severity === 'error' ? 'err-text' : e.severity === 'warn' ? 'warn-text' : ''}`}>{BOT_ALERT_KIND_KO[e.kind] || e.kind}</td>
+                <td className="c wrap">
+                  <b>{e.title}</b>
+                  {e.detail ? <span className="muted"> · {e.detail}</span> : null}
+                </td>
+              </tr>
+            ))}
+            {!shown.length && (
+              <tr>
+                <td colSpan={3} className="muted center">
+                  {items.length ? '조건에 맞는 알림 없음' : '알림 기록 없음'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 /** [2026-11-12] one line: which Edge AI model the bot uses now, what it was trained on and how it did out of sample */
 /** [2026-12-15] (user 2026-12-15) the profit alert's levels and scope - a bot holding of today that reached +N% over its buy price

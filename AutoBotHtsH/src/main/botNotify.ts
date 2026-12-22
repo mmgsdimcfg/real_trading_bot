@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-22] type=feat - (user: 알림 히스토리) the alert history is stored (botAlertHistory.ts, survives a restart, 30 days /
+ *   1000 items) instead of 80 in memory; clearHistory()
  * - [2026-12-15] type=feat - latestLiveSnapshot(now) for the profit alert (main/index.ts profitTick): only a snapshot of today (KST)
  *   received within LIVE_SNAPSHOT_MAX_AGE_MS (polling stops on a disconnect - an old one is not used)
  * - [2026-12-13] type=fix - (Codex 15th re-review) onControl keeps the base over a state without a status (botAlertBase): running ->
@@ -24,6 +26,7 @@ import {
   type BotAlertEvent,
 } from '../bot/shared/botAlerts';
 import type { PriceAlertRule } from '../shared/priceAlerts';
+import { BotAlertHistory } from './botAlertHistory';
 import type { KakaoTalk } from './reboundKakao';
 
 const POPUP_W = 360;
@@ -32,7 +35,6 @@ const POPUP_GAP = 10;
 const POPUP_MARGIN = 16;
 const POPUP_MAX_OPEN = 3;
 const POPUP_LIFE_MS = 10_000;
-const HISTORY_LIMIT = 80;
 const SEEN_LIMIT = 800;
 
 const LIVE_SNAPSHOT_MAX_AGE_MS = 90_000;
@@ -52,7 +54,7 @@ export class BotNotifier {
   private lossEnabled = true;
   private lossLimitKrw = 150_000;
   private seenKeys = new Set<string>();
-  private history: BotAlertEvent[] = [];
+  private history: BotAlertHistory;
   private popups = new Map<number, BrowserWindow>();
 
   constructor(opts: { kakao: KakaoTalk; log: (line: string) => void; onOpen?: (code?: string) => void }) {
@@ -61,6 +63,7 @@ export class BotNotifier {
     this.onOpen = opts.onOpen;
     this.cfgPath = join(app.getPath('userData'), 'bot-alerts.json');
     this.cfg = this.loadConfig();
+    this.history = new BotAlertHistory(join(app.getPath('userData'), 'bot-alert-history.json'), this.log);
   }
 
   private loadConfig(): BotAlertConfig {
@@ -93,7 +96,12 @@ export class BotNotifier {
   }
 
   getHistory(): BotAlertEvent[] {
-    return this.history;
+    return this.history.list();
+  }
+
+  clearHistory(): BotAlertEvent[] {
+    this.history.clear();
+    return this.history.list();
   }
 
   /** [2026-12-15] the last snapshot of a live session if it is of today (KST) and fresh - the profit alert watches its holdings */
@@ -184,8 +192,7 @@ export class BotNotifier {
   }
 
   private recordHistory(ev: BotAlertEvent): void {
-    this.history.unshift(ev);
-    if (this.history.length > HISTORY_LIMIT) this.history.length = HISTORY_LIMIT;
+    this.history.add(ev);
   }
 
   private async dispatch(ev: BotAlertEvent): Promise<void> {
