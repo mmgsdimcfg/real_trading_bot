@@ -877,6 +877,10 @@ class EdgeOnlyRunner:
         self.limits = {"watch": (self.max_positions, self.max_entries),
                        "collector": (int(collector_max_positions), int(collector_max_entries))}
         self.bars: dict[str, pd.DataFrame] = {}
+        # [2026-12-23] (user) buy decisions on completed 60-tick bars ("60t", r001 EDGE_BAR_BASIS - r003 sets it for the Edge AI runner
+        # only; the VWAP / VRM paper subclasses keep "1m" here) - see _bars_60t
+        self.bar_basis = "1m"
+        self._nxt60: dict[str, tuple] = {}       # code -> ((size, mtime), frame) of the NXT after-market 60-tick bars
         # [2026-11-23] NXT sessions too (r001 EDGE_ONLY_NXT and ENABLE_NXT_SESSION): their bars are kept apart from the regular store
         self.nxt = bool(nxt)
         # [2026-12-09] (user 2026-12-09: 매매 시간 = 프리 | 정규장 | 애프터) the sessions new paper buys may open in (None = every one the
@@ -1176,6 +1180,68 @@ class EdgeOnlyRunner:
             return adj
         self.exploring = False
         return float(t)
+
+    # ---- [2026-12-23] 60-tick bars (r001 EDGE_BAR_BASIS "60t") --------------------------------------------------------------
+    OHLCV = ["open", "high", "low", "close", "volume"]
+
+    def _regular_60t(self, code: str, now: datetime, stale_s: float | None = None) -> tuple[pd.DataFrame | None, str]:
+        """(the day's completed regular-session 60-tick OHLCV bars at `now`, reason). r041 shared feed (index = the moment the bar was
+        known complete, no look-ahead). reason "" = usable; otherwise no buy (fail-closed: no file / stale / invalid bar ...)."""
+        import r041_tick_basis as r041
+        if stale_s is None:
+            import r001_define_config as _c
+            stale_s = float(getattr(_c, "TICK_BASIS_FEED_STALE_SECONDS", 120.0))
+        # [2026-12-23] after-market (stale_s >= 1e8): the KRX file gets no prints after the close - no feed idle check either
+        day, _warm, why = r041.frames(code, now, stale_s, feed_stale_s=(1e9 if stale_s >= 1e8 else None))
+        if day is None or not len(day):
+            return None, why or "no_bars"
+        return day[self.OHLCV].astype(float), why
+
+    def _nxt_after_60t(self, code: str, now: datetime) -> pd.DataFrame | None:
+        """the after-market (15:30 <) 60-tick bars of today's NXT prints (g011 ticks/<date>/nxt/<code>.csv), completed and known by
+        `now`, invalid bars left out. The file is read again only when it changed. None = no file / no bar."""
+        try:
+            import r001_define_config as _c
+            from r009_tick_bars import build_tick_bars, iter_tick_file
+            import r041_tick_basis as r041
+            path = Path(_c.TICK_DATA_DIR) / self.date_str / "nxt" / f"{code}.csv"
+            if not path.exists():
+                return None
+            stt = path.stat()
+            sig = (stt.st_size, stt.st_mtime)
+            cached = self._nxt60.get(code)
+            if cached is None or cached[0] != sig:
+                lo = NXT_SESSIONS["nxt_after"]["lo"]
+                ticks = [t for t in iter_tick_file(path) if t.ts.time() > lo and t.price > 0]
+                bars = build_tick_bars(ticks, code, r041.BAR_TICKS).bars if ticks else []
+                frame = r041.bars_to_frame(bars) if bars else None
+                if frame is not None:
+                    frame = frame[~frame["invalid"].astype(bool)]
+                self._nxt60[code] = cached = (sig, frame)
+            frame = cached[1]
+            if frame is None or frame.empty:
+                return None
+            frame = frame[frame.index <= pd.Timestamp(now)]
+            return None if frame.empty else frame[self.OHLCV].astype(float)
+        except Exception as exc:
+            self._safe_log(f"{TAG} {code} NXT 60-tick bars failed: {type(exc).__name__}: {exc}")
+            return None
+
+    def _bars_60t(self, code: str, now: datetime, sess: str | None) -> tuple[pd.DataFrame | None, str]:
+        """(frame, reason) standing in for r003's 1-minute frame on the 60-tick basis: regular session = the day's KRX 60-tick bars;
+        nxt_after = those bars (no staleness check - the KRX session is over) followed by the NXT after-market 60-tick bars;
+        nxt_pre = none (no 60-tick new buys before the open)."""
+        if sess == "nxt_pre":
+            return None, "nxt_pre"
+        if sess == "nxt_after":
+            reg, _why = self._regular_60t(code, now, stale_s=1e9)
+            after = self._nxt_after_60t(code, now)
+            if after is None:
+                return None, "no_nxt_tick"
+            if reg is None or reg.empty:
+                return after, ""
+            return pd.concat([reg, after[after.index > reg.index[-1]]]), ""
+        return self._regular_60t(code, now)
 
     def _with_history(self, code: str, store: pd.DataFrame, now: datetime) -> pd.DataFrame:
         """[2026-12-08] (user 2026-12-08) r003's 1m frame can hold only the latest bars (29 after a restart): the store then did not
@@ -1695,25 +1761,36 @@ class EdgeOnlyRunner:
             if code in self.positions:
                 self._stage(code, "held", self.positions[code].get("prob"))
             return
-        if frame_1m is None or len(frame_1m) == 0:
+        t60 = self.bar_basis == "60t"              # [2026-12-23] (user) 60-tick bars: r003's 1-minute frame is not used
+        if not t60 and (frame_1m is None or len(frame_1m) == 0):
             return
         sess = nxt_session_of(now.time()) if self.nxt else None
+        if t60:
+            frame_60, why60 = self._bars_60t(code, now, sess)
+            if frame_60 is None or (why60 and sess is None):
+                if not was_open:
+                    self._stage(code, "wait_bars" if str(why60).startswith("few_bars") else f"no_tick:{why60}")
+                return
         if sess is not None:                   # [2026-11-23] NXT pre / after session: its own bars and windows
-            self._on_symbol_nxt(code, name, now, frame_1m, price, group, sess, was_open, st)
+            self._on_symbol_nxt(code, name, now, frame_60 if t60 else frame_1m, price, group, sess, was_open, st)
             return
-        raw = r011.session_raw_1min(frame_1m, now.date())
-        if raw is None or raw.empty:
-            return
-        store = self._append(code, raw)
-        filled = self._with_history(code, store, now)      # [2026-12-08] short frame: the day's earlier bars from the tick file
-        if filled is not store:
-            self.bars[code] = store = filled
+        if t60:
+            self.bars[code] = store = frame_60
+        else:
+            raw = r011.session_raw_1min(frame_1m, now.date())
+            if raw is None or raw.empty:
+                return
+            store = self._append(code, raw)
+            filled = self._with_history(code, store, now)      # [2026-12-08] short frame: the day's earlier bars from the tick file
+            if filled is not store:
+                self.bars[code] = store = filled
         key = store.index[-1]
         if self.last_bar.get(code) == key:
             return  # no new completed bar
         self.last_bar[code] = key
-        self._trace_pending = (code, now, pd.Timestamp(key).strftime("%H:%M"))   # [2026-11-27] the next _stage of this bar is traced
-        st.update(bar=pd.Timestamp(key).strftime("%H:%M"), bars=int(len(store)))
+        _lbl = pd.Timestamp(key).strftime("%H:%M:%S" if t60 else "%H:%M")   # [2026-12-23] a 60-tick bar: seconds
+        self._trace_pending = (code, now, _lbl)   # [2026-11-27] the next _stage of this bar is traced
+        st.update(bar=_lbl, bars=int(len(store)))
         # a symbol that was held at the start of this poll is not bought on this bar (also right after its sale: the
         # next entry needs a new bar, like the simulator where a position blocks the symbol until it is closed)
         if was_open:

@@ -861,6 +861,8 @@ def validate_vwap_live(accepted: dict, overrides: dict) -> dict:
             rejected[key] = f"out of range ({lo:,}..{hi:,})"
     if "VWAP_BAR_BASIS" in accepted and accepted["VWAP_BAR_BASIS"] not in BAR_BASES:   # [2026-12-22]
         rejected["VWAP_BAR_BASIS"] = "'1m' or '60t'"
+    if "EDGE_BAR_BASIS" in accepted and accepted["EDGE_BAR_BASIS"] not in BAR_BASES:   # [2026-12-23] Edge AI paper (r022)
+        rejected["EDGE_BAR_BASIS"] = "'1m' or '60t'"
     touched = {"VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_MODE", "VWAP_AUTO_SELL_MODE", "TRADING_STRATEGY_MODE"} & set(accepted)
     if not touched or not bool(eff("VWAP_TRADE_LIVE_ORDERS")):
         return rejected

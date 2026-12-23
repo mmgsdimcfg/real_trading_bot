@@ -251,13 +251,15 @@ def _feed_for(cfg):
     return _FEED["feed"]
 
 
-def frames(code: str, now: datetime, stale_s: float, cfg=None) -> tuple[pd.DataFrame | None, pd.DataFrame | None, str]:
-    """(day, warm, reason) of the symbol at `now` - reason "" = judge the day's last bar; otherwise no buy. Never raises."""
+def frames(code: str, now: datetime, stale_s: float, cfg=None,
+           feed_stale_s: float | None = None) -> tuple[pd.DataFrame | None, pd.DataFrame | None, str]:
+    """(day, warm, reason) of the symbol at `now` - reason "" = judge the day's last bar; otherwise no buy. Never raises.
+    feed_stale_s ([2026-12-23] r022 Edge 60t after-market): the feed's idle limit for this read (None = the feed's own)."""
     try:
         if cfg is None:
             import r001_define_config as cfg   # noqa: N813
         with _FEED_LOCK:
-            bars, why = _feed_for(cfg).tick_bars(str(code).zfill(6), now, BAR_TICKS)
+            bars, why = _feed_for(cfg).tick_bars(str(code).zfill(6), now, BAR_TICKS, stale_s=feed_stale_s)
         if why:
             return None, None, f"no_tick:{why}"
         day, warm = split_bars(bars, now)

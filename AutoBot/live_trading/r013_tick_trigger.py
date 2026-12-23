@@ -364,12 +364,15 @@ class TickTriggerFeed:
             self._feeds[code] = feed
         return feed
 
-    def tick_bars(self, code: str, now: datetime, n: int | None = None, cut: bool = True) -> tuple[list[TickBar], str]:
+    def tick_bars(self, code: str, now: datetime, n: int | None = None, cut: bool = True,
+                  stale_s: float | None = None) -> tuple[list[TickBar], str]:
         """[2026-12-22] (r041: 60-tick VWAP / VRM entries) the completed n-tick bars available at `now` (prior-day warm-up bars
         first when prior_day_warmup) and why they cannot be used: "" = usable, else no_size_<n> / no_file / no_ticks /
         feed_stale_<s>s / error_<type>. Same incremental read as evaluate(). Never raises.
         cut False (Codex 60t re-review 3 P0, the VRM order guard): every bar completed by the prints read so far, also those
-        received while this read ran (after `now`)."""
+        received while this read ran (after `now`).
+        stale_s ([2026-12-23] r022 Edge 60t after-market): the idle limit for this call (None = the feed's own) - the KRX file gets
+        no prints after the close, the day's bars are still the after-market's history."""
         try:
             code = str(code).zfill(6)
             n = int(n or self.sizes[0])
@@ -382,7 +385,7 @@ class TickTriggerFeed:
             if feed.last_recv is None:
                 return [], "no_ticks"
             idle = (now - feed.last_recv).total_seconds()
-            if idle > self.stale_s:
+            if idle > (self.stale_s if stale_s is None else float(stale_s)):
                 return [], f"feed_stale_{idle:.0f}s"
             if not cut:
                 return list(feed.builders[n].bars), ""

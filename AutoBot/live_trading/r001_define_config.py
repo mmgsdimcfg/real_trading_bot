@@ -1973,6 +1973,12 @@ VWAP_TURNOVER_MIN_PCT = 0.25            # 누적 회전율 하한 %
 VWAP_ENTRY_SLOPE_GATE = True
 VWAP_ENTRY_SLOPE_MIN_PCT = 0.0          # VWAP 기울기 (30분 전 대비 %) 가 이 값보다 커야 함
 TICK_BASIS_FEED_STALE_SECONDS = 120.0   # 60틱 판정: 마지막 체결 수신이 이보다 오래되면 매수 안 함
+# [2026-12-23] (사용자 "Edge AI 도 60틱으로 전체 수정, 60틱으로 학습, 오늘 애프터장에도 적용") Edge AI 가상 매매 (r022 EdgeOnlyRunner) 의
+#   매수 판정 봉: "60t" = g011 틱 파일의 완성 60틱봉 (정규장 = r041 공유 피드 KRX, 애프터 = ticks/<날짜>/nxt 의 NXT 체결로 만든 60틱봉,
+#   정규장 60틱봉에 이어 붙임) + 모델 = <runtime>/edge_ai_60t (g072 데이터셋 / g073 학습). 틱 파일 없음 (g011 구독 40 밖) / 수신 끊김 /
+#   최근 20봉 안 무효 봉 / 60틱 모델 없음 = 매수 안 함. NXT 장전은 60t 신규 매수 없음. 청산 (가격 판단) 은 그대로.
+#   Edge 실제 주문 (r005 _e09, EDGE_LIVE_ORDERS) 과 규칙 매매 Edge 게이트 (_020) 는 1분 모델 그대로. r003 재시작 후 적용. 롤백: "1m".
+EDGE_BAR_BASIS = "60t"                  # "60t" | "1m"
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
 #   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-12 사용자
 #   "가상 or 실전 하나만" (Edge AI 와 같은 구성)] 실주문이 켜져 있는 동안 VWAP 가상 매매(r029)는 새로 사지 않는다 - 오늘 열린 가상

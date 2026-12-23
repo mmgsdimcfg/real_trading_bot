@@ -3805,7 +3805,11 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
         _e_lim = _cfg_mod.order_limits_for("edge", live=False)
         _e_sell_mode = _side_sell_mode("edge")
         _e_adaptive = adaptive_exit_config_for("edge") if (str(EXIT_ENGINE_MODE).strip().lower() == "live" and _e_sell_mode == "all") else None
-        runner = EdgeOnlyRunner(EDGE_AI_DIR, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, SHARED_STRATEGY_CONFIG,
+        # [2026-12-23] (user) Edge AI paper on 60-tick bars (r001 EDGE_BAR_BASIS "60t"): the 60-tick model of g072 / g073
+        import r041_tick_basis as _r041_e
+        _e_60t = _r041_e.basis_of(_cfg_mod, "EDGE_BAR_BASIS") == _r041_e.BASIS_60T
+        _e_model_dir = (Path(_cfg_mod.RUNTIME_ROOT) / "edge_ai_60t") if _e_60t else EDGE_AI_DIR
+        runner = EdgeOnlyRunner(_e_model_dir, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, SHARED_STRATEGY_CONFIG,
                                 min_prob=EDGE_ONLY_MIN_PROB, max_positions=_e_lim.get("positions") or EDGE_ONLY_MAX_POSITIONS,
                                 max_entries=_e_lim.get("entries") or EDGE_ONLY_MAX_ENTRIES_PER_DAY,
                                 collector_max_positions=c_pos, collector_max_entries=c_ent,
@@ -3842,6 +3846,9 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
                                 sell_mode=_e_sell_mode)
         runner._adaptive_tick_dir = Path(_cfg_mod.TICK_DATA_DIR)
         runner._adaptive_data_dir = Path(DATA_DIR)
+        if _e_60t:
+            runner.bar_basis = _r041_e.BASIS_60T
+            log(f"  [EDGE ONLY   ] bars=60t (EDGE_BAR_BASIS) model_dir={_e_model_dir}")
         if market_frames_source is not None:
             runner.market_frames_source = market_frames_source
         if confirmed_open_gaps_source is not None:
@@ -4063,7 +4070,7 @@ def _tick_basis_in_use() -> bool:
     try:
         import r001_define_config as _cfg_tb
         import r041_tick_basis as _r041
-        return any(_r041.basis_of(_cfg_tb, k) == _r041.BASIS_60T for k in ("VWAP_BAR_BASIS", "VRM_BAR_BASIS"))
+        return any(_r041.basis_of(_cfg_tb, k) == _r041.BASIS_60T for k in ("VWAP_BAR_BASIS", "VRM_BAR_BASIS", "EDGE_BAR_BASIS"))
     except Exception:
         return False
 
