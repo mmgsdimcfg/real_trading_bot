@@ -20,6 +20,13 @@ Run:
   python data_simulation/g072_edge_60t_dataset.py --dates 20261222 --rebuild
 
 Update log:
+- [2026-12-23] type=fix owner=claude
+    summary: (Antigravity P1) 시장 (ETF) 1분 문맥을 g013 원래 1분봉 로더로 읽음 - 종전엔 build_day 가 g013.load_minute_bars 를 60틱 틱 파서로
+             먼저 바꿔 끼워 g013._load_etf_context 가 *_10s.txt 를 못 읽어 mkt_* 피처 전부 NaN, 급락 개장 손절 축소 라벨도 미적용.
+             generation_params 에 market_context "etf_1m" -> 새 태그 폴더 (예전 NaN 데이터셋과 섞이지 않음).
+             build_day 가 끝나면 g013.load_minute_bars / triple_barrier 를 원래대로 되돌림 (재검토 P3).
+    impact: sim (edge_ai_60t 데이터셋 / 모델)
+    compatibility: backward-compatible
 - [2026-12-23] type=feat owner=claude
     summary: 신규 - Edge AI 60틱봉 학습 데이터셋 (g013 과 같은 피처 / 라벨 함수, 봉만 60틱, 시간 장벽은 분 단위).
     impact: sim (edge_ai_60t 폴더, 기존 edge_ai 데이터셋 / 모델 무변경)
@@ -90,6 +97,7 @@ def _time_barrier(orig):
 
 
 _INVALID: dict = {}
+_ORIG_LOAD = g013.load_minute_bars   # g013's own 1-minute loader (import time, before build_day swaps in _loader)
 
 
 def _loader(path):
@@ -106,6 +114,7 @@ def generation_params(args) -> dict:
             "slip_ticks": args.slip_ticks, "min_gap": args.min_gap, "feature_version": FEATURE_VERSION,
             "feature_history_bars": g013.FEATURE_HISTORY_BARS, "trigger_cache_bars": g013.TRIGGER_CACHE_BARS,
             "invalid_lookback": INVALID_LOOKBACK,
+            "market_context": "etf_1m",   # [2026-12-23] (Antigravity P1) ETF context from the g001 1-minute files (new dataset tag)
             "crash_open_gap_pct": float(getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", 2.0)),
             "crash_open_sl_pct": float(getattr(cfg, "EDGE_CRASH_OPEN_SL_PCT", 1.5))}
 
@@ -125,8 +134,16 @@ def build_day(task) -> tuple[str, int, float]:
     trade_date, a = task
     args = argparse.Namespace(**a)
     started = time.time()
-    g013.load_minute_bars = _loader
     g013.triple_barrier = _time_barrier(_ORIG_TB)
+    try:
+        return _build_day(trade_date, args, started)
+    finally:
+        # (Antigravity re-review P3) g013 as it was: a caller in this process that uses g013 afterwards gets its own functions
+        g013.load_minute_bars = _ORIG_LOAD
+        g013.triple_barrier = _ORIG_TB
+
+
+def _build_day(trade_date: str, args, started: float) -> tuple[str, int, float]:
     out_dir = OUT_ROOT / "dataset" / dataset_tag(args)
     out_path = out_dir / f"events_{trade_date}.csv.gz"
     config = build_strategy_config(cfg)
@@ -136,7 +153,11 @@ def build_day(task) -> tuple[str, int, float]:
     prev_dir = find_prev_data_dir(DATA_ROOT, trade_date)
     minute_files = g013._index_dir(day_dir, "_10s.txt") if day_dir.is_dir() else {}
     daily_files = g013._index_dir(prev_dir, "_daily.csv")
+    # (Antigravity P1) the market (ETF) context is the g001 1-minute files (*_10s.txt), as live r022 reads it: g013's own loader
+    # (a worker's earlier day left _loader in place), then the symbols' 60-tick bars
+    g013.load_minute_bars = _ORIG_LOAD
     etf_frames, etf_prev_closes = g013._load_etf_context(trade_date, minute_files, daily_files) if minute_files else ({}, {})
+    g013.load_minute_bars = _loader
     rows: list[dict] = []
     for code, path in sorted(tick_files.items()):
         try:
