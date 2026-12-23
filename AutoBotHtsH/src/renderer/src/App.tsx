@@ -121,7 +121,12 @@ export function App() {
       const wid = st.open('rebound');
       st.setOpts(wid, { tab: 'history', histFocus: id, histFocusAt: Date.now() });
     });
-    return () => void off();
+    const offNews = window.hts.onNewsOpen(({ code, id }) => {
+      const st = useStore.getState();
+      const wid = st.open('news', { code });
+      st.setOpts(wid, { newsTab: id ? 'alerts' : 'feed', newsFocusId: id, newsFocusAt: Date.now() });
+    });
+    return () => (void off(), void offNews());
   }, []);
 
   useEffect(() => {

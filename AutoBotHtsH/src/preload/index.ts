@@ -22,6 +22,7 @@ import type { HistoryItem } from '../main/reboundHistory';
 import type { KakaoState as KakaoStateT } from '../main/reboundKakao';
 import type { BotAlertConfig, BotAlertEvent } from '../bot/shared/botAlerts';
 import type { PriceAlertDir, PriceAlertRule } from '../shared/priceAlerts';
+import type { NewsAlertConfig, NewsAlertItem, NewsDetailResult, NewsFeedResult, NewsFlowSummary, NewsItem, NewsWatcherStatus } from '../shared/news';
 
 export type ReboundHistoryItem = HistoryItem;
 export type KakaoState = KakaoStateT;
@@ -172,6 +173,23 @@ const hts = {
   priceAlertRemove: (id: string): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:remove', id),
   priceAlertToggle: (id: string, enabled: boolean): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:toggle', id, enabled),
   onPriceAlertUpdated: (cb: (rules: PriceAlertRule[]) => void) => on('priceAlert:updated', cb),
+  // [2026-12-24] multi-source stock news/disclosure viewer, analyzer & alert watcher
+  newsFeed: (code: string): Promise<NewsFeedResult> => ipcRenderer.invoke('news:feed', code),
+  newsDetail: (item: NewsItem, forceGemini?: boolean): Promise<NewsDetailResult> => ipcRenderer.invoke('news:detail', item, !!forceGemini),
+  newsFlow: (code: string): Promise<NewsFlowSummary> => ipcRenderer.invoke('news:flow', code),
+  newsConfig: (): Promise<NewsAlertConfig> => ipcRenderer.invoke('news:config'),
+  newsSaveConfig: (cfg: NewsAlertConfig): Promise<{ config: NewsAlertConfig; status: NewsWatcherStatus }> => ipcRenderer.invoke('news:saveConfig', cfg),
+  newsSaveGeminiKey: (key: string): Promise<{ ok: boolean; error?: string; status: NewsWatcherStatus }> => ipcRenderer.invoke('news:saveGeminiKey', key),
+  newsStatus: (): Promise<NewsWatcherStatus> => ipcRenderer.invoke('news:status'),
+  newsEnable: (on: boolean): Promise<NewsWatcherStatus> => ipcRenderer.invoke('news:enable', on),
+  newsHistory: (): Promise<NewsAlertItem[]> => ipcRenderer.invoke('news:history'),
+  newsHistoryRead: (ids: string[] | null): Promise<NewsAlertItem[]> => ipcRenderer.invoke('news:historyRead', ids),
+  newsHistoryRemove: (ids: string[] | null): Promise<NewsAlertItem[]> => ipcRenderer.invoke('news:historyRemove', ids),
+  newsTest: (): Promise<NewsAlertItem> => ipcRenderer.invoke('news:test'),
+  openExternal: (url: string): Promise<void> => ipcRenderer.invoke('news:openExternal', url),
+  onNewsStatus: (cb: (s: NewsWatcherStatus) => void) => on('news:status', cb),
+  onNewsAlert: (cb: (ev: NewsAlertItem) => void) => on('news:alert', cb),
+  onNewsOpen: (cb: (a: { code: string; id: string }) => void) => on('news:open', cb),
 };
 
 export type Hts = typeof hts;

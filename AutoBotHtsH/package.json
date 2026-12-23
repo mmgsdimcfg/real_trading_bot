@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-24] type=feat owner=antigravity - v1.1.100_001: 종목뉴스 창 전면 개편 — 본문 뷰어 · 다중 소스 통합 · 호재/악재·수급 분석 · 실시간 알림 (1) KIS + 네이버 금융 뉴스 + 다음 금융 뉴스 + 네이버/KRX 공시(본문 API) 통합 및 제목 정규화 중복 제거 (2) 기사/공시 선택 시 본문·원문 링크·관련 종목 칩(차트/뉴스 전환)·수급 동향(장중 추정 + 최근 5일) 표시 (3) 규칙 기반 즉시 분석 + 선택적 Gemini AI 심층 요약(safeStorage 암호화 저장) (4) 지정 관심종목 탭·보유종목 백그라운드 감시 및 데스크톱 팝업·카카오톡 알림",
     "[2026-12-24] type=fix owner=claude - v1.1.99_002: agy 검토 반영 - 타임라인 왼쪽 패널: 앞서 판정되던 종목이 이후 호가 단위 / 1회 한도 때문에 신규 매수 평가를 건너뛰면 마지막 판정 위에 그 기록도 표시. 대상 구성 화면: 순위 구성에서 VWAP 호가 상한으로 채워진 종목 출처를 '순위 추가 (VWAP 호가 상한 안)'으로 표시 (이전 'VWAP 선별'), 구성 결과 필드 vwap_tick_max / vwap_tick_over / vwap_tick_fill",
     "[2026-12-24] type=feat owner=antigravity - v1.1.99_001: 반등감시 설정 UI 4탭(기본·감시대상 / 반등 유형 / 필수·추세·가점 / 시스템·지표) 및 반등 유형 2×2 카드형 아코디언 개편 (1) MA5 각도 % 환산 미리보기·가점 5항목 배점표·200봉 전일 분봉 안내·조회 소요시간(passMs) 표시 (2) 저점 낮아짐 RSI 상승 다이버전스 예외(lowerLow.divExempt, 기본 끔) (3) 현재가 VWAP 위 필수 알림 옵션(alert.requireAboveVwap, 기본 켬) 분리",
     "[2026-12-24] type=fix owner=claude - v1.1.98_006: 타임라인 매수 판정이 빈 종목에 이유 표시 - VWAP 실제 매수는 호가 1틱이 가격의 0.07% 이상(VWAP_LIVE_MAX_TICK_PCT)이거나 1주 가격이 1회 한도보다 큰 종목을 1분봉 판정 전에 건너뛰고 로그에만 남겨, 대상 종목인데도 매수 판정 칸이 비고 '대상 종목이 아니거나 아직 판정 전'으로 보이던 것 -> 봇 로그의 '신규 매수 평가 안 함' 줄을 공통 안전 조건 행의 ✕ 점과 왼쪽 패널 문구(예: 호가 1틱이 가격의 0.092%, 상한 0.07% 이상)로 표시",
@@ -461,7 +462,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.99",
+  "version": "1.1.100",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -515,7 +516,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "002",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",

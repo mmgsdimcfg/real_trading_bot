@@ -121,7 +121,7 @@ import { AlarmMark, useTodayAlerts } from '../components/AlarmMark';
 import { nextWatchSort, sortWatch, WATCH_COL_LABEL, WATCH_COLS, watchSortOf, type WatchCol, type WatchSort, type WatchSortKey } from '../watchSort';
 import { PriceChart } from '../components/PriceChart';
 import type { Quote, RankRow, WatchRow } from '../../../shared/kis';
-import type { AmountDay, ExpIndex, FundsDay, ViList, KFutQuote, ChartRes, IndexQuote, InvestorDay, NewsRow, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow, SectorReturn, Breadth } from '../../../shared/market';
+import type { AmountDay, ExpIndex, FundsDay, ViList, KFutQuote, ChartRes, IndexQuote, InvestorDay, NqFutures, ProgramDay, ProgramMinute, RankReq, RankType, SectorRow, SectorReturn, Breadth } from '../../../shared/market';
 import { expPhase, FX_USD, HIGHLOW_CAP, VI_CAP, INDEX_INV_MARKET, INDEXES, K200F, NQ_FUTURES, NQ_PROXY, retOverMinutes } from '../../../shared/market';
 import { fmtInt, fmtKrwBig, fmtNum, fmtPct, signOf, upDown } from '../lib';
 import { MIN_SIZES, type ChartKind } from '../../../shared/price';
@@ -1516,48 +1516,5 @@ export function IndexWindow({ win }: { win: Win }) {
 }
 
 // [2026-12-08] (user 2026-12-08) news columns (with a header row now) move / resize / hide (opts.ncols / opts.nw / opts.ncolsHide)
-type NCol = 'time' | 'title' | 'source';
-const NEWS_ORDER: NCol[] = ['time', 'title', 'source'];
-const NEWS_COLS: Record<NCol, ColDef> = { time: { label: '시각' }, title: { label: '제목' }, source: { label: '출처' } };
-
-export function NewsWindow({ win }: { win: Win }) {
-  const r = useCall<NewsRow[]>('news', [win.code], 60000);
-  const sym = useSymbol(win.code);
-  const nShown = useCols<NCol>(win, 'ncols', NEWS_ORDER).shown;
-  return (
-    <div className="list-win">
-      <div className="win-tb">
-        <SymbolSearch compact value={win.code} onPick={(c) => useStore.getState().setCode(win.id, c)} />
-        <b>{sym?.name || win.code}</b> <span className="mono muted">{win.code}</span>
-      </div>
-      {r.error && <p className="err">{r.error}</p>}
-      <div className="tab-scroll">
-        <table className="grid q-cols">
-          <MovableHead win={win} cols={NEWS_COLS} all={NEWS_ORDER} oKey="ncols" wKey="nw" fit="time" />
-          <tbody>
-            {(r.data || []).map((n, i) => (
-              <tr key={i}>
-                {nShown.map((k) =>
-                  k === 'time' ? (
-                    <td key={k} className="mono muted small nowrap">
-                      {n.date.slice(4, 6)}.{n.date.slice(6, 8)} {n.time.slice(0, 2)}:{n.time.slice(2, 4)}
-                    </td>
-                  ) : k === 'title' ? (
-                    <td key={k} className="wrap">{n.title}</td>
-                  ) : (
-                    <td key={k} className="muted small nowrap">{n.source}</td>
-                  ),
-                )}
-              </tr>
-            ))}
-            {!r.loading && !r.data?.length && !r.error && (
-              <tr>
-                <td colSpan={nShown.length} className="muted center">뉴스가 없습니다.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
+// [2026-12-24] Upgraded Stock News window moved to ./NewsWindow.tsx
+export { NewsWindow } from './NewsWindow';

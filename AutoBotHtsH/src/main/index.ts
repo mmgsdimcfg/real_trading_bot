@@ -71,6 +71,8 @@ import { AlertPopups, reboundDir, type AlertInfo } from './reboundAlert';
 import { ReboundHistory } from './reboundHistory';
 import { KakaoTalk, type KakaoState } from './reboundKakao';
 import { alertSummary, isReference } from '../shared/rebound';
+import { NewsWatcher } from './newsWatcher';
+import type { NewsItem } from '../shared/news';
 
 const TASKBAR_TITLE_PAD = '⠀'.repeat(40);
 app.on('browser-window-created', (_e, w) => {
@@ -767,6 +769,50 @@ ipcMain.handle('botAlert:notify', (_e, ev: unknown) => {
   });
 });
 
+// ---- [2026-12-24] multi-source stock news/disclosure viewer, analyzer & alert watcher ----
+const newsWatcher = new NewsWatcher({
+  backend: () => (backend && (backend.kind === 'kis' || backend.kind === 'guest' || process.env.HTSH_DEMO === '1') ? backend : null),
+  master,
+  kakao,
+  holdings: () => {
+    const s = botNotifier.latestLiveSnapshot();
+    if (!s?.symbols) return [];
+    return s.symbols.filter((sym) => (sym.position && sym.position.qty > 0) || !!sym.held).map((sym) => sym.code);
+  },
+  log,
+  onStatus: (st) => send('news:status', st),
+  onAlert: (ev) => send('news:alert', ev),
+  onOpen: (code, id) => {
+    send('news:open', { code, id });
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  },
+});
+ipcMain.handle('news:feed', (_e, code: string) => (isCode(String(code)) ? newsWatcher.getFeed(String(code)) : { items: [], sources: { kis: 0, naverNews: 0, naverNotice: 0 } }));
+ipcMain.handle('news:detail', (_e, item: NewsItem, forceGemini?: boolean) => newsWatcher.getDetail(item, !!forceGemini));
+ipcMain.handle('news:flow', (_e, code: string) => (isCode(String(code)) ? newsWatcher.getFlow(String(code)) : { summary: '수급 데이터 없음' }));
+ipcMain.handle('news:config', () => newsWatcher.getConfig());
+ipcMain.handle('news:saveConfig', (_e, raw: unknown) => ({ config: newsWatcher.saveConfig(raw), status: newsWatcher.getStatus() }));
+ipcMain.handle('news:saveGeminiKey', (_e, key: string) => {
+  try {
+    return { ok: true, status: newsWatcher.saveGeminiKey(String(key ?? '')) };
+  } catch (e) {
+    return { ok: false, error: errMsg(e), status: newsWatcher.getStatus() };
+  }
+});
+ipcMain.handle('news:status', () => newsWatcher.getStatus());
+ipcMain.handle('news:enable', (_e, on: boolean) => newsWatcher.setEnabled(!!on));
+ipcMain.handle('news:history', () => newsWatcher.getHistory());
+ipcMain.handle('news:historyRead', (_e, ids: string[] | null) => newsWatcher.markRead(Array.isArray(ids) ? ids.map(String) : null));
+ipcMain.handle('news:historyRemove', (_e, ids: string[] | null) => newsWatcher.removeHistory(Array.isArray(ids) ? ids.map(String) : null));
+ipcMain.handle('news:test', () => newsWatcher.testAlert());
+ipcMain.handle('news:openExternal', (_e, url: string) => {
+  if (typeof url === 'string' && /^https:\/\//.test(url)) return shell.openExternal(url);
+  return undefined;
+});
+
 // ---- [2026-12-12] #7 target price alerts (notification only, no auto-order) ----
 const priceAlerts = new PriceAlertStore(log);
 ipcMain.handle('priceAlert:list', () => priceAlerts.list());
@@ -999,6 +1045,8 @@ function createWindow(): void {
   w.on('unmaximize', () => w.webContents.send('win-maximized-changed', false));
   w.on('closed', () => {
     rebound.stop();
+    newsWatcher.stop();
+    newsWatcher.closeAll();
     popups.closeAll(); // popups are windows too: left open they would keep the app from quitting
     botNotifier.closeAll();
   });
@@ -1048,6 +1096,7 @@ void app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('kr.xgraph.autobothtsh');
   createWindow();
   rebound.start();
+  newsWatcher.start();
   if (priceAlertTimer) clearInterval(priceAlertTimer);
   priceAlertTimer = setInterval(() => void pollPriceAlerts(), 30_000);
   if (profitTimer) clearInterval(profitTimer);
@@ -1072,6 +1121,8 @@ app.on('window-all-closed', () => {
   }
   void guestHost.stop();
   closeSession();
+  newsWatcher.stop();
+  newsWatcher.closeAll();
   botNotifier.closeAll();
   botQuit();
   app.quit();
