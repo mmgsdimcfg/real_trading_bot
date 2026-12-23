@@ -394,6 +394,73 @@ class G072MarketContextTest(unittest.TestCase):
         self.assertEqual(g072.generation_params(a)["market_context"], "etf_1m")
         self.assertNotEqual(g072.dataset_tag(a), "v3_t60_tp5_sl2.5_m30_e2d62f")     # the NaN-market dataset of 12-23 16:36
 
+    def test_market_features_option_tags(self):
+        # [2026-12-23] (user (c)) off (default) = its own tag; on = the parameters (and tag) of the datasets built before
+        import argparse
+        import g072_edge_60t_dataset as g072
+        base = dict(tp=5.0, sl=2.5, horizon_min=30.0, slip_ticks=1, min_gap=5)
+        off = g072.generation_params(argparse.Namespace(**base))
+        on = g072.generation_params(argparse.Namespace(**base, market_features="on"))
+        self.assertEqual(off.pop("market_features"), "off")
+        self.assertNotIn("market_features", on)
+        self.assertEqual(off, on)
+        self.assertNotEqual(g072.dataset_tag(argparse.Namespace(**base)),
+                            g072.dataset_tag(argparse.Namespace(**base, market_features="on")))
+        d = g072.build_parser().parse_args([])
+        self.assertEqual(d.market_features, "off")
+        d.horizon = 0
+        self.assertEqual(g072.default_tag(), g072.dataset_tag(d))
+
+    def _one_day(self, a: dict):
+        """build_day of one day with one event whose features / labels are all set (g013 calls mocked)"""
+        import tempfile
+        import g013_edge_ai_dataset as g013
+        import g072_edge_60t_dataset as g072
+        from r011_edge_ai import FEATURE_NAMES
+        seen = {}
+        ev = {"date": "20261112", "code": "005930", "ts": "2026-11-12 09:30:05", "price": 10000.0, "trigger": "T",
+              **{k: 1.5 for k in FEATURE_NAMES}, **{k: 0.25 for k in g013.LABEL_COLUMNS}}
+
+        def sym_day(code, trade_date, path, daily, config, args, *x, etf_frames=None, etf_prev_closes=None, **k):
+            seen["etf"] = etf_frames
+            return [dict(ev)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "ticks" / "20261112").mkdir(parents=True)
+            (t / "ticks" / "20261112" / "005930.csv").write_text(HEADER + "\n", encoding="utf-8")
+            (t / "data" / "20261112").mkdir(parents=True)
+            with mock.patch.object(g072, "TICK_ROOT", t / "ticks"), mock.patch.object(g072, "DATA_ROOT", t / "data"), \
+                    mock.patch.object(g072, "OUT_ROOT", t / "out"), \
+                    mock.patch.object(g072, "find_prev_data_dir", lambda root, d: t / "data" / d), \
+                    mock.patch.object(g013, "_index_dir", lambda d, suf: {"069500": d / "x_10s.txt"} if suf == "_10s.txt" else {}), \
+                    mock.patch.object(g013, "_load_etf_context", lambda *x: ({"KOSPI": pd.DataFrame({"close": [1.0]})}, {})), \
+                    mock.patch.object(g013, "build_symbol_day", sym_day):
+                g072.build_day(("20261112", a))
+                ns = type("A", (), a)
+                out = pd.read_csv(t / "out" / "dataset" / g072.dataset_tag(ns) / "events_20261112.csv.gz", dtype={"code": str})
+        return out, seen
+
+    def test_market_features_off_are_empty_and_labels_still_use_the_market(self):
+        from r011_edge_ai import MARKET_FEATURE_NAMES, FEATURE_NAMES
+        import g013_edge_ai_dataset as g013
+        a = {"tp": 5.0, "sl": 2.5, "horizon_min": 30.0, "slip_ticks": 1, "min_gap": 5, "horizon": 0}
+        out, seen = self._one_day(a)                                  # no option = off
+        self.assertIn("KOSPI", seen["etf"])                           # the ETF context still reaches the labels
+        self.assertTrue(out[list(MARKET_FEATURE_NAMES)].isna().all().all())
+        others = [k for k in FEATURE_NAMES if k not in MARKET_FEATURE_NAMES]
+        self.assertTrue((out[others] == 1.5).all().all())
+        self.assertTrue((out[list(g013.LABEL_COLUMNS)] == 0.25).all().all())
+        out, _seen = self._one_day({**a, "market_features": "on"})
+        self.assertTrue((out[list(MARKET_FEATURE_NAMES)] == 1.5).all().all())
+
+    def test_g073_default_tag(self):
+        import g072_edge_60t_dataset as g072
+        import g073_edge_60t_train as g073
+        self.assertEqual(g073.with_default_tag(["g073", "--role", "trade"]), ["g073", "--role", "trade", "--tag", g072.default_tag()])
+        self.assertEqual(g073.with_default_tag(["g073", "--tag", "X"]), ["g073", "--tag", "X"])
+        self.assertEqual(g073.with_default_tag(["g073", "--tag=X"]), ["g073", "--tag=X"])
+
 
 if __name__ == "__main__":
     unittest.main()

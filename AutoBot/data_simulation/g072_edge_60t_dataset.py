@@ -11,15 +11,25 @@ Differences from g013 (all needed because a 60-tick bar has no fixed length):
   - time barrier = --horizon-min minutes after the entry bar (g013: --horizon 1-minute bars)
   - events whose last INVALID_LOOKBACK bars hold an invalid bar (missed prints across a boundary) are skipped - live r041
     refuses to judge those bars too
-  - daily features / prev close / market (ETF 1m) features: as g013 (runtime/data folders)
+  - daily features / prev close: as g013 (runtime/data folders). The market (ETF 1m) context is read as g013 does for the
+    crash-open stop-loss label, but [2026-12-23] (user) the market FEATURES (r011 MARKET_FEATURE_NAMES) are written empty
+    (NaN = never used by the model) unless --market-features on: on 36 days they made the paired OOS ranking worse
+    (AUC 0.603 vs 0.618 without them, the 1-minute basis on the same sample likewise 0.613 vs 0.641)
 
 Output: <runtime>/edge_ai_60t/dataset/<tag>/events_YYYYMMDD.csv.gz + params.json (bar_basis "60t"). Train with g073.
 
 Run:
   python data_simulation/g072_edge_60t_dataset.py                 # every tick day not built yet (today only after 15:40)
   python data_simulation/g072_edge_60t_dataset.py --dates 20261222 --rebuild
+  python data_simulation/g072_edge_60t_dataset.py --market-features on      # with the market features (own dataset tag)
 
 Update log:
+- [2026-12-23] type=feat owner=claude
+    summary: (사용자 결정 (c)) --market-features off|on (기본 off) - 시장 피처 5개를 비워(NaN) 저장, 모델이 쓰지 않음. ETF 문맥은 그대로 읽어
+             급락 개장 손절 축소 라벨은 유지. off 면 generation_params 에 market_features "off" (새 태그), on 은 종전 태그 그대로.
+             default_tag() = 기본 옵션의 태그 (g073 이 --tag 없을 때 씀).
+    impact: sim (edge_ai_60t 데이터셋 / 모델)
+    compatibility: backward-compatible (--market-features on = 종전 데이터셋 / 태그)
 - [2026-12-23] type=fix owner=claude
     summary: (Antigravity P1) 시장 (ETF) 1분 문맥을 g013 원래 1분봉 로더로 읽음 - 종전엔 build_day 가 g013.load_minute_bars 를 60틱 틱 파서로
              먼저 바꿔 끼워 g013._load_etf_context 가 *_10s.txt 를 못 읽어 mkt_* 피처 전부 NaN, 급락 개장 손절 축소 라벨도 미적용.
@@ -54,7 +64,8 @@ import g013_edge_ai_dataset as g013  # noqa: E402
 import r001_define_config as cfg  # noqa: E402
 import r041_tick_basis as r041  # noqa: E402
 from r009_tick_bars import build_tick_bars, iter_tick_file  # noqa: E402
-from r011_edge_ai import FEATURE_NAMES, FEATURE_VERSION, build_strategy_config, find_prev_data_dir, is_fund_product  # noqa: E402
+from r011_edge_ai import (FEATURE_NAMES, FEATURE_VERSION, MARKET_FEATURE_NAMES, build_strategy_config,  # noqa: E402
+                          find_prev_data_dir, is_fund_product)
 
 BAR_TICKS = 60
 DATA_ROOT = Path(cfg.RUNTIME_DATA_DIR)
@@ -109,14 +120,22 @@ def _loader(path):
     return bars[["open", "high", "low", "close", "volume"]]
 
 
+def market_features_on(args) -> bool:
+    """[2026-12-23] (user) --market-features: off (default) = the market feature columns are written empty"""
+    return str(getattr(args, "market_features", "off")) == "on"
+
+
 def generation_params(args) -> dict:
-    return {"bar_basis": "60t", "bar_ticks": BAR_TICKS, "tp": args.tp, "sl": args.sl, "horizon_min": args.horizon_min,
-            "slip_ticks": args.slip_ticks, "min_gap": args.min_gap, "feature_version": FEATURE_VERSION,
-            "feature_history_bars": g013.FEATURE_HISTORY_BARS, "trigger_cache_bars": g013.TRIGGER_CACHE_BARS,
-            "invalid_lookback": INVALID_LOOKBACK,
-            "market_context": "etf_1m",   # [2026-12-23] (Antigravity P1) ETF context from the g001 1-minute files (new dataset tag)
-            "crash_open_gap_pct": float(getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", 2.0)),
-            "crash_open_sl_pct": float(getattr(cfg, "EDGE_CRASH_OPEN_SL_PCT", 1.5))}
+    out = {"bar_basis": "60t", "bar_ticks": BAR_TICKS, "tp": args.tp, "sl": args.sl, "horizon_min": args.horizon_min,
+           "slip_ticks": args.slip_ticks, "min_gap": args.min_gap, "feature_version": FEATURE_VERSION,
+           "feature_history_bars": g013.FEATURE_HISTORY_BARS, "trigger_cache_bars": g013.TRIGGER_CACHE_BARS,
+           "invalid_lookback": INVALID_LOOKBACK,
+           "market_context": "etf_1m",   # [2026-12-23] (Antigravity P1) ETF context from the g001 1-minute files (new dataset tag)
+           "crash_open_gap_pct": float(getattr(cfg, "EDGE_CRASH_OPEN_GAP_PCT", 2.0)),
+           "crash_open_sl_pct": float(getattr(cfg, "EDGE_CRASH_OPEN_SL_PCT", 1.5))}
+    if not market_features_on(args):
+        out["market_features"] = "off"   # [2026-12-23] (user) its own tag; "on" keeps the tag of the datasets built before
+    return out
 
 
 def dataset_tag(args) -> str:
@@ -178,6 +197,9 @@ def _build_day(trade_date: str, args, started: float) -> tuple[str, int, float]:
             print(f"[WARN] {trade_date} {code}: {type(exc).__name__}: {exc}", flush=True)
     cols = ["date", "code", "ts", "price", "trigger", *FEATURE_NAMES, *g013.LABEL_COLUMNS]
     df = pd.DataFrame(rows, columns=cols)
+    if not market_features_on(args):
+        # [2026-12-23] (user) no market features: empty columns (the labels above already used the market context)
+        df[list(MARKET_FEATURE_NAMES)] = float("nan")
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_suffix(".tmp.gz")
     df.to_csv(tmp, index=False, compression="gzip")
@@ -188,7 +210,7 @@ def _build_day(trade_date: str, args, started: float) -> tuple[str, int, float]:
 _ORIG_TB = g013.triple_barrier
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     lab = g013.chosen_label("trade")
     p = argparse.ArgumentParser(description="Edge AI dataset on 60-tick bars (g011 tick files)")
     p.add_argument("--dates", nargs="*")
@@ -199,7 +221,20 @@ def main() -> None:
     p.add_argument("--horizon-min", type=float, default=float(lab["horizon"]), help="time barrier in minutes")
     p.add_argument("--slip-ticks", type=int, default=1)
     p.add_argument("--min-gap", type=int, default=5, help="min bars between events of one code")
-    args = p.parse_args()
+    p.add_argument("--market-features", choices=("off", "on"), default="off",
+                   help="off (default, user 2026-12-23): the market feature columns empty - the model does not use them")
+    return p
+
+
+def default_tag() -> str:
+    """[2026-12-23] the dataset tag of the default options (g073 trains it when no --tag is given)"""
+    args = build_parser().parse_args([])
+    args.horizon = 0
+    return dataset_tag(args)
+
+
+def main() -> None:
+    args = build_parser().parse_args()
     args.horizon = 0  # unused (time barrier in minutes)
     tag = dataset_tag(args)
     out_dir = OUT_ROOT / "dataset" / tag
