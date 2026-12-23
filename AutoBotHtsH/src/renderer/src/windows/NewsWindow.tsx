@@ -175,6 +175,16 @@ function FlowCard({ flow, loading }: { flow?: NewsFlowSummary; loading?: boolean
   );
 }
 
+export function resolveActiveNews(
+  detail: NewsDetailResult | null,
+  selectedItem: NewsItem | null,
+): { item: NewsItem | null; analysis: NewsAnalysis | undefined } {
+  if (detail && selectedItem && detail.item?.id === selectedItem.id) {
+    return { item: detail.item, analysis: detail.analysis };
+  }
+  return { item: selectedItem, analysis: selectedItem?.analysis };
+}
+
 export function NewsWindow({ win }: { win: Win }) {
   const sym = useSymbol(win.code);
   const watch = useStore((s) => s.watch);
@@ -182,7 +192,7 @@ export function NewsWindow({ win }: { win: Win }) {
   const setCode = useStore((s) => s.setCode);
   const openWin = useStore((s) => s.open);
 
-  const mode: Mode = win.opts.newsTab === 'alerts' || win.opts.newsTab === 'settings' ? win.opts.newsTab : 'feed';
+  const mode: Mode = win.opts?.newsTab === 'alerts' || win.opts?.newsTab === 'settings' ? win.opts.newsTab : 'feed';
   const setMode = (m: Mode) => setOpts(win.id, { newsTab: m });
 
   const [filter, setFilter] = useState<Filter>('all');
@@ -212,9 +222,10 @@ export function NewsWindow({ win }: { win: Win }) {
     setFeedError('');
     try {
       const [res, fl] = await Promise.all([window.hts.newsFeed(code), window.hts.newsFlow(code).catch(() => undefined)]);
+      const items = res?.items || [];
       setFeed(res);
       if (fl) setFlow(fl);
-      setSelectedId((prev) => (res.items.some((x) => x.id === prev) ? prev : res.items[0]?.id || ''));
+      setSelectedId((prev) => (items.some((x) => x.id === prev) ? prev : items[0]?.id || ''));
     } catch (e) {
       setFeedError((e as Error)?.message || '뉴스를 불러오지 못했습니다.');
     } finally {
@@ -231,12 +242,15 @@ export function NewsWindow({ win }: { win: Win }) {
   }, [win.code, loadFeed]);
 
   useEffect(() => {
-    void window.hts.newsStatus().then(setStatus);
-    void window.hts.newsHistory().then(setAlerts);
-    void window.hts.newsConfig().then((c) => {
-      setCfg(c);
-      setSavedCfg(JSON.stringify(c));
-    });
+    void window.hts.newsStatus().then(setStatus).catch(() => undefined);
+    void window.hts.newsHistory().then(setAlerts).catch(() => undefined);
+    void window.hts
+      .newsConfig()
+      .then((c) => {
+        setCfg(c);
+        setSavedCfg(JSON.stringify(c));
+      })
+      .catch(() => undefined);
     const offSt = window.hts.onNewsStatus(setStatus);
     const offAl = window.hts.onNewsAlert((ev) => setAlerts((prev) => [ev, ...prev.filter((x) => x.id !== ev.id)]));
     return () => {
@@ -246,10 +260,10 @@ export function NewsWindow({ win }: { win: Win }) {
   }, []);
 
   useEffect(() => {
-    if (typeof win.opts.newsFocusId === 'string' && win.opts.newsFocusId) {
+    if (typeof win.opts?.newsFocusId === 'string' && win.opts.newsFocusId) {
       setSelectedAlertId(win.opts.newsFocusId);
     }
-  }, [win.opts.newsFocusId, win.opts.newsFocusAt]);
+  }, [win.opts?.newsFocusId, win.opts?.newsFocusAt]);
 
   const filteredItems = useMemo(() => {
     const items = feed?.items || [];
@@ -352,8 +366,7 @@ export function NewsWindow({ win }: { win: Win }) {
     });
   };
 
-  const activeItem = detail?.item.id === selectedItem?.id ? detail!.item : selectedItem;
-  const activeAnalysis = detail?.item.id === selectedItem?.id ? detail!.analysis : selectedItem?.analysis;
+  const { item: activeItem, analysis: activeAnalysis } = resolveActiveNews(detail, selectedItem);
 
   return (
     <div className="list-win nw-root">

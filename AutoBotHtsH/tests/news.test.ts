@@ -19,6 +19,7 @@ import {
   type NewsItem,
 } from '../src/shared/news';
 import { extractArticleBody, parseDaumNewsJson, parseNaverNewsHtml, parseNaverNewsJson, parseNaverNoticeJson, safeHttpsUrl } from '../src/main/newsFeed';
+import { resolveActiveNews } from '../src/renderer/src/windows/NewsWindow';
 
 describe('shared/news helpers', () => {
   it('normalizes titles across KIS / Naver / KIND including Korean Araea dot', () => {
@@ -273,5 +274,27 @@ describe('main/newsFeed parsers', () => {
     expect(safeHttpsUrl('javascript:alert(1)')).toBeUndefined();
     expect(safeHttpsUrl('http://example.com')).toBeUndefined();
     expect(safeHttpsUrl('https://n.news.naver.com/mnews/article/018/000123')).toBe('https://n.news.naver.com/mnews/article/018/000123');
+  });
+
+  it('resolveActiveNews never throws on null initial state and prefers matching detail', () => {
+    expect(resolveActiveNews(null, null)).toEqual({ item: null, analysis: undefined });
+    const baseItem: NewsItem = {
+      id: 'n1',
+      code: '396300',
+      date: '20261224',
+      time: '090000',
+      title: '테스트',
+      source: '네이버',
+      sourceKind: 'naver_news',
+      isDisclosure: false,
+      codes: ['396300'],
+      analysis: { sentiment: 'neutral', score: 0, confidence: 'low', engine: 'rule', summary: '초기', reasons: [], category: '일반' },
+    };
+    expect(resolveActiveNews(null, baseItem)).toEqual({ item: baseItem, analysis: baseItem.analysis });
+    const fullItem: NewsItem = { ...baseItem, body: '전체 본문' };
+    const fullAnalysis = { ...baseItem.analysis!, engine: 'gemini' as const, summary: '심층' };
+    expect(resolveActiveNews({ item: fullItem, analysis: fullAnalysis }, baseItem)).toEqual({ item: fullItem, analysis: fullAnalysis });
+    const otherItem: NewsItem = { ...baseItem, id: 'n2' };
+    expect(resolveActiveNews({ item: fullItem, analysis: fullAnalysis }, otherItem)).toEqual({ item: otherItem, analysis: otherItem.analysis });
   });
 });
