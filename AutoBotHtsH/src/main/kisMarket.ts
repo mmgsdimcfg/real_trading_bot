@@ -1,4 +1,12 @@
 // Update log
+// - [2026-12-23] type=fix owner=claude (user 2026-12-23: 관심종목 / 일봉 / 분봉 종가가 모두 다름 - 073490 54,100 +5.25% / +6.08% /
+//   53,300 +3.70%; user chose 정규장 종가 기준) KRX (non-NXT) symbols show the regular-session close everywhere outside the regular
+//   session: (1) KIS J prices after 15:30 follow the 시간외 단일가 trades (12-23: 15:30 close 53,200, J price / day row 54,100) - the
+//   watchlist rows, the quote and the newest day+ bar take the close of the J minute chart's 15:30 bar (regularClose(), one call per
+//   symbol and phase); (2) the day+ charts of non-NXT symbols load J again (UN closes = the day's last trade incl. 시간외: 12-22 51,000
+//   vs KRX 51,400 - the 2026-11-09 J/UN check (GS E&C 11/06 29,750 vs 29,800) had it the wrong way: J matches the collected 15:30
+//   close); NXT symbols keep UN (통합); a cached UN chart of a non-NXT symbol is reloaded once; (3) stock day bars carry r = the official
+//   previous close (close - prdy_vrss) for the change; (4) KRX minute charts end at the 15:30 bar (no 시간외 / empty fill bars)
 // - [2026-12-21] type=fix owner=claude (user 2026-12-21: 피에스케이홀딩스 현재가 = today, the minute chart ends on an earlier day) the minute
 //   chart cache kept its market code for good: once it fell back to KRX (J - e.g. the UN past days failed at start-up), later days
 //   stayed J and missed the NXT bars (pre-market 08:00 - 08:50, after-market). J is now kept only while it holds today's bars.
@@ -94,11 +102,15 @@ import type { ChartStore } from './chartCache';
 import {
   dailyRowsToBars,
   fieldLabel,
+  kisTime,
   minuteRowsToBars,
   multPriceParams,
   nxtOnlyHours,
   num,
+  regularCloseOf,
+  regularMinutes,
   signed,
+  withRegularClose,
   toOrderBook,
   toConclusionTrades,
   toQuote,
@@ -227,6 +239,67 @@ export class KisMarket implements MarketBackend {
     this.disk?.put(`${this.client.env}_${key}`, c);
   }
 
+  /** [2026-12-23] cached regular close per code: `key` = the phase it was read in (regPhase) */
+  private regClose = new Map<string, { key: string; v: { date: string; close: number } | null }>();
+
+  /** [2026-12-23] today's KRX open-day flag (chk_holiday opnd_yn, one call a day; a failed call = open, asked again in 10 minutes) */
+  private openDay: { day: string; open: boolean; retry?: number } | null = null;
+  private async openToday(day: string): Promise<boolean> {
+    const c = this.openDay;
+    if (c && c.day === day && !(c.retry && Date.now() >= c.retry)) return c.open;
+    try {
+      const r = await this.client.get('chk_holiday', { BASS_DT: day, CTX_AREA_FK: '', CTX_AREA_NK: '' });
+      const row = rowsOf(r.output).find((o) => o.bass_dt === day);
+      this.openDay = row ? { day, open: row.opnd_yn !== 'N' } : { day, open: true, retry: Date.now() + 600_000 };
+    } catch {
+      this.openDay = { day, open: true, retry: Date.now() + 600_000 };
+    }
+    return this.openDay.open;
+  }
+
+  /** [2026-12-23] KRX's regular session is not running: weekend (w), a weekday holiday (h), before 09:00 (p), from 15:31 (a) - the
+   *  key of the regular close read in this phase (it cannot change inside it); null = 09:00 - 15:31 of an open day (KIS's J price is
+   *  the regular one then) */
+  private async regPhase(now = kstNow()): Promise<string | null> {
+    const day = ymd(now);
+    const dow = now.getUTCDay();
+    if (dow === 0 || dow === 6) return `${day}w`;
+    const h = hms(now);
+    if (h < '090000') return `${day}p`;
+    if (h >= '153100') return `${day}a`;
+    return (await this.openToday(day)) ? null : `${day}h`;
+  }
+
+  /** [2026-12-23] (user 12-23: 정규장 종가 기준) the newest trading day's KRX regular-session close (the J minute chart's 15:30 bar)
+   *  while the regular session is not running; null = session running / unknown (a failed call is asked again next time) */
+  async regularClose(code: string): Promise<{ date: string; close: number } | null> {
+    const key = await this.regPhase();
+    if (!key) return null;
+    const hit = this.regClose.get(code);
+    if (hit && hit.key === key) return hit.v;
+    try {
+      const r = await this.client.get('inquire_time_itemchartprice', {
+        FID_ETC_CLS_CODE: '',
+        FID_COND_MRKT_DIV_CODE: 'J',
+        FID_INPUT_ISCD: code,
+        FID_INPUT_HOUR_1: '153000',
+        FID_PW_DATA_INCU_YN: 'N',
+      });
+      const v = regularCloseOf(rowsOf(r.output2));
+      this.regClose.set(code, { key, v });
+      return v;
+    } catch {
+      return null;
+    }
+  }
+
+  /** [2026-12-23] a KRX (non-NXT) symbol's J price row with the regular close outside the regular session */
+  private async regularRow<T extends { price: number; change: number; changePct: number }>(code: string, row: T): Promise<T> {
+    if (!(row.price > 0)) return row;
+    const rc = await this.regularClose(code);
+    return rc ? withRegularClose(row, rc.close) : row;
+  }
+
   async quote(code: string) {
     if ((await this.tradeMarket(code)) === 'UN') {
       try {
@@ -238,7 +311,10 @@ export class KisMarket implements MarketBackend {
       }
     }
     const r = await this.client.get('inquire_price', { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: code });
-    return toQuote(code, objOf(r.output));
+    const q = toQuote(code, objOf(r.output));
+    // [2026-12-23] KRX symbols: the regular close after 15:30 (an NXT symbol on this J fallback keeps KIS's price; the paper server
+    // is J only - no NXT lookup there)
+    return this.client.env === 'real' && (await this.isNxt(code)) ? q : this.regularRow(code, q);
   }
 
   async orderbook(code: string) {
@@ -432,6 +508,22 @@ export class KisMarket implements MarketBackend {
     return { bars: mergeBars(fromCache.filter((b) => keep.includes(dayOf(b.t))), fetched), dates: keep, done };
   }
 
+  /** [2026-12-23] market of a stock's day+ chart: UN (통합) for NXT symbols on the real server, else J (KRX - the UN closes of a KRX
+   *  symbol are its last trade incl. 시간외 단일가, not the KRX close) */
+  private async periodMarket(code: string, index: boolean): Promise<MinMarket> {
+    return !index && this.client.env === 'real' && (await this.isNxt(code)) ? 'UN' : 'J';
+  }
+
+  /** [2026-12-23] the newest day+ bar of a KRX symbol outside the regular session: the regular close (its high / low widened to it) */
+  private async withRegularBar(code: string, period: 'D' | 'W' | 'M' | 'Y', index: boolean, res: ChartRes): Promise<ChartRes> {
+    if (index || !res.bars.length || (await this.periodMarket(code, false)) === 'UN') return res;
+    const rc = await this.regularClose(code);
+    const last = res.bars[res.bars.length - 1];
+    if (!rc || last.c === rc.close || periodKey(period, last.t) !== periodKey(period, kisTime(rc.date))) return res;
+    const bar = { ...last, c: rc.close, h: Math.max(last.h, rc.close), l: Math.min(last.l, rc.close) };
+    return { ...res, bars: [...res.bars.slice(0, -1), bar] };
+  }
+
   private async periodBars(code: string, period: 'D' | 'W' | 'M' | 'Y', index: boolean, pages: number, mk: MinMarket = 'J'): Promise<{ bars: Bar[]; name?: string }> {
     let date2 = ymd(kstNow());
     const rows: Record<string, string>[] = [];
@@ -463,7 +555,7 @@ export class KisMarket implements MarketBackend {
       const d = new Date(Date.UTC(+earliest.slice(0, 4), +earliest.slice(4, 6) - 1, +earliest.slice(6, 8)) - 86400000);
       date2 = ymd(d);
     }
-    return { bars: dailyRowsToBars(rows), name };
+    return { bars: dailyRowsToBars(rows, !index && period === 'D'), name };
   }
 
   async chart(req: ChartReq): Promise<ChartRes> {
@@ -483,7 +575,9 @@ export class KisMarket implements MarketBackend {
       const out = (c: ChartCache, stale = false): ChartRes => {
         const note =
           days > 1 && this.client.env !== 'real' ? '모의투자 접속은 지난 날짜 분봉을 조회할 수 없어 오늘만 표시합니다.' : !c.bars.length ? '분봉 데이터가 없습니다 (장 시작 전이거나 거래가 없음).' : undefined;
-        return { bars: resampleMinuteBars(c.bars, Math.max(1, req.n)), name: c.name, note, ...(stale ? { stale } : {}) };
+        // [2026-12-23] KRX (J) minutes end at the 15:30 closing-auction bar (no 시간외 단일가 / empty fill bars after it)
+        const base = c.mk === 'UN' ? c.bars : regularMinutes(c.bars);
+        return { bars: resampleMinuteBars(base, Math.max(1, req.n)), name: c.name, note, ...(stale ? { stale } : {}) };
       };
       // [2026-11-19] a cached chart answers at once; an old one says so (the window refreshes right away)
       if (hit && hit.days >= days && !req.refresh) return out(hit, Date.now() - hit.at >= 30000);
@@ -494,10 +588,14 @@ export class KisMarket implements MarketBackend {
     // day / week / month / year
     const period = kind === 'day' ? 'D' : kind === 'week' ? 'W' : kind === 'month' ? 'M' : 'Y';
     const key = `${code}|${period}|${req.index ? 'i' : ''}`;
-    const hit = this.cachedChart(key);
-    if (hit && !req.refresh) return { bars: hit.bars, name: hit.name, ...(Date.now() - hit.at >= 60000 ? { stale: true } : {}) };
+    const index = !!req.index;
+    let hit = this.cachedChart(key);
+    // [2026-12-23] a KRX symbol's chart cached with UN (before 1.1.98_003: closes incl. 시간외): loaded again whole with J. (An NXT
+    // symbol's J copy after a failed UN load stays - periodChart keeps that fallback as before)
+    if (hit && !index && hit.mk === 'UN' && (await this.periodMarket(code, false)) === 'J') hit = undefined;
+    if (hit && !req.refresh) return this.withRegularBar(code, period, index, { bars: hit.bars, name: hit.name, ...(Date.now() - hit.at >= 60000 ? { stale: true } : {}) });
     try {
-      return await this.periodChart(code, period, !!req.index, key, hit);
+      return await this.withRegularBar(code, period, index, await this.periodChart(code, period, index, key, hit));
     } catch (e) {
       // [2026-12-15] (Codex 75) a failed refresh keeps the cached chart on screen - no stale flag (the chart window would ask again
       // at once, in a loop while KIS fails)
@@ -534,7 +632,8 @@ export class KisMarket implements MarketBackend {
       } else forceJ = true;
     }
     const pages = period === 'D' ? 5 : period === 'W' ? 3 : period === 'M' ? 3 : 1;
-    let mk: MinMarket = !index && !forceJ && this.client.env === 'real' ? 'UN' : 'J';
+    // [2026-12-23] UN only for NXT symbols (a KRX symbol's UN close is its last trade incl. 시간외 단일가)
+    let mk: MinMarket = !forceJ ? await this.periodMarket(code, index) : 'J';
     let res: { bars: Bar[]; name?: string } | null = null;
     if (mk === 'UN') {
       try {
@@ -1376,6 +1475,11 @@ export class KisMarket implements MarketBackend {
         const x = got.get(c);
         if (x) out.push(x);
       }
+    }
+    // [2026-12-23] (user 12-23: 정규장 종가 기준) KRX symbols (no NXT flag - their row is the J one) outside the regular session: the
+    // regular close, not the 시간외 단일가 price the J row carries after 15:30 (one minute-chart call per symbol and phase, cached)
+    if (await this.regPhase()) {
+      for (let k = 0; k < out.length; k++) if (this.nxtHint(out[k].code) !== true) out[k] = await this.regularRow(out[k].code, out[k]);
     }
     return out;
   }

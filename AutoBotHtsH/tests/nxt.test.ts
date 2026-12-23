@@ -29,6 +29,10 @@ function fake(env: 'real' | 'paper', price: (code: string, mk: string) => number
   const client = {
     env,
     get: async (api: string, params: Record<string, string>) => {
+      // [2026-12-23] the regular-close lookups of KRX symbols outside the regular session (regularClose.test.ts) are not counted here:
+      // no minute rows = the KIS price is kept
+      if (api === 'chk_holiday') return { output: [{ bass_dt: params.BASS_DT, opnd_yn: 'Y' }] };
+      if (api === 'inquire_time_itemchartprice') return { output2: [] };
       calls.push({ api, params });
       const mk = params.FID_COND_MRKT_DIV_CODE || '';
       const f = fail(api, mk);

@@ -57,6 +57,9 @@ export interface Bar {
   /** [2026-12-22] tick bars from the bot's tick file: r009 invalid (prints missed across the bar's boundary - the bot does not
    *  judge on it); drawn grey */
   bad?: boolean;
+  /** [2026-12-23] stock day bars from KIS: the official previous close (기준가) the day's change is measured against - the chart uses
+   *  it instead of the previous bar's close (an integrated UN close can differ from it) */
+  r?: number;
 }
 
 /** ticks / min1 / daily = files read over SFTP; server = r016 `bars` (daily_history, or KIS once the server adds it) */

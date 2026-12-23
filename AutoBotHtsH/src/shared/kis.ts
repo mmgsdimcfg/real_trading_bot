@@ -480,23 +480,61 @@ export function minuteRowsToBars(rows: Record<string, string>[]): Bar[] {
   return [...byT.values()].sort((a, b) => a.t - b.t);
 }
 
-/** period chart rows (inquire_daily_itemchartprice / inquire_daily_indexchartprice output2) -> bars, oldest first */
-export function dailyRowsToBars(rows: Record<string, string>[]): Bar[] {
+/** period chart rows (inquire_daily_itemchartprice / inquire_daily_indexchartprice output2) -> bars, oldest first.
+ *  [2026-12-23] `withRef` (stock day rows): each bar carries r = its official previous close (기준가 = close - prdy_vrss). KIS
+ *  answers prdy_vrss against the 기준가 also when the close is not the KRX one (UN rows: the last trade of the day, NXT / 시간외 included) */
+export function dailyRowsToBars(rows: Record<string, string>[], withRef = false): Bar[] {
   const byT = new Map<number, Bar>();
   for (const o of rows) {
     const c = num(o.stck_clpr ?? o.bstp_nmix_prpr);
     if (!(c > 0) || !o.stck_bsop_date) continue;
     const t = kisTime(o.stck_bsop_date);
-    byT.set(t, {
+    const bar: Bar = {
       t,
       o: num(o.stck_oprc ?? o.bstp_nmix_oprc) || c,
       h: num(o.stck_hgpr ?? o.bstp_nmix_hgpr) || c,
       l: num(o.stck_lwpr ?? o.bstp_nmix_lwpr) || c,
       c,
       v: num(o.acml_vol) || 0,
-    });
+    };
+    if (withRef && o.prdy_vrss !== undefined && o.prdy_vrss !== '') {
+      const r = c - signed(o.prdy_vrss, o.prdy_vrss_sign);
+      if (r > 0 && Number.isFinite(r)) bar.r = r;
+    }
+    byT.set(t, bar);
   }
   return [...byT.values()].sort((a, b) => a.t - b.t);
+}
+
+/** [2026-12-23] (user 12-23: 종목 정보는 모든 창에서 같게 - 정규장 종가 기준) the KRX regular-session close from J minute rows
+ *  (inquire_time_itemchartprice asked at 153000): the newest date's last bar starting by 15:30 (the closing-auction bar). After 15:30
+ *  KIS's J price (현재가, multi price, the day's daily row) follows the 시간외 단일가 trades (16:00 - 18:00) - e.g. 073490 12-23:
+ *  15:30 close 53,200, J price 54,100. null = no such bar */
+export function regularCloseOf(rows: Record<string, string>[]): { date: string; close: number } | null {
+  let best: Record<string, string> | null = null;
+  for (const o of rows) {
+    if (!o.stck_bsop_date || !o.stck_cntg_hour || o.stck_cntg_hour > '153000' || !(num(o.stck_prpr) > 0)) continue;
+    if (!best || o.stck_bsop_date + o.stck_cntg_hour > best.stck_bsop_date + best.stck_cntg_hour) best = o;
+  }
+  return best ? { date: best.stck_bsop_date, close: num(best.stck_prpr) } : null;
+}
+
+/** [2026-12-23] a price row (watch row / quote) with the regular close in place of its price; the change and rate against the row's
+ *  own base (price - change = the 기준가), so they stay what the other windows show */
+export function withRegularClose<T extends { price: number; change: number; changePct: number }>(row: T, close: number): T {
+  if (!(close > 0) || row.price === close) return row;
+  const base = row.price - row.change;
+  if (!(base > 0)) return row;
+  const change = close - base;
+  return { ...row, price: close, change, changePct: Math.round((change / base) * 10000) / 100 };
+}
+
+/** [2026-12-23] a KRX (J) minute series cut at the closing auction: bars starting after 15:30 (시간외 종가 / 시간외 단일가 and KIS's
+ *  empty fill bars, e.g. 15:31 - 15:59 at the expected price with 0 volume) are dropped - the last bar of a day is its regular close */
+export function regularMinutes(bars: Bar[]): Bar[] {
+  const cut = 15 * 3600000 + 30 * 60000;
+  const kept = bars.filter((b) => (((b.t + 9 * 3600000) % 86400000) + 86400000) % 86400000 <= cut);
+  return kept.length === bars.length ? bars : kept;
 }
 
 export interface RankRow {

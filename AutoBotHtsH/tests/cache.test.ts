@@ -58,6 +58,8 @@ function server(opts: { days: string[]; scale?: () => number }) {
   const client = {
     env: 'real',
     get: async (api: string, params: Record<string, string>) => {
+      // [2026-12-23] the once-a-day open-day lookup of the regular close (regularClose.test.ts) is not a chart call
+      if (api === 'chk_holiday') return { output: [{ bass_dt: params.BASS_DT, opnd_yn: 'Y' }] };
       calls.push({ api, params });
       if (api === 'inquire_daily_itemchartprice') {
         const k = opts.scale?.() ?? 1;

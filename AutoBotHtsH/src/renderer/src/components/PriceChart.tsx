@@ -136,11 +136,13 @@ const maKeys = (S: IndicatorSet): number[] => (S.ma ? Object.keys(S.ma).map(Numb
 /** colours of the price-pane overlays (legend chips) - the lines themselves are styled by the .ind-* classes */
 export const OVERLAY_COLOR = { bb: '#9ca3af', vwap: '#a78bfa', tenkan: '#f59e0b', kijun: '#10b981', env: '#2aa1c9', donchian: '#b07cf2' } as const;
 
-/** [2026-11-19] reference close for the change of bar i: intraday = the last bar of the day before, otherwise the previous bar */
+/** [2026-11-19] reference close for the change of bar i: intraday = the last bar of the day before, otherwise the previous bar
+ *  ([2026-12-23] or the bar's own official previous close `r`, KIS day bars) */
 export function refCloseAt(bars: Bar[], i: number, intraday: boolean): number | undefined {
   const b = bars[i];
   if (!b) return undefined;
-  if (!intraday) return i > 0 ? bars[i - 1].c : undefined;
+  // [2026-12-23] a KIS stock day bar carries its official previous close (기준가) - the change the watchlist / quote show
+  if (!intraday) return b.r && b.r > 0 ? b.r : i > 0 ? bars[i - 1].c : undefined;
   const d0 = Math.floor((b.t + KST) / 86400000) * 86400000 - KST;
   for (let k = i - 1; k >= 0; k--) if (bars[k].t < d0) return bars[k].c;
   return undefined;
@@ -638,7 +640,7 @@ export function PriceChart(props: Props) {
           if (e < d0 || b.t > d1) return;
           const x0 = sx(b.t);
           const x1 = sx(e);
-          slots.push({ b, i, x: (x0 + x1) / 2, w: Math.max(1, (x1 - x0) * 0.7), prevClose: i > 0 ? bars[i - 1].c : undefined });
+          slots.push({ b, i, x: (x0 + x1) / 2, w: Math.max(1, (x1 - x0) * 0.7), prevClose: bars[i].r || (i > 0 ? bars[i - 1].c : undefined) });
         });
       } else {
         // tick bars cover uneven time: each candle sits at its last trade, width = median spacing
@@ -647,14 +649,14 @@ export function PriceChart(props: Props) {
         const gaps = vis.slice(1).map(({ b }, j) => sx(at(b)) - sx(at(vis[j].b))).sort((a, b) => a - b);
         step = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 6;
         const w = Math.max(1, Math.min(12, step * 0.8));
-        for (const { b, i } of vis) slots.push({ b, i, x: sx(at(b)), w, prevClose: i > 0 ? bars[i - 1].c : undefined });
+        for (const { b, i } of vis) slots.push({ b, i, x: sx(at(b)), w, prevClose: bars[i].r || (i > 0 ? bars[i - 1].c : undefined) });
       }
     } else {
       const { start, end } = vp;
       step = slot;
       for (let i = start; i < end; i++) {
         const x = L + barRight - slot * (end - i - 0.5);
-        slots.push({ b: bars[i], i, x, w: Math.max(1, Math.min(24, slot * 0.7)), prevClose: i > 0 ? bars[i - 1].c : undefined });
+        slots.push({ b: bars[i], i, x, w: Math.max(1, Math.min(24, slot * 0.7)), prevClose: bars[i].r || (i > 0 ? bars[i - 1].c : undefined) });
         if (!intraday && samePeriod(kind, bars[i].t, date)) highlight = { x: x - slot / 2, w: slot };
         if (intraday && i > start && kstDayNo(bars[i].t) !== kstDayNo(bars[i - 1].t)) dayLines.push(x - slot / 2);
       }
@@ -1110,7 +1112,8 @@ export function PriceChart(props: Props) {
   const limitRunsAll = useMemo(() => {
     if (!props.priceLimits || !bars.length || (kind !== 'min' && kind !== 'tick' && kind !== 'day')) return [];
     const rule: LimitRule = props.priceLimits === true ? 'stock' : props.priceLimits;
-    if (kind === 'day') return limitRuns(bars.map((b) => b.c), (i) => (i > 0 ? bars[i - 1].c : null), rule);
+    // [2026-12-23] the limits are set from the official previous close (r of a KIS day bar) when the bar has it
+    if (kind === 'day') return limitRuns(bars.map((b) => b.c), (i) => bars[i].r || (i > 0 ? bars[i - 1].c : null), rule);
     const cutoff = (rule === 'futures' ? 15 * 60 + 45 : 15 * 60 + 30) * 60000;
     // minute / tick: each day's base = the previous day's KRX close (last bar starting by 15:30); today's = refClose when given
     const dayOf = (t: number) => kstDayNo(t);
