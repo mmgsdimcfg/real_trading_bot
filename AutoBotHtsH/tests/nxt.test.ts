@@ -26,6 +26,7 @@ const hint = (c: string) => NXT.has(c);
 function fake(env: 'real' | 'paper', price: (code: string, mk: string) => number | null, fail: (api: string, mk: string) => boolean | string = () => false,
   unPartial: Set<string> = new Set()) {
   const calls: { api: string; params: Record<string, string> }[] = [];
+  const lookups: string[] = [];
   const client = {
     env,
     get: async (api: string, params: Record<string, string>) => {
@@ -33,6 +34,11 @@ function fake(env: 'real' | 'paper', price: (code: string, mk: string) => number
       // no minute rows = the KIS price is kept
       if (api === 'chk_holiday') return { output: [{ bass_dt: params.BASS_DT, opnd_yn: 'Y' }] };
       if (api === 'inquire_time_itemchartprice') return { output2: [] };
+      // (Copilot 12-23) the watchlist's KRX / NXT decision now asks the chart's NXT lookup (cached) - counted in `lookups`
+      if (api === 'search_stock_info') {
+        lookups.push(params.PDNO);
+        return { output: { cptt_trad_tr_psbl_yn: 'Y', nxt_tr_stop_yn: 'N' } };
+      }
       calls.push({ api, params });
       const mk = params.FID_COND_MRKT_DIV_CODE || '';
       const f = fail(api, mk);
@@ -63,7 +69,7 @@ function fake(env: 'real' | 'paper', price: (code: string, mk: string) => number
       return { output: [] };
     },
   };
-  return { calls, market: new KisMarket(client as never, hint) };
+  return { calls, lookups, market: new KisMarket(client as never, hint) };
 }
 
 afterEach(() => vi.useRealTimers());

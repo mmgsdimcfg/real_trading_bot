@@ -509,14 +509,16 @@ export function dailyRowsToBars(rows: Record<string, string>[], withRef = false)
 /** [2026-12-23] (user 12-23: 종목 정보는 모든 창에서 같게 - 정규장 종가 기준) the KRX regular-session close from J minute rows
  *  (inquire_time_itemchartprice asked at 153000): the newest date's last bar starting by 15:30 (the closing-auction bar). After 15:30
  *  KIS's J price (현재가, multi price, the day's daily row) follows the 시간외 단일가 trades (16:00 - 18:00) - e.g. 073490 12-23:
- *  15:30 close 53,200, J price 54,100. null = no such bar */
-export function regularCloseOf(rows: Record<string, string>[]): { date: string; close: number } | null {
+ *  15:30 close 53,200, J price 54,100. null = no such bar. `auction` = the bar is the 15:30 one (a symbol without a closing-auction
+ *  bar closes at its last trade - the last bar before; (Copilot 12-23) right after 15:30 the 15:30 bar may not be built yet, the
+ *  caller then asks again) */
+export function regularCloseOf(rows: Record<string, string>[]): { date: string; close: number; auction: boolean } | null {
   let best: Record<string, string> | null = null;
   for (const o of rows) {
     if (!o.stck_bsop_date || !o.stck_cntg_hour || o.stck_cntg_hour > '153000' || !(num(o.stck_prpr) > 0)) continue;
     if (!best || o.stck_bsop_date + o.stck_cntg_hour > best.stck_bsop_date + best.stck_cntg_hour) best = o;
   }
-  return best ? { date: best.stck_bsop_date, close: num(best.stck_prpr) } : null;
+  return best ? { date: best.stck_bsop_date, close: num(best.stck_prpr), auction: best.stck_cntg_hour === '153000' } : null;
 }
 
 /** [2026-12-23] a price row (watch row / quote) with the regular close in place of its price; the change and rate against the row's

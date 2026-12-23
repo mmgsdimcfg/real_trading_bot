@@ -240,7 +240,7 @@ export class KisMarket implements MarketBackend {
   }
 
   /** [2026-12-23] cached regular close per code: `key` = the phase it was read in (regPhase) */
-  private regClose = new Map<string, { key: string; v: { date: string; close: number } | null }>();
+  private regClose = new Map<string, { key: string; v: { date: string; close: number } | null; retry?: number }>();
 
   /** [2026-12-23] today's KRX open-day flag (chk_holiday opnd_yn, one call a day; a failed call = open, asked again in 10 minutes) */
   private openDay: { day: string; open: boolean; retry?: number } | null = null;
@@ -271,12 +271,16 @@ export class KisMarket implements MarketBackend {
   }
 
   /** [2026-12-23] (user 12-23: 정규장 종가 기준) the newest trading day's KRX regular-session close (the J minute chart's 15:30 bar)
-   *  while the regular session is not running; null = session running / unknown (a failed call is asked again next time) */
+   *  while the regular session is not running; null = session running / unknown (a failed call is asked again after a minute) */
   async regularClose(code: string): Promise<{ date: string; close: number } | null> {
-    const key = await this.regPhase();
+    const now = kstNow();
+    const key = await this.regPhase(now);
     if (!key) return null;
     const hit = this.regClose.get(code);
-    if (hit && hit.key === key) return hit.v;
+    if (hit && hit.key === key && !(hit.retry && Date.now() >= hit.retry)) return hit.v;
+    // (Copilot 12-23) a failed call, or today's close read before 16:00 without its 15:30 bar (KIS may not have built it yet right
+    // after 15:30), is kept for a minute only: no call storm on every refresh, no pre-auction price kept for the evening
+    const retry = Date.now() + 60_000;
     try {
       const r = await this.client.get('inquire_time_itemchartprice', {
         FID_ETC_CLS_CODE: '',
@@ -285,11 +289,14 @@ export class KisMarket implements MarketBackend {
         FID_INPUT_HOUR_1: '153000',
         FID_PW_DATA_INCU_YN: 'N',
       });
-      const v = regularCloseOf(rowsOf(r.output2));
-      this.regClose.set(code, { key, v });
+      const rc = regularCloseOf(rowsOf(r.output2));
+      const v = rc ? { date: rc.date, close: rc.close } : null;
+      const early = key === `${ymd(now)}a` && hms(now) < '160000' && (!rc || (rc.date === ymd(now) && !rc.auction));
+      this.regClose.set(code, early ? { key, v, retry } : { key, v });
       return v;
     } catch {
-      return null;
+      this.regClose.set(code, { key, v: hit && hit.key === key ? hit.v : null, retry });
+      return hit && hit.key === key ? hit.v : null;
     }
   }
 
@@ -1479,9 +1486,16 @@ export class KisMarket implements MarketBackend {
     // [2026-12-23] (user 12-23: 정규장 종가 기준) KRX symbols (no NXT flag - their row is the J one) outside the regular session: the
     // regular close, not the 시간외 단일가 price the J row carries after 15:30 (one minute-chart call per symbol and phase, cached)
     if (await this.regPhase()) {
-      for (let k = 0; k < out.length; k++) if (this.nxtHint(out[k].code) !== true) out[k] = await this.regularRow(out[k].code, out[k]);
+      for (let k = 0; k < out.length; k++) if (await this.krxOnly(out[k].code)) out[k] = await this.regularRow(out[k].code, out[k]);
     }
     return out;
+  }
+
+  /** [2026-12-23] (Copilot 12-23) the symbol's chart is a KRX (J) one - exactly the day chart's decision (periodMarket): the paper
+   *  server is J only; on the real server isNxt (master flag false = no call, else the cached NXT lookup - an NXT symbol halted on
+   *  NXT is charted with J too) */
+  private async krxOnly(code: string): Promise<boolean> {
+    return this.client.env !== 'real' || !(await this.isNxt(code));
   }
 
   async rank(req: RankReq) {

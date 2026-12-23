@@ -53,7 +53,7 @@ const DAY = (mk: string) =>
         { stck_bsop_date: '20261221', stck_clpr: '51400', stck_oprc: '48100', stck_hgpr: '54000', stck_lwpr: '48100', acml_vol: '692300', prdy_vrss: '4250', prdy_vrss_sign: '2' },
       ];
 
-function server(opts: { holiday?: boolean; nxt?: boolean } = {}) {
+function server(opts: { holiday?: boolean; nxt?: boolean; minRows?: () => typeof MIN_ROWS; minFail?: () => boolean } = {}) {
   const calls: { api: string; p: Record<string, string> }[] = [];
   const client = {
     env: 'real',
@@ -61,8 +61,11 @@ function server(opts: { holiday?: boolean; nxt?: boolean } = {}) {
       calls.push({ api, p });
       if (api === 'chk_holiday') return { output: [{ bass_dt: p.BASS_DT, opnd_yn: opts.holiday ? 'N' : 'Y' }] };
       if (api === 'search_stock_info') return { output: { cptt_trad_tr_psbl_yn: opts.nxt ? 'Y' : 'N', nxt_tr_stop_yn: 'N' } };
-      if (api === 'inquire_time_itemchartprice')
-        return { output1: { hts_kor_isnm: 'LIG아큐버' }, output2: MIN_ROWS.filter((o) => o.stck_cntg_hour <= p.FID_INPUT_HOUR_1).reverse() };
+      if (api === 'inquire_time_itemchartprice') {
+        if (opts.minFail?.()) throw new Error('fetch failed');
+        const rows = opts.minRows ? opts.minRows() : MIN_ROWS;
+        return { output1: { hts_kor_isnm: 'LIG아큐버' }, output2: rows.filter((o) => o.stck_cntg_hour <= p.FID_INPUT_HOUR_1).reverse() };
+      }
       if (api === 'inquire_time_dailychartprice') return { output2: [] };
       if (api === 'inquire_daily_itemchartprice') return { output1: { hts_kor_isnm: 'LIG아큐버' }, output2: DAY(p.FID_COND_MRKT_DIV_CODE) };
       if (api === 'inquire_price')
@@ -81,7 +84,9 @@ const market = (s: ReturnType<typeof server>, nxt = false, disk: ChartStore | nu
 
 describe('[2026-12-23] shared helpers', () => {
   it('regular close = the newest day bar starting by 15:30, not the 16:00 시간외 단일가', () => {
-    expect(regularCloseOf(MIN_ROWS)).toEqual({ date: '20261223', close: 53200 });
+    expect(regularCloseOf(MIN_ROWS)).toEqual({ date: '20261223', close: 53200, auction: true });
+    // no closing-auction bar (yet / at all): the last trade before, marked
+    expect(regularCloseOf(MIN_ROWS.slice(0, 1))).toEqual({ date: '20261223', close: 53100, auction: false });
     expect(regularCloseOf([])).toBeNull();
   });
   it('a row takes the regular close with the change against its own base', () => {
@@ -144,6 +149,47 @@ describe('[2026-12-23] KisMarket - 정규장 종가 기준 for KRX symbols', () 
     expect(row.price).toBe(54100);
     await m.chart({ code: '073490', kind: 'day', n: 1 });
     expect(s.calls.some((c) => c.api === 'inquire_daily_itemchartprice' && c.p.FID_COND_MRKT_DIV_CODE === 'UN')).toBe(true);
+  });
+
+  it('(Copilot 12-23) right after 15:30 without the 15:30 bar: asked again a minute later, then the auction close is kept', async () => {
+    at('2026-12-23T15:31:05');
+    let built = false;
+    const s = server({ minRows: () => (built ? MIN_ROWS : MIN_ROWS.slice(0, 1)) });
+    const m = market(s);
+    expect((await m.multi(['073490']))[0].price).toBe(53100);              // the last trade so far
+    vi.setSystemTime(new Date('2026-12-23T15:31:35+09:00'));
+    await m.multi(['073490']);
+    expect(s.count('inquire_time_itemchartprice')).toBe(1);                  // within the minute: no new call
+    built = true;
+    vi.setSystemTime(new Date('2026-12-23T15:32:10+09:00'));
+    expect((await m.multi(['073490']))[0].price).toBe(53200);
+    vi.setSystemTime(new Date('2026-12-23T17:00:00+09:00'));
+    await m.multi(['073490']);
+    expect(s.count('inquire_time_itemchartprice')).toBe(2);                  // the auction close stays for the evening
+  });
+
+  it('(Copilot 12-23) a failed regular-close call is not asked again on every refresh (one minute back-off)', async () => {
+    at('2026-12-23T21:39:00');
+    let down = true;
+    const s = server({ minFail: () => down });
+    const m = market(s);
+    expect((await m.multi(['073490']))[0].price).toBe(54100);              // KIS price kept while unknown
+    vi.setSystemTime(new Date('2026-12-23T21:39:30+09:00'));
+    await m.multi(['073490']);
+    expect(s.count('inquire_time_itemchartprice')).toBe(1);
+    down = false;
+    vi.setSystemTime(new Date('2026-12-23T21:40:05+09:00'));
+    expect((await m.multi(['073490']))[0].price).toBe(53200);
+  });
+
+  it('(Copilot 12-23) a code the stock master does not know: the chart\'s NXT lookup decides, as for its day chart', async () => {
+    at('2026-12-23T21:39:00');
+    const s = server({ nxt: true });
+    const m = new KisMarket(s.client as never, () => undefined, null);
+    expect((await m.multi(['073490']))[0].price).toBe(54100);              // NXT: kept
+    expect(s.count('search_stock_info')).toBe(1);
+    const k = server({ nxt: false });
+    expect((await new KisMarket(k.client as never, () => undefined, null).multi(['073490']))[0].price).toBe(53200);
   });
 
   it('a KRX symbol day chart cached with UN is loaded again with J', async () => {
