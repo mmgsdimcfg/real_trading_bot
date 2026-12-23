@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-23] type=feat - VWAP 60-tick live order stages (r003): order_late on 수량 · 가격 · 호가 확인, order_unknown
+ *   (a lost broker answer, an order hold) on its own 'unknown' row (info) for vwap / edge
  * - [2026-12-22] type=feat - (user 2026-12-22) 60-tick basis of VWAP / VRM (server r041): stage rows 누적 회전율 / 60틱봉 데이터
  *   (vwap), 60틱 조건 (vrm: vwap_falling / below_vwap_time / low_turnover / no_shares), no_tick / invalid_bar / no_vwap = data
  * - [2026-12-20] type=feat - (user 2026-12-20) VWAP 회복 모멘텀 (server r038, paper only): side strategy 'vrm' - its log tag
@@ -250,7 +252,8 @@ export interface StageRow {
 }
 const COMMON_TOP: StageRow[] = [
   { key: 'order', label: '주문', stages: ['ordered', 'bought', 'limit_wait', 'limit_expired'] },
-  { key: 'after', label: '수량 · 가격 · 호가 확인', stages: ['order_refused', 'cond_after'] },
+  // [2026-12-23] order_late: the VWAP 60-tick order's guard / deadline (r003) stopped it before the broker call
+  { key: 'after', label: '수량 · 가격 · 호가 확인', stages: ['order_refused', 'order_late', 'cond_after'] },
   { key: 'signal', label: '매수 신호', stages: ['signal', 'candidate'] },
 ];
 const COMMON_BOTTOM: StageRow[] = [
@@ -261,6 +264,7 @@ const COMMON_BOTTOM: StageRow[] = [
 export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
   vwap: [
     ...COMMON_TOP,
+    { key: 'unknown', label: '실전 주문 응답 불명 (주문됐을 수 있음 · 잔고 확인)', stages: ['order_unknown'] },   // [2026-12-23] r003 order hold
     { key: 'chase', label: '추격 · 급락 제한', stages: ['chase', 'price_drop'] },
     { key: 'tick', label: '60틱 골든크로스', stages: ['no_tick_cross'] },
     // [2026-12-22] 60-tick basis (r029 tick_vwap_signal): turnover after the signal, the tick bars' own data checks
@@ -276,6 +280,7 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
   ],
   edge: [
     ...COMMON_TOP,
+    { key: 'unknown', label: '실전 주문 응답 불명 (주문됐을 수 있음 · 잔고 확인)', stages: ['order_unknown'] },   // [2026-12-23] r003 order hold
     { key: 'prob', label: 'Edge AI 확률', stages: ['below_threshold'] },
     { key: 'tickcost', label: '호가 단위 비용', stages: ['tick_cost'] },   // [2026-12-08] r001 EDGE_MAX_TICK_PCT
     { key: 'trigger', label: '1분봉 트리거', stages: ['no_trigger'] },

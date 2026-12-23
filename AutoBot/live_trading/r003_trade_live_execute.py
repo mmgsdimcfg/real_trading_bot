@@ -9466,16 +9466,80 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
         _es = _edge_score_for_vwap(norm, frame_1m, current_dt) if frame_1m is not None and not frame_1m.empty else None
         if _es:
             ctx.side_eval = {**(ctx.side_eval if isinstance(getattr(ctx, "side_eval", None), dict) else {}), **_es}
+    # [2026-12-23] (all-methods-60t Codex P1, vwap-order-guard) a 60-tick signal belongs to the bar r005 judged (as VRM): the order
+    # carries that bar's guard (still the newest completed bar) and deadline (bar + VWAP_TRADE_BAR_STALE_SECONDS, r029's own bar
+    # delay limit), checked here and again right before the broker call. The 1-minute path (NXT pre / after market, basis "1m")
+    # is unchanged: no guard, no deadline.
+    _deadline = None
+    _guard = None
+    if isinstance(last_bar, tuple):
+        _why_late = _vwap_tick_order_guard(norm, last_bar)
+        if isinstance(_why_late, str):
+            log(f"{_sp.tag} {symbol_label} | 매수 안 함 | {_why_late}")
+            _side_trace(strategy, current_dt, norm, ctx, _bar_label, stage="order_late", msgs=None)
+            traded_today.discard(norm)            # the reservation of _025 is released, the bar stays judged
+            api.live_state["traded_today"] = traded_today
+            # (Antigravity P2) and _025's same-bar mark (signal_bar = the 3-minute bar, _004): the newer 60-tick bar gets its own
+            # verdict, as after _025's own refusal and the rule path's refused order (bar_seen keeps this 60-tick bar judged)
+            edge_live["signal_bar"].pop(code, None)
+            return False
+        _deadline, _guard = _why_late
     log(f"{_sp.tag} {symbol_label} | 매수 신호 | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
     if api.place_buy_order(code, price, ctx.qty, current_dt, nxt_tradeable, ctx.session,
-                           buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy):
+                           buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy,
+                           deadline=_deadline, guard=_guard):
         log(f"{_sp.tag} {symbol_label} | 매수 주문 접수 | 상한 {_sp.order_krw:,.0f}원")
         _side_trace(strategy, current_dt, norm, ctx, _bar_label, stage="ordered")
         return True
-    _side_trace(strategy, current_dt, norm, ctx, _bar_label, stage="order_refused")
     traded_today.discard(norm)                    # the reservation of _025 is released, the bar stays judged
     api.live_state["traded_today"] = traded_today
+    # [2026-12-23] (as VRM) an answer that became an order hold (empty / lost) may be at the broker: its own trace stage (the
+    # day's entry stays counted by place_buy_order, the hold blocks every further order of the symbol)
+    _unknown = norm in (getattr(api, "order_holds", None) or {})
+    if isinstance(last_bar, tuple) and not _unknown:
+        # (Antigravity P2) a 60-tick order that certainly did not go out (refused here, by its guard / deadline at the order,
+        # by the broker): _025's same-bar mark is released too, as above - the next 60-tick bar is judged on its own. The
+        # 1-minute path keeps it as before (once per 3-minute bar); a possible order (order hold) keeps it, the hold blocks anyway
+        edge_live["signal_bar"].pop(code, None)
+    _side_trace(strategy, current_dt, norm, ctx, _bar_label, stage="order_unknown" if _unknown else "order_refused")
     return False
+
+
+def _vwap_tick_order_guard(norm: str, last_bar: tuple):
+    """[2026-12-23] (vwap-order-guard) the VWAP 60-tick live order's (deadline, guard) for the judged bar last_bar ("60t", key), or
+    why no order (a string). The deadline = the bar's key + VWAP_TRADE_BAR_STALE_SECONDS (a naive wall time, as r029 judges the
+    bar's age); the guard (place_buy_order / _order_cash, after the order record and before the deadline check) = r041's newest
+    KNOWN completed bar is still that bar (r038 signal_current's rule). Fail-closed: no judged bar, a bad key, an unreadable
+    setting / tick bars = no order. Never raises."""
+    try:
+        if last_bar[0] != "60t" or last_bar[1] is None:
+            return "60틱 판정 봉 없음 - 주문 안 함"
+        bar = pd.Timestamp(last_bar[1])
+        if pd.isna(bar) or bar.tzinfo is not None:
+            return f"60틱 판정 봉 시각 잘못됨 ({last_bar[1]!r:.40})"
+        import r001_define_config as _cfg_g
+        stale_s = float(getattr(_cfg_g, "VWAP_TRADE_BAR_STALE_SECONDS", 90.0))
+        if not (stale_s > 0):
+            return f"VWAP_TRADE_BAR_STALE_SECONDS 잘못됨 ({stale_s!r})"
+        deadline = bar.to_pydatetime() + timedelta(seconds=stale_s)   # (pd.Timedelta(seconds=float) warns on numpy 2.5)
+        if _wall_now() >= deadline:
+            return f"조건 확인 중 신호 기한 {deadline:%H:%M:%S} 지남 (60틱봉 {bar:%H:%M:%S})"
+
+        def _guard() -> str | None:
+            import r041_tick_basis as _r041g
+            t = _r041g.last_bar_time(norm, _wall_now(), _cfg_g, known=True)
+            if t is None:
+                return "60틱봉 확인 불가"
+            if pd.Timestamp(t) != bar:
+                return f"새 60틱봉 {pd.Timestamp(t):%H:%M:%S} 완성 (판정 봉 {bar:%H:%M:%S})"
+            return None
+
+        why = _order_guard_why(_guard)
+        if why:
+            return f"조건 확인 중 {why}"
+        return deadline, _guard
+    except Exception as exc:
+        return f"60틱 주문 가드 오류 ({type(exc).__name__})"
 
 
 # ---------------------------------------------------------------------------

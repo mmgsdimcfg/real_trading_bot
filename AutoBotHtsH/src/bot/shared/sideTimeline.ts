@@ -9,6 +9,7 @@
  * - [2026-12-01] type=fix - (user 2026-12-01) the live exit reasons start with the method ("VWAP_SL_1.27PCT" / "VWAP_TP_3.00PCT" /
  *   "VWAP_CLOSE_1520"): every one fell to 기타 청산 - the prefix is dropped first (exitRowOf); exitReasonKo names them
  *   ("손절 (VWAP_SL_1.27PCT)"); horizon = 시간 · 마감
+ * - [2026-12-23] type=feat - VWAP 60-tick live order stages (r003): order_late, order_unknown (a warning, neither ✓ nor ✕)
  */
 
 import { PAPER_EXIT_KO, PAPER_STAGE_KO, type PaperTrade } from './paper';
@@ -22,6 +23,9 @@ export const STAGE_KO: Record<string, string> = {
   cond_after: '수량 · 가격 · 호가 확인에서 멈춤',
   ordered: '매수 주문 접수',
   order_refused: '신호는 났지만 주문이 나가지 않음',
+  // [2026-12-23] VWAP 60-tick live order (r003): a newer 60-tick bar / the signal's deadline before the order; a lost broker answer
+  order_late: '신호는 났지만 주문 전에 새 60틱봉 · 신호 기한 지남 (주문 안 함)',
+  order_unknown: '주문 응답 불명 - 주문됐을 수 있음 (잔고 · 주문 확인)',
   signal: '매수 신호',
   not_promoted: '승격되지 않은 모델 (실제 주문 안 함)',
   error: '판정 오류',
@@ -162,7 +166,7 @@ export function evalRowFields(r: StrategyEvalRowX): { stage: string; ok: boolean
   // (Codex round 14) 'bought' = the paper runner's buy (r022): a success too, not '✕'; [2026-12-20] VRM live signal / order too
   const ok = st === 'ordered' || st === 'signal' || st === 'bought' || st === 'live_signal' || st === 'live_ordered';
   // (Codex VRM live review 8) live_unknown: the broker may have taken the order - neither ✓ nor ✕
-  return { stage: STAGE_KO[st] || r.stage, ok, warn: st === 'live_unknown', rows };
+  return { stage: STAGE_KO[st] || r.stage, ok, warn: st === 'live_unknown' || st === 'order_unknown', rows };
 }
 
 export interface SideTimeline {

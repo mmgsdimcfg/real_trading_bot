@@ -10,11 +10,12 @@ Update log
       디스크가 느려도 매매 루프는 기다리지 않는다. 어떤 오류도 호출한 쪽으로 올라가지 않는다. Codex 계획 검토 반영(별도 파일,
       실제 판정 경계에서 기록, 비동기 쓰기 + 누락 카운터).
     - [2026-12-19] type=feat - VWAP 저점 반등 매수(r001 VWAP_REBOUND_ENTRY) 거절 단계 not_below_vwap / no_oversold / no_rebound 추가.
+    - [2026-12-23] type=feat - VWAP 60틱 실주문 단계 order_late (주문 전 새 60틱봉 / 신호 기한 지남) / order_unknown (응답 불명) 추가.
 
 Row: {"t": 판정 시각(ISO, 초), "bar": 판정한 봉 "HH:MM", "code", "mode": "live" | "paper", "stage", ...}
     stage  멈춘 단계 / 결과. VWAP: below_vwap / no_trend / no_tick_cross / chase / price_drop / stale / no_history,
            Edge: below_mid / no_trigger / below_threshold / not_promoted / no_model, 공통: cond_before / cond_after (공통 안전 조건,
-           no = 조건 번호) / signal / ordered / order_refused / bought / candidate / held / wait_bars / outside_window / limit ...
+           no = 조건 번호) / signal / ordered / order_refused / order_late / order_unknown / bought / candidate / held / wait_bars / outside_window / limit ...
     그 밖의 키는 봇이 그 판정에 쓴 값 그대로(vwap, gap, tick, prob, thr, price, no, detail) - 앱은 다시 계산하지 않는다.
 """
 

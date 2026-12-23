@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-23] type=feat owner=claude - v1.1.98_002: 판정 단계 표 VWAP / Edge AI - 서버 AutoBot r003 VWAP 60틱 실매수 주문 직전 가드 단계 표시: order_late (\"수량 · 가격 · 호가 확인\" 행 - 판정한 60틱봉 뒤 새 봉이 완성됐거나 신호 기한(봉 + VWAP_TRADE_BAR_STALE_SECONDS)이 지나 주문 안 함), order_unknown (새 \"실전 주문 응답 불명\" 행, 경고 - 브로커 응답 불명으로 주문됐을 수 있음, 잔고 확인) (r003 재시작 후)",
     "[2026-12-23] type=feat owner=claude - v1.1.98_001: 매매 방식 설정 VWAP \"저점 반등 매수\" 에 VWAP 하락 중 매수 안 함 (서버 AutoBot r001 VWAP_ENTRY_SLOPE_GATE, 기본 켬) 과 VWAP 30분 기울기 기준 (VWAP_ENTRY_SLOPE_MIN_PCT, 기본 0%) - 60틱 판정에서 거래소 VWAP 30분 기울기가 기준 이하이거나 모르면 VWAP 매수 안 함. 판정 단계 표 VWAP \"누적 회전율 · VWAP 기울기\" 행에 vwap_falling (r003 재시작 후)",
     "[2026-12-22] type=feat owner=claude - v1.1.97_003: 매매 방식 설정 VWAP \"가상 · 실제 주문 한도\" 에 실제 매수 호가 비용 상한 (서버 AutoBot r001 VWAP_LIVE_MAX_TICK_PCT, 기본 0.07%, 0 = 끔) - 1틱이 가격의 이 % 이상인 종목은 VWAP · VRM 실제 매수 안 함 (r003 재시작 후)",
     "[2026-12-22] type=fix owner=claude - v1.1.97_002: 차트 창 틱 모드(봇 틱 파일) - 같은 실행 위치에서 SSH 연결 대상이 바뀌거나(재연결 포함) 서버가 틱 파일을 처음부터 다시 만든 경우(파일 교체 · 축소 · 재작성) 하루 전체를 다시 받음 (예전: 마지막 봉 시각만 맞으면 이전 원본 봉에 새 원본 봉을 이어 붙일 수 있었음). 서버 AutoBot r017 응답 src_gen (원본 세대) 사용 - 예전 서버는 연결 기준만",
@@ -508,7 +509,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "001",
+    "buildNumber": "002",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
