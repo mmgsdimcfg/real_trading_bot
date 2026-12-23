@@ -30,6 +30,8 @@ export interface ReboundStatus {
   codes: number;
   /** epoch ms of the last finished pass and what it did */
   lastPass?: number;
+  /** [2026-12-24] duration of the last pass in milliseconds */
+  passMs?: number;
   judged?: number;
   failed?: number;
   /** alerts shown since the app started */
@@ -241,9 +243,11 @@ export class ReboundWatcher {
         // A completed bar's close cannot confirm the current price.
       }
       if (!this.cfg.enabled) suppressed = 'disabled';
-      else if (!(info.price !== undefined && Number.isFinite(info.price) && info.price > 0)) suppressed = 'quote_unavailable';
-      else if (!(Number.isFinite(res.snap.vwap) && res.snap.vwap > 0)) suppressed = 'vwap_unavailable';
-      else if (info.price < res.snap.vwap) suppressed = 'below_vwap';
+      else if (this.cfg.alert.requireAboveVwap) {
+        if (!(info.price !== undefined && Number.isFinite(info.price) && info.price > 0)) suppressed = 'quote_unavailable';
+        else if (!(Number.isFinite(res.snap.vwap) && res.snap.vwap > 0)) suppressed = 'vwap_unavailable';
+        else if (info.price < res.snap.vwap) suppressed = 'below_vwap';
+      }
     }
     try {
       logDetection(info, !suppressed, suppressed);
@@ -277,6 +281,7 @@ export class ReboundWatcher {
       let judged = 0;
       let failed = 0;
       let firstErr = '';
+      const started = this.now();
       for (const code of this.codes) {
         if (this.halt || this.d.backend() !== backend || !this.cfg.enabled) break; // logged out / switched / [2026-11-25] switched off
         // NXT pre / after market: symbols that do not trade on NXT have no new bars
@@ -291,7 +296,8 @@ export class ReboundWatcher {
       }
       if (failed) this.d.log(`[rebound] 조회 실패 ${failed}종목 (${firstErr})`);
       if (!this.cfg.enabled) return; // [2026-11-25] switched off during the pass: setEnabled already published 'off'
-      this.setStatus({ enabled: true, tab: cfg.tab, state: 'run', codes: this.codes.length, lastPass: this.now(), judged, failed, note: failed ? `조회 실패 ${failed}종목 - ${firstErr}` : undefined });
+      const ended = this.now();
+      this.setStatus({ enabled: true, tab: cfg.tab, state: 'run', codes: this.codes.length, lastPass: ended, passMs: Math.max(0, ended - started), judged, failed, note: failed ? `조회 실패 ${failed}종목 - ${firstErr}` : undefined });
     } catch (e) {
       this.d.log(`[rebound] 순회 오류: ${(e as Error).message}`);
     } finally {

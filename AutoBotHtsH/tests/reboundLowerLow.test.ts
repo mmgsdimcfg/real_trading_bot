@@ -100,10 +100,27 @@ describe('lowerLows', () => {
     expect(setupNote('09:10 9,800 → 09:25 9,700 → 현재 9,530 - 알림 안 보냄', true)).toBe('09:10 9,800 → 09:25 9,700 → 현재 9,530 - 추가 유형이라 알림');
     expect(setupNote('09:10 9,800 → 09:25 9,700 → 현재 9,530', false)).toBe('09:10 9,800 → 09:25 9,700 → 현재 9,530');
   });
-  it('the defaults: lower lows block the alert, spikes are cut', () => {
-    expect(REBOUND_DEFAULTS.lowerLow).toEqual({ block: true });
+  it('the defaults: lower lows block the alert, divergence exempt is off, spikes are cut', () => {
+    expect(REBOUND_DEFAULTS.lowerLow).toEqual({ block: true, divExempt: false });
     expect(REBOUND_DEFAULTS.lowerHigh.spikeCut).toBe(true);
-    expect(mergeConfig({}).lowerLow.block).toBe(true);
+    expect(mergeConfig({}).lowerLow).toEqual({ block: true, divExempt: false });
+  });
+
+  it('RSI bullish divergence on lower lows: blocked when divExempt is off, allowed when divExempt is on', () => {
+    const bars = scene({ l1: 9800, l2: 9700, lc: 9500 });
+    const rsi = Array.from({ length: 46 }, () => 50);
+    rsi[25] = 22; // L2
+    rsi[35] = 35; // kl: earliest min from pj=35 (bar 35 low cut to 9,530)
+    const off = lowerLows(bars, 45, 35, cfgOf({ block: true, divExempt: false }), rsi);
+    expect(off).toMatchObject({ state: 'll', div: true, blocked: true });
+    expect(off.note).toContain('RSI 상승 다이버전스 (22.0 → 35.0) - 알림 안 보냄');
+    const on = lowerLows(bars, 45, 35, cfgOf({ block: true, divExempt: true }), rsi);
+    expect(on).toMatchObject({ state: 'll', div: true, blocked: false });
+    expect(on.note).toContain('RSI 상승 다이버전스 (22.0 → 35.0) - 다이버전스라 알림');
+    // no divergence (RSI lower at the lower low): still blocked even when divExempt is on
+    rsi[35] = 18;
+    const noDiv = lowerLows(bars, 45, 35, cfgOf({ block: true, divExempt: true }), rsi);
+    expect(noDiv).toMatchObject({ state: 'll', div: false, blocked: true });
   });
 });
 

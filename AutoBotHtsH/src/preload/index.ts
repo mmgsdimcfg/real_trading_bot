@@ -35,6 +35,7 @@ export interface ReboundStatus {
   state: 'off' | 'rest' | 'login' | 'notab' | 'run';
   codes: number;
   lastPass?: number;
+  passMs?: number;
   judged?: number;
   failed?: number;
   alerts: number;

@@ -176,6 +176,8 @@ export interface ReboundConfig {
   /** [2026-12-14] lower lows check (same swing rule, window and steps as lowerHigh): block = no alert for 'll' (detection logged) */
   lowerLow: {
     block: boolean;
+    /** [2026-12-24] with block: an 'll' detection with an RSI bullish divergence (Lc < L2 while RSI is higher) is still alerted */
+    divExempt: boolean;
   };
   /** [2026-11-25] the extra setups (see the update log); enabled = master switch, each has its own `on` */
   setups: {
@@ -269,6 +271,8 @@ export interface ReboundConfig {
     kakao: boolean;
     /** popups kept on screen (the oldest closes) */
     maxPopups: number;
+    /** [2026-12-24] suppress alert when live quote < VWAP (or quote/VWAP unavailable); off allows classic/V-turn/momentum-below-VWAP alerts */
+    requireAboveVwap: boolean;
   };
 }
 
@@ -303,7 +307,7 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   angle: { lag: 3, k: 10, min: 14 },
   bonus: { minScore: 2, adxTroughBars: 4, adxDropMin: 2, maNearPct: 0.2, macdZeroPct: 0.05, macdZeroBars: 3 },
   lowerHigh: { block: false, divExempt: true, pivotBars: 5, rangeBars: 150, minDropPct: 0.2, minTicks: 2, spikeCut: true },
-  lowerLow: { block: true }, // [2026-12-14] (user 2026-12-14) lower lows -> no rebound alert
+  lowerLow: { block: true, divExempt: false }, // [2026-12-14] (user 2026-12-14) lower lows -> no rebound alert; [2026-12-24] opt-in divExempt
   poll: { delaySec: 2, days: 2, gapMs: 150, tabReloadSec: 300, retries: 3, backoffMs: 500 },
   setups: {
     enabled: true, // [2026-12-04] (user 2026-12-04) the extra setups on; of the kinds only V자 반전 is off by default
@@ -315,7 +319,7 @@ export const REBOUND_DEFAULTS: ReboundConfig = {
   },
   stage: { on: true, bars: 30, volMult: 2, require: false },
   sessions: { krx: ['09:00', '15:30'], nxtPre: ['08:00', '08:50'], nxtAfter: ['15:40', '20:00'] },
-  alert: { cooldownMin: 30, sound: true, autoCloseSec: 5, kakao: false, maxPopups: 6 },
+  alert: { cooldownMin: 30, sound: true, autoCloseSec: 5, kakao: false, maxPopups: 6, requireAboveVwap: true },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -461,6 +465,8 @@ export interface LowerLow {
   l2?: number;
   /** lowest low from the plunge bar to the judged bar */
   lc?: number;
+  /** [2026-12-24] RSI bullish divergence: current low under L2 while RSI is higher than at L2 */
+  div?: boolean;
   /** lowerLow.block is on and this one is not alerted ('ll') */
   blocked: boolean;
   note: string;
@@ -852,9 +858,11 @@ export function setupNote(note: string, blocked: boolean): string {
  * [2026-12-14] (user 2026-12-14) Lower lows before a rebound - the same structure as lowerHighs, downwards: the last two swing lows
  * before the plunge bar (L1, L2; same pivotBars / rangeBars / day and session window) and the lowest low from the plunge bar to the
  * judged bar (Lc). L1 > L2 > Lc, each step at least lowerHigh.minDropPct % and minTicks KRX ticks lower = 'll' (the lows are still
- * falling). With lowerHigh.spikeCut Lc is taken from cutSpikes (L1 / L2 stay raw, as in lowerHighs). blocked = lowerLow.block and 'll'.
+ * falling). With lowerHigh.spikeCut Lc is taken from cutSpikes (L1 / L2 stay raw, as in lowerHighs).
+ * [2026-12-24] With rsiS passed, RSI bullish divergence (Lc < L2 while RSI at the Lc bar > RSI at L2) is checked;
+ * blocked = lowerLow.block && ll && !(lowerLow.divExempt && div).
  */
-export function lowerLows(bars: Bar[], i: number, pj: number, cfg: ReboundConfig): LowerLow {
+export function lowerLows(bars: Bar[], i: number, pj: number, cfg: ReboundConfig, rsiS?: Series): LowerLow {
   const c = cfg.lowerHigh;
   const na = (note: string): LowerLow => ({ state: 'na', blocked: false, note });
   if (pj < 0) return na('급락 없음 - 판정 안 함');
@@ -869,15 +877,19 @@ export function lowerLows(bars: Bar[], i: number, pj: number, cfg: ReboundConfig
   const l1 = Lw[k1];
   const l2 = Lw[k2];
   let lc = Infinity;
-  for (let k = pj; k <= i; k++) lc = Math.min(lc, Lc[k]);
+  let kl = pj;
+  for (let k = pj; k <= i; k++) if (Lc[k] < lc) (lc = Lc[k]), (kl = k);
   const lower = (a: number, b: number) => a > b && ((a - b) / a) * 100 >= c.minDropPct && b <= ticksDown(a, c.minTicks);
   const ll = lower(l1, l2) && lower(l2, lc);
-  const blocked = cfg.lowerLow.block && ll;
+  const div = !!rsiS && Lc[kl] < l2 && isNum(rsiS[kl]) && isNum(rsiS[k2]) && rsiS[kl] > rsiS[k2];
+  const blocked = cfg.lowerLow.block && ll && !(cfg.lowerLow.divExempt && div);
   let kr = pj;
   for (let k = pj; k <= i; k++) if (bars[k].l < bars[kr].l) kr = k;
   const cut = bars[kr].l < lc ? ` (${hhmm(bars[kr].t)} 돌출 저가 ${won(bars[kr].l)} 제외)` : '';
   const seq = `${hhmm(bars[k1].t)} ${won(l1)} → ${hhmm(bars[k2].t)} ${won(l2)} → 현재 ${won(lc)}${cut}`;
-  return { state: ll ? 'll' : 'no', l1t: bars[k1].t, l1, l2t: bars[k2].t, l2, lc, blocked, note: `${seq}${blocked ? ' - 알림 안 보냄' : ''}` };
+  const dv = div ? `, RSI 상승 다이버전스 (${f1(rsiS![k2])} → ${f1(rsiS![kl])})` : '';
+  const tail = blocked ? ' - 알림 안 보냄' : ll && cfg.lowerLow.block && div && cfg.lowerLow.divExempt ? ' - 다이버전스라 알림' : '';
+  return { state: ll ? 'll' : 'no', l1t: bars[k1].t, l1, l2t: bars[k2].t, l2, lc, ...(rsiS ? { div } : {}), blocked, note: `${seq}${dv}${tail}` };
 }
 
 /**
@@ -1349,7 +1361,7 @@ export function detectRebound(bars: Bar[], cfg: ReboundConfig = REBOUND_DEFAULTS
   const required = COND_KEYS.every((k) => conds[k].ok);
   const score = BONUS_KEYS.filter((k) => bonus[k].ok).length;
   const lowerHigh = lowerHighs(bars, i, pj, cfg, R.rsi);
-  const lowerLow = lowerLows(bars, i, pj, cfg);
+  const lowerLow = lowerLows(bars, i, pj, cfg, R.rsi);
   const stages = cfg.stage.on && i >= 1 ? detectStages(bars, cfg, R, M, ma5, ma20, V) : undefined;
   const stageOk = !!stages && STAGE_KEYS.every((k) => stages[k].ok);
   // [2026-12-04] stage.require: the classic detection needs all three stages too

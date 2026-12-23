@@ -523,6 +523,34 @@ describe('watcher pass - lower highs blocked', () => {
     }
   });
 
+  it('allows below-VWAP and unavailable quotes when alert.requireAboveVwap is off', async () => {
+    expect(REBOUND_DEFAULTS.alert.requireAboveVwap).toBe(true);
+    expect(mergeConfig({}).alert.requireAboveVwap).toBe(true);
+    mkdirSync(join(userData, 'watchlist'), { recursive: true });
+    writeFileSync(join(userData, 'watchlist', 'watchlist.json'), JSON.stringify({ groups: [{ id: 'g1', name: 'TEST', codes: ['448900'] }], imported: {} }));
+    writeFileSync(configPath(), JSON.stringify(mergeConfig({ ...REBOUND_DEFAULTS, poll: { ...REBOUND_DEFAULTS.poll, gapMs: 0, backoffMs: 1, tabReloadSec: 0 }, lowerHigh: { ...REBOUND_DEFAULTS.lowerHigh, block: false }, alert: { ...REBOUND_DEFAULTS.alert, requireAboveVwap: false } })));
+    clock = at('14:56') + 2000;
+    const vwap = detectRebound(upTo(at('14:55'))).snap.vwap;
+    const quote = vi.spyOn(backend, 'quote');
+    const base = await backend.quote('448900');
+    try {
+      for (const mode of ['below_vwap', 'quote_unavailable'] as const) {
+        if (mode === 'below_vwap') quote.mockResolvedValueOnce({ ...base, price: vwap - 1 });
+        else quote.mockRejectedValueOnce(new Error('quote failed'));
+        const w = mkWatcher();
+        const n = alerts.length;
+        await w.tick();
+        expect(alerts).toHaveLength(n + 1);
+        expect(w.status.alerts).toBe(1);
+        const row = rows().at(-1)!.split(',');
+        expect([row[4], row[37]]).toEqual(['1', '']);
+      }
+    } finally {
+      quote.mockRestore();
+      alerts.length = 0;
+    }
+  });
+
   it('14:55 under lower highs, no divergence exemption: logged only; 15:05 with the exemption: alerted (no cooldown from 14:55)', async () => {
     mkdirSync(join(userData, 'watchlist'), { recursive: true });
     writeFileSync(join(userData, 'watchlist', 'watchlist.json'), JSON.stringify({ groups: [{ id: 'g1', name: 'TEST', codes: ['448900'] }], imported: {} }));

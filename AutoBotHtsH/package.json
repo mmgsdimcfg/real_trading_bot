@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-24] type=feat owner=antigravity - v1.1.99_001: 반등감시 설정 UI 4탭(기본·감시대상 / 반등 유형 / 필수·추세·가점 / 시스템·지표) 및 반등 유형 2×2 카드형 아코디언 개편 (1) MA5 각도 % 환산 미리보기·가점 5항목 배점표·200봉 전일 분봉 안내·조회 소요시간(passMs) 표시 (2) 저점 낮아짐 RSI 상승 다이버전스 예외(lowerLow.divExempt, 기본 끔) (3) 현재가 VWAP 위 필수 알림 옵션(alert.requireAboveVwap, 기본 켬) 분리",
     "[2026-12-24] type=fix owner=claude - v1.1.98_006: 타임라인 매수 판정이 빈 종목에 이유 표시 - VWAP 실제 매수는 호가 1틱이 가격의 0.07% 이상(VWAP_LIVE_MAX_TICK_PCT)이거나 1주 가격이 1회 한도보다 큰 종목을 1분봉 판정 전에 건너뛰고 로그에만 남겨, 대상 종목인데도 매수 판정 칸이 비고 '대상 종목이 아니거나 아직 판정 전'으로 보이던 것 -> 봇 로그의 '신규 매수 평가 안 함' 줄을 공통 안전 조건 행의 ✕ 점과 왼쪽 패널 문구(예: 호가 1틱이 가격의 0.092%, 상한 0.07% 이상)로 표시",
     "[2026-12-24] type=fix owner=claude - v1.1.98_005: 차트 창 오른쪽 공백 제거 - 일목 구름을 켠 차트에서 MA 값 태그 열 오른쪽에 구름 선행 26봉 자리가 비어 있던 것을 차트+지수 창처럼 태그 폭만큼만 비우도록 (선행 구름은 그 폭 안에서만 보이고 가격축에서 잘림, 가려진 구름 값은 가격 눈금에 넣지 않음)",
     "[2026-12-23] type=fix owner=claude - v1.1.98_004: 정규장 종가 보완 (Copilot 검토) - 15:31 직후 15:30 봉이 아직 없으면 1분 뒤 다시 읽음 (동시호가 전 가격이 저녁 내내 남지 않게), 정규장 종가 조회 실패는 1분 동안 다시 묻지 않음 (관심종목 갱신마다 호출 폭주 방지), 관심종목의 KRX / NXT 판정을 일봉 차트와 같은 NXT 조회로 (종목 마스터에 없는 종목 포함)",
@@ -459,7 +460,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.98",
+  "version": "1.1.99",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -513,7 +514,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "006",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
