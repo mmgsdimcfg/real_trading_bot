@@ -12,15 +12,17 @@
 //   is put on its own line where it covers nothing - no candle, no other line, no legend, no tag placed before it. Candidates run
 //   from the newest bar to the oldest, above and below the line (3 / 9 / 16 / 24 px away); the first free spot wins, else the spot with the least overlap)
 
-// Share the cloud projection area with the labels. Keep the original scale when it already fits.
+// The strip right of the newest bar. With the line tags on, it is the tag column only (user 2026-12-24: the 차트 window had a blank
+// strip right of its tags - the Ichimoku cloud's 26 leading slots - while 차트+지수 has none): the cloud's leading span shows as far
+// as that strip goes and is cut at the axis. Without tags the cloud's slots are kept as before.
 export function indexBarLayout(width: number, count: number, shift: number, minSlots: number, labelWidth: number) {
+  if (labelWidth) {
+    // 6px after the candle, room for a long formatted price, and a small inset before the axis.
+    const barRight = width - Math.min(labelWidth + 10, width * 0.4);
+    return { slot: barRight / Math.max(1, count, minSlots - shift), barRight };
+  }
   const slot = width / Math.max(1, count + shift, minSlots);
-  const cloudWidth = slot * shift;
-  // 6px after the candle, room for a long formatted price, and a small inset before the axis.
-  const gutter = labelWidth ? Math.min(labelWidth + 10, width * 0.4) : 0;
-  if (gutter <= cloudWidth) return { slot, barRight: width - cloudWidth };
-  const barRight = width - gutter;
-  return { slot: barRight / Math.max(1, count, minSlots - shift), barRight };
+  return { slot, barRight: width - slot * shift };
 }
 
 export interface LabelLine {

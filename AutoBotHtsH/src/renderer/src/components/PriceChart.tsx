@@ -664,7 +664,11 @@ export function PriceChart(props: Props) {
     if (!slots.length) return { empty: true as const };
 
     const lastSlot = slots[slots.length - 1];
-    const futureIdx = lastSlot.i === bars.length - 1 && shift ? Array.from({ length: shift }, (_, k) => ({ x: lastSlot.x + step * (k + 1), idx: bars.length + k })) : [];
+    // [2026-12-24] the leading slots inside the plot only (with line tags the strip is the tag column: the rest is past the axis and
+    // must not stretch the price scale) - one slot past the edge keeps the cloud running to the axis
+    const futureIdx = lastSlot.i === bars.length - 1 && shift
+      ? Array.from({ length: shift }, (_, k) => ({ x: lastSlot.x + step * (k + 1), idx: bars.length + k })).filter((f, k) => k === 0 || f.x - step <= L + W)
+      : [];
 
     // ---- price y scale ----
     let lo = Infinity;

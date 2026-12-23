@@ -11,14 +11,17 @@ describe('indexBarLayout', () => {
     const lines = ['MA200', '볼린저 중'].map(name => ({ ...flat(name, 80), value: '1,234,567' }));
     const { slot, barRight } = indexBarLayout(area.w, 1000, shift, 0, stackTagWidth(lines).w);
     expect(slot * 1000).toBeCloseTo(barRight);
-    expect(barRight + slot * shift).toBeLessThanOrEqual(area.w);
     const tags = stackLabelsRight(lines, barRight + 6, area)!;
     expect(tags.map(t => t.x)).toEqual([barRight + 6, barRight + 6]);
     expect(hit(tags[0], tags[1])).toBe(false);
+    // (user 2026-12-24) no blank strip right of the tag column, with or without the cloud
+    expect(area.w - (tags[0].x + tags[0].w)).toBeLessThanOrEqual(6);
   });
 
-  it('preserves existing spacing for a wide cloud or disabled labels', () => {
-    expect(indexBarLayout(1000, 80, 20, 0, 115)).toEqual({ slot: 10, barRight: 800 });
+  it('(user 2026-12-24) with tags the strip is the tag column only, also with the cloud; without tags the cloud slots stay', () => {
+    expect(indexBarLayout(1000, 80, 26, 0, 115)).toEqual({ slot: 875 / 80, barRight: 875 });
+    expect(indexBarLayout(1000, 80, 0, 0, 115)).toEqual({ slot: 875 / 80, barRight: 875 });
+    expect(indexBarLayout(1000, 80, 20, 0, 0)).toEqual({ slot: 10, barRight: 800 });
     expect(indexBarLayout(1000, 100, 0, 0, 0)).toEqual({ slot: 10, barRight: 1000 });
   });
 });
