@@ -33,7 +33,7 @@ Update log:
 - [2026-12-24] type=fix owner=claude
     summary: 사용자 결정 ("상한 필터 + 다음 순위로 채움") - ranking 구성의 VWAP 목록에 호가 비용 필터 (r016 이 r001
       VWAP_SELECT_MAX_TICK_PCT 를 넘김, 0 = 끔): 스캔 종가 1틱 / 가격 >= 값인 자동 구성 종목은 VWAP (따라서 VRM) 목록에서 빠지고, 비는 틱 칸은
-      규칙 / Edge AI 추가 종목 다음 순위 중 상한 안 종목으로 채움 (vwap_fill, src "vwap"). 항상 포함 · 종가 없는 종목은 그대로.
+      규칙 / Edge AI 추가 종목 다음 순위 중 상한 안 종목으로 채움 (vwap_tick_fill, src "vwap"; 필터가 비운 칸만). 항상 포함 · 종가 없는 종목은 그대로.
       12-23 은 40 중 28 종목이 r003 VWAP_LIVE_MAX_TICK_PCT 로 실매수 거부 (타임라인 판정 없음). split 구성은 g060 이 이미 거름.
     impact: live (구성 적용 / 장 마감 자동 구성과 r003 재시작 뒤 - VWAP · VRM 대상이 실매수 가능한 종목으로)
     compatibility: backward-compatible (vwap_tick_max 기본 0 = 이전과 같음, 구성 결과 필드 추가)
@@ -404,9 +404,9 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
     is_fund(name) -> bool (ETF / ETN names; None = no filter). names: {code: name} for manual codes the scan does not know.
     vwap_tick_max: [2026-12-24] (user) r001 VWAP_SELECT_MAX_TICK_PCT, 0 = off - the composed VWAP codes (A + rule / Edge AI extras)
     whose scan close has one tick at / over this % leave the VWAP list (r003 refuses their real buy: VWAP_LIVE_MAX_TICK_PCT), and
-    the tick slots they would have had go to the next ranked symbols under it (vwap_fill). Always-includes stay; no close = kept.
+    the tick slots they would have had go to the next ranked symbols under it (vwap_tick_fill). Always-includes stay; no close = kept.
     Returns {a, rule_extra, edge_extra, lists: {rule, edge, vwap}, watch: [{code, name}], rows: {code: {...}}, no_tick, short,
-    dropped (codes that did not fit WATCH_MAX), sizes, vwap_tick_over, vwap_fill}."""
+    dropped (codes that did not fit WATCH_MAX), sizes, vwap_tick_max, vwap_tick_over, vwap_tick_fill}."""
     cfg = normalize_config(cfg)
     info: dict[str, dict] = {r["code"]: r for r in ranked}
     name_of = {**{r["code"]: r["name"] for r in ranked}, **(names or {}), **{p["code"]: p.get("name") or p["code"] for p in picks}}
@@ -434,55 +434,70 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
         lists[m] = out
 
     # [2026-12-24] (user, timeline-eval-skip-20261224: 12-23 VWAP / VRM 40 codes, 28 never buyable) the VWAP tick cost filter
-    def _over(c: str) -> bool:
+    on = isinstance(vwap_tick_max, (int, float)) and not isinstance(vwap_tick_max, bool) and math.isfinite(vwap_tick_max) \
+        and vwap_tick_max > 0
+
+    def _price(c: str) -> float | None:
+        """(agy P3) the scan close when it is a positive finite number, else None"""
         p = (info.get(c) or {}).get("price")
-        return bool(vwap_tick_max and vwap_tick_max > 0 and p and tick_pct(p) >= vwap_tick_max)
+        ok = isinstance(p, (int, float)) and not isinstance(p, bool) and math.isfinite(p) and p > 0
+        return float(p) if ok else None
 
-    vwap_inc = set(cfg["include"]["vwap"])
-    vwap_tick_over = [c for c in lists["vwap"] if c not in vwap_inc and _over(c)]
-    if vwap_tick_over:
-        gone = set(vwap_tick_over)
-        lists["vwap"] = [c for c in lists["vwap"] if c not in gone]
+    def _over(c: str) -> bool:
+        p = _price(c)
+        return bool(on and p is not None and tick_pct(p) >= vwap_tick_max)
 
-    def _order(vrm_only: list[str], fill: list[str]) -> tuple[list[str], int]:
+    def _order(fill: list[str]) -> tuple[list[str], int]:
         """the watch order and how many of its first codes are the tick-needing part (before the Edge AI-only codes)"""
         # [2026-12-22] the VRM-only codes before the Edge AI extras: VRM judges 60-tick bars and needs a tick slot, Edge AI does
         # not. (Codex 60t P1) the Edge AI extras the VWAP list keeps before the ones it excludes: an Edge-only code never takes a
-        # tick slot ahead of a VWAP code. [2026-12-24] the VWAP fill codes right after the Edge AI extras VWAP keeps
+        # tick slot ahead of a VWAP code. [2026-12-24] the VWAP fill codes right after the Edge AI extras VWAP keeps; (agy P2)
+        # every VRM code outside the VWAP list (an always-include that is also an Edge AI code too) before them
         vw = set(lists["vwap"])
+        vrm = lists.get(VRM) or []
+        vrm_set = set(vrm)
+        vrm_slot = [c for c in vrm if c not in vw]
         edge_vwap = [c for c in edge_extra if c in vw]
         edge_rest = [c for c in edge_extra if c not in vw]
         out: list[str] = []
         head = 0
-        for i, part in enumerate((a, rule_extra, cfg["include"]["rule"], cfg["include"]["vwap"], vrm_only, edge_vwap, fill,
+        for i, part in enumerate((a, rule_extra, cfg["include"]["rule"], cfg["include"]["vwap"], vrm_slot, edge_vwap, fill,
                                   edge_rest, cfg["include"]["edge"])):
             for c in part:
-                if c not in out and (any(c in lists[m] for m in METHODS) or c in vrm_only):
+                if c not in out and (any(c in lists[m] for m in METHODS) or c in vrm_set):
                     out.append(c)
             if i == 6:
                 head = len(out)
         return out, head
 
-    vrm_only = _vrm_only(lists, cfg)
+    _vrm_only(lists, cfg)                       # lists.vrm (follows the VWAP list, r031 vrm_follow_vwap)
+    vwap_tick_over: list[str] = []
     vwap_fill: list[str] = []
-    if vwap_tick_max and vwap_tick_max > 0:
-        # the tick slots the filter freed: the next ranked symbols (after the rule / Edge AI extras) with a known close under it
-        _, head = _order(vrm_only, [])
-        room = TICK_CAP - head
-        used = {c for v in lists.values() for c in v}
-        ex = set(cfg["exclude"]["vwap"])
-        for c in pool[n_rule + n_edge:]:
-            if room <= 0:
-                break
-            p = (info.get(c) or {}).get("price")
-            if c in used or c in ex or not p or _over(c):
-                continue
-            vwap_fill.append(c)
-            room -= 1
-        if vwap_fill:
-            lists["vwap"] += vwap_fill
-            vrm_only = _vrm_only(lists, cfg)   # VRM follows the VWAP list (r031 vrm_follow_vwap)
-    order, _ = _order(vrm_only, vwap_fill)
+    if on:
+        _, head_before = _order([])
+        vwap_inc = set(cfg["include"]["vwap"])
+        vwap_tick_over = [c for c in lists["vwap"] if c not in vwap_inc and _over(c)]
+        if vwap_tick_over:
+            gone = set(vwap_tick_over)
+            lists["vwap"] = [c for c in lists["vwap"] if c not in gone]
+            _vrm_only(lists, cfg)
+            # (agy P2) only the tick slots the filter FREED: the next ranked symbols (after the rule / Edge AI extras) with a known
+            # close under the cap - never more than the tick-needing part had before (a short list is not grown)
+            _, head = _order([])
+            room = max(0, min(TICK_CAP, head_before) - head)
+            used = {c for v in lists.values() for c in v}
+            ex = set(cfg["exclude"]["vwap"])
+            for c in pool[n_rule + n_edge:]:
+                if room <= 0:
+                    break
+                if c in used or c in ex or _price(c) is None or _over(c):
+                    continue
+                vwap_fill.append(c)
+                room -= 1
+            if vwap_fill:
+                lists["vwap"] += vwap_fill
+                _vrm_only(lists, cfg)
+    order, _ = _order(vwap_fill)
     tick_cut = _tick_cap(lists, order)
     dropped = order[WATCH_MAX:]
     order = order[:WATCH_MAX]
@@ -501,8 +516,9 @@ def compose(picks: list[dict], ranked: list[dict], cfg: dict, is_fund=None, name
     return {
         "mode": "ranking", "a": a, "rule_extra": rule_extra, "edge_extra": edge_extra, "lists": lists,
         # [2026-12-24] (user) the VWAP tick cost filter (vwap_tick_max %, 0 = off): codes it took out, codes it filled in
-        "vwap_tick_max": float(vwap_tick_max or 0.0), "vwap_tick_over": vwap_tick_over,
-        "vwap_fill": [c for c in vwap_fill if c in lists["vwap"]],
+        # (agy P3) vwap_tick_fill, not vwap_fill: the split composition's vwap_fill is a count
+        "vwap_tick_max": float(vwap_tick_max) if on else 0.0, "vwap_tick_over": vwap_tick_over,
+        "vwap_tick_fill": [c for c in vwap_fill if c in lists["vwap"]],
         "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
         "rows": rows, "tick_cap": TICK_CAP, "no_tick": order[TICK_CAP:], "dropped": dropped,
         "tick_cut": tick_cut,   # [2026-12-22] VWAP / VRM codes left out: past the 40 tick slots (no 60-tick bars)

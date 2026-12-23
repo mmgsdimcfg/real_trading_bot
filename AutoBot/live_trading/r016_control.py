@@ -55,7 +55,7 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 Update log:
 - [2026-12-24] type=fix owner=claude
     summary: 사용자 결정 - targets_compose 의 ranking 구성에 r001 VWAP_SELECT_MAX_TICK_PCT 를 넘김 (r031 compose vwap_tick_max: 호가 비용
-      상한 이상 VWAP 자동 구성 종목 제외 + 다음 순위 상한 안 종목으로 틱 칸 채움). 구성 결과 vwap_tick_max / vwap_tick_over / vwap_fill 추가.
+      상한 이상 VWAP 자동 구성 종목 제외 + 다음 순위 상한 안 종목으로 틱 칸 채움). 구성 결과 vwap_tick_max / vwap_tick_over / vwap_tick_fill 추가.
     impact: live (구성 적용 / 장 마감 자동 구성 뒤 r003 재시작부터)
     compatibility: backward-compatible (값 0 = 이전과 같음, 필드 추가만)
 - [2026-12-23] type=feat owner=claude
@@ -2506,9 +2506,12 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
         except Exception:
             is_fund = None
     # [2026-12-24] (user) the VWAP tick cost filter of the ranking composition: r001 VWAP_SELECT_MAX_TICK_PCT (the g060 VWAP
-    # selection's key, live_overrides applied); unreadable / not positive = off
+    # selection's key, live_overrides applied); unreadable / not positive = off. (agy P3) this runtime's stored override first
+    # (the r001 value was applied at import, from the default runtime), then r001; a bool is not a number here
+    _raw = overrides["VWAP_SELECT_MAX_TICK_PCT"] if "VWAP_SELECT_MAX_TICK_PCT" in overrides \
+        else getattr(r001, "VWAP_SELECT_MAX_TICK_PCT", 0.0)
     try:
-        _vt = float(getattr(r001, "VWAP_SELECT_MAX_TICK_PCT", 0.0) or 0.0)
+        _vt = 0.0 if isinstance(_raw, bool) else float(_raw or 0.0)
     except (TypeError, ValueError):
         _vt = 0.0
     _vt = _vt if math.isfinite(_vt) and _vt > 0 else 0.0

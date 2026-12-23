@@ -821,7 +821,7 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   - [2026-12-24] (사용자: "상한 필터 + 다음 순위로 채움") ranking 구성의 VWAP 목록에 호가 비용 상한 - r001 `VWAP_SELECT_MAX_TICK_PCT`
     (0 = 끔): 스캔 종가(`_D_scan_all.md` price) 1틱 / 가격 % 가 값 이상인 자동 구성 종목은 VWAP (따라서 VRM) 목록에서 빠지고, 비는 틱
     칸은 규칙 / Edge AI 추가 종목 다음 순위의 상한 안 종목으로 채움 (row `src: "vwap"`). 항상 포함 · 종가 없는 종목은 유지, 항상 제외는
-    채우지 않음. 구성 결과에 `vwap_tick_max` (%), `vwap_tick_over` (뺀 종목), `vwap_fill` (채운 종목). split 구성은 g060 이 이미 거름.
+    채우지 않음. 구성 결과에 `vwap_tick_max` (%), `vwap_tick_over` (뺀 종목), `vwap_tick_fill` (채운 종목, 필터가 비운 틱 칸만; split 의 `vwap_fill` 숫자와 다름). VRM 항상 포함 종목(VWAP 밖)은 Edge AI 보다 먼저 틱 칸. split 구성은 g060 이 이미 거름.
   - `auto: true` 이면 장 마감 작업의 `watchlist apply --date D` 가 picks 복사 대신 이 구성을 적용한다(기본 false = 기존 동작).
     `watchlist_vs_picks` 의 `applied` 는 구성 적용 시 "picks 가 모두 감시목록에 있음"으로 판정(`composed: true`).
   - [2026-11-30] 구성 방식 `mode`: `"split"`(기본, 설정에 mode 가 없던 것도 split) | `"ranking"`(위 방식). split = 매매 방식별로 겹치지

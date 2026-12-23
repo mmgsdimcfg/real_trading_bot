@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-24] type=fix - (agy P3) a skip line newer than the last judged bar (judged earlier, then the price crossed a tick band
+ *   / the per-order cap) is shown above 마지막 판정 too - it showed only when there was no judged bar at all
  * - [2026-12-24] type=fix - (user 2026-12-24 "매수 판정 부분이 종목별로 비어 있다") a symbol r003 skipped before judging (VWAP live
  *   tick cost >= VWAP_LIVE_MAX_TICK_PCT / one share over the per-order cap) shows the bot's reason (left panel + ✕ dots on 공통 안전
  *   조건) instead of "대상 종목이 아니거나 아직 판정 전" - it is a target; the bot logs the skip only, no strategy_eval row
@@ -1145,16 +1147,17 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   const lastJudge = (() => {
     if (!sideKind || !sideTl) return null;
     const le = sideTl.lastEval;
+    // [2026-12-24] (user 2026-12-24) the bot said why it skipped this symbol's evaluation (r003 "신규 매수 평가 안 함 | ...")
+    const sk = sideTl.evalSkip;
+    const skipNote = sk ? (
+      <p className="muted small" title={`봇 로그 그대로: "신규 매수 평가 안 함 | ${sk.why}" - 처음 ${fmtKstTime(sk.ts)}, 마지막 ${fmtKstTime(sk.lastTs)} 기록 (봇은 1시간마다 다시 씁니다). 봇은 실제 매수 한도(1주 가격 > 1회 주문 한도, 호가 1틱 / 가격 >= VWAP_LIVE_MAX_TICK_PCT)에 걸리는 종목은 1분봉 판정 전에 건너뛰어 판정 기록을 남기지 않습니다`}>
+        ⓘ {le ? `${fmtKstTime(sk.lastTs).slice(0, 5)} 기록 · ` : '이 종목은 '}
+        {SIDE_STRATEGY_KO[sideKind]} 신규 매수 평가를 하지 않습니다: {evalSkipKo(sk.why)}
+      </p>
+    ) : null;
     if (!le) {
       if (!(selected && evalRows && !sideTl.traced && sym?.watch !== 'backup')) return null;
-      // [2026-12-24] (user 2026-12-24) the bot said why it skipped this symbol's evaluation (r003 "신규 매수 평가 안 함 | ...")
-      const sk = sideTl.evalSkip;
-      if (sk)
-        return (
-          <p className="muted small" title={`봇 로그 그대로: "신규 매수 평가 안 함 | ${sk.why}" - 처음 ${fmtKstTime(sk.ts)}, 마지막 ${fmtKstTime(sk.lastTs)} 기록 (봇은 1시간마다 다시 씁니다). 봇은 실제 매수 한도(1주 가격 > 1회 주문 한도, 호가 1틱 / 가격 >= VWAP_LIVE_MAX_TICK_PCT)에 걸리는 종목은 1분봉 판정 전에 건너뛰어 판정 기록을 남기지 않습니다`}>
-            ⓘ 이 종목은 {SIDE_STRATEGY_KO[sideKind]} 신규 매수 평가를 하지 않습니다: {evalSkipKo(sk.why)}
-          </p>
-        );
+      if (skipNote) return skipNote;
       // [2026-11-30] the reason the bot gave no rows: none at all for the method today or none for this symbol
       return (
         <p className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 합니다. VWAP 장전 매수(r001 VWAP_LIVE_NXT_PRE)는 12-03 부터 기본 꺼짐이고, 켠 경우에만 NXT 종목을 08:00~08:40 에도 판정합니다 (1분봉 21개가 쌓이는 08:21 무렵부터). 제어 매매 시간의 NXT 매매(ENABLE_NXT_TRADING)가 켜져 있고 VWAP 매매 시간이 프리 / 애프터이면 NXT 종목은 장후 15:35~19:30 에도 판정합니다. 실제 매매가 켜진 방식은 Edge AI 가 가상 매매 판정을 하지 않고, VWAP 는 실제와 가상을 함께 판정합니다 (실제 기록이 있으면 실제 기준으로 요약). 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
@@ -1167,6 +1170,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     const f = evalRowFields(le);
     return (
       <>
+        {/* (agy P3) judged earlier today, skipped since (the price crossed a tick band / the per-order cap): the skip first */}
+        {sk && sk.lastTs > le.ts && skipNote}
         <div className="tl-sec-h" title="봇이 마지막으로 판정한 1분봉에서 본 값 (봇 기록 그대로)">
           <span>마지막 판정 · {le.mode === 'paper' ? '가상' : '실제'}</span>
           <span className="mono">

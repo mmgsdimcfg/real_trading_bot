@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat - (agy P3) TargetsComposition vwap_tick_max / vwap_tick_over / vwap_tick_fill (r031 ranking VWAP tick cost
+ *   filter); the ranking source 'vwap' reads "순위 추가 (VWAP 호가 상한 안)" (was "VWAP 선별", a split-only word)
  * - [2026-12-21] type=feat - (user: 타임라인 자동 = 4개 방식 대상, 방식 탭 = 그 방식 대상) MethodTargets.vrm (VRM_TARGET_CODES, the
  *   running bot's VRM list) in parseMethodTargets / parseDayTargets / methodMembership ('vrm'); targetUnion (자동)
  * - [2026-12-21] type=feat - TargetSrc 'reserve' (예비, 09:30 재평가), TargetsComposition.reserve, TargetsConfig.vrm_follow_vwap
@@ -637,6 +639,11 @@ export interface TargetsComposition {
   tick_short?: string[];
   /** [2026-12-01] split: VWAP targets added on the tick slots a short rule list left (rule + VWAP stays within split rule + vwap) */
   vwap_fill?: number;
+  /** [2026-12-24] ranking: the VWAP tick cost filter (r001 VWAP_SELECT_MAX_TICK_PCT %, 0 = off), the VWAP codes it took out, the
+   *  next ranked codes under it that took their freed tick slots (src 'vwap') */
+  vwap_tick_max?: number;
+  vwap_tick_over?: string[];
+  vwap_tick_fill?: string[];
   split_sizes?: Record<TradeStrategy, number>;
   /** [2026-11-30] split: the full selection lists (up to 50) - AutoBotHtsH's watchlist tabs */
   tabs?: { select: { code: string; name: string }[]; vwap: { code: string; name: string }[]; edge: { code: string; name: string }[] };
@@ -709,7 +716,8 @@ export interface TargetsDoc {
   method?: TradeStrategy;
   written?: string[];
 }
-export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)' };
+// [2026-12-24] (agy P3) ranking 'vwap' = a code the VWAP tick cost filter filled in (r031 vwap_tick_fill), not a selection
+export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: '순위 추가 (VWAP 호가 상한 안)', manual: '수동 포함', reserve: '예비 (09:30 재평가)' };
 /** [2026-11-30] the source label of a row: in a split composition the lists are selections of their own */
 export const targetSrcKo = (src: TargetSrc, split: boolean): string =>
   split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
