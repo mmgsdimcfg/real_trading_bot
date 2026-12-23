@@ -141,7 +141,7 @@ def _with_overrides(base: r024.ExitConfig, overrides: dict) -> r024.ExitConfig:
 
 # ---- step 2 candidate rules (replay only - r024 / r037 are not changed; a rule with evidence is ported to r024 later) ----
 # STATE belongs to the ONE position being replayed (replay_one resets it): the variant, the speed multiplier reached, the ticks
-STATE: dict = {"variant": {}, "mult": 1.0, "ticks": [], "holds": 0}
+STATE: dict = {"variant": {}, "mult": 1.0, "ticks": [], "tick_keys": [], "holds": 0, "qhist": None, "crashes": 0}
 _CFG_CACHE: dict = {}
 
 
@@ -173,7 +173,7 @@ def _cfg_for(strategy="rule", cfg_mod=None, *, crash_open=False):
 def install_variant(variant: dict) -> r024.ExitConfig:
     """r022 _check_exit asks r024.adaptive_exit_config_for("edge", crash_open=...) on every check: the variant answers there
     (_cfg_for, patched in only while replay_one runs)"""
-    STATE.update(variant=dict(variant or {}), mult=1.0, ticks=[], holds=0)
+    STATE.update(variant=dict(variant or {}), mult=1.0, ticks=[], tick_keys=[], holds=0, qhist=None, crashes=0)
     return _cfg_for("edge")
 
 
@@ -240,7 +240,59 @@ def _unique_prints(ticks: list) -> list:
     return out
 
 
+def _crash_tighten(tracker, code: str, now: datetime) -> None:
+    """step 3 (손절, user 12-23: 급락 종목은 손절 단계를 빠르게 축소): a losing position whose fall looks like a crash gets its stop
+    raised to `off` %p under the current net pnl (r024's ratchet _raise, source CRASH - the AI tighten rule's form; off 0 = sell at
+    the next check). Triggers (one per variant, decided on what is known at `now`):
+      drop  - the quote fell d % from its highest quote of the last win_s seconds
+      early - still within t_min minutes of the buy and pnl <= -x
+      sell  - pnl <= -x and seller-initiated volume share of the last 60 s >= s (>= min_n prints; tick files only)"""
+    cr = STATE["variant"].get("crash")
+    if not cr:
+        return
+    key = tracker.by_code.get(str(code).zfill(6))
+    pp = tracker.positions.get(key) if key else None
+    hist = STATE["qhist"]
+    if pp is None or not hist:
+        return
+    st, c = pp.state, tracker.cfg
+    px = hist[-1][1]
+    pnl = r024.pnl_pct(c, st.entry_price, px)
+    if pnl >= 0:
+        return
+    kind = cr["kind"]
+    if kind == "drop":
+        win = float(cr["win_s"])
+        hi = max(p for t, p in hist if (now - t).total_seconds() <= win)
+        hit = (hi / px - 1.0) * 100.0 >= float(cr["d"])
+    elif kind == "early":
+        hit = (now - st.entry_ts).total_seconds() / 60.0 <= float(cr["t_min"]) and pnl <= -float(cr["x"])
+    elif kind == "sell":
+        ticks, keys = STATE["ticks"], STATE["tick_keys"]
+        if pnl > -float(cr["x"]) or not ticks:
+            return
+        lo = bisect.bisect_left(keys, max(now - timedelta(seconds=60), st.entry_ts))
+        hi_i = bisect.bisect_right(keys, now)
+        buy = sell = n = 0
+        for t in ticks[lo:hi_i]:
+            if t.side in (1, 5):
+                n += 1
+                if t.side == 5:
+                    sell += t.qty
+                else:
+                    buy += t.qty
+        hit = n >= int(cr.get("min_n", 10)) and buy + sell > 0 and sell / (buy + sell) >= float(cr["s"])
+    else:
+        raise ValueError(f"unknown crash kind {kind!r}")
+    if hit:
+        lvl = r024.ceil_tick(r024.price_for_pnl(c, st.entry_price, pnl - float(cr.get("off", 0.3))))
+        if r024.StopLoss._raise(st, lvl, "CRASH"):
+            STATE["crashes"] += 1
+
+
 def _evaluate(self, *a, **k):
+    if STATE["variant"].get("crash") and a:
+        _crash_tighten(self, a[0], CLOCK.now)
     act = _ORIG_EVAL(self, *a, **k)
     if act is not None and _pullback_hold(self, act):
         STATE["holds"] += 1
@@ -356,12 +408,13 @@ def replay_one(t: dict, day: str, poll_s: float, live_cfg: r024.ExitConfig | Non
         live_cfg = install_variant(variant)
     elif live_cfg is None:
         live_cfg = _cfg_for("edge")
-    STATE.update(mult=1.0, holds=0)
+    STATE.update(mult=1.0, holds=0, crashes=0, qhist=deque())
     fixed = STATE["variant"].get("mode") == "fixed"
     e = dict(t["entry"])
     code = str(e["code"])
     feed = PriceFeed(day, code)
     STATE["ticks"] = _unique_prints(load_ticks(Path(cfg.TICK_DATA_DIR) / day / f"{code}.csv")) if feed.source == "tick" else []
+    STATE["tick_keys"] = [x.recv or x.ts for x in STATE["ticks"]]
     if fixed:
         entry_px = float(e["entry"])
         e.update(tp_px=entry_px * (1 + float(STATE["variant"]["tp"]) / 100.0),
@@ -430,6 +483,10 @@ def _run_position(rec: dict, e: dict, code: str, day: str, poll_s: float, feed: 
             px = feed.at(now)
             if px is not None and now.time() >= OPEN:
                 update_speed(hist, now, px)
+                qh = STATE["qhist"]                    # the quotes seen so far (step 3 crash triggers), last 5 minutes
+                qh.append((now, px))
+                while qh and (now - qh[0][0]).total_seconds() > 300:
+                    qh.popleft()
                 runner.positions[code]["last_px"] = px
                 runner._check_exit(code, now, px)
                 steps += 1
@@ -446,7 +503,7 @@ def _run_position(rec: dict, e: dict, code: str, day: str, poll_s: float, feed: 
     parts = [r for r in recs if r.get("event") == "PARTIAL"]
     rec.update(rep_reason=_tag(ex["reason"]), rep_fill=ex.get("fill", ""), rep_net=float(ex["net_pct"]),
                rep_krw=_krw(ex, parts), rep_exit_ts=ex["ts"], rep_held=ex.get("held_min"), rep_partials=len(parts),
-               steps=steps, mult_max=STATE["mult"], pb_holds=STATE["holds"])
+               steps=steps, mult_max=STATE["mult"], pb_holds=STATE["holds"], crashes=STATE["crashes"])
 
 
 def _stats(df: pd.DataFrame, net: str, krw: str) -> str:
@@ -509,6 +566,25 @@ def step2_variants() -> list[dict]:
         v.append({"name": f"speed_a{a:g}_{scope}+pb_s0.5_c3", "speed": {"a": a, "scope": scope, "win_s": 180, "max_m": 4},
                   "pullback": {"sell_share": 0.5, "cap_pp": 3.0, "min_n": 5}})
     return v
+
+
+def step3_variants() -> list[dict]:
+    """step 3 (손절) candidates: plain tighter / wider stops (to tell 'crash speed' from 'just tighter'), crash-speed tighten
+    (drop from the recent high), early-failure exit, seller-pressure tighten. Few knobs; chosen only by walk-forward."""
+    v = [{"name": "base"}]
+    for lo, hi in ((2.0, 2.5), (2.5, 3.0), (4.0, 4.5)):
+        v.append({"name": f"sl_{lo:g}_{hi:g}", "config": {"sl_min_pct": lo, "sl_max_pct": hi}})
+    for d in (1.0, 1.5):
+        for win in (60, 180):
+            v.append({"name": f"drop_d{d:g}_w{win}", "crash": {"kind": "drop", "d": d, "win_s": win, "off": 0.3}})
+    v.append({"name": "drop_d1.5_w60_now", "crash": {"kind": "drop", "d": 1.5, "win_s": 60, "off": 0.0}})
+    for x in (1.5, 2.0):
+        v.append({"name": f"early_x{x:g}_t10", "crash": {"kind": "early", "x": x, "t_min": 10, "off": 0.0}})
+    v.append({"name": "sell_s0.7_x1", "crash": {"kind": "sell", "s": 0.7, "x": 1.0, "min_n": 10, "off": 0.3}})
+    return v
+
+
+VARIANT_SETS = {"step2": step2_variants, "step3": step3_variants}
 
 
 def _task(args) -> list[dict]:
@@ -589,12 +665,18 @@ def report_variants(df: pd.DataFrame, names: list[str], min_train: int, title: s
     if len(pb):
         lines += ["", f"- 눌림 판정으로 트레일 매도를 미룬 매수: " + ", ".join(
             f"{n} {int((g.pb_holds > 0).sum())}건" for n, g in pb.groupby("variant"))]
+    if "crashes" in ok.columns:
+        cr = ok[pd.to_numeric(ok["crashes"], errors="coerce").fillna(0) > 0]
+        if len(cr):
+            lines += ["", "- 급락 판정으로 손절선을 올린 매수: " + ", ".join(
+                f"{n} {len(g)}건" for n, g in cr.groupby("variant"))]
     return "\n".join(lines) + "\n"
 
 
 def run_variants(a) -> None:
     from multiprocessing import Pool
-    variants = step2_variants() if a.variants == "step2" else json.loads(Path(a.variants).read_text(encoding="utf-8"))
+    variants = (VARIANT_SETS[a.variants]() if a.variants in VARIANT_SETS
+                else json.loads(Path(a.variants).read_text(encoding="utf-8")))
     names = [v["name"] for v in variants]
     if "base" not in names:
         raise SystemExit("variants need a 'base'")
@@ -626,7 +708,8 @@ def main() -> None:
     ap.add_argument("--poll-s", type=float, default=float(r022.EdgeOnlyRunner.HELD_MULTI_S))
     ap.add_argument("--tag", default="")
     ap.add_argument("--out", default=None)
-    ap.add_argument("--variants", default=None, help='"step2" or a JSON file [{"name":..., "config"/"mode"/"speed"/"pullback"}]')
+    ap.add_argument("--variants", default=None,
+                    help='"step2" / "step3" or a JSON file [{"name":..., "config"/"mode"/"speed"/"pullback"/"crash"}]')
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--min-train", type=int, default=5, help="walk-forward: first test day after this many days")
     a = ap.parse_args()

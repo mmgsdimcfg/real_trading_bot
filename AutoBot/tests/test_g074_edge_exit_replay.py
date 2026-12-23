@@ -18,6 +18,10 @@ import g074_edge_exit_replay as g074  # noqa: E402
 DAY = "20261222"
 
 
+def pd_ts(s):
+    return datetime.fromisoformat(str(s))
+
+
 class ReplayToolTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -256,6 +260,38 @@ class ReplayToolTest(unittest.TestCase):
         import pandas as pd
         df = pd.DataFrame([{"date": DAY, "variant": "base", "rep_reason": "out_of_session", "rep_net": None, "rep_krw": None}])
         self.assertIn("재생된 매수 없음", g074.report_variants(df, ["base"], 5, "t"))
+
+    def test_step3_crash_tighten(self):
+        # a buy that slides -1 % a minute: with the 'drop' trigger (1 % off the 60 s high) the stop is raised and it exits earlier
+        # and less deep than the base 3.0-3.5 % stop; the trigger never fires on a winning position
+        closes = [10000] * 3 + [9900, 9800, 9700, 9600, 9500, 9400, 9300] + [9300] * 5
+        self.bars("000010", closes)
+        entry = {"event": "ENTRY", "ts": "2026-12-22T09:10:05", "code": "000010", "name": "x", "entry": 10000.0,
+                 "price": 10000.0, "tp_px": 10600.0, "sl_px": 9650.0, "horizon": 30.0, "group": "watch", "qty": 10,
+                 "session": "regular", "nxt": False}
+        t = {"entry": entry, "partials": [], "exit": None}
+        base = g074.replay_one(t, DAY, 3.0, variant={"name": "base"})
+        g074._TICKS.clear()
+        drop = g074.replay_one(t, DAY, 3.0, variant={"name": "d", "crash": {"kind": "drop", "d": 0.9, "win_s": 90, "off": 0.0}})
+        self.assertEqual(drop["rep_reason"], "sl")
+        self.assertIn("CRASH", str(drop["rep_fill"]))
+        self.assertGreater(drop["crashes"], 0)
+        self.assertGreater(drop["rep_net"], base["rep_net"])
+        self.assertLess(pd_ts(drop["rep_exit_ts"]), pd_ts(base["rep_exit_ts"]))
+        up = [10000] * 3 + [10100, 10200, 10300] + [10300] * 5
+        self.bars("000011", up)
+        e2 = dict(entry, code="000011")
+        r = g074.replay_one({"entry": e2, "partials": [], "exit": None}, DAY, 3.0,
+                            variant={"name": "d", "crash": {"kind": "drop", "d": 0.1, "win_s": 90, "off": 0.0}})
+        self.assertEqual(r["crashes"], 0)
+
+    def test_step3_variants_are_valid(self):
+        vs = g074.step3_variants()
+        self.assertEqual(vs[0]["name"], "base")
+        self.assertEqual(len({v["name"] for v in vs}), len(vs))
+        for v in vs:
+            g074.install_variant(v)                                          # config overrides validate
+        g074.install_variant({})
 
     def test_fixed_mode_has_no_crash_open_stop_cap(self):
         # (Codex 12-23 P2) a crash-open buy under the fixed rule: -2 % does not stop it (the 1.5 % cap is the current engine's)
