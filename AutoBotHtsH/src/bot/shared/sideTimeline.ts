@@ -10,6 +10,8 @@
  *   "VWAP_CLOSE_1520"): every one fell to 기타 청산 - the prefix is dropped first (exitRowOf); exitReasonKo names them
  *   ("손절 (VWAP_SL_1.27PCT)"); horizon = 시간 · 마감
  * - [2026-12-23] type=feat - VWAP 60-tick live order stages (r003): order_late, order_unknown (a warning, neither ✓ nor ✕)
+ * - [2026-12-24] type=fix - (user 2026-12-24) "신규 매수 평가 안 함 | <why>" lines (r003 tick cost / per-order cap, no trace row):
+ *   a ✕ dot on 공통 안전 조건 + SideTimeline.evalSkip (evalSkipKo) - the buy chart was empty for those symbols with no reason
  */
 
 import { PAPER_EXIT_KO, PAPER_STAGE_KO, type PaperTrade } from './paper';
@@ -180,7 +182,24 @@ export interface SideTimeline {
   holding?: StrategyEvent;
   /** rows of the per-bar trace exist for this symbol (false: only the events the bot logged) */
   traced: boolean;
+  /** [2026-12-24] the newest "신규 매수 평가 안 함 | <why>" line of the strategy for the symbol (r003 skipped the evaluation, no
+   *  trace row): why as written, first / last time said */
+  evalSkip?: { why: string; ts: number; lastTs: number };
 }
+
+/** [2026-12-24] (user 2026-12-24 "매수 판정 부분이 종목별로 비어 있다") r003 checks a side method's real buy limits before it judges
+ *  a bar and, when one fails, writes no strategy_eval row - only "[VWAP LIVE] <code>_<name> | 신규 매수 평가 안 함 | <why>" in its
+ *  log (_edge_note, once an hour): one share over the per-order cap, or one tick at / over VWAP_LIVE_MAX_TICK_PCT % of the price.
+ *  The why for people; text not known = as written */
+export function evalSkipKo(why: string): string {
+  const w = why.trim();
+  let m = /^호가 비용 ([\d.]+)% >= 상한 ([\d.]+)%/.exec(w);
+  if (m) return `호가 1틱이 가격의 ${m[1]}% (상한 ${m[2]}% 이상) - 실제 매수 평가를 하지 않는 종목 (VWAP_LIVE_MAX_TICK_PCT)`;
+  m = /^1주 가격 ([\d,]+)원 > 1회 한도 ([\d,]+)원/.exec(w);
+  if (m) return `1주 가격 ${m[1]}원이 1회 주문 한도 ${m[2]}원보다 큼 - 매수 평가를 하지 않는 종목`;
+  return w;
+}
+const EVAL_SKIP_RE = /^신규 매수 평가 안 함\s*\|\s*(.+)$/;
 /** [2026-11-30] sell rows bottom-up: the check, then the exits split by the reason the bot wrote (익절 / 손절 / 시간 · 마감),
  *  other exits / sell fills, and sales outside the strategy (by hand / ledger to 0) */
 export const SIDE_SELL_ROWS = [
@@ -257,9 +276,19 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
     push(r.ts, r.code, 'buy', key, stageResult(key), r.mode, r.stage, evalRowKo(r), JSON.stringify({ stage: r.stage, no: r.no, detail: r.detail, price: r.price, ...r.extra }), L(key));
   }
   let holding: StrategyEvent | undefined;
+  let evalSkip: SideTimeline['evalSkip'];
   for (const e of events) {
     if (e.strategy !== strategy) continue;
     switch (e.kind) {
+      case 'note': {
+        // [2026-12-24] the evaluation skipped before any trace row (r003 _edge_note): a dot on 공통 안전 조건, the reason kept
+        const m = EVAL_SKIP_RE.exec(e.text.trim());
+        if (!m || (upTo !== null && e.ts > upTo)) break;
+        const why = m[1].trim();
+        push(e.ts, e.code, 'buy', 'before', 'fail', e.mode, 'EVAL_SKIP', `신규 매수 평가 안 함 · ${evalSkipKo(why)}`, e.raw, L('before'));
+        evalSkip = !evalSkip ? { why, ts: e.ts, lastTs: e.ts } : { why: e.ts >= evalSkip.lastTs ? why : evalSkip.why, ts: Math.min(evalSkip.ts, e.ts), lastTs: Math.max(evalSkip.lastTs, e.ts) };
+        break;
+      }
       case 'signal':
         push(e.ts, e.code, 'buy', 'signal', 'pass', e.mode, e.reason || '', `매수 신호${e.price ? ` · 현재가 ${n0(e.price)}` : ''}${e.qty ? ` · ${e.qty}주까지` : ''} · ${e.reason || ''}`, e.raw, L('signal'));
         break;
@@ -328,6 +357,7 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
     })(),
     holding,
     traced: mine.length > 0,
+    ...(evalSkip ? { evalSkip } : {}),
   };
 }
 
