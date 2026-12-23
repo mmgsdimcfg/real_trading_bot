@@ -53,6 +53,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-24] type=fix owner=claude
+    summary: 사용자 결정 - targets_compose 의 ranking 구성에 r001 VWAP_SELECT_MAX_TICK_PCT 를 넘김 (r031 compose vwap_tick_max: 호가 비용
+      상한 이상 VWAP 자동 구성 종목 제외 + 다음 순위 상한 안 종목으로 틱 칸 채움). 구성 결과 vwap_tick_max / vwap_tick_over / vwap_fill 추가.
+    impact: live (구성 적용 / 장 마감 자동 구성 뒤 r003 재시작부터)
+    compatibility: backward-compatible (값 0 = 이전과 같음, 필드 추가만)
 - [2026-12-23] type=feat owner=claude
     summary: VWAP_LIVE_RANGES 에 VWAP_ENTRY_SLOPE_MIN_PCT (-5..5) 추가 (r001 VWAP_ENTRY_SLOPE_GATE 는 bool, r001 kind 검사)
     impact: 설정 검증만
@@ -217,6 +222,7 @@ import argparse
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -2499,7 +2505,14 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
                 from r011_edge_ai import is_fund_product as is_fund  # noqa: E402
         except Exception:
             is_fund = None
-    comp = r031.compose(picks, ranked, cfg, is_fund, names, date=day)
+    # [2026-12-24] (user) the VWAP tick cost filter of the ranking composition: r001 VWAP_SELECT_MAX_TICK_PCT (the g060 VWAP
+    # selection's key, live_overrides applied); unreadable / not positive = off
+    try:
+        _vt = float(getattr(r001, "VWAP_SELECT_MAX_TICK_PCT", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        _vt = 0.0
+    _vt = _vt if math.isfinite(_vt) and _vt > 0 else 0.0
+    comp = r031.compose(picks, ranked, cfg, is_fund, names, date=day, vwap_tick_max=_vt)
     comp["scan_file"] = str(scan_file) if ranked else None
     comp["fund_filter"] = bool(cfg["exclude_funds"] and is_fund is not None)
     if fallback:
