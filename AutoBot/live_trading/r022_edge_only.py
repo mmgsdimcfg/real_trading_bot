@@ -33,6 +33,10 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-24] type=fix owner=claude
+    summary: (사용자 2026-12-24: Edge AI 매수 판정이 종목마다 비어 있음) 60틱봉 기준에서 판정할 봉이 없는 종목(틱 구독 40개 밖이라 틱 파일
+      없음, 봉 부족, 지연, 무효봉 등)도 매수 판정 시간 안이면 1분마다 사유 행을 strategy_eval_edge 에 남긴다 (r038 VRM 과 같은 방식).
+      stage = no_tick / wait_bars / stale / invalid_bar / no_vwap / regular_session_only, tick = 원래 사유. 기록만 바뀌고 판정은 그대로.
 - [2026-12-23] type=fix owner=claude
     summary: (Antigravity 검토 edge-60t P1/P2) 60틱봉 기준 판정 보강. 애프터장: NXT 60틱봉 중 맨 앞 봉만 세션 경계로 빼고 (무효일 때) 다른
       무효봉은 남겨 둔 채 정규장 + 애프터 봉의 최근 INVALID_LOOKBACK(20)개 안에 무효봉이 있으면 판정 안 함 (종전: 무효봉 삭제 후 판정),
@@ -1769,6 +1773,10 @@ class EdgeOnlyRunner:
         """[2026-11-19] edge_only_status_<date>.json for the app, at most every STATUS_EVERY_S (force: now). Never raises."""
         return _write_status(self, now, force)
 
+    # [2026-12-24] 60-tick basis without a judgeable bar (_bars_60t reason prefix) -> the stage (r038 _TICK_STAGE + NXT pre / after)
+    _TICK_STAGE = (("nxt_pre", "regular_session_only"), ("few_bars", "wait_bars"), ("bar_stale", "stale"),
+                   ("nxt_bar_stale", "stale"), ("invalid_bar", "invalid_bar"), ("no_vwap", "no_vwap"), ("no_tick", "no_tick"))
+
     def _stage(self, code: str, stage: str, prob: float | None = None) -> None:
         st = self.sym_state.get(code)
         if st is not None:
@@ -1817,7 +1825,25 @@ class EdgeOnlyRunner:
             frame_60, why60 = self._bars_60t(code, now, sess)
             if frame_60 is None or (why60 and sess is None):
                 if not was_open:
-                    self._stage(code, "wait_bars" if str(why60).startswith("few_bars") else f"no_tick:{why60}")
+                    # [2026-12-24] (user 2026-12-24: Edge 매수 판정 비어 있음) no judgeable 60-tick bar (no tick file - the symbol is
+                    # outside the 40 tick subscriptions -, few bars, stale, invalid ...): one trace row a minute with the reason, as
+                    # r038 VRM does - before, these symbols wrote no row at all and the timeline was empty. Record only: no decision
+                    # changes (the separate minute key leaves last_bar, the new-bar check, alone)
+                    why = str(why60 or "")
+                    seen = getattr(self, "_nobar_seen", None)
+                    if seen is None:
+                        seen = self._nobar_seen = {}
+                    minute = pd.Timestamp(now).floor("min")
+                    # only while a buy could be judged: the regular entry window, or an NXT session of an NXT-eligible symbol
+                    judging = (self.nxt_ok.get(code, False) if sess is not None
+                               else ENTRY_START <= now.time() < self.entry_end)
+                    if judging and seen.get(code) != minute:
+                        seen[code] = minute
+                        self._trace_pending = (code, now, minute.strftime("%H:%M:%S"))
+                        self._trace_info = {"tick": why[:80], "basis": "60t"}
+                    self._stage(code, next((s for k, s in self._TICK_STAGE if why.startswith(k)), "no_tick"))
+                    # the status file keeps its stage text as before (the app shows it as it is)
+                    st["stage"] = "wait_bars" if why.startswith("few_bars") else f"no_tick:{why}"
                 return
         if sess is not None:                   # [2026-11-23] NXT pre / after session: its own bars and windows
             self._on_symbol_nxt(code, name, now, frame_60 if t60 else frame_1m, price, group, sess, was_open, st)
