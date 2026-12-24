@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-24] type=perf owner=claude (REST tick back-fill: 20 calls per request (was 10) - main pages them in parallel ranges)
 // - [2026-12-22] type=feat (user 2026-12-22: tick mode from the bot's tick file) a symbol with a g011 tick file today (the collector's
 //   40) draws the whole day at once from the bot's N-tick bars (window.api.getTickBars -> r016 `bars --kind tick`: r009 bars, the same
 //   boundaries the bot judges on, invalid bars grey) and refreshes them from its last bar every 5 s (60 s outside 09:00 - 15:40 / while
@@ -423,7 +424,7 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
     setFill((f) => ({ ...f, busy: true }));
     let got = 0;
     while (got < target && fillGen.current === gen) {
-      const r = await window.hts.call<TicksRes>('ticks', { code: win.code, cursor: cursor.current || undefined, pages: 10 });
+      const r = await window.hts.call<TicksRes>('ticks', { code: win.code, cursor: cursor.current || undefined, pages: 20 });
       if (fillGen.current !== gen) return;
       if (!r.ok) {
         setFill((f) => ({ ...f, busy: false }));

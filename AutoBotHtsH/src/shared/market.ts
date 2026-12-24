@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-24] type=feat owner=claude (TicksCursor.w: range width of the parallel tick back-fill)
 // - [2026-12-18] type=feat owner=copilot (MarketBackend.investorIntraday: the 차트+지수 window's intraday investor row)
 // - [2026-11-06] type=feat (Market data contract between main and renderer: chart request/response, investor / daily / info / index / news
 //   rows, and the MarketBackend interface implemented by the KIS backend (main/kisMarket.ts) and the demo backend (main/demoMarket.ts))
@@ -56,6 +57,8 @@ export interface TicksCursor {
   hour: string;
   /** accumulated volume of the oldest trade received */
   acml: number;
+  /** [2026-12-24] range width (seconds) the parallel back-fill used - the next call starts with it */
+  w?: number;
 }
 export interface TicksRes {
   trades: TradeTick[];

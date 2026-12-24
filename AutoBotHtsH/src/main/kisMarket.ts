@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-24] type=perf owner=claude (user 2026-12-24: 틱 파일 없는 종목 틱봉이 봉 1개에 ~1 초) ticks() back-fill (no `until`, 3+ pages)
+//   pages several time ranges at once (ticksParallel, TICK_WORKERS 4, range width from the trade density, carried in cursor.w);
+//   only the unbroken part from the cursor is returned, the catch-up (`until`) stays serial
 // - [2026-12-23] type=fix owner=claude (user 2026-12-23: 관심종목 / 일봉 / 분봉 종가가 모두 다름 - 073490 54,100 +5.25% / +6.08% /
 //   53,300 +3.70%; user chose 정규장 종가 기준) KRX (non-NXT) symbols show the regular-session close everywhere outside the regular
 //   session: (1) KIS J prices after 15:30 follow the 시간외 단일가 trades (12-23: 15:30 close 53,200, J price / day row 54,100) - the
@@ -137,6 +140,17 @@ const prevSecond = (h: string) => {
   const s = Math.max(0, +h.slice(0, 2) * 3600 + +h.slice(2, 4) * 60 + +h.slice(4, 6) - 1);
   return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join('');
 };
+const secOf = (h: string) => +h.slice(0, 2) * 3600 + +h.slice(2, 4) * 60 + +h.slice(4, 6);
+const hmsOfSec = (s: number) => [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((v) => String(v).padStart(2, '0')).join('');
+/** [2026-12-24] tick back-fill: ranges paged at the same time, range width bounds (seconds) */
+export const TICK_WORKERS = 4;
+const TICK_SEG_MIN_S = 2;
+const TICK_SEG_MAX_S = 900;
+/** about this many pages per range (fewer = more overlap between ranges) */
+const TICK_SEG_PAGES = 6;
+/** unfinished back-fill ranges are kept this long for the next call */
+const TICK_RUN_KEEP_MS = 120_000;
+type TickSeg = { end: string; start: number; pages: TradeTick[][]; state: 'run' | 'done' | 'start' | 'cut'; hour: string; skipped: number };
 const objOf = (v: unknown): Record<string, string> => (Array.isArray(v) ? (v[0] as Record<string, string>) || {} : ((v as Record<string, string>) || {}));
 
 interface ChartCache {
@@ -211,6 +225,8 @@ export class KisMarket implements MarketBackend {
   private charts = new Map<string, ChartCache>();
   /** NXT tradability per code (search_stock_info), kept for the session */
   private nxt = new Map<string, Promise<boolean>>();
+  /** [2026-12-24] tick back-fill ranges fetched past the returned part, per code (ticksParallel) */
+  private tickRuns = new Map<string, { key: string; segs: TickSeg[]; nextEnd: number; width: number; at: number }>();
 
   /** codes whose NX row came back without a price -> asked with J until this time (epoch ms) */
   private nxSkip = new Map<string, number>();
@@ -367,9 +383,12 @@ export class KisMarket implements MarketBackend {
     const mk = await this.tradeMarket(req.code);
     const { open, close } = SESSION[mk];
     const now = hms(kstNow());
-    let hour = req.cursor?.hour || (now > close ? close : now);
-    let minAcml = req.cursor?.acml ?? Infinity;
+    const hour0 = req.cursor?.hour || (now > close ? close : now);
     const pages = Math.max(1, Math.min(20, req.pages || 1));
+    // [2026-12-24] a back-fill (no `until`) asks several time ranges at once; the catch-up stops at `until` and stays one by one
+    if (req.until === undefined && pages >= 3) return this.ticksParallel(req, mk, open, hour0, pages);
+    let hour = hour0;
+    let minAcml = req.cursor?.acml ?? Infinity;
     const out: TradeTick[] = [];
     let skipped = 0;
     let next: TicksRes['next'] = null;
@@ -389,6 +408,147 @@ export class KisMarket implements MarketBackend {
       next = page.length < 30 || nextHour < open ? null : { hour: nextHour, acml: minAcml };
       if (!next || (req.until !== undefined && minAcml <= req.until)) break;
       hour = nextHour;
+    }
+    return { trades: out, next, skipped };
+  }
+
+  /**
+   * [2026-12-24] (user: 틱 파일 없는 종목의 틱봉이 봉 1개에 ~1 초) one page after the other waited a whole KIS answer (~0.5 s) for
+   * every 30 trades. Now the time before the cursor is cut into ranges (width from the trade density: about TICK_SEG_PAGES pages
+   * each) and TICK_WORKERS ranges are paged at the same time (the client rate limit still spaces the calls). Each range is paged
+   * back like the serial loop until a page reaches the range before it. Only the unbroken part from the cursor down is returned, so
+   * the answer has the same form as the serial one; ranges after one that ran out of calls are kept (tickRuns) and the next call
+   * with that cursor goes on with them instead of asking them again.
+   */
+  private async ticksParallel(req: TicksReq, mk: 'J' | 'UN', open: string, hour0: string, pages: number): Promise<TicksRes> {
+    const openSec = secOf(open);
+    const acml0 = req.cursor?.acml ?? Infinity;
+    const day = ymd(kstNow());
+    const saved = this.tickRuns.get(req.code);
+    this.tickRuns.delete(req.code); // this call owns it (a second call at the same time starts its own)
+    const resume = saved && saved.key === `${mk}|${day}|${hour0}|${acml0}` && Date.now() - saved.at < TICK_RUN_KEEP_MS && saved.width > 0 ? saved : null;
+    const segs: TickSeg[] = resume ? resume.segs : [];
+    let width = resume ? resume.width : Math.max(0, Math.min(TICK_SEG_MAX_S, Math.floor(Number(req.cursor?.w) || 0)));
+    let nextEnd = resume ? resume.nextEnd : secOf(hour0);
+    let ended = segs.some((s) => s.state === 'start');
+    let budget = pages;
+    let err: unknown = null;
+    const noteSpan = (page: TradeTick[]) => {
+      if (page.length < 30) return;
+      const span = secOf(page[0].time) - secOf(page[page.length - 1].time) + 1;
+      width = Math.max(TICK_SEG_MIN_S, Math.min(TICK_SEG_MAX_S, span * TICK_SEG_PAGES));
+    };
+    const make = (start: number): TickSeg => {
+      const s: TickSeg = { end: hmsOfSec(nextEnd), start, pages: [], state: 'run', hour: hmsOfSec(nextEnd), skipped: 0 };
+      nextEnd = start - 1;
+      segs.push(s);
+      return s;
+    };
+    // an unfinished range first (newest first), then a new one before the oldest
+    const take = (): TickSeg | null => {
+      if (budget <= 0 || err) return null;
+      const w = segs.find((s) => s.state === 'cut');
+      if (w) {
+        w.state = 'run';
+        return w;
+      }
+      return ended || nextEnd < openSec ? null : make(Math.max(openSec, nextEnd - Math.max(TICK_SEG_MIN_S, width) + 1));
+    };
+    const runSeg = async (s: TickSeg, onFirst?: () => void) => {
+      try {
+        for (;;) {
+          if (budget <= 0 || err) {
+            s.state = 'cut';
+            return;
+          }
+          budget--;
+          const r = await this.client.get('inquire_time_itemconclusion', { FID_COND_MRKT_DIV_CODE: mk, FID_INPUT_ISCD: req.code, FID_INPUT_HOUR_1: s.hour });
+          const page = toConclusionTrades(rowsOf(r.output2));
+          if (page.length) s.pages.push(page);
+          noteSpan(page);
+          if (onFirst) {
+            // the first range of a back-fill without a width: its start comes from the first page
+            if (!width) width = TICK_SEG_MIN_S;
+            s.start = Math.max(openSec, secOf(s.end) - width + 1);
+            nextEnd = s.start - 1;
+            onFirst();
+            onFirst = undefined;
+          }
+          if (page.length < 30) {
+            // nothing more before this page: the start of the day
+            s.state = 'start';
+            ended = true;
+            return;
+          }
+          const earliest = page[page.length - 1].time;
+          let nextHour = earliest;
+          if (earliest >= s.hour) {
+            // a full page of the asked second only (more than 30 trades in it): step to the previous second
+            nextHour = prevSecond(s.hour);
+            s.skipped++;
+          }
+          if (nextHour < open) {
+            s.state = 'start';
+            ended = true;
+            return;
+          }
+          s.hour = nextHour;
+          if (secOf(nextHour) < s.start) {
+            s.state = 'done'; // the range before this one covers the rest
+            // (agy 1 P1, agy 2 P1) the page reached past the start of this range: nothing traded between its earliest second and the
+            // asked hour except this page, so the next new range starts at that second - a stretch without trades (after the close,
+            // the NXT break, a halt) costs one call instead of one per range. Every range made already starts above it (no overlap)
+            if (secOf(nextHour) < nextEnd) nextEnd = secOf(nextHour);
+            return;
+          }
+        }
+      } catch (e) {
+        err = err || e;
+        s.state = 'cut'; // s.hour is still the hour of the failed call
+      }
+    };
+    const worker = async () => {
+      for (let s = take(); s; s = take()) await runSeg(s);
+    };
+    const n = Math.min(TICK_WORKERS, pages);
+    if (!segs.length && !width) {
+      // without a width (first call of a back-fill) the first range's start is set from its first page and the others wait for it
+      const first = make(nextEnd);
+      let ready: () => void = () => undefined;
+      const go = new Promise<void>((r) => (ready = r));
+      const head = runSeg(first, () => ready()).finally(() => ready()); // a failed first call must not leave the others waiting
+      await go;
+      await Promise.all([head.then(worker), ...Array.from({ length: n - 1 }, worker)]);
+    } else await Promise.all(Array.from({ length: n }, worker));
+    // the unbroken part from the cursor down, filtered like the serial loop (acml below everything taken so far)
+    const out: TradeTick[] = [];
+    let minAcml = acml0;
+    let skipped = 0;
+    let next: TicksRes['next'] = null;
+    let i = 0;
+    for (; i < segs.length; i++) {
+      const s = segs[i];
+      skipped += s.skipped;
+      for (const page of s.pages) {
+        for (const t of page) if ((t.acml as number) < minAcml) out.push(t);
+        minAcml = Math.min(minAcml, ...page.map((t) => t.acml as number));
+      }
+      if (s.state === 'done') {
+        next = { hour: s.hour, acml: minAcml, w: width }; // its last page covers down to s.hour (the range after it, if any, overlaps)
+        continue;
+      }
+      next = s.state === 'start' ? null : { hour: s.hour, acml: minAcml, w: width };
+      break;
+    }
+    // (agy 1 P1) a call that fails without a trade keeps nothing: the retry starts over (no range kept with width 0)
+    if (err && !out.length) throw err;
+    if (next && i < segs.length) {
+      // keep the unfinished range (its trades are in this answer) and the ranges after it for the next call
+      const rest = segs.slice(i);
+      rest[0] = { ...rest[0], pages: [], skipped: 0 };
+      const now = Date.now();
+      for (const [k, v] of this.tickRuns) if (now - v.at >= TICK_RUN_KEEP_MS) this.tickRuns.delete(k);
+      this.tickRuns.set(req.code, { key: `${mk}|${day}|${next.hour}|${next.acml}`, segs: rest, nextEnd, width, at: now });
     }
     return { trades: out, next, skipped };
   }
