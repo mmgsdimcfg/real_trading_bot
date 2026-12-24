@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat owner=claude - (user "설정위치 값 앱에서 설정 가능하도록") Edge AI 세부 설정 맨 앞에 "매수 시간 (정규장)"
+ *   구역: EDGE_ENTRY_START / EDGE_ENTRY_END (server r001 "HHMM", 기본 0905 / 1450, r016 09:05~15:20 · 시작 < 끝, 가상 · 실주문 공통).
+ *   outside_window 문구는 Edge 를 "설정 시간" 으로 (가상 매매 탭 상단에 실제 창 표시)
  * - [2026-12-23] type=feat owner=claude - (user "VWAP 틱봉이 하락중인 경우에는 매수 지양") VWAP "매수 신호" 에
  *   VWAP_ENTRY_SLOPE_GATE / VWAP_ENTRY_SLOPE_MIN_PCT (server r001, r016 -5..5): 60틱 판정에서 VWAP 30분 기울기 <= 기준이면 매수 안 함
  * - [2026-12-22] type=feat owner=claude - (user "1+2 진행하자") VWAP "가상 · 실제 주문 한도" 에 VWAP_LIVE_MAX_TICK_PCT (server r001,
@@ -222,7 +225,8 @@ export function parsePaperLines(text: string): PaperTrade[] {
 export const PAPER_STAGE_KO: Record<string, string> = {
   wait_bars: '봉 대기 (5개 미만)',
   // [2026-12-07] 매매 시간 = 프리 / 애프터면 NXT 창에서도 매수 (Edge 가상 08:05~08:35 · 15:35~19:30, VWAP 08:00~08:40 · 15:35~19:30)
-  outside_window: '매수 시간 밖 (정규장 Edge 09:05~14:50 · VWAP 09:05~14:30, 프리/애프터면 NXT 창도)',
+  // [2026-12-24] Edge 정규장 창 = 세부 설정 EDGE_ENTRY_START / _END (기본 09:05~14:50)
+  outside_window: '매수 시간 밖 (정규장 Edge 설정 시간 · 기본 09:05~14:50 · VWAP 09:05~14:30, 프리/애프터면 NXT 창도)',
   // [2026-12-08] (user: 상한 도달 의미?) the group's simultaneous holdings (VWAP: resting limits count too) or entries a day are full
   limit: '보유·매수 상한 도달 (새 매수 안 함)',
   held: '가상 보유 중',
@@ -802,6 +806,18 @@ export interface StrategySection {
 }
 export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
   edge: [
+    {
+      // [2026-12-24] (user) the regular-session buy window - r001 EDGE_ENTRY_START / EDGE_ENTRY_END
+      title: '매수 시간 (정규장)',
+      note:
+        '이 시간 안에서만 새로 삽니다 (가상 매매 · 실제 주문 공통, 끝 시각부터는 안 삼). 보유분의 익절 / 손절 / 15:20 장 마감 청산은 ' +
+        '이 시간과 상관없습니다. HHMM 4자리, 09:05 ~ 15:20 안, 시작 < 끝. 모델은 09:05 ~ 14:50 신호로 학습됐습니다. ' +
+        'NXT 프리 / 애프터 매수 창은 따로 정해져 있습니다.',
+      keys: [
+        ['EDGE_ENTRY_START', '매수 시작 HHMM (기본 0905)'],
+        ['EDGE_ENTRY_END', '매수 끝 HHMM (기본 1450 - 이 시각부터 새 매수 안 함)'],
+      ],
+    },
     {
       title: '매수 신호 · 가상 매매',
       note: '1분 하이브리드 트리거 + 모델 확률 >= 기준일 때 매수합니다.',

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat owner=claude - (user "설정위치 값 앱에서 설정 가능하도록") Edge AI "매매 설정 & 규칙" 에 실행 중인 정규장
+ *   매수 시간 (r022 상태 entry_window = r001 EDGE_ENTRY_START / _END, 세부 설정 > 매수 시간 에서 변경)
  * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) bot running / stopped / not known from botRunningOf (shared/strategy),
  *   the same reading as the summary: a status without its running field is the running bot's (was: !!status.running = stopped)
  * - [2026-12-12] type=feat - (user) Edge AI exits: the paper buys' fixed tp / sl (status label, server EDGE_PAPER_EXIT_*) next to the
@@ -1429,6 +1431,12 @@ function MethodDetail(props: {
           <ul className="mv-bullets">
             {exitBullets.length ? exitBullets.map((b, i) => <li key={i}>{b}</li>) : <li className="muted">청산 기준 확인 불가</li>}
             <li>{mode.live ? '실전 주문' : mode.paper ? '가상 매매 전용 (실제 주문 없음)' : '매매 꺼짐'}</li>
+            {/* [2026-12-24] (user) the running Edge AI regular buy window (r022 status entry_window = r001 EDGE_ENTRY_START / _END) */}
+            {method === 'edge' && props.side?.pst?.entryWindow ? (
+              <li title="세부 설정 > 매수 시간 (정규장) 에서 바꿉니다 (r003 재시작 후 적용)">
+                정규장 매수 {props.side.pst.entryWindow[0]}~{props.side.pst.entryWindow[1]} (끝 시각부터 새 매수 안 함)
+              </li>
+            ) : null}
           </ul>
           {exits?.pending ? <p className="badge-warn">재시작 후 적용되는 값이 있습니다</p> : null}
           {method === 'rule' && conditions?.sell?.length ? <p className="muted small">매도 조건 {conditions.sell.length}개 (규칙 파이프라인 · 세부 설정에서 확인)</p> : null}

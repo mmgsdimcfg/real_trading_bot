@@ -132,6 +132,13 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
   order-book query (_025) are API calls: they run only when reached, in this order.
 
 Update log (append only):
+- [2026-12-24] type=fix owner=claude
+    summary: (edge-entry-window, agy 검토 P0) _e09_edge_ai_signal 이 Edge AI 정규장 매수 시간 r001 EDGE_ENTRY_START / EDGE_ENTRY_END
+      (r022 edge_entry_window, 가상 러너와 같은 [시작, 끝)) 을 확정 1분봉 라벨과 현재 시각 모두로 검사 - 밖이면 EDGE_SIGNAL_OUTSIDE_WINDOW.
+      병행 실주문 (EDGE_LIVE_ORDERS) 과 단독 (TRADING_STRATEGY_MODE="edge") 모두. 기본 09:05 / 14:50: 병행은 동작 무변경 (끝은 r003 이
+      이미 14:50 로 막음, 시작 전에는 봉 5개가 안 됨), 단독 모드는 14:50 이후 새 매수가 이제 막힌다.
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible (단독 모드만 14:50 이후 신규 매수 없음)
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 결정, 바로 실전) _v09_vwap_signal - r001 VWAP_BAR_BASIS "60t" 면 정규장 신호를 60틱 완성봉 + 회전율
       (r029 tick_vwap_signal, r041) 로. NXT 장전 / 장후는 1분봉 그대로. 틱 없음 / 끊김 / 무효 봉 / 상장주식수 없음 = 매수 안 함.
@@ -1634,6 +1641,14 @@ def _e09_edge_ai_signal(ctx: BuyContext) -> bool:
 
     if ctx.services.classify_buy_session(ctx.current_dt) != "regular":
         return reject("REGULAR_SESSION_ONLY")
+    # [2026-12-24] (user, agy review P0) the Edge AI regular-session buy window r001 EDGE_ENTRY_START / EDGE_ENTRY_END, the same
+    # [start, end) as the paper runner (r022): the wall clock here, the confirmed bar's label below
+    import r001_define_config as _cfg_w
+    from r022_edge_only import edge_entry_window
+    w_start, w_end = edge_entry_window(_cfg_w)
+    win_txt = f"{w_start:%H:%M}-{w_end:%H:%M}"
+    if not w_start <= ctx.current_dt.time() < w_end:
+        return reject(f"OUTSIDE_WINDOW_{win_txt}_now={ctx.current_dt:%H:%M:%S}")
     frame_1min = ctx.services.get_frame_1min(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
     if frame_1min is None or len(frame_1min) < 2:
         return reject("1MIN_FRAME_UNAVAILABLE")
@@ -1641,6 +1656,8 @@ def _e09_edge_ai_signal(ctx: BuyContext) -> bool:
     last_label = pd.Timestamp(frame_1min.index[-1])
     if ENTRY_1MIN_FRAME_REQUIRE_LATEST and last_label != expected_label:
         return reject(f"1MIN_FRAME_STALE_last={last_label:%H:%M}_expected={expected_label:%H:%M}")
+    if not w_start <= last_label.time() < w_end:
+        return reject(f"OUTSIDE_WINDOW_{win_txt}_bar={last_label:%H:%M}")
     try:
         import r011_edge_ai as r011
         raw = r011.session_raw_1min(frame_1min, ctx.current_dt.date())

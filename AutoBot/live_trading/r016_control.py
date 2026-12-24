@@ -54,6 +54,9 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 
 Update log:
 - [2026-12-24] type=feat owner=claude
+    summary: (사용자 2026-12-24 "설정위치 값 앱에서 설정 가능하도록", edge-entry-window) validate_edge_entry_window - r001
+      EDGE_ENTRY_START / EDGE_ENTRY_END ("HHMM") 는 09:05 ~ 15:20 안, 시작 < 끝 (저장될 값 기준) 이어야 저장. 범위는 r022 ENTRY_WINDOW_RANGE.
+- [2026-12-24] type=feat owner=claude
     summary: 사용자 요청 "4개 방식 공통 40종목" - targets 구성 방식 unified (r031 compose_unified): g002 picks + g060 Edge AI 선별.
       Edge AI 선별 파일이 없음 / 다른 picks 로 만듦 / 비었음 -> 그 자리를 스캔 순위로 채우고 unified_warn 로 알림 (적용은 막지 않음).
       r004 머리줄 `# target_mode=unified` (AutoBotHtsH 날짜 탭 = r004 의 40종목).
@@ -913,6 +916,34 @@ VRM_STOP_KEYS = {"VRM_ENABLED", "VRM_MODE", "VWAP_AUTO_SELL_MODE", "EXIT_ENGINE_
 def _hhmm_ok(v) -> bool:
     s = str(v if v is not None else "").strip().replace(":", "")
     return len(s) == 4 and s.isdigit() and int(s[:2]) < 24 and int(s[2:]) < 60
+
+
+EDGE_ENTRY_KEYS = ("EDGE_ENTRY_START", "EDGE_ENTRY_END")
+
+
+def validate_edge_entry_window(accepted: dict, overrides: dict) -> dict:
+    """[2026-12-24] (user) {key: reason} of the refused Edge AI buy-window assignments: "HHMM" strings inside r022
+    ENTRY_WINDOW_RANGE (09:05 ~ 15:20) and start < end with the value each would have after this set (a server without the keys:
+    nothing)"""
+    if not hasattr(r001, "EDGE_ENTRY_START") or not any(k in accepted for k in EDGE_ENTRY_KEYS):
+        return {}
+    from r022_edge_only import ENTRY_WINDOW_RANGE as rng
+    rejected: dict = {}
+    for key in EDGE_ENTRY_KEYS:
+        if key in accepted:
+            v = accepted[key]
+            if not isinstance(v, str) or not _hhmm_ok(v) or not rng[0] <= v.strip().replace(":", "") <= rng[1]:
+                rejected[key] = f"HHMM between {rng[0]} and {rng[1]}"
+            else:
+                accepted[key] = v.strip().replace(":", "")      # stored as "HHMM"
+    # (agy review) start < end on what would be SAVED: a refused key keeps its stored value, so the other one is checked against it
+    kept = {k: accepted[k] for k in EDGE_ENTRY_KEYS if k in accepted and k not in rejected}
+    if kept:
+        a, b = (str(kept[k] if k in kept else overrides.get(k, base_value(k))).strip().replace(":", "") for k in EDGE_ENTRY_KEYS)
+        if not a < b:
+            for k in kept:
+                rejected[k] = "EDGE_ENTRY_START must be before EDGE_ENTRY_END"
+    return rejected
 
 
 def validate_vrm(accepted: dict, overrides: dict) -> dict:
@@ -3339,6 +3370,9 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 for _k, _why in validate_vrm(accepted, overrides).items():                # [2026-12-20] VWAP recovery momentum
+                    rejected[_k] = _why
+                    accepted.pop(_k, None)
+                for _k, _why in validate_edge_entry_window(accepted, overrides).items():  # [2026-12-24] Edge AI buy window
                     rejected[_k] = _why
                     accepted.pop(_k, None)
                 for _k, _why in validate_rule_paper(accepted, overrides).items():         # [2026-12-11] rule paper rules

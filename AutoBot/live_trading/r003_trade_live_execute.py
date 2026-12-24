@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-24] type=feat owner=claude
+    summary: (사용자 2026-12-24 "설정위치 값 앱에서 설정 가능하도록", edge-entry-window) Edge AI 정규장 신규 매수 시간을 r001
+      EDGE_ENTRY_START / EDGE_ENTRY_END 에서 읽는다 (r022 edge_entry_window): 가상 매매 러너는 entry_window 로, 실주문 마감 확인
+      (_side_spec entry_end, 판정 전 / 주문 직전) 은 그 끝 시각으로. 기본 09:05 / 14:50 이라 값을 안 바꾸면 동작 무변경.
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 2026-12-22 "1+2 진행하자. 실전주문은 유지하자", combo-rules-20261222) VWAP · VRM 실매수 호가 비용 상한 - side_tick_over
       (r001 VWAP_LIVE_MAX_TICK_PCT 0.07, 1틱 / 가격 % >= 값이면 매수 안 함, r011 tick_cost_over). 세 곳: VWAP 신규 매수 평가 전 (1주 가격 >
@@ -3797,6 +3803,7 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
     try:
         import r001_define_config as _cfg_mod
         from r022_edge_only import CollectorTickFeed, EdgeOnlyRunner
+        from r022_edge_only import edge_entry_window as _r022_win
         from r024_adaptive_exit import adaptive_exit_config_for
         # [2026-11-19] tick collector symbols outside the watchlist too (r001 EDGE_ONLY_COLLECTOR, separate limits, tick-file bars)
         collector = bool(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR", False))
@@ -3843,7 +3850,9 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
                                     "sl": float(getattr(_cfg_mod, "EDGE_EXIT_SL_PCT", 0.0) or 0.0),
                                     "horizon": float(getattr(_cfg_mod, "EDGE_EXIT_HORIZON_MIN", 0) or 0),
                                 },
-                                sell_mode=_e_sell_mode)
+                                sell_mode=_e_sell_mode,
+                                # [2026-12-24] (user) the regular-session buy window: r001 EDGE_ENTRY_START / EDGE_ENTRY_END
+                                entry_window=_r022_win(_cfg_mod))
         runner._adaptive_tick_dir = Path(_cfg_mod.TICK_DATA_DIR)
         runner._adaptive_data_dir = Path(DATA_DIR)
         if _e_60t:
@@ -8647,11 +8656,12 @@ def _side_spec(strategy):
             daily_loss=float(_c.VWAP_LIVE_DAILY_LOSS_KRW), cancel_s=float(_c.VWAP_LIVE_UNFILLED_CANCEL_SECONDS),
             entry_end=_c.VWAP_LIVE_ENTRY_END, exits=vwap_exit_values, exclude_funds=bool(getattr(_c, "VWAP_TRADE_EXCLUDE_FUNDS", True)))
     import r001_define_config as _c
+    from r022_edge_only import edge_entry_window   # [2026-12-24] (user) r001 EDGE_ENTRY_END, the same end as the paper runner's
     return SimpleNamespace(
         key=r023.EDGE, tag="  [EDGE LIVE   ]", ko="Edge", prefix="EDGE", order_krw=float(EDGE_LIVE_ORDER_KRW),
         max_positions=int(EDGE_LIVE_MAX_POSITIONS), max_entries=int(EDGE_LIVE_MAX_ENTRIES_PER_DAY),
         daily_loss=float(EDGE_LIVE_DAILY_LOSS_KRW), cancel_s=float(EDGE_LIVE_UNFILLED_CANCEL_SECONDS),
-        entry_end=EDGE_LIVE_ENTRY_END, exits=edge_exit_values, exclude_funds=bool(getattr(_c, "EDGE_ONLY_EXCLUDE_FUNDS", True)))
+        entry_end=edge_entry_window(_c)[1], exits=edge_exit_values, exclude_funds=bool(getattr(_c, "EDGE_ONLY_EXCLUDE_FUNDS", True)))
 
 
 def vwap_entry_limit(price) -> tuple[float | None, float | None]:

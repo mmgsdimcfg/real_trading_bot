@@ -8,7 +8,7 @@ wrapped so an exception can never reach the r003 trading loop. The normal rule-b
 Policy (identical to data_simulation/g029_edge_only_sim.py, which measures it on past data)
   buy   on a newly completed 1m bar: the hybrid 1m trigger fires (the event type the model was trained on, g013) and the
         Edge AI model's probability >= EDGE_ONLY_MIN_PROB (0 = the threshold stored with the model). No other rule gate.
-        09:05~14:50 only, one position per symbol, EDGE_ONLY_MAX_POSITIONS at a time, EDGE_ONLY_MAX_ENTRIES_PER_DAY a day.
+        09:05~14:50 (r001 EDGE_ENTRY_START / _END) only, one position per symbol, EDGE_ONLY_MAX_POSITIONS at a time, EDGE_ONLY_MAX_ENTRIES_PER_DAY a day.
   sell  the model's label definition (current_meta.json "label"): +tp% / -sl% / horizon minutes / 15:15, whichever first.
         Checked with the live price on every poll.
   fill  virtual: buy = live price + 1 tick, sell = the target price for a take-profit, else live price - 1 tick.
@@ -33,6 +33,11 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-24] type=feat owner=claude
+    summary: (사용자 2026-12-24 "설정위치 값 앱에서 설정 가능하도록") Edge AI 정규장 신규 매수 시간 = r001 EDGE_ENTRY_START / EDGE_ENTRY_END
+      ("HHMM", 기본 0905 / 1450 = 종전 ENTRY_START / ENTRY_END). edge_entry_window(cfg) 로 읽고(없음 / 잘못된 값 / 09:05~15:20 밖 /
+      시작 >= 끝이면 두 값 모두 기본값), EdgeOnlyRunner(entry_window=...) 가 self.entry_start / self.entry_end 로 쓴다. 상태 파일
+      entry_window 도 이 값. VWAP 가상 매매(r029)는 그대로 (09:05 ~ VWAP_TRADE_ENTRY_END). 15:20 장 마감 청산은 고정.
 - [2026-12-24] type=fix owner=claude
     summary: (사용자 2026-12-24: Edge AI 매수 판정이 종목마다 비어 있음) 60틱봉 기준에서 판정할 봉이 없는 종목(틱 구독 40개 밖이라 틱 파일
       없음, 봉 부족, 지연, 무효봉 등)도 매수 판정 시간 안이면 1분마다 사유 행을 strategy_eval_edge 에 남긴다 (r038 VRM 과 같은 방식).
@@ -258,6 +263,28 @@ from r002_strategy_core_shared import krx_tick_size, marketable_sell_limit
 
 ENTRY_START = dt_time(9, 5)
 ENTRY_END = dt_time(14, 50)
+# [2026-12-24] (user) the Edge AI regular-session buy window is a setting: r001 EDGE_ENTRY_START / EDGE_ENTRY_END ("HHMM"), inside
+# this range (start >= 09:05: the first bars of the day are not judged; end <= 15:20: the closing auction). r016 checks the same.
+ENTRY_WINDOW_RANGE = ("0905", "1520")
+
+
+def _hhmm_time(v) -> dt_time | None:
+    s = str(v if v is not None else "").strip().replace(":", "")
+    if len(s) != 4 or not s.isdigit() or int(s[:2]) > 23 or int(s[2:]) > 59:
+        return None
+    return dt_time(int(s[:2]), int(s[2:]))
+
+
+def edge_entry_window(cfg) -> tuple[dt_time, dt_time]:
+    """[2026-12-24] (user) the Edge AI regular-session new-buy window (start, end exclusive) from r001 EDGE_ENTRY_START /
+    EDGE_ENTRY_END ("HHMM"; paper buys and live orders alike). A missing / bad value, a value outside ENTRY_WINDOW_RANGE or
+    start >= end: both defaults (ENTRY_START / ENTRY_END) - a half-applied window is never used."""
+    lo, hi = _hhmm_time(ENTRY_WINDOW_RANGE[0]), _hhmm_time(ENTRY_WINDOW_RANGE[1])
+    a = _hhmm_time(getattr(cfg, "EDGE_ENTRY_START", None))
+    b = _hhmm_time(getattr(cfg, "EDGE_ENTRY_END", None))
+    if a is None or b is None or not lo <= a < b <= hi:
+        return ENTRY_START, ENTRY_END
+    return a, b
 # [2026-11-25] session close of the paper positions (user decision, Codex review): a regular-only holding (or every holding when
 # the runner does not trade NXT) is closed into the KRX closing auction at 15:20 and filled at the 15:30 auction print; an NXT
 # holding is closed at 19:59:50 (the same time as r003 AFTERNOON_NXT_FORCE_EXIT). The old 15:15 / 08:45 / 19:50 exits are gone.
@@ -821,6 +848,8 @@ class EdgeOnlyRunner:
     targets: frozenset = frozenset()
     # [2026-12-03] last bar / clock time of a new regular-session entry (r029 VwapPaperRunner: r001 VWAP_TRADE_ENTRY_END)
     entry_end = ENTRY_END
+    # [2026-12-24] (user) first bar / clock time of a new regular-session entry (Edge AI: r001 EDGE_ENTRY_START via entry_window)
+    entry_start = ENTRY_START
     # off unless the owner switches it on (r003 / r029.make_runner do): a runner built by a test or a study writes no trace
     trace_enabled = False
     # [2026-12-07] (user 2026-12-07) r001 DAY_CLOSE_ENABLED, set by r003: False = no 15:20 / 19:59:50 session close - the positions
@@ -840,7 +869,10 @@ class EdgeOnlyRunner:
                  crash_open_explore_top_pct: float = 0.0, crash_open_min_prob_bonus: float = 0.0,
                  order_krw: float = 0.0, daily_loss_krw: float = 0.0,
                  adaptive_cfg=None, extra_exits: dict | None = None,
-                 sell_mode: str = "all"):
+                 sell_mode: str = "all", entry_window: tuple | None = None):
+        # [2026-12-24] (user) the regular-session buy window (edge_entry_window(r001)); None = ENTRY_START / ENTRY_END as before
+        if entry_window:
+            self.entry_start, self.entry_end = entry_window
         # [2026-12-12] (user) fixed tp / sl % of NEW paper buys instead of the model label's (a value <= 0 / missing = the label)
         self.fixed_exits = {k: v for k, v in ((k, _pos_pct((fixed_exits or {}).get(k))) for k in ("tp", "sl")) if v > 0}
         self.extra_exits = {k: float((extra_exits or {}).get(k) or 0.0) for k in ("tp", "sl", "horizon")}
@@ -1836,7 +1868,7 @@ class EdgeOnlyRunner:
                     minute = pd.Timestamp(now).floor("min")
                     # only while a buy could be judged: the regular entry window, or an NXT session of an NXT-eligible symbol
                     judging = (self.nxt_ok.get(code, False) if sess is not None
-                               else ENTRY_START <= now.time() < self.entry_end)
+                               else self.entry_start <= now.time() < self.entry_end)
                     if judging and seen.get(code) != minute:
                         seen[code] = minute
                         self._trace_pending = (code, now, minute.strftime("%H:%M:%S"))
@@ -1879,7 +1911,7 @@ class EdgeOnlyRunner:
         t = pd.Timestamp(key).time()
         # [2026-12-04] (user) the end is exclusive (>=), as the live check (r003 edge_live_block_reason): no new entry from
         # entry_end on (was '>': the bar at entry_end itself was still entered)
-        if t < ENTRY_START or t >= self.entry_end or now.time() >= self.entry_end:
+        if t < self.entry_start or t >= self.entry_end or now.time() >= self.entry_end:
             self._stage(code, "outside_window")
             return
         block = None
@@ -2652,7 +2684,7 @@ def _write_status_file(runner: "EdgeOnlyRunner", now: datetime) -> None:
         "model_label": runner._model_label(),
         "time_exit": bool(getattr(runner, "time_exit", True)),   # [2026-12-08] r001 EDGE_TIME_EXIT
         "trail": getattr(runner, "trail", None),   # [2026-12-12] trailing exits of new buys (null = label tp / sl)
-        "entry_window": ([ENTRY_START.strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")]
+        "entry_window": ([getattr(runner, "entry_start", ENTRY_START).strftime("%H:%M"), getattr(runner, "entry_end", ENTRY_END).strftime("%H:%M")]
                          if entry_sessions is None or "regular" in entry_sessions else None),
         "force_exit": FORCE_EXIT.strftime("%H:%M"),
         # [2026-11-25] session closes: regular-only holdings / NXT holdings (null when the runner does not trade NXT)

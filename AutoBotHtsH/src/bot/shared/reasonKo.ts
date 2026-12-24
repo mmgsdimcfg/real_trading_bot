@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat - EDGE_SIGNAL_OUTSIDE_WINDOW_HH:MM-HH:MM_now|bar=... (r005 _e09, Edge AI 정규장 매수 시간 밖)
  * - [2026-11-11] type=feat - Korean wording for the bot's evaluation reason codes (board 사유 column, timeline tooltip). A reason
  *   is split at '|' / '+' and every token is matched against ordered regex rules (numbers kept); unknown tokens stay as they
  *   are, so a new code is still readable. The raw code is kept in the tooltip by the callers
@@ -62,6 +63,8 @@ const RULES: Rule[] = [
   [/^ORDERBOOK_ASK_THIN$/, () => '매도 호가 잔량 부족'],
   [/^can_trade_code_now=False$/, () => '지금은 이 종목 매매 불가 (시간대·종목 상태)'],
   [/^NOT_RULE_TARGET$/, () => '규칙 매매 대상 종목이 아님 - 신규 매수 조건을 평가하지 않음 (대상 구성에서 지정)'],
+  // [2026-12-24] Edge AI live signal (r005 _e09) outside the regular buy window r001 EDGE_ENTRY_START / _END
+  [/^EDGE_SIGNAL_OUTSIDE_WINDOW_(\d{2}:\d{2})-(\d{2}:\d{2})_(?:now|bar)=(\S+)$/, (m) => `Edge AI 매수 시간 밖 (정규장 ${m[1]}~${m[2]}, ${m[3]}) - 세부 설정 > 매수 시간`],
   [/^RULE_BUY_CLOSED (\S+)$/, (m) => `규칙 매매 정규장 신규 매수 마감 (${m[1]} 이후) - 신규 매수 조건을 평가하지 않음 (설정 RULE_REGULAR_NO_BUY_AFTER)`],
   [/^WAIT_NEXT_POLL_CONFIRM$/, () => '다음 폴링에서 재확인 대기'],
   [/^count=(\d+)\/(\d+)$/, (m) => `확인 ${m[1]}/${m[2]}`],

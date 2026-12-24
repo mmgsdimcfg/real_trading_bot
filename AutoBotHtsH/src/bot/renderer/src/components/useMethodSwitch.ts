@@ -227,7 +227,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     const text = on
       ? `${EDGE_LIVE_ON_WARNING.replace(/\n\n켤까요\?$/, '')}\n\n` +
         `한도: ${limText}\n` +
-        '주문: 정규장 14:50 까지, 매도1호가 지정가 1회 (재주문 없음). 청산: 아래 청산 기준 / 15:20.\n' +
+        '주문: 정규장 매수 시간 안 (세부 설정, 기본 09:05~14:50), 매도1호가 지정가 1회 (재주문 없음). 청산: 아래 청산 기준 / 15:20.\n' +
         'Edge 가 산 수량은 Edge 규칙으로만 팔고, 같은 종목의 직접 매수분은 팔지 않습니다. 실전을 끄면(가상 / OFF) 그 보유분은 직접 관리합니다.\n' +
         '켜져 있는 동안 가상 매매는 후보만 기록합니다.'
       : 'Edge AI 실제 매매를 끄고 가상 매매로 돌아갑니다. ' +

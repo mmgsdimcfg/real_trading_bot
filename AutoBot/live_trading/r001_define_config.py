@@ -2,6 +2,13 @@
 
 # Update log
 # - [2026-12-24] type=feat owner=claude
+#     summary: (사용자 2026-12-24 "14:50 그대로 두자. 설정위치 값 앱에서 설정 가능하도록", edge-entry-window) Edge AI 정규장 신규 매수
+#       시간을 설정값으로: EDGE_ENTRY_START = "0905", EDGE_ENTRY_END = "1450" (HHMM, 값은 종전과 같음). 가상 매매(r022 러너)와
+#       실주문(r003 마감 확인) 이 같은 값을 쓴다. r016 검사: 09:05 ~ 15:20 안, 시작 < 끝. 앱 제어 탭 Edge AI 카드 > 세부 설정.
+#       EDGE_LIVE_ENTRY_END 는 이제 쓰이지 않는 옛 기본값 (r003 은 EDGE_ENTRY_END 를 읽음). 15:20 장 마감 청산은 고정.
+#     impact: live (r003 재시작 후, 기본값이면 동작 무변경)
+#     compatibility: backward-compatible
+# - [2026-12-24] type=feat owner=claude
 #     summary: (사용자 2026-12-24 "VWAP 실매수 틱 상한 기본값은 0 없다로", unified-targets-40) VWAP_LIVE_MAX_TICK_PCT 0.07 -> 0 (끔):
 #       4개 방식 공통 40종목 (r031 unified) 에서 VWAP / VRM 이 40종목 모두 실매수 판정. 12-23 기준 공통 40 중 33 이 0.07% 이상이었다.
 #     impact: live (r003 재시작 후 VWAP · VRM 새 실매수부터, 보유분 청산 무변경)
@@ -2786,7 +2793,14 @@ EDGE_LIVE_DAILY_LOSS_KRW = 50_000      # Edge 의 그날 실현 손실(비용 �
 EDGE_LIVE_UNFILLED_CANCEL_SECONDS = 30  # Edge 매수 주문이 이 시간 안에 다 체결되지 않으면 남은 수량 취소 (재주문 없음)
 # Edge 신규 매수 마감 시각(실제 시계 기준, 가상 매매의 정규장 매수 창과 같은 14:50). 이 뒤에는 판정도 주문도 하지 않는다 -
 # 15:20 청산 전에 산 수량을 정리할 시간을 남긴다 (r003 재시작 후 적용).
+# [2026-12-24] 옛 기본값 (참고용). r003 은 아래 EDGE_ENTRY_END 를 읽는다.
 EDGE_LIVE_ENTRY_END = dt_time(14, 50)
+# [2026-12-24] (사용자 "설정위치 값 앱에서 설정 가능하도록") Edge AI 정규장 신규 매수 시간 "HHMM" - 가상 매매와 실주문 공통.
+#   START <= 봉 / 시계 < END 에서만 새로 산다 (보유분 익절 / 손절 / 15:20 장 마감 청산은 무관). 09:05 ~ 15:20 안, 시작 < 끝
+#   (r016 이 검사, 잘못된 값이면 r022 edge_entry_window 가 두 값 모두 기본값). 모델은 09:05 ~ 14:50 이벤트로 학습됨 (g013).
+#   NXT 프리 / 애프터 창은 별개 (r022 NXT_SESSIONS). 앱: 제어 탭 Edge AI 카드 > 세부 설정 > 매수 시간. r003 재시작 후 적용.
+EDGE_ENTRY_START = "0905"
+EDGE_ENTRY_END = "1450"
 # [2026-11-27] 사용자 결정(vwap_indicator_review_20261126.md 2장 3번, Codex "승격 통제 먼저"): Edge AI 신호(_e09)로 내는 주문은
 # g014 승격 심사를 통과한 모델(current_meta.json "promoted": true)일 때만 낸다 - 병행(EDGE_LIVE_ORDERS)과 단독("edge" 모드) 모두.
 # 미승격이면 확률이 기준을 넘어도 사지 않고 로그에 EDGE_SIGNAL_MODEL_NOT_PROMOTED 를 남긴다. 이미 산 Edge 수량의 청산은 그대로.
