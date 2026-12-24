@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat - (user) 구성 적용 확인 창: 구성 방식 unified (4개 방식 공통 40) 설명, 공통 구성에서는 방식 간 겹침 경고 생략
  * - [2026-12-13] type=feat - (Codex 39th re-review) R016Client.place / placeId(): where commands run without the connection number
  * - [2026-12-13] type=feat - (Codex 29th re-review, user 2026-12-13 A: connection pinning) R016Client.sessionId(): the connection a
  *   call goes over (SSH session number + target / local paths, set by the app). Every call that is not a read (isR016Read) is
@@ -1172,7 +1173,7 @@ export function createControl(deps: ControlDeps) {
             (plan.tick_lost?.length
               ? `주의: 다른 방식(규칙 / VWAP)의 대상 ${plan.tick_lost.length}종목이 지금은 틱 수집 안인데 이 적용 뒤 밖으로 밀려 그 방식이 사지 못하게 됩니다: ${plan.tick_lost.join(', ')}\n`
               : '') +
-            (ov.length ? `주의: 다른 방식의 저장 목록과 겹치는 종목: ${ov.map(([x, v]) => `${TRADE_STRATEGY_KO[x as 'rule' | 'edge' | 'vwap']} ${v!.length}`).join(', ')} (두 방식이 같은 종목을 살 수 있습니다).\n` : '') +
+            (ov.length && c.mode !== 'unified' ? `주의: 다른 방식의 저장 목록과 겹치는 종목: ${ov.map(([x, v]) => `${TRADE_STRATEGY_KO[x as 'rule' | 'edge' | 'vwap']} ${v!.length}`).join(', ')} (두 방식이 같은 종목을 살 수 있습니다).\n` : '') +
             `${ko}의 저장된 대상 목록(직접 지정한 것 포함)을 이 구성으로 덮어씁니다. 기존 감시목록은 백업됩니다. r003 재시작 후 적용됩니다.`,
           '적용',
         ))
@@ -1182,7 +1183,23 @@ export function createControl(deps: ControlDeps) {
       !(await confirm(
         '대상 종목 구성 적용',
         `감시목록을 ${c.watch.length}종목으로 바꾸고 매매법별 대상을 저장합니다 (${deps.hostLabel()}).`,
-        (c.mode === 'split'
+        (c.mode === 'unified'
+          ? // [2026-12-24] (user) unified: one common list for the four methods
+            (() => {
+              // (agy P2) the four lists can differ (a method's always-include / -exclude, the tick cut): say each count then
+              const ls = c.lists as Partial<Record<string, string[]>>;
+              const ns = (['rule', 'edge', 'vwap', 'vrm'] as const).map((m) => ls[m]?.length ?? 0);
+              return ns.every((x) => x === ns[0])
+                ? `4개 방식 공통: 규칙 · Edge AI · VWAP · VRM 모두 같은 ${ns[0]}종목`
+                : `4개 방식 공통 (방식별 포함 / 제외 반영): 규칙 ${ns[0]} · Edge AI ${ns[1]} · VWAP ${ns[2]} · VRM ${ns[3]}종목`;
+            })() +
+            ` = 데이터작업 선별 ${c.a.length} + Edge AI 선별 ${c.edge_ai?.length ?? 0}` +
+            `${(c.fill?.rule || 0) + (c.fill?.edge || 0) ? ` + 스캔 순위 채움 ${(c.fill?.rule || 0) + (c.fill?.edge || 0)}` : ''} (스캔 ${pre.data.date}). 한 종목은 먼저 산 방식만 보유합니다.\n` +
+            `틱 수집 ${c.tick_cap}종목 = 감시목록 앞${c.no_tick.length ? ` (밖 ${c.no_tick.length}종목)` : ''}.\n` +
+            (c.unified_warn?.length ? `주의: ${c.unified_warn.join(' / ')}\n` : '') +
+            (c.tick_short?.length ? `주의: 규칙 / VWAP 대상 ${c.tick_short.length}종목(${c.tick_short.slice(0, 8).join(', ')}${c.tick_short.length > 8 ? ' ...' : ''})은 틱 수집 밖이라 사지 못합니다.\n` : '') +
+            ((c.tick_cut?.vwap?.length || c.tick_cut?.vrm?.length) ? `주의: VWAP / VRM 항상 포함 ${new Set([...(c.tick_cut?.vwap || []), ...(c.tick_cut?.vrm || [])]).size}종목은 틱 수집 ${c.tick_cap}칸 밖이라 VWAP / VRM 대상에서 빠집니다.\n` : '')
+          : c.mode === 'split'
           ? // [2026-11-30] split: every method its own selection (g060), none in two lists
             `방식별 분리: 규칙 매매 ${c.lists.rule.length}종목 (Select) · VWAP 매매 ${c.lists.vwap.length}종목 (VWAP 선별${c.vwap_fill ? `, 규칙이 남긴 틱 칸 +${c.vwap_fill}` : ''}) · Edge AI 매매 ${c.lists.edge.length}종목 (EdgeAI 선별), 스캔 ${pre.data.date}.\n` +
             `틱 수집 ${c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP). 그 밖 ${c.no_tick.length - (c.tick_short?.length || 0)}종목은 Edge AI 대상(1분봉 판정)입니다.\n` +

@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-24] type=feat owner=claude
+#     summary: (사용자 2026-12-24 "VWAP 실매수 틱 상한 기본값은 0 없다로", unified-targets-40) VWAP_LIVE_MAX_TICK_PCT 0.07 -> 0 (끔):
+#       4개 방식 공통 40종목 (r031 unified) 에서 VWAP / VRM 이 40종목 모두 실매수 판정. 12-23 기준 공통 40 중 33 이 0.07% 이상이었다.
+#     impact: live (r003 재시작 후 VWAP · VRM 새 실매수부터, 보유분 청산 무변경)
+#     compatibility: backward-compatible (매수 대상 확대). 롤백: r016 set VWAP_LIVE_MAX_TICK_PCT=0.07
 # - [2026-12-22] type=feat owner=claude
 #     summary: (사용자 2026-12-22 "1+2 진행하자. 실전주문은 유지하자", combo-rules-20261222) VWAP · VRM 실제 매수 호가 비용 상한 신설 -
 #       VWAP_LIVE_MAX_TICK_PCT = 0.07: 1틱 / 가격 % 가 이 값 이상이면 VWAP 실매수 · VRM 실매수 (VWAP 실전 장부 공유) 안 함 (r003 세 곳,
@@ -1995,7 +2000,8 @@ VWAP_LIVE_DAILY_LOSS_KRW = 100_000     # 그날 VWAP 실현 손실(비용 포함
 VWAP_LIVE_UNFILLED_CANCEL_SECONDS = 20  # 매수 주문이 이 시간 안에 다 체결되지 않으면 잔량 취소
 # [2026-12-22] (사용자, combo-rules-20261222) 실제 매수 호가 비용 상한 % - 1틱 / 가격 % 가 이 값 이상인 종목은 VWAP · VRM 실매수 안 함
 #   (r011 tick_cost_over, EDGE_MAX_TICK_PCT 와 같은 판정). 구성 방식과 무관하게 매수 직전에 본다. 0 = 끔. 롤백: 0
-VWAP_LIVE_MAX_TICK_PCT = 0.07
+# [2026-12-24] (사용자 "기본값은 0 없다로") 0.07 -> 0 (끔) - 공통 40종목 (r031 unified) 모두 VWAP / VRM 실매수 판정. 롤백: 0.07
+VWAP_LIVE_MAX_TICK_PCT = 0.0
 # [2026-12-03] 사용자 결정 - 14:50 -> 14:30 (모의 매매도 VWAP_TRADE_ENTRY_END 14:30). g060 시뮬레이션(지금 실전 신호, 2026-07~12):
 #   14시대 진입이 1분봉 73건 평균 -0.49% / 틱 26건 -0.91% 로 가장 나빴다(15:20 마감 청산까지 시간이 짧음). 시가 갭 2% 이상
 #   (VWAP_TRADE_MIN_OPEN_GAP_PCT, r016)과 함께 14:00 마감이면 신호당 평균 -0.38% -> -0.17%(1분봉) / -0.40% -> -0.12%(틱) - 손실을 줄일 뿐

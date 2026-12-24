@@ -125,6 +125,11 @@ describe('[2026-11-30] the scan selection tabs', () => {
     expect(e?.codes).toEqual(['000010', '000020']);
     expect(r004Entry({ ...doc(H3, ['000010']), selection: { ...sel(), select: null } })?.codes).toEqual(['000010']);
   });
+  it('[2026-12-24] (user) an r004 of the unified composition (target_mode=unified): the date tab = r004 (the common 40)', () => {
+    const e = r004Entry({ ...doc([...H3, '# target_mode=unified'], ['000010', '000020', '000210', '000220']), selection: sel() });
+    expect(e?.codes).toEqual(['000010', '000020', '000210', '000220']);
+    expect(e?.file).toBe(r004Src('20261201'));
+  });
   it('date tab, Select, EdgeAI, VWAP at the front; replaced in place by the next scan', () => {
     const d = { ...doc(H3, ['000010', '000110', '000210']), selection: sel() };
     const g0 = [{ id: 'u', name: '관심 1', codes: ['005930'] }];

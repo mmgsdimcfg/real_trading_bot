@@ -34,6 +34,9 @@
  *   reported (vwap_paper: vwapMode + vwapLive, rule paper: + ruleBuy) - the paper book buys only while the real orders are off
  * - [2026-11-30] type=feat - (user 2026-11-30) target composition mode 'split' (server r031 / g060): TargetsConfig mode /
  *   split_sizes, TargetsComposition mode / mode_fallback / tabs / vwap_extra / split_sizes, source 'vwap', targetSrcKo()
+ * - [2026-12-24] type=feat - (user 2026-12-24) target composition mode 'unified' (server r031 compose_unified): the four methods
+ *   watch the same symbols - the data job's selection (g002 picks) + the Edge AI model's selection (g060), unified_sizes, source
+ *   'edgeai', TargetsComposition edge_ai / fill / unified_warn
  * - [2026-11-27] type=feat - 매매 방식 현황 dashboard (user 2026-11-27 mock-up + guide, Codex review): the five run units (규칙 /
  *   Edge AI 가상 · 실전 / VWAP 가상 · 실전) with what is STORED and what the RUNNING bot does kept apart, and the per-method
  *   target symbols (server RULE_ / EDGE_ / VWAP_TARGET_CODES). Everything here is read from the control state (r016) - no state
@@ -600,7 +603,9 @@ export interface TargetsConfig {
   auto: boolean;
   /** [2026-11-30] 'split' (user 2026-11-30, the server default): each method its own symbols - Select (g002 picks) / VWAP / Edge AI
    *  from the scan job's selection (g060), none in two lists; 'ranking': A + the scan ranking (above) */
-  mode?: 'split' | 'ranking';
+  mode?: 'split' | 'ranking' | 'unified';
+  /** [2026-12-24] unified: data job picks (rule) + Edge AI selection (edge) - 20 + 20 = the common 40 */
+  unified_sizes?: { rule: number; edge: number };
   /** [2026-11-30] split: how many of each selection list become the method's targets (rule 25 / VWAP 15 / Edge AI 50) */
   split_sizes?: Record<TradeStrategy, number>;
   sizes: { rule: number; edge: number };
@@ -614,7 +619,8 @@ export interface TargetsConfig {
 }
 /** where a watched symbol of the composition comes from */
 /** [2026-12-21] 'reserve': a method's reserve symbol (watched, not a target - the 09:30 re-evaluation may swap it in) */
-export type TargetSrc = 'A' | 'rule' | 'edge' | 'vwap' | 'manual' | 'reserve';
+/** [2026-12-24] 'edgeai': a pick of the Edge AI model's selection (unified) */
+export type TargetSrc = 'A' | 'rule' | 'edge' | 'vwap' | 'manual' | 'reserve' | 'edgeai';
 export interface TargetRow {
   name: string;
   src: TargetSrc;
@@ -630,7 +636,15 @@ export interface TargetRow {
 }
 export interface TargetsComposition {
   /** [2026-11-30] how it was composed (absent = an older server: 'ranking') */
-  mode?: 'split' | 'ranking';
+  mode?: 'split' | 'ranking' | 'unified';
+  /** [2026-12-24] unified: the Edge AI selection codes taken, how many places each side filled from the scan ranking, why
+   *  (Edge AI file missing / made from other picks / empty, ranking ran out) */
+  edge_ai?: string[];
+  fill?: { rule: number; edge: number };
+  unified_warn?: string[];
+  unified_sizes?: { rule: number; edge: number };
+  /** [2026-12-22] VWAP / VRM codes cut from their lists: past the 40 tick slots (no 60-tick bars) */
+  tick_cut?: Partial<Record<string, string[]>>;
   /** [2026-11-30] split was asked for but the scan job's selection files are missing - the ranking was used, and why */
   mode_fallback?: string;
   /** [2026-12-01] split: a selection list that came out empty, "method: status" (g060 status: model_failed / none_passed / ...) */
@@ -717,10 +731,12 @@ export interface TargetsDoc {
   written?: string[];
 }
 // [2026-12-24] (agy P3) ranking 'vwap' = a code the VWAP tick cost filter filled in (r031 vwap_tick_fill), not a selection
-export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: '순위 추가 (VWAP 호가 상한 안)', manual: '수동 포함', reserve: '예비 (09:30 재평가)' };
+export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: '순위 추가 (VWAP 호가 상한 안)', manual: '수동 포함', reserve: '예비 (09:30 재평가)', edgeai: 'Edge AI 선별' };
+/** [2026-12-24] the source label in a unified composition */
+export const TARGET_SRC_UNIFIED_KO: Record<TargetSrc, string> = { A: '데이터작업 선별', rule: '순위 채움 (선별 부족)', edge: '순위 채움 (Edge AI 부족)', vwap: '순위 추가', manual: '수동 포함', reserve: '예비', edgeai: 'Edge AI 선별' };
 /** [2026-11-30] the source label of a row: in a split composition the lists are selections of their own */
 export const targetSrcKo = (src: TargetSrc, split: boolean): string =>
-  split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
+  split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)', edgeai: 'EdgeAI 선별' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
 
 /** the composed list of a method equals what is stored for it (order ignored) */
 export function targetsApplied(doc: TargetsDoc | null | undefined, m: TradeStrategy): boolean | null {

@@ -53,6 +53,12 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-24] type=feat owner=claude
+    summary: 사용자 요청 "4개 방식 공통 40종목" - targets 구성 방식 unified (r031 compose_unified): g002 picks + g060 Edge AI 선별.
+      Edge AI 선별 파일이 없음 / 다른 picks 로 만듦 / 비었음 -> 그 자리를 스캔 순위로 채우고 unified_warn 로 알림 (적용은 막지 않음).
+      r004 머리줄 `# target_mode=unified` (AutoBotHtsH 날짜 탭 = r004 의 40종목).
+    impact: live (설정 mode 가 unified 일 때 장 마감 자동 구성 / 구성 적용 - r003 재시작 뒤)
+    compatibility: backward-compatible (다른 방식은 그대로, 머리줄 한 줄 추가)
 - [2026-12-24] type=fix owner=claude
     summary: 사용자 결정 - targets_compose 의 ranking 구성에 r001 VWAP_SELECT_MAX_TICK_PCT 를 넘김 (r031 compose vwap_tick_max: 호가 비용
       상한 이상 VWAP 자동 구성 종목 제외 + 다음 순위 상한 안 종목으로 틱 칸 채움). 구성 결과 vwap_tick_max / vwap_tick_over / vwap_tick_fill 추가.
@@ -2276,7 +2282,7 @@ def parse_watchlist_entries(text: str) -> list[dict]:
     return entries
 
 
-WATCHLIST_META_PREFIXES = ("# scan_date=", "# for_trading_day=", "# scanner_config=")
+WATCHLIST_META_PREFIXES = ("# scan_date=", "# for_trading_day=", "# scanner_config=", "# target_mode=")
 
 
 def _write_watchlist_locked(paths: ControlPaths, entries: list[dict], by: str, meta: dict[str, str] | None = None):
@@ -2505,6 +2511,29 @@ def targets_compose(paths: ControlPaths, date: str | None = None) -> dict:
                 from r011_edge_ai import is_fund_product as is_fund  # noqa: E402
         except Exception:
             is_fund = None
+    # [2026-12-24] (user: the four methods watch the same symbols) mode "unified": the g002 picks + the g060 Edge AI selection; an
+    # Edge AI list that is missing / made from other picks / empty leaves its places to the scan ranking - said (unified_warn), not
+    # refused (user decision 2026-12-24 ②)
+    if cfg.get("mode") == "unified":
+        ef = r031.split_files(paths.runtime_root / "data" / day, day)["edge"]
+        ed, eh = r031.read_selection(ef)
+        warn: list[str] = []
+        if ed is None:
+            warn.append(f"Edge AI 선별 파일 없음 ({ef.name}) - Edge AI 자리를 스캔 순위로 채움")
+        elif not r031.header_matches(eh, pk, allow_legacy=False):
+            warn.append(f"Edge AI 선별 파일이 다른 선별 결과로 만들어짐 ({ef.name}) - Edge AI 자리를 스캔 순위로 채움")
+            ed = None
+        elif not ed:
+            warn.append(f"Edge AI 선별 비어 있음 ({eh.get('status') or 'empty'}) - Edge AI 자리를 스캔 순위로 채움")
+        comp = r031.compose_unified(picks, ed or [], ranked, cfg, is_fund, names, date=day)
+        comp["edge_file"] = str(ef)
+        comp["scan_file"] = str(scan_file) if ranked else None
+        comp["fund_filter"] = bool(cfg["exclude_funds"] and is_fund is not None)
+        if any(comp["short"].values()):
+            warn.append(f"스캔 순위가 모자라 {sum(comp['unified_sizes'].values())} 미만: " + ", ".join(f"{m} {n}" for m, n in comp["short"].items() if n))
+        if warn:
+            comp["unified_warn"] = warn
+        return {**out, "composition": comp}
     # [2026-12-24] (user) the VWAP tick cost filter of the ranking composition: r001 VWAP_SELECT_MAX_TICK_PCT (the g060 VWAP
     # selection's key, live_overrides applied); unreadable / not positive = off. (agy P3) this runtime's stored override first
     # (the r001 value was applied at import, from the default runtime), then r001; a bool is not a number here
@@ -2711,7 +2740,8 @@ def targets_apply(paths: ControlPaths, by: str, date: str | None = None, restart
         if not comp["watch"]:
             return {**out, "ok": False, "error": "nothing to watch"}
         nxt = _next_trading_day(day, r021)
-        meta = {"scan_date": day, "for_trading_day": f"{nxt} (r014 next trading day)" if nxt else ""}
+        meta = {"scan_date": day, "for_trading_day": f"{nxt} (r014 next trading day)" if nxt else "",
+                "target_mode": "unified" if comp.get("mode") == "unified" else ""}   # [2026-12-24] the app's date tab = r004
         overrides = read_overrides_strict(paths)
         if overrides is None:
             return {**out, "ok": False, "error": f"the overrides file cannot be read ({paths.overrides}) - nothing was written"}
@@ -2752,6 +2782,8 @@ def _targets_apply_method(paths: ControlPaths, by: str, out: dict, method: str, 
                           r021) -> dict:
     """targets_apply(method=...) inside its write lock: store the plan (targets_method_plan) - the written lists first, then the
     reserves, then r004"""
+    import r031_method_targets as r031  # noqa: E402  (stdlib only)
+
     comp = out["composition"]
     day = out["date"]
     overrides = read_overrides_strict(paths)
@@ -2767,7 +2799,12 @@ def _targets_apply_method(paths: ControlPaths, by: str, out: dict, method: str, 
     accepted, rejected = validate_assignments({r001.METHOD_TARGET_KEYS[m]: sorted(plan["lists"][m]) for m in plan["write"]})
     if rejected:
         return {**out, "ok": False, "error": "target lists rejected", "rejected": rejected}
-    meta = {"scan_date": day, "for_trading_day": f"{nxt} (r014 next trading day)" if nxt else ""}
+    # [2026-12-24] (agy P2) target_mode=unified only when every stored list is the common composition after this apply: a first
+    # one-method apply after switching from split / ranking leaves a mixed state (the other methods' older lists) - not unified
+    _all_unified = comp.get("mode") == "unified" and all(
+        set(plan["lists"].get(m) or []) == set((comp.get("lists") or {}).get(m) or []) for m in (*r031.METHODS, r031.VRM))
+    meta = {"scan_date": day, "for_trading_day": f"{nxt} (r014 next trading day)" if nxt else "",
+            "target_mode": "unified" if _all_unified else ""}
     # (Codex review 1) the reserves file (r040 09:30) is part of the apply: prepared before anything is written, put in place
     # right after the lists - a failure is reported, r004 is then not written (apply again)
     _rp = paths.config_dir / "method_reserves.json"
@@ -2855,6 +2892,9 @@ def watchlist_vs_picks(paths: ControlPaths, picks: list[dict] | None, date: str 
             # method's include) - an applied composition with exclusions is "applied"
             _codes = [p["code"] for p in picks]
             _need = r031.split_rule_head(_codes, _cfg) if _cfg.get("mode") == "split" else _codes
+            if _cfg.get("mode") == "unified":   # [2026-12-24] the head of the picks, minus a code every method always-excludes
+                _ex = [set(_cfg["exclude"][m]) for m in r031.METHODS]
+                _need = [c for c in _codes[: _cfg["unified_sizes"]["rule"]] if not all(c in e for e in _ex)]
             composed = (bool(_cfg.get("auto")) and _state == "ok" and bool(date) and scan_date == date
                         and set(_need) <= {c["code"] for c in wl["codes"]})
     return {"scan_date": scan_date, "same_codes": same, "applied": same or composed, "composed": composed,

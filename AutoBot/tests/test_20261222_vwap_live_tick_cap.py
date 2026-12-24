@@ -27,7 +27,8 @@ def _cap(value=0.07):
 
 class Defaults(unittest.TestCase):
     def test_shipped_values_and_the_fixtures_pin(self):
-        self.assertEqual(_test_env.shipped_default("VWAP_LIVE_MAX_TICK_PCT"), 0.07)
+        # [2026-12-24] (user, unified-targets-40) shipped 0.07 -> 0 (off); the cap itself stays (tests below patch 0.07)
+        self.assertEqual(_test_env.shipped_default("VWAP_LIVE_MAX_TICK_PCT"), 0.0)
         self.assertEqual(_test_env.shipped_default("VWAP_SELECT_MAX_TICK_PCT"), 0.07)
         self.assertEqual(_test_env.shipped_default("RULE_SELECT_MAX_TICK_PCT"), 0.13)     # the rule selection: not this change
         self.assertEqual(r001.VWAP_LIVE_MAX_TICK_PCT, 0.0)                                  # the older fixtures: cap off

@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-24] type=feat (user 2026-12-24: 4개 방식 공통 40종목) an r004 written by the unified composition (header
+//   "# target_mode=unified") makes the date tab of the r004 codes (data job 20 + Edge AI 20), not the g002 picks only
 // - [2026-12-21] type=feat (user 2026-12-21: "VRM 탭 고정") the fixed "VRM" tab = the VWAP 회복 모멘텀 target list of the bot (r016
 //   selection.vrm = r031 include.vrm): always there (made again when deleted), refreshed whenever the bot's list changes; adding a code
 //   = include_add, removing = include_remove (not an always-exclude) - syncVrmTab(), SELECTION_METHOD 'sel:VRM'.
@@ -187,8 +189,10 @@ export function r004Entry(
   if (!day) return null;
   const mtime = doc.mtime ? Date.parse(doc.mtime) || 1 : 1;
   // [2026-11-30] with the scan's selection the date tab is the g002 picks (r004 = the three methods' union)
+  // [2026-12-24] (user) the unified composition: r004 = the common list of the four methods -> the date tab holds it
+  const unified = doc.header.some((h) => /^#\s*target_mode=unified\b/.test(h));
   const sel = doc.selection?.select;
-  if (sel && sel.length) {
+  if (!unified && sel && sel.length) {
     const sm = doc.selection?.mtime ? Date.parse(doc.selection.mtime) || 1 : 1;
     return { file: r004Src(day), date: day, mtime: Math.max(mtime, sm), codes: sel.map((c) => c.code) };
   }

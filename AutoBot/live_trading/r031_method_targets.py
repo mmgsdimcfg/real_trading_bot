@@ -29,7 +29,19 @@ the tick collector's 40 subscriptions go to the two methods that need ticks (the
 [2026-12-10] Split mode keeps Select, Edge AI and VWAP in separate target lists. The VWAP codes keep their place
 in the union watchlist and the 40 tick slots. Each method uses the same target list for real and paper entry.
 
+[2026-12-24] mode "unified" (user 2026-12-24): the four methods watch the SAME symbols - the data job's selection (g002 picks,
+unified_sizes.rule 20) + the Edge AI model's selection (g060 _D_edgeai_picks.txt, unified_sizes.edge 20; it never holds a pick).
+A short side is filled with the next scan ranks (like the ranking mode's rule extras); every list = those 40 + its always-includes
+- its always-excludes; r004 = the 40 first (the tick collector's 40), no reserves (the 09:30 swap has nothing to take).
+
 Update log:
+- [2026-12-24] type=feat owner=claude
+    summary: 사용자 요청 "4개 방식 공통 40종목" - 구성 방식 unified: 데이터작업 선별(g002 picks) 20 + Edge AI 모델 선별(g060
+      _D_edgeai_picks) 20 = 같은 40 을 규칙 / Edge AI / VWAP / VRM 목록 모두에 (방식별 항상 포함 / 제외는 그대로). 한쪽이 모자라면
+      스캔 순위 다음 종목으로 채움 (사용자 결정 ① ②), 예비 없음 (④), 틱 비용 거름 없음 (③ - r003 매수 필터는 그대로). 설정
+      unified_sizes {rule, edge} (1..40) 추가. compose_unified().
+    impact: live (장 마감 자동 구성 / 구성 적용 뒤 r003 재시작부터 - 설정 mode 가 unified 일 때만)
+    compatibility: backward-compatible (mode 없는 옛 설정 = split 그대로, 결과 필드 추가)
 - [2026-12-24] type=fix owner=claude
     summary: 사용자 결정 ("상한 필터 + 다음 순위로 채움") - ranking 구성의 VWAP 목록에 호가 비용 필터 (r016 이 r001
       VWAP_SELECT_MAX_TICK_PCT 를 넘김, 0 = 끔): 스캔 종가 1틱 / 가격 >= 값인 자동 구성 종목은 VWAP (따라서 VRM) 목록에서 빠지고, 비는 틱 칸은
@@ -102,10 +114,12 @@ LIST_METHODS = METHODS + (VRM,)
 CONFIG_FILE = "method_targets.json"
 DEFAULT_SIZES = {"rule": 30, "edge": 50}
 SIZE_RANGE = {"rule": (1, 100), "edge": (1, 100)}
-MODES = ("split", "ranking")
+MODES = ("split", "ranking", "unified")
 SPLIT_ORDER = ("rule", "vwap", "edge")  # split mode: watchlist order (tick methods first) and the owner of a doubly included code
 DEFAULT_SPLIT_SIZES = {"rule": 25, "vwap": 15, "edge": 50}
 SPLIT_SIZE_RANGE = {"rule": (1, 100), "vwap": (1, 100), "edge": (1, 100)}
+DEFAULT_UNIFIED_SIZES = {"rule": 20, "edge": 20}      # [2026-12-24] (user) data job 20 + Edge AI 20 = the common 40
+UNIFIED_SIZE_RANGE = {"rule": (1, 40), "edge": (1, 40)}
 SPLIT_FILES = {"vwap": "_{d}_vwap_picks.txt", "edge": "_{d}_edgeai_picks.txt"}
 VWAP_LIST_MAX = 20               # [2026-12-21] (user) the VWAP target list never above 20 (the size + the rule's free tick slots)
 RESERVE_MAX = {"rule": 10, "vwap": 10, "edge": 10}   # [2026-12-21] reserves per method watched for the 09:30 swap (r040)
@@ -118,6 +132,7 @@ _CODE = re.compile(r"[0-9A-Z]{6}")
 
 def default_config() -> dict:
     return {"auto": False, "mode": "split", "sizes": dict(DEFAULT_SIZES), "split_sizes": dict(DEFAULT_SPLIT_SIZES),
+            "unified_sizes": dict(DEFAULT_UNIFIED_SIZES),
             "exclude_funds": True, "include": {m: [] for m in LIST_METHODS}, "exclude": {m: [] for m in LIST_METHODS},
             # [2026-12-21] (user) the VWAP 회복 모멘텀 list follows the VWAP list (+ its own includes - its own excludes)
             "vrm_follow_vwap": True}
@@ -153,6 +168,13 @@ def normalize_config(raw) -> dict:
         v = split.get(m)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
             cfg["split_sizes"][m] = v
+    uni = raw.get("unified_sizes") if isinstance(raw.get("unified_sizes"), dict) else {}
+    for m, (lo, hi) in UNIFIED_SIZE_RANGE.items():
+        v = uni.get(m)
+        if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
+            cfg["unified_sizes"][m] = v
+    if sum(cfg["unified_sizes"].values()) > TICK_CAP:   # (agy P2) the common list must fit the 40 tick slots
+        cfg["unified_sizes"] = dict(DEFAULT_UNIFIED_SIZES)
     for kind in ("include", "exclude"):
         src = raw.get(kind) if isinstance(raw.get(kind), dict) else {}
         for m in LIST_METHODS:
@@ -228,7 +250,7 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
     new = json.loads(json.dumps(normalize_config(cfg)))
     edits = ("include_add", "include_remove", "exclude_add", "exclude_remove")
     for k in patch:
-        if k not in ("auto", "mode", "sizes", "split_sizes", "exclude_funds", "include", "exclude", "vrm_follow_vwap", *edits):
+        if k not in ("auto", "mode", "sizes", "split_sizes", "unified_sizes", "exclude_funds", "include", "exclude", "vrm_follow_vwap", *edits):
             return cfg, f"unknown field {k!r}"
     if "mode" in patch:
         if patch["mode"] not in MODES:
@@ -244,6 +266,19 @@ def merge_config(cfg: dict, patch) -> tuple[dict, str | None]:
             if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
                 return cfg, f"split_sizes.{m} must be a whole number {lo}..{hi}"
             new["split_sizes"][m] = v
+    if "unified_sizes" in patch:                     # [2026-12-24]
+        if not isinstance(patch["unified_sizes"], dict):
+            return cfg, "unified_sizes must be an object"
+        for m, v in patch["unified_sizes"].items():
+            if m not in UNIFIED_SIZE_RANGE:
+                return cfg, f"unified_sizes: unknown method {m!r}"
+            lo, hi = UNIFIED_SIZE_RANGE[m]
+            if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+                return cfg, f"unified_sizes.{m} must be a whole number {lo}..{hi}"
+            new["unified_sizes"][m] = v
+        # (agy P2) data job + Edge AI never above the tick collector's 40: past it the four lists would differ (VWAP / VRM cut)
+        if sum(new["unified_sizes"].values()) > TICK_CAP:
+            return cfg, f"unified_sizes: rule + edge must be at most {TICK_CAP} (the tick collector's slots)"
     # [Codex review] {"exclude_add": {"vwap": ["005930"]}} etc.: applied to the lists stored NOW (inside r016's lock), so an edit
     # made elsewhere in the meantime is not overwritten by a list the client read earlier
     for k in edits:
@@ -708,6 +743,79 @@ def compose_split(picks: list[dict], vwap: list[dict], edge: list[dict], cfg: di
                  "edge": [{"code": c, "name": name_of.get(c, c)} for c in e_all],
                  "vrm": [{"code": c, "name": name_of.get(c, c)} for c in lists[VRM]]},
         "digest": digest({"date": date, "mode": "split", "lists": {m: sorted(v) for m, v in lists.items()}, "watch": order}),
+    }
+
+
+def compose_unified(picks: list[dict], edge: list[dict], ranked: list[dict], cfg: dict, is_fund=None, names: dict | None = None,
+                    date: str = "") -> dict:
+    """[2026-12-24] mode "unified" (user 2026-12-24): ONE list of symbols for the four methods. picks = the g002 picks (the data
+    job's selection, scanner order), edge = the g060 Edge AI selection (model order; [] when missing / empty / stale - the caller
+    says why), ranked = parse_scan_all. base = picks[:unified_sizes.rule] + edge (not a pick)[:unified_sizes.edge]; a side with
+    fewer is filled with the next scan ranks (not in base, ETF / ETN skipped when exclude_funds) - the data side first. Each list =
+    base - the method's always-excludes + its always-includes (VRM: r031 vrm_follow_vwap). r004 = base, then the includes (rule,
+    VWAP, VRM, Edge AI); VWAP / VRM cut to the 40 tick slots. No reserves. Same shape as compose()."""
+    cfg = normalize_config(cfg)
+    sz = cfg["unified_sizes"]
+    info: dict[str, dict] = {r["code"]: r for r in ranked}
+    name_of = {**{r["code"]: r["name"] for r in ranked}, **(names or {})}
+    for lst in (edge, picks):
+        for p in lst:
+            name_of[p["code"]] = p.get("name") or name_of.get(p["code"]) or p["code"]
+    skip_fund = cfg["exclude_funds"] and is_fund is not None
+    a_all = [p["code"] for p in picks]
+    a = a_all[: sz["rule"]]
+    a_set = set(a)
+    e_ai = [c for c in dict.fromkeys(p["code"] for p in edge) if c not in a_set][: sz["edge"]]
+    taken = a_set | set(e_ai) | set(a_all)
+    pool = [r["code"] for r in ranked if r["code"] not in taken and not (skip_fund and is_fund(r.get("name")))]
+    n_rule = max(0, sz["rule"] - len(a))
+    n_edge = max(0, sz["edge"] - len(e_ai))
+    rule_fill = pool[:n_rule]
+    edge_fill = pool[n_rule:n_rule + n_edge]
+    base = a + rule_fill + e_ai + edge_fill
+    lists: dict[str, list[str]] = {}
+    for m in METHODS:
+        ex = set(cfg["exclude"][m])
+        out = [c for c in base if c not in ex]
+        out += [c for c in cfg["include"][m] if c not in ex and c not in out]
+        lists[m] = out
+    _vrm_only(lists, cfg)
+    # (agy P3) every VRM code outside the VWAP list (also one that is an Edge AI include) before the Edge AI includes: VRM needs a
+    # tick slot, Edge AI does not
+    vrm_slot = [c for c in lists[VRM] if c not in set(lists["vwap"])]
+    order: list[str] = []
+    for part in (base, cfg["include"]["rule"], cfg["include"]["vwap"], vrm_slot, cfg["include"]["edge"]):
+        for c in part:
+            if c not in order and (any(c in lists[m] for m in METHODS) or c in lists[VRM]):
+                order.append(c)
+    tick_cut = _tick_cap(lists, order)
+    dropped = order[WATCH_MAX:]
+    order = order[:WATCH_MAX]
+    if dropped:
+        gone = set(dropped)
+        lists = {m: [c for c in v if c not in gone] for m, v in lists.items()}
+    rank_in = {**{c: i + 1 for i, c in enumerate(e_ai)}, **{c: i + 1 for i, c in enumerate(a)}}
+    rows: dict[str, dict] = {}
+    for c in order:
+        r = info.get(c) or {}
+        # src: A = data job pick, edgeai = Edge AI model pick, rule / edge = a scan-rank fill of that side, manual = an always-include
+        src = ("A" if c in a_set else "edgeai" if c in set(e_ai) else "rule" if c in rule_fill else "edge" if c in edge_fill
+               else "manual")
+        rows[c] = {"name": name_of.get(c, c), "src": src, "rank": rank_in.get(c, r.get("rank")), "score": r.get("score"),
+                   "eligible": r.get("eligible"), "fail": r.get("fail", ""), "in": [m for m in METHODS if c in lists[m]],
+                   "included": [m for m in METHODS if c in cfg["include"][m]]}
+    return {
+        "mode": "unified", "a": a, "edge_ai": e_ai, "rule_extra": rule_fill, "edge_extra": edge_fill, "lists": lists,
+        "watch": [{"code": c, "name": name_of.get(c, c)} for c in order],
+        "rows": rows, "tick_cap": TICK_CAP, "no_tick": order[TICK_CAP:], "dropped": dropped, "tick_cut": tick_cut,
+        "tick_short": [c for c in order[TICK_CAP:] if c in set(lists["rule"]) or c in set(lists["vwap"])],
+        "sizes": dict(cfg["sizes"]), "unified_sizes": dict(sz),
+        "reserve": {m: [] for m in METHODS},       # (user ④) none: the 09:30 re-evaluation swaps nothing
+        # fewer than asked for even after the scan-rank fill (a short / missing scan_all file)
+        "short": {"rule": n_rule - len(rule_fill), "edge": n_edge - len(edge_fill)},
+        "fill": {"rule": len(rule_fill), "edge": len(edge_fill)},
+        "excluded": {m: [c for c in cfg["exclude"][m] if c in base] for m in METHODS},
+        "digest": digest({"date": date, "mode": "unified", "lists": {m: sorted(v) for m, v in lists.items()}, "watch": order}),
     }
 
 
