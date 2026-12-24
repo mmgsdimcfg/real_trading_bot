@@ -21,6 +21,12 @@
 종료 코드: 0 성공, 2 입력/파일 없음.
 
 Update log:
+- [2026-12-24] type=docs owner=claude
+    summary: (사용자 결정 - HtsH 틱봉 앱 안 생성) _tick_bars_r009 / _tick_frame_r009 (정규장 + 종가 단일가 필터, TICK_BARS_KEEP) 는
+      AutoBotHtsH/src/bot/shared/r009Ticks.ts 에 같은 규칙으로 옮겨져 있다 - 바꾸면 그쪽과 그 테스트 기대값도 같이 바꾼다.
+      HtsH 차트 창은 앱 안 생성이 실패할 때만 bars --kind tick 을 부른다.
+    impact: 없음 (주석만)
+    compatibility: backward-compatible
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 결정 - AutoBotHtsH 차트 창 틱 모드를 봇 틱 파일로) bars --kind tick 을 r009 TickBarBuilder 로 만든다(봇 r013 /
       r041 과 같은 봉: 거래소 체결번호 절대 정렬, 누락 체결 계산, 무효 봉). 이전 pandas 집계는 받은 체결을 정규장 첫 체결부터 N개씩

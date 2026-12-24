@@ -1,4 +1,6 @@
 // Update log
+// - [2026-12-24] type=perf - the answers come from the app's r009 tick feed (botMain 'market:tickBars', same rows as r017);
+//   refresh every 2 s in KRX hours (was 5 s)
 // - [2026-12-22] type=feat (user 2026-12-22: chart window tick mode from the bot's tick file) the bot's N-tick bars of a g011 tick
 //   file (r016 `bars --kind tick`, AutoBot r017 -> r009 TickBarBuilder: the bars the bot judges, exchange print number boundaries,
 //   invalid flag). Rows t,o,h,l,c,v,t2,bad -> Bar (t2 = the bar's last print, bad = r009 invalid). A refresh asks the server from
@@ -64,9 +66,10 @@ export function spliceBotTicks(held: Bar[], fresh: Bar[], since: number): Bar[] 
   return [...held.slice(0, k), ...fresh];
 }
 
-/** refresh of the file bars: 5 s after the answer while KRX trades (weekday 09:00 - 15:40, the closing-auction print is at
- *  15:30), 60 s otherwise or while the window is minimised (each refresh is a Python run on the host, ~1 s) */
-export const BOT_TICK_POLL_MS = 5000;
+/** refresh of the file bars: 2 s after the answer while KRX trades (weekday 09:00 - 15:40, the closing-auction print is at
+ *  15:30), 60 s otherwise or while the window is minimised. [2026-12-24] 5 s -> 2 s: a refresh is the app's own builder reading
+ *  the file's new bytes (main tickFeed, a few ms) - no Python run on the host any more */
+export const BOT_TICK_POLL_MS = 2000;
 export const BOT_TICK_IDLE_MS = 60000;
 export function botTickPollMs(now: number, minimised: boolean): number {
   if (minimised) return BOT_TICK_IDLE_MS;

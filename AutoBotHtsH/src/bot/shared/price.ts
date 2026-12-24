@@ -55,6 +55,8 @@ export interface Bar {
   l: number;
   c: number;
   v: number;
+  /** [2026-12-24] tick bars: the bot's r009 invalid (prints missed across the bar's boundary - the bot does not judge on it); grey */
+  bad?: boolean;
 }
 
 /** ticks / min1 / daily = files read over SFTP; server = r016 `bars` (daily_history, or KIS once the server adds it) */

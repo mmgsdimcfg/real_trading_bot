@@ -1,5 +1,12 @@
 /*
  * Update log
+ * - [2026-12-24] type=perf - (user 2026-12-24: tick charts slow to appear) 'market:tickBars' answers from the app's r009 tick feed
+ *   (PriceService.tickFeed: the tick file read by byte offset into the bot's builder - no r016 Python start, no wait in the
+ *   market-data lane behind quotes) in the r017 answer shape; r016 `bars --kind tick` only when the feed fails (not for a code
+ *   without a tick file). tickWarm: every collected code of the host's today kept current in the background (5 s in KRX hours,
+ *   60 s otherwise, paused while the window is hidden), so a symbol switch is answered from memory. (agy review 1) the loop stops
+ *   on another connection of the same mode (session id) and while the window is hidden, ends with botQuit, runs every 10 s on the
+ *   remote host (SFTP), and only while a tick chart asked within 30 minutes (TickFeed.warm)
  * - [2026-12-22] type=fix - (Codex 2nd review P1) 'market:tickBars' gen = run mode + host generation + connection session id + r017
  *   src_gen: another SSH target in the same mode, or a tick file the host rebuilt from its first print, reloads the window's day
  * - [2026-12-22] type=feat - (HtsH chart window tick mode) 'market:tickBars': the bot's N-tick bars of today's g011 tick file through
@@ -1024,6 +1031,21 @@ ipcMain.handle('market:tickBars', async (_e, req: { code?: unknown; date?: unkno
   const g = hostGen;
   const client = activeClient();
   const sid = client.sessionId(); // (Codex 2 P1) the SSH session (number + target) / local paths - another SSH target in one mode
+  // [2026-12-24] the app's own r009 builder over the tick file first (same bars as r017, tests/bot/r009Ticks.test.ts)
+  const feedMode = mode;
+  try {
+    const fb = await pricesFor(feedMode).tickFeed.bars(date, code, ticks);
+    if (g !== hostGen || activeClient() !== client || client.sessionId() !== sid) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
+    if (fb.ok) {
+      const cut = since ? kstIsoMs(since) : -Infinity;
+      const rows = fb.bars.filter((b) => b.t >= cut).map((b) => [kstIso(b.t), b.o, b.h, b.l, b.c, b.v, kstIso(b.t2 ?? b.t), b.bad ? 1 : 0]);
+      const data = { ok: true, kind: 'tick', code, date, source: 'app r009', ticks, columns: ['t', 'o', 'h', 'l', 'c', 'v', 't2', 'bad'], bars: rows, count: rows.length };
+      return { ok: true, data, gen: `app:${feedMode}:${g}:${sid}:${fb.gen}` };
+    }
+    if (fb.noFile) return { ok: false, error: 'tick collector file not found', noFile: true };
+  } catch {
+    /* the feed failed: the host's r016 below */
+  }
   try {
     const args = ['bars', '--kind', 'tick', '--ticks', String(ticks), '--code', code, '--date', date, ...(since ? ['--since-ts', since] : [])];
     // the market-data lane is serial (bot charts / quotes too): queue + run end 30 s after the ask (the window asks again).
@@ -1042,6 +1064,44 @@ ipcMain.handle('market:tickBars', async (_e, req: { code?: unknown; date?: unkno
     return { ok: false, error: errMsg(e) };
   }
 });
+const KST_MS = 9 * 3600000;
+/** epoch ms -> "YYYY-MM-DDTHH:MM:SS" KST (r017 bar times) */
+const kstIso = (t: number) => new Date(t + KST_MS).toISOString().slice(0, 19);
+/** "YYYY-MM-DDTHH:MM:SS" KST -> epoch ms (checked by the caller's pattern) */
+const kstIsoMs = (s: string) => Date.parse(`${s}Z`) - KST_MS;
+
+// [2026-12-24] background: today's tick files into the app's r009 builders (the hot tick sizes), so a chart switch finds them built
+const TICK_WARM_LIVE_MS = 5000;
+const TICK_WARM_REMOTE_MS = 10000;
+const TICK_WARM_IDLE_MS = 60000;
+let tickWarmGen = 0;
+function tickWarmMs(): number {
+  const d = new Date(Date.now() + KST_MS);
+  const dow = d.getUTCDay();
+  const hm = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const open = dow > 0 && dow < 6 && hm >= 8 * 60 + 30 && hm < 15 * 60 + 40;
+  return !open ? TICK_WARM_IDLE_MS : mode === 'remote' ? TICK_WARM_REMOTE_MS : TICK_WARM_LIVE_MS;
+}
+function tickWarm(): void {
+  const my = ++tickWarmGen;
+  const next = () => {
+    if (my === tickWarmGen) setTimeout(tickWarm, tickWarmMs());
+  };
+  const day = status.serverDate;
+  if (!files.connected || !day || !windowVisible()) return next();
+  const g = hostGen;
+  const m = mode;
+  const client = activeClient();
+  const sid = client.sessionId();
+  const stopped = () =>
+    g !== hostGen || m !== mode || !files.connected || activeClient() !== client || client.sessionId() !== sid || !windowVisible();
+  void pricesFor(m)
+    .tickFeed.warm(day, stopped)
+    .catch(() => 0)
+    .finally(next);
+}
+setTimeout(tickWarm, 3000);
+
 ipcMain.handle('timeline:get', async (_e, code: string) => (session ? session.timeline(code) : { events: [], trades: [] }));
 ipcMain.handle('replay:cursor', async (_e, ts: number | null) => {
   const cur = session;
@@ -1101,6 +1161,7 @@ app.on('will-quit', killAllProxyChildren);
 
 /** the window closed: stop polling, the scheduler, the session and SSH */
 export function botQuit(): void {
+  tickWarmGen++; // [2026-12-24] no further tick-feed warm-up
   control.stopPolling();
   scheduler.stop();
   sharedSched.release();

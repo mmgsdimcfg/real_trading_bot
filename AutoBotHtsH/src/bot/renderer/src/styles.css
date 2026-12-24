@@ -921,6 +921,9 @@ details.adv .actions { margin: 8px 0; }
 .pc-up.vol, .pc-dn.vol { opacity: 0.45; }
 .pc-up-line { stroke: var(--gain); stroke-width: 1; fill: none; }
 .pc-dn-line { stroke: var(--loss); stroke-width: 1; fill: none; }
+/* [2026-12-24] the bot's invalid tick bar (r009: prints missed across its boundary) */
+.pc-bad { fill: var(--text-3, #888); opacity: 0.55; stroke: none; }
+.pc-bad-line { stroke: var(--text-3, #888); stroke-width: 1; fill: none; opacity: 0.8; }
 .pc-today { fill: var(--accent); opacity: 0.1; }
 .pc-pos { stroke: var(--st-hold); stroke-dasharray: 6 4; stroke-width: 1; }
 /* [2026-11-30] a method holding's take-profit / stop-loss lines (timeline) */

@@ -16,6 +16,12 @@ Tick count vs volume: a "tick" is one execution print (count), CNTG_VOL is share
 aligned with the exchange tape; such bars carry gap_ticks > 0 and the momentum filter abstains on them.
 
 Update log:
+- [2026-12-24] type=docs owner=claude
+    summary: (사용자 결정 - HtsH 틱봉 앱 안 생성) AutoBotHtsH 가 이 TickBarBuilder / parse_tick_row 를 TS 로 옮겨 쓴다
+      (AutoBotHtsH/src/bot/shared/r009Ticks.ts, 타임라인 · 차트 창 틱봉). 봉 경계 / 무효 판정 / 행 해석을 바꾸면 그 파일도 같이 바꾸고
+      AutoBotHtsH tests/bot/r009Ticks.test.ts 의 r017 기대값(tests/bot/r009data/expected_r017.json)을 다시 만든다.
+    impact: 없음 (주석만)
+    compatibility: backward-compatible
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 결정 - VWAP / VRM 매수 판단 60틱봉) Tick.vwap (wghn_avrg_stck_prc), TickBar.vwap_end / acml_vol_end
       (봉 마지막 체결의 거래소 VWAP / 누적 거래량, r041 회전율 · VWAP 판정용). 기본값 있는 필드 추가만.

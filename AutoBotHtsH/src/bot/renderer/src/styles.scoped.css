@@ -914,6 +914,9 @@
 .bot-root .pc-up.vol, .bot-root .pc-dn.vol { opacity: 0.45; }
 .bot-root .pc-up-line { stroke: var(--gain); stroke-width: 1; fill: none; }
 .bot-root .pc-dn-line { stroke: var(--loss); stroke-width: 1; fill: none; }
+/* [2026-12-24] the bot's invalid tick bar (r009: prints missed across its boundary) */
+.bot-root .pc-bad { fill: var(--text-3, #888); opacity: 0.55; stroke: none; }
+.bot-root .pc-bad-line { stroke: var(--text-3, #888); stroke-width: 1; fill: none; opacity: 0.8; }
 .bot-root .pc-today { fill: var(--accent); opacity: 0.1; }
 .bot-root .pc-pos { stroke: var(--st-hold); stroke-dasharray: 6 4; stroke-width: 1; }
 /* [2026-11-30] a method holding's take-profit / stop-loss lines (timeline) */

@@ -3,6 +3,7 @@
  * - [2026-11-12] type=test - price service before the KRX open: a tick chart without a tick file shows the day's 1-minute bars, a
  *   minute chart of an NXT symbol gets the combined-market minutes of the hours KRX is closed (they win over KRX pre-open prints),
  *   an NXT symbol's tick chart with pre-open prints only falls back to minute bars, other symbols keep their ticks
+ *   ([2026-12-24] as the bot's r009 bars: the fixture's second print now has a cumulative volume that goes on)
  * - [2026-11-19] type=test - minutes outside the KRX regular session for EVERY symbol (r016 `bars --source kis-ext`): the KRX
  *   after-hours market of a KRX-only symbol (403870 HPSP), the CSAT-day session from the server's hours, a known KRX-only symbol
  *   is not asked before the open, an older server without kis-ext falls back to kis-un for NXT symbols
@@ -165,7 +166,10 @@ describe('price service before the KRX open', () => {
   });
 
   it('tick chart with pre-open prints only: minute bars for an NXT symbol, the prints for the others', async () => {
-    const files = { [tickPath]: [TICK_HEADER, tick('083001', 204000, 5, 'pre'), tick('083023', 204000, 3, 'pre')].join('\n') + '\n' };
+    // [2026-12-24] the timeline's tick bars are the bot's r009 bars: the second print's cumulative volume (acml_vol) goes on from the
+    // first (5 -> 8) - a print whose cumulative volume goes down is a late print the bot drops
+    const second = tick('083023', 204000, 3, 'pre').replace(',3,3,3,', ',3,8,3,');
+    const files = { [tickPath]: [TICK_HEADER, tick('083001', 204000, 5, 'pre'), second].join('\n') + '\n' };
     const s = r016({ auto: [row('08:00', 206500), row('08:01', 207500), row('08:02', 207000)] });
     const nxt = await new PriceService(host(files), () => '/root', () => s.client).get({ date: DATE, code: '010060', kind: 'tick', n: 1, nxt: true }, true);
     expect(nxt.bars).toHaveLength(3);
