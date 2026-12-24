@@ -27,6 +27,19 @@ describe('explainBlock', () => {
     expect(r[2].label).toBe('120틱봉 MA5가 MA20 아래');
   });
 
+  it('rule-60t: no usable 60-tick bars is one item with the 60t keys', () => {
+    const vv = (k: string) => (k === 'RULE_60T_BAR_STALE_SECONDS' ? 90 : SETTINGS[k]);
+    const [a] = explainBlock('TRIPLE_CROSS_T60_FRAME_bar_stale_135s', vv);
+    expect(a).toMatchObject({ actual: '마지막 60틱봉 135초 (2.3분) 전', limit: '≤ 90초', keys: ['RULE_BAR_BASIS', 'RULE_60T_BAR_STALE_SECONDS'] });
+    const [b] = explainBlock('TRIPLE_CROSS_T60_FRAME_no_tick:no_file', vv);
+    expect(b).toMatchObject({ actual: 'no_tick:no_file', limit: '판정 가능한 60틱봉' });
+    expect(b.label).toContain('60틱봉');
+    // a check judged on the 60-tick bars ("@t60") keeps its keys, its label says 60틱봉
+    const [c] = explainBlock('TRIPLE_CROSS_1MIN_LIVE_DROP_0.55%_GT_0.40%@t60', v);
+    expect(c).toMatchObject({ actual: '0.55%', keys: ['HYBRID_1MIN_TRIGGER_LIVE_DROP_MAX_PCT'] });
+    expect(c.label).toContain('60틱봉');
+  });
+
   it('reads comparison reasons and maps them to their keys', () => {
     const [a] = explainBlock('TRIPLE_CROSS_1MIN_LIVE_DROP_0.55%_GT_0.40%', v);
     expect(a).toMatchObject({ actual: '0.55%', limit: '≤ 0.4%', keys: ['HYBRID_1MIN_TRIGGER_LIVE_DROP_MAX_PCT'] });

@@ -132,6 +132,13 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
   order-book query (_025) are API calls: they run only when reached, in this order.
 
 Update log (append only):
+- [2026-12-25] type=fix owner=claude
+    summary: (rule-60t-on, agy 검토 P3) 60틱으로 판정해 통과한 트리거 사유(trigger_reason -> buy_reason)에도 "@t60" (앱이 60틱봉 으로
+      표시; 사유 문자열로 판정하는 코드 없음). _020 Edge AI 메타 필터는 60틱 트리거면 trigger_info 를 넘기지 않음 (1분 모델 피처
+      trig_bars_since_cross 가 60틱봉 개수가 되던 것 -> r011 이 1분 프레임으로 다시 계산; 20번은 기본 꺼짐). 9번 조건
+      related_defines 에 RULE_BAR_BASIS / RULE_60T_BAR_STALE_SECONDS.
+    impact: 기록 / 표시만 (판정 무변경). _020 은 켰을 때만 영향
+    compatibility: backward-compatible
 - [2026-12-25] type=feat owner=claude
     summary: (사용자 12-23 "규칙 60틱으로 전체 수정한다", 12-25 진행) rule-60t - r001 RULE_BAR_BASIS "60t" 이면 triple 모드 _009 가 1분봉
       대신 그날 완성 60틱봉(r041 frames + 전일 60틱 워밍업 지표, _load_entry_frame_60t)을 _008 에 넘긴다: MA5 > MA20 상태 / 크로스
@@ -1137,7 +1144,9 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
         last_1min_label=frame_1min.index[-1], last_3min_label=ctx.bar_time, basis=trigger_info["basis"],
     )
     ctx.triple_cross = True
-    ctx.trigger_reason = guard_reason
+    # [2026-12-25] (rule-60t, agy P3) a pass judged on the 60-tick bars carries "@t60" too (buy_reason / [BUY EXEC] / trade records:
+    # the app shows 60틱봉 for it) - no code reads the reason text for a decision
+    ctx.trigger_reason = f"{guard_reason}{_basis_tag(ctx)}"
     ctx.trigger_info = trigger_info
     return True
 
@@ -1500,9 +1509,12 @@ def _020_edge_ai_meta_filter(ctx: BuyContext) -> bool:
             ctx.day_open, ctx.day_vwap = ctx.services.fetch_day_ref_prices(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
         frame_1min = ctx.services.get_frame_1min(ctx.code, ctx.current_dt, ctx.nxt_tradeable)
         mkt_feats, crash_gap, crash_bonus = _edge_market_features(ctx)
+        # [2026-12-25] (rule-60t, agy P3) the meta model was trained on 1-minute trigger features: a trigger judged on the 60-tick
+        # bars passes no trigger_info (its bars_since_cross counts 60-tick bars) - r011 then derives them from frame_1min
+        trig_info = None if getattr(ctx, "rule_basis", "1m") == "60t" else ctx.trigger_info
         decision = _edge_ai_gate(ctx.config).evaluate(
             ctx.code, ctx.current_dt, float(ctx.price), frame_1min, ctx.prev_close, ctx.day_open, ctx.day_vwap,
-            trigger_info=ctx.trigger_info, market_feats=mkt_feats,
+            trigger_info=trig_info, market_feats=mkt_feats,
             crash_open_gap_pct=crash_gap, crash_open_min_prob_bonus=crash_bonus,
         )
     except Exception as exc:
@@ -2030,7 +2042,9 @@ BUY_CONDITIONS: tuple[BuyCondition, ...] = (
                   "TRIPLE_1MIN_BELOW_TURN_PASS", "TRIPLE_1MIN_BELOW_TURN_LOOKBACK_BARS",
                   "TRIPLE_BELOW_TURN_REQUIRE_ABOVE_MID",
                   # [2026-11-17] keys the trigger reads that were not listed (not editable from the app)
-                  "ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD", "HYBRID_1MIN_ALLOW_CONTINUATION_ENTRY", "UPTREND_CONT_SLOPE_MIN_PCT"),
+                  "ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD", "HYBRID_1MIN_ALLOW_CONTINUATION_ENTRY", "UPTREND_CONT_SLOPE_MIN_PCT",
+                  # [2026-12-25] (rule-60t, agy P3) the bars of the triple trigger and their staleness limit
+                  "RULE_BAR_BASIS", "RULE_60T_BAR_STALE_SECONDS"),
                  _009_hybrid_1min_trigger),
     _COND_010,
     BuyCondition(11, "_011_context_frame_ready", "CONTEXT", "3분봉 컨텍스트 준비",

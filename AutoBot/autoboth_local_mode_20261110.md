@@ -834,6 +834,8 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     트리거의 1분봉 판정(MA5 > MA20 상태 · 하락 후 상승 전환 · 캔들 / BB 중심선 추격 가드 · 실시간 가드)을 60틱봉으로 하고, 그 판정의
     [REJECT] 사유 끝에 `@t60` (코드는 같음, 앱은 1분봉 -> 60틱봉 으로 표시), 60틱봉을 못 쓰면 `TRIPLE_CROSS_T60_FRAME_<사유>`.
     TRIGGER_AGE 기록 `basis`. 12-25 27일 재생에서 60틱 쪽이 건당 -0.31 -> -0.43% 로 나빠 기본 "1m".
+    [2026-12-25] (rule-60t-on, agy P2 / P3) 사용자 결정으로 노트북 live_overrides `RULE_BAR_BASIS` "60t". `set` 검사: `RULE_BAR_BASIS` 는
+    "1m" / "60t" 만, `RULE_60T_BAR_STALE_SECONDS` 는 10 ~ 600 (그 밖 = rejected). 60틱으로 통과한 트리거 사유(buy_reason)에도 `@t60`.
   - `auto: true` 이면 장 마감 작업의 `watchlist apply --date D` 가 picks 복사 대신 이 구성을 적용한다(기본 false = 기존 동작).
     `watchlist_vs_picks` 의 `applied` 는 구성 적용 시 "picks 가 모두 감시목록에 있음"으로 판정(`composed: true`).
   - [2026-11-30] 구성 방식 `mode`: `"split"`(기본, 설정에 mode 가 없던 것도 split) | `"ranking"`(위 방식). split = 매매 방식별로 겹치지

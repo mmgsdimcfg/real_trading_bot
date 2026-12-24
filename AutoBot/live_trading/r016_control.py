@@ -53,6 +53,10 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-25] type=fix owner=claude
+    summary: (rule-60t-on, agy 검토 P2) set 검사 - r001 RULE_BAR_BASIS 는 "1m" / "60t" 만 (VWAP / VRM / Edge 와 같은 BAR_BASES; 오타가
+      저장돼 r005 에서 조용히 "1m" 으로 돌던 것), RULE_60T_BAR_STALE_SECONDS 는 10 ~ 600 초 (VRM_BAR_STALE_SECONDS 와 같은 범위).
+    impact: 잘못된 값만 거부 (저장된 "60t" 와 기본값은 그대로)
 - [2026-12-24] type=feat owner=claude
     summary: (사용자 2026-12-24 "설정위치 값 앱에서 설정 가능하도록", edge-entry-window) validate_edge_entry_window - r001
       EDGE_ENTRY_START / EDGE_ENTRY_END ("HHMM") 는 09:05 ~ 15:20 안, 시작 < 끝 (저장될 값 기준) 이어야 저장. 범위는 r022 ENTRY_WINDOW_RANGE.
@@ -1043,6 +1047,8 @@ STRATEGY_CONTROL_RANGES = {
     "EDGE_EXIT_HORIZON_MIN": (0, 720),
     "VWAP_ADAPTIVE_TIME_STOP_MIN": (0, 720),   # [2026-12-18] 0 = off
     "VWAP_ADAPTIVE_MAX_HOLD_MIN": (0, 720),
+    # [2026-12-25] (rule-60t, agy P2) the newest completed 60-tick bar older than this = no rule buy (VRM_BAR_STALE_SECONDS range)
+    "RULE_60T_BAR_STALE_SECONDS": (10, 600),
 }
 for _prefix in ("RULE", "EDGE", "VWAP"):
     for _step in (1, 2, 3):
@@ -1064,6 +1070,9 @@ def validate_strategy_settings(accepted: dict, overrides: dict) -> dict:
         v = accepted[key]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
             rejected[key] = f"out of range ({lo:,}..{hi:,})"
+    # [2026-12-25] (rule-60t, agy P2) r005 rule_bar_basis reads anything else as "1m": refuse it instead of storing it silently
+    if "RULE_BAR_BASIS" in accepted and hasattr(r001, "RULE_BAR_BASIS") and accepted["RULE_BAR_BASIS"] not in BAR_BASES:
+        rejected["RULE_BAR_BASIS"] = "'1m' or '60t'"
     for strat in ("rule", "edge", "vwap"):
         keys = r001.adaptive_exit_keys(strat)
         if not any(k in accepted and k not in rejected for k in keys.values()):

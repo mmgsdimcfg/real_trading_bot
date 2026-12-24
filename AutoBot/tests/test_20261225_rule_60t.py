@@ -95,9 +95,9 @@ class Rule60t(unittest.TestCase):
             self.assertFalse(r005._009_hybrid_1min_trigger(ctx))
         self.assertEqual(self.rejects, ["TRIPLE_CROSS_T60_FRAME_error_RuntimeError"])
 
-    def test_1m_basis_and_legacy_mode_keep_the_1min_frame(self):
+    def test_1m_basis_keeps_the_1min_frame(self):
         m1 = tick_frame(30, NOW - timedelta(seconds=30), step_s=60.0)
-        for basis, mode in (("1m", "triple"), ("bogus", "triple")):
+        for basis in ("1m", "bogus"):
             self.seen.clear()
             ctx = ctx_of()
             with mock.patch.dict(r005.__dict__, {"RULE_BAR_BASIS": basis}), \
@@ -111,9 +111,125 @@ class Rule60t(unittest.TestCase):
         with mock.patch.dict(r005.__dict__, {"RULE_BAR_BASIS": " 60T "}):
             self.assertEqual(r005.rule_bar_basis(), "60t")
 
+    def test_legacy_mode_with_the_60t_basis_stays_on_the_1min_path(self):
+        # [2026-12-25] (agy P2) the 60-tick frame is for the triple trigger only: legacy reads the 1-minute frame, never r041
+        ctx = ctx_of()
+        with mock.patch.object(r005, "ENTRY_TRIGGER_MODE", "legacy"), \
+                mock.patch.dict(r005.__dict__, {"RULE_BAR_BASIS": "60t"}), \
+                mock.patch.object(r005, "_load_entry_frame_1min", return_value=None) as m1, \
+                mock.patch.object(r041, "frames", side_effect=AssertionError("60t read")):
+            self.assertFalse(r005._009_hybrid_1min_trigger(ctx))
+        m1.assert_called_once()
+        self.assertEqual(ctx.rule_basis, "1m")
+        self.assertEqual(self.seen, [])
+
     def test_r001_default(self):
         import r001_define_config as r001
         self.assertEqual((r001.RULE_BAR_BASIS, r001.RULE_60T_BAR_STALE_SECONDS), ("1m", 90.0))   # off: the 12-25 replay was worse
+
+
+def bars(closes, opens, end: datetime, step_s: float) -> pd.DataFrame:
+    n = len(closes)
+    idx = pd.DatetimeIndex([pd.Timestamp(end - timedelta(seconds=step_s * (n - 1 - i))) for i in range(n)])
+    return pd.DataFrame({"open": opens, "high": [max(o, c) + 2 for o, c in zip(opens, closes)],
+                         "low": [min(o, c) - 2 for o, c in zip(opens, closes)], "close": closes, "volume": [600.0] * n,
+                         "vwap": closes, "acml_vol": [1000.0 * (i + 1) for i in range(n)], "invalid": [False] * n}, index=idx)
+
+
+WARM = bars([10_000.0] * 40, [10_000.0] * 40, datetime(2026, 12, 24, 15, 19), 30.0)
+
+
+def turn_up_day() -> pd.DataFrame:
+    """30 bars of 20 s: 25 falling bars, then 5 rising ones - 60t MA5 crosses MA20 on the last bar (MA5 9,940 > MA20 9,934)"""
+    closes = [10_000.0 - 4 * i for i in range(25)] + [9_904.0 + 12 * k for k in range(1, 6)]
+    opens = [c + 2 for c in closes[:25]] + [c - 6 for c in closes[25:]]
+    return bars(closes, opens, NOW - timedelta(seconds=5), 20.0)
+
+
+class Rule60tRealTrigger(unittest.TestCase):
+    """[2026-12-25] (agy P2) the real _008 / r002 trigger and guards on a 60-tick frame (no _008 mock)"""
+
+    def setUp(self):
+        for p in (mock.patch.object(r005, "ENTRY_TRIGGER_MODE", "triple"),
+                  mock.patch.object(r005, "_steps_text", lambda ctx, **kw: ""),
+                  mock.patch.object(r005, "TRIPLE_1MIN_CONDITION", "above"),
+                  mock.patch.object(r005, "TRIPLE_TICK_CONDITION", "any"),
+                  mock.patch.object(r005, "TRIPLE_1MIN_ABOVE_MAX_AGE_SECONDS", 900.0),
+                  mock.patch.dict(r005.__dict__, {"RULE_BAR_BASIS": "60t", "RULE_60T_BAR_STALE_SECONDS": 90.0})):
+            p.start()
+        self.addCleanup(mock.patch.stopall)
+        r005._TRIGGER_AGE_SEEN.clear()
+
+    def _run(self, day, price):
+        from r013_tick_trigger import TickCross, TickTriggerResult
+        crosses = {n: TickCross(True, f"TICK{n}_MA5_MA15_GOLDEN_CROSS", n, cross_time=NOW - timedelta(seconds=10))
+                   for n in (60, 120)}
+        tick = TickTriggerResult(True, "TICK60_MA5_MA15", "", NOW - timedelta(seconds=10), crosses)
+        logs, recs = [], []
+        services = SimpleNamespace(get_frame_1min=mock.Mock(side_effect=AssertionError("1-minute fetch")),
+                                   format_reject_detail=lambda reason, *a, **k: reason, log=logs.append,
+                                   record_gate_decision=recs.append, tick_trigger=lambda code, dt: tick)
+        frame3 = pd.DataFrame({"close": [1.0, 1.0], "BB_MIDDLE": [float("nan")] * 2},
+                              index=pd.date_range("2026-12-26 09:54", periods=2, freq="3min"))
+        ctx = SimpleNamespace(
+            code="005930", norm_code="005930", symbol_label="005930_TEST", price=price, current_dt=NOW, nxt_tradeable=True,
+            services=services, state=SimpleNamespace(buy_trigger_age_state={}, buy_confirm_state={"005930": {"count": 1}},
+                                                     tick_nofile_logged=set()),
+            buy_frame=frame3, prev_bar=frame3.iloc[-2], cross_info={}, bar_time=pd.Timestamp("2026-12-26 09:57"),
+            trigger_flag="", steps_text="", trigger_reason="", trigger_info=None, triple_cross=False, bypassed_gates=[],
+            rule_basis="1m")
+        ctx.log = logs.append
+        with mock.patch.object(r041, "frames", return_value=(day, WARM, "")):
+            ok = r005._009_hybrid_1min_trigger(ctx)
+        return ok, ctx, logs, recs
+
+    def test_pass_on_the_60t_cross_is_marked_and_recorded(self):
+        day = turn_up_day()
+        ok, ctx, logs, recs = self._run(day, float(day["close"].iloc[-1]))
+        self.assertTrue(ok, logs)
+        self.assertTrue(ctx.triple_cross)
+        self.assertEqual(ctx.rule_basis, "60t")
+        self.assertTrue(ctx.trigger_reason.startswith("TRIPLE_CROSS_1MIN_MA5_ABOVE_MA20"), ctx.trigger_reason)
+        self.assertTrue(ctx.trigger_reason.endswith("@t60"), ctx.trigger_reason)       # agy P3: the pass carries the mark too
+        self.assertEqual((ctx.trigger_info["basis"], ctx.trigger_info["cross_bar_time"]), ("60t", day.index[-1]))
+        self.assertEqual(ctx.trigger_info["bars_since_cross"], 0)
+        self.assertEqual([(r["result"], r.get("basis")) for r in recs], [("TRIPLE_CROSS_PASS", "60t")])
+        ctx.services.get_frame_1min.assert_not_called()
+        self.assertIn("005930", ctx.state.buy_confirm_state)       # a pass leaves the 2-poll confirm state to _022
+
+    def test_live_price_drop_on_the_60t_bars_is_a_marked_reject(self):
+        day = turn_up_day()
+        ok, ctx, logs, _ = self._run(day, float(day["close"].iloc[-1]) * 0.994)      # -0.6 % vs the last 60t close (cap 0.4)
+        self.assertFalse(ok)
+        self.assertFalse(ctx.triple_cross)
+        reject = logs[-1].split(" | ")[1]        # "[REJECT] label | reason | MAVAL ..."
+        self.assertTrue(reject.startswith("TRIPLE_CROSS_") and reject.endswith("@t60"), reject)
+        self.assertRegex(reject, r"LIVE_DROP|LIVE_BELOW_BB_MID")
+        self.assertNotIn("005930", ctx.state.buy_confirm_state)
+
+    def test_an_old_60t_above_state_is_too_old(self):
+        # rising from the first day bar on 60 s bars: the 60t MA5 > MA20 state started ~28 min ago (> 900 s)
+        closes = [10_000.0 + 3 * i for i in range(30)]
+        day = bars(closes, [c - 1 for c in closes], NOW - timedelta(seconds=5), 60.0)
+        ok, ctx, logs, _ = self._run(day, closes[-1])
+        self.assertFalse(ok)
+        reject = logs[-1].split(" | ")[1]        # "[REJECT] label | reason | MAVAL ..."
+        self.assertIn("1MIN_MA5_MA20_ABOVE_TOO_OLD_", reject)
+        self.assertTrue(reject.endswith("@t60"), reject)
+
+
+class Rule60tControl(unittest.TestCase):
+    """[2026-12-25] (agy P2) r016 set refuses a basis r005 would read as "1m" and a staleness limit out of 10..600 s"""
+
+    def test_set_checks(self):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            import r016_control as r016
+        bad = r016.validate_strategy_settings({"RULE_BAR_BASIS": "60tick", "RULE_60T_BAR_STALE_SECONDS": 5.0}, {})
+        self.assertEqual(set(bad), {"RULE_BAR_BASIS", "RULE_60T_BAR_STALE_SECONDS"})
+        self.assertEqual(r016.validate_strategy_settings({"RULE_BAR_BASIS": "60t", "RULE_60T_BAR_STALE_SECONDS": 120.0}, {}), {})
+        self.assertEqual(r016.validate_strategy_settings({"RULE_BAR_BASIS": "1m"}, {}), {})
 
 
 if __name__ == "__main__":
