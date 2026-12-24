@@ -13,6 +13,7 @@
  *   Rules added for the 3-minute ATR floor, the liquidity floors (LOW_VOL_MA_ABS / LOW_ABS_VOLUME + turnover alternative), the
  *   Edge AI probability and the aux sell score
  */
+import { as60t, splitBasis } from './reasonKo';
 
 /** one failed check of a reject reason */
 export interface BlockItem {
@@ -209,6 +210,10 @@ function parts(reason: string): string[] {
  * current value equals the written limit.
  */
 export function explainBlock(reason: string, valueOf: ValueOf, candidates: string[] = [], raw = ''): BlockItem[] {
+  // [2026-12-25] rule-60t: "...@t60" = judged on the 60-tick bars (same codes, 60틱봉 in the labels)
+  const [r0, t60a] = splitBasis(reason || '');
+  const [raw0, t60b] = splitBasis(raw || '');
+  if (t60a || t60b) return explainBlock(r0, valueOf, candidates, raw0).map((it) => ({ ...it, label: as60t(it.label) }));
   const out: BlockItem[] = [];
   const ma = parseMaValues(raw);
   for (const code of parts(fullReason(reason || '', raw))) {

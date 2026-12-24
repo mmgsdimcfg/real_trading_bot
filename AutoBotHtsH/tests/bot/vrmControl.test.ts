@@ -23,7 +23,7 @@ const server = {
   },
 };
 const valsOf = (o: Partial<Record<VrmField, string>>) => {
-  const base: Record<VrmField, string> = { gapMin: '-0.15', gapMax: '1.5', rsiMin: '55', rsiMax: '75', start: '09:05', end: '14:30', cooldown: '30', maxBuys: '2', stale: '90' };
+  const base: Record<VrmField, string> = { gapMin: '-0.15', gapMax: '1.5', rsiMin: '55', rsiMax: '75', start: '09:05', end: '14:30', cooldown: '30', maxBuys: '2', stale: '90', spreadMax: '0', wickMax: '0' };
   const t = { ...base, ...o };
   return Object.fromEntries(VRM_FIELDS.map((f) => [f, vrmInput(f, t[f])])) as Record<VrmField, number | string | null>;
 };
@@ -67,6 +67,22 @@ describe('VWAP 회복 모멘텀 control card', () => {
     expect(vrmSame('rsiMax', '75', '75.0')).toBe(true);
     expect(vrmSame('start', '09:05', '0905')).toBe(true);
     expect(vrmSame('cooldown', '', '0')).toBe(false);
+  });
+  it('[2026-12-25] VRM E7 caps: an older server without the keys reads them as 0 (off), a newer one by value', () => {
+    const old = parseVrm(server)!;
+    expect(old.fields.spreadMax).toEqual({ effective: '0', running: null, pending: false, absent: true });
+    expect(vrmChanges(old, valsOf({ spreadMax: '0.2' }))).toEqual({}); // (agy P3) never sent to an older server
+    const st = parseVrm({ values: { ...server.values, VRM_MAX_SPREAD_PCT: v(0.15, 0.15), VRM_MAX_UPPER_WICK: v(0.35, null, true) } })!;
+    expect(st.fields.spreadMax.effective).toBe('0.15');
+    expect(vrmPendingFields(st)).toEqual(['wickMax']);
+    expect(vrmChanges(st, valsOf({ spreadMax: '0.15', wickMax: '0.2' }))).toEqual({ VRM_MAX_UPPER_WICK: 0.2 });
+    expect(vrmInput('spreadMax', '5.1')).toBeNull();
+    expect(vrmInput('wickMax', '1.2')).toBeNull();
+    expect(vrmShow('spreadMax', '0.15')).toBe('0.15%');
+    expect(VRM_ALL_KEYS).toContain('VRM_MAX_SPREAD_PCT');
+    expect(PAPER_STAGE_KO.wide_spread).toBeTruthy();
+    expect(stageRowOf('vrm', { stage: 'upper_wick' })).toBe('quality');
+    expect(stageRowOf('vrm', { stage: 'no_quote' })).toBe('quality');
   });
   it('(Codex card review 2) a tiny server number in e-notation reads back as valid', () => {
     expect(vrmInput('gapMin', '1e-7')).toBe(1e-7);

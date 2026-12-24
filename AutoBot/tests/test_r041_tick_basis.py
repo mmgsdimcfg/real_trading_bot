@@ -191,6 +191,13 @@ class FeedRead(unittest.TestCase):
                 self.assertLessEqual(judged, pd.Timestamp(early))
                 self.assertGreater(known, pd.Timestamp(early))
                 # stale feed (no print for > 120 s) / no file
+                # [2026-12-25] (VRM E7) the newest print read so far: ask = price + 10, bid = price (write_ticks / _row)
+                q = r041.last_quote("000001", now, cfg)
+                self.assertEqual(q["ask"] - q["bid"], 10.0)
+                self.assertEqual(q["price"], q["bid"])
+                self.assertAlmostEqual(q["age"], (now - datetime(2026, 12, 22, 9, 25, 4)).total_seconds())
+                self.assertEqual(r041.last_quote("000002", now, cfg), {})
+                self.assertEqual(r041.last_quote("000001", now + timedelta(days=1), cfg), {})     # another day: no quote
                 self.assertTrue(r041.frames("000001", now + timedelta(seconds=300), 90.0, cfg)[2].startswith("no_tick:feed_stale"))
                 self.assertEqual(r041.frames("000002", now, 90.0, cfg)[2], "no_tick:no_file")
                 self.assertIsNone(r041.last_bar_time("000002", now, cfg))
@@ -267,6 +274,74 @@ class VrmTickPath(unittest.TestCase):
             self.assertNotIn("000001", r.positions)
             for f in self.out.glob("*"):
                 f.unlink()
+
+    def test_entry_quality_e7(self):
+        """[2026-12-25] (user, VRM E7) quote spread <= 0.15 % and the signal bar's upper wick <= 0.35, fail-closed"""
+        row = {"high": 10_100.0, "low": 10_000.0, "close": 10_080.0}          # wick 20 / 100 = 0.2
+        good = {"ask": 10_090.0, "bid": 10_080.0, "price": 10_080.0, "age": 2.0}   # spread 10 / 10080 = 0.099 %
+        self.assertEqual(r041.entry_quality(row, good, 0.15, 0.35, 90.0)[0], "")
+        st, f = r041.entry_quality(row, good, 0.15, 0.35, 90.0)
+        self.assertAlmostEqual(f["upper_wick"], 0.2)
+        self.assertAlmostEqual(f["spread_pct"], 0.0992, places=4)
+        self.assertEqual(r041.entry_quality(row, {**good, "ask": 10_100.0}, 0.15, 0.35, 90.0)[0], "wide_spread")  # 0.198 %
+        for bad in ({}, {**good, "ask": 0.0}, {**good, "bid": float("nan")}, {**good, "ask": 10_070.0}, {**good, "age": 91.0}):
+            self.assertEqual(r041.entry_quality(row, bad, 0.15, 0.35, 90.0)[0], "no_quote", bad)
+        self.assertEqual(r041.entry_quality(row, None, 0.15, 0.35, 90.0)[0], "no_quote")
+        self.assertEqual(r041.entry_quality(row, None, 0.0, 0.35, 90.0)[0], "")          # spread cap off: no quote needed
+        top = {"high": 10_100.0, "low": 10_000.0, "close": 10_050.0}           # wick 0.5
+        self.assertEqual(r041.entry_quality(top, good, 0.15, 0.35, 90.0)[0], "upper_wick")
+        self.assertEqual(r041.entry_quality(top, good, 0.15, 0.0, 90.0)[0], "")          # wick cap off
+        # a one-price bar: range < 1 tick -> divided by the tick (10 KRW at 10,000): wick 0
+        self.assertEqual(r041.upper_wick(10_000.0, 10_000.0, 10_000.0), 0.0)
+        self.assertAlmostEqual(r041.upper_wick(10_010.0, 10_000.0, 10_000.0), 1.0)
+        self.assertNotEqual(r041.upper_wick(float("nan"), 1.0, 1.0), r041.upper_wick(float("nan"), 1.0, 1.0))
+        self.assertEqual(r041.entry_quality({"high": float("nan"), "low": 1, "close": 1}, good, 0.0, 0.35, 90.0)[0], "upper_wick")
+        self.assertEqual(r041.krx_tick(1_999), 1.0)
+        self.assertEqual(r041.krx_tick(50_000), 100.0)
+
+    def test_e7_stages_in_the_tick_path(self):
+        """r038: the E7 step after the 60-tick context checks - blocked bars are no signal, a passing one buys with _SP / _WK"""
+        flat = r041.bars_to_frame([bar(self.now - timedelta(seconds=40 - i)) for i in range(30)])   # one-price bars: wick 0
+        quotes = {"ok": {"ask": 100.6, "bid": 100.5, "price": 100.5, "age": 1.0},   # spread 0.0995 %
+                  "wide": {"ask": 100.7, "bid": 100.5, "price": 100.5, "age": 1.0}, "none": {}}
+        for key, stage in (("wide", "wide_spread"), ("none", "no_quote"), ("ok", "bought")):
+            for f in self.out.glob("*"):
+                f.unlink()
+            r = self.runner(spread_max=0.15, wick_max=0.35)
+            self.frames_answer = (flat, None, "")
+            with mock.patch.object(r041, "last_quote", return_value=quotes[key]):
+                self.assertEqual(self.step(r, [(True, True)]), stage, key)
+            self.assertEqual("000001" in r.positions, stage == "bought")
+        recs = [json.loads(x) for x in (self.out / "vrm_paper_20261218.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertIn("_SP=0.100%_WK=0.00", recs[0]["trigger"])
+        # an upper-wick signal bar (high 101, low 100, close 100.5 -> 0.5)
+        for f in self.out.glob("*"):
+            f.unlink()
+        wick = flat.copy()
+        wick.iloc[-1, wick.columns.get_loc("high")] = 101.0
+        wick.iloc[-1, wick.columns.get_loc("low")] = 100.0
+        wick.iloc[-1, wick.columns.get_loc("close")] = 100.5
+        r = self.runner(spread_max=0.15, wick_max=0.35)
+        self.frames_answer = (wick, None, "")
+        with mock.patch.object(r041, "last_quote", return_value=quotes["ok"]):
+            self.assertEqual(self.step(r, [(True, True)]), "upper_wick")
+        # (agy P2) live: the quote is read at the wall clock (r.clock), not at the symbol turn's start
+        for f in self.out.glob("*"):
+            f.unlink()
+        r = self.runner(spread_max=0.15, wick_max=0.35)
+        wall = self.now + timedelta(seconds=7)
+        r.clock = lambda: wall
+        self.frames_answer = (flat, None, "")
+        with mock.patch.object(r041, "last_quote", return_value=quotes["ok"]) as lq:
+            self.step(r, [(True, True)])
+        self.assertEqual(lq.call_args[0][1], wall)
+        # off (the dataclass default): no quote asked
+        for f in self.out.glob("*"):
+            f.unlink()
+        r = self.runner()
+        self.frames_answer = (wick, None, "")
+        with mock.patch.object(r041, "last_quote", side_effect=AssertionError("asked")):
+            self.assertEqual(self.step(r, [(True, True)]), "bought")
 
     def test_no_transition_and_feed_problems(self):
         r = self.runner()
@@ -388,6 +463,11 @@ class R016Checks(unittest.TestCase):
         self.assertNotIn("VRM_BAR_BASIS", r016.validate_vrm({"VRM_BAR_BASIS": "1m"}, {}))
         self.assertIn("VRM_ABOVE_VWAP_MIN", r016.validate_vrm({"VRM_ABOVE_VWAP_MIN": 1.2}, {}))
         self.assertIn("VRM_TURNOVER_MIN_PCT", r016.validate_vrm({"VRM_TURNOVER_MIN_PCT": -0.1}, {}))
+        self.assertIn("VRM_MAX_SPREAD_PCT", r016.validate_vrm({"VRM_MAX_SPREAD_PCT": 5.1}, {}))       # [2026-12-25] E7
+        self.assertIn("VRM_MAX_UPPER_WICK", r016.validate_vrm({"VRM_MAX_UPPER_WICK": -0.1}, {}))
+        self.assertEqual(r016.validate_vrm({"VRM_MAX_SPREAD_PCT": 0.15, "VRM_MAX_UPPER_WICK": 0.35}, {}), {})
+        q = r038.VrmParams.from_config(SimpleNamespace(VRM_MAX_SPREAD_PCT=-1, VRM_MAX_UPPER_WICK=0.35))
+        self.assertEqual((q.spread_max, q.wick_max), (0.0, 0.35))
         self.assertEqual(r016.validate_vwap_live({"VWAP_BAR_BASIS": 60}, {}).get("VWAP_BAR_BASIS"), "'1m' or '60t'")
         self.assertIn("VWAP_TURNOVER_MIN_PCT", r016.validate_vwap_live({"VWAP_TURNOVER_MIN_PCT": 101.0}, {}))
         self.assertEqual(r016.validate_vwap_live({"VWAP_BAR_BASIS": "60t", "VWAP_TURNOVER_MIN_PCT": 0.25}, {}), {})

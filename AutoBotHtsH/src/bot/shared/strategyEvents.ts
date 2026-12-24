@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-25] type=feat - (user "VRM E7 실전 반영") vrm stage row 매수 품질: wide_spread / upper_wick / no_quote (server r041)
  * - [2026-12-23] type=feat - VWAP 60-tick live order stages (r003): order_late on 수량 · 가격 · 호가 확인, order_unknown
  *   (a lost broker answer, an order hold) on its own 'unknown' row (info) for vwap / edge
  * - [2026-12-22] type=feat - (user 2026-12-22) 60-tick basis of VWAP / VRM (server r041): stage rows 누적 회전율 / 60틱봉 데이터
@@ -296,6 +297,8 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
     { key: 'recheck', label: '주문 전 확인 (다음 봉 · 이미 쓴 신호 · VWAP 이격)', stages: ['gap_recheck', 'late', 'signal_used'] },
     { key: 'reentry', label: '재진입 제한 (봇 보유·주문 · 청산 후 대기 · 하루 횟수)', stages: ['held_elsewhere', 'cooldown', 'max_buys'] },
     // [2026-12-22] 60-tick basis (r038 _check_entry_tick): judged after the transition
+    // [2026-12-25] VRM E7: judged after the 60-tick conditions
+    { key: 'quality', label: '매수 품질 (호가 스프레드 · 신호봉 윗꼬리)', stages: ['wide_spread', 'upper_wick', 'no_quote'] },
     { key: 'tick60', label: '60틱 조건 (VWAP 기울기 · VWAP 위 체류 · 회전율)', stages: ['vwap_falling', 'below_vwap_time', 'low_turnover', 'no_shares'] },
     { key: 'turn', label: '전환 (직전 봉 미충족)', stages: ['no_transition', 'no_prev'] },
     { key: 'cond', label: '필수 조건 (VWAP 이격 · MA · 구름 · RSI · MACD)', stages: ['vrm_fail'] },

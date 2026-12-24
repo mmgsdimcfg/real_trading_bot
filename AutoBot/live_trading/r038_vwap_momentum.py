@@ -51,8 +51,17 @@ signal belongs to the turn that made it: the next on_symbol of the symbol drops 
 exchange's), the transition against the 60-tick bar before, then VWAP slope over 30 minutes > VRM_VWAP_SLOPE_MIN_PCT, time above
 the VWAP in the last 30 minutes >= VRM_ABOVE_VWAP_MIN and cumulative turnover >= VRM_TURNOVER_MIN_PCT. Only the newest completed
 bar is judged (a newer bar ends the old signal). No tick file / stale feed / an invalid bar / no listed shares = no buy.
+[2026-12-25] entry quality "E7" (60-tick basis only, r041 entry_quality): the newest received print's quote spread
+(ask1 - bid1) / price x 100 <= VRM_MAX_SPREAD_PCT and the signal bar's upper wick (high - close) / max(high - low, 1 tick)
+<= VRM_MAX_UPPER_WICK; no quote / a quote older than VRM_BAR_STALE_SECONDS = no buy (stages no_quote / wide_spread / upper_wick).
 
 Update log:
+- [2026-12-25] type=feat owner=claude
+    summary: (사용자 "VRM E7 실전 반영", 연구 entry-split-stop-60t-20261224: 27일 60틱 재생 뒤 14일(H2) 손익 +52%, 건당 -0.32 -> -0.19%)
+      60틱 판정 마지막 단계에 호가 스프레드 <= VRM_MAX_SPREAD_PCT (0.15%) + 신호봉 윗꼬리 <= VRM_MAX_UPPER_WICK (0.35).
+      호가 없음 / 오래됨 = 매수 안 함 (no_quote). 단계 wide_spread / upper_wick, 기록 spread_pct / upper_wick / quote_age.
+    impact: live (r003 재시작 후 VRM 60틱 신규 매수 판정) - 1분봉 기준 무변경
+    compatibility: backward-compatible (롤백: VRM_MAX_SPREAD_PCT 0 / VRM_MAX_UPPER_WICK 0)
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 결정, 그림자 장부 없이 바로 실전) VRM_BAR_BASIS "60t" - 60틱 완성봉 판정 (_on_symbol / _check_entry_tick) +
       VWAP 기울기 / VWAP 위 체류 / 회전율 단계 (vwap_falling / below_vwap_time / low_turnover / no_shares / no_tick ...).
@@ -165,6 +174,9 @@ class VrmParams:
     slope_min: float = 0.0          # VWAP slope over 30 minutes (%) must be above this
     above_min: float = 0.8          # share of the last 30 minutes above the VWAP (0..1)
     turnover_min: float = 0.25      # cumulative turnover (% of listed shares)
+    # [2026-12-25] (user, VRM E7) 60-tick basis only; 0 = off. The dataclass defaults stay off (tests, replays); r001 0.15 / 0.35
+    spread_max: float = 0.0         # quote spread (ask1 - bid1) / price x 100 at the judgement must be <= this
+    wick_max: float = 0.0           # the signal bar's upper wick (high - close) / max(high - low, 1 tick) must be <= this
 
     @classmethod
     def from_config(cls, cfg) -> "VrmParams":
@@ -185,7 +197,9 @@ class VrmParams:
                    bar_basis=r041.basis_of(cfg, "VRM_BAR_BASIS"),
                    slope_min=g("VRM_VWAP_SLOPE_MIN_PCT", d.slope_min),
                    above_min=min(1.0, max(0.0, g("VRM_ABOVE_VWAP_MIN", d.above_min))),
-                   turnover_min=max(0.0, g("VRM_TURNOVER_MIN_PCT", d.turnover_min)))
+                   turnover_min=max(0.0, g("VRM_TURNOVER_MIN_PCT", d.turnover_min)),
+                   spread_max=max(0.0, g("VRM_MAX_SPREAD_PCT", d.spread_max)),
+                   wick_max=max(0.0, g("VRM_MAX_UPPER_WICK", d.wick_max)))
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
@@ -1114,8 +1128,28 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
         if stage:
             self._stage(code, stage)
             return
-        self._signal_bar(code, name, now, price, group, "regular", bar_end, age, v, info,
-                         reason_tail=f"_T60_TO={turn:.2f}%_SL={slope:+.3f}%_AB={above:.2f}")
+        tail = f"_T60_TO={turn:.2f}%_SL={slope:+.3f}%_AB={above:.2f}"
+        if p.spread_max > 0 or p.wick_max > 0:
+            # [2026-12-25] (user, VRM E7) quote spread + the signal bar's upper wick, fail-closed (r041 entry_quality)
+            # (agy P2) the quote's age on the wall clock (self.clock, as _signal_bar's order-moment check): `now` is the symbol
+            # turn's start, earlier API calls of the turn would make a fresh print look like a future one; tests / replays: `now`
+            q_at = now
+            if self.clock is not None:
+                try:
+                    q_at = pd.Timestamp(self.clock()).to_pydatetime()
+                except Exception:
+                    q_at = now
+            quote = r041.last_quote(code, q_at) if p.spread_max > 0 else None
+            stage, q = r041.entry_quality(day.iloc[-1], quote, p.spread_max, p.wick_max, float(p.bar_stale_s))
+            info.update(q)
+            if stage:
+                self._stage(code, stage)
+                return
+            if "spread_pct" in q:
+                tail += f"_SP={q['spread_pct']:.3f}%"
+            if "upper_wick" in q:
+                tail += f"_WK={q['upper_wick']:.2f}"
+        self._signal_bar(code, name, now, price, group, "regular", bar_end, age, v, info, reason_tail=tail)
 
     # ---- [2026-12-20] live mode ----------------------------------------------------------------------------------------
     def _last_exit(self, code: str) -> pd.Timestamp | None:

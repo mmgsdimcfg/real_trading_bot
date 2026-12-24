@@ -822,6 +822,18 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     (0 = 끔): 스캔 종가(`_D_scan_all.md` price) 1틱 / 가격 % 가 값 이상인 자동 구성 종목은 VWAP (따라서 VRM) 목록에서 빠지고, 비는 틱
     칸은 규칙 / Edge AI 추가 종목 다음 순위의 상한 안 종목으로 채움 (row `src: "vwap"`). 항상 포함 · 종가 없는 종목은 유지, 항상 제외는
     채우지 않음. 구성 결과에 `vwap_tick_max` (%), `vwap_tick_over` (뺀 종목), `vwap_tick_fill` (채운 종목, 필터가 비운 틱 칸만; split 의 `vwap_fill` 숫자와 다름). VRM 항상 포함 종목(VWAP 밖)은 Edge AI 보다 먼저 틱 칸. split 구성은 g060 이 이미 거름.
+  - [2026-12-25] (사용자 "VRM E7 실전 반영") VRM 60틱 판정의 마지막 단계 매수 품질 - 새 r001 키 `VRM_MAX_SPREAD_PCT` (0..5, 기본 0.15,
+    0 = 끔: 틱 파일 마지막 수신 체결의 (매도1 - 매수1) / 체결가 x 100) / `VRM_MAX_UPPER_WICK` (0..1, 기본 0.35, 0 = 끔: 신호봉
+    (고가 - 종가) / max(고가 - 저가, 1호가)). 호가 없음 · `VRM_BAR_STALE_SECONDS` 보다 오래됨 = 매수 안 함. 판정 기록(strategy_eval_vrm)
+    새 단계 `wide_spread` / `upper_wick` / `no_quote`, 값 `spread_pct` / `upper_wick` / `quote_age`. 앱 VRM 카드 매수 조건값에 두 칸
+    (키가 없는 이전 서버 = 0 으로 읽음).
+  - [2026-12-25] (사용자 "규칙 매수 시각 기록") 규칙 매수 신호(9번)가 통과한 판정마다 `gate_decisions_<D>.jsonl` 에 `kind:
+    "RULE_TIME_SHADOW"` (같은 종목 · 결과 1분 1건): `result` approved | blocked, `reason` "<번호>:<함수>" (처음 막은 조건), `bucket`
+    pre | post, `would_block` (r001 `RULE_TIME_SHADOW_CUTOFF` "0940" 이후), `cutoff`, `session`. 기록만 (주문 영향 없음, "" = 끔).
+  - [2026-12-25] (rule-60t, 기본 꺼짐) r001 `RULE_BAR_BASIS` ("1m" 기본 | "60t") / `RULE_60T_BAR_STALE_SECONDS` (90). "60t" 이면 규칙 3중
+    트리거의 1분봉 판정(MA5 > MA20 상태 · 하락 후 상승 전환 · 캔들 / BB 중심선 추격 가드 · 실시간 가드)을 60틱봉으로 하고, 그 판정의
+    [REJECT] 사유 끝에 `@t60` (코드는 같음, 앱은 1분봉 -> 60틱봉 으로 표시), 60틱봉을 못 쓰면 `TRIPLE_CROSS_T60_FRAME_<사유>`.
+    TRIGGER_AGE 기록 `basis`. 12-25 27일 재생에서 60틱 쪽이 건당 -0.31 -> -0.43% 로 나빠 기본 "1m".
   - `auto: true` 이면 장 마감 작업의 `watchlist apply --date D` 가 picks 복사 대신 이 구성을 적용한다(기본 false = 기존 동작).
     `watchlist_vs_picks` 의 `applied` 는 구성 적용 시 "picks 가 모두 감시목록에 있음"으로 판정(`composed: true`).
   - [2026-11-30] 구성 방식 `mode`: `"split"`(기본, 설정에 mode 가 없던 것도 split) | `"ranking"`(위 방식). split = 매매 방식별로 겹치지

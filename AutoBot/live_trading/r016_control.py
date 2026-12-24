@@ -906,6 +906,9 @@ VRM_RANGES = {
     "VRM_VWAP_SLOPE_MIN_PCT": (-5.0, 5.0),
     "VRM_ABOVE_VWAP_MIN": (0.0, 1.0),
     "VRM_TURNOVER_MIN_PCT": (0.0, 100.0),
+    # [2026-12-25] (user, VRM E7) entry quality on the 60-tick basis: 0 = off
+    "VRM_MAX_SPREAD_PCT": (0.0, 5.0),
+    "VRM_MAX_UPPER_WICK": (0.0, 1.0),
 }
 VRM_WINDOW = ("0905", "1520")     # VRM_START / VRM_END as "HHMM" inside this (r022 judges no entry before 09:05)
 # the settings stop_loss_ready() reads: touching one while the method is on checks the stop loss again

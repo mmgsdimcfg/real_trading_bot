@@ -118,6 +118,10 @@ export function vrmFields(x: Record<string, unknown>): [string, string][] {
   if (num('rsi') !== undefined) out.push(['RSI / 시그널', `${f2(num('rsi'))} / ${f2(num('rsi_sig'))}`]);
   if (num('macd') !== undefined) out.push(['MACD / 히스토', `${f2(num('macd'))} / ${f2(num('hist'))}`]);
   if (num('gap_live') !== undefined) out.push(['주문 전 이격', sp(num('gap_live')!)]);
+  // [2026-12-25] VRM E7 (r041 entry_quality): quote spread %, the signal bar's upper wick, the quote's age
+  if (num('spread_pct') !== undefined || num('upper_wick') !== undefined) {
+    out.push(['스프레드 / 윗꼬리', `${num('spread_pct') === undefined ? '-' : `${num('spread_pct')!.toFixed(3)}%`} / ${f2(num('upper_wick'))}${num('quote_age') !== undefined ? ` · 호가 ${num('quote_age')!.toFixed(0)}초 전` : ''}`]);
+  }
   if (typeof x.block === 'string' && x.block) out.push(['제한', x.block]);
   const rec: string[] = [];
   if (typeof x.di_up === 'boolean') rec.push(`DI+>DI- ${x.di_up ? 'O' : 'X'}`);

@@ -273,6 +273,10 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   low_turnover: '누적 회전율 부족',
   vwap_falling: 'VWAP 기울기 (30분) 상승 아님',
   below_vwap_time: '최근 30분 VWAP 위 체류 부족',
+  // [2026-12-25] VRM E7 (server r041 entry_quality): quote spread / the signal bar's upper wick, no quote = no buy
+  wide_spread: '호가 스프레드 넓음 (매도1 - 매수1)',
+  upper_wick: '신호봉 윗꼬리 김',
+  no_quote: '호가 없음 / 오래됨',
   // [2026-12-20] VWAP 회복 모멘텀 실전 (r003 _vrm_live_try_buy, VWAP 실전 장부 · 한도)
   live_signal: '실전 주문으로 넘김',
   live_ordered: '실전 매수 주문 접수',

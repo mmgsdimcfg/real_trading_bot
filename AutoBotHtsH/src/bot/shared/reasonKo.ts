@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-25] type=feat - rule-60t (server r001 RULE_BAR_BASIS "60t"): a triple-trigger reason ending in "@t60" was judged on the
+ *   60-tick bars - the same codes (1MIN_... = the trigger bars) in words with 60틱봉 for 1분봉; TRIPLE_CROSS_T60_FRAME_<why>
  * - [2026-12-24] type=feat - EDGE_SIGNAL_OUTSIDE_WINDOW_HH:MM-HH:MM_now|bar=... (r005 _e09, Edge AI 정규장 매수 시간 밖)
  * - [2026-11-11] type=feat - Korean wording for the bot's evaluation reason codes (board 사유 column, timeline tooltip). A reason
  *   is split at '|' / '+' and every token is matched against ordered regex rules (numbers kept); unknown tokens stay as they
@@ -72,7 +74,18 @@ const RULES: Rule[] = [
   [/^STALE_LIVE_PRICE$/, () => '현재가 오래됨'],
   [/^BOX_RANGE_HOLD_(.+)$/, (m) => `박스권 보류 (${m[1]})`],
   [/^INSUFFICIENT_BARS$/, () => '봉 부족'],
+  // [2026-12-25] rule-60t: no usable 60-tick bars (r041 frames: no_tick / bar_stale / invalid_bar / few_bars ...) - no buy
+  [/^TRIPLE_CROSS_T60_FRAME_(\S+)$/, (m) => `60틱봉 없음 · 지연 · 무효 (${m[1]}) - 매수 안 함`],
 ];
+
+/** [2026-12-25] the rule-60t mark at the end of a reason ("...@t60"): stripped, and true when it was there */
+export const T60_MARK = '@t60';
+export function splitBasis(reason: string): [string, boolean] {
+  const s = String(reason ?? '');
+  return s.includes(T60_MARK) ? [s.split(T60_MARK).join(''), true] : [s, false];
+}
+/** 1분봉 -> 60틱봉 in a text of a reason judged on the 60-tick bars */
+export const as60t = (text: string): string => text.replace(/1분봉/g, '60틱봉');
 
 /** one token -> Korean (unknown tokens unchanged) */
 export function reasonTokenKo(token: string): string {
@@ -88,7 +101,9 @@ export function reasonTokenKo(token: string): string {
 /** a reason code (tokens joined by '|' or '+') -> Korean, tokens joined by ' · ' */
 export function reasonKo(reason: string | undefined | null): string {
   if (!reason) return '';
-  const s = String(reason).trim();
+  const [s0, t60] = splitBasis(String(reason).trim());
+  if (t60) return as60t(reasonKo(s0));
+  const s = s0;
   // "reason=X | count=1/2 | live=..." style: keep the first two fields only
   const fields = s.split(/\s*\|\s*/);
   const out: string[] = [];

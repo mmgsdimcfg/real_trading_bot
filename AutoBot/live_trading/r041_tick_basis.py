@@ -20,7 +20,16 @@ Feed: one r013 TickTriggerFeed (60 ticks, prior-day warm-up of PRIOR_TICKS print
 and r038 (VRM); a lock keeps the reads of one feed in one thread at a time. Needs g011_tick_collector: the symbols past its 40
 subscriptions have no file -> no buy (r031 keeps the VWAP / VRM lists inside those 40).
 
+  last_quote(code, now) the newest received print's best ask / bid / price and its age (the feed's last read; {} = none)
+  entry_quality       [2026-12-25] VRM E7: quote spread (ask1 - bid1) / price x 100 and the signal bar's upper wick
+                      (high - close) / max(high - low, 1 KRX tick) against their caps - fail-closed (no quote = no buy)
+
 Update log:
+- [2026-12-25] type=feat owner=claude
+    summary: (사용자 "VRM E7 실전 반영", 연구 entry-split-stop-60t-20261224: 27일 재생 H2 +52%, 건당 -0.32 -> -0.19%) last_quote +
+      entry_quality - 호가 스프레드 <= VRM_MAX_SPREAD_PCT, 신호봉 윗꼬리 비율 <= VRM_MAX_UPPER_WICK. 호가 없음 / 오래됨 = 매수 안 함.
+    impact: live (r038 VRM 60틱 판정이 부르면) - 0 = 끔
+    compatibility: backward-compatible
 - [2026-12-22] type=feat owner=claude
     summary: 신규 - VWAP 매매 / VRM 60틱봉 판정 기반 (틱봉 프레임, 회전율, VWAP 기울기, VWAP 위 체류, 공유 피드). 사용자 결정:
       그림자 장부 없이 바로 실전 (VRM_BAR_BASIS / VWAP_BAR_BASIS 기본 "60t"), 틱 없음 / 끊김 / 무효 봉 / 상장주식수 없음 = 매수 안 함.
@@ -232,6 +241,72 @@ def round_ctx(ctx: dict) -> dict:
         if v == v:
             out[dst] = round(v, nd)
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------------
+# [2026-12-25] entry quality (VRM E7)
+# ---------------------------------------------------------------------------------------------------------------------------
+def krx_tick(price: float) -> float:
+    """the KRX price step at `price` (2023-01-25 table, KOSPI / KOSDAQ) - as r002 krx_tick_size, kept here without its imports"""
+    for lim, step in ((2_000, 1), (5_000, 5), (20_000, 10), (50_000, 50), (200_000, 100), (500_000, 500)):
+        if price < lim:
+            return float(step)
+    return 1_000.0
+
+
+def upper_wick(high, low, close) -> float:
+    """(high - close) / max(high - low, 1 KRX tick) of one bar, NaN = bad bar"""
+    h, lo, c = _f(high), _f(low), _f(close)
+    if not (h == h and lo == lo and c == c) or c <= 0 or h < lo:
+        return float("nan")
+    return max(0.0, h - c) / max(h - lo, krx_tick(c))
+
+
+def entry_quality(bar, quote: dict | None, max_spread_pct: float, max_wick: float, max_quote_age_s: float) -> tuple[str, dict]:
+    """(stage, fields) of the signal bar `bar` (a row with high / low / close) and the quote (last_quote): stage "" = passes,
+    "no_quote" (no / bad / old quote while the spread cap is on), "wide_spread", "upper_wick" (also a bad bar while the wick cap is on).
+    A cap <= 0 is off. fields: spread_pct / upper_wick / quote_age (rounded) for the trace row."""
+    eps = 1e-9
+    fields: dict = {}
+    stage = ""
+    if max_spread_pct > 0:
+        q = quote or {}
+        ask, bid, px, age = _f(q.get("ask")), _f(q.get("bid")), _f(q.get("price")), _f(q.get("age"))
+        if age == age:
+            fields["quote_age"] = round(age, 1)
+        if not (ask == ask and bid == bid and px == px and ask > 0 and bid > 0 and px > 0 and ask >= bid
+                and age == age and -5.0 <= age <= max_quote_age_s):
+            stage = "no_quote"
+        else:
+            sp = (ask - bid) / px * 100.0
+            fields["spread_pct"] = round(sp, 4)
+            if sp > max_spread_pct + eps:
+                stage = "wide_spread"
+    if max_wick > 0:
+        get = bar.get if hasattr(bar, "get") else (lambda k: getattr(bar, k, None))
+        w = upper_wick(get("high"), get("low"), get("close"))
+        if w == w:
+            fields["upper_wick"] = round(w, 3)
+        if not stage and not (w == w and w <= max_wick + eps):
+            stage = "upper_wick"
+    return stage, fields
+
+
+def last_quote(code: str, now: datetime, cfg=None) -> dict:
+    """{ask, bid, price, age} of the newest received print of the symbol as the shared feed read it (call after frames());
+    age = now - its receive time in seconds. {} = none. Never raises."""
+    try:
+        if cfg is None:
+            import r001_define_config as cfg   # noqa: N813
+        with _FEED_LOCK:
+            t = _feed_for(cfg).last_tick(str(code).zfill(6), now)
+        if t is None:
+            return {}
+        recv = t.recv or t.ts
+        return {"ask": float(t.ask1 or 0.0), "bid": float(t.bid1 or 0.0), "price": float(t.price or 0.0),
+                "age": (now - recv).total_seconds()}
+    except Exception:
+        return {}
 
 
 # ---------------------------------------------------------------------------------------------------------------------------

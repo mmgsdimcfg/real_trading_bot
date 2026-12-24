@@ -132,6 +132,20 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
   order-book query (_025) are API calls: they run only when reached, in this order.
 
 Update log (append only):
+- [2026-12-25] type=feat owner=claude
+    summary: (사용자 12-23 "규칙 60틱으로 전체 수정한다", 12-25 진행) rule-60t - r001 RULE_BAR_BASIS "60t" 이면 triple 모드 _009 가 1분봉
+      대신 그날 완성 60틱봉(r041 frames + 전일 60틱 워밍업 지표, _load_entry_frame_60t)을 _008 에 넘긴다: MA5 > MA20 상태 / 크로스
+      나이 / 하락 후 상승 전환 + MACD / 캔들 · BB 중심선 추격 가드 / 실시간 가드가 60틱 기준. 60틱 MA5 > MA15 크로스(r013), 3분 맥락
+      게이트, _022 연속 확인(ctx.bar_time = 3분 봉), 시간 의미 값은 그대로. 60틱 없음 / 끊김 / 무효 봉 / 오래된 봉 = 반려
+      (TRIPLE_CROSS_T60_FRAME_<사유>). trigger_info / TRIGGER_AGE 기록에 basis.
+    impact: 없음 (r001 기본 "1m" - 12-25 27일 재생에서 60틱 상태가 건당 -0.31 -> -0.43% 로 나빠 켜지 않음). "60t" 로 켜면 live
+    compatibility: backward-compatible (기본 꺼짐)
+- [2026-12-25] type=feat owner=claude
+    summary: (사용자 "규칙 매수 시각 기록도 넣어줘") 규칙 매매 판정(check_buy_conditions, 규칙 목록)에서 매수 신호(9번)가 통과하면
+      gate_decisions kind=RULE_TIME_SHADOW 1건: bucket pre / post (r001 RULE_TIME_SHADOW_CUTOFF 0940 전 / 후), result approved /
+      blocked, reason = 처음 막은 조건 "<번호>:<함수>", would_block = 그 시각 이후 (09:40 이후 금지였다면 막혔을 판정).
+    impact: 기록만 (주문 · 판정 · 상태 무변경, 기록 실패 무시). r033 규칙 가상 / 시간 관찰 shadow 는 기록 안 함
+    compatibility: backward-compatible
 - [2026-12-24] type=fix owner=claude
     summary: (edge-entry-window, agy 검토 P0) _e09_edge_ai_signal 이 Edge AI 정규장 매수 시간 r001 EDGE_ENTRY_START / EDGE_ENTRY_END
       (r022 edge_entry_window, 가상 러너와 같은 [시작, 끝)) 을 확정 1분봉 라벨과 현재 시각 모두로 검사 - 밖이면 EDGE_SIGNAL_OUTSIDE_WINDOW.
@@ -364,6 +378,7 @@ from r002_strategy_core_shared import (
     anti_chase_day_gate,
     anti_chase_day_metrics,
     build_context_eval,
+    calculate_indicators_with_warmup,
     check_buy_condition_1min_hybrid_trigger,
     check_1min_trigger_live_guard,
     find_1min_ma_golden_cross,
@@ -483,6 +498,8 @@ class BuyContext:
     trigger_info: dict | None = None
     # [2026-10-30] _009 triple 모드에서 1분 MA + 60틱 + 120틱 골든크로스가 모두 통과했으면 True(3분 소프트 게이트 BYPASS 대상)
     triple_cross: bool = False
+    # [2026-12-25] (rule-60t) the bars the triple trigger judged: "1m" | "60t" (r001 RULE_BAR_BASIS) - records / logs only
+    rule_basis: str = "1m"
     # [2026-11-27] what a side strategy's signal condition saw on this bar (stage, vwap, gap ...) - written to the timeline
     # trace by r003 (r030), never read by a condition
     side_eval: dict | None = None
@@ -991,6 +1008,47 @@ def _load_entry_frame_1min(ctx: BuyContext) -> pd.DataFrame | None:
     return frame_1min
 
 
+RULE_60T_FRAME_COLS = ["open", "high", "low", "close", "volume"]
+
+
+def _basis_tag(ctx: BuyContext) -> str:
+    """[2026-12-25] (rule-60t) "@t60" at the end of a triple-trigger reject reason judged on the 60-tick bars: the reason codes
+    stay the same (1MIN_... = the trigger bars; the app says 60틱봉 for them), "" on the 1-minute bars"""
+    return "@t60" if getattr(ctx, "rule_basis", "1m") == "60t" else ""
+
+
+def rule_bar_basis() -> str:
+    """[2026-12-25] r001 RULE_BAR_BASIS: "60t" | "1m" (anything else = "1m", the earlier behaviour)"""
+    return "60t" if str(_cfg_value("RULE_BAR_BASIS", "1m")).strip().lower() == "60t" else "1m"
+
+
+def _load_entry_frame_60t(ctx: BuyContext) -> pd.DataFrame | None:
+    """[2026-12-25] (user, rule-60t) the triple trigger's bar frame on the 60-tick basis: the day's completed 60-tick bars at
+    ctx.current_dt (r041 frames, index = the moment each bar was known complete) with the r002 indicators computed over the prior
+    collection day's 60-tick bars first (calculate_indicators_with_warmup, as the 1-minute frame). None = no buy (logged):
+    no tick file / feed stale / few bars / an invalid bar among the last 20 / the last bar older than RULE_60T_BAR_STALE_SECONDS."""
+    try:
+        import r041_tick_basis as r041
+        stale = float(_cfg_value("RULE_60T_BAR_STALE_SECONDS", 90.0))
+        day, warm, why = r041.frames(ctx.norm_code, ctx.current_dt, stale)
+        if not why and (day is None or len(day) < 2):
+            why = "few_bars"
+        if not why:
+            warm_f = warm[RULE_60T_FRAME_COLS] if warm is not None and len(warm) else None
+            frame = calculate_indicators_with_warmup(day[RULE_60T_FRAME_COLS].astype(float), warm_f)
+            if frame is None or len(frame) < 2:
+                why = "no_frame"
+            else:
+                return frame
+    except Exception as exc:
+        why = f"error_{type(exc).__name__}"
+    ctx.trigger_flag = "-"
+    ctx.steps_text = _steps_text(ctx)
+    ctx.state.buy_confirm_state.pop(ctx.code, None)
+    _reject_hybrid(ctx, f"TRIPLE_CROSS_T60_FRAME_{str(why)[:60]}")
+    return None
+
+
 def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool:
     """[2026-10-30] triple 모드 트리거: 1분 MA5>MA20 + 60틱 + 120틱 MA5>MA20 골든크로스가 모두 유효할 때만 통과.
 
@@ -1038,7 +1096,7 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
     ctx.steps_text = _steps_text(ctx, triple_cross=True)  # triple 경로: 3분 게이트는 완화 ATR 하한으로 판정됨
     if missing:
         ctx.ma_values_text = _ma_values_text(ma, crosses, TICK_TRIGGER_BAR_SIZES)
-        _reject_hybrid(ctx, f"TRIPLE_CROSS_MISSING_{'|'.join(missing)}")
+        _reject_hybrid(ctx, f"TRIPLE_CROSS_MISSING_{'|'.join(missing)}{_basis_tag(ctx)}")
         ctx.ma_values_text = ""
         return False
 
@@ -1049,7 +1107,7 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
         external_bars_since_cross=trig["bars_since_cross"],
     )
     if not guard_ok:
-        _reject_hybrid(ctx, f"TRIPLE_CROSS_{guard_reason}")
+        _reject_hybrid(ctx, f"TRIPLE_CROSS_{guard_reason}{_basis_tag(ctx)}")
         return False
     # [2026-11-17] the below-turn path skips "live price > 1-minute BB mid" unless TRIPLE_BELOW_TURN_REQUIRE_ABOVE_MID (drop guard stays)
     require_mid = TRIPLE_REQUIRE_1MIN_ABOVE_MID and (not below_pass or TRIPLE_BELOW_TURN_REQUIRE_ABOVE_MID)
@@ -1057,25 +1115,26 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
         frame_1min, ctx.price, require_above_mid=require_mid,
     )
     if not live_ok:
-        _reject_hybrid(ctx, f"TRIPLE_CROSS_{live_reason}")
+        _reject_hybrid(ctx, f"TRIPLE_CROSS_{live_reason}{_basis_tag(ctx)}")
         return False
     if ENABLE_TRIPLE_CHASE_FROM_CROSS_GUARD:  # [2026-11-04] 크로스 봉 종가 대비 추격폭 가드
         chase_ok, chase_reason = check_chase_from_cross(ctx.price, trig.get("cross_ref_price", float("nan")),
                                                         TRIPLE_CHASE_FROM_CROSS_MAX_PCT)
         if not chase_ok:
-            _reject_hybrid(ctx, f"TRIPLE_CROSS_{chase_reason}")
+            _reject_hybrid(ctx, f"TRIPLE_CROSS_{chase_reason}{_basis_tag(ctx)}")
             return False
     trigger_info = {
         "path": "triple", "cross_bar_time": ma["cross_bar_time"], "bars_since_cross": trig["bars_since_cross"],
         "run_start_time": guard_info.get("run_start_time"),
         "tick_cross_times": {n: _ts_text(t) for n, t in tick_cross_times.items()},
         "one_min": "below_turn" if below_pass else "above",  # [2026-11-17]
+        "basis": getattr(ctx, "rule_basis", "1m"),           # [2026-12-25] rule-60t: the bars of the MA / guards above
     }
     _record_trigger_age(
         ctx, "TRIPLE_CROSS_PASS", ma["cross_bar_time"], path="triple", trigger=guard_reason, one_min=trigger_info["one_min"],
         cross_bar_time=ma["cross_bar_time"], cross_age_s=None if pd.isna(ma_age) else round(ma_age, 1),
         bars_since_cross=trig["bars_since_cross"], tick_cross_times=trigger_info["tick_cross_times"],
-        last_1min_label=frame_1min.index[-1], last_3min_label=ctx.bar_time,
+        last_1min_label=frame_1min.index[-1], last_3min_label=ctx.bar_time, basis=trigger_info["basis"],
     )
     ctx.triple_cross = True
     ctx.trigger_reason = guard_reason
@@ -1085,6 +1144,14 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
 
 def _009_hybrid_1min_trigger(ctx: BuyContext) -> bool:
     ctx.triple_cross = False
+    # [2026-12-25] (user, rule-60t) triple mode on the 60-tick basis: the same trigger / guards on the day's 60-tick bars (no
+    # 1-minute fetch); legacy mode stays on the 1-minute bars
+    if str(ENTRY_TRIGGER_MODE).lower() == "triple" and rule_bar_basis() == "60t":
+        frame_60t = _load_entry_frame_60t(ctx)
+        if frame_60t is None:
+            return False
+        ctx.rule_basis = "60t"
+        return _008_triple_cross_trigger(ctx, frame_60t)
     frame_1min = _load_entry_frame_1min(ctx)
     if frame_1min is None:
         return False
@@ -2201,6 +2268,7 @@ def check_buy_conditions(ctx: BuyContext, conditions: tuple[BuyCondition, ...] |
     # run: the confirm state is cleared here for every such failure (was: only the conditions that cleared it themselves - a
     # SPREAD_TOO_WIDE / SPREAD_NO_QUOTE poll in between left it, so pass -> spread reject -> pass counted as 2/2)
     confirm_at = next((i for i, c in enumerate(conds) if c.func_name == "_022_consecutive_poll_confirm"), None)
+    signal_ok = False      # [2026-12-25] the buy signal (no 9) passed in this look: the rule buy-time record below
     for i, cond in enumerate(conds):
         if cond.no in off and _NORMAL_BY_NO.get(cond.no) is cond:
             if cond.no in PREP_BUY_CONDITIONS:
@@ -2209,8 +2277,45 @@ def check_buy_conditions(ctx: BuyContext, conditions: tuple[BuyCondition, ...] |
         if not cond.check(ctx):
             if confirm_at is not None and i < confirm_at:
                 ctx.state.buy_confirm_state.pop(ctx.code, None)
+            if rule and signal_ok:
+                _record_rule_time(ctx, cond)
             return BuyDecision(approved=False, failed=cond)
+        if cond.no == 9:
+            signal_ok = True
+    if rule and signal_ok:
+        _record_rule_time(ctx, None)
     return BuyDecision(approved=True)
+
+
+def rule_time_bucket(t, cutoff: str) -> tuple[str, bool] | None:
+    """[2026-12-25] ("pre" | "post", would_block) of the time `t` against "HHMM" (post = at / after it); None = no valid cutoff"""
+    s = str(cutoff or "").strip().replace(":", "")
+    if len(s) != 4 or not s.isdigit() or int(s[:2]) > 23 or int(s[2:]) > 59:
+        return None
+    post = (t.hour, t.minute) >= (int(s[:2]), int(s[2:]))
+    return ("post" if post else "pre"), post
+
+
+def _record_rule_time(ctx: BuyContext, failed: BuyCondition | None) -> None:
+    """[2026-12-25] (user, T940 check) one RULE_TIME_SHADOW gate record of a rule look whose buy signal passed - the time bucket
+    against r001 RULE_TIME_SHADOW_CUTOFF and the final result (approved / the first blocking condition). Record only: never raises,
+    nothing about the decision changes. Not in edge mode (the main buy is the Edge AI trade) or a shadow look (eval_mode)."""
+    try:
+        if ctx.eval_mode != "live" or str(_cfg_value("TRADING_STRATEGY_MODE", "normal")).lower() == "edge":
+            return
+        b = rule_time_bucket(ctx.current_dt.time(), _cfg_value("RULE_TIME_SHADOW_CUTOFF", ""))
+        if b is None:
+            return
+        reason = None if failed is None else f"{failed.no}:{failed.func_name}"
+        session = None
+        try:
+            session = ctx.services.classify_buy_session(ctx.current_dt)
+        except Exception:
+            pass
+        _record_gate(ctx, "RULE_TIME_SHADOW", "approved" if failed is None else "blocked", reason, bucket=b[0], would_block=b[1],
+                     cutoff=str(_cfg_value("RULE_TIME_SHADOW_CUTOFF", "")), session=session)
+    except Exception:
+        pass
 
 
 # [2026-10-05] 진입 시간 관찰(shadow)에 쓰는 조건 - 주문 직전 단계(_016 이후: 과열 차단/개장 갭/연속 확인/

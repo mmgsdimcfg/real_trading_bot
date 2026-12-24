@@ -1053,6 +1053,8 @@ const PERCENT_UNIT_PCT: RegExp[] = [
   /^VWAP_\w+_PCT$/,
   /^EDGE_ONLY_(TP|SL)_PCT$/,
   /^RULE_EXIT_(TP|SL)_PCT$/,
+  // [2026-12-25] (agy P3) VRM_VWAP_SLOPE_MIN_PCT / VRM_TURNOVER_MIN_PCT / VRM_MAX_SPREAD_PCT: percent (0.15 = 0.15 %)
+  /^VRM_\w+_PCT$/,
 ];
 
 export function isPercentUnitKey(key: string): boolean {

@@ -21,6 +21,11 @@ This module never raises into the caller: TickTriggerFeed.evaluate() turns any e
 1-min trigger keeps working when the tick feed is broken.
 
 Update log:
+- [2026-12-25] type=feat owner=claude
+    summary: (사용자 "VRM E7 실전 반영") _CodeFeed.last_tick (오늘 수신 시각이 가장 늦은 체결) + TickTriggerFeed.last_tick(code, now) -
+      r041 last_quote 가 그 체결의 매도 / 매수 1호가로 스프레드를 잰다. 읽기만 (새 읽기 없음).
+    impact: 없음 (값 보관만, 규칙 틱 트리거 판정 무변경)
+    compatibility: backward-compatible
 - [2026-12-22] type=feat owner=claude
     summary: (사용자 결정 - VWAP / VRM 매수 판단 60틱봉) TickTriggerFeed.tick_bars(code, now, n) - 완성 틱봉 목록과 사용 불가 사유
       (no_file / no_ticks / feed_stale), 생성자 prior_ticks (전일 워밍업 체결 수 하한, r041 이 MA60 / 구름 워밍업용으로 늘림).
@@ -268,6 +273,8 @@ class _CodeFeed:
         self.header: list[str] | None = None
         self.builders = {n: TickBarBuilder(code=code, n=n) for n in sizes}
         self.last_recv: datetime | None = None
+        # [2026-12-25] (VRM E7 entry quality, r041 last_quote) today's print with the newest receive time (its ask1 / bid1)
+        self.last_tick = None
         self.file_id: tuple[int, int] | None = None  # (st_dev, st_ino) of the file the state was built from
         self.tail = b""  # last bytes before offset - detects an in-place rewrite of already-read content
 
@@ -323,8 +330,9 @@ class _CodeFeed:
             tick = parse_tick_row(dict(zip(self.header, fields)))
             if tick is None:
                 continue
-            if tick.recv is not None and (self.last_recv is None or tick.recv > self.last_recv):
+            if tick.recv is not None and (self.last_recv is None or tick.recv >= self.last_recv):
                 self.last_recv = tick.recv
+                self.last_tick = tick
             for b in self.builders.values():
                 b.ingest(tick)
 
@@ -392,6 +400,17 @@ class TickTriggerFeed:
             return feed.builders[n].bars_until(now), ""
         except Exception as exc:  # never break the caller
             return [], f"error_{type(exc).__name__}"
+
+    def last_tick(self, code: str, now: datetime):
+        """[2026-12-25] (VRM E7 entry quality, r041 last_quote) today's newest received print of the symbol as read so far (by
+        the last tick_bars / evaluate; no read here) - None = no feed for today / no print yet. Never raises."""
+        try:
+            if now.strftime("%Y%m%d") != self._day:
+                return None
+            feed = self._feeds.get(str(code).zfill(6))
+            return None if feed is None else feed.last_tick
+        except Exception:
+            return None
 
     def evaluate(self, code: str, now: datetime) -> TickTriggerResult:
         try:

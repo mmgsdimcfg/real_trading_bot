@@ -9,7 +9,8 @@ export const VRM_ENABLED_KEY = 'VRM_ENABLED';
 export const VRM_MODE_KEY = 'VRM_MODE';
 export type VrmMode = 'paper' | 'live';
 
-export const VRM_FIELDS = ['gapMin', 'gapMax', 'rsiMin', 'rsiMax', 'start', 'end', 'cooldown', 'maxBuys', 'stale'] as const;
+// [2026-12-25] (user "VRM E7 실전 반영") spreadMax / wickMax: the 60-tick entry quality caps (server r041 entry_quality, 0 = off)
+export const VRM_FIELDS = ['gapMin', 'gapMax', 'rsiMin', 'rsiMax', 'start', 'end', 'cooldown', 'maxBuys', 'stale', 'spreadMax', 'wickMax'] as const;
 export type VrmField = (typeof VRM_FIELDS)[number];
 
 export const VRM_KEYS: Record<VrmField, string> = {
@@ -22,6 +23,8 @@ export const VRM_KEYS: Record<VrmField, string> = {
   cooldown: 'VRM_COOLDOWN_MIN',
   maxBuys: 'VRM_MAX_BUYS_PER_SYMBOL',
   stale: 'VRM_BAR_STALE_SECONDS',
+  spreadMax: 'VRM_MAX_SPREAD_PCT',
+  wickMax: 'VRM_MAX_UPPER_WICK',
 };
 export const VRM_ALL_KEYS = [VRM_ENABLED_KEY, VRM_MODE_KEY, ...VRM_FIELDS.map((f) => VRM_KEYS[f])];
 
@@ -35,9 +38,11 @@ export const VRM_LAB: Record<VrmField, string> = {
   cooldown: '재진입 대기',
   maxBuys: '종목당 하루',
   stale: '봉 지연 허용',
+  spreadMax: '호가 스프레드 상한',
+  wickMax: '윗꼬리 비율 상한',
 };
 export const VRM_UNIT: Record<VrmField, string> = {
-  gapMin: '%', gapMax: '%', rsiMin: '', rsiMax: '', start: '', end: '', cooldown: '분', maxBuys: '회', stale: '초',
+  gapMin: '%', gapMax: '%', rsiMin: '', rsiMax: '', start: '', end: '', cooldown: '분', maxBuys: '회', stale: '초', spreadMax: '%', wickMax: '',
 };
 /** the server's ranges (r016 VRM_RANGES / VRM_WINDOW) - the server checks again */
 export const VRM_RANGE: Record<VrmField, [number, number]> = {
@@ -50,16 +55,21 @@ export const VRM_RANGE: Record<VrmField, [number, number]> = {
   cooldown: [0, 390],
   maxBuys: [1, 20],
   stale: [10, 600],
+  spreadMax: [0, 5],
+  wickMax: [0, 1],
 };
 const INT_FIELDS: VrmField[] = ['cooldown', 'maxBuys', 'stale'];
 const TIME_FIELDS: VrmField[] = ['start', 'end'];
+const OPTIONAL_FIELDS: VrmField[] = ['spreadMax', 'wickMax'];
 /** the user's defaults (2026-12-20 spec) - shown in the titles */
 export const VRM_DEFAULTS: Record<VrmField, string> = {
-  gapMin: '-0.15', gapMax: '1.5', rsiMin: '55', rsiMax: '75', start: '0905', end: '1430', cooldown: '30', maxBuys: '2', stale: '90',
+  gapMin: '-0.15', gapMax: '1.5', rsiMin: '55', rsiMax: '75', start: '0905', end: '1430', cooldown: '30', maxBuys: '2', stale: '90', spreadMax: '0.15', wickMax: '0.35',
 };
 
 export interface VrmValue {
   effective: string;
+  /** [2026-12-25] (agy P3) the server does not have the key (an older server): shown as 0, not editable, never sent */
+  absent?: boolean;
   /** the running r003's value (null = not running / started before the key existed) */
   running: string | null;
   pending: boolean;
@@ -84,7 +94,14 @@ export function parseVrm(data: unknown): VrmState | null {
   const fields = {} as Record<VrmField, VrmValue>;
   for (const f of VRM_FIELDS) {
     const v = values?.[VRM_KEYS[f]];
-    if (!v) return null;
+    if (!v) {
+      // [2026-12-25] a server before the E7 keys: they read as 0 (off) - the card stays; the rest are required
+      if (OPTIONAL_FIELDS.includes(f)) {
+        fields[f] = { effective: '0', running: null, pending: false, absent: true };
+        continue;
+      }
+      return null;
+    }
     // times as "HHMM" whatever the server stored ("0905", "09:05" or the int 905), so equal values never look changed
     const norm = (x: unknown) => (TIME_FIELDS.includes(f) ? (vrmTime(text(x)) ?? text(x)) : text(x));
     fields[f] = { effective: norm(v.effective), running: v.running === null || v.running === undefined ? null : norm(v.running), pending: !!v.pending };
@@ -157,7 +174,7 @@ export function vrmChanges(state: VrmState, vals: Record<VrmField, number | stri
   const out: Record<string, number | string> = {};
   for (const f of VRM_FIELDS) {
     const v = vals[f];
-    if (v === null) continue;
+    if (v === null || state.fields[f].absent) continue;
     const cur = state.fields[f].effective;
     const same = TIME_FIELDS.includes(f) ? cur.replace(':', '') === v : Number(cur) === v;
     if (!same) out[VRM_KEYS[f]] = v;

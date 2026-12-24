@@ -2975,7 +2975,7 @@ function StrategySellBox({
  *  VRM_* (one 적용 for all, a confirm first). On / off and 가상 / 실전: the board card above (VrmBoardCard, user 2026-12-20). The server refuses what it
  *  does not allow (ranges, VRM_MODE live, VRM_ENABLED without a stop loss) - its reason is shown. Every change: r003 restart */
 /** 3 per row: the gap pair + bar delay / the RSI pair + buys a day / the hours + re-entry wait */
-const VRM_CARD_ORDER: VrmField[] = ['gapMin', 'gapMax', 'stale', 'rsiMin', 'rsiMax', 'maxBuys', 'start', 'end', 'cooldown'];
+const VRM_CARD_ORDER: VrmField[] = ['gapMin', 'gapMax', 'stale', 'rsiMin', 'rsiMax', 'maxBuys', 'start', 'end', 'cooldown', 'spreadMax', 'wickMax'];
 /** (user 2026-12-21) the shared VWAP sections the main view builds for the VRM card (its own hooks / state) */
 interface VrmShared {
   engine: ReactNode;
@@ -3101,8 +3101,8 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
         inputMode={f === 'start' || f === 'end' ? 'numeric' : 'decimal'}
         value={text[f]}
         placeholder={VRM_DEFAULTS[f]}
-        title={`${VRM_LAB[f]} (${VRM_KEYS[f]}, 기본 ${VRM_DEFAULTS[f]}, 범위 ${f === 'start' || f === 'end' ? '09:05~15:20' : `${VRM_RANGE[f][0]}~${VRM_RANGE[f][1]}`})`}
-        disabled={disabled || saving}
+        title={`${VRM_LAB[f]} (${VRM_KEYS[f]}, 기본 ${VRM_DEFAULTS[f]}, 범위 ${f === 'start' || f === 'end' ? '09:05~15:20' : `${VRM_RANGE[f][0]}~${VRM_RANGE[f][1]}`})${st.fields[f].absent ? ' - 이 서버에는 없는 설정 (서버 업데이트 필요)' : ''}`}
+        disabled={disabled || saving || !!st.fields[f].absent}
         aria-invalid={vals[f] === null}
         onChange={(e) => setText((t) => ({ ...t, [f]: e.target.value }))}
         onKeyDown={(e) => e.key === 'Enter' && void save()}
