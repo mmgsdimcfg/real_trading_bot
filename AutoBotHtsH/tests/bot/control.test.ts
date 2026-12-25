@@ -314,6 +314,22 @@ describe('value editor', () => {
     expect(pctHint('HYBRID_1MIN_TRIGGER_CANDLE_GAIN_MIN_PCT', -0.4)).toBe('= -0.4%');
     expect(pctHint('TRIPLE_CHASE_FROM_CROSS_MAX_PCT', 0.5)).toBe('= 0.5%');
     expect(pctHint('HARD_STOP_LOSS_PCT', 0.017)).toBe('= 1.70%');
+    // [2026-12-25] (user: "3.5 (350.00%)") percent keys the list missed
+    expect(pctHint('EDGE_ADAPTIVE_SL_MAX_PCT', 3.5)).toBe('= 3.5%');
+    expect(pctHint('RULE_ADAPTIVE_TP_SURGE_1_PCT', 3)).toBe('= 3%');
+    expect(pctHint('VWAP_ADAPTIVE_SL_MIN_PCT', 0.73)).toBe('= 0.73%');
+    expect(pctHint('EDGE_PAPER_EXIT_TP_PCT', 6)).toBe('= 6%');
+    expect(pctHint('EDGE_EXIT_SL_PCT', 2)).toBe('= 2%');
+    expect(pctHint('EDGE_CRASH_OPEN_SL_PCT', 1.5)).toBe('= 1.5%');
+    expect(pctHint('EDGE_MAX_TICK_PCT', 0.16)).toBe('= 0.16%');
+    expect(pctHint('RULE_SELECT_MAX_TICK_PCT', 0.13)).toBe('= 0.13%');
+    expect(pctHint('TICK_COST_SHADOW_MAX_PCT', 0.105)).toBe('= 0.105%');
+    expect(pctHint('MARKET_REGIME_RS_BYPASS_PCT', 0.5)).toBe('= 0.5%');
+    expect(pctHint('SWING_TP_PCT', 10)).toBe('= 10%');
+    // ratio keys of the same families stay x 100
+    expect(pctHint('EDGE_TP_PCT', 0.02)).toBe('= 2.00%');
+    expect(pctHint('MAX_BUY_RISE_SHADOW_PCT', 0.1)).toBe('= 10.00%');
+    expect(pctHint('AUTO_SELL_STOP_NET_PCT', 0.02)).toBe('= 2.00%');
   });
 
   it('history text', () => {

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-25] type=fix - (user: "3.5 (350.00%)") PERCENT_UNIT_PCT + the rule / Edge AI adaptive exit steps, Edge AI extra / paper /
+ *   crash-open exits, the tick cost caps, MARKET_REGIME_RS_BYPASS_PCT and SWING_*_PCT (already in percent; pctHint display only)
  * - [2026-12-18] type=feat - SchemaKey.doc (the r001 source comment of the key), SchemaDoc.engine (`schema --all`: the adaptive exit
  *   engine fields with their description, per method the r001 dict key, stored overrides and effective values) (user 2026-12-18)
  * - [2026-12-13] type=fix - (Codex 19th re-review) stopOutcome: stopped only with proof (running false, the service readable and
@@ -1072,6 +1074,16 @@ const PERCENT_UNIT_PCT: RegExp[] = [
   /^RULE_EXIT_(TP|SL)_PCT$/,
   // [2026-12-25] (agy P3) VRM_VWAP_SLOPE_MIN_PCT / VRM_TURNOVER_MIN_PCT / VRM_MAX_SPREAD_PCT: percent (0.15 = 0.15 %)
   /^VRM_\w+_PCT$/,
+  // [2026-12-25] (user: "3.5 (350.00%)") percent keys the list missed - checked against r001 comments / r011 tick_cost_over (x 100):
+  // the rule / Edge AI adaptive exit steps (r024, 2 = 2 %), the Edge AI extra exits / paper exits / crash-open guard, the tick cost caps,
+  // the market-regime relative-strength bypass (%p) and the swing paper book
+  /^(RULE|EDGE)_ADAPTIVE_\w+_PCT$/,
+  /^EDGE_EXIT_(TP|SL)_PCT$/,
+  /^EDGE_PAPER_\w+_PCT$/,
+  /^EDGE_CRASH_OPEN_\w+_PCT$/,
+  /^(EDGE_MAX_TICK|\w+_SELECT_MAX_TICK|TICK_COST_MAX|TICK_COST_SHADOW_MAX)_PCT$/,
+  /^MARKET_REGIME_RS_BYPASS_PCT$/,
+  /^SWING_\w+_PCT$/,
 ];
 
 export function isPercentUnitKey(key: string): boolean {
