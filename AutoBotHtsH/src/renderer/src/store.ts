@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-25] type=refactor (user 2026-12-25 menubar) BOT_GROUPS removed - the toolbar groups are in toolbarMenus.ts MENU_GROUPS
 // - [2026-12-18] type=feat owner=copilot (user 2026-12-18) window 'rebound' is titled 반등감시 (the name of its toolbar button)
 // - [2026-12-16] type=feat (user 2026-12-16) window type 'balance' 잔고 (windows/BalanceWindow.tsx)
 // - [2026-12-07] type=feat (user 2026-12-07) syncAlarm: today's rebound alert symbols fill the ALARM tab (shared/watchPicks syncAlarmTab)
@@ -119,13 +120,6 @@ export const BOT_TITLE: Record<BotTab, string> = {
   paper: '가상 매매',
   settings: '봇 설정·연결',
 };
-/** bot menu groups (as the AutoBotH sidebar) */
-export const BOT_GROUPS: { group: string; tabs: BotTab[] }[] = [
-  { group: '운영', tabs: ['control', 'jobs', 'collector'] },
-  { group: '매매 방식', tabs: ['method'] },
-  { group: '분석', tabs: ['board', 'pipeline', 'timeline', 'chart', 'positions', 'trades', 'paper'] },
-  { group: '시스템', tabs: ['settings'] },
-];
 
 export const WIN_TITLE: Record<WinType, string> = {
   chart: '차트',

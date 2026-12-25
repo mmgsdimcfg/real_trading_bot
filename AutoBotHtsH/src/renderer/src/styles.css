@@ -1,4 +1,7 @@
 /* Update log
+ * - [2026-12-25] type=feat - (user 2026-12-25) top menubar: .menubar group buttons (.mb-btn, .open while its menu shows), menu entries
+ *   .dd-item (label + .dd-mode mode badge of the 매매 방식 entries + .dd-key shortcut), keyboard focus ring; .bot-menu / .dd-group gone
+ *   (agy1 P3) the focus ring keeps its background on an open window's entry (.on)
  * - [2026-12-18] type=feat owner=copilot - rebound history: .rb-hist-left (list / .rb-hist-split / detail rows) + chart column
  * - [2026-12-18] type=feat owner=copilot - tag column values in tabular digits; .pc-pos-tag / .pc-pos-lead (보유 평단 beside the column)
  * - [2026-12-08] type=feat - order book header row (table.ob th, left / right / centre like its cells), .q-cols for every HTS
@@ -817,13 +820,22 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
 .bot-root.bot-tb { flex-shrink: 0; height: 100%; display: flex; align-items: center; background: none; margin-left: 12px; -webkit-app-region: no-drag; }
 .bot-root.bot-tb .statusbar { flex: none; font-size: var(--fs); gap: 14px; }
 .bot-root.bot-confirm { height: auto; overflow: visible; background: none; }
-.dd-menu.bot-menu { min-width: 170px; }
-.dd-group { display: flex; flex-direction: column; }
-.dd-group + .dd-group { border-top: 1px solid var(--border); margin-top: 3px; padding-top: 3px; }
+/* [2026-12-25] (user 2026-12-25) top menubar (Chrome.tsx MenuBar): group buttons, one menu at a time; entries = label + mode badge
+   (매매 방식, the AutoBotH sidebar's tl-mode colors - the bot styles are scoped to .bot-root) + shortcut */
+.menubar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mb-btn.open { border-color: var(--accent); background: var(--surface-3); }
+.dd-menu .dd-item { display: flex; align-items: center; gap: 12px; }
+.dd-item .dd-label { flex: 1; }
+.dd-key { color: var(--text-3); font-size: calc(var(--fs) - 2px); font-weight: 400; }
+.dd-mode { font-style: normal; font-size: calc(var(--fs) - 2.5px); font-weight: 600; padding: 0 5px; border-radius: 4px; border: 1px solid currentColor; line-height: 15px; }
+.dd-mode.live { color: var(--st-fail); }
+.dd-mode.paper { color: var(--st-pass); }
+.dd-mode.off { color: var(--text-3); }
+.dd-menu button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; background: var(--hover); }
 .dd-caption { font-size: calc(var(--fs) - 3px); color: var(--text-3); padding: 2px 10px; }
 /* [2026-11-23] an open window's entry: accent text (the global button.on made it white on the light menu - unreadable) */
 .dd-menu button.on { font-weight: 600; color: var(--accent); background: none; border-color: transparent; }
-.dd-menu button.on:hover { background: var(--hover); }
+.dd-menu button.on:hover, .dd-menu button.on:focus-visible { background: var(--hover); } /* (agy1 P3) the focus ring's background on an open window's entry too */
 
 /* [2026-11-20] 글자 크기 setting (KIS 로그인 · 설정) */
 .login-sub { margin: 10px 0 0; font-size: var(--fs); color: var(--text-2); font-weight: 600; }

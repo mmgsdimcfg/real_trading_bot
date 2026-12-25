@@ -1,4 +1,12 @@
 // Update log
+// - [2026-12-25] type=feat (user 2026-12-25: 상단 메뉴바를 기능별 드롭다운으로, AutoBotH 왼쪽 메뉴 구성 참고) toolbar = 종목 검색 + a
+//   menubar (MenuBar): 시세 / 주문 / 관심목록 / 정보 | 운영 / 매매 방식 / 분석 / 시스템 (the AutoBotH sidebar; 매매 방식 = 전체 현황 /
+//   규칙 / Edge AI / VWAP / VRM with their mode badges, opening the method board on that method) | 창 배치 (the old 창 정렬 ▾). One menu
+//   open at a time, keyboard moves (↑ ↓ ← → Home End Esc), each entry shows its Alt shortcut. Replaces the "+ 차트 ..." buttons, the
+//   관심목록 ▾ / 정보 ▾ / 봇 ▾ menus and the 반등감시 button (now 시스템 > 반등감시); the groups are in toolbarMenus.ts
+// - [2026-12-25] type=fix (Antigravity review agy1) the pointer moving the open menu to another group moves the keyboard focus there
+//   too (P2: ↓ went back to the old group, a focused entry fell to the page); Tab (focus) leaving the open group closes its menu (P3);
+//   the key handling / entry routing are toolbarMenus.ts menuKey / runEntry (tested)
 // - [2026-12-16] type=feat (toolbar: + 잔고 beside + 주문 (user 2026-12-16))
 // - [2026-12-05] type=feat (Toolbar (user 2026-12-05): 종목정보 / 순위 / 지수 / 뉴스 in one menu '정보 ▾', 관심(목록) / (타일) / (요약) in one
 //   menu '관심목록 ▾' (리스트 / 타일 / 요약); 차트 / 현재가 / 주문 stay buttons)
@@ -21,8 +29,13 @@
 //   the front one = minimize))
 
 import { RT_YIELD_MSG } from '../../../shared/collectorLock';
-import { useEffect, useRef, useState } from 'react';
-import { BOT_GROUPS, BOT_TITLE, botWinOf, SYMBOL_WINS, useStore, WIN_TITLE, type Win, type WinType, type ArrangeMode, type Theme } from '../store';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { BOT_TITLE, botWinOf, SYMBOL_WINS, useStore, WIN_TITLE, type Win, type WinType, type ArrangeMode, type Theme } from '../store';
+import { useStore as useBot, type MethodTab } from '../../../bot/renderer/src/store';
+import { botRunningOf, strategyModes } from '../../../bot/shared/strategy';
+import { vrmBadge } from '../../../bot/shared/vrm';
+import { useVrmBoard } from '../../../bot/renderer/src/components/VrmBoardCard';
+import { MENU_GROUPS, menuKey, modeBadge, runEntry, shortcutOf, type BadgeTone, type MenuItem } from '../toolbarMenus';
 import { builtInPresets } from '../../../shared/layoutPresets';
 import { SHORTCUT_LIST } from '../../../shared/shortcuts';
 import { SymbolSearch } from './SymbolSearch';
@@ -275,43 +288,6 @@ export function OpenWinList() {
   );
 }
 
-const OPEN: WinType[] = ['chart', 'chartIndex', 'quote', 'order', 'balance']; // [2026-12-16] 잔고 (user 2026-12-16)
-/** [2026-12-05] toolbar menus (user 2026-12-05): [menu label, tooltip, [window, item label][]] */
-const OPEN_MENUS: [string, string, [WinType, string][]][] = [
-  ['관심목록', '관심목록 창 열기 - 리스트 · 타일 · 요약', [['watch', '리스트'], ['watchtile', '타일'], ['watchsum', '요약']]],
-  ['정보', '종목정보 · 순위 · 지수 · 뉴스 창 열기', [['info', '종목정보'], ['rank', '순위'], ['index', '지수'], ['news', '뉴스']]],
-];
-
-/** [2026-12-05] a toolbar menu that opens one of a few windows (closes on a pick, a click outside or Esc) */
-function OpenMenu({ label, tip, items, onOpen }: { label: string; tip: string; items: [WinType, string][]; onOpen: (t: WinType) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useOutsideClose<HTMLSpanElement>(open, () => setOpen(false));
-  const openWins = useStore((s) => s.wins);
-  return (
-    <span className="dropdown" ref={ref}>
-      <button onClick={() => setOpen(!open)} title={tip}>
-        {label} ▾
-      </button>
-      {open && (
-        <span className="dd-menu" onMouseLeave={() => setOpen(false)}>
-          {items.map(([t, name]) => (
-            <button
-              key={t}
-              className={openWins.some((w) => w.type === t) ? 'on' : ''}
-              title={`${WIN_TITLE[t]} 창 열기`}
-              onClick={() => {
-                setOpen(false);
-                onOpen(t);
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </span>
-      )}
-    </span>
-  );
-}
 const ARR: [ArrangeMode | 'min' | 'restore' | 'close', string][] = [
   ['cascade', '계단식'],
   ['tile', '바둑판식'],
@@ -321,102 +297,212 @@ const ARR: [ArrangeMode | 'min' | 'restore' | 'close', string][] = [
   ['restore', '모두 복원'],
   ['close', '모두 닫기'],
 ];
+/** the menubar's last group: window arrangement + layout presets (the old 창 정렬 ▾ menu) */
+const ARRANGE = 'arrange';
 
-export function Toolbar() {
-  const active = useStore((s) => s.wins.find((w) => w.id === s.active));
+/** [2026-12-25] (user 2026-12-25) a 매매 방식 entry's mode badge - the AutoBotH sidebar's reading: rule / Edge AI / VWAP from
+ *  strategyModes (the running bot's values while it runs, else the stored ones), VRM from the VRM banner state (as the timeline's
+ *  VRM tab and the control window's VRM card) */
+function MethodBadge({ method }: { method: MethodTab }) {
+  const control = useBot((s) => s.control);
+  const vrm = useVrmBoard(control.vrm, botRunningOf(control));
+  if (method === 'all') return null;
+  let text: string;
+  let tone: BadgeTone;
+  let tip = '';
+  if (method === 'vrm') [text, tone, tip] = vrmBadge(vrm);
+  else [text, tone] = modeBadge(strategyModes(control)[method]);
+  return (
+    <i className={`dd-mode ${tone}`} title={tip || undefined}>
+      {text}
+    </i>
+  );
+}
+
+const itemKey = (it: MenuItem): string => (it.kind === 'win' ? it.win : it.kind === 'bot' ? it.tab : it.kind === 'method' ? `method-${it.method}` : 'rebound');
+
+/** [2026-12-25] (user 2026-12-25: 상단 메뉴바를 기능별 드롭다운으로) the toolbar menubar: MENU_GROUPS (toolbarMenus.ts) and 창 배치, one
+ *  dropdown open at a time.
+ *  - mouse: a click on a group button opens / closes its menu, the pointer on another group's button moves the open menu there; a pick,
+ *    a click outside or Esc closes it (the old "closes when the pointer leaves the menu" is gone: keyboard use, the preset name field)
+ *  - keyboard: ↓ / Enter / Space on a group button open its menu on the first entry (↑: the last), ↑ ↓ Home End move in the menu,
+ *    ← → go to the group beside, Esc closes back to the group button, focus leaving the menubar closes it
+ *  - the entries open what the old buttons / menus did (open on the active window's symbol / openBot / the rebound event; the method
+ *    entries open the method board on that method, AutoBotH's sidebar entries); Ctrl+K / Alt+1~8 stay in App.tsx, shown beside their entry */
+function MenuBar() {
   const area = useStore((s) => s.area);
-  const lastCode = useStore((s) => s.lastCode);
   const customPresets = useStore((s) => s.customPresets);
-  const { open, openBot, setCode, arrange, minimizeAll, restoreAll, closeAll, applyPreset, savePreset, deletePreset } = useStore.getState();
-  const [arrOpen, setArrOpen] = useState(false);
-  const [presetName, setPresetName] = useState('');
-  const [botOpen, setBotOpen] = useState(false);
-  const botRef = useOutsideClose<HTMLSpanElement>(botOpen, () => setBotOpen(false));
-  const arrRef = useOutsideClose<HTMLSpanElement>(arrOpen, () => setArrOpen(false));
   const openWins = useStore((s) => s.wins);
+  const methodTab = useBot((s) => s.methodTab);
+  const { open, openBot, arrange, minimizeAll, restoreAll, closeAll, applyPreset, savePreset, deletePreset } = useStore.getState();
+  const [menu, setMenu] = useState<string | null>(null);
+  const [presetName, setPresetName] = useState('');
+  const close = () => setMenu(null);
+  const barRef = useOutsideClose<HTMLSpanElement>(menu !== null, close);
+  // the entry to focus once a menu opened by the keyboard is there
+  const focusTo = useRef<'first' | 'last' | null>(null);
+  // (agy1 P3) set while the menubar itself moves the focus to another group's button (pointer / ← →): its blur is no "focus left"
+  const moving = useRef(false);
+  const keys = [...MENU_GROUPS.map((g) => g.key), ARRANGE];
+  const entries = () => Array.from(barRef.current?.querySelectorAll<HTMLElement>('.dd-menu [role="menuitem"]:not(:disabled)') ?? []);
+  const focusEntry = (which: 'first' | 'last') => {
+    const all = entries();
+    all[which === 'first' ? 0 : all.length - 1]?.focus();
+  };
+  const buttonOf = (key: string) => barRef.current?.querySelector<HTMLElement>(`[data-menu="${key}"]`) ?? null;
+  const focusButton = (key: string) => {
+    moving.current = true;
+    try {
+      buttonOf(key)?.focus();
+    } finally {
+      moving.current = false;
+    }
+  };
+  useEffect(() => {
+    if (!menu || !focusTo.current) return;
+    const which = focusTo.current;
+    focusTo.current = null;
+    focusEntry(which);
+  }, [menu]);
+  const has = (t: WinType) => openWins.some((w) => w.type === t);
+  const pick = (fn: () => void) => () => {
+    close();
+    fn();
+  };
+  const run = (it: MenuItem) => {
+    const s = useStore.getState();
+    runEntry(it, s.wins.find((w) => w.id === s.active)?.code || s.lastCode, {
+      open,
+      openBot,
+      openMethod: (m) => useBot.getState().openMethod(m),
+      rebound: () => window.dispatchEvent(new Event('rebound-settings')),
+    });
+  };
+  const entry = (it: MenuItem) => {
+    const label = it.kind === 'bot' ? BOT_TITLE[it.tab] : it.label;
+    const on =
+      it.kind === 'win' ? has(it.win) : it.kind === 'bot' ? has(botWinOf(it.tab)) : it.kind === 'method' ? has(botWinOf('method')) && methodTab === it.method : has('rebound');
+    const tip =
+      it.kind === 'win'
+        ? `${WIN_TITLE[it.win]} 창 열기`
+        : it.kind === 'bot'
+          ? `${BOT_TITLE[it.tab]} 창 열기 (열려 있으면 앞으로)`
+          : it.kind === 'method'
+            ? `${BOT_TITLE.method} 창 - ${it.label} (열려 있으면 앞으로)`
+            : '바닥 반등 감시 설정 · 알림 히스토리 · 카카오톡';
+    const keysOf = shortcutOf(it);
+    return (
+      <button key={itemKey(it)} type="button" role="menuitem" className={on ? 'dd-item on' : 'dd-item'} title={tip} onClick={pick(() => run(it))}>
+        <span className="dd-label">{label}</span>
+        {it.kind === 'method' && <MethodBadge method={it.method} />}
+        {keysOf && <span className="dd-key">{keysOf}</span>}
+      </button>
+    );
+  };
+  const trigger = (key: string, label: string, tip: string) => (
+    <button
+      type="button"
+      data-menu={key}
+      className={menu === key ? 'mb-btn open' : 'mb-btn'}
+      aria-haspopup="menu"
+      aria-expanded={menu === key}
+      title={tip}
+      onClick={(e) => {
+        if (menu === key) return close();
+        if (e.detail === 0) focusTo.current = 'first'; // Enter / Space: on its first entry
+        setMenu(key);
+      }}
+      onMouseEnter={() => {
+        if (!menu || menu === key) return;
+        // (agy1 P2) the keyboard focus follows when it is in the menubar (a group button / an entry of the menu that goes away), so
+        // ↓ ← → Esc work from the menu that is open now
+        if (barRef.current?.contains(document.activeElement)) focusButton(key);
+        setMenu(key);
+      }}
+    >
+      {label} ▾
+    </button>
+  );
+  const onKey = (e: React.KeyboardEvent<HTMLSpanElement>) => {
+    const t = e.target as HTMLElement;
+    const all = entries();
+    const a = menuKey(e.key, { menu, button: t.dataset.menu, inMenu: !!t.closest('.dd-menu'), inInput: t.tagName === 'INPUT', entry: all.indexOf(t), entries: all.length }, keys);
+    if (!a) return;
+    e.preventDefault();
+    if (a.act === 'close') {
+      close();
+      focusButton(a.focus);
+    } else if (a.act === 'open') {
+      focusTo.current = a.focus;
+      setMenu(a.key);
+    } else if (a.act === 'button') {
+      focusButton(a.key);
+      if (a.open) setMenu(a.key);
+    } else if (a.act === 'entry') focusEntry(a.which);
+    else all[a.to]?.focus();
+  };
   const presets = [...builtInPresets(area), ...customPresets];
   return (
-    <div className="toolbar main-tb">
-      <SymbolSearch
-        value={active?.code || lastCode}
-        showCurrent
-        onPick={(code) => {
-          if (active && SYMBOL_WINS.includes(active.type)) setCode(active.id, code);
-          else open('chart', { code });
-        }}
-      />
-      <span className="tb-sep" />
-      {OPEN.map((t) => (
-        <button key={t} onClick={() => open(t, { code: active?.code || lastCode })} title={`${WIN_TITLE[t]} 창 열기`}>
-          + {WIN_TITLE[t]}
-        </button>
-      ))}
-      {OPEN_MENUS.map(([label, tip, items]) => (
-        <OpenMenu key={label} label={label} tip={tip} items={items} onOpen={(t) => open(t, { code: active?.code || lastCode })} />
-      ))}
-      <span className="tb-sep" />
-      <span className="dropdown" ref={botRef}>
-        <button onClick={() => setBotOpen(!botOpen)} title="AutoBotH 창 (봇 제어 · 파이프라인 · 타임라인 · 매매 결과 ...)">
-          봇 ▾
-        </button>
-        {botOpen && (
-          <span className="dd-menu bot-menu" onMouseLeave={() => setBotOpen(false)}>
-            {BOT_GROUPS.map(({ group, tabs }) => (
-              <span key={group} className="dd-group">
-                <span className="dd-caption">{group}</span>
-                {tabs.map((t) => (
-                  <button
-                    key={t}
-                    className={openWins.some((w) => w.type === botWinOf(t)) ? 'on' : ''}
-                    onClick={() => {
-                      setBotOpen(false);
-                      openBot(t);
-                    }}
-                  >
-                    {BOT_TITLE[t]}
-                  </button>
-                ))}
+    <span
+      className="menubar"
+      role="menubar"
+      aria-label="메뉴"
+      ref={barRef}
+      onKeyDown={onKey}
+      onBlur={(e) => {
+        // focus moved out of the open group (Tab to another group's button or past the menubar, a window): closed (agy1 P3: Tab to
+        // the next group button kept the old menu open). Not when the menubar moves it itself (pointer / ← →, `moving`), nor when it
+        // goes to nothing (relatedTarget null: a click on a plain spot of a menu, the old menu's entry unmounted) - clicks outside
+        // close it through useOutsideClose
+        const to = e.relatedTarget as Node | null;
+        if (!menu || moving.current || !to) return;
+        if (!buttonOf(menu)?.parentElement?.contains(to)) close();
+      }}
+    >
+      {MENU_GROUPS.map((g, i) => (
+        <Fragment key={g.key}>
+          {g.bot && !MENU_GROUPS[i - 1]?.bot && <span className="tb-sep" />}
+          <span className="dropdown">
+            {trigger(g.key, g.label, g.tip)}
+            {menu === g.key && (
+              <span className="dd-menu" role="menu" aria-label={g.label}>
+                {g.items.map(entry)}
               </span>
-            ))}
+            )}
           </span>
-        )}
-      </span>
-      {/* [2026-11-23] rebound watcher settings beside the bot menu (user 2026-11-23); also in the ☰ menu */}
-      <button onClick={() => window.dispatchEvent(new Event('rebound-settings'))} title="바닥 반등 감시 설정 · 알림 히스토리 · 카카오톡">
-        반등감시
-      </button>
-      <span className="dropdown" ref={arrRef}>
-        <button onClick={() => setArrOpen(!arrOpen)}>창 정렬 ▾</button>
-        {arrOpen && (
-          <span className="dd-menu" onMouseLeave={() => setArrOpen(false)}>
+        </Fragment>
+      ))}
+      <span className="tb-sep" />
+      <span className="dropdown">
+        {trigger(ARRANGE, '창 배치', '창 정렬 · 레이아웃 프리셋 · 단축키')}
+        {menu === ARRANGE && (
+          <span className="dd-menu" role="menu" aria-label="창 배치">
+            <span className="dd-caption">창 정렬</span>
             {ARR.map(([k, label]) => (
               <button
                 key={k}
-                onClick={() => {
-                  setArrOpen(false);
+                type="button"
+                role="menuitem"
+                className="dd-item"
+                onClick={pick(() => {
                   if (k === 'min') minimizeAll();
                   else if (k === 'restore') restoreAll();
                   else if (k === 'close') window.confirm('열린 창을 모두 닫을까요?') && closeAll();
                   else arrange(k);
-                }}
+                })}
               >
-                {label}
+                <span className="dd-label">{label}</span>
               </button>
             ))}
             <span className="dd-caption">레이아웃 프리셋</span>
             {presets.map((p) => (
               <span key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <button
-                  style={{ flex: 1 }}
-                  onClick={() => {
-                    setArrOpen(false);
-                    applyPreset(p);
-                  }}
-                >
-                  {p.name}
+                <button type="button" role="menuitem" className="dd-item" style={{ flex: 1 }} onClick={pick(() => applyPreset(p))}>
+                  <span className="dd-label">{p.name}</span>
                 </button>
                 {!p.builtIn && (
                   <button
+                    type="button"
                     className="mini"
                     title="프리셋 삭제"
                     onClick={(e) => {
@@ -440,6 +526,7 @@ export function Toolbar() {
                 style={{ width: 96 }}
               />
               <button
+                type="button"
                 className="mini"
                 disabled={!presetName.trim() || !openWins.length}
                 onClick={() => {
@@ -455,6 +542,26 @@ export function Toolbar() {
           </span>
         )}
       </span>
+    </span>
+  );
+}
+
+export function Toolbar() {
+  const active = useStore((s) => s.wins.find((w) => w.id === s.active));
+  const lastCode = useStore((s) => s.lastCode);
+  const { open, setCode } = useStore.getState();
+  return (
+    <div className="toolbar main-tb">
+      <SymbolSearch
+        value={active?.code || lastCode}
+        showCurrent
+        onPick={(code) => {
+          if (active && SYMBOL_WINS.includes(active.type)) setCode(active.id, code);
+          else open('chart', { code });
+        }}
+      />
+      <span className="tb-sep" />
+      <MenuBar />
     </div>
   );
 }
