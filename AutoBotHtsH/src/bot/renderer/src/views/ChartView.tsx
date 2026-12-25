@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-25] type=fix - 52주 (N일) 최고 / 최저 row: label "52주 고/저" (최고 / 최저 + dates in the title) - "52주 최고 / 최저"
+ *   pushed the row onto two lines once a price had 6 digits (AutoBotH: also at 5); the header price 16px / change 11px (AutoBotH)
  * - [2026-12-25] type=feat - (user 2026-12-25, AutoBotHtsH 봇 차트) side panel: from the top of the view (the right column beside the
  *   symbol / indicator rows - was below them), 종목명 · 코드 · 현재가 in one line, 거래량 / 체결강도 and 52주 (N일) 최고 / 최저 in one
  *   row each, no 매도 / 매수 1호가 rows (the order book shows them); order book 5 levels (default) or 10 (saved); AutoBotHtsH only
@@ -682,10 +684,11 @@ export function ChartView() {
                 </b>
               </>
             ) : null}
-            {/* [2026-12-25] (user) 52주 (N일) 최고 / 최저 in one row; the % = the current price vs each */}
+            {/* [2026-12-25] (user) 52주 (N일) 최고 / 최저 in one row; the % = the current price vs each. Label "고/저" (최고 / 최저 + dates in
+                its title) so the row stays one line at 6-7 digit prices too (.q-wide: the label gives way, never the values) */}
             {q?.w52_high ? (
               <div className="q-wide">
-                <span title={`최고 ${q.w52_high_date || '-'} · 최저 ${q.w52_low_date || '-'}`}>52주 최고 / 최저</span>
+                <span title={`52주 최고 ${q.w52_high_date || '-'} · 최저 ${q.w52_low_date || '-'}`}>52주 고/저</span>
                 <b>
                   <b className={vsCls(q.w52_high, prevC)}>{fmtInt(q.w52_high)}</b>
                   {ok(price) ? <small className={cls(pct(price, q.w52_high))}> ({pct(price, q.w52_high).toFixed(1)}%)</small> : null}
@@ -696,7 +699,7 @@ export function ChartView() {
               </div>
             ) : (
               <div className="q-wide">
-                <span title="서버 일봉 데이터 기준 (최근 250거래일)">{hlBars.length}일 최고 / 최저</span>
+                <span title={`${hlBars.length}일 최고 / 최저 (서버 일봉 데이터 기준, 최근 250거래일)`}>{hlBars.length}일 고/저</span>
                 <b>
                   <b className={vsCls(hi200, prevC)}>{fmtInt(hi200)}</b>
                   {ok(hi200) && ok(price) ? <small className={cls(pct(price, hi200))}> ({pct(price, hi200).toFixed(1)}%)</small> : null}
