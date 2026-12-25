@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-25] type=feat - (user dual-basis-swing-20261225 step 7) swingPick: the r042 09:30 swing picks (paper buys only, r016
+ *   selection.swing_open) - one alert a day; swingPickAlert is pure, the renderer's watchlist sync sends it (botAlertNotify)
  * - [2026-12-15] type=feat - orderFail also when r003 took an unanswered bot sell as filled (SymbolSummary.assumedSells, "[BOT LEDGER]
  *   주문번호 없는 봇 매도 5주 - 체결된 것으로 보고 봇 몫 5->0", 012750 12-15): if it never reached the broker those shares have no stop
  *   loss / time exit of the bot any more, the user checks the account
@@ -21,9 +23,9 @@ import type { ControlState } from './control';
 import { TRADE_STRATEGY_KO, TRADE_STRATEGY_SHORT, botRunningOf, strategyOfTrade, type TradeStrategy } from './strategy';
 import type { Snapshot, Trade } from './types';
 
-export type BotAlertKind = 'botStop' | 'tradeFill' | 'dailyLossWarn' | 'orderFail' | 'profitReach';
+export type BotAlertKind = 'botStop' | 'tradeFill' | 'dailyLossWarn' | 'orderFail' | 'profitReach' | 'swingPick';
 
-export const BOT_ALERT_KINDS: BotAlertKind[] = ['botStop', 'tradeFill', 'dailyLossWarn', 'orderFail', 'profitReach'];
+export const BOT_ALERT_KINDS: BotAlertKind[] = ['botStop', 'tradeFill', 'dailyLossWarn', 'orderFail', 'profitReach', 'swingPick'];
 
 export const BOT_ALERT_KIND_KO: Record<BotAlertKind, string> = {
   botStop: 'r003 중지 · 이상 종료',
@@ -31,6 +33,7 @@ export const BOT_ALERT_KIND_KO: Record<BotAlertKind, string> = {
   dailyLossWarn: '일일 손실 한도 경고 (85%/100%)',
   orderFail: '봇 주문 실패 · 거부',
   profitReach: '봇 보유분 수익률 도달 (직접 익절 알림)',
+  swingPick: '스윙 09:30 선정 (가상 매수, 주문 없음)',
 };
 
 /** [2026-12-15] which bot holdings the profit alert watches: today's VWAP buys only, or every bot buy of today */
@@ -62,6 +65,7 @@ export const DEFAULT_BOT_ALERT_CONFIG: BotAlertConfig = {
     dailyLossWarn: true,
     orderFail: true,
     profitReach: true,
+    swingPick: true,
   },
   profitPcts: [1.5, 3],
   profitScope: 'vwap',
@@ -105,6 +109,7 @@ export function normalizeBotAlertConfig(raw: unknown): BotAlertConfig {
       dailyLossWarn: typeof rk.dailyLossWarn === 'boolean' ? rk.dailyLossWarn : DEFAULT_BOT_ALERT_CONFIG.kinds.dailyLossWarn,
       orderFail: typeof rk.orderFail === 'boolean' ? rk.orderFail : DEFAULT_BOT_ALERT_CONFIG.kinds.orderFail,
       profitReach: typeof rk.profitReach === 'boolean' ? rk.profitReach : DEFAULT_BOT_ALERT_CONFIG.kinds.profitReach,
+      swingPick: typeof rk.swingPick === 'boolean' ? rk.swingPick : DEFAULT_BOT_ALERT_CONFIG.kinds.swingPick,
     },
     profitPcts: r.profitPcts === undefined ? [...DEFAULT_BOT_ALERT_CONFIG.profitPcts] : normalizeProfitPcts(r.profitPcts),
     profitScope: r.profitScope === 'bot' ? 'bot' : 'vwap',
@@ -388,4 +393,29 @@ export function detectSnapshotAlerts(
   }
 
   return out;
+}
+
+/** [2026-12-25] (user dual-basis-swing-20261225 step 7) the alert of today's r042 09:30 swing picks (r016 selection.swing_open), null
+ *  when the document is not today's or has no picks. One a day: the key is the date (BotNotifier dedups by key). */
+export function swingPickAlert(
+  doc: { date?: string | null; status?: string | null; picks?: { code?: string | null; name?: string | null; price?: number | null }[] } | null | undefined,
+  todayYmd: string,
+  now = Date.now(),
+): BotAlertEvent | null {
+  if (!doc || doc.date !== todayYmd || doc.status !== 'ok') return null;
+  const picks = (doc.picks || []).filter((p) => p && typeof p.code === 'string' && /^[0-9A-Z]{6}$/.test(p.code));
+  if (!picks.length) return null;
+  const list = picks
+    .map((p) => `${p.name || p.code}${Number.isFinite(p.price as number) ? ` ${Math.round(p.price as number).toLocaleString('ko-KR')}` : ''}`)
+    .join(', ');
+  return {
+    id: `swingPick:${todayYmd}`,
+    key: `swingPick:${todayYmd}`,
+    kind: 'swingPick',
+    at: now,
+    code: picks[0].code as string,
+    title: `[스윙 09:30 선정] ${picks.length}종목 (가상 매수)`,
+    detail: scrubBotAlertText(`${list} · 가상 스윙 장부에 기록 (주문 없음) · 순위 기준 검증 전`),
+    severity: 'info',
+  };
 }

@@ -342,6 +342,18 @@ export interface WatchEntry {
   name: string;
 }
 
+/** [2026-12-25] (dual-basis-swing step 7) r016 selection.swing_open (r042 status_doc) - paper only, no orders */
+export interface SwingOpenDoc {
+  date: string | null;
+  status: string | null;
+  picks: { code: string; name?: string; price?: number; order?: number }[];
+  book: { code: string; name?: string; entry_day?: string; entry_price?: number; last_price?: number; last_day?: string;
+    days_held?: number; max_pct?: number; min_pct?: number; pct?: number | null; flags?: string[]; pick_order?: number }[];
+  closed_recent: Record<string, unknown>[];
+  summary: { n: number; wins?: number; avg_pct?: number | null; avg_net_pct?: number | null };
+  book_error?: string;
+}
+
 export interface WatchlistDoc {
   path: string;
   mtime: string | null;
@@ -360,6 +372,9 @@ export interface WatchlistDoc {
     vrm?: WatchEntry[];
     vrm_follow_vwap?: boolean;
     targets?: Partial<Record<'select' | 'edge' | 'vwap', WatchEntry[]>>;
+    /** [2026-12-25] (dual-basis-swing step 7) r042 status_doc: the latest 09:30 swing picks (paper buys) up to today, the paper
+     *  swing book (newest entry first), the last 20 closed positions and their totals; missing = older server / not readable */
+    swing_open?: SwingOpenDoc;
     mtime: string | null;
   } | null;
 }

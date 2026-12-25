@@ -760,7 +760,7 @@ ipcMain.handle('botAlert:notify', (_e, ev: unknown) => {
   botNotifier.notifyExternal({
     id: r.id,
     key: r.key,
-    kind: r.kind === 'botStop' || r.kind === 'dailyLossWarn' || r.kind === 'orderFail' || r.kind === 'profitReach' ? r.kind : 'tradeFill',
+    kind: r.kind === 'botStop' || r.kind === 'dailyLossWarn' || r.kind === 'orderFail' || r.kind === 'profitReach' || r.kind === 'swingPick' ? r.kind : 'tradeFill',
     at: Number.isFinite(Number(r.at)) ? Number(r.at) : Date.now(),
     code: typeof r.code === 'string' && /^[0-9A-Z]{6}$/.test(r.code) ? r.code : undefined,
     title: r.title.slice(0, 120),

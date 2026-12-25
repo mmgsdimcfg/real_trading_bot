@@ -21,6 +21,12 @@ Update log format (append only):
 
 Update log:
 - [2026-12-25] type=feat owner=claude
+    summary: (dual-basis-swing-20261225 7단계) _swing_tick - 09:30 (r040 재평가가 끝난 뒤) r042 스윙 3종목 선정 + 가상 매수, 장중
+      SWING_POLL_SEC 마다 가상 스윙 장부 청산 확인 (작업 스레드 하나, 멀티 시세). 로그 [SWING OPEN  ] / [SWING PAPER ]. 주문 없음.
+      _reeval_quotes 가 그날 등락률을 _REEVAL_CHG 에 남겨 r042 테마 강도가 다시 조회하지 않게 함.
+    impact: paper only (시세 조회 + 기록, r003 재시작 후)
+    compatibility: backward-compatible (SWING_OPEN_ENABLED=False 면 실행 안 함)
+- [2026-12-25] type=feat owner=claude
     summary: (dual-basis-swing-20261225 2단계) 시작 로그 [R003 MODE] 봉 기준 줄, 스냅샷 overrides_applied 에 r001 BASIS_SWITCH_APPLIED
       (봉 기준 켜기 계산 결과) 를 덮어씀 - r016 pending_diff 가 같은 계산으로 비교.
     impact: none (기록 / 표시만)
@@ -8518,6 +8524,8 @@ def _paper_holds(code, edge_only, vwap_paper, rule_paper=None) -> bool:
 
 # [2026-12-21] (user) 09:30 re-evaluation (r040) - one run a day in a thread; the main loop applies its lists
 _OPEN_REEVAL: dict = {"day": "", "thread": None, "result": None, "applied": False}
+# [2026-12-25] (dual-basis-swing step 7) the changes r040 priced today - r042 reuses them for its theme strength
+_REEVAL_CHG: dict = {"day": "", "chg": {}}
 
 
 def _reeval_quotes(codes: list[str]) -> dict[str, dict]:
@@ -8555,6 +8563,11 @@ def _reeval_quotes(codes: list[str]) -> dict[str, dict]:
                 if price > 0:
                     out[code] = {"price": price, "chg": chg, "vol": vol}
         _t.sleep(0.3)                                 # leave room for the main loop's requests
+    with contextlib.suppress(Exception):
+        _day = datetime.now().strftime("%Y%m%d")
+        if _REEVAL_CHG["day"] != _day:
+            _REEVAL_CHG.update(day=_day, chg={})
+        _REEVAL_CHG["chg"] = {**_REEVAL_CHG["chg"], **{c: q["chg"] for c, q in out.items()}}   # (agy9 P3) replaced, never resized
     return out
 
 
@@ -8654,6 +8667,126 @@ def _open_reeval_tick(now: datetime, runners: dict) -> None:
     except Exception as exc:
         _OPEN_REEVAL["applied"] = True
         log(f"  [OPEN REEVAL ] 오류 - 적용 안 함: {type(exc).__name__}: {exc}")
+
+
+# [2026-12-25] (user dual-basis-swing-20261225 step 7, D6 = A) swing 09:30 picks + the multi-day paper swing book (r042, no orders)
+_SWING: dict = {"day": "", "open_done": False, "open_tried": False, "next_open_try": None, "thread": None, "last_watch": None,
+                "expiry_seen": "", "off_logged": False}
+
+
+def _swing_quotes(codes: list[str]) -> dict[str, dict]:
+    """[2026-12-25] r042 quotes: KRX multi-price (30 a request, a pause between) -> {code: quote}, symbols with a print today"""
+    import time as _t
+    import r042_swing_open as r042
+    out: dict[str, dict] = {}
+    fn = getattr(dsf, "intstock_multprice", None)
+    if not callable(fn):
+        return out
+    want = list(dict.fromkeys(str(c).zfill(6) for c in codes))
+    for i in range(0, len(want), 30):
+        part = want[i:i + 30]
+        kw = {}
+        for j, c in enumerate(part, 1):
+            kw[f"fid_cond_mrkt_div_code_{j}"] = "J"
+            kw[f"fid_input_iscd_{j}"] = c
+        try:
+            df = fn(**kw)
+        except Exception as exc:
+            log(f"  [SWING PAPER ] 시세 조회 실패 ({type(exc).__name__}: {exc})")
+            df = None
+        if df is not None and not df.empty:
+            for _, row in df.iterrows():
+                got = r042.quote_from_row(row)
+                if got and got[0] in part:
+                    out[got[0]] = got[1]
+        if i + 30 < len(want):
+            _t.sleep(0.3)                             # leave room for the main loop's requests
+    return out
+
+
+def _swing_tick(now: datetime) -> None:
+    """[2026-12-25] (user dual-basis-swing step 7) regular session only: once a day at SWING_OPEN_AT - after the 09:30 re-evaluation
+    (r040) has finished, or 10 minutes after its time - the r042 choice + paper buys; every SWING_POLL_SEC (and once right after
+    SWING_EXIT_AT) the paper book's exits. One worker thread at a time; quotes + files only, no order. Never raises."""
+    try:
+        import r001_define_config as _c
+        import r042_swing_open as r042
+        st = r042.settings(_c)
+        day = now.strftime("%Y%m%d")
+        if _SWING["day"] != day:
+            _SWING.update(day=day, open_done=r042.done_today(_c.RUNTIME_ROOT, day), open_tried=False, next_open_try=None,
+                          last_watch=None, expiry_seen="")
+        if not st["enabled"]:
+            if not _SWING["off_logged"]:
+                _SWING["off_logged"] = True
+                log("  [SWING OPEN  ] 꺼짐 (SWING_OPEN_ENABLED=False) - 선정 · 가상 장부 확인 안 함")
+            return
+        if not is_regular_session(now):
+            return
+        th = _SWING["thread"]
+        if th is not None and th.is_alive():
+            return
+        hhmm = now.strftime("%H%M")
+        rt = Path(_c.RUNTIME_ROOT)
+        # (agy9 P2) a late open (r014, e.g. 10:00) moves the choice: 09:30 = 30 minutes after the open
+        import r014_market_calendar as r014
+        _hours = r014.session_hours(now.date())
+        at, until = r042.open_times(st, _hours[0] if _hours else None)
+        if not _SWING["open_done"] and hhmm >= at:
+            # after r040 (it prices up to 450 symbols at 09:30): its thread done / applied, off, or 10 minutes late
+            import r040_open_reeval as r040
+            rs = r040.settings(_c)
+            r040_busy = (rs["enabled"] and not _OPEN_REEVAL.get("applied")
+                         and (_OPEN_REEVAL.get("thread") is not None or hhmm >= rs["at"]))
+            late = now >= now.replace(hour=int(at[:2]), minute=int(at[2:]), second=0, microsecond=0) + timedelta(minutes=10)
+            # (agy9 P2) the first try after SWING_OPEN_UNTIL (r003 started late): no choice today, only a recovery
+            too_late = hhmm > until and not _SWING["open_tried"]   # (agy10 P3) at == until still tries once
+            if r040_busy and not late and not too_late:
+                return
+            if _SWING["next_open_try"] is not None and now < _SWING["next_open_try"]:
+                return
+            last_try = hhmm >= until
+            _SWING["open_tried"] = True
+            chg = dict(_REEVAL_CHG["chg"]) if _REEVAL_CHG["day"] == day else {}
+
+            def _open():
+                try:
+                    res = r042.open_run(_swing_quotes, _c, rt, now, log=log, chg_cache=chg, last_try=last_try, late=too_late)
+                except Exception as exc:
+                    res = {"status": "error", "why": f"{type(exc).__name__}: {exc}", "retry": True}
+                if res.get("retry") and not last_try:
+                    _SWING["next_open_try"] = datetime.now() + timedelta(minutes=5)
+                    log(f"  [SWING OPEN  ] {res.get('why') or res.get('status')} - 5분 뒤 다시 ({until[:2]}:{until[2:]} 까지)")
+                    return
+                _SWING["open_done"] = True
+                if res.get("status") not in ("ok", "empty", "late"):
+                    log(f"  [SWING OPEN  ] 선정 안 함 - {res.get('status')} {res.get('why') or ''}")
+                if res.get("status") == "ok":
+                    _SWING["last_watch"] = now   # the buys were just priced (agy10 P3: else the book is checked right away)
+            _SWING["thread"] = threading.Thread(target=_open, name="swing-open", daemon=True)
+            if not too_late:
+                log(f"  [SWING OPEN  ] {at[:2]}:{at[2:]} 스윙 선정 시작 (SWING 탭 후보, 순위 합, 가상 매수 {st['picks']}종목)")
+            _SWING["thread"].start()
+            return
+        last = _SWING["last_watch"]
+        expiry_due = hhmm >= st["exit_at"] and _SWING["expiry_seen"] != day
+        if last is not None and (now - last).total_seconds() < st["poll_sec"] and not expiry_due:
+            return
+        _SWING["last_watch"] = now
+        if expiry_due:
+            _SWING["expiry_seen"] = day
+
+        def _watch():
+            try:
+                res = r042.watch_run(_swing_quotes, _c, rt, now, log=log)
+                if res.get("status") == "book_error":
+                    log(f"  [SWING PAPER ] 장부를 읽지 못해 확인 안 함 (파일 그대로 둠): {res.get('why')}")
+            except Exception as exc:
+                log(f"  [SWING PAPER ] 확인 오류: {type(exc).__name__}: {exc}")
+        _SWING["thread"] = threading.Thread(target=_watch, name="swing-watch", daemon=True)
+        _SWING["thread"].start()
+    except Exception as exc:
+        log(f"  [SWING OPEN  ] 오류: {type(exc).__name__}: {exc}")
 
 
 def _snapshot_targets(lists: dict) -> None:
@@ -11109,6 +11242,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             api.live_state["traded_today"] = traded_today
             # [2026-12-21] (user) 09:30 re-evaluation of the target lists (thread; applied here without a restart)
             _open_reeval_tick(current_dt, {"rule": rule_paper, "edge": edge_only, "vwap": vwap_paper, "vrm": vrm_paper})
+            _swing_tick(current_dt)   # [2026-12-25] swing 09:30 picks + paper book (r042, no orders)
             run_scheduled_liquidations(current_dt, api, nxt_map, watch_map, liquidation_state, date_str, traded_today)
             # [2026-11-25] paper session closes (r022: 15:20 auction / NXT 19:59:50) - after the real scheduled liquidations, before
             # the branches below that skip the symbol loop (15:20~15:30 auction, NXT close wait)

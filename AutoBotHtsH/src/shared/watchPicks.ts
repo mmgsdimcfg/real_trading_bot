@@ -1,4 +1,7 @@
 // Update log
+// - [2026-12-25] type=feat (user dual-basis-swing-20261225 step 7) the fixed "스윙가상" tab = the symbols of the bot's paper swing book
+//   (r016 selection.swing_open.book: r042 09:30 picks, newest entry first) - syncSwingPaperTab(); made with the first position, kept
+//   while the server sends the book, not a method list (an edit is not saved on the bot and the next change of the book replaces it)
 // - [2026-12-24] type=feat (user 2026-12-24: 4개 방식 공통 40종목) an r004 written by the unified composition (header
 //   "# target_mode=unified") makes the date tab of the r004 codes (data job 20 + Edge AI 20), not the g002 picks only
 // - [2026-12-21] type=feat (user 2026-12-21: "VRM 탭 고정") the fixed "VRM" tab = the VWAP 회복 모멘텀 target list of the bot (r016
@@ -279,6 +282,41 @@ export function syncVrmTab<G extends PickGroup>(
   return {
     groups: same ? groups : groups.map((x, i) => (i === at ? { ...x, codes } : x)),
     imported: { ...imported, [VRM_SRC]: version },
+    changed: true,
+  };
+}
+
+/** [2026-12-25] the fixed paper swing book tab (r042 positions, server order = newest entry first) */
+export const SWING_PAPER_TAB = '스윙가상';
+export const SWING_PAPER_SRC = 'swing:paper';
+/** a new 스윙가상 tab goes after these (first found), else at the end */
+export const SWING_PAPER_AFTER = [VRM_SRC, SWING_SRC, 'sel:VWAP', 'sel:EdgeAI', 'sel:Select', 'r004:'];
+
+export function syncSwingPaperTab<G extends PickGroup>(
+  groups: G[],
+  imported: Record<string, number | string>,
+  book: { code?: string | null }[] | undefined,
+  newId: () => string,
+  max: number,
+): { groups: G[]; imported: Record<string, number | string>; changed: boolean } {
+  if (!Array.isArray(book)) return { groups, imported, changed: false }; // older server / book not readable: keep the tab
+  const codes = [...new Set(book.map((p) => p?.code).filter((c): c is string => typeof c === 'string' && /^[0-9A-Z]{6}$/.test(c)))].slice(0, max);
+  const version = `codes:${codes.join(',')}`;
+  const at = groups.findIndex((g) => g.src === SWING_PAPER_SRC);
+  if (at < 0) {
+    if (!codes.length) return { groups, imported, changed: false }; // no tab before the first paper buy
+    const g = { id: newId(), name: SWING_PAPER_TAB, codes, src: SWING_PAPER_SRC } as G;
+    const match = (src: string | undefined, a: string) => !!src && (a.endsWith(':') ? src.startsWith(a) : src === a);
+    const prev = SWING_PAPER_AFTER.map((a) => groups.findIndex((x) => match(x.src, a))).find((i) => i >= 0);
+    const out = prev !== undefined ? [...groups.slice(0, prev + 1), g, ...groups.slice(prev + 1)] : [...groups, g];
+    return { groups: out, imported: { ...imported, [SWING_PAPER_SRC]: version }, changed: true };
+  }
+  if (imported[SWING_PAPER_SRC] === version) return { groups, imported, changed: false };
+  const tab = groups[at];
+  const same = tab.codes.length === codes.length && tab.codes.every((c, i) => c === codes[i]);
+  return {
+    groups: same ? groups : groups.map((x, i) => (i === at ? { ...x, codes } : x)),
+    imported: { ...imported, [SWING_PAPER_SRC]: version },
     changed: true,
   };
 }

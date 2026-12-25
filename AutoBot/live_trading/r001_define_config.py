@@ -2,6 +2,11 @@
 
 # Update log
 # - [2026-12-25] type=feat owner=claude
+#     summary: (사용자 dual-basis-swing-20261225 7단계) SWING_OPEN_* / SWING_TP_PCT / SWING_SL_PCT / SWING_HOLD_DAYS / SWING_EXIT_AT /
+#       SWING_POLL_SEC / SWING_COST_PCT - 스윙 09:30 선정 + 다일 가상 스윙 장부 (r042, 주문 없음).
+#     impact: paper only (r003 재시작 후, 기록만)
+#     compatibility: backward-compatible
+# - [2026-12-25] type=feat owner=claude
 #     summary: (사용자 dual-basis-swing-20261225 3단계) _BASIS_DUAL_READY = {"EDGE"}: EDGE_BASIS_1M + EDGE_BASIS_60T 둘 다 켜면 Edge AI 가상
 #       러너 2개 (r003). 둘 다 켜졌을 때 EDGE_BAR_BASIS 는 그대로 둔다.
 #     impact: paper only (r003 재시작 후, 둘 다 켜야 바뀜)
@@ -1832,6 +1837,23 @@ OPEN_REEVAL_WEAK_BELOW = -1.0           # 점수가 이보다 낮은 대상만 �
 OPEN_REEVAL_MARGIN = 1.0                # 예비 점수가 뺄 대상보다 이만큼 높아야 교체
 OPEN_REEVAL_MAX_SWAP_FRAC = 0.3         # 방식별 목록의 최대 30% 까지 교체
 OPEN_REEVAL_VOL_EXPECT = 0.2            # 09:30 까지 거래량 / 20일 평균 거래량의 보통 비율 (거래량 점수 0 기준)
+# [2026-12-25] (사용자 dual-basis-swing-20261225 단계 7, D6 = A안) 스윙 09:30 선정 + 다일 가상 스윙 장부 (r042, 주문 없음).
+#   09:30 (r040 재평가가 끝난 뒤) SWING 탭 후보 (최근 20거래일 g065 선정, 최대 SWING_OPEN_CAND_MAX) 를 항목별 순위 합 (거래량 · VWAP 대비 ·
+#   시가 대비 · 호가 매수 비중 · 테마 강도, 가중치 없음 - 검증 전) 으로 SWING_OPEN_PICKS 종목 골라 가상 매수, 장중 SWING_POLL_SEC 마다
+#   +SWING_TP_PCT / -SWING_SL_PCT (가격 기준, D8) 과 SWING_HOLD_DAYS 번째 거래일 SWING_EXIT_AT 만료를 확인한다. 비용은 net 기록만.
+#   기록: runtime/data/live_runtime/swing_paper_book.json · swing_paper_closed.jsonl, data/<날짜>/_<날짜>_swing_open.json/.md.
+#   False = 선정 · 확인 모두 안 함 (장부는 그대로 남는다).
+SWING_OPEN_ENABLED = True
+SWING_OPEN_AT = "0930"                  # HHMM, 정규장 (r040 이 돌고 있으면 끝난 뒤)
+SWING_OPEN_UNTIL = "1000"               # 시세가 안 오면 이 시각까지 5분마다 다시 시도, 그 뒤 그날은 선정 없음
+SWING_OPEN_PICKS = 3
+SWING_OPEN_CAND_MAX = 60                # = HtsH SWING 탭 상한
+SWING_TP_PCT = 10.0
+SWING_SL_PCT = 5.0
+SWING_HOLD_DAYS = 20                    # 거래일 (진입일 = 1)
+SWING_EXIT_AT = "1520"                  # 만료일 이 시각 이후 첫 시세로 청산
+SWING_POLL_SEC = 300                    # 장중 보유 확인 간격 (멀티 시세 30종목/요청)
+SWING_COST_PCT = 0.3                    # 왕복 비용 % (net_pct 기록만, 청산 판단에는 안 씀)
 METHOD_TARGET_KEYS = {"rule": "RULE_TARGET_CODES", "edge": "EDGE_TARGET_CODES", "vwap": "VWAP_TARGET_CODES", "vrm": "VRM_TARGET_CODES"}
 METHOD_TARGET_MAX = 300
 METHOD_TARGET_INVALID = "__invalid__"         # the only element of a list that could not be read: nothing matches it

@@ -882,6 +882,19 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     (재검토 43, 서버만) scan_date 가 있는 selection 의 `mtime` 에서 스윙 파일을 뺐다(스윙 읽기 실패가 날짜 / Select / EdgeAI / VWAP 탭
     버전을 바꾸지 않음). 전환 시 한 번 그 탭들이 다시 반영될 수 있으나, 이 탭들은 원래 새 선별마다 교체된다. 데이터 폴더 판정은
     glob 대신 iterdir(목록 읽기 실패를 삼키지 않음).
+  - [2026-12-25] (사용자 dual-basis-swing-20261225 단계 7, D6 = A안) 스윙 09:30 선정 + 다일 가상 스윙 장부 (r042, **주문 없음**):
+    r003 이 09:30 (r001 `SWING_OPEN_AT`, r040 재평가가 끝난 뒤 - 10분 넘게 안 끝나면 그냥) SWING 탭 후보 (`selection.swing`, 최대
+    `SWING_OPEN_CAND_MAX` 60, 가상 보유 종목 제외) 를 멀티 시세 한 번으로 항목별 순위 합 (거래량 · VWAP 대비 · 시가 대비 · 호가 매수 비중 ·
+    테마 강도, 가중치 없음 - 검증 전) 으로 `SWING_OPEN_PICKS` 3종목 골라 가상 매수하고, 장중 `SWING_POLL_SEC` 마다 보유를 확인한다
+    (+10 / -5 가격 기준, 20번째 거래일 15:20 만료, 비용은 net 기록만). 시세가 안 오면 `SWING_OPEN_UNTIL` 10:00 까지 5분마다 다시 시도.
+    하루 1회 (`data/<D>/_<D>_swing_open.json` 이 있으면 재시작해도 다시 안 함). 파일: `data/live_runtime/swing_paper_book.json`(보유) /
+    `swing_paper_closed.jsonl`(청산), `data/<D>/_<D>_swing_open.json` / `.md`(후보 전체 항목 · 순위). 장부 파일을 읽을 수 없으면 덮어쓰지 않는다.
+    `watchlist get` `selection.swing_open = {date, status, picks:[{code, name, price, order}], book:[{code, name, entry_day, entry_price,
+    last_price, last_day, days_held, pct, max_pct, min_pct, flags, pick_order}] (최신 진입 먼저), closed_recent (최근 20건, 최신 먼저),
+    summary{n, wins, avg_pct, avg_net_pct}, book_error?}` - 오늘 이하 최근 선정 파일 (30개 날짜 폴더 안). 읽을 수 없으면 키 없음.
+    flags: `base_adjusted`(기준가 != 전일 종가, 권리락 등 - % 왜곡), `no_quote`(시세 없음 / 거래정지), `unseen_days`(r003 이 안 돈 거래일).
+    AutoBotHtsH 1.1.108_001: 고정 탭 "스윙가상" (book 순서, 첫 가상 매수 때 생김, VRM 탭 뒤, 편집은 저장 안 함) + 알림 종류 `swingPick`
+    (그날 선정 1회, 기본 켜짐).
   - [2026-12-01] r003 개장일 판정: KIS 휴장일 조회 실패 / 무응답이면 3회 재시도 뒤 r014 달력으로 판정(`last_exit` detail 의
     `source=calendar_fallback`), 달력도 못 읽을 때만 `source=fail_closed`. 앱은 fail_closed 를 "휴장일"이 아닌 "개장일 확인 실패"로
     표시하고, status 의 `snapshot`(pid / started_at) / `applied_state_known` 이 바뀌면 매매 방식 running 값을 다시 읽는다.

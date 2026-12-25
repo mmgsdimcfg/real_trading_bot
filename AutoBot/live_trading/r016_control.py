@@ -54,6 +54,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 
 Update log:
 - [2026-12-25] type=feat owner=claude
+    summary: (dual-basis-swing-20261225 7단계) watchlist get selection.swing_open = r042 status_doc (오늘 이전 최근 09:30 스윙 선정,
+      가상 스윙 장부 보유 · 최근 청산 20건 · 합계). 읽을 수 없으면 키 없음.
+    impact: control (읽기만)
+    compatibility: backward-compatible (키 추가)
+- [2026-12-25] type=feat owner=claude
     summary: (dual-basis-swing-20261225 2단계) validate_basis_switches - r001 <M>_BASIS_1M / _60T 저장은 짝 + <M>_BAR_BASIS 를 함께
       (파일 일관, 예전 코드도 맞게 읽음), 두 기준 동시 (그 방식 러너 준비 전) / 둘 다 끔 거절, 새 키와 예전 키 같이 보내면 거절,
       예전 키만 저장하면 저장된 짝도 맞춤. base_value 는 BASIS_SWITCH_APPLIED 전 값, pending_diff 는 r003 스냅샷과 같은 계산
@@ -2443,6 +2448,14 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
             return {}, 0.0
         return {"swing": swing_}, smt_
 
+    def _swing_open() -> dict:
+        # [2026-12-25] (dual-basis-swing step 7) the r042 09:30 swing picks + paper swing book; no key when it cannot be read
+        try:
+            import r042_swing_open as r042  # noqa: E402  (stdlib only)
+            return {"swing_open": r042.status_doc(paths.runtime_root, datetime.now().strftime("%Y%m%d"))}
+        except Exception:
+            return {}
+
     import r031_method_targets as r031  # noqa: E402  (stdlib only)
 
     wl = wl or read_watchlist(paths)
@@ -2455,7 +2468,7 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
         # [2026-12-14] (Codex 42nd re-review) no r004 scan date: the swing list still goes out (up to today) - the method lists stay
         # empty (no scan they belong to); scan_date null. (Codex 43rd) swing null when no file is left: the app empties its tab
         sw, smt = _swing(datetime.now().strftime("%Y%m%d"))
-        return {"scan_date": None, "select": None, "vwap": None, "edge": None, **sw, **_vrm_tab(paths, wl),
+        return {"scan_date": None, "select": None, "vwap": None, "edge": None, **sw, **_vrm_tab(paths, wl), **_swing_open(),
                 "mtime": datetime.fromtimestamp(smt).isoformat(timespec="seconds") if smt else None}
     data = paths.runtime_root / "data" / day
     picks = data / f"_{day}_picks.txt"
@@ -2472,7 +2485,7 @@ def watchlist_selection(paths: ControlPaths, wl: dict | None = None) -> dict | N
     sw, _smt = _swing(day)
     return {"scan_date": day, "select": sel,
             **{m: (lst if lst is not None and r031.header_matches(h, pk) else None) for m, (lst, h) in lists.items()},
-            **sw, **_vrm_tab(paths, wl),
+            **sw, **_vrm_tab(paths, wl), **_swing_open(),
             "mtime": datetime.fromtimestamp(mt).isoformat(timespec="seconds") if mt else None}
 
 

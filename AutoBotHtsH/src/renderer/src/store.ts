@@ -39,9 +39,13 @@ import { create } from 'zustand';
 import type { AuthState } from '../../preload/index';
 import type { OrderBook, Quote, TradeTick } from '../../shared/kis';
 import { addRealtimeTrades, mergeTrades } from '../../shared/live';
-import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, syncAlarmTab, syncVrmTab, undoSelectionEdits } from '../../shared/watchPicks';
+import { mergePicks, r004Entry, renamePickTabs, selectionEdits, selectionEntries, syncAlarmTab, syncSwingPaperTab, syncVrmTab, undoSelectionEdits } from '../../shared/watchPicks';
 import { normalizeCustomPresets, PRESET_MAX, type LayoutPreset } from '../../shared/layoutPresets';
 import { todayAlerts } from './components/AlarmMark';
+import { swingPickAlert } from '../../bot/shared/botAlerts';
+
+/** [2026-12-25] (dual-basis-swing step 7) the day whose 09:30 swing picks were alerted (also over an app restart) */
+const SWING_ALERT_KEY = 'htsh.swingPickAlerted';
 
 const METHOD_KO: Record<'rule' | 'edge' | 'vwap' | 'vrm', string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매', vrm: 'VRM 매매' };
 /** [2026-11-30] the edits of the selection tabs -> the bot's per-method always-include / always-exclude lists (confirmed first) */
@@ -641,7 +645,29 @@ export const useStore = create<State>()((set, get) => {
         ? mergePicks(get().watch, get().watchImported, picks, newGroupId, WATCH_MAX, true)
         : { groups: get().watch, imported: get().watchImported, changed: false, added: [] as string[] };
       // [2026-12-21] (user: "VRM 탭 고정") the fixed VRM tab = the bot's VWAP 회복 모멘텀 list (also without a scan)
-      const v = syncVrmTab(r.groups, r.imported, res.data?.selection?.vrm, newGroupId, WATCH_MAX);
+      const v0 = syncVrmTab(r.groups, r.imported, res.data?.selection?.vrm, newGroupId, WATCH_MAX);
+      // [2026-12-25] (dual-basis-swing step 7) the fixed 스윙가상 tab (r042 paper swing book) + one alert a day for the 09:30 picks
+      const swingOpen = res.data?.selection?.swing_open;
+      const sw = syncSwingPaperTab(v0.groups, v0.imported, swingOpen && !swingOpen.book_error ? swingOpen.book : undefined, newGroupId, WATCH_MAX);
+      const v = { groups: sw.groups, imported: sw.imported, changed: v0.changed || sw.changed };
+      // (agy9 P1) kstDay of this module - shared/reboundReplay imports node:fs, which the renderer bundle cannot load
+      const ev = swingPickAlert(swingOpen, kstDay().replace(/-/g, ''));
+      if (ev) {
+        let seen = '';
+        try {
+          seen = localStorage.getItem(SWING_ALERT_KEY) || '';
+        } catch {
+          /* storage unavailable */
+        }
+        if (seen !== ev.key) {
+          try {
+            localStorage.setItem(SWING_ALERT_KEY, ev.key);
+          } catch {
+            /* storage unavailable: the main process still dedups by key while it runs */
+          }
+          void window.hts.botAlertNotify?.(ev).catch(() => undefined);
+        }
+      }
       if (!r.changed && !v.changed) return [];
       set({ watch: v.groups, watchImported: v.imported });
       saveWatch(v.groups, v.imported);
