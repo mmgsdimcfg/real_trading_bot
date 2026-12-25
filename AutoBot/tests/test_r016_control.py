@@ -76,7 +76,8 @@ class Base(unittest.TestCase):
         snap.update(kw)
         # [2026-12-25] like r003: + the values r001 TRADE_MODE_LOCK coerced at its start (literal VWAP paper without real orders -> off)
         applied = dict(snap.get("overrides_applied") or {})
-        snap["overrides_applied"] = {**applied, **{k: n for k, (_w, n) in r016.trade_mode_lock_values(applied).items()}}
+        snap["overrides_applied"] = {**applied, **{k: n for k, (_w, n) in r016.trade_mode_lock_values(applied).items()},
+                                     **{k: n for k, (_w, n) in r016.basis_switch_values(applied).items()}}   # (+ step 2 basis switches)
         self.paths.running_snapshot.parent.mkdir(parents=True, exist_ok=True)
         self.paths.running_snapshot.write_text(json.dumps(snap), encoding="utf-8")
         return snap
@@ -544,6 +545,112 @@ class ChartDispatchTests(Base):
             rc, out = self.run_cli("indicators", "--date", "20261105", "--code", "005930", "--frame", "1m", "--last", "5")
             self.assertEqual(rc, 2)
             i.assert_called_once_with("20261105", "005930", "1m", 5)
+
+
+class BasisSwitchTests(Base):
+    """[2026-12-25] (user dual-basis-swing-20261225 step 2) <M>_BASIS_1M / _60T: stored as the pair + <M>_BAR_BASIS; both on (before
+    the method's dual runners) / both off refused; a plain <M>_BAR_BASIS rewrites a stored pair"""
+
+    def stored(self):
+        return json.loads(self.paths.overrides.read_text(encoding="utf-8"))["overrides"] if self.paths.overrides.exists() else {}
+
+    def write(self, **ov):
+        self.paths.overrides.parent.mkdir(parents=True, exist_ok=True)
+        self.paths.overrides.write_text(json.dumps({"overrides": ov}), encoding="utf-8")
+
+    def test_switching_the_basis_stores_the_pair_and_the_old_key(self):
+        self.write(RULE_BAR_BASIS="60t")
+        rc, out = self.run_cli("set", "RULE_BASIS_1M=true", "RULE_BASIS_60T=false")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        st = self.stored()
+        self.assertEqual((st["RULE_BASIS_1M"], st["RULE_BASIS_60T"], st["RULE_BAR_BASIS"]), (True, False, "1m"))
+        self.assertEqual(out["accepted"]["RULE_BAR_BASIS"], "1m")
+
+    def test_one_switch_alone_completes_the_pair(self):
+        self.write(VWAP_BAR_BASIS="60t")
+        rc, out = self.run_cli("set", "VWAP_BASIS_60T=true")           # already on: the pair + old key written as they run
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        st = self.stored()
+        self.assertEqual((st["VWAP_BASIS_1M"], st["VWAP_BASIS_60T"], st["VWAP_BAR_BASIS"]), (False, True, "60t"))
+
+    def test_both_on_is_refused_before_the_dual_runners(self):
+        self.write(EDGE_BAR_BASIS="60t")
+        rc, out = self.run_cli("set", "EDGE_BASIS_1M=true")
+        self.assertEqual((rc, list(out["rejected"])), (2, ["EDGE_BASIS_1M"]), out)
+        self.assertEqual(self.stored(), {"EDGE_BAR_BASIS": "60t"})
+        rc, out = self.run_cli("set", "EDGE_BASIS_1M=true", "EDGE_BASIS_60T=true")
+        self.assertEqual((rc, sorted(out["rejected"])), (2, ["EDGE_BASIS_1M", "EDGE_BASIS_60T"]), out)
+
+    def test_both_off_is_refused(self):
+        rc, out = self.run_cli("set", "VRM_BASIS_1M=false", "VRM_BASIS_60T=false")
+        self.assertEqual((rc, sorted(out["rejected"])), (2, ["VRM_BASIS_1M", "VRM_BASIS_60T"]), out)
+        self.assertIn("switch the VRM method off", out["rejected"]["VRM_BASIS_1M"])
+
+    def test_old_and_new_keys_together_are_refused(self):
+        rc, out = self.run_cli("set", "RULE_BAR_BASIS=1m", "RULE_BASIS_1M=true")
+        self.assertEqual((rc, sorted(out["rejected"])), (2, ["RULE_BAR_BASIS", "RULE_BASIS_1M"]), out)
+
+    def test_a_plain_old_key_rewrites_a_stored_pair(self):
+        # an older app / the CLI sets RULE_BAR_BASIS: a stored pair must follow, or it would win over the new value
+        self.write(RULE_BASIS_1M=False, RULE_BASIS_60T=True, RULE_BAR_BASIS="60t")
+        rc, out = self.run_cli("set", "RULE_BAR_BASIS=1m")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        st = self.stored()
+        self.assertEqual((st["RULE_BASIS_1M"], st["RULE_BASIS_60T"], st["RULE_BAR_BASIS"]), (True, False, "1m"))
+        self.write(VRM_BAR_BASIS="60t")                                     # no pair stored: only the old key
+        rc, out = self.run_cli("set", "VRM_BAR_BASIS=1m")
+        self.assertEqual(self.stored(), {"VRM_BAR_BASIS": "1m"})
+
+    def test_effective_and_base_values(self):
+        self.write(RULE_BAR_BASIS="60t")
+        rc, out = self.run_cli("get", "RULE_BASIS_1M", "RULE_BASIS_60T")
+        self.assertEqual(rc, 0, out)
+        # this process's r001 was imported with the suite's pinned file: the module values are what that file runs
+        self.assertEqual(out["values"]["RULE_BASIS_60T"]["effective"], r001.RULE_BASIS_60T)
+
+    def test_resolved_switches_are_not_pending_after_a_restart(self):
+        # r003 reports the resolved switches (BASIS_SWITCH_APPLIED); pending_diff resolves the file the same way
+        self.write(RULE_BAR_BASIS="60t", VRM_BAR_BASIS="1m")
+        snap = self.write_snapshot(overrides_applied={"RULE_BAR_BASIS": "60t", "VRM_BAR_BASIS": "1m"})
+        self.assertIs(snap["overrides_applied"]["RULE_BASIS_60T"], True)
+        diff = r016.pending_diff(self.paths, snap, None)
+        self.assertEqual((diff["pending_keys"], diff["pending_restart"]), ([], False), diff)
+        self.write(RULE_BAR_BASIS="1m", VRM_BAR_BASIS="1m")                 # a real change is still pending
+        diff = r016.pending_diff(self.paths, snap, None)
+        self.assertIn("RULE_BAR_BASIS", diff["pending_keys"])
+        self.assertIn("RULE_BASIS_1M", diff["pending_keys"])
+
+
+    def test_unset_takes_the_methods_three_basis_keys_together(self):
+        # (agy step-2 P1) one key left alone would win over the default, or pair with it into both on / both off
+        self.write(RULE_BASIS_1M=False, RULE_BASIS_60T=True, RULE_BAR_BASIS="60t", VWAP_BASIS_1M=True, VWAP_BASIS_60T=False,
+                   VWAP_BAR_BASIS="1m", MAX_OPEN_POSITIONS=7)
+        rc, out = self.run_cli("unset", "RULE_BAR_BASIS")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(sorted(out["removed"]), ["RULE_BAR_BASIS", "RULE_BASIS_1M", "RULE_BASIS_60T"])
+        rc, out = self.run_cli("unset", "VWAP_BASIS_60T")
+        self.assertEqual(sorted(out["removed"]), ["VWAP_BAR_BASIS", "VWAP_BASIS_1M", "VWAP_BASIS_60T"])
+        self.assertEqual(self.stored(), {"MAX_OPEN_POSITIONS": 7})
+
+    def test_a_refused_trio_key_takes_the_methods_change_with_it(self):
+        # (agy step-2 P3) RULE_BAR_BASIS of the wrong type is refused first: RULE_BASIS_1M alone must not be stored
+        rc, out = self.run_cli("set", "RULE_BASIS_1M=true", "RULE_BASIS_60T=false", "RULE_BAR_BASIS=123")
+        self.assertEqual((rc, sorted(out["rejected"])), (2, ["RULE_BAR_BASIS", "RULE_BASIS_1M", "RULE_BASIS_60T"]), out)
+        self.assertEqual(self.stored(), {})
+
+    def test_a_snapshot_before_the_switches_reads_as_its_bar_basis(self):
+        # (agy step-2 P2) an r003 started before step 2 reports only RULE_BAR_BASIS: not pending, and `get` shows what it runs
+        self.write(RULE_BAR_BASIS="60t")
+        self.sysctl.active, self.sysctl.pid = True, 999
+        snap = {"pid": os.getpid(), "started_at": "2026-11-05T08:30:00", "dry_run": False, "risk_profile": "neutral",
+                "overrides_applied": {"RULE_BAR_BASIS": "60t", **{k: n for k, (_w, n) in r016.trade_mode_lock_values({}).items()}},
+                "watchlist_mtime": self.paths.watchlist.stat().st_mtime, "watchlist_codes": 2}
+        self.paths.running_snapshot.parent.mkdir(parents=True, exist_ok=True)
+        self.paths.running_snapshot.write_text(json.dumps(snap), encoding="utf-8")
+        diff = r016.pending_diff(self.paths, snap, None)
+        self.assertEqual((diff["pending_keys"], diff["pending_restart"]), ([], False), diff)
+        self.assertEqual(r016.snapshot_applied(snap)["RULE_BASIS_60T"], True)
+        self.assertEqual(r016.snapshot_applied(snap)["RULE_BASIS_1M"], False)
 
 
 class TradeModeLockTests(Base):

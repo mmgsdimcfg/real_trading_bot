@@ -427,6 +427,8 @@ export interface ControlState {
   vwapRebound?: PaperModeState;
   /** [2026-12-20] VWAP 회복 모멘텀 (r038, paper only): VRM_* - undefined until read / older server */
   vrm?: import('./vrm').VrmState;
+  /** [2026-12-25] (dual-basis step 2) per-method bar bases r001 <M>_BASIS_1M / _60T - undefined until read / older server */
+  barBasis?: import('./barBasis').BarBasisState;
   vwapLiveLimits?: EdgeLiveLimits;
   /** [2026-12-02] server EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF (shares of a side strategy once its real orders are off: exits go on /
    *  left to the user) - a method the server does not know is left out */

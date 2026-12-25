@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-25] type=feat owner=claude
+    summary: (dual-basis-swing-20261225 2단계) 시작 로그 [R003 MODE] 봉 기준 줄, 스냅샷 overrides_applied 에 r001 BASIS_SWITCH_APPLIED
+      (봉 기준 켜기 계산 결과) 를 덮어씀 - r016 pending_diff 가 같은 계산으로 비교.
+    impact: none (기록 / 표시만)
+    compatibility: backward-compatible
 - [2026-12-25] type=change owner=claude
     summary: (dual-basis-swing-20261225 1단계) r001 TRADE_MODE_LOCK 이 Edge AI 실전 / edge 모드를 끈 실행에서는 그 보유분 청산을 계속
       (side_live_exits_off keep, rule_off_holds False - 사용자가 끈 것이 아니므로). 시작 로그 [R003 MODE] TRADE_MODE_LOCK 줄 (바꾼 설정).
@@ -10141,7 +10146,9 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
             # [2026-12-25] (agy step-1 P1) + what r001 TRADE_MODE_LOCK changed: the values this process really runs with
             "overrides_applied": {k: (list(v) if isinstance(v, (tuple, set, frozenset)) else v)
                                   for k, v in {**(getattr(_r001, "LIVE_OVERRIDES_APPLIED", {}) or {}),
-                                               **{_k: _n for _k, (_w, _n) in (getattr(_r001, "TRADE_MODE_LOCK_APPLIED", {}) or {}).items()}}.items()},
+                                               **{_k: _n for _k, (_w, _n) in (getattr(_r001, "TRADE_MODE_LOCK_APPLIED", {}) or {}).items()},
+                                               # (+ dual-basis step 2) the basis switches r001 resolved (r016 pending_diff does the same)
+                                               **{_k: _n for _k, (_w, _n) in (getattr(_r001, "BASIS_SWITCH_APPLIED", {}) or {}).items()}}.items()},
             "overrides_errors": list(getattr(_r001, "LIVE_OVERRIDES_ERRORS", []) or []),
             "watchlist_file": str(watch_file),
             "watchlist_mtime": wl_mtime,
@@ -10245,6 +10252,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             + (" | 바꾼 설정: " + ", ".join(f"{k} {w!r}->{n!r}" for k, (w, n) in sorted(_lk.items())) if _lk else ""))
     except Exception as exc:
         log(f"  [WARN        ] TRADE_MODE_LOCK 상태 확인 실패: {exc}")
+    try:                                          # [2026-12-25] (dual-basis-swing step 2) per-method bar bases (r001 *_BASIS_1M / _60T)
+        import r001_define_config as _cfg_bs
+        _bs = " / ".join(f"{_m} " + "+".join(_b for _b, _k in (("1m", f"{_m}_BASIS_1M"), ("60t", f"{_m}_BASIS_60T"))
+                                              if getattr(_cfg_bs, _k, False) is True)
+                         for _m in ("RULE", "EDGE", "VWAP", "VRM"))
+        log(f"  [R003 MODE   ] 봉 기준 {_bs}")
+    except Exception as exc:
+        log(f"  [WARN        ] 봉 기준 상태 확인 실패: {exc}")
     try:                                          # [2026-11-27] per-condition applied / not applied (r001 BUY_CONDITION_OFF)
         import r005_buy_conditions as _r005_off
         _off = sorted(_r005_off.buy_condition_off())

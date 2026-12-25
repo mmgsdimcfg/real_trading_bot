@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-25] type=feat owner=claude
+#     summary: (사용자 dual-basis-swing-20261225 2단계) 방식마다 봉 기준 켜기 RULE / EDGE / VWAP / VRM _BASIS_1M / _BASIS_60T +
+#       _apply_basis_switches: 파일에 없으면 *_BAR_BASIS 에서 계산, 있으면 새 키가 이기고 *_BAR_BASIS 를 맞춤. 두 기준 동시는 그 방식
+#       러너가 준비된 단계 전까지 (_BASIS_DUAL_READY 비어 있음) 경고 후 기준 하나. BASIS_SWITCH_APPLIED 에 기록.
+#     impact: none (배포만으로 실효값 무변경 - 새 키를 저장해야 바뀜, r003 재시작 후)
+#     compatibility: backward-compatible (*_BAR_BASIS 도 계속 읽고 씀)
 # - [2026-12-25] type=change owner=claude
 #     summary: (사용자 dual-basis-swing-20261225 1단계 "Extended 를 기본 로직으로, normal 은 사용하지 않는다 (코드는 분리 관리)", "규칙매매는
 #       가상매매 없고", "Edge AI 실전매매는 비활성화", "VWAP / VRM 실전만") 규칙 변형 16키 중 값이 다른 12키의 기본값을 Extended 값으로,
@@ -2031,6 +2037,19 @@ TICK_BASIS_FEED_STALE_SECONDS = 120.0   # 60틱 판정: 마지막 체결 수신�
 #   최근 20봉 안 무효 봉 / 60틱 모델 없음 = 매수 안 함. NXT 장전은 60t 신규 매수 없음. 청산 (가격 판단) 은 그대로.
 #   Edge 실제 주문 (r005 _e09, EDGE_LIVE_ORDERS) 과 규칙 매매 Edge 게이트 (_020) 는 1분 모델 그대로. r003 재시작 후 적용. 롤백: "1m".
 EDGE_BAR_BASIS = "60t"                  # "60t" | "1m"
+# [2026-12-25] (사용자 dual-basis-swing-20261225 2단계 "각 매매 방식별로 1분봉방식과 60틱봉방식 2가지를 동시에 on/off") 방식마다
+#   봉 기준 켜기 2개. live_overrides 에 이 키가 없으면 위의 *_BAR_BASIS 에서 계산 (배포만으로 변화 없음, 아래 값은 그 계산 전 기본값).
+#   있으면 이 키가 이기고 *_BAR_BASIS 를 그 기준으로 맞춘다 (판정 코드는 *_BAR_BASIS 를 읽는다). 두 기준 동시 = 그 방식의 두 러너가
+#   준비된 단계 (Edge 3 / VWAP · VRM 4 / 규칙 5) 전까지 경고 후 *_BAR_BASIS 하나, 둘 다 끔 = 경고 후 *_BAR_BASIS (끄기는 방식 스위치).
+#   계산 결과는 BASIS_SWITCH_APPLIED (설정 키 아님). r016 은 새 키를 저장할 때 *_BAR_BASIS 도 같이 쓴다. r003 재시작 후 적용.
+RULE_BASIS_1M = True
+RULE_BASIS_60T = False
+EDGE_BASIS_1M = False
+EDGE_BASIS_60T = True
+VWAP_BASIS_1M = False
+VWAP_BASIS_60T = True
+VRM_BASIS_1M = False
+VRM_BASIS_60T = True
 # [2026-11-27] VWAP 매매 실제 주문 (사용자 결정: 가상 + 실제 선택, Edge AI 실제 매매와 같은 구조 - r003 보조 전략 경로, 장부 r023 "vwap").
 #   True 이고 VWAP_TRADE_MODE="paper", TRADING_STRATEGY_MODE="normal", AUTO_SELL_MODE="all" 일 때만 새로 산다. [2026-12-12 사용자
 #   "가상 or 실전 하나만" (Edge AI 와 같은 구성)] 실주문이 켜져 있는 동안 VWAP 가상 매매(r029)는 새로 사지 않는다 - 오늘 열린 가상
@@ -3193,7 +3212,7 @@ def live_override_key_allowed(key: str, current) -> bool:
 	if key.startswith("LIVE_OVERRIDES"):
 		return False
 	if key in ("RULE_EXTENDED_VALUES", "RULE_VARIANT_APPLIED", "RULE_VARIANT_KEPT",   # [2026-11-27] the extended bundle is code, not a setting
-	           "TRADE_MODE_LOCK_APPLIED"):                                            # [2026-12-25] what the lock changed (a record)
+	           "TRADE_MODE_LOCK_APPLIED", "BASIS_SWITCH_APPLIED"):                    # [2026-12-25] what the lock / basis switches changed (records)
 		return False
 	if any(tok in key.split("_") for tok in LIVE_OVERRIDES_DENY_TOKENS):
 		return False
@@ -3434,6 +3453,55 @@ def _apply_trade_mode_lock(namespace: dict | None = None) -> dict[str, tuple]:
 	return applied
 
 
+# [2026-12-25] (dual-basis-swing-20261225 2단계) 봉 기준 켜기 -> *_BAR_BASIS. 방식 접두사 -> 예전 키.
+_BASIS_OLD_KEYS = {"RULE": "RULE_BAR_BASIS", "EDGE": "EDGE_BAR_BASIS", "VWAP": "VWAP_BAR_BASIS", "VRM": "VRM_BAR_BASIS"}
+# 두 기준 동시 매매가 준비된 방식 (그 단계에서 넣는다). 그 전에는 둘 다 켜짐 = 경고 후 *_BAR_BASIS 하나.
+_BASIS_DUAL_READY: frozenset = frozenset()
+BASIS_SWITCH_APPLIED: dict[str, tuple] = {}
+
+
+def basis_of_old_key(method: str, value) -> str:
+	"""the basis an old *_BAR_BASIS value runs: the rule reads anything but "60t" as "1m" (r005 _rule_basis), the others anything but
+	"1m" as "60t" (r041 basis_of)"""
+	if method == "RULE":
+		return "60t" if str(value).strip().lower() == "60t" else "1m"
+	return "1m" if value == "1m" else "60t"          # (agy step-2 P2) exact, like r041 basis_of (v in BASES)
+
+
+def _apply_basis_switches(namespace: dict | None = None, stored=None) -> dict[str, tuple]:
+	"""[2026-12-25] <M>_BASIS_1M / <M>_BASIS_60T from the live overrides (stored = the keys the file set; default
+	LIVE_OVERRIDES_APPLIED), else from <M>_BAR_BASIS; a single basis is written back into <M>_BAR_BASIS. Returns {key: (was, now)}
+	(also BASIS_SWITCH_APPLIED)."""
+	ns = globals() if namespace is None else namespace
+	stored = set(ns.get("LIVE_OVERRIDES_APPLIED") or {}) if stored is None else set(stored)
+	applied: dict[str, tuple] = {}
+	ns["BASIS_SWITCH_APPLIED"] = applied
+
+	def put(key: str, value) -> None:
+		if key in ns and ns[key] != value:
+			applied[key] = (ns[key], value)
+			ns[key] = value
+
+	for m, old in _BASIS_OLD_KEYS.items():
+		k1, k6 = f"{m}_BASIS_1M", f"{m}_BASIS_60T"
+		if k1 not in ns or k6 not in ns or old not in ns:
+			continue
+		cur = basis_of_old_key(m, ns[old])
+		on1 = bool(ns[k1]) if k1 in stored else cur == "1m"
+		on6 = bool(ns[k6]) if k6 in stored else cur == "60t"
+		if on1 and on6 and m not in _BASIS_DUAL_READY:
+			print(f"[WARN        ] {k1} + {k6}: both bases are not ready for {m} yet - running {old}={cur!r} only")
+			on1, on6 = cur == "1m", cur == "60t"
+		elif not on1 and not on6:
+			print(f"[WARN        ] {k1} + {k6}: both off - running {old}={cur!r} (switch the method off instead)")
+			on1, on6 = cur == "1m", cur == "60t"
+		put(k1, on1)
+		put(k6, on6)
+		if on1 != on6:
+			put(old, "1m" if on1 else "60t")
+	return applied
+
+
 def _load_rule_normal_values() -> dict[str, object]:
 	"""[2026-12-25] archive/rule_normal_values.py RULE_NORMAL_VALUES as data (file exec, no package import); {} when it is missing"""
 	path = Path(__file__).resolve().parent / "archive" / "rule_normal_values.py"
@@ -3448,6 +3516,7 @@ def _load_rule_normal_values() -> dict[str, object]:
 
 _apply_live_overrides()
 _apply_trade_mode_lock()
+_apply_basis_switches()
 # [2026-12-25] the "normal" values for the replay tools (g003 / g065): the archive, except a key the live overrides set keeps that
 #   value (as before, when this was read from the module before the Extended values were written)
 _RULE_NORMAL_VALUES = {key: (globals()[key] if key in (LIVE_OVERRIDES_APPLIED or {}) else value)

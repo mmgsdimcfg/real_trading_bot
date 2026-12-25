@@ -1460,6 +1460,10 @@
   :root:not([data-theme='dark']) .bot-root .method-card .mc-opt.paper.on { color: #1d4ed8; background: rgba(37, 99, 235, 0.10); }
   :root:not([data-theme='dark']) .bot-root .method-card .mc-opt.live.on { color: #b45309; background: rgba(245, 158, 11, 0.12); }
 }
+.bot-root .method-card .mc-basis { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bot-root .method-card .mc-basis label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.bot-root .method-card .mc-basis label.dis { cursor: default; color: var(--text-3); }
+.bot-root .method-card .mc-basis-run { color: var(--text-3); font-size: var(--fs); }
 .bot-root .method-card .mc-off-note { margin: 4px 0 0; color: var(--text-3); font-size: var(--fs); line-height: 1.5; }
 /* [2026-12-04] the lock line sits under the card title (aligned with its first letter) */
 .bot-root .card-head .ch-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }

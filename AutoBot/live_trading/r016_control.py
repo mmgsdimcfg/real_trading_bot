@@ -53,6 +53,13 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-25] type=feat owner=claude
+    summary: (dual-basis-swing-20261225 2단계) validate_basis_switches - r001 <M>_BASIS_1M / _60T 저장은 짝 + <M>_BAR_BASIS 를 함께
+      (파일 일관, 예전 코드도 맞게 읽음), 두 기준 동시 (그 방식 러너 준비 전) / 둘 다 끔 거절, 새 키와 예전 키 같이 보내면 거절,
+      예전 키만 저장하면 저장된 짝도 맞춤. base_value 는 BASIS_SWITCH_APPLIED 전 값, pending_diff 는 r003 스냅샷과 같은 계산
+      (basis_switch_values).
+    impact: control (앱 / CLI 저장만, r003 무관)
+    compatibility: backward-compatible (*_BAR_BASIS 저장도 그대로)
 - [2026-12-25] type=change owner=claude
     summary: (dual-basis-swing-20261225 1단계) validate_trade_mode_lock - r001 TRADE_MODE_LOCK 이 켜져 있으면 (이번 값 > 저장 값 > 기본)
       set 이 RULE_TRADE_VARIANT normal / RULE_PAPER_MODE paper / EDGE_LIVE_ORDERS true / TRADING_STRATEGY_MODE edge / VRM 가상 /
@@ -465,9 +472,11 @@ def base_value(key: str):
         return r001.LIVE_OVERRIDES_BASE[key]
     # [2026-12-25] (agy step-1 re-review P0) also before TRADE_MODE_LOCK: r001 coerced the module value at import (RULE_BUY_ENABLED
     # False after an edge mode) - the base is the literal the next r003 start sees before its own lock
-    locked = getattr(r001, "TRADE_MODE_LOCK_APPLIED", None) or {}
-    if key in locked:
-        return locked[key][0]
+    # (+ dual-basis step 2) and before the basis switches (r001 _apply_basis_switches)
+    for record in ("TRADE_MODE_LOCK_APPLIED", "BASIS_SWITCH_APPLIED"):
+        changed = getattr(r001, record, None) or {}
+        if key in changed:
+            return changed[key][0]
     return getattr(r001, key)
 
 
@@ -1163,6 +1172,84 @@ def trade_mode_lock_values(values: dict, lock_on: bool | None = None) -> dict:
         return dict(r001._apply_trade_mode_lock(ns))
 
 
+BASIS_METHODS = ("RULE", "EDGE", "VWAP", "VRM")    # [2026-12-25] r001 <M>_BASIS_1M / <M>_BASIS_60T (dual-basis step 2)
+
+
+def basis_switch_values(values: dict) -> dict:
+    """[2026-12-25] {key: (was, now)} r001 _apply_basis_switches changes when r003 starts with these stored overrides (base values for
+    the keys the file does not hold; only the new keys the file holds count as set)"""
+    if not hasattr(r001, "_apply_basis_switches"):
+        return {}
+    keys = [k for m in BASIS_METHODS for k in (f"{m}_BASIS_1M", f"{m}_BASIS_60T", r001._BASIS_OLD_KEYS[m]) if hasattr(r001, k)]
+    ns = {k: values.get(k, base_value(k)) for k in keys}
+    with contextlib.redirect_stdout(io.StringIO()):
+        return dict(r001._apply_basis_switches(ns, stored=set(values) & set(keys)))
+
+
+def snapshot_applied(snapshot: dict | None) -> dict:
+    """[2026-12-25] (agy step-2 P2) the running r003's overrides_applied + the basis switches resolved from them: an r003 started
+    before the switches existed reports only <M>_BAR_BASIS (what it ran); for a newer snapshot this changes nothing"""
+    applied = dict((snapshot or {}).get("overrides_applied") or {})
+    if not snapshot:
+        return applied
+    return {**applied, **{k: now for k, (_was, now) in basis_switch_values(applied).items()}}
+
+
+def _basis_now(method: str, overrides: dict) -> tuple[bool, bool]:
+    """(1m on, 60t on) the stored file runs for this method"""
+    k1, k6 = f"{method}_BASIS_1M", f"{method}_BASIS_60T"
+    old = r001._BASIS_OLD_KEYS[method]
+    ns = {k: overrides.get(k, base_value(k)) for k in (k1, k6, old)}
+    with contextlib.redirect_stdout(io.StringIO()):
+        r001._apply_basis_switches(ns, stored=set(overrides) & {k1, k6})
+    return bool(ns[k1]), bool(ns[k6])
+
+
+def validate_basis_switches(accepted: dict, overrides: dict, rejected_before: dict | None = None) -> dict:
+    """[2026-12-25] (dual-basis step 2) {key: reason}. A basis switch is stored as the whole pair + <M>_BAR_BASIS (the stored file
+    stays consistent, also for older code); both on (before the method's dual runners) / both off are refused. A plain <M>_BAR_BASIS
+    (an older app / the CLI) also rewrites a stored pair. Adds those keys to `accepted`."""
+    if not hasattr(r001, "_apply_basis_switches"):
+        return {}
+    rejected: dict = {}
+    for m in BASIS_METHODS:
+        k1, k6 = f"{m}_BASIS_1M", f"{m}_BASIS_60T"
+        old = r001._BASIS_OLD_KEYS[m]
+        if not (hasattr(r001, k1) and hasattr(r001, k6)):
+            continue
+        touched = [k for k in (k1, k6) if k in accepted]
+        # (agy step-2 P3) a key of this method's trio already refused (type / unknown): the rest of the method's basis change goes too
+        refused = [k for k in (k1, k6, old) if k in (rejected_before or {})]
+        if refused and (touched or old in accepted):
+            for k in (*touched, *([old] if old in accepted else [])):
+                rejected[k] = f"{', '.join(refused)} was refused - send the {m} bar basis keys again together"
+            continue
+        if touched:
+            if old in accepted:
+                for k in (*touched, old):
+                    rejected[k] = f"send either {old} or {k1} / {k6}, not both"
+                continue
+            cur1, cur6 = _basis_now(m, overrides)
+            on1 = bool(accepted[k1]) if k1 in accepted else cur1
+            on6 = bool(accepted[k6]) if k6 in accepted else cur6
+            if on1 and on6 and m not in r001._BASIS_DUAL_READY:
+                for k in touched:
+                    rejected[k] = f"1m + 60t together is not ready for {m} yet - turn one on"
+            elif not on1 and not on6:
+                for k in touched:
+                    rejected[k] = f"both bases off - switch the {m} method off instead"
+            else:
+                accepted[k1], accepted[k6] = on1, on6
+                if on1 != on6:
+                    accepted[old] = "1m" if on1 else "60t"
+        elif old in accepted and accepted[old] in BAR_BASES and ({k1, k6} & set(overrides)):
+            b = r001.basis_of_old_key(m, accepted[old])
+            accepted[k1], accepted[k6] = b == "1m", b == "60t"
+    for k in rejected:
+        accepted.pop(k, None)
+    return rejected
+
+
 def trade_mode_lock_cleanup(overrides: dict, lock_on: bool | None = None) -> dict:
     """[2026-12-25] (agy step-1 P1) with TRADE_MODE_LOCK on, the stored settings an older mode left (EDGE_LIVE_ORDERS true,
     TRADING_STRATEGY_MODE edge, VRM paper ...) are written as the values r001 really runs (the same coercion, r001
@@ -1294,7 +1381,8 @@ def pending_diff(paths: ControlPaths, snapshot: dict | None, started_epoch: floa
     # [2026-12-25] (agy step-1 re-review P1) r003 reports the values TRADE_MODE_LOCK coerced (overrides_applied): compare with the
     # same coercion of the file, or a key the lock changes stays "pending restart" after every restart
     # (snapshot only - the file-time fallback below lists stored keys)
-    desired_run = {**desired, **{k: now for k, (_was, now) in trade_mode_lock_values(desired).items()}}
+    desired_run = {**desired, **{k: now for k, (_was, now) in trade_mode_lock_values(desired).items()},
+                   **{k: now for k, (_was, now) in basis_switch_values(desired).items()}}   # (+ step 2 basis switches)
     env = read_env_file(paths)
     desired_dry = env.get("R003_DRY_RUN", "0") == "1"
     desired_profile = env.get("AUTO_TRADING_RISK_PROFILE") or "neutral"
@@ -1302,7 +1390,7 @@ def pending_diff(paths: ControlPaths, snapshot: dict | None, started_epoch: floa
     out = {"applied_state_known": snapshot is not None, "overrides": {"added": [], "changed": [], "removed": []},
            "env": {"dry_run": False, "risk_profile": False}, "watchlist": False, "rejected_in_file": rejected}
     if snapshot is not None:
-        applied = snapshot.get("overrides_applied") or {}
+        applied = snapshot_applied(snapshot)
         for k, v in desired_run.items():
             if k not in applied:
                 out["overrides"]["added"].append(k)
@@ -1441,7 +1529,7 @@ def engine_schema_safe() -> dict | None:
 
 def schema_rows(paths: ControlPaths, diff: dict, snapshot: dict | None, include_all: bool = False) -> list[dict]:
     overrides = read_overrides(paths)
-    applied = (snapshot or {}).get("overrides_applied") or {}
+    applied = snapshot_applied(snapshot)
     pending = set(diff["pending_keys"])
     rows = []
     docs = r001_key_docs()
@@ -2102,7 +2190,7 @@ def status(paths: ControlPaths, runner: Runner = _run) -> dict:
         "running": running,
         "external_r003": external,
         "snapshot": None if snapshot is None else {k: v for k, v in snapshot.items() if k != "overrides_applied"},
-        "running_overrides": (snapshot or {}).get("overrides_applied") if snapshot else None,
+        "running_overrides": snapshot_applied(snapshot) if snapshot else None,
         "applied_state_known": snapshot is not None,
         "desired": {"dry_run": env.get("R003_DRY_RUN", "0") == "1", "risk_profile": env.get("AUTO_TRADING_RISK_PROFILE") or "neutral", "env": env},
         "dry_run": (bool(snapshot.get("dry_run")) if snapshot else None),
@@ -3037,7 +3125,7 @@ def conditions(paths: ControlPaths, diff: dict, snapshot: dict | None) -> dict:
         import r015_export_conditions as r015  # noqa: E402
     data = r015.build()
     overrides = read_overrides(paths)
-    applied = (snapshot or {}).get("overrides_applied") or {}
+    applied = snapshot_applied(snapshot)
     pending = set(diff["pending_keys"])
     for side in ("buy", "sell"):
         for row in data.get(side, []):
@@ -3411,7 +3499,7 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
 
     if args.cmd == "get":
         overrides = read_overrides(paths)
-        applied = (snapshot or {}).get("overrides_applied") or {}
+        applied = snapshot_applied(snapshot)
         keys = args.keys or sorted(overrides)
         rows, missing = {}, []
         for key in keys:
@@ -3469,6 +3557,10 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                 for _k, _why in validate_trade_mode_lock(accepted, overrides).items():
                     rejected[_k] = _why
                     accepted.pop(_k, None)
+                # [2026-12-25] (dual-basis step 2) basis switches: the pair + <M>_BAR_BASIS together (before the *_BAR_BASIS checks)
+                for _k, _why in validate_basis_switches(accepted, overrides, rejected).items():
+                    rejected[_k] = _why
+                    accepted.pop(_k, None)
                 for _k, _why in validate_edge_live(accepted, overrides, paths).items():   # [2026-11-25] Edge AI live rules
                     rejected[_k] = _why
                     accepted.pop(_k, None)
@@ -3521,7 +3613,13 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
         settlement = {}
         with write_lock(paths), contextlib.ExitStack() as stack:
             overrides = read_overrides(paths)
-            keys = list(overrides) if args.cmd == "reset" else args.keys
+            keys = list(overrides) if args.cmd == "reset" else list(args.keys)
+            # [2026-12-25] (agy step-2 P1) a method's bar basis keys go together (<M>_BASIS_1M / _60T / <M>_BAR_BASIS): one left
+            # alone would win over the default (or pair with it into both on / both off)
+            for _m in BASIS_METHODS:
+                _trio = (f"{_m}_BASIS_1M", f"{_m}_BASIS_60T", getattr(r001, "_BASIS_OLD_KEYS", {}).get(_m, f"{_m}_BAR_BASIS"))
+                if any(k in keys for k in _trio):
+                    keys += [k for k in _trio if k not in keys and k in overrides]
             removed = {k: _jsonable(overrides.pop(k)) for k in keys if k in overrides}
             missing = [k for k in keys if k not in removed]
             disarmed = False

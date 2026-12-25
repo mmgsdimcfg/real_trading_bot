@@ -5,6 +5,7 @@
 // [2026-12-25] (user dual-basis-swing-20261225 step 1) real orders only: the switch turns VRM on in 실전, the 가상 / 실전 picker is gone.
 import { useStore } from '../store';
 import { methodLock } from './MethodCards';
+import { BasisRow } from './BasisRow';
 import { methodWriteBusy, runMethodWrite, useMethodWriteBusy } from './methodWriteLock';
 import { vrmLiveWarning1, VRM_LIVE_WARNING_2, VRM_ON_WARNING, vrmBoard, vrmLeaveLiveNote, vrmOffNote, vrmSwitchChanges, type VrmBoard, type VrmMode, type VrmState } from '../../../shared/vrm';
 
@@ -119,6 +120,8 @@ export function VrmBoardCard({ st, botRunning, disabled, onChanged }: {
             <span>실전 고정</span>
           </div>
         )}
+        {/* [2026-12-25] (user dual-basis-swing-20261225 step 2) 1분봉 / 60틱봉 */}
+        <BasisRow m="vrm" botRunning={botRunning} disabled={disabled || !!st.stale} />
         {/* (Codex VRM live review 46) stale settings: nothing claimed; a run still buying (live / paper) is off only after a restart */}
         {vrmOffNote(b, botRunning, st.stale === true) && <p className="mc-off-note">{vrmOffNote(b, botRunning, st.stale === true)}</p>}
       </div>
