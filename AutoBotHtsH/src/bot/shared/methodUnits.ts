@@ -63,6 +63,11 @@ export const UNIT_KO: Record<UnitKey, string> = { rule_normal_paper: '규칙 매
 /** the small label beside the name: which of the method's units this is */
 export const UNIT_TAG: Record<UnitKey, string> = { rule_normal_paper: 'Normal 가상', rule_normal: 'Normal', rule_ext_paper: 'Extended 가상', rule_ext: 'Extended', edge_paper: '가상', edge_live: '실전', vwap_paper: '가상', vwap_live: '실전' };
 export const UNIT_SHORT: Record<UnitKey, string> = { rule_normal_paper: '규칙(Normal·가상)', rule_normal: '규칙(Normal)', rule_ext_paper: '규칙(Extended·가상)', rule_ext: '규칙(Extended)', edge_paper: 'AI(가상)', edge_live: 'AI(실전)', vwap_paper: 'VWAP(가상)', vwap_live: 'VWAP(실전)' };
+/** [2026-12-25] (user dual-basis-swing-20261225 step 1) each method runs in ONE fixed mode: rules = real orders with the Extended
+ *  values (Normal / paper gone), Edge AI = paper only (real orders off and not selectable), VWAP = real orders only (VRM too, its
+ *  own card). The cards show only the on / off switch; r016 refuses the other modes and r001 TRADE_MODE_LOCK coerces them. */
+export const METHOD_FIXED_MODE: Record<TradeStrategy, 'live' | 'paper'> = { rule: 'live', edge: 'paper', vwap: 'live' };
+export const METHOD_FIXED_UNIT: Record<TradeStrategy, UnitKey> = { rule: 'rule_ext', edge: 'edge_paper', vwap: 'vwap_live' };
 /** the rule unit of a variant / the variant of a rule unit (undefined: not a rule unit) */
 export const RULE_UNIT: Record<RuleVariant, UnitKey> = { normal: 'rule_normal', extended: 'rule_ext' };
 export const RULE_PAPER_UNIT: Record<RuleVariant, UnitKey> = { normal: 'rule_normal_paper', extended: 'rule_ext_paper' };

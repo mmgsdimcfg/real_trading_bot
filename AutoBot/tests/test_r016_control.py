@@ -74,6 +74,9 @@ class Base(unittest.TestCase):
         snap = {"pid": os.getpid(), "started_at": "2026-11-05T08:30:00", "dry_run": False, "risk_profile": "neutral",
                 "overrides_applied": {}, "watchlist_mtime": self.paths.watchlist.stat().st_mtime, "watchlist_codes": 2}
         snap.update(kw)
+        # [2026-12-25] like r003: + the values r001 TRADE_MODE_LOCK coerced at its start (literal VWAP paper without real orders -> off)
+        applied = dict(snap.get("overrides_applied") or {})
+        snap["overrides_applied"] = {**applied, **{k: n for k, (_w, n) in r016.trade_mode_lock_values(applied).items()}}
         self.paths.running_snapshot.parent.mkdir(parents=True, exist_ok=True)
         self.paths.running_snapshot.write_text(json.dumps(snap), encoding="utf-8")
         return snap
@@ -380,7 +383,7 @@ class ServiceTests(Base):
 
     def test_status_pending_from_snapshot(self):
         self.sysctl.active, self.sysctl.pid = True, 999
-        self.write_snapshot(overrides_applied={"MAX_OPEN_POSITIONS": 1, "ENABLE_SPREAD_GATE": False})
+        snap = self.write_snapshot(overrides_applied={"MAX_OPEN_POSITIONS": 1, "ENABLE_SPREAD_GATE": False})
         self.run_cli("set", "MAX_OPEN_POSITIONS=1", "ENABLE_SPREAD_GATE=false")
         procs = [{"pid": os.getpid(), "cmdline": "python r003_trade_live_execute.py"}]
         with mock.patch.object(r016, "find_r003_processes", return_value=procs), \
@@ -392,7 +395,9 @@ class ServiceTests(Base):
             self.assertEqual(out["external_r003"], [])
             self.assertFalse(out["pending_restart"], out["pending"])
             self.assertIs(out["dry_run"], False)
-            self.assertEqual(out["running_overrides"], {"MAX_OPEN_POSITIONS": 1, "ENABLE_SPREAD_GATE": False})
+            self.assertEqual(out["running_overrides"], snap["overrides_applied"])
+            self.assertEqual({k: out["running_overrides"][k] for k in ("MAX_OPEN_POSITIONS", "ENABLE_SPREAD_GATE")},
+                             {"MAX_OPEN_POSITIONS": 1, "ENABLE_SPREAD_GATE": False})
             # change one, add one, remove one, flip dry-run desire, touch the watchlist
             self.run_cli("set", "MAX_OPEN_POSITIONS=2", "ENABLE_PROFIT_LOCK=false")
             self.run_cli("unset", "ENABLE_SPREAD_GATE")
@@ -541,6 +546,124 @@ class ChartDispatchTests(Base):
             i.assert_called_once_with("20261105", "005930", "1m", 5)
 
 
+class TradeModeLockTests(Base):
+    """[2026-12-25] (user dual-basis-swing-20261225 step 1) r001 TRADE_MODE_LOCK on: `set` refuses the modes the fixed per-method set
+    does not run (rule normal / rule paper / Edge AI real / edge mode / VRM paper / VWAP paper); off switches always pass"""
+
+    def stored(self):
+        return json.loads(self.paths.overrides.read_text(encoding="utf-8"))["overrides"] if self.paths.overrides.exists() else {}
+
+    def test_locked_modes_are_refused(self):
+        for assignment, key in (("RULE_TRADE_VARIANT=normal", "RULE_TRADE_VARIANT"), ("RULE_PAPER_MODE=paper", "RULE_PAPER_MODE"),
+                                ("EDGE_LIVE_ORDERS=true", "EDGE_LIVE_ORDERS"), ("TRADING_STRATEGY_MODE=edge", "TRADING_STRATEGY_MODE")):
+            rc, out = self.run_cli("set", assignment)
+            self.assertEqual((rc, list(out["rejected"])), (2, [key]), (assignment, out))
+            self.assertIn("TRADE_MODE_LOCK", out["rejected"][key])
+            self.assertNotIn(key, self.stored())
+
+    def test_vrm_and_vwap_only_real_or_off(self):
+        rc, out = self.run_cli("set", "VRM_ENABLED=true", "VRM_MODE=paper")
+        self.assertEqual((rc, sorted(out["rejected"])), (2, ["VRM_ENABLED", "VRM_MODE"]), out)
+        rc, out = self.run_cli("set", "VWAP_TRADE_MODE=paper")                    # VWAP paper alone (real orders off)
+        self.assertEqual((rc, list(out["rejected"])), (2, ["VWAP_TRADE_MODE"]), out)
+        rc, out = self.run_cli("set", "VWAP_TRADE_MODE=paper", "VWAP_TRADE_LIVE_ORDERS=true", "VWAP_AUTO_SELL_MODE=all")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        # (agy step-1 P1) the emergency stop sends the real-order switch alone: an off switch always passes
+        rc, out = self.run_cli("set", "VWAP_TRADE_LIVE_ORDERS=false", "RULE_BUY_ENABLED=false", "EDGE_LIVE_ORDERS=false")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        rc, out = self.run_cli("set", "VRM_ENABLED=true", "VRM_MODE=live")
+        self.assertNotIn("VRM_ENABLED", out["rejected"], out)
+        self.assertNotIn("VRM_MODE", out["rejected"], out)
+        rc, out = self.run_cli("set", "VRM_MODE=paper")                           # live -> paper = off for r001: passes
+        self.assertNotIn("VRM_MODE", out["rejected"], out)
+        for off in (("VWAP_TRADE_MODE=off", "VWAP_TRADE_LIVE_ORDERS=false"), ("VRM_ENABLED=false", "VRM_MODE=paper"),
+                    ("RULE_TRADE_VARIANT=extended", "RULE_PAPER_MODE=off", "EDGE_LIVE_ORDERS=false")):
+            rc, out = self.run_cli("set", *off)
+            self.assertEqual((rc, out["rejected"]), (0, {}), (off, out))
+
+    def test_a_pair_cut_by_another_check_does_not_leave_vwap_paper(self):
+        # (agy step-1 P1) validate_vwap_live refuses the real orders (sell mode not all): the VWAP_TRADE_MODE paper half goes too
+        rc, out = self.run_cli("set", "VWAP_AUTO_SELL_MODE=stop_only")
+        rc, out = self.run_cli("set", "VWAP_TRADE_MODE=paper", "VWAP_TRADE_LIVE_ORDERS=true")
+        self.assertEqual((rc, sorted(out["rejected"])), (2, ["VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_MODE"]), out)
+        self.assertNotEqual(self.stored().get("VWAP_TRADE_MODE"), "paper")
+
+    def test_older_mode_leftovers_are_cleaned_on_the_next_store(self):
+        # (agy step-1 P1) a file an older app wrote: Edge AI real + edge mode + VRM paper. r001 runs them off; the next accepted
+        # store writes those values, so `get`, the checks and the file agree
+        self.paths.overrides.parent.mkdir(parents=True, exist_ok=True)
+        self.paths.overrides.write_text(json.dumps({"overrides": {"EDGE_LIVE_ORDERS": True, "TRADING_STRATEGY_MODE": "edge",
+                                                                  "VRM_ENABLED": True, "VRM_MODE": "paper",
+                                                                  "RULE_PAPER_MODE": "paper"}}), encoding="utf-8")
+        rc, out = self.run_cli("set", "MAX_OPEN_POSITIONS=7")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        st = self.stored()
+        self.assertEqual((st["EDGE_LIVE_ORDERS"], st["TRADING_STRATEGY_MODE"], st["RULE_BUY_ENABLED"], st["VRM_ENABLED"],
+                          st["RULE_PAPER_MODE"]), (False, "normal", False, False, "off"))
+        rc, out = self.run_cli("set", "EDGE_AUTO_SELL_MODE=stop_only")             # was refused by the leftover EDGE_LIVE_ORDERS
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+
+    def test_rollback_allows_the_old_modes(self):
+        rc, out = self.run_cli("set", "TRADE_MODE_LOCK=false", "RULE_TRADE_VARIANT=normal", "RULE_PAPER_MODE=paper")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+
+    def locked_import(self):
+        # r016 under a real r003 host imports r001 with the lock on: the module values are the coerced ones (the suite pins the
+        # lock off, so the coercion is put in by hand here)
+        return mock.patch.multiple(r001, RULE_BUY_ENABLED=False, VWAP_TRADE_MODE="off",
+                                   TRADE_MODE_LOCK_APPLIED={"RULE_BUY_ENABLED": (True, False), "VWAP_TRADE_MODE": ("paper", "off")})
+
+    def test_edge_leftover_cleanup_writes_rule_buy_off_after_a_locked_import(self):
+        # (agy step-1 re-review P0) RULE_BUY_ENABLED not in the file: the base is the r001 literal before the lock (True), so the
+        # clean-up of edge -> normal really stores RULE_BUY_ENABLED false (else the next r003 start buys rule trades again)
+        self.paths.overrides.parent.mkdir(parents=True, exist_ok=True)
+        self.paths.overrides.write_text(json.dumps({"overrides": {"TRADING_STRATEGY_MODE": "edge"}}), encoding="utf-8")
+        with self.locked_import(), mock.patch.dict(r001.LIVE_OVERRIDES_BASE, {}, clear=False):
+            for k in ("RULE_BUY_ENABLED", "VWAP_TRADE_MODE"):
+                r001.LIVE_OVERRIDES_BASE.pop(k, None)
+            self.assertIs(r016.base_value("RULE_BUY_ENABLED"), True)
+            self.assertEqual(r016.base_value("VWAP_TRADE_MODE"), "paper")
+            rc, out = self.run_cli("set", "MAX_OPEN_POSITIONS=7")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        st = self.stored()
+        self.assertEqual((st["TRADING_STRATEGY_MODE"], st["RULE_BUY_ENABLED"]), ("normal", False), st)
+
+    def test_lock_coerced_values_are_not_pending_after_a_restart(self):
+        # (agy step-1 re-review P1) r003 reports the coerced values; pending_diff applies the same coercion to the file
+        self.paths.overrides.parent.mkdir(parents=True, exist_ok=True)
+        self.paths.overrides.write_text(json.dumps({"overrides": {"RULE_PAPER_MODE": "paper"}}), encoding="utf-8")
+        with self.locked_import(), mock.patch.dict(r001.LIVE_OVERRIDES_BASE, {}, clear=False):
+            for k in ("RULE_BUY_ENABLED", "VWAP_TRADE_MODE"):
+                r001.LIVE_OVERRIDES_BASE.pop(k, None)
+            snap = {"overrides_applied": {"RULE_PAPER_MODE": "off", "VWAP_TRADE_MODE": "off"}, "dry_run": False,
+                    "risk_profile": "neutral", "watchlist_mtime": self.paths.watchlist.stat().st_mtime}
+            diff = r016.pending_diff(self.paths, snap, None)
+        self.assertEqual((diff["pending_keys"], diff["pending_restart"]), ([], False), diff)
+
+    def test_turning_the_lock_back_on_cleans_up_in_the_same_store(self):
+        # (agy step-1 re-review P3) rollback state with rule paper stored; turning the lock on cleans it up in the same `set`
+        self.paths.overrides.parent.mkdir(parents=True, exist_ok=True)
+        self.paths.overrides.write_text(json.dumps({"overrides": {"TRADE_MODE_LOCK": False, "RULE_PAPER_MODE": "paper"}}),
+                                        encoding="utf-8")
+        rc, out = self.run_cli("set", "TRADE_MODE_LOCK=true", "RULE_TRADE_VARIANT=extended")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        st = self.stored()
+        self.assertEqual((st["TRADE_MODE_LOCK"], st["RULE_PAPER_MODE"]), (True, "off"), st)
+        hist = [json.loads(l) for l in self.paths.history.read_text(encoding="utf-8").splitlines() if l.strip()]
+        auto = [h for h in hist if "TRADE_MODE_LOCK" in str(h.get("by", ""))]
+        self.assertTrue(auto and auto[-1]["changes"]["RULE_PAPER_MODE"] == {"from": "paper", "to": "off"}, hist)
+
+    def test_history_from_is_the_stored_value_before_the_clean_up(self):
+        # (agy step-1 P3) the clean-up and the request change the same key: the `set` row keeps the stored "paper"
+        self.paths.overrides.parent.mkdir(parents=True, exist_ok=True)
+        self.paths.overrides.write_text(json.dumps({"overrides": {"RULE_PAPER_MODE": "paper"}}), encoding="utf-8")
+        rc, out = self.run_cli("set", "RULE_PAPER_MODE=off")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        hist = [json.loads(l) for l in self.paths.history.read_text(encoding="utf-8").splitlines() if l.strip()]
+        self.assertEqual(hist[-1]["changes"], {"RULE_PAPER_MODE": {"from": "paper", "to": "off"}}, hist)
+        self.assertNotIn("TRADE_MODE_LOCK", hist[-1]["by"])
+
+
 class EdgeLiveTests(Base):
     """[2026-11-25] Edge AI live orders (r001 EDGE_LIVE_ORDERS): `set` refuses the combinations that leave edge positions without
     their exits, the limits have ranges, `status` reports what the edge strategy holds"""
@@ -562,6 +685,10 @@ class EdgeLiveTests(Base):
     def setUp(self):
         super().setUp()
         self._model(True)
+        # [2026-12-25] Edge AI real orders are locked off (r001 TRADE_MODE_LOCK, TradeModeLockTests): these are the rules that apply
+        # again after the rollback (TRADE_MODE_LOCK=false)
+        rc, out = self.run_cli("set", "TRADE_MODE_LOCK=false")
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
 
     def _model(self, promoted):
         """[2026-11-27] the published Edge AI model's promotion flag (None = no model file)"""
@@ -622,7 +749,8 @@ class EdgeLiveTests(Base):
         self.assertEqual((out["edge_live_disarmed"], stored()), (False, True))
         rc, out = self.run_cli("reset")
         self.assertIsNone(json.loads(self.paths.overrides.read_text(encoding="utf-8"))["overrides"].get("EDGE_LIVE_ORDERS"))
-        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=true", "EDGE_AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=basic")
+        rc, out = self.run_cli("set", "EDGE_LIVE_ORDERS=true", "EDGE_AUTO_SELL_MODE=all", "TRADING_STRATEGY_MODE=basic",
+                               "TRADE_MODE_LOCK=false")                                       # [2026-12-25] reset cleared it
         self.assertEqual((rc, sorted(out["rejected"])), (2, ["EDGE_LIVE_ORDERS", "TRADING_STRATEGY_MODE"]))   # normal only
 
     def test_the_limits_have_ranges(self):

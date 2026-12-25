@@ -1,5 +1,5 @@
 {
-  "_comment": "Test-only: the r001 values before 2026-12-19 (overrides moved to defaults). _test_env.py loads this file as the live overrides so the test fixtures keep the premises they were written for. Shipped defaults: r001_define_config.py. [2026-12-22] + VWAP_LIVE_MAX_TICK_PCT 0.0: the fixtures were written before the VWAP / VRM live tick cost cap (their prices sit over it); the cap itself: test_20261222_vwap_live_tick_cap.py. [2026-12-23] + VWAP_ENTRY_SLOPE_GATE false: the fixtures predate the VWAP 60t slope gate (trend and rebound); the gate itself: test_20261223_vwap_slope_gate.py.",
+  "_comment": "Test-only: the r001 values before 2026-12-19 (overrides moved to defaults). _test_env.py loads this file as the live overrides so the test fixtures keep the premises they were written for. Shipped defaults: r001_define_config.py. [2026-12-22] + VWAP_LIVE_MAX_TICK_PCT 0.0: the fixtures were written before the VWAP / VRM live tick cost cap (their prices sit over it); the cap itself: test_20261222_vwap_live_tick_cap.py. [2026-12-23] + VWAP_ENTRY_SLOPE_GATE false: the fixtures predate the VWAP 60t slope gate (trend and rebound); the gate itself: test_20261223_vwap_slope_gate.py. [2026-12-25] + TRADE_MODE_LOCK false and the rule 'normal' values (archive/rule_normal_values.py): the r001 literals became the Extended values; the fixtures keep the normal premises.",
   "overrides": {
     "AUTO_SELL_MODE": "stop_only",
     "DAILY_LOSS_LIMIT_KRW": 150000,
@@ -45,6 +45,24 @@
     "VWAP_TRADE_MIN_OPEN_GAP_PCT": 1.0,
     "VWAP_TRADE_MODE": "off",
     "VWAP_TRADE_SL_PCT": 1.27,
-    "VWAP_TRADE_TP_PCT": 3.0
+    "VWAP_TRADE_TP_PCT": 3.0,
+    "HYBRID_1MIN_TRIGGER_LOOKBACK_BARS": 12,
+    "HYBRID_1MIN_TRIGGER_MAX_AGE_SECONDS": 300.0,
+    "HYBRID_1MIN_TRIGGER_CROSS_MAX_AGE_SECONDS": 240.0,
+    "TICK_TRIGGER_FEED_STALE_SECONDS": 120.0,
+    "TRIPLE_1MIN_ABOVE_MAX_AGE_SECONDS": 900.0,
+    "TICK_TRIGGER_MA_FAST": 5,
+    "TICK_TRIGGER_BAR_SIZES": [
+      60,
+      120
+    ],
+    "TICK_MIN_PRINTS_PER_MIN": 15.0,
+    "TICK_MIN_PRINTS_WINDOW_MINUTES": 30,
+    "TRIPLE_CHASE_FROM_CROSS_MAX_PCT": 0.5,
+    "HYBRID_1MIN_TRIGGER_BB_GAP_MAX_PCT": 0.8,
+    "HYBRID_1MIN_TRIGGER_BB_GAP_DECAY_PCT_PER_BAR": 0.15,
+    "HYBRID_1MIN_TRIGGER_BB_GAP_CEILING_PCT": 1.1,
+    "TRIPLE_1MIN_BELOW_TURN_PASS": true,
+    "TRADE_MODE_LOCK": false
   }
 }

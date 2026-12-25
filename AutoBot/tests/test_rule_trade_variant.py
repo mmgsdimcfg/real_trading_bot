@@ -26,10 +26,11 @@ class RuleVariantTest(unittest.TestCase):
         self.assertEqual(r001.LIVE_OVERRIDES_BASE.get("RULE_TRADE_VARIANT", r001.RULE_TRADE_VARIANT), "extended")
         if r001.RULE_TRADE_VARIANT == "normal":
             self.assertEqual(r001.RULE_VARIANT_APPLIED, {})
+        # [2026-12-25] the literals are the Extended values: "normal" (rollback / replay) writes the archived normal values, still
+        # without listing them in RULE_VARIANT_APPLIED
         ns = self._ns("normal")
-        before = dict(ns)
         self.assertEqual(r001._apply_rule_variant(ns), {})
-        self.assertEqual({k: ns[k] for k in before}, before)
+        self.assertEqual({k: ns[k] for k in r001.RULE_EXTENDED_VALUES}, r001._load_rule_normal_values())
 
     def test_extended_writes_the_bundle_over_the_constants(self):
         ns = self._ns("Extended")
@@ -68,6 +69,8 @@ class RuleVariantTest(unittest.TestCase):
     def test_unknown_variant_is_normal(self):
         ns = self._ns("turbo")
         self.assertEqual(r001._apply_rule_variant(ns), {})
+        # [2026-12-25] (agy step-1 P3) really the normal branch: the archived normal values
+        self.assertEqual({k: ns[k] for k in r001.RULE_EXTENDED_VALUES}, r001._load_rule_normal_values())
 
     def test_the_bundle_itself_is_not_a_setting(self):
         self.assertFalse(r001.live_override_key_allowed("RULE_EXTENDED_VALUES", r001.RULE_EXTENDED_VALUES))

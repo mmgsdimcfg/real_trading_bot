@@ -1,5 +1,10 @@
 /*
  * Update log
+ * - [2026-12-25] type=change - (user dual-basis-swing-20261225 step 1) one fixed mode per method (shared/methodUnits
+ *   METHOD_FIXED_MODE): the 매매 가상 / 실전 and 조건값 Normal / Extended pickers are gone; the switch turns the method on in its
+ *   mode (rules real Extended, Edge AI paper, VWAP real) and says so ("매매: … 고정"). (agy) no "stored older mode" note: with the
+ *   lock on the server reports the coerced value (r016 cleans a stored leftover on the next store), and after a rollback the
+ *   bot does run the older mode
  * - [2026-12-15] type=fix - (user "VWAP 실전으로 설정이 안 된다") an option locked by modeLock (e.g. 실전 with AUTO_SELL_MODE not
  *   all) says why under the options ('실전 선택 불가 · ...'), it was only in the hover title
  * - [2026-12-13] type=fix - (self-check 7) methodRunMode: methodRunning only for a unit whose 조건값 is not known; the rule trade off
@@ -30,9 +35,9 @@
  */
 import type { ReactNode } from 'react';
 import { useStore } from '../store';
-import { ruleVariantOf, type PaperModeState } from '../../../shared/paper';
+import type { PaperModeState } from '../../../shared/paper';
 import type { ControlState } from '../../../shared/control';
-import type { UnitInfo, UnitKey } from '../../../shared/methodUnits';
+import { METHOD_FIXED_MODE, METHOD_FIXED_UNIT, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
 import type { TradeStrategy } from '../../../shared/strategy';
 import { vrmLiveSet, vwapExitClause } from '../../../shared/vrm';
 
@@ -384,7 +389,6 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit, ex
     const rpExt = m === 'rule' ? units.find((u) => u.key === 'rule_ext_paper') : undefined;
     const { on, pick } = methodState(units, m);
     const ruleMode = m === 'rule' ? ruleModeOf(units) : null;
-    const hasRulePaper = m === 'rule' && !!rpNormal && !!rpExt && rpNormal.switchOn !== null;
     const isExt = pick === 1;
     const rlCur = isExt ? ub : ua;
     const rpCur = m === 'rule' ? (isExt ? rpExt : rpNormal) : undefined;
@@ -397,22 +401,19 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit, ex
     const { liveBlocked } = args;
     const isLiveCard = args.mode === 'live' || args.mode === 'live_idle';
     const active = m === 'rule' ? (ruleMode === 'paper' && rpCur ? rpCur : rlCur) : isExt && !liveBlocked ? ub : ua;
-    // ON from OFF: rule starts safely in paper when supported (else live fallback); Edge AI / VWAP in paper first
+    // [2026-12-25] (user, fixed modes) ON from OFF = the method's one mode: rules real (Extended), Edge AI paper, VWAP real
+    const fixedUnit = units.find((u) => u.key === METHOD_FIXED_UNIT[m]);
     const turnOn = () => {
-      if (m === 'rule') {
-        const ext = ruleVariantOf(control.ruleVariant?.effective) === 'extended';
-        const target = hasRulePaper ? (ext ? rpExt! : rpNormal!) : ext ? ub : ua;
-        setUnit(target, true);
-      } else setUnit(ua, true);
+      if (!fixedUnit) return;
+      const why = modeLock(fixedUnit);      // e.g. VWAP real orders need the VWAP sell mode 'all'
+      if (why) return void window.alert(`${METHOD_KO[m]}를 켤 수 없습니다: ${why}`);
+      setUnit(fixedUnit, true);
     };
     const turnOff = () => setUnit(m === 'rule' ? active : ua, false);
     const banner = methodCardBanner(args);
     // (Codex review 4) the note under an OFF switch: what the bot does with the real holdings (the stored settings - the switch
     // changes only while the bot is stopped)
     const holdNote = offHoldNote(offHoldings(control, m, false), m);
-    const variantTargets = m === 'rule' ? [ruleMode === 'paper' && rpNormal ? rpNormal : ua, ruleMode === 'paper' && rpExt ? rpExt : ub] : [ua, ub];
-    // [2026-12-15] (user) why an option that is not picked cannot be picked, on the card (it was only in the hover title)
-    const lockNotes = optionLockNotes({ method: m, ruleMode, rulePaper: rpCur, ruleLive: rlCur, pick, targets: variantTargets, modeLock });
     return (
       <div key={m} className={`unit-card m-${m} method-card mc-tone-${banner.tone}${on ? ' on' : ''}${isLiveCard ? ' live' : ''}${banner.pending ? ' pending' : ''}`}>
         <div className="mc-banner" title="실행 중인 봇이 알려 준 값 기준 (스위치는 저장된 설정)">
@@ -437,73 +438,15 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit, ex
               <span className="mc-pill-knob" aria-hidden="true" />
             </button>
           </div>
-          {/* [2026-12-12] (user) rule card order: 매매 (가상 / 실전) first, then 조건값 (Normal / Extended) */}
-          {on && m === 'rule' && rpCur && (
-            <div className="mc-row mc-opt-row">
-              <span className="mc-lbl">매매</span>
-              <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label="규칙 매매 실행 모드">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={ruleMode === 'paper'}
-                  className={`mc-opt paper${ruleMode === 'paper' ? ' on' : ''}`}
-                  disabled={off || ruleMode === 'paper' || !!modeLock(rpCur)}
-                  title={lock || modeLock(rpCur) || '실제 주문 없이 실시간 가상 매수 / 매도'}
-                  onClick={() => setUnit(rpCur, true)}
-                >
-                  <span className="mc-dot" aria-hidden="true" />
-                  <span>가상</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={ruleMode === 'live'}
-                  className={`mc-opt live${ruleMode === 'live' ? ' on' : ''}`}
-                  disabled={off || ruleMode === 'live' || !!modeLock(rlCur)}
-                  title={lock || modeLock(rlCur) || '실제 계좌로 매수 주문 · 실전 중에는 가상 신규 매수 없음 (확인 창 2회)'}
-                  onClick={() => setUnit(rlCur, true)}
-                >
-                  <span className="mc-dot" aria-hidden="true" />
-                  <span>실전</span>
-                </button>
-              </div>
-            </div>
-          )}
           {on && (
-            <div className="mc-row mc-opt-row">
-              <span className="mc-lbl">{PAIR_LABEL[m]}</span>
-              <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label={`${METHOD_KO[m]} ${PAIR_LABEL[m]}`}>
-                {variantTargets.map((u, i) => {
-                  const selected = pick === i;
-                  const toneCls = m === 'rule' ? 'variant' : i === 1 ? 'live' : 'paper';
-                  return (
-                    <button
-                      key={u.key}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`mc-opt ${toneCls}${selected ? ' on' : ''}`}
-                      disabled={off || selected || !!modeLock(u)}
-                      title={lock || modeLock(u) || (i === 1 && m !== 'rule' ? '실제 계좌로 매수 주문 (확인 창 2회)' : '')}
-                      onClick={() => setUnit(u, true)}
-                    >
-                      <span className="mc-dot" aria-hidden="true" />
-                      <span>{PAIR_KO[m][i]}</span>
-                    </button>
-                  );
-                })}
-              </div>
+            <div className="mc-row">
+              <span className="mc-lbl">매매</span>
+              <span>{m === 'rule' ? '실전 (Extended)' : METHOD_FIXED_MODE[m] === 'live' ? '실전' : '가상'} 고정</span>
             </div>
           )}
-          {on &&
-            lockNotes.map((t) => (
-              <p key={t} className="mc-off-note mc-lock-note">
-                {t}
-              </p>
-            ))}
           {on === false && (
             <p className="mc-off-note">
-              {holdNote} 켜면 {m === 'rule' && !hasRulePaper ? '실전' : '가상'} 모드로 다시 시작합니다.
+              {holdNote} 켜면 {METHOD_FIXED_MODE[m] === 'live' ? '실전' : '가상'} 모드로 다시 시작합니다.
             </p>
           )}
         </div>

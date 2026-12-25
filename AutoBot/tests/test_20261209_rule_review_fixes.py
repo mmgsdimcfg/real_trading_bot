@@ -14,6 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "live_trading"))
 
+import _test_env  # noqa: E402  [2026-12-25] shipped_default
 import r005_buy_conditions as r005  # noqa: E402
 import r006_sell_conditions as r006  # noqa: E402
 
@@ -247,8 +248,11 @@ class DensityWindowTest(unittest.TestCase):
         self.assertEqual(r001.RULE_EXTENDED_VALUES["TICK_MIN_PRINTS_PER_MIN"], 0.0)
         self.assertEqual(r001.RULE_EXTENDED_VALUES["TICK_MIN_PRINTS_WINDOW_MINUTES"], 3)
         self.assertEqual(r001.LIVE_OVERRIDES_BASE.get("VWAP_TRADE_MIN_PRINTS_PER_MIN", r001.VWAP_TRADE_MIN_PRINTS_PER_MIN), 0.0)
-        if not r001.RULE_VARIANT_APPLIED:                                 # normal: the 30-min floor stays
-            self.assertEqual(r001.LIVE_OVERRIDES_BASE.get("TICK_MIN_PRINTS_PER_MIN", r001.TICK_MIN_PRINTS_PER_MIN), 15.0)
+        # [2026-12-25] the shipped literal is the Extended value; "normal" (its 30-min floor) lives in archive/rule_normal_values.py
+        self.assertEqual(_test_env.shipped_default("TICK_MIN_PRINTS_PER_MIN"), 0.0)
+        self.assertEqual(r001._RULE_NORMAL_VALUES["TICK_MIN_PRINTS_PER_MIN"], 15.0)
+        if not r001.RULE_VARIANT_APPLIED:                                 # normal (the tests' pinned values): the 30-min floor stays
+            self.assertEqual(r001.TICK_MIN_PRINTS_PER_MIN, 15.0)
         else:                                                            # extended applied: the 3-min floor is off
             self.assertEqual(r001.TICK_MIN_PRINTS_PER_MIN, 0.0)
 

@@ -2,6 +2,7 @@
 // control tab's method board: the same look as the rule / Edge AI / VWAP cards (banner, 자동매매 switch, 매매 가상 / 실전), the same
 // lock (only while r003 is stopped). Writes r001 VRM_ENABLED / VRM_MODE through r016 set; the server checks them again
 // (validate_vrm: a stop loss), r003 decides at its start whether the real orders may go out (live_orders.vrm / vrm_refused).
+// [2026-12-25] (user dual-basis-swing-20261225 step 1) real orders only: the switch turns VRM on in 실전, the 가상 / 실전 picker is gone.
 import { useStore } from '../store';
 import { methodLock } from './MethodCards';
 import { methodWriteBusy, runMethodWrite, useMethodWriteBusy } from './methodWriteLock';
@@ -53,7 +54,7 @@ export function useVrmSwitch(st: VrmState, botRunning: boolean | null, disabled:
   const send = async (target: 'off' | VrmMode) => {
     if (vrmWriteBusy()) return;                      // (Codex VRM live review 27) the other card is writing
     if (target === 'off') {
-      if (!window.confirm('VRM 자동매매를 끕니다. 신규 매수를 하지 않고, 오늘 가상 보유분은 청산만 합니다 (다시 켜면 가상으로 시작). '
+      if (!window.confirm('VRM 자동매매를 끕니다. 신규 매수를 하지 않고, 오늘 가상 보유분은 청산만 합니다 (다시 켜면 실전으로 시작). '
         + `실전으로 산 보유분은 VWAP 실전 장부의 청산 설정대로 처리됩니다.${leaveNote} r003 재시작 후 적용됩니다. 끌까요?`)) return;
     } else if (target === 'live') {
       // (Codex VRM live review 19) the switch changes only while r003 is stopped: the next start's dry-run setting
@@ -104,37 +105,18 @@ export function VrmBoardCard({ st, botRunning, disabled, onChanged }: {
             aria-label="VRM 자동매매"
             className={`mc-pill-sw${b.on ? ' on' : ''}${off ? ' dis' : ''}`}
             disabled={off}
-            title={title || '켜기 / 끄기 (r003 다음 시작부터 적용) · 켜면 가상 매매로 시작'}
-            onClick={() => void send(b.on ? 'off' : 'paper')}
+            title={title || '켜기 / 끄기 (r003 다음 시작부터 적용) · 켜면 실전 매매 (확인 창 2회)'}
+            onClick={() => void send(b.on ? 'off' : 'live')}
           >
             <span className="mc-pill-txt">{b.on ? '켜짐' : '꺼짐'}</span>
             <span className="mc-pill-knob" aria-hidden="true" />
           </button>
         </div>
+        {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) VRM = real orders only: no 가상 / 실전 picker */}
         {b.on && (
-          <div className="mc-row mc-opt-row">
+          <div className="mc-row">
             <span className="mc-lbl">매매</span>
-            <div className={`mc-opt-grid${off ? ' dis' : ''}`} role="radiogroup" aria-label="VRM 매매">
-              {(['paper', 'live'] as VrmMode[]).map((m) => {
-                // (Codex live review 5) a stored VRM_MODE that is not exactly paper / live: neither is selected, both can fix it
-                const selected = !st.mode.invalid && b.mode === m;
-                return (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`mc-opt ${m}${selected ? ' on' : ''}`}
-                    disabled={off || selected}
-                    title={title || (m === 'live' ? '실제 계좌로 매수 주문 · VWAP 실전 한도 · 청산 공유 (확인 창 2회)' : '신규 매수는 가상으로만 (실제 매수 주문 없음) · 이미 실전으로 산 보유분은 VWAP 실전 장부 설정대로')}
-                    onClick={() => void send(m)}
-                  >
-                    <span className="mc-dot" aria-hidden="true" />
-                    <span>{m === 'live' ? '실전' : '가상'}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <span>실전 고정</span>
           </div>
         )}
         {/* (Codex VRM live review 46) stale settings: nothing claimed; a run still buying (live / paper) is off only after a restart */}

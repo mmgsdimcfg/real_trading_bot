@@ -319,8 +319,8 @@ export function vrmOffNote(b: Pick<VrmBoard, 'on' | 'run'>, botRunning: boolean 
   // (Codex VRM live review 47) whether a bot runs is not known yet: no claim
   if (b.on || stale || botRunning === null) return '';
   if (botRunning === true && b.run !== 'off')
-    return `재시작 후 신규 매수 안 함 - 지금 실행 중인 봇은 ${b.run === 'live' ? '실전 매수를 계속할 수 있음 (실제 주문)' : b.run === 'paper' ? '가상 매수를 계속함' : '매수 여부 확인 안 됨'} · 오늘 가상 보유분은 청산만. 켜면 가상 모드로 다시 시작합니다.`;
-  return '신규 매수 안 함 · 오늘 가상 보유분은 청산만. 켜면 가상 모드로 다시 시작합니다.';
+    return `재시작 후 신규 매수 안 함 - 지금 실행 중인 봇은 ${b.run === 'live' ? '실전 매수를 계속할 수 있음 (실제 주문)' : b.run === 'paper' ? '가상 매수를 계속함' : '매수 여부 확인 안 됨'} · 오늘 가상 보유분은 청산만. 켜면 실전 모드로 다시 시작합니다 (확인 창 2회).`;
+  return '신규 매수 안 함 · 오늘 가상 보유분은 청산만. 켜면 실전 모드로 다시 시작합니다 (확인 창 2회).';
 }
 const VRM_RUN_DETAIL_KO: Partial<Record<VrmRun, string>> = { live: '실제 매매', live_refused: '실제 매매 거부 (신규 매수 없음)', paper: '가상 매매', off: '꺼짐' };
 /** (Codex VRM live review 47) the detail card's tag: the stored setting, and while the running bot still does something else

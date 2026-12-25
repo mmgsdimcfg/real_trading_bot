@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-25] type=change owner=claude
+    summary: (dual-basis-swing-20261225 1단계) r001 TRADE_MODE_LOCK 이 Edge AI 실전 / edge 모드를 끈 실행에서는 그 보유분 청산을 계속
+      (side_live_exits_off keep, rule_off_holds False - 사용자가 끈 것이 아니므로). 시작 로그 [R003 MODE] TRADE_MODE_LOCK 줄 (바꾼 설정).
+    impact: live (r003 재시작 후, 잠금이 실제로 값을 바꾼 경우만 동작이 다름 - 2026-12-25 노트북은 해당 없음)
+    compatibility: backward-compatible
 - [2026-12-24] type=feat owner=claude
     summary: (사용자 2026-12-24 "설정위치 값 앱에서 설정 가능하도록", edge-entry-window) Edge AI 정규장 신규 매수 시간을 r001
       EDGE_ENTRY_START / EDGE_ENTRY_END 에서 읽는다 (r022 edge_entry_window): 가상 매매 러너는 entry_window 로, 실주문 마감 확인
@@ -8805,6 +8810,12 @@ def side_live_exits_off(side: str) -> bool:
         # this module's names, as _edge_live_config_ok reads them (TRADING_STRATEGY_MODE=edge: the Edge AI trade IS the real trade)
         on = (bool(EDGE_LIVE_ORDERS) and str(EDGE_ONLY_MODE).lower() == "paper") or str(TRADING_STRATEGY_MODE).lower() == "edge"
         keep = bool(getattr(_c, "EDGE_LIVE_EXIT_WHEN_OFF", True))
+        # [2026-12-25] (dual-basis-swing step 1) the r001 TRADE_MODE_LOCK switched the Edge AI real orders off, not the user: the
+        # shares they bought keep their exits
+        # (agy step-1 P3) only when the Edge AI trade itself is on (EDGE_ONLY_MODE paper) or the lock ended an edge-mode run - an
+        # Edge AI trade the user switched off keeps "직접 관리"
+        _lk = set(getattr(_c, "TRADE_MODE_LOCK_APPLIED", None) or {})
+        keep = keep or "TRADING_STRATEGY_MODE" in _lk or ("EDGE_LIVE_ORDERS" in _lk and str(EDGE_ONLY_MODE).lower() == "paper")
     return not on and not keep
 
 
@@ -8812,6 +8823,10 @@ def rule_off_holds() -> bool:
     """[2026-12-02] (user 2026-12-02: OFF = no buy and no sell) the rule trade is switched off and r001 METHOD_OFF_HOLDS: the rule
     positions are not sold by the bot (no sell conditions, no 15:20 / 19:59 close). Only in the rule-based mode (normal)."""
     import r001_define_config as _c
+    # [2026-12-25] (dual-basis-swing step 1) the r001 TRADE_MODE_LOCK turned TRADING_STRATEGY_MODE edge into normal with the rule buys
+    # off: the positions of that run keep their exits (the user did not switch the method off)
+    if "TRADING_STRATEGY_MODE" in (getattr(_c, "TRADE_MODE_LOCK_APPLIED", None) or {}):
+        return False
     # RULE_BUY_ENABLED / TRADING_STRATEGY_MODE: this module's names, as the buy path reads them
     return (bool(getattr(_c, "METHOD_OFF_HOLDS", False)) and not bool(RULE_BUY_ENABLED)
             and str(TRADING_STRATEGY_MODE).lower() == "normal")
@@ -10123,8 +10138,10 @@ def _write_running_snapshot(*, dry_run: bool, env_dv: str, watch_file: Path, cod
             # [2026-11-27] what this process does with each rule-trade buy condition (r005.buy_condition_state): the app shows
             # it as the running state next to the stored settings
             "buy_condition_state": _buy_condition_state_snapshot(),
+            # [2026-12-25] (agy step-1 P1) + what r001 TRADE_MODE_LOCK changed: the values this process really runs with
             "overrides_applied": {k: (list(v) if isinstance(v, (tuple, set, frozenset)) else v)
-                                  for k, v in (getattr(_r001, "LIVE_OVERRIDES_APPLIED", {}) or {}).items()},
+                                  for k, v in {**(getattr(_r001, "LIVE_OVERRIDES_APPLIED", {}) or {}),
+                                               **{_k: _n for _k, (_w, _n) in (getattr(_r001, "TRADE_MODE_LOCK_APPLIED", {}) or {}).items()}}.items()},
             "overrides_errors": list(getattr(_r001, "LIVE_OVERRIDES_ERRORS", []) or []),
             "watchlist_file": str(watch_file),
             "watchlist_mtime": wl_mtime,
@@ -10221,6 +10238,13 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
     atexit.register(_remove_running_snapshot)
     log("R003 START | initializing live executor")
     log(f"  [R003 MODE   ] TRADING_STRATEGY_MODE={TRADING_STRATEGY_MODE}")
+    try:                                          # [2026-12-25] (dual-basis-swing step 1) r001 TRADE_MODE_LOCK: one fixed mode per method
+        import r001_define_config as _cfg_lock
+        _lk = dict(getattr(_cfg_lock, "TRADE_MODE_LOCK_APPLIED", None) or {})
+        log(f"  [R003 MODE   ] TRADE_MODE_LOCK={getattr(_cfg_lock, 'TRADE_MODE_LOCK', None)} (규칙 실전 Extended / Edge AI 가상 / VWAP · VRM 실전)"
+            + (" | 바꾼 설정: " + ", ".join(f"{k} {w!r}->{n!r}" for k, (w, n) in sorted(_lk.items())) if _lk else ""))
+    except Exception as exc:
+        log(f"  [WARN        ] TRADE_MODE_LOCK 상태 확인 실패: {exc}")
     try:                                          # [2026-11-27] per-condition applied / not applied (r001 BUY_CONDITION_OFF)
         import r005_buy_conditions as _r005_off
         _off = sorted(_r005_off.buy_condition_off())

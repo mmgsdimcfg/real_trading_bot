@@ -1,6 +1,16 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-25] type=change owner=claude
+#     summary: (사용자 dual-basis-swing-20261225 1단계 "Extended 를 기본 로직으로, normal 은 사용하지 않는다 (코드는 분리 관리)", "규칙매매는
+#       가상매매 없고", "Edge AI 실전매매는 비활성화", "VWAP / VRM 실전만") 규칙 변형 16키 중 값이 다른 12키의 기본값을 Extended 값으로,
+#       normal 값은 archive/rule_normal_values.py (실행 경로 미사용, _RULE_NORMAL_VALUES 로 리플레이만). RULE_PAPER_MODE 기본 "off".
+#       TRADE_MODE_LOCK (기본 True) + _apply_trade_mode_lock: live_overrides 뒤에 고정 모드가 아닌 값을 끄는 쪽으로 바꾼다 (normal ->
+#       extended, 규칙 가상 off, Edge 실전 off, edge 모드 -> normal + 규칙 매수 off, VRM 가상 -> VRM off, VWAP 가상 -> VWAP off),
+#       TRADE_MODE_LOCK_APPLIED 에 기록 (설정 키 아님).
+#     impact: live (r003 재시작 후). 2026-12-25 노트북 실효값 차이 = RULE_PAPER_MODE paper -> off 하나 (규칙 실전이 켜져 있어 가상은
+#       원래 새로 사지 않음 - 매매 무변경). overrides 없는 호스트는 VWAP 가상 -> 꺼짐.
+#     compatibility: breaking (예전 모드 선택 불가). 롤백: r016 set TRADE_MODE_LOCK=false (+ 필요하면 이 커밋 되돌리기)
 # - [2026-12-24] type=feat owner=claude
 #     summary: (사용자 2026-12-24 "14:50 그대로 두자. 설정위치 값 앱에서 설정 가능하도록", edge-entry-window) Edge AI 정규장 신규 매수
 #       시간을 설정값으로: EDGE_ENTRY_START = "0905", EDGE_ENTRY_END = "1450" (HHMM, 값은 종전과 같음). 가상 매매(r022 러너)와
@@ -1555,7 +1565,7 @@ EMA_20_PERIOD = 20   # calculate_indicators의 EMA_20(3분봉 ema_trend_align �
 # 못 통과). 3->8로 완화(그래도 무한정은 아니고, BB_GAP_CEILING_PCT가 추격 상한을 유지).
 # [2026-09-22] 8->12 잠정 완화(20260921 분석: 새로 통과 n=59, TP39.0%/SL28.8%, 5일 소표본 - 표본외 검증 필요, 롤백=8).
 # 추격 상한은 그대로(HYBRID_1MIN_TRIGGER_BB_GAP_CEILING_PCT가 경과봉 수와 무관하게 상한).
-HYBRID_1MIN_TRIGGER_LOOKBACK_BARS = 12       # 크로스 인정 룩백(1분봉 12봉 = 12분 = 3분봉 4봉)
+HYBRID_1MIN_TRIGGER_LOOKBACK_BARS = 4  # [2026-12-25] Extended 값 (normal 12: archive/rule_normal_values.py)  # 크로스 인정 룩백(1분봉 12봉 = 12분 = 3분봉 4봉)
 HYBRID_1MIN_TRIGGER_CANDLE_GAIN_MIN_PCT = -0.4  # 1분봉 자체 틱노이즈가 더 커서 3분봉(-0.1%)보다 완화
 HYBRID_1MIN_TRIGGER_CANDLE_GAIN_MAX_PCT = 2.5   # 1분봉 급등 캔들은 3분봉 환산 시 정상 범위일 수 있어 완화 (2026-11-18 1.8 -> 2.5, 위 Update log)
 # [2026-10-28] 0.5 -> 0.8 (사용자 요청, 대책 b): 반등 초입의 첫 크로스 1분봉은 후행 BB중심선(SMA20) 대비 갭이 자연히
@@ -1567,8 +1577,8 @@ HYBRID_1MIN_TRIGGER_BB_GAP_MAX_PCT = 0.8        # 3분봉(0.35%)보다 완화 - 
 # [2026-09-07] 크로스가 유효하게 지속(BB_MID 위 연속 유지) 중인데도 BB_MID가 후행지표라
 # 갭이 계속 벌어져 고정 상한(HYBRID_1MIN_TRIGGER_BB_GAP_MAX_PCT)에 매 폴링 걸리는 문제
 # 완화용 - 크로스 후 경과봉 수 x DECAY만큼 상한을 늘리되 CEILING으로 상한선을 둔다.
-HYBRID_1MIN_TRIGGER_BB_GAP_DECAY_PCT_PER_BAR = 0.15
-HYBRID_1MIN_TRIGGER_BB_GAP_CEILING_PCT = 1.1
+HYBRID_1MIN_TRIGGER_BB_GAP_DECAY_PCT_PER_BAR = 0.0  # [2026-12-25] Extended 값 (normal 0.15: archive/rule_normal_values.py)
+HYBRID_1MIN_TRIGGER_BB_GAP_CEILING_PCT = 0.8  # [2026-12-25] Extended 값 (normal 1.1: archive/rule_normal_values.py)
 
 # [2026-09-18] CEILING_PCT(1.1%)가 신선한 크로스 오남용 방지용으로는 적절하지만,
 # uptrend_continuation 경로(호출측 3분 컨텍스트 또는 자체 ADX/DI/MA5 판정으로 상승추세
@@ -1590,7 +1600,7 @@ HYBRID_1MIN_TRIGGER_BB_GAP_CEILING_UPTREND_PCT = 2.2
 # 룩백과 별개로, 3분봉 컨텍스트가 못 따라와 대기만 길어지는 경우를 겨냥) 매수를 포기한다 - 게이트가
 # 뒤늦게 전부 맞아떨어져도 그땐 이미 추격매수가 된 경우가 많다는 진단(Codex 동의). <=0이면 비활성(기존과
 # 동일). 아직 백테스트로 정확한 값을 검증하지 않은 탐색적 상수 - 실거래 관찰 후 조정 필요.
-HYBRID_1MIN_TRIGGER_MAX_AGE_SECONDS = 300.0   # 5분
+HYBRID_1MIN_TRIGGER_MAX_AGE_SECONDS = 120.0  # [2026-12-25] Extended 값 (normal 300.0: archive/rule_normal_values.py)  # 5분
 
 # [2026-10-07] 사용자 요청(066970 엘앤에프 08:45 매수 - 08:39 골든크로스 이후 6봉, 1분봉이 4봉째 하락 중에 매수 후
 # -0.77% 손절) + Codex 설계검토 2회. 위 MAX_AGE는 "트리거가 연속 통과한 시간"이라 추격가드(CHASE_BUY_BB_GAP)에 한 번
@@ -1599,7 +1609,7 @@ HYBRID_1MIN_TRIGGER_MAX_AGE_SECONDS = 300.0   # 5분
 # 다음 확정 3분봉 컨텍스트(최대 ~182초 뒤) + 2회 연속확인 여유. 실험 기본값(A/B로 off/180/240/300 비교 예정).
 # 만료된 크로스는 continuation 경로로 넘어가지 않는다(룩백 12봉을 넘긴 긴 상승은 기존처럼 continuation 자격으로 판단).
 # <=0이면 비활성(기존과 동일).
-HYBRID_1MIN_TRIGGER_CROSS_MAX_AGE_SECONDS = 240.0
+HYBRID_1MIN_TRIGGER_CROSS_MAX_AGE_SECONDS = 120.0  # [2026-12-25] Extended 값 (normal 240.0: archive/rule_normal_values.py)
 # [2026-10-07] Codex 1차: 3분봉 컨텍스트 continuation 경로는 1분봉 종가가 BB중심선 아래여도 통과할 수 있었다 -
 # continuation(3분/1분) 경로도 1분봉 종가 > 1분봉 BB중심선을 요구한다.
 HYBRID_1MIN_CONTINUATION_REQUIRE_ABOVE_MID = True
@@ -1625,13 +1635,13 @@ ENTRY_1MIN_FRAME_REQUIRE_LATEST = True
 # 기록하고 r003이 증분으로 읽는다. 파일 없음/수집 정지/누락 봉이면 틱 트리거만 불인정(fail-closed) - 1분 트리거는 그대로.
 # 백테스트 미검증(틱 데이터 없음) - 사용자 결정으로 바로 live. "off"면 기존과 동일(롤백).
 TICK_TRIGGER_MODE = "live"                 # "off" | "live"
-TICK_TRIGGER_BAR_SIZES = (60, 120)         # 각 틱봉 크로스가 독립적으로 OR
+TICK_TRIGGER_BAR_SIZES = (60,)  # [2026-12-25] Extended 값 (normal (60, 120): archive/rule_normal_values.py)  # 각 틱봉 크로스가 독립적으로 OR
 TICK_TRIGGER_MA_FAST = 5
 TICK_TRIGGER_MA_SLOW = 15  # [2026-12-19] 20 -> 15 (운영 오버라이드 값을 기본값으로)
 # 크로스 틱봉이 완성(수신)된 시각부터의 유효시간 ([2026-12-19] 240 -> 300초, 운영 오버라이드 값을 기본값으로).
-TICK_TRIGGER_CROSS_MAX_AGE_SECONDS = 300.0
+TICK_TRIGGER_CROSS_MAX_AGE_SECONDS = 60.0  # [2026-12-25] Extended 값 (normal 300.0: archive/rule_normal_values.py)
 # 마지막 체결 수신이 이 초보다 오래되면 수집 정지로 보고 불인정(저유동 종목도 불인정되는 보수적 값).
-TICK_TRIGGER_FEED_STALE_SECONDS = 120.0
+TICK_TRIGGER_FEED_STALE_SECONDS = 15.0  # [2026-12-25] Extended 값 (normal 120.0: archive/rule_normal_values.py)
 # 틱 경로는 1분봉 종가가 아직 1분 BB중심선 아래일 때 더 빨리 잡는 것이 목적이라, 실시간 가드의 "1분 BB중심선 이하 반려"를
 # 틱 경로에는 적용하지 않는다(하락폭 0.4% 반려는 적용). True면 틱 경로도 1분 BB중심선 위를 요구.
 TICK_TRIGGER_REQUIRE_1MIN_ABOVE_MID = False
@@ -1683,7 +1693,7 @@ TRIPLE_REQUIRE_1MIN_ABOVE_MID = True
 # 다만 "전환 + MACD" 자체는 그 안에서 결과를 가르지 못했고(-0.39% vs -0.39%) 모두 손실이다. 매수 증가 방향.
 # TRIPLE_BELOW_TURN_REQUIRE_ABOVE_MID: 이 경로에서 실시간 가드의 "현재가 > 1분 BB중심선" 요구 여부(사용자 결정 False = 풀기).
 # 롤백: TRIPLE_1MIN_BELOW_TURN_PASS=False.
-TRIPLE_1MIN_BELOW_TURN_PASS = True
+TRIPLE_1MIN_BELOW_TURN_PASS = False  # [2026-12-25] Extended 값 (normal True: archive/rule_normal_values.py)
 TRIPLE_1MIN_BELOW_TURN_LOOKBACK_BARS = 3
 TRIPLE_BELOW_TURN_REQUIRE_ABOVE_MID = False
 # [2026-11-04] (1) 틱 크로스 가격 대비 추격폭 가드 - 통과한 틱 크로스 중 가장 최근 크로스 봉의 종가(r013 TickCross.cross_close)
@@ -1702,7 +1712,7 @@ TRIPLE_CHASE_FROM_CROSS_REF = "earliest"
 # 마지막이 뜰 때 사므로 상승 시작점보다 1~2% 위에서 진입했고, 좋은 시점은 아래 게이트에 막혔으며, 그 뒤 고점에서 들어갔다.
 # (1) 1분 MA5>MA20 "above" 상태의 최대 나이(초) - 크로스가 이보다 오래됐으면 반려. 015760 09:52 매수는 09:20 크로스 후 32분
 #     (-0.85%), 1분 크로스 직후 진입이면 +1.1%. 0 = 제한 없음(종전). 롤백: 0.
-TRIPLE_1MIN_ABOVE_MAX_AGE_SECONDS = 900.0
+TRIPLE_1MIN_ABOVE_MAX_AGE_SECONDS = 300.0  # [2026-12-25] Extended 값 (normal 900.0: archive/rule_normal_values.py)
 # [2026-11-18] 같은 날 정규장 시작 전(NXT 장전 08:00~08:50)에 생긴 1분 크로스는 위 나이를 09:00(REGULAR_START)부터 센다.
 # 214450 파마리서치 20261118: 08:47 NXT 장전 크로스 -> 정규장 09:02 에 이미 900초 초과(ABOVE_TOO_OLD)로 09:38 까지 반려,
 # 그 사이 +5% 상승을 놓치고 09:48 고점(274,500)에서 신호. 전일 크로스(warmup 봉)는 그대로 오래된 것으로 본다.
@@ -1725,8 +1735,8 @@ TICK_CROSS_WARMUP_EXTRA_BARS = 5
 # (TICK_LOW_DENSITY, r013 live/replay 공용). 11/04 체결/분: 010060 195, 017900 154 ... 159010 13, 204620 10, 434480 3 -
 # 60틱봉이 종목마다 18초~20분으로 시간 척도가 100배 다르고 저밀도 종목은 FEED_STALE 기권이 반복된다(11/03 12,926건).
 # 개장 후 5분(r013 _DENSITY_MIN_ELAPSED_MIN) 미만은 미적용. 0 이하면 비활성. 롤백: TICK_MIN_PRINTS_PER_MIN=0.
-TICK_MIN_PRINTS_PER_MIN = 15.0
-TICK_MIN_PRINTS_WINDOW_MINUTES = 30
+TICK_MIN_PRINTS_PER_MIN = 0.0  # [2026-12-25] Extended 값 (normal 15.0: archive/rule_normal_values.py)
+TICK_MIN_PRINTS_WINDOW_MINUTES = 3  # [2026-12-25] Extended 값 (normal 30: archive/rule_normal_values.py)
 # 3중 크로스일 때 실패해도 통과시키는 3분 컨텍스트 게이트(r002 HYBRID_3MIN_CONTEXT_GATES 이름). 점수 임계값은 아래 플래그.
 # [2026-11-04] TRIPLE_CROSS_BYPASS_CONTEXT_GATES / TRIPLE_CROSS_BYPASS_SCORE 삭제 - 소프트 게이트(_010/_011/_012/_013/_016)와
 # 점수 임계값 자체를 매수 조건에서 제거(r002 DECISION_CONTEXT_GATES = ATR 하한 + 유동성만 판정).
@@ -1782,7 +1792,9 @@ RULE_BUY_ENABLED = True
 # runtime/data/live_runtime/rule_<variant>_paper_<날짜>.jsonl 에 기록한다.
 # RULE_BUY_ENABLED=False 와 함께 켜면 규칙 가상 단독으로 동작한다. [2026-12-12 사용자 "가상 or 실전 하나만"] RULE_BUY_ENABLED=True
 # (실전)면 가상은 새로 사지 않고 오늘 열린 가상 보유만 청산한다 (2026-12-11~12-12 는 실전+가상 병행). r003 재시작 후 적용.
-RULE_PAPER_MODE = "paper"             # "off" | "paper"
+# [2026-12-25] (사용자 "규칙매매는 가상매매 없고") 기본 "off". TRADE_MODE_LOCK 이 켜져 있으면 "paper" 는 "off" 로 바뀐다 (오늘 열린
+#   가상 보유가 남아 있으면 r003 이 청산만 한다 - _make_rule_paper_runner).
+RULE_PAPER_MODE = "off"               # "off" | "paper" (TRADE_MODE_LOCK 이 끄면)
 # [2026-11-27] 매매법별 대상 종목 (사용자 요청: 매매법마다 대상 종목을 따로 지정, Codex 검토). 종목코드 6자리 문자열의 목록.
 #   빈 목록 = 지금까지와 같음(그 매매법이 보던 범위 전체: 감시 종목, Edge AI 가상은 수집기 종목 포함).
 #   목록이 있으면 그 매매법은 목록의 종목만 "새로 산다"(좁히기만 한다). 이미 산 종목의 매도 / 청산, 미체결 주문 관리는 그대로.
@@ -1873,7 +1885,12 @@ def method_is_target(method: str, code, targets: frozenset | None = None) -> boo
 #     체결 밀도 하한 끔(0, 최근 3분 창 - [2026-12-09] 아래 참고), 추격 0.5% / BB 갭 0.8% 유지, BB 갭 동적 완화 끔(DECAY 0, CEILING = 0.8),
 #     1분 "아래에서 전환" 예외 진입 끔(TRIPLE_1MIN_BELOW_TURN_PASS False).
 #   r003 재시작 후 적용. 롤백: "normal".
-RULE_TRADE_VARIANT = "extended"    # "normal" | "extended"
+# [2026-12-25] (사용자 dual-basis-swing-20261225 1단계 "Extended 를 기본 로직으로, normal 은 사용하지 않는다 (코드는 분리 관리)")
+#   위 상수들의 기본값이 Extended 값이다 (RULE_EXTENDED_VALUES 와 같은 값). normal 값은 archive/rule_normal_values.py 에만 있고
+#   실행 경로는 읽지 않는다 (리플레이 도구 g003 / g065 만 _RULE_NORMAL_VALUES 로 씀). TRADE_MODE_LOCK 이 켜져 있으면 "normal" 은
+#   "extended" 로 바뀌고 (경고), r016 은 "normal" 저장을 거절한다. RULE_EXTENDED_VALUES 덮어쓰기는 리플레이 호환을 위해 그대로 둔다
+#   (실행 중에는 같은 값을 다시 쓰는 것뿐 - 앱에 저장한 값이 이기는 규칙도 그대로).
+RULE_TRADE_VARIANT = "extended"    # "extended" (TRADE_MODE_LOCK) | 리플레이 전용 "normal"
 RULE_EXTENDED_VALUES = {
 	"HYBRID_1MIN_TRIGGER_LOOKBACK_BARS": 4,
 	"HYBRID_1MIN_TRIGGER_MAX_AGE_SECONDS": 120.0,
@@ -3175,7 +3192,8 @@ def live_override_key_allowed(key: str, current) -> bool:
 		return False
 	if key.startswith("LIVE_OVERRIDES"):
 		return False
-	if key in ("RULE_EXTENDED_VALUES", "RULE_VARIANT_APPLIED", "RULE_VARIANT_KEPT"):   # [2026-11-27] the extended bundle is code, not a setting
+	if key in ("RULE_EXTENDED_VALUES", "RULE_VARIANT_APPLIED", "RULE_VARIANT_KEPT",   # [2026-11-27] the extended bundle is code, not a setting
+	           "TRADE_MODE_LOCK_APPLIED"):                                            # [2026-12-25] what the lock changed (a record)
 		return False
 	if any(tok in key.split("_") for tok in LIVE_OVERRIDES_DENY_TOKENS):
 		return False
@@ -3331,10 +3349,22 @@ def _apply_rule_variant(namespace: dict | None = None) -> dict[str, object]:
 	overridden = dict(ns.get("LIVE_OVERRIDES_APPLIED") or {})
 	base = ns.get("LIVE_OVERRIDES_BASE")
 	variant = str(ns.get("RULE_TRADE_VARIANT", "normal")).strip().lower()
-	if variant == "normal":
-		return applied
-	if variant != "extended":
+	if variant not in ("normal", "extended"):
+		# (agy step-1 re-review P3) the warning said "using normal" - now it really is the normal branch
 		print(f"[WARN        ] unknown RULE_TRADE_VARIANT '{variant}' - using normal")
+		variant = "normal"
+	if variant == "normal":
+		# [2026-12-25] (agy step-1 P2) the literals are the Extended values now: "normal" (only with TRADE_MODE_LOCK off - the
+		# rollback, or a replay) writes the archived normal values; a key the live overrides set keeps its value and its base
+		# becomes the normal value. Not listed in RULE_VARIANT_APPLIED (that stays "what Extended wrote", empty for normal).
+		for key, value in _load_rule_normal_values().items():      # the archive (its base too - not a user's value)
+			if key not in ns:
+				continue
+			if key in overridden:
+				if isinstance(base, dict):
+					base[key] = value
+				continue
+			ns[key] = value
 		return applied
 	for key, value in dict(ns.get("RULE_EXTENDED_VALUES") or {}).items():
 		if key not in ns:
@@ -3352,6 +3382,74 @@ def _apply_rule_variant(namespace: dict | None = None) -> dict[str, object]:
 	return applied
 
 
+# [2026-12-25] (사용자 dual-basis-swing-20261225 1단계) 매매 방식마다 하나로 고정한 모드:
+#   규칙 = 실전 (Extended 조건값, 가상 없음), Edge AI = 가상만 (실전 주문 / 전략 모드 edge 없음), VWAP = 실전만, VRM = 실전만.
+#   True 면 live_overrides 를 읽은 뒤 다른 모드를 아래처럼 바꾼다 - 모두 "신규 매수를 줄이는" 쪽 (새 실주문을 켜지 않는다):
+#     RULE_TRADE_VARIANT != "extended" -> "extended"            RULE_PAPER_MODE != "off" -> "off"
+#     EDGE_LIVE_ORDERS -> False                                 TRADING_STRATEGY_MODE "edge" -> "normal" + RULE_BUY_ENABLED False
+#       (+ VRM_ENABLED / VWAP_TRADE_LIVE_ORDERS False - normal 이 VWAP / VRM 실주문 검사를 열기 때문, agy 검토)
+#     VRM_ENABLED 이고 VRM_MODE != "live" (VRM 가상) -> VRM_ENABLED False
+#     VWAP_TRADE_MODE "paper" 이고 VWAP_TRADE_LIVE_ORDERS 꺼짐 (VWAP 가상) -> VWAP_TRADE_MODE "off"
+#   바꾼 키는 TRADE_MODE_LOCK_APPLIED {키: (원래 값, 바꾼 값)} 와 [WARN] 줄에 남는다. 잠금이 꺼 버린 Edge 실전 / edge 모드의 보유분은
+#   r003 이 계속 청산한다 (side_live_exits_off / rule_off_holds). r016 set 은 잠긴 모드를 저장하지 않는다 (validate_trade_mode_lock).
+#   r003 재시작 후 적용. 롤백: False (r016 set TRADE_MODE_LOCK=false, 그 뒤 예전 모드를 다시 고를 수 있음).
+TRADE_MODE_LOCK = True
+TRADE_MODE_LOCK_APPLIED: dict[str, tuple] = {}
+
+
+def _apply_trade_mode_lock(namespace: dict | None = None) -> dict[str, tuple]:
+	"""[2026-12-25] TRADE_MODE_LOCK: coerce the modes the fixed per-method set does not run (see the constant). Every change turns
+	new buys off or keeps them off - never on. Returns {key: (was, now)} (also TRADE_MODE_LOCK_APPLIED)."""
+	ns = globals() if namespace is None else namespace
+	applied: dict[str, tuple] = {}
+	ns["TRADE_MODE_LOCK_APPLIED"] = applied
+	if ns.get("TRADE_MODE_LOCK") is not True:
+		return applied
+
+	def put(key: str, value) -> None:
+		if key in ns and ns[key] != value:
+			applied[key] = (ns[key], value)
+			ns[key] = value
+
+	low = lambda key, default="": str(ns.get(key, default)).strip().lower()
+	if low("RULE_TRADE_VARIANT", "extended") != "extended":
+		put("RULE_TRADE_VARIANT", "extended")
+	if low("RULE_PAPER_MODE", "off") != "off":
+		put("RULE_PAPER_MODE", "off")
+	if low("TRADING_STRATEGY_MODE", "normal") == "edge":
+		# (agy step-1 P1) "normal" also opens the VWAP / VRM real-order checks (they need normal): an edge run had none of them,
+		# so they stay off too - the lock never starts a real order
+		put("TRADING_STRATEGY_MODE", "normal")
+		put("RULE_BUY_ENABLED", False)
+		put("VRM_ENABLED", False)
+		put("VWAP_TRADE_LIVE_ORDERS", False)
+	if ns.get("EDGE_LIVE_ORDERS") is not False:
+		put("EDGE_LIVE_ORDERS", False)
+	if ns.get("VRM_ENABLED") is True and ns.get("VRM_MODE") != "live":
+		put("VRM_ENABLED", False)
+	if low("VWAP_TRADE_MODE", "off") == "paper" and not bool(ns.get("VWAP_TRADE_LIVE_ORDERS", False)):
+		put("VWAP_TRADE_MODE", "off")
+	for key, (was, now) in applied.items():
+		print(f"[WARN        ] TRADE_MODE_LOCK: {key} {was!r} -> {now!r} (고정 모드: 규칙 실전 Extended / Edge AI 가상 / VWAP · VRM 실전)")
+	return applied
+
+
+def _load_rule_normal_values() -> dict[str, object]:
+	"""[2026-12-25] archive/rule_normal_values.py RULE_NORMAL_VALUES as data (file exec, no package import); {} when it is missing"""
+	path = Path(__file__).resolve().parent / "archive" / "rule_normal_values.py"
+	try:
+		scope: dict = {}
+		exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), scope)
+		return dict(scope.get("RULE_NORMAL_VALUES") or {})
+	except Exception as exc:
+		print(f"[WARN        ] rule normal values not loaded ({path}): {exc}")
+		return {}
+
+
 _apply_live_overrides()
-_RULE_NORMAL_VALUES = {key: globals()[key] for key in RULE_EXTENDED_VALUES if key in globals()}
+_apply_trade_mode_lock()
+# [2026-12-25] the "normal" values for the replay tools (g003 / g065): the archive, except a key the live overrides set keeps that
+#   value (as before, when this was read from the module before the Extended values were written)
+_RULE_NORMAL_VALUES = {key: (globals()[key] if key in (LIVE_OVERRIDES_APPLIED or {}) else value)
+                       for key, value in _load_rule_normal_values().items() if key in globals()}
 _apply_rule_variant()

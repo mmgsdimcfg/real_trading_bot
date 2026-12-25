@@ -12,6 +12,9 @@
  * - [2026-12-02] type=fix - (user 2026-12-02: OFF = no buy and no sell, 가상 = no real trading) the confirmations say so: OFF stops
  *   new buys AND the sells of the method's holdings (rule: no sell conditions / closes; Edge AI / VWAP: paper and real), real off =
  *   paper only, the shares bought with real orders are the user's (server METHOD_OFF_HOLDS / *_LIVE_EXIT_WHEN_OFF False)
+ * - [2026-12-25] type=change - (user dual-basis-swing-20261225 step 1, one fixed mode per method) VWAP real on from off stores
+ *   VWAP_TRADE_MODE paper + VWAP_TRADE_LIVE_ORDERS true together and VWAP real off turns VWAP off (VWAP paper alone is refused by
+ *   r016); real rules no longer keep RULE_PAPER_MODE paper beside them
  * - [2026-12-01] type=perf - every store is ctlSet(..., { quick: true }) (user 2026-12-01): the switch is free again once the mode
  *   states are read back (~0.4 s); the condition JSON / status / NXT are re-read in the background
  */
@@ -127,8 +130,9 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     await runMethodWrite(async () => {
       setModeBusy(true);
       try {
-        const r = await window.api.ctlSet({ [VWAP_LIVE_KEY]: on }, { quick: true });
-        const rej = r.data?.rejected?.[VWAP_LIVE_KEY];
+        // [2026-12-25] (fixed modes) VWAP off -> real on: the method and its real orders in ONE store (r016 refuses VWAP paper alone)
+        const r = await window.api.ctlSet({ ...(on && !vwapOn && vwapMode ? { [VWAP_MODE_KEY]: 'paper' } : {}), [VWAP_LIVE_KEY]: on }, { quick: true });
+        const rej = r.data?.rejected?.[VWAP_LIVE_KEY] || r.data?.rejected?.[VWAP_MODE_KEY];
         if (!r.ok || rej) window.alert(`VWAP 매매 실제 주문 설정을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
         else {
           bumpHistory();
@@ -283,7 +287,8 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
       return false;
     }
     const wantLive = mode === 'live';
-    const wantPaper = mode === 'paper' || !!rulePaperMode;
+    // [2026-12-25] (fixed modes) real rules never keep the rule paper book on (r016 refuses RULE_PAPER_MODE paper)
+    const wantPaper = mode === 'paper';
     const changes: Record<string, string | boolean> = {};
     if (ruleBuy && (ruleBuy.effective === 'true') !== wantLive) changes[RULE_BUY_KEY] = wantLive;
     if (rulePaperMode && (rulePaperMode.effective === 'paper') !== wantPaper) changes[RULE_PAPER_MODE_KEY] = wantPaper ? 'paper' : 'off';
@@ -340,7 +345,9 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
         if (methodLiveOn) await setLive(false);
         return;
       }
-      if (!on) return void (await setLive(false));
+      // [2026-12-25] (fixed modes) VWAP real off = VWAP off (VWAP paper alone is refused); VWAP real on from off = one store
+      if (!on) return void (await (edgeM ? setLive(false) : setMethod(false)));
+      if (!methodOn && !edgeM) return void (await setLive(true));
       if (!methodOn) {
         // [Codex review] two stored steps: say so first - cancelling the second leaves the method on in paper
         if (!window.confirm(`${TRADE_STRATEGY_KO[u.method]}가 꺼져 있습니다.\n\n먼저 이 방식을 켜고(가상 매매로 저장) 이어서 실제 매매를 켭니다.\n실제 매매 확인을 취소하거나 조건이 맞지 않으면 가상 매매로 켜진 상태로 남습니다.\n\n진행할까요?`)) return;

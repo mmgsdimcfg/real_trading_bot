@@ -1,6 +1,9 @@
 import { TrainingHistory } from './TrainingHistory';
 /*
  * Update log
+ * - [2026-12-25] type=change - (user dual-basis-swing-20261225 step 1) one fixed mode per method: the detail cards' 실행 대상
+ *   (실제 / 가상) and the rule 조건값 (Normal / Extended) pickers are replaced by a fixed line - 규칙 실전 Extended, Edge AI 가상,
+ *   VWAP 실전, VRM 실전 (r016 refuses the other modes, r001 TRADE_MODE_LOCK coerces them)
  * - [2026-12-21] type=feat - (user) VRM 카드: 대상 종목 'VWAP 대상 따라가기' 스위치 (r031 vrm_follow_vwap, targets config), 표시 이름 'VRM 매매'
  * - [2026-12-19] type=feat - (user "앱에서 설정할 수 있는 메뉴 추가") VWAP 카드에 매수 방식 (추세 매수 / 저점 반등 매수) 선택 -
  *   server VWAP_REBOUND_ENTRY 를 ctlSet quick 으로 바꾸고 (확인 창), 실행 중 값과 다르면 "r003 재시작 후 적용" 표시
@@ -1454,53 +1457,16 @@ export function ControlView() {
                     <Ico n="rules" />
                     <div className="tm-name">
                       <b>{TRADE_KIND_KO.rules}</b>
-                      <span>{has.rulePaper ? '규칙 매수 조건으로 실전 또는 가상 매수 / 매도' : '규칙 매수 조건으로 실제 매수 주문'}</span>
+                      <span>규칙 매수 조건으로 실제 매수 주문 (Extended 조건값)</span>
                     </div>
                   </div>
                   <div className="tm-rule-choices">
-                    {ruleAnyOn && rulePaperMode && (
-                      <div className="tm-sec">
+                    {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) rules = real orders, Extended values only */}
+                    <div className="tm-sec">
                         <div className="tm-lab">
-                          실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
+                          매매 <i>실전 · Extended 조건값 고정 (가상 매매 · Normal 없음)</i>
                         </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 대상">
-                          <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
-                            <b>실제 매매 <span className="tag live">LIVE</span></b>
-                            <span>실제 계좌로 주문 · 가상 장부는 열린 보유만 청산</span>
-                          </MethodOption>
-                          <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
-                            <b>가상 매매</b>
-                            <span>실제 주문 없이 가상 매매 탭에 기록</span>
-                          </MethodOption>
-                        </div>
-                        {(rulesPending || rulePaperPending) && (
-                          <div className="tm-notes">
-                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
-                          </div>
-                        )}
                       </div>
-                    )}
-                    {ruleVariant && (
-                      <div className="tm-sec">
-                        <div className="tm-lab">
-                          조건값 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
-                        </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 조건값">
-                          {RULE_VARIANTS.map((v) => (
-                            <MethodOption key={v} name="rule-variant" checked={variantNow === v} disabled={methodControlsDisabled} title={RULE_VARIANT_NOTE[v]} onSelect={() => void setVariant(v)}>
-                              <b>{RULE_VARIANT_KO[v]}</b>
-                              <span>{RULE_VARIANT_SHORT[v]}</span>
-                            </MethodOption>
-                          ))}
-                        </div>
-                        {variantPending && (
-                          <div className="tm-notes">
-                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {RULE_VARIANT_KO[ruleVariantOf(ruleVariant.running)]})</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {ruleVariant && variantNow === 'extended' && <div className="muted small rule-variant-note">{RULE_VARIANT_NOTE.extended}</div>}
                   </div>
                   <div className="tm-sec tm-engine">
                     <div className="tm-lab">
@@ -1592,26 +1558,9 @@ export function ControlView() {
                     )}
                     {paperOn && (
                       <div className="tm-sec">
+                        {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) Edge AI = paper only, real orders off */}
                         <div className="tm-lab">
-                          실행 대상 <i>실제 매매 중에는 가상 매수 없이 신호 후보만 기록</i>
-                        </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="Edge AI 매매 실행 대상">
-                          <MethodOption name="edge-mode" {...modeOption('edge_live')}>
-                            <b>실제 매매 <span className="tag live">LIVE</span></b>
-                            <span className={edgeLive && modelNotPromoted ? 'warn-text' : undefined}>
-                              {!edgeLive
-                                ? '서버 코드 갱신 후 쓸 수 있습니다'
-                                : modelNotPromoted
-                                  ? liveOn
-                                    ? '모델 미승격 · 실제 주문 제한'
-                                    : '모델 미승격 · 승격된 모델에서만 선택 가능'
-                                  : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}
-                            </span>
-                          </MethodOption>
-                          <MethodOption name="edge-mode" {...modeOption('edge_paper')}>
-                            <b>가상 매매</b>
-                            <span>{logOnly?.effective === 'true' ? '신호 후보만 기록' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
-                          </MethodOption>
+                          매매 <i>가상 고정 (실제 매매 사용 안 함)</i>
                         </div>
                         {!liveOn && logOnly && (
                           <label className="check">
@@ -1717,20 +1666,11 @@ export function ControlView() {
                     </div>
                   </div>
                   <div className="tm-method-options">
+                    {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) VWAP = real orders only */}
                     {vwapOn && (
                       <div className="tm-sec">
                         <div className="tm-lab">
-                          실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
-                        </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 실행 대상">
-                          <MethodOption name="vwap-mode" {...modeOption('vwap_live')}>
-                            <b>실제 매매 <span className="tag live">LIVE</span></b>
-                            <span>{vwapLive ? '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만' : '서버 코드 갱신 후 쓸 수 있습니다'}</span>
-                          </MethodOption>
-                          <MethodOption name="vwap-mode" {...modeOption('vwap_paper')}>
-                            <b>가상 매매</b>
-                            <span>실제 주문 없이 가상 매매 탭에 기록</span>
-                          </MethodOption>
+                          매매 <i>실전 고정 (가상 매매 없음)</i>
                         </div>
                         {vwapLivePending && (
                           <div className="tm-notes">
@@ -3130,18 +3070,9 @@ function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState
         <div className="tm-method-options">
           {sw.b.on && (
             <div className="tm-sec">
+              {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) VRM = real orders only */}
               <div className="tm-lab">
-                실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
-              </div>
-              <div className="opt-grid" role="radiogroup" aria-label="VRM 매매 실행 대상">
-                <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'live'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('live')}>
-                  <b>실제 매매 <span className="tag live">LIVE</span></b>
-                  <span>실제 계좌로 주문 · VWAP 실전 한도 · 청산 공유 · normal 모드 · VWAP 자동 매도 전체 · 손절 있을 때만</span>
-                </MethodOption>
-                <MethodOption name="vrm-exec-mode" checked={!st.mode.invalid && sw.b.mode === 'paper'} disabled={sw.off} title={sw.title || undefined} onSelect={() => void sw.send('paper')}>
-                  <b>가상 매매</b>
-                  <span>신규 매수는 실제 주문 없이 가상 매매 탭에 기록 · 이미 실전으로 산 보유분은 VWAP 실전 장부 청산 설정대로 (실제 매도 주문이 나갈 수 있음)</span>
-                </MethodOption>
+                매매 <i>실전 고정 (가상 매매 없음)</i>
               </div>
             </div>
           )}

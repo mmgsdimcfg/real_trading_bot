@@ -741,6 +741,13 @@ def _write_overrides(run_dir: Path, variant: str) -> Path:
     data = json.loads(LIVE_OVERRIDES_PATH.read_text(encoding="utf-8"))
     ov = dict(data["overrides"] if isinstance(data, dict) and isinstance(data.get("overrides"), dict) else data)
     ov["RULE_TRADE_VARIANT"] = variant
+    if variant == "normal":
+        # [2026-12-25] the r001 literals are the Extended values and TRADE_MODE_LOCK turns "normal" into "extended": a normal replay
+        # writes the archived normal values (a key the user's overrides set keeps that value, as before) and switches the lock off
+        import r001_define_config as _r001
+        ov["TRADE_MODE_LOCK"] = False
+        for key, value in _r001._load_rule_normal_values().items():
+            ov.setdefault(key, list(value) if isinstance(value, tuple) else value)
     path = run_dir / f"ov_{variant}.json"
     if path.exists():           # a run keeps the overrides it started with (resume = the same settings)
         return path

@@ -22,7 +22,8 @@ class TestEnvTest(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "live_trading"))
         import r001_define_config as r001
         pinned = json.loads(_test_env.PINNED_VALUES.read_text(encoding="utf-8"))["overrides"]
-        self.assertEqual(dict(getattr(r001, "LIVE_OVERRIDES_APPLIED", {})), pinned)
+        # [2026-12-25] JSON form (a tuple constant such as TICK_TRIGGER_BAR_SIZES is applied as a tuple, pinned as a list)
+        self.assertEqual(json.loads(json.dumps(dict(getattr(r001, "LIVE_OVERRIDES_APPLIED", {})))), pinned)
         self.assertEqual(list(getattr(r001, "LIVE_OVERRIDES_ERRORS", [])), [])
 
     def test_pinned_keys_are_r001_constants(self):

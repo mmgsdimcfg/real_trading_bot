@@ -53,6 +53,14 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-25] type=change owner=claude
+    summary: (dual-basis-swing-20261225 1단계) validate_trade_mode_lock - r001 TRADE_MODE_LOCK 이 켜져 있으면 (이번 값 > 저장 값 > 기본)
+      set 이 RULE_TRADE_VARIANT normal / RULE_PAPER_MODE paper / EDGE_LIVE_ORDERS true / TRADING_STRATEGY_MODE edge / VRM 가상 /
+      VWAP 가상 (VWAP_TRADE_MODE paper + 실전 꺼짐) 을 거절 - 켜는 값만 (끄는 값은 항상 통과: 비상 정지의 VWAP_TRADE_LIVE_ORDERS
+      false 단독 포함). 다른 검사 뒤에 한 번 더 (짝의 반쪽만 남는 경우). trade_mode_lock_cleanup: 파일에 남은 예전 모드 값을 r001 이
+      실제로 쓰는 값으로 (다음 저장 때 함께, 이력 "auto: TRADE_MODE_LOCK"). agy 검토 반영.
+    impact: control (앱 / CLI 저장만, r003 무관)
+    compatibility: breaking (예전 모드 저장 거절). 롤백: set TRADE_MODE_LOCK=false
 - [2026-12-25] type=fix owner=claude
     summary: (rule-60t-on, agy 검토 P2) set 검사 - r001 RULE_BAR_BASIS 는 "1m" / "60t" 만 (VWAP / VRM / Edge 와 같은 BAR_BASES; 오타가
       저장돼 r005 에서 조용히 "1m" 으로 돌던 것), RULE_60T_BAR_STALE_SECONDS 는 10 ~ 600 초 (VRM_BAR_STALE_SECONDS 와 같은 범위).
@@ -455,6 +463,11 @@ def base_value(key: str):
     """Value before the live override (risk profile applied) - r001 remembers it when it applied the file."""
     if key in r001.LIVE_OVERRIDES_BASE:
         return r001.LIVE_OVERRIDES_BASE[key]
+    # [2026-12-25] (agy step-1 re-review P0) also before TRADE_MODE_LOCK: r001 coerced the module value at import (RULE_BUY_ENABLED
+    # False after an edge mode) - the base is the literal the next r003 start sees before its own lock
+    locked = getattr(r001, "TRADE_MODE_LOCK_APPLIED", None) or {}
+    if key in locked:
+        return locked[key][0]
     return getattr(r001, key)
 
 
@@ -1097,6 +1110,74 @@ def validate_strategy_settings(accepted: dict, overrides: dict) -> dict:
     return rejected
 
 
+TRADE_MODE_LOCK_NOTE = "2026-12-25 고정 모드 (r001 TRADE_MODE_LOCK): 규칙 실전 Extended / Edge AI 가상 / VWAP · VRM 실전"
+
+
+def validate_trade_mode_lock(accepted: dict, overrides: dict) -> dict:
+    """[2026-12-25] (user dual-basis-swing-20261225 step 1) {key: reason} of the accepted assignments that store a mode the fixed
+    per-method set does not run, while TRADE_MODE_LOCK is on (as it will be at the next start: this assignment, the stored value,
+    else the base). Turning a method off is always allowed. A server without the key: nothing."""
+    if not hasattr(r001, "TRADE_MODE_LOCK"):
+        return {}
+
+    def eff(key: str):
+        return accepted[key] if key in accepted else overrides.get(key, base_value(key))
+
+    if eff("TRADE_MODE_LOCK") is not True:
+        return {}
+    low = lambda key: str(eff(key)).strip().lower()
+    rejected: dict = {}
+    if "RULE_TRADE_VARIANT" in accepted and low("RULE_TRADE_VARIANT") != "extended":
+        rejected["RULE_TRADE_VARIANT"] = f"normal 은 쓰지 않습니다 - {TRADE_MODE_LOCK_NOTE}"
+    if "RULE_PAPER_MODE" in accepted and low("RULE_PAPER_MODE") != "off":
+        rejected["RULE_PAPER_MODE"] = f"규칙 가상 매매는 쓰지 않습니다 - {TRADE_MODE_LOCK_NOTE}"
+    if "EDGE_LIVE_ORDERS" in accepted and accepted["EDGE_LIVE_ORDERS"] is not False:
+        rejected["EDGE_LIVE_ORDERS"] = f"Edge AI 실전 매매는 쓰지 않습니다 - {TRADE_MODE_LOCK_NOTE}"
+    if "TRADING_STRATEGY_MODE" in accepted and low("TRADING_STRATEGY_MODE") == "edge":
+        rejected["TRADING_STRATEGY_MODE"] = f"edge (Edge AI 실주문) 모드는 쓰지 않습니다 - {TRADE_MODE_LOCK_NOTE}"
+    # (agy step-1 P1) only a switch that turns something ON is refused: VRM_MODE paper / VWAP_TRADE_LIVE_ORDERS false alone (the
+    # emergency stop) pass - r001 then runs that method off
+    if accepted.get("VRM_ENABLED") is True and eff("VRM_MODE") != "live":
+        for key in {"VRM_ENABLED", "VRM_MODE"} & set(accepted):
+            rejected[key] = f"VRM 가상 매매는 쓰지 않습니다 (켜려면 VRM_MODE live 와 함께) - {TRADE_MODE_LOCK_NOTE}"
+    if "VWAP_TRADE_MODE" in accepted and low("VWAP_TRADE_MODE") == "paper" and not bool(eff("VWAP_TRADE_LIVE_ORDERS")):
+        for key in {"VWAP_TRADE_MODE", "VWAP_TRADE_LIVE_ORDERS"} & set(accepted):
+            rejected[key] = (f"VWAP 가상 매매는 쓰지 않습니다 (켜기 = VWAP_TRADE_MODE paper + VWAP_TRADE_LIVE_ORDERS true 함께, "
+                             f"끄기 = VWAP_TRADE_MODE off) - {TRADE_MODE_LOCK_NOTE}")
+    return rejected
+
+
+TRADE_MODE_LOCK_KEYS = ("TRADE_MODE_LOCK", "RULE_TRADE_VARIANT", "RULE_PAPER_MODE", "TRADING_STRATEGY_MODE", "RULE_BUY_ENABLED",
+                        "EDGE_LIVE_ORDERS", "VRM_ENABLED", "VRM_MODE", "VWAP_TRADE_MODE", "VWAP_TRADE_LIVE_ORDERS")
+
+
+def trade_mode_lock_values(values: dict, lock_on: bool | None = None) -> dict:
+    """[2026-12-25] {key: (was, now)} r001 TRADE_MODE_LOCK changes when r003 starts with these stored overrides (the base values
+    before the lock for the keys the file does not hold). lock_on replaces the stored TRADE_MODE_LOCK (a `set` that turns it on)."""
+    if not hasattr(r001, "_apply_trade_mode_lock"):
+        return {}
+    ns = {k: values.get(k, base_value(k)) for k in TRADE_MODE_LOCK_KEYS if hasattr(r001, k)}
+    if lock_on is not None:
+        ns["TRADE_MODE_LOCK"] = lock_on
+    with contextlib.redirect_stdout(io.StringIO()):
+        return dict(r001._apply_trade_mode_lock(ns))
+
+
+def trade_mode_lock_cleanup(overrides: dict, lock_on: bool | None = None) -> dict:
+    """[2026-12-25] (agy step-1 P1) with TRADE_MODE_LOCK on, the stored settings an older mode left (EDGE_LIVE_ORDERS true,
+    TRADING_STRATEGY_MODE edge, VRM paper ...) are written as the values r001 really runs (the same coercion, r001
+    _apply_trade_mode_lock) so the stored file, `get` and the other checks agree. Changes `overrides` in place; {key: (was, now)}.
+    The caller writes them only together with an accepted assignment."""
+    changes = trade_mode_lock_values(overrides, lock_on)
+    # only what the file stores (a base value r001 coerces is not written into the file), plus what an ended edge mode switches off
+    stored = set(overrides) | ({"RULE_BUY_ENABLED", "VRM_ENABLED", "VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_MODE"}
+                               if "TRADING_STRATEGY_MODE" in changes and "TRADING_STRATEGY_MODE" in overrides else set())
+    out = {k: v for k, v in changes.items() if k in stored}
+    for key, (_was, now) in out.items():
+        overrides[key] = now
+    return out
+
+
 def validate_rule_paper(accepted: dict, overrides: dict) -> dict:
     """{key: reason} of the accepted assignments that rule paper mode rules refuse"""
     if not hasattr(r001, "RULE_PAPER_MODE"):
@@ -1210,6 +1291,10 @@ def _same(a, b) -> bool:
 def pending_diff(paths: ControlPaths, snapshot: dict | None, started_epoch: float | None) -> dict:
     """Desired (editable files) vs running (snapshot). Without a snapshot: file mtimes vs service start, state unknown."""
     desired, rejected = desired_overrides(paths)
+    # [2026-12-25] (agy step-1 re-review P1) r003 reports the values TRADE_MODE_LOCK coerced (overrides_applied): compare with the
+    # same coercion of the file, or a key the lock changes stays "pending restart" after every restart
+    # (snapshot only - the file-time fallback below lists stored keys)
+    desired_run = {**desired, **{k: now for k, (_was, now) in trade_mode_lock_values(desired).items()}}
     env = read_env_file(paths)
     desired_dry = env.get("R003_DRY_RUN", "0") == "1"
     desired_profile = env.get("AUTO_TRADING_RISK_PROFILE") or "neutral"
@@ -1218,12 +1303,12 @@ def pending_diff(paths: ControlPaths, snapshot: dict | None, started_epoch: floa
            "env": {"dry_run": False, "risk_profile": False}, "watchlist": False, "rejected_in_file": rejected}
     if snapshot is not None:
         applied = snapshot.get("overrides_applied") or {}
-        for k, v in desired.items():
+        for k, v in desired_run.items():
             if k not in applied:
                 out["overrides"]["added"].append(k)
             elif not _same(applied[k], v):
                 out["overrides"]["changed"].append(k)
-        out["overrides"]["removed"] = sorted(k for k in applied if k not in desired)
+        out["overrides"]["removed"] = sorted(k for k in applied if k not in desired_run)
         out["env"]["dry_run"] = bool(snapshot.get("dry_run")) != desired_dry
         out["env"]["risk_profile"] = str(snapshot.get("risk_profile") or "neutral") != desired_profile
         snap_wl = snapshot.get("watchlist_mtime")
@@ -3375,6 +3460,15 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                         rejected[BUY_CONDITION_SWITCH_KEY] = "do not send BUY_CONDITION_OFF and BUY_CONDITION_SWITCH together"
                     else:
                         accepted["BUY_CONDITION_OFF"] = _new
+                # [2026-12-25] fixed modes: the stored leftovers of an older mode first (written only with an accepted change)
+                # (agy step-1 re-review P3) history "from" = the stored value before the clean-up; a `set` that turns the lock on
+                # cleans up with it on
+                stored_before = dict(overrides)
+                lock_cleanup = ({} if accepted.get("TRADE_MODE_LOCK") is False
+                                else trade_mode_lock_cleanup(overrides, True if accepted.get("TRADE_MODE_LOCK") is True else None))
+                for _k, _why in validate_trade_mode_lock(accepted, overrides).items():
+                    rejected[_k] = _why
+                    accepted.pop(_k, None)
                 for _k, _why in validate_edge_live(accepted, overrides, paths).items():   # [2026-11-25] Edge AI live rules
                     rejected[_k] = _why
                     accepted.pop(_k, None)
@@ -3393,7 +3487,12 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                 for _k, _why in validate_strategy_settings(accepted, overrides).items():
                     rejected[_k] = _why
                     accepted.pop(_k, None)
-                before = {k: overrides.get(k) for k in accepted}
+                # (agy step-1 P1) again on what is left: another check may have dropped the half that made a pair valid
+                # (VWAP_TRADE_MODE paper without its VWAP_TRADE_LIVE_ORDERS true)
+                for _k, _why in validate_trade_mode_lock(accepted, overrides).items():
+                    rejected[_k] = _why
+                    accepted.pop(_k, None)
+                before = {k: stored_before.get(k) for k in accepted}
                 if accepted:
                     was_on = overrides.get("DAY_CLOSE_ENABLED", base_value("DAY_CLOSE_ENABLED"))
                     try:
@@ -3409,6 +3508,10 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
                                    args.by)
                     if disarmed:
                         append_history(paths, "set", {"EDGE_LIVE_ORDERS": {"from": True, "to": False}}, args.by + " (auto: gate changed)")
+                    _cl = {k: v for k, v in lock_cleanup.items() if k not in accepted}
+                    if _cl:
+                        append_history(paths, "set", {k: {"from": _jsonable(w), "to": _jsonable(n)} for k, (w, n) in _cl.items()},
+                                       args.by + " (auto: TRADE_MODE_LOCK)")
         return _emit({"ok": not rejected, "accepted": {k: _jsonable(v) for k, v in accepted.items()}, "rejected": rejected,
                       "restart_required": bool(accepted), "edge_live_disarmed": bool(accepted) and disarmed,
                       **settlement},

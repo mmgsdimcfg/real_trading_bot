@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-25] type=change owner=claude - v1.1.105_001: 매매 방식마다 모드 하나로 고정 (사용자 결정) - 규칙 매매 = 실전 · Extended 조건값 (Normal 과 규칙 가상 매매 없음), Edge AI = 가상만 (실제 매매 선택 불가), VWAP = 실전만, VRM = 실전만. 제어 탭 매매 방식 카드와 세부 카드에서 가상 / 실전 · Normal / Extended 선택을 없애고 \"매매: … 고정\" 표시, 자동매매 스위치는 그 모드로 켬 (VWAP 은 방식 + 실제 주문을 한 번에 저장, 끄면 VWAP 전체 끔). 저장된 설정이 예전 모드면 카드에 안내. 서버: r001 TRADE_MODE_LOCK (예전 모드는 끄는 쪽으로 바뀜, 잠금이 끈 Edge 실전 보유분은 청산 계속), r016 이 예전 모드 저장을 거절, 규칙 normal 값은 archive/rule_normal_values.py 로 분리",
     "[2026-12-25] type=fix owner=claude - v1.1.104_003: 규칙 매매 60틱 판정 - 크로스 시각을 모르면 매수 안 함 (서버, agy 검토 P2-1 A안). 전일 60틱 파일이 없는 종목(목록에 새로 들어온 종목)은 당일 60틱봉 20개가 쌓이기 전까지 MA20 을 쓰지 않고, 크로스 시각을 알 수 없으면 (장 시작부터 계속 MA5 > MA20 · 무효봉이 낀 구간) 매수 안 함 - 이전에는 앞 19봉의 부분 평균이 가짜 크로스를 만들거나 크로스 시각 불명을 나이 제한 없이 통과시킴. 갭 상승 첫 봉의 크로스는 전일 마지막 봉과 비교해 찾고, 전일에 생긴 크로스는 실제 나이로 판정. 앱: 매수 차단 확인 / 타임라인 사유에 '60틱봉 MA5 > MA20 골든크로스 시각 모름 (전일 봉 부족 · 무효봉)', '60틱봉 MA5/MA20 값 없음 (봉 20개 미만 · 무효봉)' 표시 (관련 설정 RULE_BAR_BASIS 등)",
     "[2026-12-25] type=fix owner=claude - v1.1.104_002: 규칙 매매 60틱 판정 (서버 RULE_BAR_BASIS 60t) 표시 보강 - 매수 차단 확인에서 \"60틱봉으로 판정할 수 없음\" (틱 파일 / 수신 / 봉 개수 / 무효봉 / 마지막 봉 시각, TRIPLE_CROSS_T60_FRAME_*) 을 한 항목으로, 관련 설정 RULE_BAR_BASIS / RULE_60T_BAR_STALE_SECONDS 표시 (마지막 봉이 오래됐으면 경과 초와 상한). 서버: 60틱으로 통과한 매수 사유에도 @t60 (타임라인 / 체결 기록이 60틱봉 으로 표시), r016 이 RULE_BAR_BASIS 오타 / 60틱 지연 상한 범위 밖 값을 거부 (agy 검토 반영)",
     "[2026-12-25] type=feat owner=claude - v1.1.104_001: VRM 매수 품질 조건 (E7) - 제어 탭 VRM 카드 매수 조건값에 호가 스프레드 상한 (%, 기본 0.15, 서버 r001 VRM_MAX_SPREAD_PCT) / 윗꼬리 비율 상한 (기본 0.35, VRM_MAX_UPPER_WICK) 두 칸 (0 = 끔, 키 없는 이전 서버 = 0). 60틱 판정의 마지막 단계에서 매도1-매수1 스프레드 / 신호봉 윗꼬리가 넘으면 매수 안 함, 호가 없음 = 매수 안 함. 타임라인 VRM 단계 줄 \"매수 품질 (호가 스프레드 · 신호봉 윗꼬리)\" (wide_spread / upper_wick / no_quote). 서버: 규칙 매수 신호 통과 판정의 시각 기록 (gate_decisions RULE_TIME_SHADOW, 주문 영향 없음). 타임라인 VRM 상세에 스프레드 / 윗꼬리 / 호가 경과 값, 이 키가 없는 이전 서버에선 두 칸 잠금 (agy 검토 반영). 규칙 매매 60틱 판정 사유(@t60, 서버 RULE_BAR_BASIS 60t - 기본 꺼짐)를 60틱봉 으로 표시",
@@ -470,7 +471,7 @@
     "[2026-11-20] type=feat - v1.0.0_001: AutoBotHtsH 첫 버전 - HtsH(v0.1.5_002) 화면(MDI 창: 차트/현재가/종목정보/관심종목/순위/지수/뉴스, KIS 조회 전용)에 AutoBotH(v2.3.32_003) 기능을 창 종류로 추가: 봇 제어/데이터 작업/수집기/파이프라인/종목 보드/타임라인/봇 차트/보유 현황/매매 결과/가상 매매/봇 설정·연결 (툴바 봇 메뉴). 이름이 겹치는 기능은 봇 쪽에 봇 접두(봇 차트, 봇 설정·연결). 별도 앱(kr.xgraph.autobothtsh, %APPDATA%/autobothtsh) - 첫 실행 때 AutoBotH 연결 설정(비밀번호 제외)과 HtsH 관심종목을 가져옴. 로컬 모드 스케줄러(틱 수집기/장 마감 작업/감시목록 복사)는 AutoBotH 와 공유 잠금으로 한 앱에서만 실행"
   ],
   "name": "autobothtsh",
-  "version": "1.1.104",
+  "version": "1.1.105",
   "description": "HtsH(KIS 조회 전용 HTS) + AutoBotH(r003 파이프라인 뷰어·원격 제어) 통합 앱",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -524,7 +525,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotHtsH/"
     },
-    "buildNumber": "003",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autobothtsh",
     "productName": "AutoBotHtsH",
     "copyright": "Copyright © 2026 xgraph",
