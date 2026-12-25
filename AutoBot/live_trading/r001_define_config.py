@@ -1,6 +1,13 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-25] type=change owner=claude
+#     summary: (사용자 12-25 "종목 리스트 등 매번 바뀌는 것 말고 나머지는 현재 변경된 값을 기본값으로") 앱에 저장된 값 25개를 기본값으로:
+#       EDGE / RULE / VWAP _ADAPTIVE_ 익절 · 손절 단계, EDGE_EXIT_ENGINE_CONFIG 45분, RULE_BAR_BASIS 60t, VRM_COOLDOWN_MIN 15 / VRM_END 1445 /
+#       VRM_MAX_BUYS_PER_SYMBOL 3, VWAP_LIVE_MAX_ENTRIES_PER_DAY 40, VWAP_REBOUND_ENTRY False (각 줄에 예전 값). 같은 값 저장분은 r016 unset.
+#       남긴 저장 값 (사용자 선택): *_TARGET_CODES, VWAP_TRADE_LIVE_ORDERS, VRM_ENABLED, VRM_MODE.
+#     impact: none on this host (실효 값 그대로 - 저장 값과 같음), 저장 값이 없는 호스트 (Pi 등) 는 다음 r003 시작부터 이 값
+#     compatibility: backward-compatible (테스트는 _pinned_values_pre_20261219.json 에 예전 값 추가)
 # - [2026-12-25] type=feat owner=claude
 #     summary: (사용자 dual-basis-swing-20261225 7단계) SWING_OPEN_* / SWING_TP_PCT / SWING_SL_PCT / SWING_HOLD_DAYS / SWING_EXIT_AT /
 #       SWING_POLL_SEC / SWING_COST_PCT - 스윙 09:30 선정 + 다일 가상 스윙 장부 (r042, 주문 없음).
@@ -1687,7 +1694,7 @@ ENTRY_TRIGGER_MODE = "triple"              # "triple" | "legacy"
 #   (505건, 합 -155.6) vs 60틱 상태 -0.425%/건 (507건, 합 -215.6) - 앞뒤 절반 · 3등분 모두 60틱이 나쁨, 62% 날 나쁨. 09:40 전만 보면
 #   -1.5 vs -102.6. 그래서 기본값은 "1m" (코드만 넣음, 켜기 = 사용자 결정 + 독립 검토). 장중 시점의 약 30% 는 마지막 60틱봉이 90초보다
 #   오래돼 판정 자체가 안 됨 (12-24 파일 12개). r003 재시작 후 적용.
-RULE_BAR_BASIS = "1m"                       # "60t" | "1m"
+RULE_BAR_BASIS = "60t"                       # "60t" | "1m"  [2026-12-25 was '1m']
 RULE_60T_BAR_STALE_SECONDS = 90.0           # 마지막 완성 60틱봉이 이보다 오래되면 매수 안 함 (초)
 TRIPLE_1MIN_MA_FAST = 5
 TRIPLE_1MIN_MA_SLOW = 20
@@ -2001,7 +2008,7 @@ VWAP_TRADE_TICK_TRIGGER = False
 #   57거래일 시뮬레이션(VWAP 대상 종목, 익절 1/1.5/2 손절 0.8~1.2 하루 10회): 손실 -92.3만 -> -40.5만(앞 34일) / -61.3만 -> -11.9만(뒤 23일),
 #     거래당 -0.44% -> -0.36% / -0.48% -> -0.19% - 손실을 줄일 뿐 아직 수익 근거는 없음 (.ai-handoff/capture-entry-20261219.md).
 #   r003 재시작 후 적용. 롤백: False.
-VWAP_REBOUND_ENTRY = True
+VWAP_REBOUND_ENTRY = False   # [2026-12-25] app value (was True)
 VWAP_REBOUND_RSI_MAX = 25.0             # 최근 N봉 1분 RSI(14) 최저값 상한 (과매도)
 VWAP_REBOUND_LOOKBACK_BARS = 5          # 과매도를 찾는 최근 봉 수 (지금 봉 포함)
 VWAP_REBOUND_BELOW_VWAP_PCT = 1.0       # 1분 종가가 VWAP 보다 이 % 이상 아래일 때만
@@ -2023,9 +2030,9 @@ VRM_VWAP_GAP_MAX = 1.50                 # 상한 %
 VRM_RSI_MIN = 55.0
 VRM_RSI_MAX = 75.0
 VRM_START = "0905"                      # 판정 시작 (봉 종료 시각, 09:05 보다 이르게는 안 됨)
-VRM_END = "1430"                        # 신규 매수 끝 (이 시각부터 매수 안 함)
-VRM_COOLDOWN_MIN = 30                   # 이 방식의 청산 후 재진입 금지 (분)
-VRM_MAX_BUYS_PER_SYMBOL = 2             # 종목당 하루 최대 매수 횟수
+VRM_END = "1445"                        # 신규 매수 끝 (이 시각부터 매수 안 함)  [2026-12-25 was '1430']
+VRM_COOLDOWN_MIN = 15                   # 이 방식의 청산 후 재진입 금지 (분)  [2026-12-25 was 30]
+VRM_MAX_BUYS_PER_SYMBOL = 3             # 종목당 하루 최대 매수 횟수  [2026-12-25 was 2]
 VRM_BAR_STALE_SECONDS = 90              # 마지막 완성봉이 이보다 오래되면(봉 수신 지연) 매수 안 함
 # [2026-12-22] 60틱봉 판정 (사용자 결정 2026-12-22, r041_tick_basis; 연구 .ai-handoff/vwap-200-20261222.md - 같은 규칙이 60틱봉에서
 #   1분봉보다 종목일 짝 +0.039%p 19/24일, 단 새 조건도 백테스트상 손실 건당 ~ -0.3%). 그림자 장부 없이 바로 실전 (사용자 2026-12-22 10:40).
@@ -2069,8 +2076,8 @@ EDGE_BAR_BASIS = "60t"                  # "60t" | "1m"
 #   있으면 이 키가 이기고 *_BAR_BASIS 를 그 기준으로 맞춘다 (판정 코드는 *_BAR_BASIS 를 읽는다). 두 기준 동시 = 그 방식의 두 러너가
 #   준비된 단계 (Edge 3 / VWAP · VRM 4 / 규칙 5) 전까지 경고 후 *_BAR_BASIS 하나, 둘 다 끔 = 경고 후 *_BAR_BASIS (끄기는 방식 스위치).
 #   계산 결과는 BASIS_SWITCH_APPLIED (설정 키 아님). r016 은 새 키를 저장할 때 *_BAR_BASIS 도 같이 쓴다. r003 재시작 후 적용.
-RULE_BASIS_1M = True
-RULE_BASIS_60T = False
+RULE_BASIS_1M = False   # [2026-12-25] = RULE_BAR_BASIS "60t" (was True)
+RULE_BASIS_60T = True   # [2026-12-25] (was False)
 EDGE_BASIS_1M = False
 EDGE_BASIS_60T = True
 VWAP_BASIS_1M = False
@@ -2088,7 +2095,7 @@ VRM_BASIS_60T = True
 VWAP_TRADE_LIVE_ORDERS = False
 VWAP_LIVE_ORDER_KRW = 700_000          # 1회 매수 금액 상한 (실제 주문가 기준)
 VWAP_LIVE_MAX_POSITIONS = 5            # VWAP 동시 보유 종목 수 (미체결·접수 불명 포함)
-VWAP_LIVE_MAX_ENTRIES_PER_DAY = 10     # 하루 매수 횟수
+VWAP_LIVE_MAX_ENTRIES_PER_DAY = 40     # 하루 매수 횟수  [2026-12-25 was 10]
 VWAP_LIVE_DAILY_LOSS_KRW = 100_000     # 그날 VWAP 실현 손실(비용 포함)이 이 금액에 닿으면 신규 매수 중단
 VWAP_LIVE_UNFILLED_CANCEL_SECONDS = 20  # 매수 주문이 이 시간 안에 다 체결되지 않으면 잔량 취소
 # [2026-12-22] (사용자, combo-rules-20261222) 실제 매수 호가 비용 상한 % - 1틱 / 가격 % 가 이 값 이상인 종목은 VWAP · VRM 실매수 안 함
@@ -2914,7 +2921,7 @@ EXIT_ENGINE_CONFIG: dict = {}       # 규칙 매매 적응형 청산 엔진(r024
 # [2026-12-18] (사용자 2026-12-18) Edge AI / VWAP 의 적응형 청산 엔진 필드 덮어쓰기 - 같은 형식 (소문자 필드명: 값, 스칼라만).
 #   익절 사다리 · 손절 폭은 아래 {EDGE|VWAP}_ADAPTIVE_* 키, VWAP 시간 청산은 VWAP_ADAPTIVE_TIME_STOP_MIN / _MAX_HOLD_MIN 이 정한다.
 #   앱: 설정 > 고급: 적응형 청산 엔진. r016 set 이 r024 ExitConfig 로 검사한다. 롤백: r016 unset <키>
-EDGE_EXIT_ENGINE_CONFIG: dict = {}  # Edge AI 적응형 청산 엔진 필드 덮어쓰기 (예: {"trail_arm_pct": 1.2})
+EDGE_EXIT_ENGINE_CONFIG: dict = {"time_stop_min": 45.0, "max_hold_min": 45.0}  # Edge AI 적응형 청산 엔진 필드 덮어쓰기 (예: {"trail_arm_pct": 1.2})  [2026-12-25 was {}]
 VWAP_EXIT_ENGINE_CONFIG: dict = {}  # VWAP 적응형 청산 엔진 필드 덮어쓰기 (예: {"be_arm_pct": 1.5})
 
 # =============================================================================
@@ -2927,26 +2934,26 @@ RULE_ADAPTIVE_TP_NORMAL_3_PCT = 4.0
 RULE_ADAPTIVE_TP_SURGE_1_PCT = 3.0
 RULE_ADAPTIVE_TP_SURGE_2_PCT = 4.0
 RULE_ADAPTIVE_TP_SURGE_3_PCT = 5.0
-RULE_ADAPTIVE_SL_MIN_PCT = 1.2
-RULE_ADAPTIVE_SL_MAX_PCT = 2.0
+RULE_ADAPTIVE_SL_MIN_PCT = 1.6   # [2026-12-25] app value (was 1.2)
+RULE_ADAPTIVE_SL_MAX_PCT = 2.5   # [2026-12-25] app value (was 2.0)
 
-EDGE_ADAPTIVE_TP_NORMAL_1_PCT = 2.0
-EDGE_ADAPTIVE_TP_NORMAL_2_PCT = 3.0
-EDGE_ADAPTIVE_TP_NORMAL_3_PCT = 4.0
-EDGE_ADAPTIVE_TP_SURGE_1_PCT = 3.0
-EDGE_ADAPTIVE_TP_SURGE_2_PCT = 4.0
-EDGE_ADAPTIVE_TP_SURGE_3_PCT = 5.0
-EDGE_ADAPTIVE_SL_MIN_PCT = 1.2
-EDGE_ADAPTIVE_SL_MAX_PCT = 2.0
+EDGE_ADAPTIVE_TP_NORMAL_1_PCT = 2.2   # [2026-12-25] app value (was 2.0)
+EDGE_ADAPTIVE_TP_NORMAL_2_PCT = 3.5   # [2026-12-25] app value (was 3.0)
+EDGE_ADAPTIVE_TP_NORMAL_3_PCT = 4.5   # [2026-12-25] app value (was 4.0)
+EDGE_ADAPTIVE_TP_SURGE_1_PCT = 4.0   # [2026-12-25] app value (was 3.0)
+EDGE_ADAPTIVE_TP_SURGE_2_PCT = 5.5   # [2026-12-25] app value (was 4.0)
+EDGE_ADAPTIVE_TP_SURGE_3_PCT = 7.0   # [2026-12-25] app value (was 5.0)
+EDGE_ADAPTIVE_SL_MIN_PCT = 3.0   # [2026-12-25] app value (was 1.2)
+EDGE_ADAPTIVE_SL_MAX_PCT = 3.5   # [2026-12-25] app value (was 2.0)
 
-VWAP_ADAPTIVE_TP_NORMAL_1_PCT = 1.0
-VWAP_ADAPTIVE_TP_NORMAL_2_PCT = 1.5
-VWAP_ADAPTIVE_TP_NORMAL_3_PCT = 2.0
-VWAP_ADAPTIVE_TP_SURGE_1_PCT = 3.0
-VWAP_ADAPTIVE_TP_SURGE_2_PCT = 4.0
-VWAP_ADAPTIVE_TP_SURGE_3_PCT = 5.0
-VWAP_ADAPTIVE_SL_MIN_PCT = 0.8
-VWAP_ADAPTIVE_SL_MAX_PCT = 1.2
+VWAP_ADAPTIVE_TP_NORMAL_1_PCT = 2.0   # [2026-12-25] app value (was 1.0)
+VWAP_ADAPTIVE_TP_NORMAL_2_PCT = 3.5   # [2026-12-25] app value (was 1.5)
+VWAP_ADAPTIVE_TP_NORMAL_3_PCT = 5.0   # [2026-12-25] app value (was 2.0)
+VWAP_ADAPTIVE_TP_SURGE_1_PCT = 4.0   # [2026-12-25] app value (was 3.0)
+VWAP_ADAPTIVE_TP_SURGE_2_PCT = 6.0   # [2026-12-25] app value (was 4.0)
+VWAP_ADAPTIVE_TP_SURGE_3_PCT = 10.0   # [2026-12-25] app value (was 5.0)
+VWAP_ADAPTIVE_SL_MIN_PCT = 0.73   # [2026-12-25] app value (was 0.8)
+VWAP_ADAPTIVE_SL_MAX_PCT = 0.73   # [2026-12-25] app value (was 1.2)
 # [2026-12-18] 사용자 요청 (제일기획 12:02 매수 -> 13:04 시장가 매도 -0.1% -> 13:08 19,480 재매수): 엔진 기본 시간 청산
 #   (20분 안에 고점 +1% 못 가면 TIME_STOP / 트레일 미발동 60분이면 MAX_HOLD) 이 VWAP 신호가 살아 있는 보유분을 팔았다.
 #   VWAP 보유 시간은 VWAP_TRADE_HORIZON_MIN(300분) / 15:20 청산이 정한다. 0 = 끔 (실전 + 가상 VWAP 엔진, r003 재시작 후).

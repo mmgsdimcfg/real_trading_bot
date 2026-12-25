@@ -621,7 +621,8 @@ class BasisSwitchTests(Base):
         # r003 reports the resolved switches (BASIS_SWITCH_APPLIED); pending_diff resolves the file the same way
         self.write(RULE_BAR_BASIS="60t", VRM_BAR_BASIS="1m")
         snap = self.write_snapshot(overrides_applied={"RULE_BAR_BASIS": "60t", "VRM_BAR_BASIS": "1m"})
-        self.assertIs(snap["overrides_applied"]["RULE_BASIS_60T"], True)
+        # [2026-12-25] RULE_BASIS_60T ships True since the app values became defaults: absent = the default (only changes listed)
+        self.assertIs(snap["overrides_applied"].get("RULE_BASIS_60T", r016.base_value("RULE_BASIS_60T")), True)
         diff = r016.pending_diff(self.paths, snap, None)
         self.assertEqual((diff["pending_keys"], diff["pending_restart"]), ([], False), diff)
         self.write(RULE_BAR_BASIS="1m", VRM_BAR_BASIS="1m")                 # a real change is still pending
@@ -658,8 +659,9 @@ class BasisSwitchTests(Base):
         self.paths.running_snapshot.write_text(json.dumps(snap), encoding="utf-8")
         diff = r016.pending_diff(self.paths, snap, None)
         self.assertEqual((diff["pending_keys"], diff["pending_restart"]), ([], False), diff)
-        self.assertEqual(r016.snapshot_applied(snap)["RULE_BASIS_60T"], True)
-        self.assertEqual(r016.snapshot_applied(snap)["RULE_BASIS_1M"], False)
+        _ap = r016.snapshot_applied(snap)   # [2026-12-25] absent = the shipped default (60t since 12-25)
+        self.assertEqual(_ap.get("RULE_BASIS_60T", r016.base_value("RULE_BASIS_60T")), True)
+        self.assertEqual(_ap.get("RULE_BASIS_1M", r016.base_value("RULE_BASIS_1M")), False)
 
 
 class TradeModeLockTests(Base):

@@ -1,5 +1,5 @@
 {
-  "_comment": "Test-only: the r001 values before 2026-12-19 (overrides moved to defaults). _test_env.py loads this file as the live overrides so the test fixtures keep the premises they were written for. Shipped defaults: r001_define_config.py. [2026-12-22] + VWAP_LIVE_MAX_TICK_PCT 0.0: the fixtures were written before the VWAP / VRM live tick cost cap (their prices sit over it); the cap itself: test_20261222_vwap_live_tick_cap.py. [2026-12-23] + VWAP_ENTRY_SLOPE_GATE false: the fixtures predate the VWAP 60t slope gate (trend and rebound); the gate itself: test_20261223_vwap_slope_gate.py. [2026-12-25] + TRADE_MODE_LOCK false and the rule 'normal' values (archive/rule_normal_values.py): the r001 literals became the Extended values; the fixtures keep the normal premises.",
+  "_comment": "Test-only: the r001 values before 2026-12-19 (overrides moved to defaults). _test_env.py loads this file as the live overrides so the test fixtures keep the premises they were written for. Shipped defaults: r001_define_config.py. [2026-12-22] + VWAP_LIVE_MAX_TICK_PCT 0.0: the fixtures were written before the VWAP / VRM live tick cost cap (their prices sit over it); the cap itself: test_20261222_vwap_live_tick_cap.py. [2026-12-23] + VWAP_ENTRY_SLOPE_GATE false: the fixtures predate the VWAP 60t slope gate (trend and rebound); the gate itself: test_20261223_vwap_slope_gate.py. [2026-12-25] + TRADE_MODE_LOCK false and the rule 'normal' values (archive/rule_normal_values.py): the r001 literals became the Extended values; the fixtures keep the normal premises. [2026-12-25] + the r001 values before the 12-25 move of app values to defaults (adaptive exits, EDGE_EXIT_ENGINE_CONFIG, RULE_BAR_BASIS 1m, VRM cooldown / end / max buys, VWAP adaptive surge TPs).",
   "overrides": {
     "AUTO_SELL_MODE": "stop_only",
     "DAILY_LOSS_LIMIT_KRW": 150000,
@@ -63,6 +63,24 @@
     "HYBRID_1MIN_TRIGGER_BB_GAP_DECAY_PCT_PER_BAR": 0.15,
     "HYBRID_1MIN_TRIGGER_BB_GAP_CEILING_PCT": 1.1,
     "TRIPLE_1MIN_BELOW_TURN_PASS": true,
-    "TRADE_MODE_LOCK": false
+    "TRADE_MODE_LOCK": false,
+    "RULE_BAR_BASIS": "1m",
+    "VRM_END": "1430",
+    "VRM_COOLDOWN_MIN": 30,
+    "VRM_MAX_BUYS_PER_SYMBOL": 2,
+    "EDGE_EXIT_ENGINE_CONFIG": {},
+    "RULE_ADAPTIVE_SL_MIN_PCT": 1.2,
+    "RULE_ADAPTIVE_SL_MAX_PCT": 2.0,
+    "EDGE_ADAPTIVE_TP_NORMAL_1_PCT": 2.0,
+    "EDGE_ADAPTIVE_TP_NORMAL_2_PCT": 3.0,
+    "EDGE_ADAPTIVE_TP_NORMAL_3_PCT": 4.0,
+    "EDGE_ADAPTIVE_TP_SURGE_1_PCT": 3.0,
+    "EDGE_ADAPTIVE_TP_SURGE_2_PCT": 4.0,
+    "EDGE_ADAPTIVE_TP_SURGE_3_PCT": 5.0,
+    "EDGE_ADAPTIVE_SL_MIN_PCT": 1.2,
+    "EDGE_ADAPTIVE_SL_MAX_PCT": 2.0,
+    "VWAP_ADAPTIVE_TP_SURGE_1_PCT": 3.0,
+    "VWAP_ADAPTIVE_TP_SURGE_2_PCT": 4.0,
+    "VWAP_ADAPTIVE_TP_SURGE_3_PCT": 5.0
   }
 }

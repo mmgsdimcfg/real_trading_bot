@@ -32,7 +32,7 @@ def run(n: dict, stored=()) -> dict:
 
 class ResolveTest(unittest.TestCase):
     def test_shipped_literals_match_the_old_literals(self):
-        # the defaults before the computation say what the old literals run (RULE "1m", the others "60t")
+        # the defaults before the computation say what the old literals run (all "60t" since 2026-12-25)
         src = (ROOT / "live_trading" / "r001_define_config.py").read_text(encoding="utf-8")
 
         def literal(key: str) -> str:
