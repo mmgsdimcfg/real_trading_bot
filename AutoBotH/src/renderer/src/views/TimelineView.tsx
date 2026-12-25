@@ -1,5 +1,17 @@
 /*
  * Update log
+ * - [2026-12-24] type=fix - (agy P3) a skip line newer than the last judged bar (judged earlier, then the price crossed a tick band
+ *   / the per-order cap) is shown above 마지막 판정 too - it showed only when there was no judged bar at all
+ * - [2026-12-24] type=fix - (user 2026-12-24 "매수 판정 부분이 종목별로 비어 있다") a symbol r003 skipped before judging (VWAP live
+ *   tick cost >= VWAP_LIVE_MAX_TICK_PCT / one share over the per-order cap) shows the bot's reason (left panel + ✕ dots on 공통 안전
+ *   조건) instead of "대상 종목이 아니거나 아직 판정 전" - it is a target; the bot logs the skip only, no strategy_eval row
+ * - [2026-12-21] type=fix - (user) the symbol list: 자동 = the union of the four methods' targets (+ held symbols), VRM = the VRM
+ *   targets (running list, VRM_TARGET_CODES) - 자동 / VRM listed every watched symbol (the reserves too)
+ * - [2026-12-21] type=fix - (user: 제어 창 VRM 실전 매매인데 타임라인은 가상) the VRM badge was always '가상' (paper-only days): now the
+ *   control card's state (useVrmBoard -> vrmBadge: 실제 / 가상 / 실제 · 매수 없음 / 꺼짐 / 확인 안 됨, tooltip = the card's lines)
+ * - [2026-12-20] type=feat - (user 2026-12-20) "VWAP 회복 모멘텀" tab (server r038, paper only; a side method of its own, not one of
+ *   the stored timeline methods): its trace (strategy_eval_vrm) on the buy-judgement chart with the failed condition names, its
+ *   paper trades (vrm_paper) as markers. Every symbol is listed (it judges the whole watchlist)
  * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) bot running / stopped / not known from botRunningOf (shared/strategy),
  *   the same reading as the summary: a status without its running field is the running bot's (was: !!status.running = stopped)
  * - [2026-12-13] type=fix - (user 2026-12-13: loading a past day added the replay controls and moved the top row) the top row is a
@@ -136,21 +148,23 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timelinePriceFetch } from '../prefetch';
 import { botRunningOf, strategyModeKo, strategyModes, strategyOfTrade, TRADE_STRATEGIES, TRADE_STRATEGY_KO, type TradeStrategy } from '../../../shared/strategy';
-import { blockReasonKo, entryClosedAt, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
-import { methodMembership, parseDayTargets, runNotes, runStartMs, type MethodTargets } from '../../../shared/methodUnits';
-import { defaultTimelineMethod, evalRowFields, evalRowKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
+import { blockReasonKo, entryClosedAt, SIDE_STRATEGY_KO, type SideStrategy, type StrategyEvent } from '../../../shared/strategyEvents';
+import { methodMembership, parseDayTargets, runNotes, runStartMs, targetsInUse, type MethodTargets } from '../../../shared/methodUnits';
+import { defaultTimelineMethod, evalRowFields, evalRowKo, evalSkipKo, exitReasonKo, holdLevels, paperTradesAsTrades, sideTimeline, type StrategyEvalRowX } from '../../../shared/sideTimeline';
 import type { PaperTrade } from '../../../shared/paper';
 import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
 import { CartesianGrid, Customized, ReferenceDot, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from 'recharts';
 import { reasonKo } from '../../../shared/reasonKo';
 import { useStore } from '../store';
+import { useVrmBoard } from '../components/VrmBoardCard';
+import { vrmBadge } from '../../../shared/vrm';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
 import { condTitle, fmtInt, fmtKrw, pnlClass, sortedConds, tradeTip } from '../lib';
 import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
-import { paperTradesFor } from '../../../shared/paper';
+import { paperTradesFor, EDGE_BASIS_VIEW_KEY, EDGE_BASIS_VIEW_KO, edgeBasisViewOf, edgeBookOf, type EdgeBasisView } from '../../../shared/paper';
 import { levelGapKo, sellHolder } from '../../../shared/sellHolder';
 import { layoutLanes, textWidth } from '../../../shared/labelLanes';
 import { condKeyOf } from '../../../shared/mapping';
@@ -547,6 +561,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   const methodPick = useStore((s) => s.timelineMethod);
   const setMethodPick = useStore((s) => s.setTimelineMethod);
   const modes = useMemo(() => strategyModes(control), [control]);
+  // [2026-12-21] the VRM badge: what the control tab's VRM card says (running bot's live_orders.vrm / running and stored values)
+  const vrmMode = vrmBadge(useVrmBoard(control.vrm, botRunningOf(control)));
   const sideEvents = timeline && timeline.code === selected ? timeline.strategy || NO_SIDE : NO_SIDE;
   const ruleTraded = !!timeline && timeline.code === selected && timeline.trades.some((t) => strategyOfTrade(t) === 'rule');
   // [2026-11-30] (user 2026-11-30) which methods have this symbol as a target; 자동 picks among them (the symbol's own method), and a
@@ -577,17 +593,29 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     if (!members.length || members.length === TRADE_STRATEGIES.length) return defaultTimelineMethod(modes, sideEvents, ruleTraded);
     const off = { live: false, paper: false };
     const masked = Object.fromEntries(TRADE_STRATEGIES.map((m) => [m, members.includes(m) ? modes[m] : off])) as typeof modes;
-    const pick = defaultTimelineMethod(masked, sideEvents.filter((e) => members.includes(e.strategy)), ruleTraded && members.includes('rule'));
+    const pick = defaultTimelineMethod(masked, sideEvents.filter((e) => e.strategy !== 'vrm' && members.includes(e.strategy)), ruleTraded && members.includes('rule'));
     return members.includes(pick) ? pick : members[0];
   }, [modes, sideEvents, ruleTraded, members]);
   const method: TradeStrategy = methodPick === 'auto' ? autoMethod : methodPick;
-  const sideKind: SideStrategy | null = method === 'rule' ? null : method;
+  // [2026-12-20] (user 2026-12-20) the VWAP 회복 모멘텀 tab (r038, paper only) - picked here, not stored with the three methods
+  const [vrmPick, setVrmPick] = useState(false);
+  const sideKind: SideStrategy | null = vrmPick ? 'vrm' : method === 'rule' ? null : method;
+  // (Codex round 1) the name shown for the open tab: the VRM tab is not the auto-picked method
+  const methodKo = sideKind ? SIDE_STRATEGY_KO[sideKind] : TRADE_STRATEGY_KO[method];
   const dayX = snap?.date || status.date;
   const tickX = status.live ? snap?.generatedAt : 0;
   const replayX = snap?.replay?.cursor ?? null;
   const [evalRes, setEvalRes] = useState<{ key: string; rows: StrategyEvalRowX[]; total: number } | null>(null);
   const [paperRes, setPaperRes] = useState<{ key: string; rows: PaperTrade[] } | null>(null);
-  const sideKey = sideKind && selected && dayX ? `${dayX}/${sideKind}/${selected}` : '';
+  // [2026-12-25] (user dual-basis-swing-20261225 step 3) the Edge AI tab's basis: 60틱봉 (strategy_eval_edge / edge_only, as before) or
+  // 1분봉 (strategy_eval_edge_1m / edge_only_1m) - the same pick as the 가상 매매 tab's
+  const [edgeBasis, setEdgeBasisState] = useState<EdgeBasisView>(() => edgeBasisViewOf(localStorage.getItem(EDGE_BASIS_VIEW_KEY)));
+  const setEdgeBasis = (b: EdgeBasisView) => {
+    localStorage.setItem(EDGE_BASIS_VIEW_KEY, b);
+    setEdgeBasisState(b);
+  };
+  const sideFile: string | null = sideKind === 'edge' ? edgeBookOf(edgeBasis) : sideKind;
+  const sideKey = sideKind && selected && dayX ? `${dayX}/${sideFile}/${selected}` : '';
   // [2026-11-30] fix: an answer is kept while the tab still shows the same day / method / symbol (sideKeyRef), not only while the
   // effect that asked is the current one. The trace read waits in the main process' file queue behind the price reads and took
   // longer than one snapshot (2 s in local mode): every answer came after the next snapshot had cancelled it, so the buy-judgement
@@ -602,7 +630,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     if (evalBusy.current !== key) {
       evalBusy.current = key;
       void window.api
-        .getStrategyEvals(dayX, sideKind, selected)
+        .getStrategyEvals(dayX, sideFile || sideKind, selected)
         .then((r) => {
           if (r.ok && sideKeyRef.current === key) setEvalRes({ key, rows: r.rows, total: r.total || 0 });
         })
@@ -610,13 +638,13 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
           if (evalBusy.current === key) evalBusy.current = '';
         });
     }
-    const pk = `paper:${sideKind}:${dayX}`;
+    const pk = `paper:${sideFile}:${dayX}`;
     const kept = peek<{ day: string; ok: boolean; trades: PaperTrade[] }>(pk);
     if (kept?.ok) setPaperRes((cur) => (cur && cur.key === key ? cur : { key, rows: kept.trades }));
     if (paperBusy.current !== key) {
       paperBusy.current = key;
       void window.api
-        .getPaper(dayX, sideKind)
+        .getPaper(dayX, sideFile || sideKind)
         .then((r) => {
           if (r.ok) put(pk, { day: dayX, ...r });
           if (r.ok && sideKeyRef.current === key) setPaperRes({ key, rows: r.trades });
@@ -911,8 +939,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     const h = sideTl?.holding;
     if (h) {
       const lv = holdLevels(h);
-      if (lv.tp) out.push({ price: lv.tp, label: `${TRADE_STRATEGY_KO[sideKind]} 익절`, kind: 'tp' });
-      if (lv.sl) out.push({ price: lv.sl, label: `${TRADE_STRATEGY_KO[sideKind]} 손절`, kind: 'sl' });
+      if (lv.tp) out.push({ price: lv.tp, label: `${SIDE_STRATEGY_KO[sideKind]} 익절`, kind: 'tp' });
+      if (lv.sl) out.push({ price: lv.sl, label: `${SIDE_STRATEGY_KO[sideKind]} 손절`, kind: 'sl' });
     } else if (paperOpen) {
       if (paperOpen.tpPx) out.push({ price: paperOpen.tpPx, label: '가상 익절', kind: 'tp' });
       if (paperOpen.slPx) out.push({ price: paperOpen.slPx, label: '가상 손절', kind: 'sl' });
@@ -982,7 +1010,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     const gap = last && lastPx && last.price > 0 ? (lastPx / last.price - 1) * 100 : undefined;
     const depth = !sideKind && sym && buyConds.length ? sym.furthestOrderToday : undefined;
     return (
-      <span className="tl-sell-pos" title={`${TRADE_STRATEGY_KO[method]} - 오늘 이 종목의 매수 (실제 체결${sideKind ? ' / 가상 매매' : ''})와 보유. 최근가 = 주가 차트의 마지막 봉`}>
+      <span className="tl-sell-pos" title={`${methodKo} - 오늘 이 종목의 매수 (실제 체결${sideKind ? ' / 가상 매매' : ''})와 보유. 최근가 = 주가 차트의 마지막 봉`}>
         <span>
           오늘 매수 {realB.length}건{paperB ? ` · 가상 ${paperB}건` : ''}
           {last && (
@@ -1024,13 +1052,27 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     return last && last.kind === 'blocked' && ref - last.lastTs <= BLOCK_NOTE_FRESH_MS ? last : null;
   })();
   // [2026-11-30] a method tab: the symbol list / auto view walk only that method's targets (자동 = every symbol)
-  const methodOnly = useMemo(() => (methodPick === 'auto' ? undefined : (code: string) => inMethod(methodPick, code)), [methodPick, inMethod]);
+  // [2026-12-21] (user: 자동 = 4개 매매 방식의 대상 종목, 각 방식 = 그 방식에 적용 중인 대상 종목) VRM lists its own targets (was every
+  // symbol); 자동 lists the union of the four methods' targets + the symbols held (their sells are judged) - was every watched symbol,
+  // the reserves included. A method without a list (= its whole scope) or not known lets every symbol through, as before
+  const held = useMemo(() => new Set((snap?.symbols || []).filter((s) => s.position).map((s) => s.code)), [snap?.symbols]);
+  // only a VRM list counts under 자동 (an empty VRM list = VRM buys nothing; a list not known lets every symbol through)
+  const vrmListed = targetsInUse(usedTargets?.vrm, pastDay && dayTargets?.date === pastDay ? false : botRunningX).list.length > 0;
+  const methodOnly = useMemo(
+    () =>
+      vrmPick
+        ? (code: string) => inMethod('vrm', code)
+        : methodPick === 'auto'
+          ? (code: string) => held.has(code) || (vrmListed && inMethod('vrm', code)) || TRADE_STRATEGIES.some((m) => inMethod(m, code))
+          : (code: string) => inMethod(methodPick, code),
+    [methodPick, inMethod, vrmPick, held, vrmListed],
+  );
   const methodSeg = (
     <div className="tl-mpick">
       {/* [2026-12-04] (user 2026-12-04, design A안) one colour per method: a dot + name + 실제 / 가상 badge; the picked tab (or, under 자동,
           the method it chose) is tinted with that colour. [2026-12-08] what 자동 chose / the last judgement moved to the left panel */}
       <div className="tl-mseg" title="타임라인에 보일 매매 방식. 자동 = 이 종목을 보유 / 주문한 방식, 없으면 실제 주문 중인 방식, 그다음 가상 매매 중인 방식">
-        <button type="button" className={`tl-mauto ${methodPick === 'auto' ? 'on' : ''}`} onClick={() => setMethodPick('auto')} title={methodPick === 'auto' ? `자동 선택: ${TRADE_STRATEGY_KO[method]}` : undefined}>
+        <button type="button" className={`tl-mauto ${methodPick === 'auto' && !vrmPick ? 'on' : ''}`} onClick={() => (setVrmPick(false), setMethodPick('auto'))} title={methodPick === 'auto' ? `자동 선택: ${TRADE_STRATEGY_KO[method]}` : undefined}>
           <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
             <path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
           </svg>
@@ -1038,7 +1080,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
         </button>
         {TRADE_STRATEGIES.map((m) => {
           const mode = modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off';
-          const pick = methodPick === m || (methodPick === 'auto' && method === m);
+          const pick = !vrmPick && (methodPick === m || (methodPick === 'auto' && method === m));
           const out = methodPick === 'auto' && !members.includes(m);
           return (
             <button
@@ -1046,7 +1088,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
               type="button"
               className={`tl-m m-${m} ${pick ? 'pick' : ''} ${out ? 'out' : ''}`}
               title={methodPick === 'auto' ? (members.includes(m) ? `이 종목은 ${TRADE_STRATEGY_KO[m]} 대상 종목입니다` : `${TRADE_STRATEGY_KO[m]} 대상 종목이 아닙니다`) : undefined}
-              onClick={() => setMethodPick(m)}
+              onClick={() => (setVrmPick(false), setMethodPick(m))}
             >
               <i className="tl-dot" />
               {TRADE_STRATEGY_KO[m]}
@@ -1054,6 +1096,31 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
             </button>
           );
         })}
+        {sideKind === 'edge' && (
+          <span className="seg tl-edge-basis" title="Edge AI 기록의 봉 기준 (제어 탭 Edge AI 카드 봉 기준 - 둘 다 켜면 기록 2개)">
+            {(['60t', '1m'] as EdgeBasisView[]).map((b) => (
+              <button key={b} type="button" className={edgeBasis === b ? 'on' : ''} onClick={() => setEdgeBasis(b)}>
+                {EDGE_BASIS_VIEW_KO[b]}
+              </button>
+            ))}
+          </span>
+        )}
+        {/* [2026-12-20] VWAP 회복 모멘텀 (r038): paper only, judges every watched symbol (r001 VRM_ENABLED) */}
+        <button
+          type="button"
+          className={`tl-m m-vrm ${vrmPick ? 'pick' : ''}`}
+          title="VRM 매매 (가상 / 실전): 감시목록 전체의 1분봉 판정 기록. 실패한 필수 조건 이름은 매수 판정 점 / 왼쪽 판정 칸에 나옵니다. 실전(VRM_MODE live)이면 매수 신호는 실제 주문으로 넘어가고 체결은 VWAP 실전 장부에 기록됩니다 (사유 VRM). 꺼져 있으면(VRM_ENABLED false) 기록이 없습니다"
+          onClick={() => setVrmPick(true)}
+        >
+          <i className="tl-dot" />
+          {SIDE_STRATEGY_KO.vrm}
+          {/* [2026-12-21] (user: 제어 창은 실전인데 여기는 가상) the same state as the control tab's VRM card (was always 가상) */}
+          {status.live && (
+            <i className={`tl-mode ${vrmMode[1]}`} title={vrmMode[2]}>
+              {vrmMode[0]}
+            </i>
+          )}
+        </button>
       </div>
     </div>
   );
@@ -1097,20 +1164,31 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   const lastJudge = (() => {
     if (!sideKind || !sideTl) return null;
     const le = sideTl.lastEval;
+    // [2026-12-24] (user 2026-12-24) the bot said why it skipped this symbol's evaluation (r003 "신규 매수 평가 안 함 | ...")
+    const sk = sideTl.evalSkip;
+    const skipNote = sk ? (
+      <p className="muted small" title={`봇 로그 그대로: "신규 매수 평가 안 함 | ${sk.why}" - 처음 ${fmtKstTime(sk.ts)}, 마지막 ${fmtKstTime(sk.lastTs)} 기록 (봇은 1시간마다 다시 씁니다). 봇은 실제 매수 한도(1주 가격 > 1회 주문 한도, 호가 1틱 / 가격 >= VWAP_LIVE_MAX_TICK_PCT)에 걸리는 종목은 1분봉 판정 전에 건너뛰어 판정 기록을 남기지 않습니다`}>
+        ⓘ {le ? `${fmtKstTime(sk.lastTs).slice(0, 5)} 기록 · ` : '이 종목은 '}
+        {SIDE_STRATEGY_KO[sideKind]} 신규 매수 평가를 하지 않습니다: {evalSkipKo(sk.why)}
+      </p>
+    ) : null;
     if (!le) {
       if (!(selected && evalRows && !sideTl.traced && sym?.watch !== 'backup')) return null;
+      if (skipNote) return skipNote;
       // [2026-11-30] the reason the bot gave no rows: none at all for the method today or none for this symbol
       return (
         <p className="muted small" title="1분봉마다 어느 단계에서 멈췄는지는 봇(r003)이 strategy_eval 파일에 기록합니다. 실제 매수 판정은 정규장(09:00~15:30)에 합니다. VWAP 장전 매수(r001 VWAP_LIVE_NXT_PRE)는 12-03 부터 기본 꺼짐이고, 켠 경우에만 NXT 종목을 08:00~08:40 에도 판정합니다 (1분봉 21개가 쌓이는 08:21 무렵부터). 제어 매매 시간의 NXT 매매(ENABLE_NXT_TRADING)가 켜져 있고 VWAP 매매 시간이 프리 / 애프터이면 NXT 종목은 장후 15:35~19:30 에도 판정합니다. 실제 매매가 켜진 방식은 Edge AI 가 가상 매매 판정을 하지 않고, VWAP 는 실제와 가상을 함께 판정합니다 (실제 기록이 있으면 실제 기준으로 요약). 기록이 없는 동안은 봇이 로그에 남긴 신호 · 주문 · 보유 점검 · 청산만 표시합니다">
           {evalRes && evalRes.key === sideKey && evalRes.total === 0
-            ? `ⓘ 오늘 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${modes[sideKind].live && !modes[sideKind].paper ? ' - 실제 매수 판정은 정규장(09:00~)부터' : ''}`
-            : `ⓘ 이 종목은 ${TRADE_STRATEGY_KO[sideKind]} 판정 기록이 없습니다 (이 방식의 대상 종목이 아니거나 아직 판정 전)`}
+            ? `ⓘ 오늘 ${SIDE_STRATEGY_KO[sideKind]} 판정 기록이 아직 없습니다${sideKind !== 'vrm' && modes[sideKind].live && !modes[sideKind].paper ? ' - 실제 매수 판정은 정규장(09:00~)부터' : ''}`
+            : `ⓘ 이 종목은 ${SIDE_STRATEGY_KO[sideKind]} 판정 기록이 없습니다 (이 방식의 대상 종목이 아니거나 아직 판정 전)`}
         </p>
       );
     }
     const f = evalRowFields(le);
     return (
       <>
+        {/* (agy P3) judged earlier today, skipped since (the price crossed a tick band / the per-order cap): the skip first */}
+        {sk && sk.lastTs > le.ts && skipNote}
         <div className="tl-sec-h" title="봇이 마지막으로 판정한 1분봉에서 본 값 (봇 기록 그대로)">
           <span>마지막 판정 · {le.mode === 'paper' ? '가상' : '실제'}</span>
           <span className="mono">
@@ -1118,8 +1196,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
             {fmtKstTime(le.ts)}
           </span>
         </div>
-        <div className={`tl-stage ${f.ok ? 'ok' : 'stop'}`} title={evalRowKo(le)}>
-          {f.ok ? '✓' : '✕'} {f.stage}
+        <div className={`tl-stage ${f.ok ? 'ok' : f.warn ? 'warn' : 'stop'}`} title={evalRowKo(le)}>
+          {f.ok ? '✓' : f.warn ? '?' : '✕'} {f.stage}
         </div>
         <dl className="tl-kv">
           {f.rows.map(([k, v]) => (
@@ -1183,7 +1261,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
           {selected && (
             <section className="tl-sec">
               <div className="tl-sec-h">
-                <span>오늘 거래 · {TRADE_STRATEGY_KO[method]}</span>
+                <span>오늘 거래 · {methodKo}</span>
                 <span title="최근 2,000건">이벤트 {events.length.toLocaleString()}건</span>
               </div>
               <dl className="tl-kv">
@@ -1202,7 +1280,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                   </dd>
                 </div>
                 {realSold && (
-                  <div title={`${TRADE_STRATEGY_KO[method]} 실제 매도${net ? ', 제세금 포함' : ''}`}>
+                  <div title={`${methodKo} 실제 매도${net ? ', 제세금 포함' : ''}`}>
                     <dt>실현 손익</dt>
                     <dd className={pnlClass(realPnl)}>
                       {fmtKrw(realPnl)}
@@ -1363,9 +1441,9 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
               <div className="charts tl-scroll" ref={scrollArea} onScroll={onChartsScroll}>
                 <section ref={secBuy} className="tl-chart-sec">
                   <div className="chart-head">
-                    <h4>① {sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수 판정 · 1분봉마다 멈춘 단계` : '매수 평가 · 도달 깊이 (조건 평가 순서)'}</h4>
+                    <h4>① {sideKind ? `${SIDE_STRATEGY_KO[sideKind]} 매수 판정 · 1분봉마다 멈춘 단계` : '매수 평가 · 도달 깊이 (조건 평가 순서)'}</h4>
                     <YPick
-                      side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매수` : '매수'}
+                      side={sideKind ? `${SIDE_STRATEGY_KO[sideKind]} 매수` : '매수'}
                       rows={buyRows}
                       shown={shownRows.length}
                       hidden={hiddenKeys}
@@ -1466,11 +1544,11 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                 </section>
                 <section ref={secSell} className="tl-chart-sec">
                   <div className="chart-head">
-                    <h4>④ {sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도 평가 · 보유 점검 · 청산 (봇 기록)` : '규칙 매매 매도 평가 (보유 중 발동/보류)'}</h4>
+                    <h4>④ {sideKind ? `${SIDE_STRATEGY_KO[sideKind]} 매도 평가 · 보유 점검 · 청산 (봇 기록)` : '규칙 매매 매도 평가 (보유 중 발동/보류)'}</h4>
                     {sellHead}
                     {sideKind && holder.paper.includes(sideKind) && !paperOpen && !sideTl?.holding && <span className="muted small">가상 보유 중 (봇 기록)</span>}
                     <YPick
-                      side={sideKind ? `${TRADE_STRATEGY_KO[sideKind]} 매도` : '매도'}
+                      side={sideKind ? `${SIDE_STRATEGY_KO[sideKind]} 매도` : '매도'}
                       rows={sellRows}
                       shown={shownSellRows.length}
                       hidden={sellHiddenKeys}
@@ -1499,7 +1577,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                   <div className="chart-sell" style={{ height: sellH }}>
                     {sellPts.length === 0 && trades.length === 0 ? (
                       <div className="empty small">
-                        {sideKind ? `이 종목의 ${TRADE_STRATEGY_KO[sideKind]} 보유 / 청산 기록이 없습니다.` : '오늘 이 종목의 규칙 매매 매도 평가 로그가 없습니다.'}
+                        {sideKind ? `이 종목의 ${SIDE_STRATEGY_KO[sideKind]} 보유 / 청산 기록이 없습니다.` : '오늘 이 종목의 규칙 매매 매도 평가 로그가 없습니다.'}
                         {otherHolder ? ` 보유분은 ${TRADE_STRATEGY_KO[otherHolder]} 매수분이라 ${TRADE_STRATEGY_KO[otherHolder]} 탭에 매도 평가가 있습니다.` : ''}
                       </div>
                     ) : (

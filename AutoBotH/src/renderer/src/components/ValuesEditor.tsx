@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-24] type=fix - a str value the server stored in another form (r016 normalizes "09:30" -> "0930", EDGE_ENTRY_*) shows the
+ *   stored form at once (the draft becomes the accepted value) instead of waiting out the settle time
  * - [2026-12-18] type=feat - EditItem.doc: what the key is (r001 source comment, `schema`), shown under the key (user 2026-12-18)
  * - [2026-12-09] type=feat - EditItem.readonlyNote: a read-only row says where the key is changed (설정 > 고급: the control tab keys)
  * - [2026-11-05] type=feat - r001 value editor (guide 2.2): one row per key - key + base/saved override + "미적용" mark, a widget
@@ -133,6 +135,8 @@ export function useValueEditing(items: EditItem[]) {
       const rejected = r.data?.rejected || {};
       const at = Date.now();
       setSettling((s) => ({ ...s, ...Object.fromEntries(accepted.map((k) => [k, at])) }));
+      const normalized = Object.entries(r.data?.accepted || {}).filter(([k, v]) => typeof v === 'string' && v !== changes[k]);
+      if (normalized.length) setDrafts((d) => ({ ...d, ...Object.fromEntries(normalized) }) as Record<string, Draft>);
       setClearing((c) => Object.fromEntries(Object.entries(c).filter(([k]) => !accepted.includes(k))) as Record<string, true>);
       setServerErrors(rejected);
       if (accepted.length) bumpHistory();

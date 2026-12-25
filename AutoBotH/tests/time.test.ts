@@ -1,4 +1,4 @@
-﻿/*
+/*
  * Update log
  * - [2026-11-16] type=test - tradingSessionRange (timeline axis = whole trading session of the day: NXT 08:00-20:00, KRX 09:00-15:30)
  * - [2026-11-19] type=test - KRX only: 09:00-20:00 (KRX after-hours market)

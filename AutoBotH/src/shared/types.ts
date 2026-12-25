@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-15] type=feat - SymbolSummary.assumedSells: the "주문번호 없는 봇 매도 N주 - 체결된 것으로 보고 봇 몫 a->b" ledger lines (id per line)
  * - [2026-11-05] type=feat - Settings: SSH proxy fields proxyType/proxyCommand/proxyHost/proxyPort/proxyUser + proxySecret/hasProxySecret (same options as TermH)
  * - [2026-11-05] type=feat - Remote control: Condition.values_meta (editable/type/base/override/pending per value, from
  *   `r016_control.py conditions`) and ConditionsDoc.overrides / override_errors / overrides_file
@@ -157,6 +158,9 @@ export interface SymbolSummary {
   evalCount: number;
   /** [2026-11-27] what the side strategies (Edge AI / VWAP) wrote about the symbol today, per strategy (shared/methodBoard) */
   side?: Partial<Record<'edge' | 'vwap', import('./methodBoard').SideSymSummary>>;
+  /** [2026-12-15] r003 took a bot sell that got no usable answer as filled ("[BOT LEDGER] 주문번호 없는 봇 매도 5주 - 체결된 것으로
+   *  보고 봇 몫 5->0"): if it never reached the broker, those shares are left without the bot's stop loss / time exit (012750 12-15) */
+  assumedSells?: { id: number; ts: number; qty: number; from: number; to: number }[];
 }
 
 export interface NodeStat {

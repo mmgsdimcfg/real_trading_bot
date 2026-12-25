@@ -8,6 +8,15 @@ import { describe, expect, it } from 'vitest';
 import { reasonKo, reasonTokenKo } from '../src/shared/reasonKo';
 
 describe('reasonKo', () => {
+  it('rule-60t: an unknown cross time / no full average (P2-1 option A)', () => {
+    expect(reasonKo('TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_CROSS_TIME_UNKNOWN@t60')).toBe(
+      '60틱봉 MA5 > MA20 골든크로스 시각 모름 (전일 봉 부족 · 무효봉) - 매수 안 함',
+    );
+    expect(reasonKo('TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_MISSING|TICK60_MA5_NOT_ABOVE_MA20@t60')).toBe(
+      '60틱봉 MA5/MA20 값 없음 (봉 20개 미만 · 무효봉) · 60틱 MA5가 MA20 아래',
+    );
+  });
+
   it('translates triple-cross rejections token by token', () => {
     expect(reasonKo('TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_NOT_ABOVE|TICK60_MA5_NOT_ABOVE_MA20|TICK120_MA5_NOT_ABOVE_MA20')).toBe(
       '1분봉 MA5가 MA20 아래 · 60틱 MA5가 MA20 아래 · 120틱 MA5가 MA20 아래',

@@ -1,6 +1,3 @@
-// Update log
-// - [2026-12-08] type=test (column order: validColOrder / moveColIndex)
-
 import { describe, expect, it } from 'vitest';
 import { COL_MAX, COL_MIN, moveColIndex, validColOrder, validColWidths } from '../src/renderer/src/components/useColWidths';
 
@@ -18,8 +15,7 @@ describe('validColWidths', () => {
   });
 });
 
-// [2026-12-08] (user) column order: a stored order must be a permutation; moving keeps the rest in place
-
+// [2026-12-25] AutoBotH tests the AutoBotHtsH copy does not have (kept when the method screens were synced)
 describe('column order', () => {
   it('accepts only a permutation of 0..n-1', () => {
     expect(validColOrder([2, 0, 1], 3)).toEqual([2, 0, 1]);

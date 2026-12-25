@@ -1,5 +1,9 @@
 /*
  * Update log
+ * - [2026-12-25] type=feat - (user 2026-12-25: AutoBotH 매매 방식 = AutoBotHtsH) the AutoBotHtsH botMain changes since 12-13: SSH settings
+ *   saved while connected mark the open link stale (writes refused until a reconnect, Codex 39th-42nd re-review), day:open / checkDate
+ *   compare the host's session id, paper books vrm / edge_1m (paperPrefixOf), 'market:tickBars' + tickWarm (the app's r009 tick
+ *   feed, also the timeline / chart tab tick bars). Not taken: the HtsH bot alerts hook, rebound watcher (vwapTrail, edgeProbNow)
  * - [2026-12-13] type=fix - (Codex 16th re-review) keep-awake follows every control state sent (status and running values alike),
  *   so running values that arrive after the status switch it without waiting for the next status
  * - [2026-12-13] type=fix - (Codex 15th re-review) keep-awake and the scheduler read the bot through control.botRunning()
@@ -55,7 +59,7 @@
 import { DayEngine } from '../shared/engine';
 import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, shell } from 'electron';
-import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf } from '../shared/paper';
+import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperPrefixOf } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -77,7 +81,7 @@ import { createScheduler, type SchedState } from './scheduler';
 import { createSharedSched } from './sharedSched';
 import { PriceService } from './prices';
 import { PriceFileCache, prunePriceCache } from './priceCache';
-import type { MarketQuote, PriceRequest, PriceResponse } from '../shared/price';
+import type { MarketQuote, PriceRequest, PriceResponse, ServerBars } from '../shared/price';
 import { CHART_CACHE_MS, dayRollTarget, localYmd, quoteCacheMs, nxtSessionOn, resolveSessionOpen, statusPollMs, writerName, type ControlState, type R016Status } from '../shared/control';
 import { botRunningOf } from '../shared/strategy';
 import { LocalDirSource, RemoteDaySource, cacheDirFor, cachedDates, pruneCache } from './sources';
@@ -129,7 +133,17 @@ const localClient = R016Client.local(
 // stored target, or this PC's paths - JSON of the parts, no two different targets can spell the same text [Codex review]
 // (Codex 32nd re-review) the target the SSH session really connected to (not the stored one) + remote root / Python; this PC's
 // resolved paths
-remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target);
+/** (Codex 39th / 40th re-review) the open SSH link goes to the target of the current settings */
+function sshTargetOkNow(): boolean {
+  return ssh.target === sshTarget({ ...getSettings(), proxy: getProxyConfig() });
+}
+// (Codex 40th re-review) an open link whose target is not the one the current settings ask for (SSH settings saved while connected)
+// is another connection: every write pinned to / guard checked against the old one is refused, the other-host checks read again
+remoteClient.session = () => sshSessionId(ssh.sessionSeq, ssh.target) + (ssh.target && !sshTargetOkNow() ? '|stale' : '');
+/** (Codex 41st re-review) the text a change is refused with while the open link is not the one the settings ask for */
+const STALE_LINK = 'SSH 설정이 바뀌었습니다 - 다시 연결한 뒤 실행하세요 (명령 안 보냄, 표시는 연결된 이전 호스트 기준).';
+// (Codex 41st re-review) a write decided after the save pins the same '|stale' id: refused here until a reconnect (stop still goes)
+remoteClient.writeBlock = () => (ssh.target && !sshTargetOkNow() ? STALE_LINK : null);
 // (Codex 38th re-review) + the connect / disconnect request number: a write queued before a disconnect / reconnect on the same paths
 // is not sent after it (the SSH session number does this for the remote client)
 localClient.session = () => `${connGen}|${localSessionId()}`;
@@ -171,10 +185,7 @@ const peer = createPeer({
   connectSsh: () => connectSsh(),
   remoteConfigured: () => !!getSettings().host,
   // (Codex 39th re-review) the open SSH link is the one the current settings ask for
-  sshTargetOk: () => {
-    const s = getSettings();
-    return ssh.target === sshTarget({ ...s, proxy: getProxyConfig() });
-  },
+  sshTargetOk: () => sshTargetOkNow(),
   localProblem: () => localProblem(),
   remoteClient,
   localClient,
@@ -412,11 +423,12 @@ async function checkDate(force = false): Promise<boolean> {
   // (Codex 39th re-review) the connection / day this check was made for: an answer after a disconnect / reconnect / day change is dropped
   const myConn = connGen;
   const cur0 = session;
+  const hostAt = activeClient().sessionId(); // (Codex 40th re-review) + an automatic SSH reconnect in between
   try {
     lastDateCheck = Date.now();
     const prev = status.serverDate;
     const d = await serverDate();
-    if (myConn !== connGen || session !== cur0) return false;
+    if (myConn !== connGen || session !== cur0 || activeClient().sessionId() !== hostAt) return false;
     if (d !== prev) setStatus({ serverDate: d });
     const cur = session;
     // a folder opened by hand (openLocal) is not a day of this host - never moved
@@ -589,6 +601,10 @@ ipcMain.handle('settings:save', (_e, s: Settings) => {
   try {
     const settings = saveSettings(s);
     void applyFunnelOpen();
+    // (Codex 41st re-review) still on the old SSH target: say so (the screens show the old host until a reconnect)
+    if (mode === 'remote' && ssh.connected && ssh.target && !sshTargetOkNow()) setStatus({ message: STALE_LINK });
+    // (Codex 42nd re-review) saved back to the open link's target: writes go again, the note goes
+    else if (status.message === STALE_LINK) setStatus({ message: undefined });
     return { ok: true, settings };
   } catch (err) {
     return { ok: false, error: errMsg(err) };
@@ -647,16 +663,22 @@ ipcMain.handle('conn:disconnect', () => {
 ipcMain.handle('day:open', async (_e, ymd: string, replay?: boolean) => {
   if (!/^\d{8}$/.test(ymd)) return { ok: false, error: '날짜 형식 오류' };
   // [2026-11-12] today is asked again here: with a stale host date the new day opened as a past day (no polling)
+  // (Codex 39th / 40th re-review) a date answered - or failed - for a connection that is gone opens nothing: the request number and
+  // the host's connection (SSH session number of an automatic reconnect too) are checked where both paths meet
+  const myConn = connGen;
+  const hostAt = activeClient().sessionId();
+  let d: string | null = null;
   if (files.connected) {
-    const myConn = connGen; // (Codex 39th re-review) a date answered for a connection that is gone opens nothing
     try {
-      const d = await serverDate();
-      if (myConn !== connGen) return { ok: false, error: '연결이 바뀌어 날짜를 열지 않았습니다. 다시 선택하세요.' };
-      lastDateCheck = Date.now();
-      if (d !== status.serverDate) setStatus({ serverDate: d });
+      d = await serverDate();
     } catch {
       /* keep the last known date */
     }
+  }
+  if (myConn !== connGen || activeClient().sessionId() !== hostAt) return { ok: false, error: '연결이 바뀌어 날짜를 열지 않았습니다. 다시 선택하세요.' };
+  if (d !== null) {
+    lastDateCheck = Date.now();
+    if (d !== status.serverDate) setStatus({ serverDate: d });
   }
   // [2026-11-27] replay = true: today is opened like a past day (read once, whole day -> the replay bar works on it)
   const live = files.connected && ymd === (status.serverDate || '') && !replay;
@@ -712,7 +734,9 @@ ipcMain.handle('paper:get', async (_e, date: string, book?: string) => {
   if (!files.connected) return { ok: false, trades: [], error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;
   try {
-    const text = await pricesFor(mode).paperLog(String(date), PAPER_BOOK_PREFIX[paperBookOf(book)]);
+    // [2026-12-20] book 'vrm' = the VWAP 회복 모멘텀 paper book (r038), asked by the timeline
+    // [2026-12-25] (dual-basis step 3) book 'edge_1m' = the 1-minute Edge AI book (edge_only_1m)
+    const text = await pricesFor(mode).paperLog(String(date), paperPrefixOf(book));
     if (g !== hostGen) return { ok: false, trades: [], error: '실행 위치가 바뀌었습니다.' };
     return { ok: true, trades: text ? parsePaperLines(text) : [] };
   } catch (e) {
@@ -724,7 +748,7 @@ ipcMain.handle('paper:status', async (_e, date: string, book?: string) => {
   if (!files.connected) return { ok: false, status: null, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;
   try {
-    const text = await pricesFor(mode).paperStatus(String(date), PAPER_BOOK_PREFIX[paperBookOf(book)]);
+    const text = await pricesFor(mode).paperStatus(String(date), paperPrefixOf(book === 'vrm' ? 'edge' : book));
     if (g !== hostGen) return { ok: false, status: null, error: '실행 위치가 바뀌었습니다.' };
     return { ok: true, status: text ? parsePaperStatus(text) : null };
   } catch (e) {
@@ -989,6 +1013,92 @@ async function fetchQuote(code: string, g: number): Promise<QuoteAnswer> {
     return { ok: false, error: errMsg(e) };
   }
 }
+// [2026-12-22] (HtsH chart window tick mode, user 2026-12-22) the bot's N-tick bars of today's g011 tick file: r016 `bars --kind
+// tick` (r017 -> r009, the bars the bot judges; read-only, no KIS call). since = only the bars from that bar time on (a refresh).
+// noFile = the host has no tick file of the code / day (not among the collector's 40) - the window keeps its KIS trade path
+ipcMain.handle('market:tickBars', async (_e, req: { code?: unknown; date?: unknown; ticks?: unknown; since?: unknown }) => {
+  if (!files.connected) return { ok: false, offline: true, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
+  const code = String(req?.code ?? '');
+  const date = String(req?.date ?? '');
+  const ticks = Number(req?.ticks);
+  const since = req?.since == null || req.since === '' ? '' : String(req.since);
+  if (!/^[0-9A-Z]{6}$/.test(code) || !/^\d{8}$/.test(date)) return { ok: false, error: '날짜/종목 코드 형식 오류' };
+  if (!Number.isInteger(ticks) || ticks < 1 || ticks > 1000) return { ok: false, error: '틱 수 형식 오류' };
+  if (since && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(since)) return { ok: false, error: '시각 형식 오류' };
+  const g = hostGen;
+  const client = activeClient();
+  const sid = client.sessionId(); // (Codex 2 P1) the SSH session (number + target) / local paths - another SSH target in one mode
+  // [2026-12-24] the app's own r009 builder over the tick file first (same bars as r017, tests/bot/r009Ticks.test.ts)
+  const feedMode = mode;
+  try {
+    const fb = await pricesFor(feedMode).tickFeed.bars(date, code, ticks);
+    if (g !== hostGen || activeClient() !== client || client.sessionId() !== sid) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
+    if (fb.ok) {
+      const cut = since ? kstIsoMs(since) : -Infinity;
+      const rows = fb.bars.filter((b) => b.t >= cut).map((b) => [kstIso(b.t), b.o, b.h, b.l, b.c, b.v, kstIso(b.t2 ?? b.t), b.bad ? 1 : 0]);
+      const data = { ok: true, kind: 'tick', code, date, source: 'app r009', ticks, columns: ['t', 'o', 'h', 'l', 'c', 'v', 't2', 'bad'], bars: rows, count: rows.length };
+      return { ok: true, data, gen: `app:${feedMode}:${g}:${sid}:${fb.gen}` };
+    }
+    if (fb.noFile) return { ok: false, error: 'tick collector file not found', noFile: true };
+  } catch {
+    /* the feed failed: the host's r016 below */
+  }
+  try {
+    const args = ['bars', '--kind', 'tick', '--ticks', String(ticks), '--code', code, '--date', date, ...(since ? ['--since-ts', since] : [])];
+    // the market-data lane is serial (bot charts / quotes too): queue + run end 30 s after the ask (the window asks again).
+    // Not pinned (a pinned call is refused while SSH settings wait for a reconnect): the session is compared after the run
+    const r = await client.run<ServerBars>(args, { timeoutMs: 30000, deadline: Date.now() + 30000 });
+    if (g !== hostGen || activeClient() !== client || client.sessionId() !== sid) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
+    // gen: where the answer came from - (Codex 1 P1) the run mode, (Codex 2 P1) the connection + r017 src_gen (a new one when the
+    // host rebuilt the bars from the first print: file replaced / shrunk / rewritten). The window reloads the day when it changes
+    if (r.ok && r.data?.ok) {
+      const srcGen = (r.data as ServerBars & { src_gen?: unknown }).src_gen;
+      return { ok: true, data: r.data, gen: `${mode}:${g}:${sid}:${srcGen == null ? '' : String(srcGen)}` };
+    }
+    const error = r.data?.error || r.error || 'bars 실패';
+    return { ok: false, error, noFile: /tick collector|invalid choice/.test(`${error} ${r.stderr || ''}`) };
+  } catch (e) {
+    return { ok: false, error: errMsg(e) };
+  }
+});
+const KST_MS = 9 * 3600000;
+/** epoch ms -> "YYYY-MM-DDTHH:MM:SS" KST (r017 bar times) */
+const kstIso = (t: number) => new Date(t + KST_MS).toISOString().slice(0, 19);
+/** "YYYY-MM-DDTHH:MM:SS" KST -> epoch ms (checked by the caller's pattern) */
+const kstIsoMs = (s: string) => Date.parse(`${s}Z`) - KST_MS;
+
+// [2026-12-24] background: today's tick files into the app's r009 builders (the hot tick sizes), so a chart switch finds them built
+const TICK_WARM_LIVE_MS = 5000;
+const TICK_WARM_REMOTE_MS = 10000;
+const TICK_WARM_IDLE_MS = 60000;
+let tickWarmGen = 0;
+function tickWarmMs(): number {
+  const d = new Date(Date.now() + KST_MS);
+  const dow = d.getUTCDay();
+  const hm = d.getUTCHours() * 60 + d.getUTCMinutes();
+  const open = dow > 0 && dow < 6 && hm >= 8 * 60 + 30 && hm < 15 * 60 + 40;
+  return !open ? TICK_WARM_IDLE_MS : mode === 'remote' ? TICK_WARM_REMOTE_MS : TICK_WARM_LIVE_MS;
+}
+function tickWarm(): void {
+  const my = ++tickWarmGen;
+  const next = () => {
+    if (my === tickWarmGen) setTimeout(tickWarm, tickWarmMs());
+  };
+  const day = status.serverDate;
+  if (!files.connected || !day || !windowVisible()) return next();
+  const g = hostGen;
+  const m = mode;
+  const client = activeClient();
+  const sid = client.sessionId();
+  const stopped = () =>
+    g !== hostGen || m !== mode || !files.connected || activeClient() !== client || client.sessionId() !== sid || !windowVisible();
+  void pricesFor(m)
+    .tickFeed.warm(day, stopped)
+    .catch(() => 0)
+    .finally(next);
+}
+setTimeout(tickWarm, 3000);
+
 ipcMain.handle('timeline:get', async (_e, code: string) => (session ? session.timeline(code) : { events: [], trades: [] }));
 ipcMain.handle('replay:cursor', async (_e, ts: number | null) => {
   const cur = session;
@@ -1108,6 +1218,7 @@ void app.whenReady().then(() => {
 app.on('will-quit', killAllProxyChildren);
 
 app.on('window-all-closed', () => {
+  tickWarmGen++; // [2026-12-24] no further tick-feed warm-up
   control.stopPolling();
   scheduler.stop();
   sharedSched.release();

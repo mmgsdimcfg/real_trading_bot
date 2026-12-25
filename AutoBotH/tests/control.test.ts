@@ -315,6 +315,22 @@ describe('value editor', () => {
     expect(pctHint('HYBRID_1MIN_TRIGGER_CANDLE_GAIN_MIN_PCT', -0.4)).toBe('= -0.4%');
     expect(pctHint('TRIPLE_CHASE_FROM_CROSS_MAX_PCT', 0.5)).toBe('= 0.5%');
     expect(pctHint('HARD_STOP_LOSS_PCT', 0.017)).toBe('= 1.70%');
+    // [2026-12-25] (user: "3.5 (350.00%)") percent keys the list missed
+    expect(pctHint('EDGE_ADAPTIVE_SL_MAX_PCT', 3.5)).toBe('= 3.5%');
+    expect(pctHint('RULE_ADAPTIVE_TP_SURGE_1_PCT', 3)).toBe('= 3%');
+    expect(pctHint('VWAP_ADAPTIVE_SL_MIN_PCT', 0.73)).toBe('= 0.73%');
+    expect(pctHint('EDGE_PAPER_EXIT_TP_PCT', 6)).toBe('= 6%');
+    expect(pctHint('EDGE_EXIT_SL_PCT', 2)).toBe('= 2%');
+    expect(pctHint('EDGE_CRASH_OPEN_SL_PCT', 1.5)).toBe('= 1.5%');
+    expect(pctHint('EDGE_MAX_TICK_PCT', 0.16)).toBe('= 0.16%');
+    expect(pctHint('RULE_SELECT_MAX_TICK_PCT', 0.13)).toBe('= 0.13%');
+    expect(pctHint('TICK_COST_SHADOW_MAX_PCT', 0.105)).toBe('= 0.105%');
+    expect(pctHint('MARKET_REGIME_RS_BYPASS_PCT', 0.5)).toBe('= 0.5%');
+    expect(pctHint('SWING_TP_PCT', 10)).toBe('= 10%');
+    // ratio keys of the same families stay x 100
+    expect(pctHint('EDGE_TP_PCT', 0.02)).toBe('= 2.00%');
+    expect(pctHint('MAX_BUY_RISE_SHADOW_PCT', 0.1)).toBe('= 10.00%');
+    expect(pctHint('AUTO_SELL_STOP_NET_PCT', 0.02)).toBe('= 2.00%');
   });
 
   it('history text', () => {
@@ -340,6 +356,351 @@ describe('watchlist rows', () => {
   });
   it('stdin body: one code,name per line, name optional', () => {
     expect(watchlistStdin([{ code: '005930', name: '삼성전자' }, { code: '000660', name: '' }])).toBe('005930,삼성전자\n000660\n');
+  });
+});
+
+describe('R016Client (mocked SSH exec)', () => {
+  const cfg = () => ({ remoteRoot: '/data/srv/autobot', pythonPath: '~/venv/bin/python', by: 'autoboth@hjcho' });
+
+  it('sends the quoted command, timeout and stdin', async () => {
+    const exec = vi.fn(async () => ({ out: j({ ok: true, count: 2, backup: 'b', path: 'p' }), err: '', code: 0 }));
+    const c = new R016Client(exec, cfg);
+    const r = await c.run(['watchlist', 'set', '--stdin'], { stdin: '005930,삼성전자\n000660\n' });
+    expect(r.ok).toBe(true);
+    expect(exec).toHaveBeenCalledWith(
+      `cd '/data/srv/autobot/real_trading_bot/AutoBot' && R016_BY='autoboth@hjcho' ~/'venv/bin/python' live_trading/r016_control.py 'watchlist' 'set' '--stdin'`,
+      30000,
+      '005930,삼성전자\n000660\n',
+      false, // [2026-12-13] fromCall: only reads with a deadline time the SSH channel wait
+    );
+  });
+
+  it('(connection pinning) a write queued across a session change is not sent; a read is; an explicit pin; the stop is always sent', async () => {
+    let release: (() => void) | null = null;
+    let sess = 's1';
+    const exec = vi.fn(async (cmd: string) => {
+      if (cmd.includes("'history'")) await new Promise<void>((res) => (release = res));
+      return { out: j({ ok: true }), err: '', code: 0 };
+    });
+    const c = new R016Client(exec, cfg);
+    c.session = () => sess;
+    const first = c.run(['history']);
+    const write = c.run(['set', 'X', '1']);           // pinned to s1 at the call
+    const read = c.run(['get', 'X']);                 // a read: not pinned
+    const stop = c.run(['stop']);                     // the r003 stop: not pinned
+    await Promise.resolve();
+    sess = 's2';                                      // reconnect while the write waits in the queue
+    release!();
+    await first;
+    const w = await write;
+    expect(w.ok).toBe(false);
+    expect(w.error).toBe(SESSION_CHANGED);
+    expect((await read).ok).toBe(true);
+    expect((await stop).ok).toBe(true);
+    const sent = exec.mock.calls.map((a) => String(a[0]));
+    expect(sent.some((x) => x.includes("'set'"))).toBe(false);
+    expect(sent.some((x) => x.includes("'stop'"))).toBe(true);
+    // an explicit pin: the connection decided on before (a dialog), not the one at the call
+    expect((await c.run(['reset'], { pin: 's1' })).error).toBe(SESSION_CHANGED);
+    expect((await c.run(['reset'], { pin: 's2' })).ok).toBe(true);
+    expect(isR016Read(['watchlist', 'get'])).toBe(true);
+    expect(isR016Read(['watchlist', 'set', '--stdin'])).toBe(false);
+    expect(isR016Read(['collector', 'restart'])).toBe(false);
+  });
+
+  it('(Codex 39th re-review) the same local paths with a new connect number: a queued write is refused, a new one is sent; the place stays', async () => {
+    let release: (() => void) | null = null;
+    let gen = 1;
+    const exec = vi.fn(async (cmd: string) => {
+      if (cmd.includes("'history'")) await new Promise<void>((res) => (release = res));
+      return { out: j({ ok: true }), err: '', code: 0 };
+    });
+    const c = new R016Client(exec, cfg);
+    c.session = () => `${gen}|P`;
+    c.place = () => 'P';
+    const first = c.run(['history']);
+    const write = c.run(['set', 'X', '1']);
+    await Promise.resolve();
+    const place = c.placeId();
+    gen = 2; // disconnect + reconnect on the same paths
+    release!();
+    await first;
+    expect((await write).error).toBe(SESSION_CHANGED);
+    expect(c.placeId()).toBe(place);
+    expect((await c.run(['set', 'X', '2'])).ok).toBe(true);
+    const sent = exec.mock.calls.map((a) => String(a[0]));
+    expect(sent.filter((x) => x.includes("'set'")).length).toBe(1);
+  });
+
+  it('(Codex 41st re-review) writeBlock: a pinned write decided after the block is refused; reads and stop still go', async () => {
+    const exec = vi.fn(async () => ({ out: j({ ok: true }), err: '', code: 0 }));
+    const c = new R016Client(exec, cfg);
+    let stale = false;
+    c.session = () => 's1' + (stale ? '|stale' : '');
+    c.writeBlock = () => (stale ? 'STALE' : null);
+    stale = true; // SSH settings saved while connected: the same (stale) id is pinned at the call
+    const w = await c.run(['set', 'X', '1']);
+    expect(w.ok).toBe(false);
+    expect(w.error).toBe('STALE');
+    expect((await c.run(['get', 'X'])).ok).toBe(true);
+    expect((await c.run(['stop'])).ok).toBe(true);
+    const sent = exec.mock.calls.map((a) => String((a as unknown[])[0]));
+    expect(sent.some((x) => x.includes("'set'"))).toBe(false);
+    stale = false; // reconnected to the new target
+    expect((await c.run(['set', 'X', '1'])).ok).toBe(true);
+  });
+
+  it('runs calls one at a time (serial queue)', async () => {
+    let active = 0;
+    let maxActive = 0;
+    const order: string[] = [];
+    const exec = vi.fn(async (cmd: string) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 10));
+      order.push(cmd.split(' ').slice(-1)[0]);
+      active--;
+      return { out: '{"ok": true}', err: '', code: 0 };
+    });
+    const c = new R016Client(exec, cfg);
+    await Promise.all([c.run(['status']), c.run(['history']), c.run(['schema'])]);
+    expect(maxActive).toBe(1);
+    expect(order).toEqual(["'status'", "'history'", "'schema'"]);
+  });
+
+  it('a failed call does not block the queue; unsafe args never reach exec', async () => {
+    const exec = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('원격 명령 시간 초과 (30s)'))
+      .mockResolvedValueOnce({ out: '{"ok": true}', err: '', code: 0 });
+    const c = new R016Client(exec, cfg);
+    await expect(c.run(['status'])).rejects.toThrow('시간 초과');
+    expect((await c.run(['status'])).ok).toBe(true);
+    const bad = await c.run(['set', 'X="a;b"']);
+    expect(bad.ok).toBe(false);
+    expect(exec).toHaveBeenCalledTimes(2);
+  });
+
+  it('rc 2 rejection is returned, not retried', async () => {
+    const exec = vi.fn(async () => ({ out: j({ ok: false, accepted: {}, rejected: { X: 'unknown key' } }), err: '', code: 2 }));
+    const c = new R016Client(exec, cfg);
+    const r = await c.run(['set', 'X=1']);
+    expect(r.ok).toBe(false);
+    expect(r.rc).toBe(2);
+    expect(exec).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('server code folder and status poll interval (2026-11-07)', () => {
+  it('builds the monorepo server folder from the remote root', () => {
+    expect(serverCodeDir('/data/srv/autobot')).toBe('/data/srv/autobot/real_trading_bot/AutoBot');
+    expect(serverCodeDir('/data/srv/autobot//')).toBe('/data/srv/autobot/real_trading_bot/AutoBot');
+    expect(buildR016Command('/data/srv/autobot/', 'py', 'me', ['status'])).toContain("cd '/data/srv/autobot/real_trading_bot/AutoBot' && ");
+  });
+
+  it('polls status every 30 s by default, never below 15 s, 120 s when hidden', () => {
+    expect(statusPollMs(undefined, true)).toBe(30000);
+    expect(statusPollMs(0, true)).toBe(30000);
+    expect(statusPollMs(Number.NaN, true)).toBe(30000);
+    expect(statusPollMs(5, true)).toBe(15000);
+    expect(statusPollMs(45, true)).toBe(45000);
+    expect(statusPollMs(30, false)).toBe(120000);
+    expect(statusPollMs(300, false)).toBe(300000);
+  });
+});
+
+describe('chart reuse windows (2026-11-07)', () => {
+  it('formats KST regardless of the PC time zone', () => {
+    expect(kstNowIso(Date.UTC(2026, 10, 9, 0, 30, 5))).toBe('2026-11-09T09:30:05');
+  });
+  it('reuses quotes 8 s in market hours and 5 min outside', () => {
+    expect(quoteCacheMs('2026-11-09T09:30:05')).toBe(CHART_CACHE_MS.quoteLive);
+    expect(quoteCacheMs('2026-11-09T15:31:00')).toBe(CHART_CACHE_MS.quoteNxt); // NXT after-market
+    expect(quoteCacheMs('2026-11-09T08:27:00')).toBe(CHART_CACHE_MS.quoteNxt); // NXT pre-market
+    expect(quoteCacheMs('2026-11-09T20:00:00')).toBe(CHART_CACHE_MS.quoteIdle);
+    expect(quoteCacheMs('2026-11-09T07:59:00')).toBe(CHART_CACHE_MS.quoteIdle);
+    expect(quoteCacheMs('2026-11-08T10:00:00')).toBe(CHART_CACHE_MS.quoteIdle); // Sunday
+  });
+});
+
+describe('NXT session setting', () => {
+  // real output of `r016_control.py get ENABLE_NXT_SESSION` (2026-11-07, r003 stopped)
+  const out = {
+    values: { ENABLE_NXT_SESSION: { base: true, override: null, has_override: false, effective: true, running: null, pending: false } },
+    unknown: [],
+    applied_state_known: false,
+  };
+
+  it('parses r016 get', () => {
+    expect(parseNxt(out)).toEqual({ effective: true, running: null, base: true, has_override: false, pending: false });
+    expect(parseNxt({ values: {} })).toBeNull();
+    expect(parseNxt(null)).toBeNull();
+    expect(parseNxt({ values: { ENABLE_NXT_SESSION: { effective: 'yes' } } })).toBeNull();
+  });
+
+  it('auto funnel start follows the running value, then the stored one', () => {
+    const n = parseNxt(out)!;
+    expect(resolveSessionOpen(true, '09:00', n)).toBe('08:00');
+    expect(resolveSessionOpen(true, '09:00', { ...n, effective: false })).toBe('09:00');
+    // running r003 still uses NXT although the stored value is off (restart pending)
+    expect(resolveSessionOpen(true, '09:00', { ...n, effective: false, running: true, pending: true })).toBe('08:00');
+  });
+
+  it('manual time when auto is off or the server value is unknown', () => {
+    const n = parseNxt(out)!;
+    expect(resolveSessionOpen(false, '09:10', n)).toBe('09:10');
+    expect(resolveSessionOpen(true, '09:10', undefined)).toBe('09:10');
+    expect(resolveSessionOpen(false, 'abc', n)).toBe('09:00');
+  });
+});
+
+describe('dayRollTarget (host date check)', () => {
+  it('a live day follows the host date', () => {
+    expect(dayRollTarget('20261111', '20261112', '20261111', true)).toBe('20261112');
+    expect(dayRollTarget(undefined, '20261112', '20261111', true)).toBe('20261112');
+    expect(dayRollTarget('20261112', '20261112', '20261112', true)).toBeNull();
+  });
+
+  it('a day loaded once follows only when it was today until now', () => {
+    expect(dayRollTarget('20261111', '20261112', '20261111', false)).toBe('20261112');
+    // a past day picked by the user stays, also across midnight
+    expect(dayRollTarget('20261111', '20261112', '20261105', false)).toBeNull();
+    expect(dayRollTarget('20261112', '20261112', '20261111', false)).toBeNull();
+    expect(dayRollTarget(undefined, '20261112', '20261111', false)).toBeNull();
+  });
+
+  it('a malformed host date changes nothing', () => {
+    expect(dayRollTarget('20261111', '', '20261111', true)).toBeNull();
+  });
+});
+
+describe('NXT-only hours', () => {
+  it('weekdays 08:00-09:00 and 15:30-20:00', () => {
+    expect(isNxtOnlyHours('2026-11-12T07:59:00')).toBe(false);
+    expect(isNxtOnlyHours('2026-11-12T08:00:00')).toBe(true);
+    expect(isNxtOnlyHours('2026-11-12T08:59:00')).toBe(true);
+    expect(isNxtOnlyHours('2026-11-12T09:00:00')).toBe(false); // KRX open: isMarketHours
+    expect(isMarketHours('2026-11-12T09:00:00')).toBe(true);
+    expect(isNxtOnlyHours('2026-11-12T15:30:00')).toBe(true);
+    expect(isNxtOnlyHours('2026-11-12T20:00:00')).toBe(false);
+    expect(isNxtOnlyHours('2026-11-14T08:30:00')).toBe(false); // Saturday
+    expect(isNxtOnlyHours(undefined)).toBe(false);
+  });
+});
+
+// [2026-11-16] 수집기 tab helpers
+describe('tick collector helpers', () => {
+  it('parseTickCodes pads, upper-cases, dedups and reports bad tokens', () => {
+    expect(parseTickCodes('005930, 660;7660\n005930 0001a0 1234567 x-1')).toEqual({ codes: ['005930', '000660', '007660', '0001A0'], bad: ['1234567', 'x-1'] });
+    expect(parseTickCodes('  ')).toEqual({ codes: [], bad: [] });
+  });
+  it('fmtBytes', () => {
+    expect([fmtBytes(512), fmtBytes(2048), fmtBytes(79361919), fmtBytes(5.2 * 1024 ** 3), fmtBytes(null)]).toEqual(['512 B', '2 KB', '76 MB', '5.2 GB', '-']);
+  });
+});
+
+describe('dailyLossGauge', () => {
+  it('computes levels and effective PnL with/without unrealized loss', async () => {
+    const { dailyLossGauge } = await import('../src/shared/control');
+    expect(dailyLossGauge({ realizedKrw: -50_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: false }).level).toBe('off');
+    expect(dailyLossGauge({ realizedKrw: 10_000, unrealizedKrw: -20_000, includeUnrealized: false, limitKrw: 100_000, enabled: true })).toMatchObject({ effectivePnlKrw: 10_000, lossUsedKrw: 0, level: 'ok' });
+    expect(dailyLossGauge({ realizedKrw: -40_000, unrealizedKrw: -25_000, includeUnrealized: true, limitKrw: 100_000, enabled: true })).toMatchObject({ lossUsedKrw: 65_000, pct: 65, level: 'warn' });
+    expect(dailyLossGauge({ realizedKrw: -90_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: true }).level).toBe('danger');
+    expect(dailyLossGauge({ realizedKrw: -110_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: true })).toMatchObject({ ratio: 1, remainingKrw: 0, level: 'breached' });
+  });
+});
+
+// [2026-12-25] AutoBotH tests the AutoBotHtsH copy does not have (kept when the method screens were synced)
+describe('value editor', () => {
+  const k = (key: string, type: SchemaKey['type'], base: unknown, extra: Partial<SchemaKey> = {}): SchemaKey => ({
+    key,
+    type,
+    base,
+    override: null,
+    has_override: false,
+    pending: false,
+    ...extra,
+  });
+
+  it('widget draft per type', () => {
+    expect(initialDraft(k('ENABLE_X', 'bool', true))).toBe(true);
+    expect(initialDraft(k('N', 'int', 3))).toBe('3');
+    expect(initialDraft(k('D', 'dict', { a: 'b' }))).toBe('{"a":"b"}');
+    expect(initialDraft(k('S', 'str', 'gate', { has_override: true, override: 'shadow' }))).toBe('shadow');
+  });
+
+  it('int rejects fractions and non-numbers, passes other JSON to the server', () => {
+    expect(parseDraft('int', '2')).toEqual({ ok: true, value: 2 });
+    expect(parseDraft('int', '1.5').ok).toBe(false);
+    expect(parseDraft('int', '2.0').ok).toBe(false);
+    expect(parseDraft('int', '"a"')).toEqual({ ok: true, value: 'a' });
+    expect(parseDraft('int', 'a').ok).toBe(false);
+    // `true` in an int field is not blocked by the app - the server rejects it (guide 6.3)
+    expect(parseDraft('int', 'true')).toEqual({ ok: true, value: true });
+  });
+
+  it('float accepts decimals', () => {
+    expect(parseDraft('float', '0.006')).toEqual({ ok: true, value: 0.006 });
+    expect(parseDraft('float', 'x').ok).toBe(false);
+  });
+
+  it('dict / list JSON errors block', () => {
+    expect(parseDraft('dict', '{"KOSPI":"069500"}')).toEqual({ ok: true, value: { KOSPI: '069500' } });
+    expect(parseDraft('dict', '{KOSPI:1}').ok).toBe(false);
+    expect(parseDraft('dict', '[1]').ok).toBe(false);
+    expect(parseDraft('list', '[60,120]')).toEqual({ ok: true, value: [60, 120] });
+    expect(parseDraft('list', '{"a":1}').ok).toBe(false);
+  });
+
+  it('str rejects quotes / semicolons / backticks', () => {
+    expect(parseDraft('str', 'shadow')).toEqual({ ok: true, value: 'shadow' });
+    expect(parseDraft('str', 'a;b').ok).toBe(false);
+    expect(parseDraft('str', 'a"b').ok).toBe(false);
+    expect(parseDraft('str', '`x`').ok).toBe(false);
+  });
+
+  it('only changed keys go into set; input errors are reported separately', () => {
+    const items = [
+      k('ENABLE_PROFIT_LOCK', 'bool', true),
+      k('PROFIT_LOCK_GIVEBACK_PCT', 'float', 0.004),
+      k('MARKET_REGIME_MA_FAST', 'int', 5),
+      k('MARKET_REGIME_ETF', 'dict', { KOSPI: '069500' }),
+      k('EDGE_AI_MODE', 'str', 'gate'),
+      { ...k('EDGE_AI_DIR', 'str', '/x'), editable: false },
+    ];
+    const drafts = {
+      ENABLE_PROFIT_LOCK: false,
+      PROFIT_LOCK_GIVEBACK_PCT: '0.004', // unchanged
+      MARKET_REGIME_MA_FAST: 'a', // blocked
+      MARKET_REGIME_ETF: '{"KOSPI": "069500"}', // same value, different spacing
+      EDGE_AI_MODE: 'shadow',
+      EDGE_AI_DIR: '/y', // read-only, ignored
+    };
+    const c = collectChanges(items, drafts);
+    expect(c.changes).toEqual({ ENABLE_PROFIT_LOCK: false, EDGE_AI_MODE: 'shadow' });
+    expect(Object.keys(c.errors)).toEqual(['MARKET_REGIME_MA_FAST']);
+    expect(setArgs(c.changes)).toEqual(['ENABLE_PROFIT_LOCK=false', 'EDGE_AI_MODE="shadow"']);
+  });
+
+  it('going back to the saved value is not a change; override counts as the saved value', () => {
+    const it = k('X', 'int', 5, { has_override: true, override: 7 });
+    expect(collectChanges([it], { X: '7' }).changes).toEqual({});
+    expect(collectChanges([it], { X: '5' }).changes).toEqual({ X: 5 });
+  });
+
+  it('percent hint', () => {
+    expect(pctHint('PROFIT_LOCK_GIVEBACK_PCT', 0.004)).toBe('= 0.40%');
+    expect(pctHint('MAX_OPEN_POSITIONS', 2)).toBe('');
+    // [2026-11-16] percent-unit keys are not multiplied (0.5 = 0.5 %, -0.4 = -0.4 %)
+    expect(pctHint('GC_VOLATILITY_MIN_ATR_1MIN_PCT', 0.5)).toBe('= 0.5%');
+    expect(pctHint('HYBRID_1MIN_TRIGGER_CANDLE_GAIN_MIN_PCT', -0.4)).toBe('= -0.4%');
+    expect(pctHint('TRIPLE_CHASE_FROM_CROSS_MAX_PCT', 0.5)).toBe('= 0.5%');
+    expect(pctHint('HARD_STOP_LOSS_PCT', 0.017)).toBe('= 1.70%');
+  });
+
+  it('history text', () => {
+    expect(historyText({ ts: '', by: '', action: 'set', changes: { ENABLE_PROFIT_LOCK: { from: true, to: false } } })).toBe('ENABLE_PROFIT_LOCK true->false');
+    expect(historyText({ ts: '', by: '', action: 'watchlist', changes: { codes: ['1', '2'], backup: null } })).toBe('2종목, backup=null');
   });
 });
 
@@ -543,124 +904,5 @@ describe('collectorReasonKo', () => {
     expect(collectorReasonKo('g011 tick collector is not running')).toBe('틱 수집기가 실행 중이 아닙니다');
     expect(collectorReasonKo('SSH 연결 실패')).toBe('SSH 연결 실패');
     expect(collectorReasonKo(undefined)).toBe('');
-  });
-});
-
-describe('server code folder and status poll interval (2026-11-07)', () => {
-  it('builds the monorepo server folder from the remote root', () => {
-    expect(serverCodeDir('/data/srv/autobot')).toBe('/data/srv/autobot/real_trading_bot/AutoBot');
-    expect(serverCodeDir('/data/srv/autobot//')).toBe('/data/srv/autobot/real_trading_bot/AutoBot');
-    expect(buildR016Command('/data/srv/autobot/', 'py', 'me', ['status'])).toContain("cd '/data/srv/autobot/real_trading_bot/AutoBot' && ");
-  });
-
-  it('polls status every 30 s by default, never below 15 s, 120 s when hidden', () => {
-    expect(statusPollMs(undefined, true)).toBe(30000);
-    expect(statusPollMs(0, true)).toBe(30000);
-    expect(statusPollMs(Number.NaN, true)).toBe(30000);
-    expect(statusPollMs(5, true)).toBe(15000);
-    expect(statusPollMs(45, true)).toBe(45000);
-    expect(statusPollMs(30, false)).toBe(120000);
-    expect(statusPollMs(300, false)).toBe(300000);
-  });
-});
-
-describe('chart reuse windows (2026-11-07)', () => {
-  it('formats KST regardless of the PC time zone', () => {
-    expect(kstNowIso(Date.UTC(2026, 10, 9, 0, 30, 5))).toBe('2026-11-09T09:30:05');
-  });
-  it('reuses quotes 8 s in market hours and 5 min outside', () => {
-    expect(quoteCacheMs('2026-11-09T09:30:05')).toBe(CHART_CACHE_MS.quoteLive);
-    expect(quoteCacheMs('2026-11-09T15:31:00')).toBe(CHART_CACHE_MS.quoteNxt); // NXT after-market
-    expect(quoteCacheMs('2026-11-09T08:27:00')).toBe(CHART_CACHE_MS.quoteNxt); // NXT pre-market
-    expect(quoteCacheMs('2026-11-09T20:00:00')).toBe(CHART_CACHE_MS.quoteIdle);
-    expect(quoteCacheMs('2026-11-09T07:59:00')).toBe(CHART_CACHE_MS.quoteIdle);
-    expect(quoteCacheMs('2026-11-08T10:00:00')).toBe(CHART_CACHE_MS.quoteIdle); // Sunday
-  });
-});
-
-describe('NXT session setting', () => {
-  // real output of `r016_control.py get ENABLE_NXT_SESSION` (2026-11-07, r003 stopped)
-  const out = {
-    values: { ENABLE_NXT_SESSION: { base: true, override: null, has_override: false, effective: true, running: null, pending: false } },
-    unknown: [],
-    applied_state_known: false,
-  };
-
-  it('parses r016 get', () => {
-    expect(parseNxt(out)).toEqual({ effective: true, running: null, base: true, has_override: false, pending: false });
-    expect(parseNxt({ values: {} })).toBeNull();
-    expect(parseNxt(null)).toBeNull();
-    expect(parseNxt({ values: { ENABLE_NXT_SESSION: { effective: 'yes' } } })).toBeNull();
-  });
-
-  it('auto funnel start follows the running value, then the stored one', () => {
-    const n = parseNxt(out)!;
-    expect(resolveSessionOpen(true, '09:00', n)).toBe('08:00');
-    expect(resolveSessionOpen(true, '09:00', { ...n, effective: false })).toBe('09:00');
-    // running r003 still uses NXT although the stored value is off (restart pending)
-    expect(resolveSessionOpen(true, '09:00', { ...n, effective: false, running: true, pending: true })).toBe('08:00');
-  });
-
-  it('manual time when auto is off or the server value is unknown', () => {
-    const n = parseNxt(out)!;
-    expect(resolveSessionOpen(false, '09:10', n)).toBe('09:10');
-    expect(resolveSessionOpen(true, '09:10', undefined)).toBe('09:10');
-    expect(resolveSessionOpen(false, 'abc', n)).toBe('09:00');
-  });
-});
-
-describe('dayRollTarget (host date check)', () => {
-  it('a live day follows the host date', () => {
-    expect(dayRollTarget('20261111', '20261112', '20261111', true)).toBe('20261112');
-    expect(dayRollTarget(undefined, '20261112', '20261111', true)).toBe('20261112');
-    expect(dayRollTarget('20261112', '20261112', '20261112', true)).toBeNull();
-  });
-
-  it('a day loaded once follows only when it was today until now', () => {
-    expect(dayRollTarget('20261111', '20261112', '20261111', false)).toBe('20261112');
-    // a past day picked by the user stays, also across midnight
-    expect(dayRollTarget('20261111', '20261112', '20261105', false)).toBeNull();
-    expect(dayRollTarget('20261112', '20261112', '20261111', false)).toBeNull();
-    expect(dayRollTarget(undefined, '20261112', '20261111', false)).toBeNull();
-  });
-
-  it('a malformed host date changes nothing', () => {
-    expect(dayRollTarget('20261111', '', '20261111', true)).toBeNull();
-  });
-});
-
-describe('NXT-only hours', () => {
-  it('weekdays 08:00-09:00 and 15:30-20:00', () => {
-    expect(isNxtOnlyHours('2026-11-12T07:59:00')).toBe(false);
-    expect(isNxtOnlyHours('2026-11-12T08:00:00')).toBe(true);
-    expect(isNxtOnlyHours('2026-11-12T08:59:00')).toBe(true);
-    expect(isNxtOnlyHours('2026-11-12T09:00:00')).toBe(false); // KRX open: isMarketHours
-    expect(isMarketHours('2026-11-12T09:00:00')).toBe(true);
-    expect(isNxtOnlyHours('2026-11-12T15:30:00')).toBe(true);
-    expect(isNxtOnlyHours('2026-11-12T20:00:00')).toBe(false);
-    expect(isNxtOnlyHours('2026-11-14T08:30:00')).toBe(false); // Saturday
-    expect(isNxtOnlyHours(undefined)).toBe(false);
-  });
-});
-
-// [2026-11-16] 수집기 tab helpers
-describe('tick collector helpers', () => {
-  it('parseTickCodes pads, upper-cases, dedups and reports bad tokens', () => {
-    expect(parseTickCodes('005930, 660;7660\n005930 0001a0 1234567 x-1')).toEqual({ codes: ['005930', '000660', '007660', '0001A0'], bad: ['1234567', 'x-1'] });
-    expect(parseTickCodes('  ')).toEqual({ codes: [], bad: [] });
-  });
-  it('fmtBytes', () => {
-    expect([fmtBytes(512), fmtBytes(2048), fmtBytes(79361919), fmtBytes(5.2 * 1024 ** 3), fmtBytes(null)]).toEqual(['512 B', '2 KB', '76 MB', '5.2 GB', '-']);
-  });
-});
-
-describe('dailyLossGauge', () => {
-  it('computes levels and effective PnL with/without unrealized loss', async () => {
-    const { dailyLossGauge } = await import('../src/shared/control');
-    expect(dailyLossGauge({ realizedKrw: -50_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: false }).level).toBe('off');
-    expect(dailyLossGauge({ realizedKrw: 10_000, unrealizedKrw: -20_000, includeUnrealized: false, limitKrw: 100_000, enabled: true })).toMatchObject({ effectivePnlKrw: 10_000, lossUsedKrw: 0, level: 'ok' });
-    expect(dailyLossGauge({ realizedKrw: -40_000, unrealizedKrw: -25_000, includeUnrealized: true, limitKrw: 100_000, enabled: true })).toMatchObject({ lossUsedKrw: 65_000, pct: 65, level: 'warn' });
-    expect(dailyLossGauge({ realizedKrw: -90_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: true }).level).toBe('danger');
-    expect(dailyLossGauge({ realizedKrw: -110_000, unrealizedKrw: 0, includeUnrealized: true, limitKrw: 100_000, enabled: true })).toMatchObject({ ratio: 1, remainingKrw: 0, level: 'breached' });
   });
 });

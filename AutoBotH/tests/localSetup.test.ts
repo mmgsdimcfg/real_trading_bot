@@ -17,7 +17,7 @@ import { localManualNotices, localSetupPrereqs, type LocalEnvStatus } from '../s
 
 const temps: string[] = [];
 function makeTemp(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'autobot-localsetup-'));
+  const dir = mkdtempSync(join(tmpdir(), 'autobothtsh-localsetup-'));
   temps.push(dir);
   return dir;
 }

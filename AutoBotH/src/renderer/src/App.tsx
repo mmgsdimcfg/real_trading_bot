@@ -11,12 +11,16 @@
  *   highlight instead of rules between rows
  * - [2026-11-11] type=feat - ConfirmDialog mounted in the shell: app-styled confirmations asked by the main process
  * - [2026-11-11] type=feat - 보유 현황 tab (PositionsView) between 차트 and 매매 결과
+ * - [2026-12-25] type=feat - (user 2026-12-25) 매매 방식: "VRM 매매" after VWAP 매매 -> the method board's VRM view (methodTab 'vrm');
+ *   its badge = the timeline VRM tab's (useVrmBoard -> vrmBadge: 실제 / 가상 / 실제 · 매수 없음 / 꺼짐 / 확인 안 됨, tooltip = the card)
  */
 
 import { MethodView } from './views/MethodView';
-import { strategyModeKo, strategyModes, type TradeStrategy } from '../../shared/strategy';
+import { botRunningOf, strategyModeKo, strategyModes } from '../../shared/strategy';
+import { vrmBadge } from '../../shared/vrm';
+import { useVrmBoard } from './components/VrmBoardCard';
 import { useEffect, useState } from 'react';
-import { useStore, type Tab } from './store';
+import { useStore, type MethodTab, type Tab } from './store';
 import { StatusBar } from './components/StatusBar';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ReplayBar } from './components/ReplayBar';
@@ -105,9 +109,9 @@ const ICON: Record<Tab, JSX.Element> = {
 // Sidebar groups: 운영 (run the bot and its data jobs) / 분석 (look at the day) / 시스템
 // [2026-11-27] 매매 방식: one entry per trading method -> the method board (MethodView) on that method, with its mode. The two
 // rule-only views say so in their names (규칙 종목 보드 / 규칙 파이프라인) [user 2026-11-27, Codex review]
-const NAV: { group: string; tabs: [Tab, string, ('all' | TradeStrategy)?][] }[] = [
+const NAV: { group: string; tabs: [Tab, string, MethodTab?][] }[] = [
   { group: '운영', tabs: [['control', '제어'], ['jobs', '데이터 작업'], ['collector', '수집기']] },
-  { group: '매매 방식', tabs: [['method', '전체 현황', 'all'], ['method', '규칙 매매', 'rule'], ['method', 'Edge AI 매매', 'edge'], ['method', 'VWAP 매매', 'vwap']] },
+  { group: '매매 방식', tabs: [['method', '전체 현황', 'all'], ['method', '규칙 매매', 'rule'], ['method', 'Edge AI 매매', 'edge'], ['method', 'VWAP 매매', 'vwap'], ['method', 'VRM 매매', 'vrm']] },
   { group: '분석', tabs: [['board', '규칙 종목 보드'], ['pipeline', '규칙 파이프라인'], ['timeline', '타임라인'], ['chart', '차트'], ['chartIndex', '차트+지수'], ['positions', '보유 현황'], ['trades', '매매 결과'], ['paper', '가상 매매']] },
   { group: '시스템', tabs: [['settings', '설정·연결']] },
 ];
@@ -119,6 +123,8 @@ export function App() {
   const openMethod = useStore((s) => s.openMethod);
   const control = useStore((s) => s.control);
   const modes = strategyModes(control);
+  // [2026-12-25] the VRM entry's badge: the same reading as the timeline's VRM tab and the control tab's VRM card
+  const [vrmText, vrmTone, vrmTitle] = vrmBadge(useVrmBoard(control.vrm, botRunningOf(control)));
   // [2026-11-27] rule-trade settings window (control tab > 규칙 매매 > 세부 설정)
   const [ruleSettings, setRuleSettings] = useState(false);
   const [strategySettings, setStrategySettings] = useState<StrategyKind | null>(null);
@@ -155,7 +161,11 @@ export function App() {
                       {ICON[k]}
                     </svg>
                     {label}
-                    {m && m !== 'all' && <i className={`tl-mode nav-mode ${modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off'}`}>{strategyModeKo(modes[m]).replace(' 매매', '')}</i>}
+                    {m === 'vrm' ? (
+                      <i className={`tl-mode nav-mode ${vrmTone}`} title={vrmTitle}>{vrmText}</i>
+                    ) : (
+                      m && m !== 'all' && <i className={`tl-mode nav-mode ${modes[m].live ? 'live' : modes[m].paper ? 'paper' : 'off'}`}>{strategyModeKo(modes[m]).replace(' 매매', '')}</i>
+                    )}
                   </button>
                 );
               })}

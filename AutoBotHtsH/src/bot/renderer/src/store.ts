@@ -35,6 +35,8 @@
  *   started by initStore) keeps it fresh while another tab is open and the chart tab comes back on it
  * - [2026-11-19] type=feat - openChart(code): another tab (작업 탭 선별 결과) opens the chart tab on a symbol (chartRequest, taken
  *   once by ChartView); a watched symbol is also selected
+ * - [2026-12-25] type=feat - (user 2026-12-25: AutoBotH 사이드바에 VRM 매매) methodTab 'vrm' = the method board's VRM view (was a
+ *   state of MethodView only, so nothing outside could open it): the AutoBotH sidebar entry "VRM 매매" opens it with openMethod('vrm')
  * - [2026-11-20] type=feat - AutoBotHtsH: the tabs are windows of the combined app. setTab / openChart also call the handler set with
  *   setTabHandlers() (opens or focuses the bot window), and "is this tab on screen" asks it too (the snapshot refreshes the selected
  *   symbol's timeline while a timeline or pipeline window is open)
@@ -201,6 +203,9 @@ function loadFlag(key: string): boolean {
   }
 }
 
+/** [2026-12-25] what the method board (매매 방식 현황) shows: the overview, one method, or the VRM view */
+export type MethodTab = 'all' | TradeStrategy | 'vrm';
+
 export type Tab = 'control' | 'jobs' | 'collector' | 'method' | 'pipeline' | 'board' | 'timeline' | 'chart' | 'positions' | 'trades' | 'paper' | 'settings';
 
 /** [2026-11-20] AutoBotHtsH: open / focus the window of a tab, and whether one is open (default: the single-tab app) */
@@ -235,11 +240,12 @@ interface State {
   /** [2026-11-27] timeline method tab: 'auto' = follows what runs / what holds the symbol, else the user's choice (until restart) */
   timelineMethod: 'auto' | TradeStrategy;
   /** [2026-11-27] the method shown by the method board (매매 방식 현황) */
-  /** 'all' = the overview (five units, summary, every method per symbol) */
-  methodTab: 'all' | TradeStrategy;
-  setMethodTab: (m: 'all' | TradeStrategy) => void;
+  /** 'all' = the overview (five units, summary, every method per symbol); [2026-12-25] 'vrm' = the VWAP 회복 모멘텀 view (shown
+   *  while VRM runs, else the overview - as a method with nothing running) */
+  methodTab: MethodTab;
+  setMethodTab: (m: MethodTab) => void;
   /** open the method board on a method (or the overview) */
-  openMethod: (m: 'all' | TradeStrategy) => void;
+  openMethod: (m: MethodTab) => void;
   setTimelineMethod: (m: 'auto' | TradeStrategy) => void;
   control: ControlState;
   /** bumped after every write so the history table reloads */

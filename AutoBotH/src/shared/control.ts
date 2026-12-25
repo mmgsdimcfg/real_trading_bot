@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-25] type=fix - (user: "3.5 (350.00%)") PERCENT_UNIT_PCT + the rule / Edge AI adaptive exit steps, Edge AI extra / paper /
+ *   crash-open exits, the tick cost caps, MARKET_REGIME_RS_BYPASS_PCT and SWING_*_PCT (already in percent; pctHint display only)
  * - [2026-12-18] type=feat - SchemaKey.doc (the r001 source comment of the key), SchemaDoc.engine (`schema --all`: the adaptive exit
  *   engine fields with their description, per method the r001 dict key, stored overrides and effective values) (user 2026-12-18)
  * - [2026-12-13] type=fix - (Codex 19th re-review) stopOutcome: stopped only with proof (running false, the service readable and
@@ -199,7 +201,14 @@ export interface R016Status {
 /** [2026-12-13] r003_running.json "live_orders": the real side orders a run really started. vwap_refused: "" = on, "off" = the
  *  switches (VWAP live / VWAP trade / normal mode) were off, "config" = AUTO_SELL_MODE / limits / exit values, "dry_run",
  *  "fills_ledger" (none / broken) */
-export interface LiveOrders { edge?: boolean; vwap?: boolean; vwap_refused?: '' | 'off' | 'config' | 'dry_run' | 'fills_ledger' }
+export interface LiveOrders {
+  edge?: boolean;
+  vwap?: boolean;
+  vwap_refused?: '' | 'off' | 'config' | 'dry_run' | 'fills_ledger';
+  /** [2026-12-20] VWAP 회복 모멘텀 live orders (VWAP live book), the same refusal words */
+  vrm?: boolean;
+  vrm_refused?: '' | 'off' | 'config' | 'dry_run' | 'fills_ledger' | 'runner' | 'record';
+}
 
 export interface LastExit {
   /** host time, ISO seconds */
@@ -335,14 +344,41 @@ export interface WatchEntry {
   name: string;
 }
 
+/** [2026-12-25] (dual-basis-swing step 7) r016 selection.swing_open (r042 status_doc) - paper only, no orders */
+export interface SwingOpenDoc {
+  date: string | null;
+  status: string | null;
+  picks: { code: string; name?: string; price?: number; order?: number }[];
+  book: { code: string; name?: string; entry_day?: string; entry_price?: number; last_price?: number; last_day?: string;
+    days_held?: number; max_pct?: number; min_pct?: number; pct?: number | null; flags?: string[]; pick_order?: number }[];
+  closed_recent: Record<string, unknown>[];
+  summary: { n: number; wins?: number; avg_pct?: number | null; avg_net_pct?: number | null };
+  book_error?: string;
+}
+
 export interface WatchlistDoc {
   path: string;
   mtime: string | null;
   header: string[];
   codes: WatchEntry[];
   /** [2026-11-30] r016 `watchlist get`: the selection lists of the scan r004 came from (null list = its file is missing; absent =
-   *  an older server) - AutoBotHtsH's watchlist tabs: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists */
-  selection?: { scan_date: string; select: WatchEntry[] | null; vwap: WatchEntry[] | null; edge: WatchEntry[] | null; mtime: string | null } | null;
+   *  an older server) - AutoBotHtsH's watchlist tabs: the date tab and "Select" = the g002 picks, "EdgeAI" / "VWAP" = g060's lists.
+   *  [2026-12-21] vrm: the VWAP 회복 모멘텀 target list (the fixed VRM tab; [] = every watched symbol; missing on an older server)
+   *  [2026-12-21] targets: the stored target list of each method (the watchlist tabs show these when present); vrm_follow_vwap:
+   *  the VRM list follows the VWAP list */
+  selection?: {
+    scan_date: string | null;
+    select: WatchEntry[] | null;
+    vwap: WatchEntry[] | null;
+    edge: WatchEntry[] | null;
+    vrm?: WatchEntry[];
+    vrm_follow_vwap?: boolean;
+    targets?: Partial<Record<'select' | 'edge' | 'vwap', WatchEntry[]>>;
+    /** [2026-12-25] (dual-basis-swing step 7) r042 status_doc: the latest 09:30 swing picks (paper buys) up to today, the paper
+     *  swing book (newest entry first), the last 20 closed positions and their totals; missing = older server / not readable */
+    swing_open?: SwingOpenDoc;
+    mtime: string | null;
+  } | null;
 }
 
 export interface WatchlistSetResult {
@@ -404,6 +440,12 @@ export interface ControlState {
   vwapExit?: PaperExitState;
   /** [2026-11-27] server VWAP_TRADE_LIVE_ORDERS and its limits VWAP_LIVE_* - undefined until read / older server */
   vwapLive?: PaperModeState;
+  /** [2026-12-19] VWAP_REBOUND_ENTRY (VWAP 매수 방식: 'false' 추세 / 'true' 저점 반등) */
+  vwapRebound?: PaperModeState;
+  /** [2026-12-20] VWAP 회복 모멘텀 (r038, paper only): VRM_* - undefined until read / older server */
+  vrm?: import('./vrm').VrmState;
+  /** [2026-12-25] (dual-basis step 2) per-method bar bases r001 <M>_BASIS_1M / _60T - undefined until read / older server */
+  barBasis?: import('./barBasis').BarBasisState;
   vwapLiveLimits?: EdgeLiveLimits;
   /** [2026-12-02] server EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF (shares of a side strategy once its real orders are off: exits go on /
    *  left to the user) - a method the server does not know is left out */
@@ -1030,6 +1072,18 @@ const PERCENT_UNIT_PCT: RegExp[] = [
   /^VWAP_\w+_PCT$/,
   /^EDGE_ONLY_(TP|SL)_PCT$/,
   /^RULE_EXIT_(TP|SL)_PCT$/,
+  // [2026-12-25] (agy P3) VRM_VWAP_SLOPE_MIN_PCT / VRM_TURNOVER_MIN_PCT / VRM_MAX_SPREAD_PCT: percent (0.15 = 0.15 %)
+  /^VRM_\w+_PCT$/,
+  // [2026-12-25] (user: "3.5 (350.00%)") percent keys the list missed - checked against r001 comments / r011 tick_cost_over (x 100):
+  // the rule / Edge AI adaptive exit steps (r024, 2 = 2 %), the Edge AI extra exits / paper exits / crash-open guard, the tick cost caps,
+  // the market-regime relative-strength bypass (%p) and the swing paper book
+  /^(RULE|EDGE)_ADAPTIVE_\w+_PCT$/,
+  /^EDGE_EXIT_(TP|SL)_PCT$/,
+  /^EDGE_PAPER_\w+_PCT$/,
+  /^EDGE_CRASH_OPEN_\w+_PCT$/,
+  /^(EDGE_MAX_TICK|\w+_SELECT_MAX_TICK|TICK_COST_MAX|TICK_COST_SHADOW_MAX)_PCT$/,
+  /^MARKET_REGIME_RS_BYPASS_PCT$/,
+  /^SWING_\w+_PCT$/,
 ];
 
 export function isPercentUnitKey(key: string): boolean {

@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-14] type=fix - (Codex 40th re-review) the copy checks its setting again after the job list and when the write leaves the
+ *   queue; the collector restart record is kept per place (a restart elsewhere does not forget this place's)
  * - [2026-12-13] type=fix - (Codex 39th re-review) the copy waits for the next tick when the connection changed during this one (and
  *   reads the copy setting again); the collector restart is remembered per place (paths / target), not per connection
  * - [2026-12-13] type=fix - (Codex 37th re-review) a connection changed during the tick -> the post-close job waits for the next tick
@@ -68,7 +70,7 @@ export interface SchedDeps {
   meta: () => { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string };
   setMeta: (p: { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string }) => void;
   /** pins.src [2026-12-13]: this host's connection the copy was decided on (another one -> not copied) */
-  syncToPeer: (pins?: { src?: string }) => Promise<{ ok: boolean; error?: string; count?: number }>;
+  syncToPeer: (pins?: { src?: string; still?: () => string | null }) => Promise<{ ok: boolean; error?: string; count?: number }>;
   /** [2026-11-20] name of the other app running the scheduler on this PC (null = none) */
   blockedBy?: () => string | null;
   /** [2026-11-20] 운용 시간: the bot runs the NXT sessions too (unknown = true) */
@@ -91,8 +93,9 @@ export function createScheduler(deps: SchedDeps) {
   /** [2026-12-05] the failed run already reported (day / run id) and when the job list was last read for the copy */
   let failedRunNoted = '';
   let lastSyncCheckAt = 0;
-  /** [2026-12-05] day + missing codes of the last collector restart - the same set again is not restarted again */
-  let lastRestartKey = '';
+  /** [2026-12-05] day + missing codes of the last collector restart - the same set again is not restarted again
+   *  (Codex 40th re-review) one per place: a restart at another place in between does not forget this place's */
+  const lastRestartKey = new Map<string, string>();
   let state: SchedState = { enabled: false };
   const push = (p: Partial<SchedState>) => {
     state = { ...state, ...p };
@@ -134,15 +137,16 @@ export function createScheduler(deps: SchedDeps) {
             const sid = here;
             // (Codex 39th re-review) the place, not the connection: a reconnect to the same paths / target does not restart again
             // for the same missing set
-            const missKey = missing.length ? `${deps.client().placeId()} ${localYmd(now)} ${[...missing].sort().join(',')}` : '';
-            if (!missKey) lastRestartKey = '';
-            if (missKey && missKey === lastRestartKey) {
+            const place = deps.client().placeId();
+            const missKey = missing.length ? `${localYmd(now)} ${[...missing].sort().join(',')}` : '';
+            if (!missKey) lastRestartKey.delete(place);
+            if (missKey && missKey === lastRestartKey.get(place)) {
               push({ lastCollectorMsg: `${hm()} 틱 수집기 실행 중 - 구독 누락 ${missing.length}종목은 재시작 뒤에도 그대로라 다시 시작하지 않음 (${missing.join(', ')})` });
             } else if (missing.length) {
               const r = await deps.client().run<{ restarted?: boolean; pid?: number; window?: string }>(['collector', 'restart'], { timeoutMs: 60000, pin: sid });
               // (Codex 32nd / 33rd re-review) only a collector really started again counts (refused / failed / an old one that did
               // not exit in time -> tried again next time)
-              if (r.ok && r.data?.restarted === true) lastRestartKey = missKey;
+              if (r.ok && r.data?.restarted === true) lastRestartKey.set(place, missKey);
               // (Codex 34th re-review) an ok answer without restarted is no restart: its note / window is shown
               const rd = r.data as { restarted?: boolean; pid?: number; window?: string; note?: string } | null;
               push({
@@ -203,13 +207,15 @@ export function createScheduler(deps: SchedDeps) {
         lastSyncCheckAt = Date.now();
         const sid = deps.client().sessionId(); // (Codex 32nd re-review) the connection the job is read on = the copy's source
         const r = await deps.client().run<JobList>(['job', 'list']);
-        const still = () => deps.active() && deps.client().sessionId() === sid;
+        // (Codex 40th re-review) + the copy still switched on (it may be turned off while the job list is read)
+        const copyOff = () => (deps.settings().syncWatchlistToPeer ? null : '감시목록 자동 복사가 꺼져 보내지 않았습니다.');
+        const still = () => deps.active() && deps.client().sessionId() === sid && !copyOff();
         const last = r.data?.jobs.find((j) => j.name === 'postclose')?.last;
         const finished = last && last.args?.date === jobDay && last.state !== 'running';
         if (finished && still()) {
           if (last.state === 'done' || last.state === 'done_with_errors') {
             lastSyncTryAt = Date.now();
-            const sr = await deps.syncToPeer({ src: sid });
+            const sr = await deps.syncToPeer({ src: sid, still: copyOff });
             // done only once the Pi has it - a Pi that is off / a dropped link is retried every 10 min (also after an app restart)
             if (sr.ok) deps.setMeta({ lastPostcloseSyncYmd: jobDay });
             push({

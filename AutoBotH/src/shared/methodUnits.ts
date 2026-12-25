@@ -1,5 +1,12 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat - (agy P3) TargetsComposition vwap_tick_max / vwap_tick_over / vwap_tick_fill (r031 ranking VWAP tick cost
+ *   filter); the ranking source 'vwap' reads "순위 추가 (VWAP 호가 상한 안)" (was "VWAP 선별", a split-only word)
+ * - [2026-12-21] type=feat - (user: 타임라인 자동 = 4개 방식 대상, 방식 탭 = 그 방식 대상) MethodTargets.vrm (VRM_TARGET_CODES, the
+ *   running bot's VRM list) in parseMethodTargets / parseDayTargets / methodMembership ('vrm'); targetUnion (자동)
+ * - [2026-12-21] type=feat - TargetSrc 'reserve' (예비, 09:30 재평가), TargetsComposition.reserve, TargetsConfig.vrm_follow_vwap
+ * - [2026-12-14] type=feat - (user 2026-12-14) liveNotes: r003's "신규 매수 재개" line ends a stop at once (was shown up to 11 min longer)
+ * - [2026-12-14] type=feat - (user 2026-12-14) liveBlocks: why a real-order strategy is stopped now (the board's label)
  * - [2026-12-13] type=fix - (Codex 14th re-review) runStartMs: a status without its running field is a running bot's (not 0)
  * - [2026-12-13] type=fix - (Codex / Antigravity 8th re-review) a rule mode settled without the 조건값 (real buys on / dry-run) is
  *   methodRunning false too; the dry-run reason of a rule live unit whose 조건값 was not reported; the Edge AI-only switches by
@@ -27,6 +34,9 @@
  *   reported (vwap_paper: vwapMode + vwapLive, rule paper: + ruleBuy) - the paper book buys only while the real orders are off
  * - [2026-11-30] type=feat - (user 2026-11-30) target composition mode 'split' (server r031 / g060): TargetsConfig mode /
  *   split_sizes, TargetsComposition mode / mode_fallback / tabs / vwap_extra / split_sizes, source 'vwap', targetSrcKo()
+ * - [2026-12-24] type=feat - (user 2026-12-24) target composition mode 'unified' (server r031 compose_unified): the four methods
+ *   watch the same symbols - the data job's selection (g002 picks) + the Edge AI model's selection (g060), unified_sizes, source
+ *   'edgeai', TargetsComposition edge_ai / fill / unified_warn
  * - [2026-11-27] type=feat - 매매 방식 현황 dashboard (user 2026-11-27 mock-up + guide, Codex review): the five run units (규칙 /
  *   Edge AI 가상 · 실전 / VWAP 가상 · 실전) with what is STORED and what the RUNNING bot does kept apart, and the per-method
  *   target symbols (server RULE_ / EDGE_ / VWAP_TARGET_CODES). Everything here is read from the control state (r016) - no state
@@ -53,6 +63,11 @@ export const UNIT_KO: Record<UnitKey, string> = { rule_normal_paper: '규칙 매
 /** the small label beside the name: which of the method's units this is */
 export const UNIT_TAG: Record<UnitKey, string> = { rule_normal_paper: 'Normal 가상', rule_normal: 'Normal', rule_ext_paper: 'Extended 가상', rule_ext: 'Extended', edge_paper: '가상', edge_live: '실전', vwap_paper: '가상', vwap_live: '실전' };
 export const UNIT_SHORT: Record<UnitKey, string> = { rule_normal_paper: '규칙(Normal·가상)', rule_normal: '규칙(Normal)', rule_ext_paper: '규칙(Extended·가상)', rule_ext: '규칙(Extended)', edge_paper: 'AI(가상)', edge_live: 'AI(실전)', vwap_paper: 'VWAP(가상)', vwap_live: 'VWAP(실전)' };
+/** [2026-12-25] (user dual-basis-swing-20261225 step 1) each method runs in ONE fixed mode: rules = real orders with the Extended
+ *  values (Normal / paper gone), Edge AI = paper only (real orders off and not selectable), VWAP = real orders only (VRM too, its
+ *  own card). The cards show only the on / off switch; r016 refuses the other modes and r001 TRADE_MODE_LOCK coerces them. */
+export const METHOD_FIXED_MODE: Record<TradeStrategy, 'live' | 'paper'> = { rule: 'live', edge: 'paper', vwap: 'live' };
+export const METHOD_FIXED_UNIT: Record<TradeStrategy, UnitKey> = { rule: 'rule_ext', edge: 'edge_paper', vwap: 'vwap_live' };
 /** the rule unit of a variant / the variant of a rule unit (undefined: not a rule unit) */
 export const RULE_UNIT: Record<RuleVariant, UnitKey> = { normal: 'rule_normal', extended: 'rule_ext' };
 export const RULE_PAPER_UNIT: Record<RuleVariant, UnitKey> = { normal: 'rule_normal_paper', extended: 'rule_ext_paper' };
@@ -173,17 +188,43 @@ export const BLOCK_NOTE_FRESH_MS = 11 * 60 * 1000;
 
 /** the newest start / block line of each real-order strategy (`ref`: the time of the last log line read) */
 export function liveNotes(
-  notes: { strategy: 'edge' | 'vwap'; mode: string; kind: string; lastTs: number }[] | undefined,
+  notes: { strategy: string; mode: string; kind: string; lastTs: number }[] | undefined,
   ref: number,
   /** [2026-12-13, Codex review 5] the running r003's start (epoch ms): lines before it belong to an earlier run (0 / NaN = all) */
   since = 0,
 ): NonNullable<UnitHints['liveNote']> {
   const out: NonNullable<UnitHints['liveNote']> = {};
   for (const n of notes || []) {
-    if (n.mode !== 'live') continue;
+    if (n.mode !== 'live' || (n.strategy !== 'edge' && n.strategy !== 'vwap')) continue; // [2026-12-20] real-order strategies only (not vrm)
     if (Number.isFinite(since) && since > 0 && n.lastTs < since) continue;
     if (n.kind === 'on' || n.kind === 'off') out[n.strategy] = n.kind;
     else if (n.kind === 'blocked') out[n.strategy] = ref - n.lastTs <= BLOCK_NOTE_FRESH_MS ? 'blocked' : out[n.strategy] === 'blocked' ? 'on' : out[n.strategy];
+    // [2026-12-14] r003 says when the stop is over: not "stopped" until the 11 minutes run out
+    else if (n.kind === 'resumed' && out[n.strategy] === 'blocked') out[n.strategy] = 'on';
+  }
+  return out;
+}
+
+/** [2026-12-14] (user 2026-12-14) why each real-order strategy liveNotes calls 'blocked' is stopped: the text of its newest fresh
+ *  block line, and the NXT after-session start of the run's last start line (blockShortKo) */
+export function liveBlocks(
+  notes: { strategy: string; mode: string; kind: string; lastTs: number; text?: string; after?: string }[] | undefined,
+  ref: number,
+  since = 0,
+): Partial<Record<'edge' | 'vwap', { why: string; after?: string }>> {
+  const state = liveNotes(notes, ref, since);
+  const why: Partial<Record<'edge' | 'vwap', string>> = {};
+  const after: Partial<Record<'edge' | 'vwap', string | undefined>> = {};
+  for (const n of notes || []) {
+    if (n.mode !== 'live' || (n.strategy !== 'edge' && n.strategy !== 'vwap')) continue;
+    if (Number.isFinite(since) && since > 0 && n.lastTs < since) continue;
+    if (n.kind === 'on' || n.kind === 'off') after[n.strategy] = n.kind === 'on' ? n.after : undefined;
+    else if (n.kind === 'blocked' && ref - n.lastTs <= BLOCK_NOTE_FRESH_MS && n.text) why[n.strategy] = n.text;
+  }
+  const out: Partial<Record<'edge' | 'vwap', { why: string; after?: string }>> = {};
+  for (const s of ['edge', 'vwap'] as const) {
+    const w = why[s];
+    if (state[s] === 'blocked' && w) out[s] = { why: w, ...(after[s] ? { after: after[s] } : {}) };
   }
   return out;
 }
@@ -494,7 +535,11 @@ export interface MethodTargetState {
   running: string[] | null;
   pending: boolean;
 }
-export type MethodTargets = Partial<Record<TradeStrategy, MethodTargetState>>;
+/** [2026-12-21] vrm: the VRM target list (r001 VRM_TARGET_CODES; empty = VRM buys nothing, Codex High 12-21) - not a TradeStrategy */
+export type TargetMethod = TradeStrategy | 'vrm';
+export const VRM_TARGET_KEY = 'VRM_TARGET_CODES';
+export type MethodTargets = Partial<Record<TargetMethod, MethodTargetState>>;
+const TARGET_KEYS: Record<TargetMethod, string> = { ...METHOD_TARGET_KEYS, vrm: VRM_TARGET_KEY };
 
 const codes = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v as string[]).slice().sort() : null);
 
@@ -502,8 +547,8 @@ const codes = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x) 
 export function parseMethodTargets(data: unknown): MethodTargets {
   const vals = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values;
   const out: MethodTargets = {};
-  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
-    const v = vals?.[METHOD_TARGET_KEYS[m]];
+  for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) {
+    const v = vals?.[TARGET_KEYS[m]];
     const eff = codes(v?.effective);
     if (!v || !eff) continue;
     const run = v.running === null || v.running === undefined ? null : codes(v.running);
@@ -531,11 +576,12 @@ export function targetListToStore(picked: Iterable<string>, watched: string[]): 
 
 /** [2026-11-30] is `code` a target of each method? A method without a list (empty = its whole scope), one the server does not know
  *  and one whose running list is unknown count every symbol */
-export function methodMembership(targets: MethodTargets | undefined, botRunning: boolean | null): (m: TradeStrategy, code: string | null | undefined) => boolean {
-  const sets = {} as Record<TradeStrategy, Set<string> | null>;
-  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
+export function methodMembership(targets: MethodTargets | undefined, botRunning: boolean | null): (m: TargetMethod, code: string | null | undefined) => boolean {
+  const sets = {} as Record<TargetMethod, Set<string> | null>;
+  for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) {
     const t = targetsInUse(targets?.[m], botRunning);
-    sets[m] = t.from === 'running' || t.from === 'stored' ? (t.list.length ? new Set(t.list) : null) : null;
+    // [2026-12-21] (Codex High) a known empty VRM list = VRM buys nothing (bot r001 METHOD_TARGET_EMPTY_IS_NONE) - not every symbol
+    sets[m] = t.from === 'running' || t.from === 'stored' ? (t.list.length ? new Set(t.list) : m === 'vrm' ? new Set() : null) : null;
   }
   return (m, code) => !!code && (sets[m] === null || sets[m]!.has(code));
 }
@@ -545,8 +591,8 @@ export function methodMembership(targets: MethodTargets | undefined, botRunning:
 export function parseDayTargets(data: unknown): MethodTargets {
   const vals = (data as { values?: Record<string, { codes?: unknown }> } | null)?.values;
   const out: MethodTargets = {};
-  for (const m of Object.keys(METHOD_TARGET_KEYS) as TradeStrategy[]) {
-    const c = codes(vals?.[METHOD_TARGET_KEYS[m]]?.codes);
+  for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) {
+    const c = codes(vals?.[TARGET_KEYS[m]]?.codes);
     if (c) out[m] = { effective: c, running: c, pending: false };
   }
   return out;
@@ -562,18 +608,24 @@ export interface TargetsConfig {
   auto: boolean;
   /** [2026-11-30] 'split' (user 2026-11-30, the server default): each method its own symbols - Select (g002 picks) / VWAP / Edge AI
    *  from the scan job's selection (g060), none in two lists; 'ranking': A + the scan ranking (above) */
-  mode?: 'split' | 'ranking';
+  mode?: 'split' | 'ranking' | 'unified';
+  /** [2026-12-24] unified: data job picks (rule) + Edge AI selection (edge) - 20 + 20 = the common 40 */
+  unified_sizes?: { rule: number; edge: number };
   /** [2026-11-30] split: how many of each selection list become the method's targets (rule 25 / VWAP 15 / Edge AI 50) */
   split_sizes?: Record<TradeStrategy, number>;
   sizes: { rule: number; edge: number };
   exclude_funds: boolean;
   include: Record<TradeStrategy, string[]>;
   exclude: Record<TradeStrategy, string[]>;
+  /** [2026-12-21] (user) the VRM list follows the VWAP list (server r031, default on); missing on an older server */
+  vrm_follow_vwap?: boolean;
   updated_at?: string;
   updated_by?: string;
 }
 /** where a watched symbol of the composition comes from */
-export type TargetSrc = 'A' | 'rule' | 'edge' | 'vwap' | 'manual';
+/** [2026-12-21] 'reserve': a method's reserve symbol (watched, not a target - the 09:30 re-evaluation may swap it in) */
+/** [2026-12-24] 'edgeai': a pick of the Edge AI model's selection (unified) */
+export type TargetSrc = 'A' | 'rule' | 'edge' | 'vwap' | 'manual' | 'reserve' | 'edgeai';
 export interface TargetRow {
   name: string;
   src: TargetSrc;
@@ -589,7 +641,15 @@ export interface TargetRow {
 }
 export interface TargetsComposition {
   /** [2026-11-30] how it was composed (absent = an older server: 'ranking') */
-  mode?: 'split' | 'ranking';
+  mode?: 'split' | 'ranking' | 'unified';
+  /** [2026-12-24] unified: the Edge AI selection codes taken, how many places each side filled from the scan ranking, why
+   *  (Edge AI file missing / made from other picks / empty, ranking ran out) */
+  edge_ai?: string[];
+  fill?: { rule: number; edge: number };
+  unified_warn?: string[];
+  unified_sizes?: { rule: number; edge: number };
+  /** [2026-12-22] VWAP / VRM codes cut from their lists: past the 40 tick slots (no 60-tick bars) */
+  tick_cut?: Partial<Record<string, string[]>>;
   /** [2026-11-30] split was asked for but the scan job's selection files are missing - the ranking was used, and why */
   mode_fallback?: string;
   /** [2026-12-01] split: a selection list that came out empty, "method: status" (g060 status: model_failed / none_passed / ...) */
@@ -598,6 +658,11 @@ export interface TargetsComposition {
   tick_short?: string[];
   /** [2026-12-01] split: VWAP targets added on the tick slots a short rule list left (rule + VWAP stays within split rule + vwap) */
   vwap_fill?: number;
+  /** [2026-12-24] ranking: the VWAP tick cost filter (r001 VWAP_SELECT_MAX_TICK_PCT %, 0 = off), the VWAP codes it took out, the
+   *  next ranked codes under it that took their freed tick slots (src 'vwap') */
+  vwap_tick_max?: number;
+  vwap_tick_over?: string[];
+  vwap_tick_fill?: string[];
   split_sizes?: Record<TradeStrategy, number>;
   /** [2026-11-30] split: the full selection lists (up to 50) - AutoBotHtsH's watchlist tabs */
   tabs?: { select: { code: string; name: string }[]; vwap: { code: string; name: string }[]; edge: { code: string; name: string }[] };
@@ -611,6 +676,9 @@ export interface TargetsComposition {
   tick_cap: number;
   /** watched symbols past the tick collector's limit: no tick feed (the rule trade and the VWAP trade cannot buy them) */
   no_tick: string[];
+  /** [2026-12-21] the reserve symbols of each method (watched after the targets, not bought - the 09:30 re-evaluation may swap
+   *  them in); missing on an older server */
+  reserve?: Partial<Record<TradeStrategy, string[]>>;
   dropped: string[];
   sizes: { rule: number; edge: number };
   /** extras the ranking could not supply (split: symbols a selection list was short of, per method) */
@@ -622,6 +690,28 @@ export interface TargetsComposition {
   /** fingerprint of the lists + the watch order: sent back with `apply` so what is stored is what was shown */
   digest?: string;
 }
+/** [2026-12-21] (user: 방식별 구성 적용) r016 targets_method_plan */
+export interface TargetsMethodPlan {
+  ok: boolean;
+  error?: string;
+  method?: TradeStrategy;
+  /** the methods whose lists are stored ('vwap' takes 'vrm' along when the VRM list follows VWAP) */
+  write?: string[];
+  lists?: Partial<Record<TradeStrategy | 'vrm', string[]>>;
+  watch?: { code: string; name: string }[];
+  reserve?: Partial<Record<TradeStrategy, string[]>>;
+  tick_short?: string[];
+  /** targets of the other methods with a tick slot now that lose it with this plan */
+  tick_lost?: string[];
+  tick_cap?: number;
+  /** codes of the method's new list that another method's stored list also has */
+  overlap?: Partial<Record<TradeStrategy, string[]>>;
+  watch_now?: number;
+  digest?: string;
+  /** `targets get --method`: the plan is what is stored now (lists, r004 order, reserves) */
+  applied?: boolean;
+}
+
 export interface TargetsDoc {
   ok: boolean;
   error?: string;
@@ -639,11 +729,19 @@ export interface TargetsDoc {
   active_size?: number;
   applied?: boolean;
   for_trading_day?: string | null;
+  /** [2026-12-21] `targets get / apply --method`: what one method's apply stores (the others' stored lists stay) */
+  method_plan?: TargetsMethodPlan;
+  /** [2026-12-21] apply --method: the method applied and the lists it stored */
+  method?: TradeStrategy;
+  written?: string[];
 }
-export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: 'VWAP 선별', manual: '수동 포함' };
+// [2026-12-24] (agy P3) ranking 'vwap' = a code the VWAP tick cost filter filled in (r031 vwap_tick_fill), not a selection
+export const TARGET_SRC_KO: Record<TargetSrc, string> = { A: 'A (선별)', rule: '순위 추가 (규칙)', edge: '순위 추가 (Edge)', vwap: '순위 추가 (VWAP 호가 상한 안)', manual: '수동 포함', reserve: '예비 (09:30 재평가)', edgeai: 'Edge AI 선별' };
+/** [2026-12-24] the source label in a unified composition */
+export const TARGET_SRC_UNIFIED_KO: Record<TargetSrc, string> = { A: '데이터작업 선별', rule: '순위 채움 (선별 부족)', edge: '순위 채움 (Edge AI 부족)', vwap: '순위 추가', manual: '수동 포함', reserve: '예비', edgeai: 'Edge AI 선별' };
 /** [2026-11-30] the source label of a row: in a split composition the lists are selections of their own */
 export const targetSrcKo = (src: TargetSrc, split: boolean): string =>
-  split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
+  split ? ({ A: 'Select (선별)', rule: 'Select (선별)', edge: 'EdgeAI 선별', vwap: 'VWAP 선별', manual: '수동 포함', reserve: '예비 (09:30 재평가)', edgeai: 'EdgeAI 선별' } as Record<TargetSrc, string>)[src] : TARGET_SRC_KO[src];
 
 /** the composed list of a method equals what is stored for it (order ignored) */
 export function targetsApplied(doc: TargetsDoc | null | undefined, m: TradeStrategy): boolean | null {
@@ -652,4 +750,15 @@ export function targetsApplied(doc: TargetsDoc | null | undefined, m: TradeStrat
   const a = [...c.lists[m]].sort().join(',');
   const b = [...(doc.stored[m] || [])].sort().join(',');
   return a === b;
+}
+
+/** [2026-12-21] (Codex High) the composed VRM list equals the stored VRM_TARGET_CODES (order ignored). Only when the bot sends
+ *  both (older bots have no VRM list: true = not part of the check) - a VRM-only change keeps the apply button on */
+export function vrmApplied(doc: TargetsDoc | null | undefined): boolean | null {
+  const c = doc?.composition;
+  if (!doc || !c) return null;
+  const composed = (c.lists as Record<string, string[] | undefined>).vrm;
+  const stored = (doc.stored as Record<string, string[] | undefined>).vrm;
+  if (!Array.isArray(composed) || !Array.isArray(stored)) return true;
+  return [...composed].sort().join(',') === [...stored].sort().join(',');
 }

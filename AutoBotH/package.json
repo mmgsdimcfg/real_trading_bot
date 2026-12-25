@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-25] type=feat - v2.4.0_001: 매매 방식 화면을 AutoBotHtsH 와 같게 맞췄습니다 - 제어 탭 매매 방식 카드 4개(규칙 / Edge AI / VWAP / VWAP 회복 모멘텀(VRM)), 방식별 봉 기준(1분봉 / 60틱봉) 켜기, 매매 고정(실전/가상) 표시, 매수 방식·청산 방식 표시, 방식별 대상 구성 적용, 매매 방식 화면(전체 현황 / 방식별 / VRM)과 사이드바 'VRM 매매' 항목(실행 중이 아닌 방식을 고르면 종합 현황과 그 이유 표시), 타임라인 VRM·Edge 1분 가상 매매, 봇 r009 틱봉(틱 차트 경계), SSH 설정 변경 뒤 이전 연결로의 명령 차단 등. 차트+지수 탭은 그대로입니다.",
     "[2026-12-18] type=feat - v2.3.95_001: 매매 결과 - 사유 코드 아래 줄에 어떤 매도인지 설명을 붙이고, 사유를 더블클릭하면 그 값을 정하는 설정(고급: 전체 설정값의 키 또는 고급: 적응형 청산 엔진의 필드)으로 이동합니다. 설정 - 전체 설정값 각 키 아래에 설명(r001 주석)을 표시하고 설명으로도 검색, 새 섹션 고급: 적응형 청산 엔진에서 규칙 / Edge AI / VWAP 별 청산 엔진 필드(필드명 · 설명 · 기본 · 현재)를 설정 (서버 AutoBot 업데이트 필요)",
     "[2026-12-18] type=change - v2.3.94_001: 제어 - VWAP 매매 실제 동시 보유 종목 수 20종목, 하루 매수 횟수 50회까지 지정할 수 있습니다 (서버 r016 갱신 필요, Edge AI 실제 한도는 유지).",
     "[2026-12-18] type=feat - v2.3.93_001: 차트+지수 - 투자자 행을 개인·외국인·기관 누적 순매수 선(끝에 이름·합계, 커서 봉 순매수 만/억 표시)으로 바꿨습니다.",
@@ -362,7 +363,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.3.95",
+  "version": "2.4.0",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",

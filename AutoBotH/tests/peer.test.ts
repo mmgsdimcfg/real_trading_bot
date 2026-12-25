@@ -1076,3 +1076,68 @@ describe('[2026-12-13] (Codex 39th re-review) the other-host SSH link must be th
     expect(connects).toBe(1);
   });
 });
+
+describe('[2026-12-14] (Codex 40th re-review) the copy setting and the restart record per place', () => {
+  const primary = { platform: 'windows', hostname: 'pc', backend: 'process', role: { role: 'primary', set: true }, runtime_root: 'x' };
+  it('the copy switched off while the job list is read -> nothing sent', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 0));
+    let copy = true;
+    const meta: { lastPostcloseYmd?: string; lastPostcloseSyncYmd?: string } = { lastPostcloseYmd: '20261109' };
+    const h = fakeHost({ 'job list': () => ((copy = false), { ok: true, running: null, jobs: [{ name: 'postclose', last: { state: 'done', args: { date: '20261109' } } }] }) });
+    const sync = vi.fn(async () => ({ ok: true, count: 3 }));
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: false, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: copy }) as Settings,
+      client: () => h.client,
+      status: () => null,
+      meta: () => meta,
+      setMeta: (p) => Object.assign(meta, p),
+      syncToPeer: sync,
+      send: () => undefined,
+    });
+    await sc.tick();
+    expect(h.calls.some((c) => c[0] === 'job')).toBe(true);
+    expect(sync).not.toHaveBeenCalled();
+    expect(meta.lastPostcloseSyncYmd).toBeUndefined();
+    vi.useRealTimers();
+  });
+  it('syncWatchlist: the caller condition refuses the write when it leaves the queue', async () => {
+    const s = setup({ peer: { 'watchlist set': () => ({ ok: true, count: 1 }) }, self: { 'watchlist get': () => ({ ok: true, header: [], codes: [{ code: '005930', name: 'A' }] }) } });
+    const r = await s.p.syncWatchlist({ still: () => '꺼짐' });
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe('꺼짐');
+    expect(s.peer.calls.some((c) => c[0] === 'watchlist' && c[1] === 'set')).toBe(false);
+  });
+  it('a restart at another place in between does not repeat this place restart for the same missing set', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 0));
+    let place = 'A';
+    const h = fakeHost({ 'collector restart': () => ({ ok: true, restarted: true, pid: 9 }) });
+    h.client.session = () => place;
+    h.client.place = () => place;
+    const status = { ...st(false, null), collector: { running: true, missing: ['000660'] }, host: primary } as unknown as R016Status;
+    const sc = createScheduler({
+      active: () => true,
+      settings: () => ({ autoCollector: true, autoPostclose: false, postcloseTime: '20:10', syncWatchlistToPeer: false }) as Settings,
+      client: () => h.client,
+      status: () => status,
+      statusSid: () => h.client.sessionId(),
+      meta: () => ({}),
+      setMeta: () => undefined,
+      syncToPeer: async () => ({ ok: true }),
+      send: () => undefined,
+    });
+    const restarts = () => h.calls.filter((c) => c[0] === 'collector' && c[1] === 'restart').length;
+    await sc.tick();
+    place = 'B';
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 6));
+    await sc.tick();
+    expect(restarts()).toBe(2);
+    place = 'A';
+    vi.setSystemTime(new Date(2026, 10, 10, 10, 12));
+    await sc.tick();
+    expect(restarts()).toBe(2);
+    vi.useRealTimers();
+  });
+});

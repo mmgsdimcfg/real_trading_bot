@@ -1,6 +1,8 @@
 import { ChartContext } from './ChartContext';
 import type { MarketSelection } from '../../../shared/chartContext';
 /*
+ * - [2026-12-24] type=feat - tick bars marked bad (the bot's r009 invalid: prints missed across the bar's boundary) are grey candles
+ *    - the timeline / chart tab tick bars are the bot's r009 bars now (main tickFeed), like the HtsH chart window
  * - [2026-12-18] type=feat owner=copilot (user 2026-12-18) The bar / indicator summary leaves the plot: a header strip of two lines above
  *    the price pane, top left (line 1 the bar's time, OHLC, change, volume; line 2 MA / 볼린저 / VWAP / 일목 values), and each lower pane
  *    keeps its name in a strip of its own above its plot - the same on every chart with legends
@@ -513,6 +515,8 @@ export function PriceChart(props: Props) {
     let dnB = '';
     let upV = '';
     let dnV = '';
+    let badW = '';
+    let badB = '';
     for (const s of slots) {
       const { b, x, w } = s;
       const up = b.c >= b.o;
@@ -522,7 +526,12 @@ export function PriceChart(props: Props) {
       const body = `M${(x - w / 2).toFixed(1)} ${yTop.toFixed(1)}h${w.toFixed(1)}v${bh.toFixed(1)}h${(-w).toFixed(1)}Z`;
       const vy = sv(b.v);
       const vol = b.v > 0 ? `M${(x - w / 2).toFixed(1)} ${vy.toFixed(1)}h${w.toFixed(1)}V${(volTop + volH).toFixed(1)}h${(-w).toFixed(1)}Z` : '';
-      if (up) (upW += wick), (upB += body), (upV += vol);
+      if (b.bad) {
+        // [2026-12-24] the bot's invalid tick bar: grey candle, volume keeps its colour
+        (badW += wick), (badB += body);
+        if (up) upV += vol;
+        else dnV += vol;
+      } else if (up) (upW += wick), (upB += body), (upV += vol);
       else (dnW += wick), (dnB += body), (dnV += vol);
     }
 
@@ -640,7 +649,7 @@ export function PriceChart(props: Props) {
       for (const sl of slots) if (Math.abs(sl.x - x) < Math.abs(best.x - x)) best = sl;
       return best.b.t;
     };
-    return { empty: false as const, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, xOfT, tOfX, dayLines, step, d0, d1 };
+    return { empty: false as const, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, badW, badB, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, xOfT, tOfX, dayLines, step, d0, d1 };
   }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, levelsKey, refPrice, date, width, intraday, L, W, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive, axis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- drawings (HTS-style tools) ----
@@ -987,6 +996,8 @@ export function PriceChart(props: Props) {
             <path d={model.dnW} className="pc-dn-line" />
             <path d={model.upB} className="pc-up" />
             <path d={model.dnB} className="pc-dn" />
+            {model.badW && <path d={model.badW} className="pc-bad-line" />}
+            {model.badB && <path d={model.badB} className="pc-bad" />}
             {/* [2026-11-30] VWAP over the candles: it runs through the bars' price range and was hidden under them (NXT pre-market) */}
             {model.overlay.filter((o) => o.top).map((o, i) => (
               <path key={`t${i}`} d={o.d} className={`ind-line ${o.cls || ''}`} style={o.color ? { stroke: o.color } : undefined} />

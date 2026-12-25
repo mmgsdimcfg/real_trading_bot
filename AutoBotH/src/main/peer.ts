@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-14] type=fix - (Codex 40th re-review) importKisConfig reconnects a link of older SSH settings; the guardStart reuse and
+ *   the start's guard follow the other host's session id, which now changes when the SSH settings no longer match the open link
  * - [2026-12-13] type=fix - (Codex 39th re-review) an open SSH link to another target than the current settings is reconnected
  *   before the other host is used (deps.sshTargetOk)
  * - [2026-12-13] type=fix - (Codex 36th re-review) peer:role writes need the shown status's sid (none / empty -> refused; the role
@@ -227,7 +229,9 @@ export function createPeer(deps: PeerDeps) {
   /** this host's watchlist -> the other host (r016 watchlist set there, with its backup) */
   /** pins [2026-12-13]: the connections the copy was decided on (connection pinning) - dst the other host's, src this host's
    *  (Codex 32nd re-review: a run-mode switch in between would turn the copy around) */
-  async function syncWatchlist(pins: { src?: string; dst?: string } = {}): Promise<{ ok: boolean; error?: string; count?: number; data?: WatchlistSetResult | null }> {
+  /** pins.still [2026-12-14] (Codex 40th re-review): a condition of the caller checked when the write leaves the queue (the
+   *  scheduler's automatic copy still switched on) - its text refuses the write */
+  async function syncWatchlist(pins: { src?: string; dst?: string; still?: () => string | null } = {}): Promise<{ ok: boolean; error?: string; count?: number; data?: WatchlistSetResult | null }> {
     const self = selfClient();
     const srcMoved = () => pins.src !== undefined && (selfClient() !== self || self.sessionId() !== pins.src);
     if (srcMoved()) return { ok: false, error: `이 호스트 ${SESSION_CHANGED}` };
@@ -242,7 +246,7 @@ export function createPeer(deps: PeerDeps) {
     if (srcMoved()) return { ok: false, error: `이 호스트 ${SESSION_CHANGED}` };
     const r = await pc.client.run<WatchlistSetResult>(['watchlist', 'set', '--stdin'], {
       stdin: watchlistStdin(rows),
-      guard: () => (srcMoved() ? `이 호스트 ${SESSION_CHANGED}` : null),
+      guard: () => (srcMoved() ? `이 호스트 ${SESSION_CHANGED}` : (pins.still?.() ?? null)),
       ...(pins.dst !== undefined ? { pin: pins.dst } : {}),
     });
     return { ok: r.ok, error: r.error, count: rows.length, data: r.data };
@@ -251,7 +255,8 @@ export function createPeer(deps: PeerDeps) {
   /** Raspberry Pi ~/KIS/config/kis_devlp.yaml -> %USERPROFILE%\KIS\config\kis_devlp.yaml (local mode setup) */
   async function importKisConfig(): Promise<{ ok: boolean; error?: string; cancelled?: boolean; path?: string }> {
     if (!deps.remoteConfigured()) return { ok: false, error: 'SSH 설정이 없습니다.' };
-    if (!deps.ssh.connected) await deps.connectSsh();
+    // (Codex 40th re-review) a link opened for older SSH settings is not the Raspberry Pi the settings name now
+    if (!deps.ssh.connected || (deps.sshTargetOk && !deps.sshTargetOk())) await deps.connectSsh();
     const home = await deps.ssh.home();
     const buf = await deps.ssh.readSmallFile(`${home}/KIS/config/kis_devlp.yaml`, 256 * 1024);
     if (!buf) return { ok: false, error: `라즈베리파이에 ${home}/KIS/config/kis_devlp.yaml 이 없습니다.` };

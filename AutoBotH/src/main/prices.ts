@@ -1,6 +1,11 @@
 import { parseTraining, type EdgeRole, type TrainingRow } from '../shared/training';
 /*
  * Update log
+ * - [2026-12-24] type=feat - (user 2026-12-24: the timeline on the bot's tick boundaries) tick charts (timeline / chart tab, their
+ *   warm-up day) are the bot's r009 N-tick bars from TickFeed (tickFeed.ts: byte-offset reads of the tick file, invalid bars
+ *   flagged bad) instead of every N trades from the first print - the boundaries only: like before every session's prints are drawn
+ *   (pre-open / after-hours too; the chart window keeps r017's regular session). When the builder fails the old cut is drawn with a
+ *   note. tickFeed is also the chart window's source (botMain 'market:tickBars')
  * - [2026-12-01] type=perf - strategyEvals (the timeline's Edge AI / VWAP trace) reads in a queue of its own (evalTail): it waited
  *   behind every chart's file reads, so a method tab could stay without its evaluations for a long time
  * - [2026-11-05] type=feat - Price data for the timeline chart, read-only over SFTP (plus one `ls` per symbol/day to find the
@@ -103,6 +108,7 @@ import { parseQuoteRows, quoteHeader, QuoteBook, type LiveQuote } from '../share
 import { BOT_PARAMS } from '../shared/indicators';
 import type { R016Client } from './control';
 import type { PriceFileCache } from './priceCache';
+import { TickFeed } from './tickFeed';
 
 export interface PrefetchProgress {
   date: string;
@@ -211,6 +217,8 @@ export class PriceService {
 
   /** the server has no `bars` command (older r016) - stop asking until reconnect */
   private noServerBars = false;
+  /** [2026-12-24] the bot's r009 tick bars of the tick files (timeline / chart tab here, the chart window through botMain) */
+  readonly tickFeed: TickFeed;
 
   constructor(
     private host: FileHost,
@@ -220,7 +228,13 @@ export class PriceService {
     private cache: PriceFileCache | null = null,
     /** true for a day before the server's today (its files no longer change) */
     private isPast: (date: string) => boolean = () => false,
-  ) {}
+  ) {
+    const sessionOf = (): string => {
+      const c = this.r016();
+      return c && typeof c.sessionId === 'function' ? c.sessionId() : '';
+    };
+    this.tickFeed = new TickFeed(host, root, (d) => this.cached(d), sessionOf);
+  }
 
   private cached(date: string): PriceFileCache | null {
     return this.cache && this.host.kind === 'remote' && this.isPast(date) ? this.cache : null;
@@ -233,6 +247,7 @@ export class PriceService {
 
   /** the host changed (run mode switch): forget everything read from the old one */
   resetAll(): void {
+    this.tickFeed.reset();
     this.evalCache.clear();
     this.resetServerSupport();
     this.ticks.clear();
@@ -253,7 +268,7 @@ export class PriceService {
   /** [2026-11-12] text of the day's Edge-AI-only paper trade file (null = no file: the mode was off or nothing was bought) */
   paperLog(date: string, prefix = 'edge_only'): Promise<string | null> {
     const job = this.tail.then(async () => {
-      if (!/^\d{8}$/.test(date) || !/^[a-z_]+$/.test(prefix)) return null;
+      if (!/^\d{8}$/.test(date) || !/^[a-z0-9_]+$/.test(prefix)) return null; // [2026-12-25] digits: edge_only_1m (agy7 P1)
       // [2026-11-27] prefix: 'edge_only' (Edge AI trade, r022) or 'vwap_paper' (VWAP trade, r029)
       const path = `${this.root()}/runtime/data/live_runtime/${prefix}_${date}.jsonl`;
       const st = await this.host.stat(path);
@@ -289,7 +304,8 @@ export class PriceService {
   private evalTail: Promise<unknown> = Promise.resolve();
   strategyEvals(date: string, strategy: string): Promise<StrategyEvalRowX[]> {
     const job = this.evalTail.then(async () => {
-      if (!/^\d{8}$/.test(date) || !/^(edge|vwap)$/.test(strategy)) return [];
+      // [2026-12-20] vrm = VWAP 회복 모멘텀 (r038); [2026-12-25] edge_1m = the 1-minute Edge AI runner of a dual run
+      if (!/^\d{8}$/.test(date) || !/^(edge|edge_1m|vwap|vrm)$/.test(strategy)) return [];
       const path = `${this.root()}/runtime/data/live_runtime/strategy_eval_${strategy}_${date}.jsonl`;
       const key = `${this.root()}|${path}`;
       const st = await this.host.stat(path);
@@ -316,7 +332,7 @@ export class PriceService {
   /** [2026-11-19] text of the day's paper status file (server r022 write_status; null = none: paper mode off / bot not run) */
   paperStatus(date: string, prefix = 'edge_only'): Promise<string | null> {
     const job = this.tail.then(async () => {
-      if (!/^\d{8}$/.test(date) || !/^[a-z_]+$/.test(prefix)) return null;
+      if (!/^\d{8}$/.test(date) || !/^[a-z0-9_]+$/.test(prefix)) return null; // [2026-12-25] digits: edge_only_1m (agy7 P1)
       const path = `${this.root()}/runtime/data/live_runtime/${prefix}_status_${date}.json`;
       const st = await this.host.stat(path);
       if (!st || !st.size || st.size > 4_000_000) return null;
@@ -683,10 +699,10 @@ export class PriceService {
     const prev = (await this.dataFolders()).filter((d) => d < date).pop();
     if (!prev) return null;
     if (kind === 'tick') {
-      const ticks = await this.loadTicks(prev, code);
-      if (!ticks?.length) return { warm: [], warmBot: [], warmDate: prev }; // [2026-11-18] no warm-up, but the chart can still ask that day
-      const all = tickBars(ticks, n);
-      return { warm: all.slice(-WARMUP_BARS_MAX), warmBot: all.slice(-WARMUP_BARS), warmDate: prev };
+      // [2026-12-24] the bot's r009 bars of that day's tick file
+      const r = await this.tickFeed.bars(prev, code, n, false);
+      if (!r.ok || !r.bars.length) return { warm: [], warmBot: [], warmDate: prev }; // [2026-11-18] no warm-up, but the chart can still ask that day
+      return { warm: r.bars.slice(-WARMUP_BARS_MAX), warmBot: r.bars.slice(-WARMUP_BARS), warmDate: prev };
     }
     // minute bars: like the bot (r012 load_prior_day_warmup) - the previous day's raw 1-minute bars of the 10-second file,
     // last PRIOR_DAY_WARMUP_MINUTES of them for the bot's indicators; the tick file is only a fallback source
@@ -742,15 +758,28 @@ export class PriceService {
       // [2026-11-12] tick chart of an NXT symbol whose tick file has KRX pre-open prints only (08:30 - 09:00): not a tick chart
       // yet - the minute bars below (combined market) are shown instead
       const preOnly = kind === 'tick' && !!req.nxt && !!ticks?.length && !ticks.some((t) => kstMinuteOfDay(t.t) >= 9 * 60);
-      if (ticks && ticks.length && !preOnly) {
+      // [2026-12-24] tick chart = the bot's r009 bars of every session's prints (as before: the boundaries change, not the range)
+      let fileTicks: Bar[] | null = null;
+      let tickFail: string | undefined;
+      if (kind === 'tick' && ticks?.length && !preOnly) {
+        const fb = await this.tickFeed.bars(date, code, n, false);
+        if (fb.ok) fileTicks = fb.bars;
+        else {
+          fileTicks = tickBars(ticks, n);
+          tickFail = `봇 틱봉을 만들지 못해 체결 순서대로 ${n}틱씩 묶었습니다 (${fb.error || '오류'})`;
+        }
+      }
+      const tickEmpty = fileTicks !== null && !fileTicks.length;
+      if (ticks && ticks.length && !preOnly && !tickEmpty) {
         // [2026-11-11] minutes the tick collector missed (g011 outage, a code subscribed late): the minute chart fills them with
         // the server's KIS minute bars; tick bars cannot be filled (KIS keeps no tick history) and only say so
         const m1 = minuteBarsFromTicks(ticks, 1);
         const gaps = minuteGaps(m1, date, live ? Date.now() : Infinity);
         const quote = quoteFromTicks(ticks);
         if (kind === 'tick') {
-          const note = gaps.length ? `틱 수집이 끊긴 ${gapText(gaps)} (${gapMinutes(gaps)}분)은 틱봉에 없습니다 - 분봉은 KIS 분봉으로 채워 보여 줍니다` : undefined;
-          return this.withWarmup({ ok: true, source: 'ticks', bars: tickBars(ticks, n), quote, gaps, note }, req, kind, n);
+          const gapNote = gaps.length ? `틱 수집이 끊긴 ${gapText(gaps)} (${gapMinutes(gaps)}분)은 틱봉에 없습니다 - 분봉은 KIS 분봉으로 채워 보여 줍니다` : undefined;
+          const note = [tickFail, gapNote].filter(Boolean).join(' · ') || undefined;
+          return this.withWarmup({ ok: true, source: 'ticks', bars: fileTicks ?? tickBars(ticks, n), quote, gaps, note }, req, kind, n);
         }
         let bars = resampleMinuteBars(m1, n);
         let note: string | undefined;

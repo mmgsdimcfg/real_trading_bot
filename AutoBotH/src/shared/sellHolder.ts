@@ -6,7 +6,7 @@
  */
 
 import { strategyOfTrade, type TradeStrategy } from './strategy';
-import type { SideStrategy, StrategyEvent } from './strategyEvents';
+import type { LiveSideStrategy, SideStrategy, StrategyEvent } from './strategyEvents';
 import type { Trade } from './types';
 
 export interface SellHolder {
@@ -25,12 +25,14 @@ export function sellHolder(held: boolean, trades: Trade[], side: StrategyEvent[]
     if (e.kind === 'order' || e.kind === 'hold' || e.kind === 'paper_buy' || (e.kind === 'fill' && e.reason !== 'sell')) s.add(e.strategy);
     else if (e.kind === 'gone' || e.kind === 'paper_sell' || (e.kind === 'fill' && e.reason === 'sell')) s.delete(e.strategy);
   }
+  // [2026-12-20] 'vrm' (VWAP 회복 모멘텀) is paper only - never the real holder
+  const live = [...open.live].filter((x): x is LiveSideStrategy => x !== 'vrm');
   let real: TradeStrategy | null = null;
   if (held) {
     const buys = trades.filter((t) => t.side === 'BUY' && !t.paper).sort((a, b) => a.ts - b.ts);
     if (buys.length) real = strategyOfTrade(buys[buys.length - 1]);
   }
-  if (!real && open.live.size) real = [...open.live][open.live.size - 1];
+  if (!real && live.length) real = live[live.length - 1];
   return { real, paper: [...open.paper] };
 }
 

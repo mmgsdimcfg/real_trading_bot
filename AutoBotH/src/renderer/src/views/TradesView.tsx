@@ -50,7 +50,8 @@ import type { Trade } from '../../../shared/types';
 import { RULE_VARIANTS, rulePaperFees, type RulePaperBooks, type RuleVariant } from '../../../shared/ruleReplay';
 import { peek, put } from '../dataCache';
 import { paperKrw, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './PaperView';
-import { liveNotes, runNotes, runStartMs, unitInfos } from '../../../shared/methodUnits';
+import { liveBlocks, liveNotes, runNotes, runStartMs, unitInfos } from '../../../shared/methodUnits';
+import { blockReasonKo, blockShortKo } from '../../../shared/strategyEvents';
 import { completedTradeRows, hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
 import { tradesRowsCsv } from '../../../shared/csvExport';
 import { reasonDoc, targetLabel } from '../../../shared/reasonDoc';
@@ -93,9 +94,18 @@ const RULE_LABEL: Record<RuleScope, string> = { normal: '규칙 매매 (Normal)'
 const matchesRuleScope = (t: Trade, scope: RuleScope | null) => !scope || ((t.strategy === 'rule' || !t.strategy) && (t.ruleVariant ?? 'unknown') === scope);
 type Summary = { turnover: number; unknownAmount: number; buys: number; sells: number; wins: number; pnlKrw: number; unknown?: number };
 
-function comparisonState(unit: ReturnType<typeof unitInfos>[number] | undefined) {
+/** [2026-12-14] (user 2026-12-14: "신규 매수 중단" after the 14:30 buy window looked like a fault) the bot's reason in the label:
+ *  the closed buy window is the day's schedule (grey, with the after-session start), a paper unit stopped because the real orders
+ *  of its method run says so */
+function comparisonState(unit: ReturnType<typeof unitInfos>[number] | undefined, block?: { why: string; after?: string }): { label: string; tone: string; title?: string } {
   if (!unit || unit.state === 'unknown') return { label: '상태 미확인', tone: 'idle' };
-  if (unit.state === 'closing' || unit.stateKo.startsWith('신규 매수 중단')) return { label: '신규 매수 중단', tone: 'blocked' };
+  if (unit.mode === 'paper' && unit.state === 'closing') return { label: '실전 우선 · 가상 매수 안 함', tone: 'idle' };
+  if (unit.state === 'closing' || unit.stateKo.startsWith('신규 매수 중단')) {
+    if (!block) return { label: '신규 매수 중단', tone: 'blocked' };
+    const s = blockShortKo(block.why, block.after);
+    // (Codex 70) the unit's own state stays in the tooltip ("재시작 후 꺼짐" ...)
+    return { label: s.label, tone: s.scheduled ? 'idle' : 'blocked', title: `${unit.stateKo} - ${blockReasonKo(block.why)} (봇 기록: ${block.why})` };
+  }
   if (unit.entryRunning) return { label: '실행 중', tone: 'running' };
   return { label: '중지', tone: 'idle' };
 }
@@ -179,11 +189,14 @@ export function TradesView() {
   const budget = usePaperBudget();
   // what each run unit does now, from the running bot only (the same source as the method board)
   const currentNotes = useStore((s) => s.currentTradeNotes);
-  const liveNote = useMemo(() => {
-    if (status.live) return liveNotes(daySnap?.strategyNotes, daySnap?.lastLineTs || 0, runStartMs(control.status));   // [2026-12-13] this run's lines
-    if (currentNotes?.date !== status.serverDate || !currentNotes) return {};
+  // [2026-12-14] (Codex 70) the state and why it is stopped from the same lines and the same reference time
+  const { liveNote, liveBlock } = useMemo(() => {
+    const pick = (notes: Parameters<typeof liveNotes>[0], ref: number, since: number) =>
+      ({ liveNote: liveNotes(notes, ref, since), liveBlock: liveBlocks(notes, ref, since) });
+    if (status.live) return pick(daySnap?.strategyNotes, daySnap?.lastLineTs || 0, runStartMs(control.status));   // [2026-12-13] this run's lines
+    if (currentNotes?.date !== status.serverDate || !currentNotes) return { liveNote: {}, liveBlock: {} };
     // (Codex / Antigravity 6th re-review) the same KST start as the live branch (Date.parse read the KST text as local time)
-    return liveNotes(runNotes(currentNotes.strategyNotes, runStartMs(control.status)), Date.now());
+    return pick(runNotes(currentNotes.strategyNotes, runStartMs(control.status)), Date.now(), 0);
   }, [currentNotes, status.live, status.serverDate, daySnap, control.status]);
   const units = useMemo(
     () => unitInfos(control, status.conn === 'connected' ? botRunningOf(control) : null, { dryRun: !!control.status?.dry_run, liveNote }),
@@ -609,12 +622,12 @@ export function TradesView() {
                         : unit && unit.state !== 'unknown'
                           ? comparisonState(unit)
                           : { label: '날짜별 리플레이', tone: 'idle' }
-                      : comparisonState(unit);
+                      : comparisonState(unit, !scope && mode === 'live' ? liveBlock[strategy as 'edge' | 'vwap'] : undefined);
                     const d = scope ? ruleSummary(scope, mode) : summary(strategy, mode);
                     const supported = scope !== 'unknown' || mode === 'live';
                     const content = (
                       <>
-                        <span className={`comparison-state ${state.tone}`} title={unit?.stateKo}>{state.label}</span>
+                        <span className={`comparison-state ${state.tone}`} title={state.title ?? unit?.stateKo}>{state.label}</span>
                         <span className="comparison-metrics">
                           <span className="comparison-counts">{counts(d)}</span>
                           <strong className={`comparison-pnl ${pnlClass(d?.pnlKrw)}`}>{comparisonPnl(d)}</strong>

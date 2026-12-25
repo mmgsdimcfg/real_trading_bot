@@ -1,5 +1,10 @@
 /*
  * Update log
+ * - [2026-12-15] type=feat - "[BOT LEDGER] 주문번호 없는 봇 매도 N주 - 체결된 것으로 보고 봇 몫 a->b" kept as SymbolSummary.assumedSells (every line, id each)
+ *   (bot alert: the user checks whether the shares are still in the account)
+ * - [2026-12-14] type=fix - (user 2026-12-14: 매매 결과 listed "규칙 매매 (미분류)") r003 writes the rule variant at the end of the
+ *   Buy block line separated by a space ("... vol_ratio=0.99 rule_variant=extended"), not by "|": parseKv never saw it, so every
+ *   real rule buy / sell had no ruleVariant. It is now read as its own word anywhere in the line
  * - [2026-12-01] type=fix - (user 2026-12-01) a side-strategy buy was counted twice (fill block + an approx row from its SUBMIT
  *   line): the block's 매수시각 is the decision time, 40 ~ 90 s before the SUBMIT, outside the 15 s match. An order now belongs to
  *   a block submitted between that time and the block line (Trade.blockTs) ± 15 s
@@ -31,7 +36,7 @@
 
 import { sideSummaries } from './methodBoard';
 import { buyStrategyOf, sellStrategyOf } from './strategy';
-import { STRATEGY_TAGS, parseStrategyNote, parseStrategyRest, type SideStrategy, type StrategyEvent, type StrategyNote, parseHandSale } from './strategyEvents';
+import { STRATEGY_TAGS, parseStrategyNote, parseStrategyRest, type LiveSideStrategy, type SideStrategy, type StrategyEvent, type StrategyNote, parseHandSale } from './strategyEvents';
 import type {
   ConditionsDoc,
   EvalEvent,
@@ -73,7 +78,7 @@ interface SideOrder {
   ts: number;
   price: number;
   tail: string;
-  strategy: SideStrategy;
+  strategy: LiveSideStrategy;
   filled: number;
   raw: string;
 }
@@ -92,6 +97,8 @@ interface SymState {
   /** [2026-11-13] the account no longer holds the symbol although the trade log has no sell for it (sold by hand): time of the
    *  last "[ACT REENTER]" (r003 saw the bot's position gone and put the symbol back on watch) or "[BOT LEDGER] ... account=N->0" */
   closedTs?: number;
+  /** [2026-12-15] the unanswered bot sells r003 took as filled (the last ASSUMED_SELL_CAP) */
+  assumedSells?: { id: number; ts: number; qty: number; from: number; to: number }[];
 }
 
 export interface EngineOptions {
@@ -199,7 +206,8 @@ export class DayEngine {
         const n = parseStrategyNote(p.body);
         // the same note repeats every 10 minutes while it holds: keep the first time it was said and the last
         const last = this.strategyNotes[this.strategyNotes.length - 1];
-        if (last && last.strategy === st.strategy && last.mode === st.mode && last.kind === n.kind && last.text === n.text) last.lastTs = p.ts;
+        // (Codex 70) the NXT after-session start too: a start line with a changed schedule is a new note
+        if (last && last.strategy === st.strategy && last.mode === st.mode && last.kind === n.kind && last.text === n.text && last.after === n.after) last.lastTs = p.ts;
         else {
           this.strategyNotes.push({ ts: p.ts, lastTs: p.ts, ...st, ...n });
           if (this.strategyNotes.length > STRATEGY_NOTE_CAP) this.strategyNotes.shift();
@@ -253,6 +261,10 @@ export class DayEngine {
     }
 
     if (p.tag === 'ACT REENTER' || (p.tag === 'BOT LEDGER' && /\baccount=\d+->0\b/.test(p.rest))) s.closedTs = p.ts;
+    if (p.tag === 'BOT LEDGER') {
+      const a = /주문번호 없는 봇 매도 (\d+)주 - 체결된 것으로 보고 봇 몫 (\d+)->(\d+)/.exec(p.rest);
+      if (a) s.assumedSells = [...(s.assumedSells || []), { id: this.nextId++, ts: p.ts, qty: +a[1], from: +a[2], to: +a[3] }].slice(-20);
+    }
     // [2026-11-27] the bot's own quantity of the symbol went to 0 (2026-11-27 18:25: the 5 VWAP shares of 237690 were sold by hand -
     // no line of the strategy says so, its last one still read "잔량 5주"): the side strategy that held it holds nothing now
     if (p.tag === 'BOT LEDGER' && s.side.length) {
@@ -439,7 +451,7 @@ export class DayEngine {
       // [Codex review] only a record with its price and cost is a result row (one without them would count as a sell with no
       // result); the line itself is still on the timeline (main log)
       if (hs && hs.qty > 0 && hs.price !== undefined && hs.cost !== undefined) {
-        const strategy = hs.strategy || STRATEGY_TAGS[hl[1]].strategy;
+        const strategy = hs.strategy || (STRATEGY_TAGS[hl[1]].strategy as LiveSideStrategy); // VWAP LIVE / EDGE LIVE only (regex above)
         const known = true;
         this.trades.push({
           code: hl[2],
@@ -500,7 +512,9 @@ export class DayEngine {
         t.blockTs = p.ts; // [2026-12-01] when the block was written (after the fill); its 매수시각 below is the decision time
         t.strategy = buyStrategyOf(tail);
         this.lastBuyStrategy.set(code, t.strategy);
-        const variant = kv.rule_variant;
+        // [2026-12-14] r003: "{buy_detail} rule_variant={variant}" - the last word of the line, not a "|" field (Codex 65: anchored
+        // to the end, so an earlier word of the detail can not win)
+        const variant = kv.rule_variant || /(?:^|[\s|])rule_variant=(normal|extended)\s*$/.exec(tail)?.[1];
         this.lastRuleVariant.delete(code);
         if (t.strategy === 'rule' && (variant === 'normal' || variant === 'extended')) {
           t.ruleVariant = variant;
@@ -635,6 +649,7 @@ export class DayEngine {
     for (const [code, s] of this.syms) {
       const sum: SymbolSummary = { ...s.summary, realizedKrw: realized.get(code) || 0 };
       if (s.side.length) sum.side = sideSummaries(s.side); // [2026-11-27] per-method state for the method board
+      if (s.assumedSells?.length) sum.assumedSells = s.assumedSells.map((x) => ({ ...x }));
       const p = pos.get(code);
       sum.position = p && p.qty > 0 ? { ...p } : undefined;
       sum.held = sum.position

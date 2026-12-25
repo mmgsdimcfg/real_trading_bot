@@ -1,8 +1,5 @@
 /*
  * Update log
- * - [2026-12-08] type=test - edgeProbAt (VWAP book: Edge AI probability before the buy)
- * - [2026-12-08] type=test - probBuckets pctOf (가상 보유 bands by evaluation)
- * - [2026-12-08] type=test - probBuckets (win rate by buy probability band)
  * - [2026-11-12] type=test - paper trading file parsing (ENTRY / EXIT pairing, open trades, broken lines), day summary, the
  *   trade mode choice (server values -> one of three choices and back), the edge mode's log reasons mapped to its
  *   conditions, and the [EDGE ONLY] paper lines not counted as unknown
@@ -13,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { PAPER_KEY, PAPER_STAGE_KO, STRATEGY_KEY, paperOpenPct, paperSummary, parseModes, parsePaperLines, parsePaperMode, parsePaperStatus, sortStatusRows, tradeModeChanges, tradeModeOf } from '../src/shared/paper';
 import { classify, IGNORED_TAGS } from '../src/shared/mapping';
+import { edgeProbAt, probBuckets } from '../src/shared/paper';
 
 const kst = (hms: string) => Date.parse(`2026-11-12T${hms}+09:00`);
 const entry = (ts: string, code: string, extra: object = {}) =>
@@ -182,13 +180,6 @@ describe('Edge AI model meta (current_meta.json)', () => {
     const m = parseEdgeMeta(JSON.stringify({ model_id: '20261111_222939', threshold: 0.52, promoted: true, label: { tp: 2, sl: 1.7, horizon: 60 }, promotion: {} }))!;
     expect([m.target, m.promoted, m.runKept, m.kept, m.aucOos]).toEqual(['y', true, null, null, null]);
     expect(edgeLabelKo(m)).toBe('+2% / -1.7% / 60분 순손익 > 0');
-    expect([m.noTrade, m.role]).toEqual([false, 'gate']);
-    // [2026-11-27] the trade model: no cut with a positive expectancy = threshold 1 + no_trade
-    const { edgeCutText } = await import('../src/shared/paper');
-    const n = parseEdgeMeta(JSON.stringify({ model_id: 'x', threshold: 1.0, no_trade: true, role: 'trade', promoted: false, label: { tp: 3, sl: 1.27, horizon: 300, target: 'y' } }))!;
-    expect([n.noTrade, n.role, n.threshold]).toEqual([true, 'trade', 1]);
-    expect(edgeCutText(n.threshold, n.noTrade)).toBe('없음 (매수 안 함)');
-    expect([edgeCutText(1), edgeCutText(0.3312), edgeCutText(undefined), edgeCutText(null)]).toEqual(['없음 (매수 안 함)', '0.331', '-', '-']);
     expect(parseEdgeMeta('{broken')).toBeNull();
     expect(parseEdgeMeta('{"threshold":0.5}')).toBeNull();
   });
@@ -227,78 +218,6 @@ describe('paper status file (server r022 edge_only_status_<date>.json)', () => {
   });
 });
 
-// [2026-11-27] rule trade variant, VWAP trade keys and the paper books
-describe('rule variant / VWAP trade / paper books', () => {
-  it('parses the variant and the VWAP keys from an r016 get answer', async () => {
-    const p = await import('../src/shared/paper');
-    const v = (effective: unknown, running: unknown = effective) => ({ effective, running, pending: effective !== running });
-    const data = { values: { RULE_TRADE_VARIANT: v('extended', 'normal'), VWAP_TRADE_MODE: v('paper'), VWAP_TRADE_TP_PCT: v(3.0), VWAP_TRADE_SL_PCT: v(1.27), VWAP_TRADE_HORIZON_MIN: v(300) } };
-    expect(p.parseRuleVariant(data)).toEqual({ effective: 'extended', running: 'normal', pending: true });
-    expect(p.ruleVariantOf('extended')).toBe('extended');
-    expect(p.ruleVariantOf('weird')).toBe('normal');
-    expect(p.parseVwapMode(data)!.effective).toBe('paper');
-    const ex = p.parseVwapExit(data)!;
-    expect([ex.tp.effective, ex.sl.effective, ex.horizon.effective]).toEqual([3, 1.27, 300]);
-    expect(p.vwapExitChanges({ tp: 2.5, sl: 1, horizon: 120.4 })).toEqual({ VWAP_TRADE_TP_PCT: 2.5, VWAP_TRADE_SL_PCT: 1, VWAP_TRADE_HORIZON_MIN: 120 });
-    // an older server without the keys
-    expect([p.parseRuleVariant({ values: {} }), p.parseVwapMode({ values: {} }), p.parseVwapExit({ values: {} })]).toEqual([null, null, null]);
-  });
-
-  it('maps the paper books to their file prefixes and knows the VWAP stages', async () => {
-    const p = await import('../src/shared/paper');
-    expect([p.paperBookOf('vwap'), p.paperBookOf(undefined), p.paperBookOf('x')]).toEqual(['vwap', 'edge', 'edge']);
-    expect(p.PAPER_BOOK_PREFIX).toEqual({ edge: 'edge_only', vwap: 'vwap_paper' });
-    for (const s of ['below_vwap', 'no_trend', 'no_tick_cross', 'chase', 'price_drop', 'stale']) expect(p.PAPER_STAGE_KO[s]).toBeTruthy();
-    // a VWAP ENTRY has no probability
-    const t = p.parsePaperLines('{"event":"ENTRY","ts":"2026-11-27T09:30:30","code":"005930","name":"삼성전자","entry":103.2,"prob":null,"threshold":null,"trigger":"VWAP_gap=+1.50%_MA5_UP_TICK60_MA5_MA15@09:30:20","tp_px":106.3,"sl_px":101.9,"horizon":300,"group":"watch"}');
-    expect([t.length, t[0].prob, t[0].tpPx]).toEqual([1, undefined, 106.3]);
-  });
-});
-
-// [2026-11-27] VWAP trade live orders
-describe('VWAP live keys', () => {
-  it('parses the switch, the limits and the day summary', async () => {
-    const p = await import('../src/shared/paper');
-    const v = (effective: unknown, running: unknown = effective) => ({ effective, running, pending: effective !== running });
-    const data = { values: { VWAP_TRADE_LIVE_ORDERS: v(true, false), VWAP_LIVE_ORDER_KRW: v(100000), VWAP_LIVE_MAX_POSITIONS: v(1), VWAP_LIVE_MAX_ENTRIES_PER_DAY: v(2), VWAP_LIVE_DAILY_LOSS_KRW: v(10000) } };
-    expect(p.parseVwapLive(data)).toEqual({ effective: 'true', running: 'false', pending: true });
-    const lim = p.parseVwapLiveLimits(data)!;
-    expect([lim.order.effective, lim.positions.effective, lim.entries.effective, lim.loss.effective]).toEqual([100000, 1, 2, 10000]);
-    expect(p.parseEdgeLiveLimits(data)).toBeNull(); // the edge keys are not in this answer
-    expect(p.vwapLiveLimitChanges({ order: 150000, positions: 2, entries: 3, loss: 20000 })).toEqual({
-      VWAP_LIVE_ORDER_KRW: 150000, VWAP_LIVE_MAX_POSITIONS: 2, VWAP_LIVE_MAX_ENTRIES_PER_DAY: 3, VWAP_LIVE_DAILY_LOSS_KRW: 20000,
-    });
-    const status = { edge_live: { held: [], open_buys: [], today: { entries: 0 } }, vwap_live: { held: [{ code: '005930', qty: 9, avg_price: 10050 }], open_buys: [], today: { entries: 1, realized: -1200 } } };
-    const s = p.parseVwapLiveSummary(status)!;
-    expect([s.held[0].code, s.held[0].qty, s.entries, s.realized]).toEqual(['005930', 9, 1, -1200]);
-    expect(p.parseEdgeLiveSummary(status)!.held).toEqual([]);
-    expect([p.parseVwapLive({ values: {} }), p.parseVwapLiveLimits({ values: {} }), p.parseVwapLiveSummary({})]).toEqual([null, null, null]);
-  });
-});
-
-// [2026-11-27] settings windows of the Edge AI trade / the VWAP trade
-describe('strategy settings sections', () => {
-  it('lists each key once, never the on / off switches of the cards', async () => {
-    const p = await import('../src/shared/paper');
-    for (const kind of ['edge', 'vwap'] as const) {
-      const keys = p.strategyKeys(kind);
-      expect(new Set(keys).size).toBe(keys.length);
-      expect(keys.length).toBeGreaterThan(10);
-      for (const k of ['EDGE_LIVE_ORDERS', 'EDGE_ONLY_MODE', 'EDGE_ONLY_LOG_ONLY', 'VWAP_TRADE_MODE', 'VWAP_TRADE_LIVE_ORDERS']) expect(keys).not.toContain(k);
-      expect(keys.every((k) => k.startsWith(kind === 'edge' ? 'EDGE_' : 'VWAP_'))).toBe(true);
-    }
-  });
-
-  it('shows the percent keys of these trades as percent, not as ratios', async () => {
-    const { pctHint } = await import('../src/shared/control');
-    expect(pctHint('VWAP_TRADE_TP_PCT', 3)).toBe('= 3%');
-    expect(pctHint('VWAP_TRADE_CHASE_MAX_PCT', 0.5)).toBe('= 0.5%');
-    expect(pctHint('EDGE_ONLY_SL_PCT', 1.27)).toBe('= 1.27%');
-    expect(pctHint('RULE_EXIT_TP_PCT', 2)).toBe('= 2%');
-    expect(pctHint('EDGE_TP_PCT', 0.02)).toBe('= 2.00%'); // a ratio key stays a ratio
-  });
-});
-
 import { paperEval, paperTradesFor } from '../src/shared/paper';
 import { pnlKrw as feeKrw } from '../src/shared/fees';
 
@@ -319,61 +238,6 @@ describe('[2026-11-30] 가상 매매 제세금 포함', () => {
     expect(n.krw).toBeLessThan(1000);
     expect(paperEval(undefined, 10100, 100_000, true)).toBeNull();
     expect(paperEval(10000, 0, 100_000, false)).toBeNull();
-  });
-});
-
-describe('[2026-12-07] carried paper positions (당일 청산 off, server r022 CARRY / CARRIED)', () => {
-  const entry = { code: '005930', name: '삼성전자', ts: '2026-12-07T10:00:00', entry: 100, tp_px: 105, sl_px: 97.7, horizon: 300 };
-  it('the earlier day drops the carried trade; the later day lists it once with the first buy', () => {
-    const day1 = [JSON.stringify({ event: 'ENTRY', ...entry }), JSON.stringify({ event: 'CARRIED', ts: '2026-12-08T07:58:00', code: '005930', to: '20261208' })].join('\n');
-    expect(parsePaperLines(day1)).toEqual([]);
-    const day2 = [
-      JSON.stringify({ event: 'CARRY', ...entry, carried_from: '20261207', carried_at: '2026-12-08T07:58:00' }),
-      JSON.stringify({ event: 'EXIT', ts: '2026-12-08T09:05:00', code: '005930', reason: 'tp', exit: 105, net_pct: 4.7, held_min: 1385 }),
-    ].join('\n');
-    const t = parsePaperLines(day2);
-    expect(t).toHaveLength(1);
-    expect(t[0]).toMatchObject({ code: '005930', entry: 100, carriedFrom: '20261207', reason: 'tp', netPct: 4.7 });
-    expect(new Date(t[0].entryTs).toISOString()).toBe('2026-12-07T01:00:00.000Z');
-  });
-});
-
-// [2026-12-08] (user) win rate by buy probability band
-import { probBuckets } from '../src/shared/paper';
-describe('probBuckets', () => {
-  const t = (prob: number | undefined, netPct: number) => ({ code: 'x', prob, netPct }) as never;
-  it('groups by 0.02 bands, lowest first, skips trades without a probability', () => {
-    const b = probBuckets([t(0.305, 1), t(0.319, -1), t(0.32, 2), t(0.341, -0.5), t(undefined, 3)]);
-    expect(b.map((x) => [x.lo, x.hi, x.n, x.wins])).toEqual([
-      [0.3, 0.32, 2, 1],
-      [0.32, 0.34, 1, 1],
-      [0.34, 0.36, 1, 0],
-    ]);
-    expect(b[0].winRate).toBe(50);
-    expect(b[0].meanPct).toBe(0);
-  });
-});
-
-// [2026-12-08] (user) 가상 보유: bands by the evaluation at the current price (pctOf)
-describe('probBuckets pctOf', () => {
-  it('counts with the given rate and skips trades it has none for', () => {
-    const rows = [{ code: 'a', prob: 0.31 }, { code: 'b', prob: 0.315 }, { code: 'c', prob: 0.33 }] as never[];
-    const ev: Record<string, number | undefined> = { a: 2, b: -1, c: undefined };
-    const b = probBuckets(rows, 0.02, (t) => ev[(t as { code: string }).code]);
-    expect(b.map((x) => [x.lo, x.n, x.wins, x.meanPct])).toEqual([[0.3, 2, 1, 0.5]]);
-  });
-});
-
-// [2026-12-08] (user) VWAP book: Edge AI probability just before the buy
-import { edgeProbAt } from '../src/shared/paper';
-describe('edgeProbAt', () => {
-  const rows = [{ ts: 1000, prob: 0.3 }, { ts: 61_000, prob: 0.32 }, { ts: 121_000, prob: 0.35 }];
-  it('takes the last row at or before the time, within the gap', () => {
-    expect(edgeProbAt(rows, 61_000)).toBe(0.32);
-    expect(edgeProbAt(rows, 100_000)).toBe(0.32);
-    expect(edgeProbAt(rows, 500)).toBeUndefined();
-    expect(edgeProbAt(rows, 121_000 + 11 * 60_000)).toBeUndefined();
-    expect(edgeProbAt([], 5)).toBeUndefined();
   });
 });
 
@@ -509,6 +373,252 @@ describe('per-strategy adaptive exit, order limits & sell settings', () => {
     expect(ruleLim.live?.entries.effective).toBe(20);
     expect(ruleLim.paper?.order.effective).toBe(500000);
     expect(p.strategyLimitInput('rule', false, 'order', '500,000')).toBe(500000);
+    expect(p.strategyLimitInput('edge', true, 'order', '2,000,000')).toBeNull();
+    expect(p.strategyLimitInput('edge', false, 'order', '2,000,000')).toBe(2000000);
+    expect(p.strategyLimitChanges('edge', false, { order: 600000, positions: 3, entries: 15, loss: 100000 })).toEqual({
+      EDGE_PAPER_ORDER_KRW: 600000,
+      EDGE_ONLY_MAX_POSITIONS: 3,
+      EDGE_ONLY_MAX_ENTRIES_PER_DAY: 15,
+      EDGE_PAPER_DAILY_LOSS_KRW: 100000,
+    });
+    const edgeSell = p.parseStrategySell(data, 'edge');
+    expect(edgeSell.mode).toEqual({ effective: 'stop_only', running: 'all', pending: true });
+    expect(edgeSell.scope?.effective).toBe('all');
+    expect(edgeSell.dayClose).toEqual({ effective: 'false', running: 'true', pending: true });
+    expect(p.parseEdgeExit(data)?.sl.effective).toBe(2.5);
+    expect(p.edgeExitChanges({ tp: 0, sl: 2.5, horizon: 0 })).toEqual({ EDGE_EXIT_TP_PCT: 0, EDGE_EXIT_SL_PCT: 2.5, EDGE_EXIT_HORIZON_MIN: 0 });
+    const status = {
+      rule_live: { held: [{ code: '005930', qty: 3, avg_price: 70000 }], open_buys: [], today: { entries: 2, realized: 15000 } },
+      vwap_paper: { held: [], open_buys: ['000660'], today: { entries: 1, realized: -3000 } },
+    };
+    expect(p.parseRuleLiveSummary(status)?.entries).toBe(2);
+    expect(p.parsePaperSummary(status, 'vwap')?.realized).toBe(-3000);
+  });
+});
+
+import { limitRangeFor } from '../src/shared/paper';
+describe('limitRangeFor live entries (2026-12-18)', () => {
+  it('VWAP live 하루 횟수 goes up to 50, Edge AI live stays at 20', () => {
+    expect(limitRangeFor('vwap', true, 'entries')).toEqual([1, 50]);
+    expect(limitRangeFor('edge', true, 'entries')).toEqual([1, 20]);
+    expect(limitRangeFor('vwap', true, 'positions')).toEqual([1, 20]);
+    expect(limitRangeFor('edge', true, 'positions')).toEqual([1, 5]);
+  });
+});
+
+// [2026-12-25] AutoBotH tests the AutoBotHtsH copy does not have (kept when the method screens were synced)
+describe('Edge AI model meta (current_meta.json)', () => {
+  it('summarises the new-label model', async () => {
+    const { parseEdgeMeta, edgeLabelKo } = await import('../src/shared/paper');
+    const meta = {
+      model_id: '20261112_165714', created: '2026-11-12T16:57:14', threshold: 0.3388, promoted: false, dataset: 'v2_tp2_sl1.77_h400_0e91bb',
+      n_days: 89, train_range: '20260814~20261111', label: { tp: 2, sl: 1.77, horizon: 400, slip_ticks: 1, target: 'y_tp' },
+      promotion: { auc_oos: 0.718, base: { n: 244054, mean_net: -0.5636 }, kept: { n: 47583, mean_net: -0.586 },
+        run_base: { n: 244054, tp2: 0.196, tp3: 0.112, tp5: 0.042, stopped: 0.326 }, run_kept: { n: 47583, tp2: 0.355, tp3: 0.241, tp5: 0.111, stopped: 0.592 } },
+    };
+    const m = parseEdgeMeta(JSON.stringify(meta))!;
+    expect([m.modelId, m.threshold, m.promoted, m.target, m.nDays, m.aucOos]).toEqual(['20261112_165714', 0.3388, false, 'y_tp', 89, 0.718]);
+    expect(m.kept).toEqual({ n: 47583, meanNet: -0.586 });
+    expect(m.runKept).toEqual({ tp2: 0.355, tp3: 0.241, tp5: 0.111, stopped: 0.592 });
+    expect(edgeLabelKo(m)).toBe('손절(-1.77%) 전에 +2% 도달');
+  });
+
+  it('reads an older meta without target / run-up stats and rejects other text', async () => {
+    const { parseEdgeMeta, edgeLabelKo } = await import('../src/shared/paper');
+    const m = parseEdgeMeta(JSON.stringify({ model_id: '20261111_222939', threshold: 0.52, promoted: true, label: { tp: 2, sl: 1.7, horizon: 60 }, promotion: {} }))!;
+    expect([m.target, m.promoted, m.runKept, m.kept, m.aucOos]).toEqual(['y', true, null, null, null]);
+    expect(edgeLabelKo(m)).toBe('+2% / -1.7% / 60분 순손익 > 0');
+    expect([m.noTrade, m.role]).toEqual([false, 'gate']);
+    // [2026-11-27] the trade model: no cut with a positive expectancy = threshold 1 + no_trade
+    const { edgeCutText } = await import('../src/shared/paper');
+    const n = parseEdgeMeta(JSON.stringify({ model_id: 'x', threshold: 1.0, no_trade: true, role: 'trade', promoted: false, label: { tp: 3, sl: 1.27, horizon: 300, target: 'y' } }))!;
+    expect([n.noTrade, n.role, n.threshold]).toEqual([true, 'trade', 1]);
+    expect(edgeCutText(n.threshold, n.noTrade)).toBe('없음 (매수 안 함)');
+    expect([edgeCutText(1), edgeCutText(0.3312), edgeCutText(undefined), edgeCutText(null)]).toEqual(['없음 (매수 안 함)', '0.331', '-', '-']);
+    expect(parseEdgeMeta('{broken')).toBeNull();
+    expect(parseEdgeMeta('{"threshold":0.5}')).toBeNull();
+  });
+});
+
+// [2026-11-27] rule trade variant, VWAP trade keys and the paper books
+describe('rule variant / VWAP trade / paper books', () => {
+  it('parses the variant and the VWAP keys from an r016 get answer', async () => {
+    const p = await import('../src/shared/paper');
+    const v = (effective: unknown, running: unknown = effective) => ({ effective, running, pending: effective !== running });
+    const data = { values: { RULE_TRADE_VARIANT: v('extended', 'normal'), VWAP_TRADE_MODE: v('paper'), VWAP_TRADE_TP_PCT: v(3.0), VWAP_TRADE_SL_PCT: v(1.27), VWAP_TRADE_HORIZON_MIN: v(300) } };
+    expect(p.parseRuleVariant(data)).toEqual({ effective: 'extended', running: 'normal', pending: true });
+    expect(p.ruleVariantOf('extended')).toBe('extended');
+    expect(p.ruleVariantOf('weird')).toBe('normal');
+    expect(p.parseVwapMode(data)!.effective).toBe('paper');
+    const ex = p.parseVwapExit(data)!;
+    expect([ex.tp.effective, ex.sl.effective, ex.horizon.effective]).toEqual([3, 1.27, 300]);
+    expect(p.vwapExitChanges({ tp: 2.5, sl: 1, horizon: 120.4 })).toEqual({ VWAP_TRADE_TP_PCT: 2.5, VWAP_TRADE_SL_PCT: 1, VWAP_TRADE_HORIZON_MIN: 120 });
+    // an older server without the keys
+    expect([p.parseRuleVariant({ values: {} }), p.parseVwapMode({ values: {} }), p.parseVwapExit({ values: {} })]).toEqual([null, null, null]);
+  });
+
+  it('maps the paper books to their file prefixes and knows the VWAP stages', async () => {
+    const p = await import('../src/shared/paper');
+    expect([p.paperBookOf('vwap'), p.paperBookOf(undefined), p.paperBookOf('x')]).toEqual(['vwap', 'edge', 'edge']);
+    expect(p.PAPER_BOOK_PREFIX).toEqual({ edge: 'edge_only', vwap: 'vwap_paper' });
+    for (const s of ['below_vwap', 'no_trend', 'no_tick_cross', 'chase', 'price_drop', 'stale']) expect(p.PAPER_STAGE_KO[s]).toBeTruthy();
+    // a VWAP ENTRY has no probability
+    const t = p.parsePaperLines('{"event":"ENTRY","ts":"2026-11-27T09:30:30","code":"005930","name":"삼성전자","entry":103.2,"prob":null,"threshold":null,"trigger":"VWAP_gap=+1.50%_MA5_UP_TICK60_MA5_MA15@09:30:20","tp_px":106.3,"sl_px":101.9,"horizon":300,"group":"watch"}');
+    expect([t.length, t[0].prob, t[0].tpPx]).toEqual([1, undefined, 106.3]);
+  });
+});
+
+// [2026-11-27] VWAP trade live orders
+describe('VWAP live keys', () => {
+  it('parses the switch, the limits and the day summary', async () => {
+    const p = await import('../src/shared/paper');
+    const v = (effective: unknown, running: unknown = effective) => ({ effective, running, pending: effective !== running });
+    const data = { values: { VWAP_TRADE_LIVE_ORDERS: v(true, false), VWAP_LIVE_ORDER_KRW: v(100000), VWAP_LIVE_MAX_POSITIONS: v(1), VWAP_LIVE_MAX_ENTRIES_PER_DAY: v(2), VWAP_LIVE_DAILY_LOSS_KRW: v(10000) } };
+    expect(p.parseVwapLive(data)).toEqual({ effective: 'true', running: 'false', pending: true });
+    const lim = p.parseVwapLiveLimits(data)!;
+    expect([lim.order.effective, lim.positions.effective, lim.entries.effective, lim.loss.effective]).toEqual([100000, 1, 2, 10000]);
+    expect(p.parseEdgeLiveLimits(data)).toBeNull(); // the edge keys are not in this answer
+    expect(p.vwapLiveLimitChanges({ order: 150000, positions: 2, entries: 3, loss: 20000 })).toEqual({
+      VWAP_LIVE_ORDER_KRW: 150000, VWAP_LIVE_MAX_POSITIONS: 2, VWAP_LIVE_MAX_ENTRIES_PER_DAY: 3, VWAP_LIVE_DAILY_LOSS_KRW: 20000,
+    });
+    const status = { edge_live: { held: [], open_buys: [], today: { entries: 0 } }, vwap_live: { held: [{ code: '005930', qty: 9, avg_price: 10050 }], open_buys: [], today: { entries: 1, realized: -1200 } } };
+    const s = p.parseVwapLiveSummary(status)!;
+    expect([s.held[0].code, s.held[0].qty, s.entries, s.realized]).toEqual(['005930', 9, 1, -1200]);
+    expect(p.parseEdgeLiveSummary(status)!.held).toEqual([]);
+    expect([p.parseVwapLive({ values: {} }), p.parseVwapLiveLimits({ values: {} }), p.parseVwapLiveSummary({})]).toEqual([null, null, null]);
+  });
+});
+
+// [2026-11-27] settings windows of the Edge AI trade / the VWAP trade
+describe('strategy settings sections', () => {
+  it('lists each key once, never the on / off switches of the cards', async () => {
+    const p = await import('../src/shared/paper');
+    for (const kind of ['edge', 'vwap'] as const) {
+      const keys = p.strategyKeys(kind);
+      expect(new Set(keys).size).toBe(keys.length);
+      expect(keys.length).toBeGreaterThan(10);
+      for (const k of ['EDGE_LIVE_ORDERS', 'EDGE_ONLY_MODE', 'EDGE_ONLY_LOG_ONLY', 'VWAP_TRADE_MODE', 'VWAP_TRADE_LIVE_ORDERS']) expect(keys).not.toContain(k);
+      expect(keys.every((k) => k.startsWith(kind === 'edge' ? 'EDGE_' : 'VWAP_'))).toBe(true);
+    }
+  });
+
+  it('shows the percent keys of these trades as percent, not as ratios', async () => {
+    const { pctHint } = await import('../src/shared/control');
+    expect(pctHint('VWAP_TRADE_TP_PCT', 3)).toBe('= 3%');
+    expect(pctHint('VWAP_TRADE_CHASE_MAX_PCT', 0.5)).toBe('= 0.5%');
+    expect(pctHint('EDGE_ONLY_SL_PCT', 1.27)).toBe('= 1.27%');
+    expect(pctHint('RULE_EXIT_TP_PCT', 2)).toBe('= 2%');
+    expect(pctHint('EDGE_TP_PCT', 0.02)).toBe('= 2.00%'); // a ratio key stays a ratio
+  });
+});
+
+describe('[2026-12-07] carried paper positions (당일 청산 off, server r022 CARRY / CARRIED)', () => {
+  const entry = { code: '005930', name: '삼성전자', ts: '2026-12-07T10:00:00', entry: 100, tp_px: 105, sl_px: 97.7, horizon: 300 };
+  it('the earlier day drops the carried trade; the later day lists it once with the first buy', () => {
+    const day1 = [JSON.stringify({ event: 'ENTRY', ...entry }), JSON.stringify({ event: 'CARRIED', ts: '2026-12-08T07:58:00', code: '005930', to: '20261208' })].join('\n');
+    expect(parsePaperLines(day1)).toEqual([]);
+    const day2 = [
+      JSON.stringify({ event: 'CARRY', ...entry, carried_from: '20261207', carried_at: '2026-12-08T07:58:00' }),
+      JSON.stringify({ event: 'EXIT', ts: '2026-12-08T09:05:00', code: '005930', reason: 'tp', exit: 105, net_pct: 4.7, held_min: 1385 }),
+    ].join('\n');
+    const t = parsePaperLines(day2);
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ code: '005930', entry: 100, carriedFrom: '20261207', reason: 'tp', netPct: 4.7 });
+    expect(new Date(t[0].entryTs).toISOString()).toBe('2026-12-07T01:00:00.000Z');
+  });
+});
+
+describe('probBuckets', () => {
+  const t = (prob: number | undefined, netPct: number) => ({ code: 'x', prob, netPct }) as never;
+  it('groups by 0.02 bands, lowest first, skips trades without a probability', () => {
+    const b = probBuckets([t(0.305, 1), t(0.319, -1), t(0.32, 2), t(0.341, -0.5), t(undefined, 3)]);
+    expect(b.map((x) => [x.lo, x.hi, x.n, x.wins])).toEqual([
+      [0.3, 0.32, 2, 1],
+      [0.32, 0.34, 1, 1],
+      [0.34, 0.36, 1, 0],
+    ]);
+    expect(b[0].winRate).toBe(50);
+    expect(b[0].meanPct).toBe(0);
+  });
+});
+
+// [2026-12-08] (user) 가상 보유: bands by the evaluation at the current price (pctOf)
+describe('probBuckets pctOf', () => {
+  it('counts with the given rate and skips trades it has none for', () => {
+    const rows = [{ code: 'a', prob: 0.31 }, { code: 'b', prob: 0.315 }, { code: 'c', prob: 0.33 }] as never[];
+    const ev: Record<string, number | undefined> = { a: 2, b: -1, c: undefined };
+    const b = probBuckets(rows, 0.02, (t) => ev[(t as { code: string }).code]);
+    expect(b.map((x) => [x.lo, x.n, x.wins, x.meanPct])).toEqual([[0.3, 2, 1, 0.5]]);
+  });
+});
+
+describe('edgeProbAt', () => {
+  const rows = [{ ts: 1000, prob: 0.3 }, { ts: 61_000, prob: 0.32 }, { ts: 121_000, prob: 0.35 }];
+  it('takes the last row at or before the time, within the gap', () => {
+    expect(edgeProbAt(rows, 61_000)).toBe(0.32);
+    expect(edgeProbAt(rows, 100_000)).toBe(0.32);
+    expect(edgeProbAt(rows, 500)).toBeUndefined();
+    expect(edgeProbAt(rows, 121_000 + 11 * 60_000)).toBeUndefined();
+    expect(edgeProbAt([], 5)).toBeUndefined();
+  });
+});
+
+// [2026-12-16] Adaptive exit engine (8 inputs x 3), live/paper order limits (rule/edge/vwap), per-strategy sell & summaries
+describe('per-strategy adaptive exit, order limits & sell settings', () => {
+  const v = (effective: unknown, running: unknown = effective) => ({ effective, running, pending: effective !== running });
+
+  it('parses and validates adaptive exit 8-parameter configs across rule, edge, and vwap', async () => {
+    const p = await import('../src/shared/paper');
+    const data = {
+      values: {
+        RULE_ADAPTIVE_TP_NORMAL_1_PCT: v(2),
+        RULE_ADAPTIVE_TP_NORMAL_2_PCT: v(3),
+        RULE_ADAPTIVE_TP_NORMAL_3_PCT: v(4),
+        RULE_ADAPTIVE_TP_SURGE_1_PCT: v(3),
+        RULE_ADAPTIVE_TP_SURGE_2_PCT: v(4),
+        RULE_ADAPTIVE_TP_SURGE_3_PCT: v(5),
+        RULE_ADAPTIVE_SL_MIN_PCT: v(1.2),
+        RULE_ADAPTIVE_SL_MAX_PCT: v(2.0),
+      },
+    };
+    const parsed = p.parseAdaptiveExit(data, 'rule')!;
+    expect(parsed).not.toBeNull();
+    expect([parsed.tpNormal1.effective, parsed.tpSurge3.effective, parsed.slMin.effective, parsed.slMax.effective]).toEqual([2, 5, 1.2, 2]);
+    expect(p.parseAdaptiveExit(data, 'edge')).toBeNull();
+    expect(p.adaptiveExitInput('2.5')).toBe(2.5);
+    expect(p.adaptiveExitInput('0')).toBeNull();
+    expect(p.adaptiveExitInput('31')).toBeNull();
+    expect(p.adaptiveExitError(p.ADAPTIVE_EXIT_DEFAULTS)).toBeNull();
+    expect(p.adaptiveExitError({ ...p.ADAPTIVE_EXIT_DEFAULTS, tpNormal2: 1.5 })).toMatch(/일반/);
+    expect(p.adaptiveExitError({ ...p.ADAPTIVE_EXIT_DEFAULTS, tpSurge3: 3.5 })).toMatch(/급등/);
+    expect(p.adaptiveExitError({ ...p.ADAPTIVE_EXIT_DEFAULTS, slMin: 2.5 })).toMatch(/손절/);
+    expect(p.adaptiveExitChanges('vwap', p.ADAPTIVE_EXIT_DEFAULTS).VWAP_ADAPTIVE_TP_NORMAL_1_PCT).toBe(2);
+  });
+
+  it('parses per-strategy live/paper limits, sell settings, edge extra exit, and summaries', async () => {
+    const p = await import('../src/shared/paper');
+    const data = {
+      values: {
+        MAX_ORDER_AMOUNT_KRW: v(1000000),
+        MAX_OPEN_POSITIONS: v(6),
+        RULE_LIVE_MAX_ENTRIES_PER_DAY: v(20),
+        DAILY_LOSS_LIMIT_KRW: v(150000),
+        RULE_PAPER_ORDER_KRW: v(500000),
+        RULE_PAPER_MAX_POSITIONS: v(6),
+        RULE_PAPER_MAX_ENTRIES_PER_DAY: v(20),
+        RULE_PAPER_DAILY_LOSS_KRW: v(150000),
+        EDGE_AUTO_SELL_MODE: v('stop_only', 'all'),
+        EDGE_AUTO_SELL_SCOPE: v('all'),
+        EDGE_DAY_CLOSE_ENABLED: v(false, true),
+        EDGE_EXIT_TP_PCT: v(0),
+        EDGE_EXIT_SL_PCT: v(2.5),
+        EDGE_EXIT_HORIZON_MIN: v(0),
+      },
+    };
+    const ruleLim = p.parseStrategyLimits(data, 'rule');
+    expect(ruleLim.live?.entries.effective).toBe(20);
+    expect(ruleLim.paper?.order.effective).toBe(500000);
+    expect(p.strategyLimitInput('rule', false, 'order', '500,000')).toBe(500000);
     expect(p.strategyLimitInput('edge', true, 'order', '2,000,000')).toBeNull(); // edge live cap is 1M
     expect(p.strategyLimitInput('edge', false, 'order', '2,000,000')).toBe(2000000); // edge paper cap is 5M
     expect(p.strategyLimitChanges('edge', false, { order: 600000, positions: 3, entries: 15, loss: 100000 })).toEqual({
@@ -532,7 +642,6 @@ describe('per-strategy adaptive exit, order limits & sell settings', () => {
   });
 });
 
-import { limitRangeFor } from '../src/shared/paper';
 describe('limitRangeFor VWAP live (2026-12-18)', () => {
   it('VWAP live 하루 횟수 up to 50 and 동시 보유 up to 20, Edge AI live unchanged', () => {
     expect(limitRangeFor('vwap', true, 'entries')).toEqual([1, 50]);

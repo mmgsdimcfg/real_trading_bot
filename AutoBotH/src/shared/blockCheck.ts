@@ -12,7 +12,12 @@
  *   floor is RELAXED_ENTRY_ATR_MIN_PCT (0.004) from 12:00 / on the triple path, else STAGED_TP1_PCT x MIN_ENTRY_ATR_TO_TP1_RATIO.
  *   Rules added for the 3-minute ATR floor, the liquidity floors (LOW_VOL_MA_ABS / LOW_ABS_VOLUME + turnover alternative), the
  *   Edge AI probability and the aux sell score
+ * - [2026-12-25] type=feat - rule-60t (P2-1 option A): 1MIN_MA5_MA20_CROSS_TIME_UNKNOWN (MA5 > MA20 but the cross time is not known:
+ *   no prior-day 60-tick bars / an invalid bar) and 1MIN_MA5_MA20_MISSING (no full 20-bar average on the last bar) are items with keys
+ * - [2026-12-25] type=feat - rule-60t (agy P3): TRIPLE_CROSS_T60_FRAME_<why> (no usable 60-tick bars) is one item with the keys
+ *   RULE_BAR_BASIS / RULE_60T_BAR_STALE_SECONDS (was the raw code without keys); bar_stale shows the bar age against the setting
  */
+import { as60t, splitBasis } from './reasonKo';
 
 /** one failed check of a reject reason */
 export interface BlockItem {
@@ -112,6 +117,15 @@ const SPECIFIC: [RegExp, Builder][] = [
     label: `1분봉 MA${m[1]}/MA${m[2]} 골든크로스 없음`, limit: '골든크로스 필요', actual: maActual(ma['1m']),
     keys: ['TRIPLE_1MIN_CONDITION', 'TRIPLE_1MIN_MA_FAST', 'TRIPLE_1MIN_MA_SLOW'],
   })],
+  // [2026-12-25] rule-60t (P2-1 option A): MA5 > MA20 back to an average of fewer bars than its window or over an invalid bar
+  [/^1MIN_MA(\d+)_MA(\d+)_CROSS_TIME_UNKNOWN$/, (m, _v, ma) => ({
+    label: `1분봉 MA${m[1]} > MA${m[2]} 골든크로스 시각을 알 수 없음 (전일 봉 부족 · 무효봉)`, limit: '크로스 시각 확인',
+    actual: maActual(ma['1m']), keys: ['RULE_BAR_BASIS', 'TRIPLE_1MIN_ABOVE_MAX_AGE_SECONDS', 'TRIPLE_1MIN_CONDITION'],
+  })],
+  [/^1MIN_MA(\d+)_MA(\d+)_MISSING$/, (m) => ({
+    label: `1분봉 MA${m[1]}/MA${m[2]} 값 없음 (봉 ${m[2]}개 미만 · 무효봉)`, limit: `봉 ${m[2]}개`,
+    keys: ['RULE_BAR_BASIS', 'TRIPLE_1MIN_MA_SLOW'],
+  })],
   [/^TICK(\d+)_MA(\d+)_NOT_ABOVE_MA(\d+)$/, (m, _v, ma) => ({
     label: `${m[1]}틱봉 MA${m[2]}가 MA${m[3]} 아래`, limit: `MA${m[2]} > MA${m[3]}`, actual: maActual(ma[`t${m[1]}`]),
     keys: ['TRIPLE_TICK_CONDITION', 'TICK_TRIGGER_MA_FAST', 'TICK_TRIGGER_MA_SLOW', 'TICK_TRIGGER_BAR_SIZES'],
@@ -167,6 +181,17 @@ const SPECIFIC: [RegExp, Builder][] = [
   [/^(\d+)MIN_LIVE_BELOW_BB_MID$/, (m) => ({
     label: `현재가가 ${m[1]}분봉 볼린저 중심선 아래`, limit: '중심선 위', keys: ['TRIPLE_REQUIRE_1MIN_ABOVE_MID'],
   })],
+  // [2026-12-25] rule-60t (server r001 RULE_BAR_BASIS "60t", r005 _load_entry_frame_60t): the day's 60-tick bars cannot be judged -
+  // no tick file / feed stopped / few bars / an invalid bar among the last 20 / the newest bar too old (bar_stale_<age>s)
+  [/^T60_FRAME_(\S+)$/, (m, v) => {
+    const stale = /^bar_stale_(-?\d+)s$/.exec(m[1]);
+    return {
+      label: '60틱봉으로 판정할 수 없음 (틱 파일 · 수신 · 봉 개수 · 무효봉 · 마지막 봉 시각)',
+      actual: stale ? `마지막 60틱봉 ${seconds(stale[1])} 전` : m[1],
+      limit: stale ? limitOf(v, 'RULE_60T_BAR_STALE_SECONDS', '≤', '초') : '판정 가능한 60틱봉',
+      keys: ['RULE_BAR_BASIS', 'RULE_60T_BAR_STALE_SECONDS'],
+    };
+  }],
 ];
 
 // checks written as "<name>_<actual><unit>_GT|LT_<limit><unit>" - name prefix -> label and keys
@@ -209,6 +234,10 @@ function parts(reason: string): string[] {
  * current value equals the written limit.
  */
 export function explainBlock(reason: string, valueOf: ValueOf, candidates: string[] = [], raw = ''): BlockItem[] {
+  // [2026-12-25] rule-60t: "...@t60" = judged on the 60-tick bars (same codes, 60틱봉 in the labels)
+  const [r0, t60a] = splitBasis(reason || '');
+  const [raw0, t60b] = splitBasis(raw || '');
+  if (t60a || t60b) return explainBlock(r0, valueOf, candidates, raw0).map((it) => ({ ...it, label: as60t(it.label) }));
   const out: BlockItem[] = [];
   const ma = parseMaValues(raw);
   for (const code of parts(fullReason(reason || '', raw))) {

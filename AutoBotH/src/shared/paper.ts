@@ -1,5 +1,12 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat owner=claude - (user "설정위치 값 앱에서 설정 가능하도록") Edge AI 세부 설정 맨 앞에 "매수 시간 (정규장)"
+ *   구역: EDGE_ENTRY_START / EDGE_ENTRY_END (server r001 "HHMM", 기본 0905 / 1450, r016 09:05~15:20 · 시작 < 끝, 가상 · 실주문 공통).
+ *   outside_window 문구는 Edge 를 "설정 시간" 으로 (가상 매매 탭 상단에 실제 창 표시)
+ * - [2026-12-23] type=feat owner=claude - (user "VWAP 틱봉이 하락중인 경우에는 매수 지양") VWAP "매수 신호" 에
+ *   VWAP_ENTRY_SLOPE_GATE / VWAP_ENTRY_SLOPE_MIN_PCT (server r001, r016 -5..5): 60틱 판정에서 VWAP 30분 기울기 <= 기준이면 매수 안 함
+ * - [2026-12-22] type=feat owner=claude - (user "1+2 진행하자") VWAP "가상 · 실제 주문 한도" 에 VWAP_LIVE_MAX_TICK_PCT (server r001,
+ *   r016 0..1, 기본 0.07, 0 = 끔): 1틱이 가격의 이 % 이상인 종목은 VWAP · VRM 실제 매수 안 함 (r003)
  * - [2026-12-18] type=change owner=copilot - (user) limitRangeFor: VWAP live 동시 보유 1..20 (server r016 VWAP_LIVE_RANGES), 하루 횟수 1..50;
  *   Edge AI live keeps 1..5 / 1..20
  * - [2026-12-12] type=feat - (user) Edge AI paper fixed tp / sl (server r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT, default +6 / -3.5):
@@ -218,7 +225,8 @@ export function parsePaperLines(text: string): PaperTrade[] {
 export const PAPER_STAGE_KO: Record<string, string> = {
   wait_bars: '봉 대기 (5개 미만)',
   // [2026-12-07] 매매 시간 = 프리 / 애프터면 NXT 창에서도 매수 (Edge 가상 08:05~08:35 · 15:35~19:30, VWAP 08:00~08:40 · 15:35~19:30)
-  outside_window: '매수 시간 밖 (정규장 Edge 09:05~14:50 · VWAP 09:05~14:30, 프리/애프터면 NXT 창도)',
+  // [2026-12-24] Edge 정규장 창 = 세부 설정 EDGE_ENTRY_START / _END (기본 09:05~14:50)
+  outside_window: '매수 시간 밖 (정규장 Edge 설정 시간 · 기본 09:05~14:50 · VWAP 09:05~14:30, 프리/애프터면 NXT 창도)',
   // [2026-12-08] (user: 상한 도달 의미?) the group's simultaneous holdings (VWAP: resting limits count too) or entries a day are full
   limit: '보유·매수 상한 도달 (새 매수 안 함)',
   held: '가상 보유 중',
@@ -242,6 +250,41 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   chase: '추격 제한 (크로스·VWAP 대비 이격)',
   price_drop: '신호 후 급락',
   stale: '분봉 데이터 지연',
+  // [2026-12-19] low rebound entry (r029, r001 VWAP_REBOUND_ENTRY)
+  not_below_vwap: 'VWAP 아래 아님 (저점 반등: VWAP -x% 아래만)',
+  no_oversold: '최근 RSI 과매도 없음 (저점 반등)',
+  no_rebound: 'RSI 반등 · 양봉 아님 (저점 반등)',
+  // [2026-12-20] VWAP 회복 모멘텀 (server r038)
+  vrm_fail: '필수 조건 미충족',
+  no_transition: '조건 유지 중 (전환 아님 - 직전 봉도 충족)',
+  gap_recheck: '주문 전 VWAP 이격 재확인 실패',
+  late: '다음 봉이 지나 매수 안 함',
+  no_prev: '직전 봉 판정 불가 (데이터 없음 · 봉 누락) - 전환 아님',
+  signal_used: '이미 쓴 신호 봉 (재시작 후 다시 안 씀)',
+  held_elsewhere: '봇 실보유 / 주문 중 종목',
+  cooldown: '청산 후 재진입 대기',
+  max_buys: '종목당 하루 매수 횟수 도달',
+  no_data: '지표 없음 (NaN)',
+  // [2026-12-22] 60틱봉 판정 (server r041, r001 VWAP_BAR_BASIS / VRM_BAR_BASIS "60t")
+  no_tick: '60틱 데이터 없음 (틱 수집 40 밖 · 수신 끊김)',
+  invalid_bar: '60틱봉 무효 (체결 누락)',
+  no_vwap: '거래소 VWAP 없음',
+  no_shares: '상장주식수 없음 (회전율 불가)',
+  low_turnover: '누적 회전율 부족',
+  vwap_falling: 'VWAP 기울기 (30분) 상승 아님',
+  below_vwap_time: '최근 30분 VWAP 위 체류 부족',
+  // [2026-12-25] VRM E7 (server r041 entry_quality): quote spread / the signal bar's upper wick, no quote = no buy
+  wide_spread: '호가 스프레드 넓음 (매도1 - 매수1)',
+  upper_wick: '신호봉 윗꼬리 김',
+  no_quote: '호가 없음 / 오래됨',
+  // [2026-12-20] VWAP 회복 모멘텀 실전 (r003 _vrm_live_try_buy, VWAP 실전 장부 · 한도)
+  live_signal: '실전 주문으로 넘김',
+  live_ordered: '실전 매수 주문 접수',
+  live_refused: '실전 주문 안 함 (VWAP 실전 한도 · 안전 조건)',
+  live_late: '실전 주문 전에 다음 봉 지남',
+  live_unknown: '실전 주문 응답 불명 - 주문됐을 수 있음 (잔고 · 주문 확인, 1회로 셈)',
+  live_missed: '실전 주문 위치에 못 감 (규칙 매수 · 재확인 턴 · 보유 / 주문 중)',
+  regular_session_only: '정규장에서만 매수',
   // [2026-12-03] limit entry (r029)
   limit_wait: '지정가 대기 중',
   limit_expired: '지정가 미체결 취소',
@@ -724,6 +767,27 @@ export function parseVwapLive(data: unknown): PaperModeState | null {
   return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
 }
 export const parseVwapLiveLimits = (data: unknown): EdgeLiveLimits | null => parseEdgeLiveLimits(data, VWAP_LIVE_LIMIT_KEYS);
+// [2026-12-19] (user "앱에서 설정할 수 있는 메뉴") VWAP 매수 방식: 추세 매수 (VWAP 위) / 저점 반등 매수 (r001 VWAP_REBOUND_ENTRY, r003 재시작 후 적용)
+export const VWAP_REBOUND_KEY = 'VWAP_REBOUND_ENTRY';
+export function parseVwapRebound(data: unknown): PaperModeState | null {
+  const v = (data as { values?: Record<string, Record<string, unknown>> } | null)?.values?.[VWAP_REBOUND_KEY];
+  if (!v || typeof v.effective !== 'boolean') return null;
+  return { effective: String(v.effective), running: typeof v.running === 'boolean' ? String(v.running) : null, pending: !!v.pending };
+}
+export const VWAP_ENTRY_KINDS = ['trend', 'rebound'] as const;
+export type VwapEntryKind = (typeof VWAP_ENTRY_KINDS)[number];
+export const VWAP_ENTRY_KO: Record<VwapEntryKind, string> = { trend: '추세 매수', rebound: '저점 반등 매수' };
+export const VWAP_ENTRY_SHORT: Record<VwapEntryKind, string> = {
+  trend: 'VWAP 위 · 1분 MA5 / BB 중심선 상승',
+  rebound: 'VWAP 1% 아래 · RSI 25 이하 뒤 반등 양봉 · 정규장만',
+};
+export const vwapEntryOf = (v: string | null | undefined): VwapEntryKind => (v === 'true' ? 'rebound' : 'trend');
+export const VWAP_REBOUND_ON_WARNING =
+  'VWAP 매매의 매수 방식을 저점 반등 매수로 바꿉니다 (가상 · 실전 공통).\n\n' +
+  'VWAP 보다 1% 이상 아래에서 1분 RSI(14) 가 25 이하로 내려갔다가 다시 시그널 위로 올라오는 양봉에서 삽니다 (정규장만). ' +
+  '기준값은 세부 설정 > 저점 반등 매수에서 바꿉니다.\n\n' +
+  '57일 시뮬레이션에서 손실은 지금 방식보다 56% (앞 34일) / 81% (뒤 23일) 줄었지만, 거래당 평균은 여전히 마이너스였습니다.\n\n' +
+  'r003 재시작 후 적용됩니다. 바꿀까요?';
 export function vwapLiveLimitChanges(v: Record<EdgeLiveLimitKind, number>): Record<string, number> {
   const out: Record<string, number> = {};
   for (const k of EDGE_LIVE_LIMIT_KINDS) out[VWAP_LIVE_LIMIT_KEYS[k]] = Math.round(v[k]);
@@ -746,6 +810,18 @@ export interface StrategySection {
 }
 export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
   edge: [
+    {
+      // [2026-12-24] (user) the regular-session buy window - r001 EDGE_ENTRY_START / EDGE_ENTRY_END
+      title: '매수 시간 (정규장)',
+      note:
+        '이 시간 안에서만 새로 삽니다 (가상 매매 · 실제 주문 공통, 끝 시각부터는 안 삼). 보유분의 익절 / 손절 / 15:20 장 마감 청산은 ' +
+        '이 시간과 상관없습니다. HHMM 4자리, 09:05 ~ 15:20 안, 시작 < 끝. 모델은 09:05 ~ 14:50 신호로 학습됐습니다. ' +
+        'NXT 프리 / 애프터 매수 창은 따로 정해져 있습니다.',
+      keys: [
+        ['EDGE_ENTRY_START', '매수 시작 HHMM (기본 0905)'],
+        ['EDGE_ENTRY_END', '매수 끝 HHMM (기본 1450 - 이 시각부터 새 매수 안 함)'],
+      ],
+    },
     {
       title: '매수 신호 · 가상 매매',
       note: '1분 하이브리드 트리거 + 모델 확률 >= 기준일 때 매수합니다.',
@@ -801,7 +877,7 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
   vwap: [
     {
       title: '매수 신호 (60틱봉 · 안전장치)',
-      note: '1분 종가 · 현재가 > VWAP, 1분 MA5 또는 BB 중심선 상승은 고정 조건입니다. 틱 조건을 끄면 아래 틱봉 · 체결 밀도 · 크로스 봉 추격 제한은 쓰이지 않습니다.',
+      note: '1분 종가 · 현재가 > VWAP, 1분 MA5 또는 BB 중심선 상승은 고정 조건입니다 (저점 반등 매수를 켜면 이 두 조건 대신 아래 저점 반등 조건). 틱 조건을 끄면 아래 틱봉 · 체결 밀도 · 크로스 봉 추격 제한은 쓰이지 않습니다.',
       keys: [
         ['VWAP_TRADE_MIN_OPEN_GAP_PCT', '시가 갭 하한: 전일 종가 대비 당일 시가 (%, 0 = 미적용)'],
         ['VWAP_TRADE_TICK_TRIGGER', '틱 조건 사용 (60틱 골든크로스 · 기본 끔)'],
@@ -816,6 +892,20 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_TRADE_LIVE_DROP_MAX_PCT', '급락 방지: 직전 1분 종가 대비 현재가 하락 한도 (%)'],
         ['VWAP_TRADE_BAR_STALE_SECONDS', '최신성: 마지막 확정 1분봉의 허용 지연 (초)'],
         ['VWAP_TRADE_TICK_FEED_STALE_SECONDS', '최신성: 마지막 체결의 허용 지연 (초)'],
+        // [2026-12-23] (user "VWAP 틱봉이 하락중인 경우에는 매수 지양") r001 VWAP_ENTRY_SLOPE_GATE / _MIN_PCT - r029 60틱 경로, 추세 · 저점 반등 공통
+        ['VWAP_ENTRY_SLOPE_GATE', 'VWAP 하락 중 매수 안 함 - 60틱 판정에서 거래소 VWAP 30분 기울기가 기준 이하이거나 모르면 매수 안 함 (추세 · 저점 반등 공통)'],
+        ['VWAP_ENTRY_SLOPE_MIN_PCT', 'VWAP 30분 기울기 기준 (%) - 이 값보다 커야 매수'],
+      ],
+    },
+    {
+      // [2026-12-19] low rebound entry (r001 VWAP_REBOUND_*)
+      title: '저점 반등 매수',
+      note: '켜면 VWAP 위 추세 매수 대신, 1분 종가가 VWAP 보다 정한 % 이상 아래이고 최근 N봉 안에 1분 RSI(14) 가 기준 이하였다가 지금 RSI > RSI 6봉 평균 · 양봉일 때 삽니다. 정규장만, 시가 갭 · 급락 · 최신성 조건은 그대로, VWAP 대비 추격 제한은 쓰지 않습니다. 가상 · 실전 공통, 청산은 VWAP 청산 설정 그대로. r003 재시작 후 적용.',
+      keys: [
+        ['VWAP_REBOUND_ENTRY', '저점 반등 매수 사용 (기본 끔 · 제어 탭 VWAP 카드의 매수 방식과 같은 값)'],
+        ['VWAP_REBOUND_RSI_MAX', '과매도 기준: 최근 N봉 1분 RSI(14) 최저값 상한'],
+        ['VWAP_REBOUND_LOOKBACK_BARS', '과매도를 찾는 최근 봉 수 (N)'],
+        ['VWAP_REBOUND_BELOW_VWAP_PCT', 'VWAP 대비 1분 종가 하락 하한 (%)'],
       ],
     },
     {
@@ -854,6 +944,8 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_LIVE_MAX_ENTRIES_PER_DAY', '실제 하루 매수 횟수'],
         ['VWAP_LIVE_DAILY_LOSS_KRW', '실제 하루 손실 한도 (원) - 닿으면 그날 신규 매수 중단'],
         ['VWAP_LIVE_UNFILLED_CANCEL_SECONDS', '매수 미체결 잔량 취소까지 (초)'],
+        // [2026-12-22] (user "1+2 진행하자") r001 VWAP_LIVE_MAX_TICK_PCT - r003 checks it before the VWAP / VRM real buy
+        ['VWAP_LIVE_MAX_TICK_PCT', '실제 매수 호가 비용 상한 (%) - 1틱이 가격의 이 값 이상인 종목은 VWAP · VRM 실제 매수 안 함 (0 = 끔)'],
         ['VWAP_PAPER_ORDER_KRW', '가상 1회 매수 금액 상한 (원)'],
         ['VWAP_PAPER_DAILY_LOSS_KRW', '가상 하루 손실 한도 (원) - 닿으면 그날 신규 가상 매수 중단'],
       ],
@@ -880,6 +972,23 @@ export type PaperBook = 'edge' | 'vwap';
 export const PAPER_BOOKS: PaperBook[] = ['edge', 'vwap'];
 export const PAPER_BOOK_KO: Record<PaperBook, string> = { edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 export const PAPER_BOOK_PREFIX: Record<PaperBook, string> = { edge: 'edge_only', vwap: 'vwap_paper' };
+/** [2026-12-20] the VWAP 회복 모멘텀 paper book (server r038 vrm_paper_<date>.jsonl) - read by the timeline only, not a 가상 매매 tab */
+export const VRM_PAPER_PREFIX = 'vrm_paper';
+/** [2026-12-25] (dual-basis step 3) the 1-minute Edge AI paper book of a dual run (server r022 edge_only_1m_*): book key 'edge_1m',
+ *  timeline trace strategy 'edge_1m'. The 60-tick book keeps edge_only_* / 'edge' */
+export const EDGE_1M_PAPER_PREFIX = 'edge_only_1m';
+export type EdgeBasisView = '60t' | '1m';
+export const EDGE_BASIS_VIEW_KO: Record<EdgeBasisView, string> = { '60t': '60틱봉', '1m': '1분봉' };
+export const EDGE_BASIS_VIEW_KEY = 'autoboth.edgeBasisView';
+export const edgeBasisViewOf = (v: unknown): EdgeBasisView => (v === '1m' ? '1m' : '60t');
+/** the paper book key / trace strategy of the Edge AI book of a basis ('edge' = 60-tick as before) */
+export const edgeBookOf = (b: EdgeBasisView): 'edge' | 'edge_1m' => (b === '1m' ? 'edge_1m' : 'edge');
+/** the file prefix of a book key the main process is asked for ('vrm', 'edge_1m' or a PaperBook) */
+export function paperPrefixOf(book: unknown): string {
+  if (book === 'vrm') return VRM_PAPER_PREFIX;
+  if (book === 'edge_1m') return EDGE_1M_PAPER_PREFIX;
+  return PAPER_BOOK_PREFIX[paperBookOf(book)];
+}
 export const paperBookOf = (v: unknown): PaperBook => (v === 'vwap' ? 'vwap' : 'edge');
 
 /** [2026-12-11] PaperView tab selector includes the rule strategy paper book alongside Edge AI and VWAP */
@@ -889,7 +998,8 @@ export const PAPER_VIEW_BOOK_KO: Record<PaperViewBook, string> = { edge: 'Edge A
 export const paperViewBookOf = (v: unknown): PaperViewBook => (v === 'vwap' || v === 'rule' ? v : 'edge');
 
 /** [2026-11-27] r001 RULE_TRADE_VARIANT: the rule strategy's condition values - 'normal' (as before) or 'extended' (the "early rise"
- *  bundle RULE_EXTENDED_VALUES written over the constants). A server without the key: null (the choice is not shown) */
+ *  bundle RULE_EXTENDED_VALUES written over the constants; [2026-12-19] a key saved in the app keeps the saved value). A server without
+ *  the key: null (the choice is not shown) */
 export const RULE_VARIANT_KEY = 'RULE_TRADE_VARIANT';
 export type RuleVariant = 'normal' | 'extended';
 export const RULE_VARIANTS: RuleVariant[] = ['normal', 'extended'];
@@ -897,7 +1007,7 @@ export const RULE_VARIANT_KO: Record<RuleVariant, string> = { normal: 'Normal', 
 export const RULE_VARIANT_NOTE: Record<RuleVariant, string> = {
   normal: '지금까지의 조건값 (세부 설정에서 저장한 값 포함)',
   extended:
-    '상승 초입 매수용 조건값 묶음: 1분 트리거 룩백 4봉 · 신호 유효 120초 · 틱 크로스 유효 60초 · 틱 피드 15초 이내 · 1분 above 최대 300초 · 60틱봉만 · MA 5/15 · 체결 밀도 60건/분(3분) · BB 갭 0.8% 고정 · "아래에서 전환" 예외 진입 끔. 같은 키를 세부 설정에서 저장해 두었어도 이 값이 우선합니다',
+    '상승 초입 매수용 조건값 묶음: 1분 트리거 룩백 4봉 · 신호 유효 120초 · 틱 크로스 유효 60초 · 틱 피드 15초 이내 · 1분 above 최대 300초 · 60틱봉만 · MA 5/15 · 체결 밀도 하한 끔(3분 창) · BB 갭 0.8% 고정 · "아래에서 전환" 예외 진입 끔. 같은 키를 세부 설정에서 저장해 두었으면 저장한 값이 우선합니다',
 };
 export const parseRuleVariant = (data: unknown): PaperModeState | null => modeOf(data, RULE_VARIANT_KEY);
 export const ruleVariantOf = (v: string | null | undefined): RuleVariant => (v === 'extended' ? 'extended' : 'normal');

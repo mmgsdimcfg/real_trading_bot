@@ -1,10 +1,11 @@
 /*
  * Update log
+ * - [2026-12-15] type=test - (user) optionLockNotes: why a not-picked option cannot be picked, shown on the card
  * - [2026-12-02] type=test - (user 2026-12-02) the three method cards: a method's on state / which of its pair is on, and the lock
  *   (method switches only while r003 is stopped)
  */
 import { describe, expect, it } from 'vitest';
-import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, offHoldings, offHoldingsKo, ruleModeOf } from '../src/renderer/src/components/MethodCards';
+import { methodBannerArgs, methodCardBanner, methodCardMode, methodLock, methodState, offHoldNote, optionLockNotes, offHoldings, offHoldingsKo, ruleModeOf } from '../src/renderer/src/components/MethodCards';
 import { liveNotes, runNotes, runStartMs, runningUnitsKo, unitInfos, type UnitInfo, type UnitKey } from '../src/shared/methodUnits';
 import { botRunningOf, rulePaperModeLine, runningStatusOf, strategyModeKo, strategyModes } from '../src/shared/strategy';
 
@@ -183,8 +184,11 @@ const holds = (offHolds: string, edge: string, vwap: string) => ({ offHolds: m(o
 
 describe('[2026-12-13] review 4: holdings, limits, running values', () => {
   it('(Codex high 1) the OFF card says what happens to the holdings from METHOD_OFF_HOLDS / *_LIVE_EXIT_WHEN_OFF', () => {
-    const off = { ...vwapLiveDay, vwapMode: m('off'), vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    // (Codex VRM live review 27) the VWAP real exits are told only with its sell mode read (VWAP_AUTO_SELL_MODE all)
+    const sellAll = { strategySell: { vwap: { mode: m('all'), scope: null, dayClose: null } } };
+    const off = { ...vwapLiveDay, ...sellAll, vwapMode: m('off'), vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
     expect(card({ ...off, ...holds('true', 'false', 'false') }, 'vwap').banner.sub).toBe('신규 매수도, 보유분 매도도 하지 않음');
+    expect(card({ ...off, strategySell: undefined, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분은 매도 설정대로 (설정 확인 안 됨) · 가상 보유분은 그대로');
     expect(card({ ...off, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분은 실제 주문으로 청산 · 가상 보유분은 그대로');
     expect(card({ ...off, ...holds('false', 'false', 'false') }, 'vwap').banner.sub).toBe('신규 매수 안 함 · 실전 보유분 매도 안 함 · 가상 보유분은 청산 기준으로 정리');
     // rule: its real holdings follow METHOD_OFF_HOLDS (r003 rule_off_holds)
@@ -196,7 +200,7 @@ describe('[2026-12-13] review 4: holdings, limits, running values', () => {
     expect(offHoldingsKo(offHoldings({ ...holds('true', 'true', 'true'), status: runSt({ dry_run: true }) }, 'edge', true))).toBe('신규 매수 안 함 · 실전 보유분 청산 주문 없음 (dry-run) · 가상 보유분은 그대로');
     expect(card(off, 'vwap').banner.sub).toBe('신규 매수 안 함 · 보유분 처리는 확인 안 됨');
     // paper mode: the real holdings' exits go on with real orders when the setting says so
-    const paperV = { ...vwapLiveDay, vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
+    const paperV = { ...vwapLiveDay, ...sellAll, vwapLive: m('false'), status: runSt({}, { edge: false, vwap: false, vwap_refused: 'off' }) };
     expect(card({ ...paperV, ...holds('true', 'false', 'true') }, 'vwap').banner.sub).toBe('실제 주문 없이 기록만 합니다 · 실전 보유분은 실제 주문으로 청산');
     expect(card({ ...paperV, ...holds('true', 'false', 'false') }, 'vwap').banner.sub).toBe('실제 주문 없이 기록만 합니다');
   });
@@ -593,5 +597,26 @@ describe('[2026-12-13] review 13: the cards, the timeline and the summary read t
     const lo = { snapshot: { live_orders: { edge: false, vwap: true, vwap_refused: '' } } };
     expect(ko(lo)).toBe(ko({ running: true, ...lo }));
     expect(ko(lo)).toMatch(/실제/);
+  });
+});
+
+describe('[2026-12-15] optionLockNotes', () => {
+  const sellLock = (x: UnitInfo) => (x.mode === 'live' && x.switchOn === false ? '자동 매도를 전체 자동으로 설정해야 합니다' : '');
+  it('VWAP on paper with AUTO_SELL_MODE off: 실전 says why', () => {
+    const t = [u('vwap_paper', true), u('vwap_live', false)];
+    expect(optionLockNotes({ method: 'vwap', ruleMode: null, ruleLive: t[0], pick: 0, targets: t, modeLock: sellLock })).toEqual(['실전 선택 불가 · 자동 매도를 전체 자동으로 설정해야 합니다']);
+  });
+  it('nothing when no option is locked, and never for the picked one', () => {
+    const t = [u('edge_paper', true), u('edge_live', false)];
+    expect(optionLockNotes({ method: 'edge', ruleMode: null, ruleLive: t[0], pick: 0, targets: t, modeLock: () => '' })).toEqual([]);
+    const live = [u('edge_paper', false), u('edge_live', true)];
+    expect(optionLockNotes({ method: 'edge', ruleMode: null, ruleLive: live[0], pick: 1, targets: live, modeLock: (x) => (x.mode === 'live' ? 'x' : '') })).toEqual([]);
+  });
+  it('rule card: the 매매 pair and the 조건값 pair, same reason once', () => {
+    const rp = u('rule_normal_paper', true);
+    const rl = u('rule_normal', false);
+    const lock = () => '서버가 이 설정을 모릅니다';
+    const notes = optionLockNotes({ method: 'rule', ruleMode: 'paper', rulePaper: rp, ruleLive: rl, pick: 0, targets: [rp, u('rule_ext_paper', false)], modeLock: lock });
+    expect(notes).toEqual(['실전 선택 불가 · 서버가 이 설정을 모릅니다', 'Extended 선택 불가 · 서버가 이 설정을 모릅니다']);
   });
 });

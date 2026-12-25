@@ -29,7 +29,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { EdgeModelInfo, PaperStatus, PaperTrade } from '../shared/paper';
 import type { LiveQuote } from '../shared/liveQuote';
 import type { AppStatus, ConditionsDoc, ConfirmRequest, Settings, Snapshot } from '../shared/types';
-import type { MarketQuote, PriceRequest, PriceResponse } from '../shared/price';
+import type { MarketQuote, PriceRequest, PriceResponse, ServerBars } from '../shared/price';
 import type {
   ControlState,
   DoctorReport,
@@ -119,6 +119,9 @@ const api = {
   getQuotes: (date: string, upTo?: number | null): Promise<Record<string, LiveQuote>> => ipcRenderer.invoke('quotes:get', date, upTo),
   chartContext: (code:string,period:string): Promise<import('../shared/chartContext').ContextData> => ipcRenderer.invoke('market:chart-context',code,period),
   getQuote: (code: string): Promise<{ ok: boolean; data?: MarketQuote; error?: string; unsupported?: boolean }> => ipcRenderer.invoke('market:quote', code),
+  /** [2026-12-22] (HtsH chart window) the bot's N-tick bars of today's tick file (r016 bars --kind tick); since = refresh from that bar */
+  getTickBars: (req: { code: string; date: string; ticks: number; since?: string }): Promise<{ ok: boolean; data?: ServerBars; gen?: string; error?: string; noFile?: boolean; offline?: boolean }> =>
+    ipcRenderer.invoke('market:tickBars', req),
   onStatus: (cb: (s: AppStatus) => void) => on('status', cb),
   onSnapshot: (cb: (s: Snapshot | null) => void) => on('snapshot', cb),
   onConditions: (cb: (c: ConditionsDoc) => void) => on('conditions', cb),
@@ -139,7 +142,8 @@ const api = {
   watchlistSet: (rows: WatchEntry[]): Promise<CtlResult<WatchlistSetResult> & { r003Restart?: 'started' | 'declined' | 'not_running' | 'busy' | 'unknown' | 'failed' | 'unconfirmed'; r003RestartError?: string }> =>
     ipcRenderer.invoke('ctl:watchlistSet', rows),
   /** [2026-11-27] per-method target symbols composed from the scan: read / change the stored config / apply (confirmed in a native dialog) */
-  targetsGet: (date?: string): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc>> => ipcRenderer.invoke('ctl:targetsGet', date),
+  targetsGet: (date?: string, method?: 'rule' | 'edge' | 'vwap'): Promise<CtlResult<import('../shared/methodUnits').TargetsDoc>> =>
+    ipcRenderer.invoke('ctl:targetsGet', date, method),
   /** [2026-12-05] the per-method lists the bot traded with on `date` (YYYYMMDD), from the change history */
   targetsHistory: (date: string): Promise<CtlResult<{ ok: boolean; date?: string; values?: Record<string, { codes: string[]; source: string }>; error?: string }>> =>
     ipcRenderer.invoke('ctl:targetsHistory', date),
@@ -149,6 +153,8 @@ const api = {
   targetsApply: (
     date?: string,
     shown?: string,
+    /** [2026-12-21] one method only (rule / edge / vwap); absent = every method */
+    method?: 'rule' | 'edge' | 'vwap',
   ): Promise<
     CtlResult<import('../shared/methodUnits').TargetsDoc> & {
       cancelled?: boolean;
@@ -156,7 +162,7 @@ const api = {
       r003RestartError?: string;
     }
   > =>
-    ipcRenderer.invoke('ctl:targetsApply', date, shown),
+    ipcRenderer.invoke('ctl:targetsApply', date, shown, method),
   onControl: (cb: (s: ControlState) => void) => on('control', cb),
 
   // [2026-11-10] local mode: host role, tick collector, data jobs, doctor (connected host)

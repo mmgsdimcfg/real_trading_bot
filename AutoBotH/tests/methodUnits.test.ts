@@ -220,10 +220,57 @@ describe('liveNotes', () => {
     expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - 1000), n('edge', 'off', 0), n('edge', 'on', 0, 'paper')], ref)).toEqual({ vwap: 'blocked', edge: 'off' });
     expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - BLOCK_NOTE_FRESH_MS - 1)], ref)).toEqual({ vwap: 'on' });
     expect(liveNotes(undefined, ref)).toEqual({});
+    // [2026-12-14] r003's "신규 매수 재개" ends the stop at once (not 11 minutes later); a resume without a stop changes nothing
+    expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - 2000), n('vwap', 'resumed', ref - 1000)], ref)).toEqual({ vwap: 'on' });
+    expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'resumed', ref - 3000), n('vwap', 'blocked', ref - 1000)], ref)).toEqual({ vwap: 'blocked' });
+    expect(liveNotes([n('edge', 'off', 0), n('edge', 'resumed', ref - 1000)], ref)).toEqual({ edge: 'off' });
+    expect(parseStrategyNote('신규 매수 재개 | UNRESOLVED_ORDER_HOLD 풀림')).toEqual({ kind: 'resumed', text: 'UNRESOLVED_ORDER_HOLD 풀림' });
   });
 });
 
-import { methodMembership } from '../src/shared/methodUnits';
+import { methodMembership, parseDayTargets } from '../src/shared/methodUnits';
+import { parseStrategyNote } from '../src/shared/strategyEvents';
+import { liveBlocks } from '../src/shared/methodUnits';
+import { blockShortKo } from '../src/shared/strategyEvents';
+import { DayEngine } from '../src/shared/engine';
+import type { ConditionsDoc } from '../src/shared/types';
+
+describe('[2026-12-14] liveBlocks / blockShortKo (매매 결과 비교판의 중단 이유)', () => {
+  const ref = 100 * 60_000;
+  const on = parseStrategyNote('신규 매수 켜짐 | 1회 600,000원 동시 5 하루 20회 손실 한도 50,000원 | NXT 장전 08:00~08:40 / 장후 15:35~19:30 매수 | VWAP 보유·주문 중: 141000 (청산은 계속)');
+  const blk = (text: string, lastTs: number) => ({ strategy: 'vwap' as const, mode: 'live', kind: 'blocked', text, lastTs });
+  it('the start line keeps the NXT after-session start', () => {
+    expect(on).toMatchObject({ kind: 'on', after: '15:35' });
+    expect(parseStrategyNote('신규 매수 켜짐 | 1회 600,000원')).toEqual({ kind: 'on', text: '1회 600,000원' });
+  });
+  it('why the strategy is stopped now: the newest fresh block line, with the after-session start', () => {
+    const notes = [{ strategy: 'vwap' as const, mode: 'live', lastTs: 0, ...on }, blk('ENTRY_WINDOW_CLOSED_14:30', ref - 1000)];
+    expect(liveBlocks(notes, ref)).toEqual({ vwap: { why: 'ENTRY_WINDOW_CLOSED_14:30', after: '15:35' } });
+    expect(liveBlocks([...notes, { strategy: 'vwap', mode: 'live', kind: 'resumed', text: 'x 풀림', lastTs: ref - 500 }], ref)).toEqual({});
+    expect(liveBlocks([notes[0], blk('ENTRY_WINDOW_CLOSED_14:30', ref - 15 * 60_000)], ref)).toEqual({});   // stale
+    expect(liveBlocks([notes[0], blk('UNRESOLVED_ORDER_HOLD', ref - 3000), blk('ENTRY_WINDOW_CLOSED_14:30', ref - 1000)], ref).vwap?.why).toBe('ENTRY_WINDOW_CLOSED_14:30');
+  });
+  it('the closed buy window is the schedule (with the later after-session start only); other reasons stay a stop', () => {
+    expect(blockShortKo('ENTRY_WINDOW_CLOSED_14:30', '15:35')).toEqual({ label: '매수 시간 끝 (14:30) · 장후 15:35부터', scheduled: true });
+    expect(blockShortKo('ENTRY_WINDOW_CLOSED_19:30', '15:35')).toEqual({ label: '매수 시간 끝 (19:30)', scheduled: true });
+    expect(blockShortKo('ENTRY_WINDOW_CLOSED_14:30')).toEqual({ label: '매수 시간 끝 (14:30)', scheduled: true });
+    expect(blockShortKo('UNRESOLVED_ORDER_HOLD')).toEqual({ label: '신규 매수 중단 · 확인 안 된 주문 대기', scheduled: false });
+    expect(blockShortKo('SOMETHING_NEW')).toEqual({ label: '신규 매수 중단', scheduled: false });
+    expect(blockShortKo('NO_FILL_LEDGER').label).toBe('신규 매수 중단 · 체결 장부 없음');   // (Codex 70)
+  });
+  it('(Codex 70) a start line with another after-session start is a new note (not merged into the old one)', () => {
+    const e = new DayEngine('20261214', { buy: [], sell: [] } as unknown as ConditionsDoc);
+    e.feedMainLines([
+      '2026-12-14 09:00:00,000 [INFO]   [VWAP LIVE   ] 신규 매수 켜짐 | 1회 600,000원 | NXT 장전 08:00~08:40 / 장후 15:35~19:30 매수',
+      '2026-12-14 15:00:00,000 [INFO]   [VWAP LIVE   ] 신규 매수 켜짐 | 1회 600,000원',
+    ]);
+    const on = (e.snapshot().strategyNotes || []).filter((n) => n.kind === 'on');
+    expect(on.map((n) => n.after)).toEqual(['15:35', undefined]);
+    const t = Date.parse('2026-12-14T15:00:00+09:00');
+    expect(liveBlocks([...on, { strategy: 'vwap', mode: 'live', kind: 'blocked', text: 'ENTRY_WINDOW_CLOSED_14:30', lastTs: t + 60_000 }], t + 120_000, t - 1000))
+      .toEqual({ vwap: { why: 'ENTRY_WINDOW_CLOSED_14:30' } });
+  });
+});
 
 describe('[2026-11-30] methodMembership (타임라인 매매 방식 탭)', () => {
   it('no list / unknown = every symbol; a list = its codes; no code = false', () => {
@@ -244,20 +291,6 @@ describe('[2026-11-30] methodMembership (타임라인 매매 방식 탭)', () =>
   });
 });
 
-import { parseDayTargets } from '../src/shared/methodUnits';
-describe('parseDayTargets (2026-12-05: a past day uses that day\'s lists)', () => {
-  it('uses the day lists whether a bot runs now or not; empty = whole scope; a missing method = every symbol', () => {
-    const t = parseDayTargets({ ok: true, values: { RULE_TARGET_CODES: { codes: ['000002', '000001'] }, EDGE_TARGET_CODES: { codes: [] } } });
-    expect(t.rule).toEqual({ effective: ['000001', '000002'], running: ['000001', '000002'], pending: false });
-    const inM = methodMembership(t, true);
-    expect(inM('rule', '000001')).toBe(true);
-    expect(inM('rule', '000003')).toBe(false);
-    expect(inM('edge', '000003')).toBe(true);
-    expect(inM('vwap', '000003')).toBe(true);
-    expect(parseDayTargets(null)).toEqual({});
-  });
-});
-
 describe('[2026-12-11] rule paper units (가상 / 실전 - 2026-12-12 one of the two)', () => {
   it('handles standalone rule paper, parallel live+paper, and legacy servers', () => {
     const paperOnly = by(unitInfos({ ...today, ruleBuy: m('false'), rulePaperMode: m('paper'), ruleVariant: m('extended') }, true));
@@ -273,5 +306,45 @@ describe('[2026-12-11] rule paper units (가상 / 실전 - 2026-12-12 one of the
     const legacy = by(unitInfos({ ...today, ruleBuy: m('true'), ruleVariant: m('normal') }, true));
     expect(legacy.rule_normal).toMatchObject({ switchOn: true, state: 'run', locked: '' });
     expect(legacy.rule_normal_paper).toMatchObject({ switchOn: null, locked: '서버가 이 설정을 모릅니다' });
+  });
+});
+
+// [2026-12-21] (user: 타임라인 VRM 탭 = VRM 대상 종목) the VRM list is read and used like the three methods'
+describe('VRM target list', () => {
+  const val = (effective: string[], running: string[] | null) => ({ effective, running, pending: false });
+  it('parseMethodTargets / parseDayTargets read VRM_TARGET_CODES; methodMembership answers vrm', () => {
+    const t = parseMethodTargets({ values: { VWAP_TARGET_CODES: val(['000002', '000001'], ['000001', '000002']), VRM_TARGET_CODES: val(['000003'], ['000003']) } });
+    expect(t.vrm).toEqual({ effective: ['000003'], running: ['000003'], pending: false });
+    const inM = methodMembership(t, true);
+    expect(inM('vrm', '000003')).toBe(true);
+    expect(inM('vrm', '000001')).toBe(false);
+    expect(inM('vwap', '000001')).toBe(true);
+    // no VRM list known (an older server): every symbol, as for the other methods
+    expect(methodMembership({}, true)('vrm', '000009')).toBe(true);
+    expect(parseDayTargets({ values: { VRM_TARGET_CODES: { codes: ['000004'] } } }).vrm?.running).toEqual(['000004']);
+  });
+});
+
+// [2026-12-25] AutoBotH tests the AutoBotHtsH copy does not have (kept when the method screens were synced)
+describe('liveNotes', () => {
+  const n = (strategy: 'edge' | 'vwap', kind: string, lastTs: number, mode = 'live') => ({ strategy, kind, lastTs, mode });
+  it('the newest start line per strategy; a block line counts only while it is fresh; paper lines are ignored', () => {
+    const ref = 100 * 60_000;
+    expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - 1000), n('edge', 'off', 0), n('edge', 'on', 0, 'paper')], ref)).toEqual({ vwap: 'blocked', edge: 'off' });
+    expect(liveNotes([n('vwap', 'on', 0), n('vwap', 'blocked', ref - BLOCK_NOTE_FRESH_MS - 1)], ref)).toEqual({ vwap: 'on' });
+    expect(liveNotes(undefined, ref)).toEqual({});
+  });
+});
+
+describe('parseDayTargets (2026-12-05: a past day uses that day\'s lists)', () => {
+  it('uses the day lists whether a bot runs now or not; empty = whole scope; a missing method = every symbol', () => {
+    const t = parseDayTargets({ ok: true, values: { RULE_TARGET_CODES: { codes: ['000002', '000001'] }, EDGE_TARGET_CODES: { codes: [] } } });
+    expect(t.rule).toEqual({ effective: ['000001', '000002'], running: ['000001', '000002'], pending: false });
+    const inM = methodMembership(t, true);
+    expect(inM('rule', '000001')).toBe(true);
+    expect(inM('rule', '000003')).toBe(false);
+    expect(inM('edge', '000003')).toBe(true);
+    expect(inM('vwap', '000003')).toBe(true);
+    expect(parseDayTargets(null)).toEqual({});
   });
 });

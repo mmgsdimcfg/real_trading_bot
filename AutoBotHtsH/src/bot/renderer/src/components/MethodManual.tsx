@@ -1,7 +1,10 @@
 // [2026-12-21] (user "각 매매 방식에 대해서 전체적으로 설명서를 추가하자. 설정 부분에 위치") the trading-method manual in the
 // bot settings view: what each of the four methods does, where its target symbols come from (the watchlist tabs), the 09:30
 // re-evaluation, paper / live and where each is set. Text only - nothing here reads or changes the bot.
+// [2026-12-25] (Antigravity agy1 P3) the watchlist tabs are AutoBotHtsH's: in the AutoBotH window (staysHere() false) they are named
+// as AutoBotHtsH's, the per-method "관심종목 탭" tag is not shown
 import { useState } from 'react';
+import { staysHere } from '../showCode';
 
 interface Method {
   name: string;
@@ -69,8 +72,8 @@ export function MethodManual() {
         <h4>공통</h4>
         <ul>
           <li>
-            대상 종목은 <b>전 거래일 데이터</b>로 장 마감 후 고르고(선별 작업), 구성 적용 때 각 방식 목록과 감시목록에 저장합니다. 앱의
-            관심종목 탭: 규칙 매매 = <b>Select</b>, Edge AI 매매 = <b>EdgeAI</b>, VWAP 매매 = <b>VWAP</b>, VRM 매매 = <b>VRM</b>.
+            대상 종목은 <b>전 거래일 데이터</b>로 장 마감 후 고르고(선별 작업), 구성 적용 때 각 방식 목록과 감시목록에 저장합니다.{' '}
+            {staysHere() ? '앱의' : 'AutoBotHtsH 의'} 관심종목 탭: 규칙 매매 = <b>Select</b>, Edge AI 매매 = <b>EdgeAI</b>, VWAP 매매 = <b>VWAP</b>, VRM 매매 = <b>VRM</b>.
           </li>
           <li>
             방식마다 <b>예비 종목</b>(최대 10개)도 감시목록 뒤쪽에 함께 넣습니다. 예비 종목은 매수 대상이 아니며, 09:30 재평가 때만 씁니다.
@@ -88,7 +91,7 @@ export function MethodManual() {
           <div key={m.name} className="mm-method">
             <h4>
               {m.name}
-              {m.aka ? ` (${m.aka})` : ''} <span className="muted small">관심종목 탭: {m.tab}</span>
+              {m.aka ? ` (${m.aka})` : ''} {staysHere() && <span className="muted small">관심종목 탭: {m.tab}</span>}
             </h4>
             <ul>
               {m.what.map((t) => (

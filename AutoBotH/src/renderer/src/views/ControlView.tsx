@@ -1,6 +1,16 @@
 import { TrainingHistory } from './TrainingHistory';
 /*
  * Update log
+ * - [2026-12-25] type=fix - (Antigravity agy1 P3) the emergency stop question names where AutoBotH's user clears open orders /
+ *   holdings (staysHere() false: AutoBotHtsH's order window or the broker's HTS - AutoBotH has no order window)
+ * - [2026-12-25] type=change - (user dual-basis-swing-20261225 step 1) one fixed mode per method: the detail cards' 실행 대상
+ *   (실제 / 가상) and the rule 조건값 (Normal / Extended) pickers are replaced by a fixed line - 규칙 실전 Extended, Edge AI 가상,
+ *   VWAP 실전, VRM 실전 (r016 refuses the other modes, r001 TRADE_MODE_LOCK coerces them)
+ * - [2026-12-21] type=feat - (user) VRM 카드: 대상 종목 'VWAP 대상 따라가기' 스위치 (r031 vrm_follow_vwap, targets config), 표시 이름 'VRM 매매'
+ * - [2026-12-19] type=feat - (user "앱에서 설정할 수 있는 메뉴 추가") VWAP 카드에 매수 방식 (추세 매수 / 저점 반등 매수) 선택 -
+ *   server VWAP_REBOUND_ENTRY 를 ctlSet quick 으로 바꾸고 (확인 창), 실행 중 값과 다르면 "r003 재시작 후 적용" 표시
+ * - [2026-12-15] type=feat - (user 2026-12-15) 봇 · 주문 알림: 봇 보유분 수익률 도달 (직접 익절 알림) - levels (%) and VWAP only / every bot buy
+ * - [2026-12-14] type=fix - (Codex 40th re-review) leaving the view (unmount) drops its other-host reads and the reread after an action
  * - [2026-12-13] type=fix - (Codex 39th re-review) an action that ends after a disconnect / connection or mode change does not read
  *   the other host again (peerEpoch)
  * - [2026-12-13] type=fix - (Codex 38th re-review) an older other-host read leaves the busy flag to the newer one; a disconnect clears
@@ -113,17 +123,22 @@ import { TrainingHistory } from './TrainingHistory';
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, VWAP_REBOUND_KEY, VWAP_REBOUND_ON_WARNING, VWAP_ENTRY_KINDS, VWAP_ENTRY_KO, VWAP_ENTRY_SHORT, vwapEntryOf, type VwapEntryKind, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
 import { useStore } from '../store';
+import { useMethodWriteBusy } from '../components/methodWriteLock';
+import { VRM_DEFAULTS, VRM_FIELDS, VRM_KEYS, VRM_LAB, VRM_RANGE, VRM_UNIT, vrmChanges, vrmDetailTag, vrmError, vrmInput, vrmPendingFields, vrmPendingNote, vrmSame, vrmShow, vrmTimeKo, type VrmField, type VrmState } from '../../../shared/vrm';
 import { useMethodSwitch } from '../components/useMethodSwitch';
 import { unitInfos, type UnitInfo, type UnitKey } from '../../../shared/methodUnits';
 import { botRunningOf } from '../../../shared/strategy';
 import { MethodCards, MethodOption, methodLock } from '../components/MethodCards';
+import { VrmBoardCard, useVrmSwitch } from '../components/VrmBoardCard';
 import { peek, put } from '../dataCache';
 import { pnlKrw } from '../../../shared/fees';
+import { staysHere } from '../showCode';
 import {
   BOT_ALERT_KINDS,
   BOT_ALERT_KIND_KO,
+  normalizeProfitPcts,
   type BotAlertConfig,
   type BotAlertEvent,
   type BotAlertKind,
@@ -344,6 +359,14 @@ function HostPanel() {
   // before the new read (not on mount - the cached answer is shown at once there)
   const peerKey = useRef(`${connected}|${mode}`);
   const peerEpoch = useRef(0); // (Codex 39th re-review) +1 on each connection / mode change
+  // (Codex 40th re-review) the view closed (another tab): an action / read still running applies nothing and reads nothing again
+  useEffect(
+    () => () => {
+      peerEpoch.current++;
+      peerSeq.current++;
+    },
+    [],
+  );
   useEffect(() => {
     const key = `${connected}|${mode}`;
     const changed = key !== peerKey.current;
@@ -579,6 +602,7 @@ interface HtsAlertBridge {
   botAlertConfig?: () => Promise<BotAlertConfig>;
   botAlertSave?: (cfg: BotAlertConfig) => Promise<BotAlertConfig>;
   botAlertHistory?: () => Promise<BotAlertEvent[]>;
+  botAlertHistoryClear?: () => Promise<BotAlertEvent[]>;
   botAlertTest?: () => Promise<{ ok: boolean; error?: string }>;
   botAlertLossCfg?: (enabled: boolean, limitKrw: number) => void;
 }
@@ -625,6 +649,8 @@ export function ControlView() {
   const runningMode = tradeModeOf(strategy?.running ?? strategy?.effective, paper?.running ?? paper?.effective);
   const modePending = !!strategy && strategy.running !== null && (strategy.pending || !!paper?.pending || runningMode !== tradeMode);
   const [modeBusy, setModeBusy] = useState(false);
+  // (Codex VRM live review 52) a VRM / VWAP switch write (shared lock): the method switches wait for it
+  const methodWriting = useMethodWriteBusy();
   const setTradeMode = async (next: TradeMode) => {
     const changes = tradeModeChanges(next);
     if (!changes || next === tradeMode) return;
@@ -667,6 +693,24 @@ export function ControlView() {
   const vwapLivePending = !!vwapLive && vwapLive.running !== null && (vwapLive.pending || vwapLive.running !== vwapLive.effective);
   const vwapLimits = control.vwapLiveLimits;
   const vwapSummary = parseVwapLiveSummary(st);
+  // [2026-12-19] (user "앱에서 설정할 수 있는 메뉴") VWAP 매수 방식: 추세 / 저점 반등 (server VWAP_REBOUND_ENTRY, r003 재시작 후 적용)
+  const vwapRebound = control.vwapRebound;
+  const vwapEntryNow = vwapEntryOf(vwapRebound?.effective);
+  const vwapEntryPending = !!vwapRebound && vwapRebound.running !== null && (vwapRebound.pending || vwapEntryOf(vwapRebound.running) !== vwapEntryNow);
+  const setVwapEntry = async (next: VwapEntryKind) => {
+    if (next === vwapEntryNow || !vwapRebound) return;
+    if (next === 'rebound' && !window.confirm(VWAP_REBOUND_ON_WARNING)) return;
+    if (next === 'trend' && !window.confirm('VWAP 매매의 매수 방식을 추세 매수 (VWAP 위)로 되돌립니다. r003 재시작 후 적용됩니다. 바꿀까요?')) return;
+    setModeBusy(true);
+    try {
+      const r = await window.api.ctlSet({ [VWAP_REBOUND_KEY]: next === 'rebound' }, { quick: true });
+      const rej = r.data?.rejected?.[VWAP_REBOUND_KEY];
+      if (!r.ok || rej) window.alert(`VWAP 매수 방식을 바꾸지 못했습니다: ${rej || r.error || '알 수 없는 오류'}`);
+      else bumpHistory();
+    } finally {
+      setModeBusy(false);
+    }
+  };
   // [2026-11-27] rule strategy variant: normal / extended (server RULE_TRADE_VARIANT, applied after an r003 restart)
   const ruleVariant = control.ruleVariant;
   const variantNow = ruleVariantOf(ruleVariant?.effective);
@@ -921,7 +965,7 @@ export function ControlView() {
     if (unit.method === 'edge' && modelNotPromoted) return '승격된 Edge AI 모델이 필요합니다';
     return sellModeVal(unit.method) === 'all' ? '' : `${CONTROL_STRATEGY_KO[unit.method]} 자동 매도를 전체 자동으로 설정해야 합니다`;
   };
-  const methodControlsDisabled = busy || !connected || modeBusy || methodLocked;
+  const methodControlsDisabled = busy || !connected || modeBusy || methodWriting || methodLocked;
   const modeOption = (key: UnitKey) => {
     const unit = units.find((u) => u.key === key);
     const reason = unit ? modeLock(unit) : '';
@@ -995,11 +1039,25 @@ export function ControlView() {
     if (!bridge?.botAlertConfig) return;
     let alive = true;
     void bridge.botAlertConfig().then((c) => alive && setAlertCfg(c)).catch(() => undefined);
-    void bridge.botAlertHistory?.().then((h) => alive && setAlertHist(h)).catch(() => undefined);
+    // [2026-12-22] (user: 알림 히스토리) the stored history, read again every 5 s (it was read once - later alerts showed 0)
+    const readHist = () => void bridge.botAlertHistory?.().then((h) => alive && setAlertHist(h)).catch(() => undefined);
+    readHist();
+    const id = window.setInterval(readHist, 5000);
     return () => {
       alive = false;
+      window.clearInterval(id);
     };
   }, []);
+
+  const clearAlertHist = async () => {
+    const bridge = getHtsAlerts();
+    if (!bridge?.botAlertHistoryClear || !window.confirm(`봇 · 주문 알림 기록 ${alertHist.length}건을 모두 지울까요?`)) return;
+    try {
+      setAlertHist(await bridge.botAlertHistoryClear());
+    } catch (e) {
+      setAlertNote(`기록 지우기 실패: ${(e as Error).message}`);
+    }
+  };
 
   const saveAlertCfg = async (next: BotAlertConfig) => {
     const bridge = getHtsAlerts();
@@ -1056,7 +1114,8 @@ export function ControlView() {
         '비상 정지를 실행합니다.\n\n' +
           `- 신규 실전 매수 잠금: ${changeNames.length ? changeNames.join(', ') : '이미 모두 꺼짐'}\n` +
           `- r003 봇: 정지 요청 (마지막 상태: ${botRun === true ? '실행 중' : botRun === null ? '확인 안 됨' : '정지'})\n` +
-          '- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 주문 창에서 직접 정리).\n\n' +
+          // [2026-12-25] (agy1 P3) AutoBotH has no order window of its own
+          `- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 ${staysHere() ? '주문 창' : 'AutoBotHtsH 주문 창 또는 증권사 HTS'}에서 직접 정리).\n\n` +
           '계속할까요?',
       )
     )
@@ -1385,7 +1444,14 @@ export function ControlView() {
             </button>
           </span>
         </div>
-        <MethodCards units={units} botRunning={botRunningOf(control)} disabled={busy || !connected || modeBusy} modeLock={modeLock} setUnit={setUnit} />
+        <MethodCards
+          units={units}
+          botRunning={botRunningOf(control)}
+          disabled={busy || !connected || modeBusy || methodWriting}
+          modeLock={modeLock}
+          setUnit={setUnit}
+          extra={control.vrm && <VrmBoardCard st={control.vrm} botRunning={botRunningOf(control)} disabled={busy || !connected || modeBusy} onChanged={bumpHistory} />}
+        />
         {(normalMode || tradeMode === 'edge') && (
           <div className={normalMode ? 'tm-grid tm-details' : 'tm-grid'}>
             {normalMode && (
@@ -1395,53 +1461,16 @@ export function ControlView() {
                     <Ico n="rules" />
                     <div className="tm-name">
                       <b>{TRADE_KIND_KO.rules}</b>
-                      <span>{has.rulePaper ? '규칙 매수 조건으로 실전 또는 가상 매수 / 매도' : '규칙 매수 조건으로 실제 매수 주문'}</span>
+                      <span>규칙 매수 조건으로 실제 매수 주문 (Extended 조건값)</span>
                     </div>
                   </div>
                   <div className="tm-rule-choices">
-                    {ruleAnyOn && rulePaperMode && (
-                      <div className="tm-sec">
+                    {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) rules = real orders, Extended values only */}
+                    <div className="tm-sec">
                         <div className="tm-lab">
-                          실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
+                          매매 <i>실전 · Extended 조건값 고정 (가상 매매 · Normal 없음)</i>
                         </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 실행 대상">
-                          <MethodOption name="rule-exec-mode" checked={rulesOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'live')}>
-                            <b>실제 매매 <span className="tag live">LIVE</span></b>
-                            <span>실제 계좌로 주문 · 가상 장부는 열린 보유만 청산</span>
-                          </MethodOption>
-                          <MethodOption name="rule-exec-mode" checked={!rulesOn && rulePaperOn} disabled={methodControlsDisabled} onSelect={() => void setRuleMode(variantNow, 'paper')}>
-                            <b>가상 매매</b>
-                            <span>실제 주문 없이 가상 매매 탭에 기록</span>
-                          </MethodOption>
-                        </div>
-                        {(rulesPending || rulePaperPending) && (
-                          <div className="tm-notes">
-                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {rulesRunning ? '실제 매매' : rulePaperRunning ? '가상 매매' : '꺼짐'})</span>
-                          </div>
-                        )}
                       </div>
-                    )}
-                    {ruleVariant && (
-                      <div className="tm-sec">
-                        <div className="tm-lab">
-                          조건값 <i>매수 조건값 둘 중 하나 · r003 재시작 후 적용</i>
-                        </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="규칙 매매 조건값">
-                          {RULE_VARIANTS.map((v) => (
-                            <MethodOption key={v} name="rule-variant" checked={variantNow === v} disabled={methodControlsDisabled} title={RULE_VARIANT_NOTE[v]} onSelect={() => void setVariant(v)}>
-                              <b>{RULE_VARIANT_KO[v]}</b>
-                              <span>{RULE_VARIANT_SHORT[v]}</span>
-                            </MethodOption>
-                          ))}
-                        </div>
-                        {variantPending && (
-                          <div className="tm-notes">
-                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {RULE_VARIANT_KO[ruleVariantOf(ruleVariant.running)]})</span>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {ruleVariant && variantNow === 'extended' && <div className="muted small rule-variant-note">{RULE_VARIANT_NOTE.extended}</div>}
                   </div>
                   <div className="tm-sec tm-engine">
                     <div className="tm-lab">
@@ -1533,26 +1562,9 @@ export function ControlView() {
                     )}
                     {paperOn && (
                       <div className="tm-sec">
+                        {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) Edge AI = paper only, real orders off */}
                         <div className="tm-lab">
-                          실행 대상 <i>실제 매매 중에는 가상 매수 없이 신호 후보만 기록</i>
-                        </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="Edge AI 매매 실행 대상">
-                          <MethodOption name="edge-mode" {...modeOption('edge_live')}>
-                            <b>실제 매매 <span className="tag live">LIVE</span></b>
-                            <span className={edgeLive && modelNotPromoted ? 'warn-text' : undefined}>
-                              {!edgeLive
-                                ? '서버 코드 갱신 후 쓸 수 있습니다'
-                                : modelNotPromoted
-                                  ? liveOn
-                                    ? '모델 미승격 · 실제 주문 제한'
-                                    : '모델 미승격 · 승격된 모델에서만 선택 가능'
-                                  : '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만'}
-                            </span>
-                          </MethodOption>
-                          <MethodOption name="edge-mode" {...modeOption('edge_paper')}>
-                            <b>가상 매매</b>
-                            <span>{logOnly?.effective === 'true' ? '신호 후보만 기록' : '실제 주문 없이 가상 매매 탭에 기록'}</span>
-                          </MethodOption>
+                          매매 <i>가상 고정 (실제 매매 사용 안 함)</i>
                         </div>
                         {!liveOn && logOnly && (
                           <label className="check">
@@ -1654,28 +1666,39 @@ export function ControlView() {
                     <Ico n="rules" />
                     <div className="tm-name">
                       <b>VWAP 매매</b>
-                      <span>VWAP 위 + 60틱 골든크로스로 매수 / 청산</span>
+                      <span>{vwapEntryNow === 'rebound' ? 'VWAP 아래 저점 반등으로 매수 / 청산' : 'VWAP 위 추세로 매수 / 청산'}</span>
                     </div>
                   </div>
                   <div className="tm-method-options">
+                    {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) VWAP = real orders only */}
                     {vwapOn && (
                       <div className="tm-sec">
                         <div className="tm-lab">
-                          실행 대상 <i>둘 중 하나만 · 실제 매매 중에는 가상 신규 매수 없음</i>
-                        </div>
-                        <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 실행 대상">
-                          <MethodOption name="vwap-mode" {...modeOption('vwap_live')}>
-                            <b>실제 매매 <span className="tag live">LIVE</span></b>
-                            <span>{vwapLive ? '실제 계좌로 주문 · 작은 한도 · 자동 매도가 전체일 때만' : '서버 코드 갱신 후 쓸 수 있습니다'}</span>
-                          </MethodOption>
-                          <MethodOption name="vwap-mode" {...modeOption('vwap_paper')}>
-                            <b>가상 매매</b>
-                            <span>실제 주문 없이 가상 매매 탭에 기록</span>
-                          </MethodOption>
+                          매매 <i>실전 고정 (가상 매매 없음)</i>
                         </div>
                         {vwapLivePending && (
                           <div className="tm-notes">
                             <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {vwapLiveRunning ? '실제 매매' : '실제 매매 꺼짐'})</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {vwapRebound && (
+                      <div className="tm-sec">
+                        <div className="tm-lab">
+                          매수 방식 <i>둘 중 하나 · 가상 · 실전 공통 · r003 재시작 후 적용 · 기준값은 세부 설정</i>
+                        </div>
+                        <div className="opt-grid" role="radiogroup" aria-label="VWAP 매매 매수 방식">
+                          {VWAP_ENTRY_KINDS.map((k) => (
+                            <MethodOption key={k} name="vwap-entry" checked={vwapEntryNow === k} disabled={busy || !connected || modeBusy} title={VWAP_ENTRY_SHORT[k]} onSelect={() => void setVwapEntry(k)}>
+                              <b>{VWAP_ENTRY_KO[k]}</b>
+                              <span>{VWAP_ENTRY_SHORT[k]}</span>
+                            </MethodOption>
+                          ))}
+                        </div>
+                        {vwapEntryPending && (
+                          <div className="tm-notes">
+                            <span className="badge-warn">→ r003 재시작 후 적용 (실행 중: {VWAP_ENTRY_KO[vwapEntryOf(vwapRebound.running)]})</span>
                           </div>
                         )}
                       </div>
@@ -1776,6 +1799,86 @@ export function ControlView() {
                   </div>
                 </div>
               </div>
+            )}
+            {/* [2026-12-20] VWAP 회복 모멘텀 (r038, paper only) - shown once the server has its keys */}
+            {normalMode && control.vrm && (
+              <VrmCard
+                st={control.vrm}
+                botRunning={botRunningOf(control)}
+                disabled={busy || !connected || modeBusy || !!control.vrm.stale}
+                onChanged={bumpHistory}
+                // (user 2026-12-21, decision: 공유 값 표시) r038 uses the VWAP trade's exits / limits / sell settings: the same
+                // sections as the other cards, showing (and editing) those shared VWAP values
+                shared={{
+                  engine: (
+                    <div className="tm-sec tm-engine">
+                      <div className="tm-lab">
+                        청산 방식 <i>{VRM_SHARED_NOTE} · {control.adaptiveExit?.vwap ? '기본 엔진 · VWAP 매도 설정에 따름' : '먼저 닿는 것 · 가상 보유분은 당일 청산'}</i>
+                      </div>
+                      {control.adaptiveExit?.vwap && (
+                        <AdaptiveExitBox
+                          strategy="vwap"
+                          st={control.adaptiveExit.vwap}
+                          sellMode={sellModeVal('vwap')}
+                          hoursAll={hoursOf('vwap')}
+                          dayCloseOn={dayCloseVal('vwap')}
+                          disabled={busy || !connected || modeBusy}
+                        />
+                      )}
+                      {!control.adaptiveExit?.vwap && control.vwapExit && (
+                        <RuleExitEdit strategy="vwap" st={control.vwapExit} allowZero={false} disabled={busy || !connected || modeBusy} />
+                      )}
+                    </div>
+                  ),
+                  extra: control.adaptiveExit?.vwap && control.vwapExit && (
+                    <div className="tm-sec tm-extra">
+                      <div className="tm-lab">
+                        추가 기준 <i>{VRM_SHARED_NOTE} · 빈칸 = 미적용 · 기본 청산보다 먼저 닿으면 전량 매도</i>
+                      </div>
+                      <RuleExitEdit strategy="vwap" st={control.vwapExit} allowZero disabled={busy || !connected || modeBusy} />
+                    </div>
+                  ),
+                  limits: (liveMode: boolean) => (
+                    <OrderLimitsBox
+                      strategy="vwap"
+                      liveMode={liveMode}
+                      pair={vwapLimitPair}
+                      statusSummary={liveMode ? vwapSummary : null}
+                      disabled={busy || !connected || modeBusy}
+                      sharedNote={liveMode ? 'VWAP 매매 실전 한도 공유 (두 방식 합산)' : 'VWAP 매매 가상 한도 값 사용 (VRM 가상 장부는 따로 셈)'}
+                    />
+                  ),
+                  sell: (
+                    <StrategySellBox
+                      strategy="vwap"
+                      sell={sellStateOf('vwap')}
+                      hoursAll={hoursOf('vwap')}
+                      edgeLiveOn={liveOn}
+                      vwapLiveOn={vwapLiveOn}
+                      hasPerStrategySell={hasPerStrategySell}
+                      disabled={busy || !connected || modeBusy || !strategy}
+                      onChanged={bumpHistory}
+                      sharedNote={VRM_SHARED_NOTE}
+                    />
+                  ),
+                  hoursSeg: sessionButtons((k) => k === 'regular', true, () => {}, ' tm-hours-seg', 'VRM 매매'),
+                  chips: (
+                    <div className="chips">
+                      <button
+                        type="button"
+                        className="chip link"
+                        title="공유하는 VWAP 매매 세부 설정 창 열기 (한도 · 청산 등)"
+                        onClick={() => window.dispatchEvent(new CustomEvent('strategy-settings', { detail: 'vwap' }))}
+                      >
+                        VWAP 세부 설정 →
+                      </button>
+                      <button type="button" className="chip link" title="매매 결과 탭에서 VWAP 실전 장부의 실제 주문 내역 (VRM 실전 매수 포함)" onClick={() => openResults('vwap', 'live')}>
+                        실제 결과 →
+                      </button>
+                    </div>
+                  ),
+                }}
+              />
             )}
             {tradeMode === 'edge' && (
               <div className="tm-card on">
@@ -1997,11 +2100,11 @@ export function ControlView() {
                 </label>
               ))}
             </div>
-            <p className="muted small" style={{ marginTop: 8 }}>
-              최근 세션 알림 {alertHist.length}건
-              {alertHist[0] ? ` · 최신: ${alertHist[0].title} (${new Date(alertHist[0].at).toLocaleTimeString('ko-KR', { hour12: false })})` : ''}
-              {alertNote ? ` · ${alertNote}` : ''}
-            </p>
+            {alertCfg.kinds.profitReach && (
+              <ProfitAlertFields cfg={alertCfg} disabled={alertBusy || !alertCfg.enabled} onSave={(c) => void saveAlertCfg(c)} />
+            )}
+            {alertNote && <p className="muted small" style={{ marginTop: 8 }}>{alertNote}</p>}
+            <BotAlertHistoryList items={alertHist} onClear={getHtsAlerts()?.botAlertHistoryClear ? () => void clearAlertHist() : undefined} />
           </div>
         </section>
       )}
@@ -2045,7 +2148,112 @@ export function ControlView() {
 
 const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`;
 
+const kstDay = (t: number) => new Date(t + 9 * 3600_000).toISOString().slice(0, 10);
+const two = (n: number) => String(n).padStart(2, '0');
+/** "12-22 09:31:05" (local time) */
+const alertTime = (t: number) => {
+  const d = new Date(t);
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+};
+
+/** [2026-12-22] (user: 매수 알림이 계속 왔는데 히스토리가 없다) the stored bot / order alerts (30 days, kept over a restart): kind and
+ *  day filters, newest first */
+export function BotAlertHistoryList({ items, onClear }: { items: BotAlertEvent[]; onClear?: () => void }) {
+  const [kind, setKind] = useState<'' | BotAlertKind>('');
+  const [today, setToday] = useState(true);
+  const day = kstDay(Date.now());
+  const shown = items.filter((e) => (!kind || e.kind === kind) && (!today || kstDay(e.at) === day));
+  const todayCount = items.filter((e) => kstDay(e.at) === day).length;
+  return (
+    <div className="bot-alert-hist" style={{ marginTop: 10 }}>
+      <div className="row" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <b className="small">알림 기록</b>
+        <span className="muted small">
+          오늘 {todayCount}건 · 전체 {items.length}건 (최근 30일, 앱을 다시 켜도 남음)
+        </span>
+        <span className="seg">
+          <button type="button" className={today ? 'on' : ''} onClick={() => setToday(true)}>오늘</button>
+          <button type="button" className={!today ? 'on' : ''} onClick={() => setToday(false)}>전체</button>
+        </span>
+        <select value={kind} onChange={(e) => setKind(e.target.value as '' | BotAlertKind)} aria-label="알림 종류">
+          <option value="">모든 종류</option>
+          {BOT_ALERT_KINDS.map((k) => (
+            <option key={k} value={k}>{BOT_ALERT_KIND_KO[k]}</option>
+          ))}
+        </select>
+        {onClear && (
+          <button type="button" className="ghost small" disabled={!items.length} onClick={onClear} style={{ marginLeft: 'auto' }}>
+            기록 지우기
+          </button>
+        )}
+      </div>
+      <div style={{ maxHeight: 280, overflow: 'auto', marginTop: 6 }}>
+        <table className="hist">
+          <tbody>
+            {shown.map((e) => (
+              <tr key={e.id}>
+                <td className="t mono" title={new Date(e.at).toLocaleString('ko-KR', { hour12: false })}>{alertTime(e.at)}</td>
+                <td className={`a ${e.severity === 'error' ? 'err-text' : e.severity === 'warn' ? 'warn-text' : ''}`}>{BOT_ALERT_KIND_KO[e.kind] || e.kind}</td>
+                <td className="c wrap">
+                  <b>{e.title}</b>
+                  {e.detail ? <span className="muted"> · {e.detail}</span> : null}
+                </td>
+              </tr>
+            ))}
+            {!shown.length && (
+              <tr>
+                <td colSpan={3} className="muted center">
+                  {items.length ? '조건에 맞는 알림 없음' : '알림 기록 없음'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 /** [2026-11-12] one line: which Edge AI model the bot uses now, what it was trained on and how it did out of sample */
+/** [2026-12-15] (user 2026-12-15) the profit alert's levels and scope - a bot holding of today that reached +N% over its buy price
+ *  gives one alert per level (to take the profit by hand; the app never orders) */
+function ProfitAlertFields({ cfg, disabled, onSave }: { cfg: BotAlertConfig; disabled: boolean; onSave: (c: BotAlertConfig) => void }) {
+  const shown = cfg.profitPcts.join(', ');
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const apply = () => {
+    const pcts = normalizeProfitPcts(text);
+    setText(pcts.join(', '));
+    if (pcts.join(',') !== cfg.profitPcts.join(',')) onSave({ ...cfg, profitPcts: pcts });
+  };
+  return (
+    <div className="diag-grid" style={{ marginTop: 8 }}>
+      <label title="오늘 봇이 산 보유분의 현재가가 매수가보다 이 비율 이상 오르면 알립니다 (비율마다 한 번, 쉼표로 여러 개, 0.1~30%)">
+        익절 알림 기준 +
+        <input
+          type="text"
+          inputMode="decimal"
+          value={text}
+          disabled={disabled}
+          style={{ width: 90, margin: '0 4px' }}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={apply}
+          onKeyDown={(e) => e.key === 'Enter' && apply()}
+        />
+        %
+      </label>
+      <label title="알림을 받을 봇 보유분">
+        대상{' '}
+        <select value={cfg.profitScope} disabled={disabled} onChange={(e) => onSave({ ...cfg, profitScope: e.target.value === 'bot' ? 'bot' : 'vwap' })}>
+          <option value="vwap">VWAP 매수분만</option>
+          <option value="bot">봇 매수분 전체</option>
+        </select>
+      </label>
+      <span className="muted small">매수가(오늘 산 봇 보유분의 평균) 대비 등락률 (수수료 · 세금 전) · 20초마다 확인 · 알림만, 자동 주문 없음</span>
+    </div>
+  );
+}
+
 function EdgeModelLine({ m, tradeMode, filterOn = true }: { m: EdgeModelInfo | null; tradeMode: TradeMode; filterOn?: boolean }) {
   if (!m) return <span className="muted small">Edge AI 모델: 배포된 모델 없음 (runtime/edge_ai/current_meta.json)</span>;
   const use =
@@ -2434,12 +2642,15 @@ function OrderLimitsBox({
   pair,
   statusSummary,
   disabled,
+  sharedNote,
 }: {
   strategy: ControlStrategy;
   liveMode: boolean;
   pair: StrategyLimitsPair | undefined;
   statusSummary: ReturnType<typeof parseEdgeLiveSummary>;
   disabled: boolean;
+  /** (user 2026-12-21) another method's card showing these values (VWAP 회복 모멘텀 = the VWAP limits): said in the label */
+  sharedNote?: string;
 }) {
   const st = liveMode ? pair?.live : pair?.paper;
   const fromState = (s: EdgeLiveLimits | null | undefined): Record<EdgeLiveLimitKind, string> => ({
@@ -2496,7 +2707,7 @@ function OrderLimitsBox({
   return (
     <div className="tm-sec tm-limits">
       <div className="tm-lab">
-        {title} <i>한도에 닿으면 그날 {liveMode ? '신규 실전 매수 중단' : '신규 가상 매수 중단'}</i>
+        {title} <i>{sharedNote ? `${sharedNote} · ` : ''}한도에 닿으면 그날 {liveMode ? '신규 실전 매수 중단' : '신규 가상 매수 중단'}</i>
       </div>
       <div className="xf-wrap">
         <div className="lim">
@@ -2543,6 +2754,7 @@ function StrategySellBox({
   edgeSellNote,
   disabled,
   onChanged,
+  sharedNote,
 }: {
   strategy: ControlStrategy;
   sell: StrategySellState;
@@ -2553,6 +2765,8 @@ function StrategySellBox({
   edgeSellNote?: string;
   disabled: boolean;
   onChanged: () => void;
+  /** (user 2026-12-21) shown in another method's card (VWAP 회복 모멘텀 = the VWAP sell settings): said in the label */
+  sharedNote?: string;
 }) {
   const [saving, setSaving] = useState(false);
   const keys = STRATEGY_SELL_KEYS[strategy];
@@ -2646,7 +2860,7 @@ function StrategySellBox({
   return (
     <div className="tm-sec tm-sell">
       <div className="tm-lab">
-        매도 설정 <i>자동 매도 · 대상 · 당일 청산</i>
+        매도 설정 <i>{sharedNote ? `${sharedNote} · ` : ''}자동 매도 · 대상 · 당일 청산</i>
       </div>
       <div className="sel-grid">
         <label className="sel-field" title={`r003 재시작 후 적용 (${keys.mode})`}>
@@ -2697,6 +2911,238 @@ function StrategySellBox({
           {dcPending && <span className="badge-warn">→ r003 재시작 후 적용 (당일 청산)</span>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** [2026-12-20] (user "제어 탭에 VWAP 회복 모멘텀 카드 추가") the VWAP 회복 모멘텀 detail card (server r038): the condition values
+ *  VRM_* (one 적용 for all, a confirm first). On / off and 가상 / 실전: the board card above (VrmBoardCard, user 2026-12-20). The server refuses what it
+ *  does not allow (ranges, VRM_MODE live, VRM_ENABLED without a stop loss) - its reason is shown. Every change: r003 restart */
+/** 3 per row: the gap pair + bar delay / the RSI pair + buys a day / the hours + re-entry wait */
+const VRM_CARD_ORDER: VrmField[] = ['gapMin', 'gapMax', 'stale', 'rsiMin', 'rsiMax', 'maxBuys', 'start', 'end', 'cooldown', 'spreadMax', 'wickMax'];
+/** (user 2026-12-21) the shared VWAP sections the main view builds for the VRM card (its own hooks / state) */
+interface VrmShared {
+  engine: ReactNode;
+  extra: ReactNode;
+  limits: (liveMode: boolean) => ReactNode;
+  sell: ReactNode;
+  hoursSeg: ReactNode;
+  chips: ReactNode;
+}
+const VRM_SHARED_NOTE = 'VWAP 매매와 공유 · 바꾸면 두 방식에 적용';
+/** [2026-12-21] (user "제어 화면에 VRM 따라가기 켜기/끄기 스위치") the VRM target list follows the VWAP list (server r031
+ *  vrm_follow_vwap): read from the target config, stored by `targets config`; the lists change at the next 구성 적용 */
+function VrmFollowSwitch({ disabled }: { disabled: boolean }) {
+  const [follow, setFollow] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const load = async () => {
+    const r = await window.api.targetsGet().catch(() => null);
+    const cfg = r?.ok ? r.data?.config : undefined;
+    setFollow(cfg ? cfg.vrm_follow_vwap !== false : null);
+  };
+  useEffect(() => {
+    void load();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const flip = async () => {
+    if (follow === null || busy) return;
+    const next = !follow;
+    if (!window.confirm(next
+      ? 'VRM 대상이 VWAP 대상 목록을 따라갑니다 (VWAP 대상 + VRM 탭 추가 - VRM 제외).\n\n다음 구성 적용(장 마감 후 자동 또는 대상 종목 구성 적용)부터 바뀌고, r003 다음 시작부터 사용됩니다. 바꿀까요?'
+      : 'VRM 대상이 VWAP 대상을 따라가지 않고 VRM 탭에 직접 넣은 종목만 씁니다 (비어 있으면 VRM 은 신규 매수하지 않음).\n\n다음 구성 적용부터 바뀌고, r003 다음 시작부터 사용됩니다. 바꿀까요?')) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const r = await window.api.targetsConfig({ vrm_follow_vwap: next });
+      if (!r.ok || !r.data?.ok) setMsg(`저장하지 못했습니다: ${r.error || r.data?.error || '알 수 없는 오류'}`);
+      else setMsg('저장됨 · 다음 구성 적용부터 반영');
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const off = disabled || busy || follow === null;
+  return (
+    <div className="tm-sec">
+      <div className="tm-lab">
+        대상 종목 <i>VRM 탭 · {follow === null ? '설정 확인 안 됨' : follow ? 'VWAP 대상 + VRM 탭 추가 - 제외' : 'VRM 탭에 넣은 종목만'}</i>
+      </div>
+      <div className="tm-hours-line">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={!!follow}
+          aria-label="VRM 대상이 VWAP 대상 따라가기"
+          className={`mc-pill-sw${follow ? ' on' : ''}${off ? ' dis' : ''}`}
+          disabled={off}
+          title="켜기: VRM 대상 = VWAP 대상 목록 (+ VRM 탭에 추가한 종목, - 뺀 종목) · 끄기: VRM 탭 종목만"
+          onClick={() => void flip()}
+        >
+          <span className="mc-pill-txt">{follow === null ? '?' : follow ? '켜짐' : '꺼짐'}</span>
+          <span className="mc-pill-knob" aria-hidden="true" />
+        </button>
+        <span className="muted small">VWAP 대상 따라가기{msg ? ` · ${msg}` : ''}</span>
+      </div>
+    </div>
+  );
+}
+function VrmCard({ st, botRunning, disabled, onChanged, shared }: { st: VrmState; botRunning: boolean | null; disabled: boolean; onChanged: () => void; shared: VrmShared }) {
+  // [2026-12-20] (user) 실행 대상 like the other detail cards: the same switching as the board card (confirms, lock)
+  const sw = useVrmSwitch(st, botRunning, disabled, onChanged);
+  const fromState = (): Record<VrmField, string> =>
+    Object.fromEntries(VRM_FIELDS.map((f) => [f, f === 'start' || f === 'end' ? vrmTimeKo(st.fields[f].effective) : st.fields[f].effective])) as Record<VrmField, string>;
+  const [text, setText] = useState(fromState);
+  const [saving, setSaving] = useState(false);
+  // (Codex card review 1) a refresh updates only the boxes the user has not edited (text still = the old server value);
+  // an edited box keeps its text (a rejected value stays to fix, a saved one already equals the new value)
+  const lastEff = useRef<Record<VrmField, string>>(fromState());
+  const stKey = VRM_FIELDS.map((f) => st.fields[f].effective).join(',');
+  useEffect(() => {
+    const next = fromState();
+    const prev = lastEff.current;
+    lastEff.current = next;
+    setText((t) => {
+      const out = { ...t };
+      for (const f of VRM_FIELDS) if (next[f] !== prev[f] && vrmSame(f, t[f].trim(), prev[f])) out[f] = next[f];
+      return out;
+    });
+  }, [stKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const vals = Object.fromEntries(VRM_FIELDS.map((f) => [f, vrmInput(f, text[f])])) as Record<VrmField, number | string | null>;
+  const err = vrmError(vals);
+  const changes = err ? {} : vrmChanges(st, vals);
+  const changed = Object.keys(changes).length > 0;
+  const on = st.enabled.effective;
+  const fieldPending = vrmPendingFields(st);
+  const edited = VRM_FIELDS.filter((f) => !vrmSame(f, text[f].trim(), fromState()[f]));
+  const save = async () => {
+    if (!changed) return;
+    const lines = VRM_FIELDS.filter((f) => VRM_KEYS[f] in changes)
+      .map((f) => `${VRM_LAB[f]}: ${vrmShow(f, st.fields[f].effective)} -> ${vrmShow(f, String(changes[VRM_KEYS[f]]))}`)
+      .join('\n');
+    if (!window.confirm(`VRM 매매 조건값\n\n${lines}\n\nr003 재시작 후 적용됩니다. 바꿀까요?`)) return;
+    setSaving(true);
+    try {
+      const r = await window.api.ctlSet(changes, { quick: true });
+      const rej: Record<string, string> = r.data?.rejected || {};
+      const acc = Object.keys(r.data?.accepted || {});
+      // (Codex card review 2) r016 stores the accepted keys even when others are rejected: say both, refresh when any was stored
+      if (!r.ok || Object.keys(rej).length) {
+        const rejLines = Object.entries(rej).map(([k, v]) => `${k}: ${v}`).join('\n');
+        window.alert(
+          `VRM 매매 조건값을 ${acc.length ? '일부만 ' : ''}바꾸지 못했습니다.\n\n${rejLines || r.error || '알 수 없는 오류'}` +
+            (acc.length ? `\n\n저장됨: ${acc.join(', ')}` : ''),
+        );
+      }
+      if (acc.length) onChanged();
+    } finally {
+      setSaving(false);
+    }
+  };
+  const box = (f: VrmField) => (
+    <ExitField key={f} kind={`vrm-${f}`} label={VRM_LAB[f]} unit={VRM_UNIT[f]} bad={vals[f] === null} has={text[f].trim() !== ''}>
+      <input
+        type="text"
+        inputMode={f === 'start' || f === 'end' ? 'numeric' : 'decimal'}
+        value={text[f]}
+        placeholder={VRM_DEFAULTS[f]}
+        title={`${VRM_LAB[f]} (${VRM_KEYS[f]}, 기본 ${VRM_DEFAULTS[f]}, 범위 ${f === 'start' || f === 'end' ? '09:05~15:20' : `${VRM_RANGE[f][0]}~${VRM_RANGE[f][1]}`})${st.fields[f].absent ? ' - 이 서버에는 없는 설정 (서버 업데이트 필요)' : ''}`}
+        disabled={disabled || saving || !!st.fields[f].absent}
+        aria-invalid={vals[f] === null}
+        onChange={(e) => setText((t) => ({ ...t, [f]: e.target.value }))}
+        onKeyDown={(e) => e.key === 'Enter' && void save()}
+      />
+    </ExitField>
+  );
+  // the limits shown: the live (shared VWAP live) ones while VRM is set to / runs live, else the paper values it uses
+  const liveLimits = sw.b.run === 'live' || sw.b.run === 'live_refused' || (sw.b.on && sw.b.mode === 'live');
+  const startKo = vrmShow('start', st.fields.start.effective);
+  const endKo = vrmShow('end', st.fields.end.effective);
+  // (user 2026-12-21) the same sections, classes and order as the other detail cards (the shared row tracks align them):
+  // top / 실행 대상 / 청산 방식 / 추가 기준 / 주문 한도 / notices / 매도 설정 | 매매 시간 / chips / 매수 조건값
+  return (
+    <div className={`tm-card tm-detail vrm-detail${on ? ' on' : ''}`}>
+      <div className="tm-detail-body">
+        <div className="tm-top">
+          <Ico n="rules" />
+          <div className="tm-name">
+            <b>
+              VRM 매매 <span className="tag">{vrmDetailTag(st, sw.b)}</span>
+            </b>
+            <span>VWAP 근처 회복 + MA · 구름 · RSI · MACD 전환 신호로 매수 / 청산</span>
+          </div>
+        </div>
+        <div className="tm-method-options">
+          {sw.b.on && (
+            <div className="tm-sec">
+              {/* [2026-12-25] (user dual-basis-swing-20261225 step 1) VRM = real orders only */}
+              <div className="tm-lab">
+                매매 <i>실전 고정 (가상 매매 없음)</i>
+              </div>
+            </div>
+          )}
+          <VrmFollowSwitch disabled={disabled} />
+          {/* (Codex VRM live review 47) shown with the switch on or off: stored off while the run still buys is said too */}
+          {vrmPendingNote(sw.b, st.stale === true) && (
+            <div className="tm-notes">
+              <span className="badge-warn">{vrmPendingNote(sw.b, st.stale === true)}</span>
+            </div>
+          )}
+          {st.stale && (
+            <div className="tm-notes">
+              <span className="badge-warn">서버 값을 읽지 못했습니다 · 다시 읽을 때까지 바꿀 수 없음 (표시 값은 이전 값)</span>
+            </div>
+          )}
+        </div>
+        {shared.engine}
+        {shared.extra}
+        {shared.limits(liveLimits)}
+        <div className="tm-limit-notices" />
+        {shared.sell}
+      </div>
+      <div className="tm-detail-footer">
+        <div className="tm-sec">
+          <div className="tm-lab">
+            매매 시간{' '}
+            <i>
+              정규장 {startKo}~{endKo} 신규 매수 · NXT 없음 · 가상 보유분 당일 청산 · 실전 보유분은 VWAP 매도 설정대로
+            </i>
+          </div>
+          <div className="tm-hours-line">
+            {shared.hoursSeg}
+            <span className="muted small">시간 변경: 아래 매수 조건값의 시작 · 끝</span>
+          </div>
+        </div>
+        {shared.chips}
+        <div className="tm-sec">
+          <div className="tm-lab">
+            매수 조건값 <i>필수 조건 모두 충족 + 직전 봉 미충족일 때 1회 · 다음 봉에 현재가 이격 재확인 후 매수</i>
+          </div>
+          <div className="xf-wrap">
+            <div className="xf-set vrm-set">
+              {VRM_CARD_ORDER.map(box)}
+              <button className="xf-apply" disabled={disabled || saving || !changed} onClick={() => void save()}>
+                적용
+              </button>
+            </div>
+            <div className="tm-notes">
+              {(changed || (err && edited.length > 0)) && <span className="dirty-note">변경 사항이 있습니다 · 적용을 눌러 저장</span>}
+              {err && <span className="badge-warn">{err}</span>}
+              {fieldPending.length > 0 && (
+                <span className="badge-warn">
+                  → r003 재시작 후 적용 (실행 중: {fieldPending.map((f) => `${VRM_LAB[f]} ${st.fields[f].running === null ? '확인 안 됨' : vrmShow(f, st.fields[f].running!)}`).join(' / ')})
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="tm-notes">
+            <span className="muted small">
+              고정 조건: 종가 &gt; MA5 · MA20 · MA60, 종가 &gt; 선행스팬 A · B, RSI &gt; 시그널, MACD &gt; 0 · 히스토 &gt; 0 · 보유 · 주문 중 종목 제외
+            </span>
+            <span className="muted small">판정 기록 = 타임라인 탭 → 'VRM 매매' 버튼 (실패 조건 이름 · 값)</span>
+            <span className="muted small">백테스트 (7~12월 117일, 12-20): 거래당 평균 -0.62% · 승률 19% · 모든 날 손실</span>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

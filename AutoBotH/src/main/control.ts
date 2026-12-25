@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-24] type=feat - (user) 구성 적용 확인 창: 구성 방식 unified (4개 방식 공통 40) 설명, 공통 구성에서는 방식 간 겹침 경고 생략
  * - [2026-12-13] type=feat - (Codex 39th re-review) R016Client.place / placeId(): where commands run without the connection number
  * - [2026-12-13] type=feat - (Codex 29th re-review, user 2026-12-13 A: connection pinning) R016Client.sessionId(): the connection a
  *   call goes over (SSH session number + target / local paths, set by the app). Every call that is not a read (isR016Read) is
@@ -124,10 +125,12 @@
  *   backfill job (미수집일 수집); the r003-running confirm warns about its KIS calls too
  */
 
-import { METHOD_TARGET_KEYS, parseMethodTargets, type TargetsDoc } from '../shared/methodUnits';
-import { botRunningOf } from '../shared/strategy';
+import { METHOD_TARGET_KEYS, parseMethodTargets, VRM_TARGET_KEY, type TargetsDoc } from '../shared/methodUnits';
+import { botRunningOf, TRADE_STRATEGY_KO } from '../shared/strategy';
 import { dialog, ipcMain, type BrowserWindow } from 'electron';
-import { RULE_VARIANT_KEY, parseRuleVariant, RULE_PAPER_MODE_KEY, parseRulePaperMode, VWAP_MODE_KEY, VWAP_EXIT_KEYS, parseVwapMode, parseVwapExit, VWAP_LIVE_KEY, VWAP_LIVE_LIMIT_KEYS, parseVwapLive, parseVwapLiveLimits, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_KEY, STRATEGY_KEY, parseAutoSell, parseAutoSellScope, parseModes, parsePaperLogOnly, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, parseRuleBuy, EDGE_LIVE_KEY, EDGE_LIVE_LIMIT_KEYS, parseEdgeLive, parseEdgeLiveLimits, RULE_EXIT_KEYS, parseRuleExit, EDGE_EXIT_KEYS, parseEdgeExit, ALL_ADAPTIVE_EXIT_KEYS, parseAdaptiveExit, ALL_STRATEGY_LIMIT_KEYS, parseStrategyLimits, ALL_STRATEGY_SELL_KEYS, parseStrategySell, EXIT_WHEN_OFF_KEYS, parseExitWhenOff, DAY_CLOSE_KEY, parseDayClose, OFF_HOLDS_KEY, parseOffHolds } from '../shared/paper';
+import { parseVrm, VRM_ALL_KEYS } from '../shared/vrm';
+import { ALL_BASIS_KEYS, parseBarBasis } from '../shared/barBasis';
+import { RULE_VARIANT_KEY, parseRuleVariant, RULE_PAPER_MODE_KEY, parseRulePaperMode, VWAP_MODE_KEY, VWAP_EXIT_KEYS, parseVwapMode, parseVwapExit, VWAP_LIVE_KEY, VWAP_LIVE_LIMIT_KEYS, parseVwapLive, parseVwapLiveLimits, VWAP_REBOUND_KEY, parseVwapRebound, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_KEY, STRATEGY_KEY, parseAutoSell, parseAutoSellScope, parseModes, parsePaperLogOnly, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, parseRuleBuy, EDGE_LIVE_KEY, EDGE_LIVE_LIMIT_KEYS, parseEdgeLive, parseEdgeLiveLimits, RULE_EXIT_KEYS, parseRuleExit, EDGE_EXIT_KEYS, parseEdgeExit, ALL_ADAPTIVE_EXIT_KEYS, parseAdaptiveExit, ALL_STRATEGY_LIMIT_KEYS, parseStrategyLimits, ALL_STRATEGY_SELL_KEYS, parseStrategySell, EXIT_WHEN_OFF_KEYS, parseExitWhenOff, DAY_CLOSE_KEY, parseDayClose, OFF_HOLDS_KEY, parseOffHolds } from '../shared/paper';
 import type { ArgvRunner } from './localRunner';
 import type { ConfirmRequest, ConfirmRow, ConfirmSpec } from '../shared/types';
 import {
@@ -256,6 +259,9 @@ export class R016Client {
   /** [2026-12-13] (Codex 39th re-review) where commands run, without the connection number (same paths / target after a
    *  reconnect = same place): for remembering what was already done there, never for pinning */
   place: (() => string) | null = null;
+  /** [2026-12-14] (Codex 41st re-review) a text = the open connection may not take a change now (SSH settings saved while
+   *  connected: the link still goes to the old host) - every pinned call is refused with it; reads and stop still go */
+  writeBlock: (() => string | null) | null = null;
   placeId(): string {
     return this.place ? this.place() : this.sessionId();
   }
@@ -315,6 +321,8 @@ export class R016Client {
     const pin = opts.pin ?? (isR016Read(args) || args[0] === 'stop' ? undefined : this.sessionId());
     const work = async () => {
       if (pin !== undefined && this.sessionId() !== pin) return { ok: false, rc: null, data: null, stderr: '', error: SESSION_CHANGED } as R016Result<T>;
+      const blocked = pin !== undefined && this.writeBlock ? this.writeBlock() : null;
+      if (blocked) return { ok: false, rc: null, data: null, stderr: '', error: blocked } as R016Result<T>;
       const refused = opts.guard ? opts.guard() : null;
       if (refused) return { ok: false, rc: null, data: null, stderr: '', error: refused } as R016Result<T>;
       let timeout = opts.timeoutMs ?? R016_TIMEOUT;
@@ -866,7 +874,7 @@ export function createControl(deps: ControlDeps) {
       // [2026-11-25] + Edge AI live orders (EDGE_LIVE_ORDERS and its limits)
       // [2026-12-01] + the NXT switches (user 2026-12-01: the NXT section's change / reset): one get for every switch of the
       // control / settings tabs, so a quick change shows them all after this one read
-      const getKeys = Array.from(new Set([...NXT_ALL_KEYS, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_PAPER_MODE_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(EDGE_EXIT_KEYS), ...ALL_ADAPTIVE_EXIT_KEYS, ...ALL_STRATEGY_LIMIT_KEYS, ...ALL_STRATEGY_SELL_KEYS, ...Object.values(METHOD_TARGET_KEYS), ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY, OFF_HOLDS_KEY]));
+      const getKeys = Array.from(new Set([...NXT_ALL_KEYS, ...VRM_ALL_KEYS, ...ALL_BASIS_KEYS, STRATEGY_KEY, PAPER_KEY, AUTO_SELL_KEY, AUTO_SELL_SCOPE_KEY, PAPER_LOG_ONLY_KEY, RULE_BUY_KEY, RULE_PAPER_MODE_KEY, RULE_VARIANT_KEY, VWAP_MODE_KEY, ...Object.values(VWAP_EXIT_KEYS), VWAP_LIVE_KEY, ...Object.values(VWAP_LIVE_LIMIT_KEYS), VWAP_REBOUND_KEY, EDGE_LIVE_KEY, ...Object.values(EDGE_LIVE_LIMIT_KEYS), ...Object.values(RULE_EXIT_KEYS), ...Object.values(EDGE_EXIT_KEYS), ...ALL_ADAPTIVE_EXIT_KEYS, ...ALL_STRATEGY_LIMIT_KEYS, ...ALL_STRATEGY_SELL_KEYS, ...Object.values(METHOD_TARGET_KEYS), VRM_TARGET_KEY, ...Object.values(EXIT_WHEN_OFF_KEYS), DAY_CLOSE_KEY, OFF_HOLDS_KEY]));
       const r = await cl().run(['get', ...getKeys]);
       if (myGen !== gen) return;
       const m = parseModes(r.data);
@@ -887,6 +895,16 @@ export function createControl(deps: ControlDeps) {
         vwapExit: parseVwapExit(r.data) || undefined,
         vwapLive: parseVwapLive(r.data) || undefined,
         vwapLiveLimits: parseVwapLiveLimits(r.data) || undefined,
+        vwapRebound: parseVwapRebound(r.data) || undefined,
+        // [2026-12-20] VWAP 회복 모멘텀 card; (Codex card review 2/3) a failed read (no values object) keeps the last state marked
+        // stale (the card stays with its unsaved edits but locks: a save may have gone through) - a real answer without the keys
+        // (an older server) hides it
+        vrm:
+          parseVrm(r.data) ||
+          (r.data && typeof (r.data as { values?: unknown }).values === 'object' && (r.data as { values?: unknown }).values
+            ? undefined
+            : state.vrm && { ...state.vrm, stale: true }),
+        barBasis: parseBarBasis(r.data) || undefined,     // [2026-12-25] (dual-basis step 2)
         edgeLive: parseEdgeLive(r.data) || undefined,
         edgeLiveLimits: parseEdgeLiveLimits(r.data) || undefined,
         ruleExit: parseRuleExit(r.data) || undefined,
@@ -909,7 +927,10 @@ export function createControl(deps: ControlDeps) {
       });
       applyNxt(nxtRead, parseNxt(r.data));
     } catch {
-      /* keep the last known value */
+      /* keep the last known value; the VWAP 회복 모멘텀 card locks on it (Codex card review 3: a save may have gone through) */
+      if (myGen === gen && state.vrm && !state.vrm.stale) push({ vrm: { ...state.vrm, stale: true } });
+      // [2026-12-25] (agy step-2 P3) the bar basis rows hide until a read succeeds (no switch from an old value)
+      if (myGen === gen && state.barBasis) push({ barBasis: undefined });
     }
   }
 
@@ -1084,11 +1105,13 @@ export function createControl(deps: ControlDeps) {
   // [2026-11-27] per-method target symbols composed from the scan (server r031 / r016 `targets`): read the composition, change
   // the stored config (sizes, always-include / always-exclude, auto), apply it (r004 + the three target lists; native
   // confirmation here, then the same collector restart / r003 restart offer as a watchlist save). Applied by an r003 restart.
-  handle('ctl:targetsGet', async (date?: string) => {
+  handle('ctl:targetsGet', async (date?: string, method?: string) => {
     const nc = needConn();
     if (nc) return nc;
     const d = date && /^\d{8}$/.test(String(date)) ? ['--date', String(date)] : [];
-    const r = await cl().run<TargetsDoc>(['targets', 'get', ...d]);
+    // [2026-12-21] one method's apply plan too (method_plan, its applied state)
+    const m = method === 'rule' || method === 'edge' || method === 'vwap' ? ['--method', method] : [];
+    const r = await cl().run<TargetsDoc>(['targets', 'get', ...d, ...m]);
     return { ok: r.ok || !!r.data, error: r.error, data: r.data };
   });
   // [2026-12-05] the per-method lists the bot traded with on a past day (read-only; rebuilt by r016 from the change history)
@@ -1106,10 +1129,13 @@ export function createControl(deps: ControlDeps) {
     const r = await cl().run<{ ok: boolean; config?: unknown; error?: string }>(['targets', 'config', '--stdin'], { stdin: JSON.stringify(patch) });
     return { ok: r.ok, error: r.error || r.data?.error, data: r.data };
   });
-  handle('ctl:targetsApply', async (date?: string, shown?: string) => {
+  handle('ctl:targetsApply', async (date?: string, shown?: string, method?: string) => {
     const nc = needConn();
     if (nc) return nc;
     const d = date && /^\d{8}$/.test(String(date)) ? ['--date', String(date)] : [];
+    // [2026-12-21] (user: 방식 패널의 "구성 적용" = 그 방식만) one method: its list only, the others' stored lists stay
+    if (method !== undefined && method !== 'rule' && method !== 'edge' && method !== 'vwap') return { ok: false, error: `알 수 없는 매매 방식: ${String(method)}` };
+    const m = method ? ['--method', method] : [];
     // [Codex review] one client and one host for the whole flow: what is confirmed is stored on the host it was read from
     const client = cl();
     const host = deps.hostLabel();
@@ -1122,18 +1148,62 @@ export function createControl(deps: ControlDeps) {
         : null;
     // [Codex review] the read is bound to the same connection as the write: it is refused too when the target changed while it
     // waited in the queue (so a composition read on another host / root is never the one that gets confirmed)
-    const pre = await client.run<TargetsDoc>(['targets', 'get', ...d], { guard: moved });
+    const pre = await client.run<TargetsDoc>(['targets', 'get', ...d, ...m], { guard: moved });
     // [Codex review] the composition the card showed must be the one confirmed and stored
     if (shown && pre.data?.composition?.digest && pre.data.composition.digest !== shown)
       return { ok: false, error: '구성이 화면에 보인 것과 달라졌습니다. 다시 확인한 뒤 적용하세요.', data: pre.data };
     const c = pre.data?.composition;
     if (!pre.data?.ok || !c) return { ok: false, error: pre.data?.error || pre.error || '구성을 읽지 못했습니다.', data: pre.data };
     if (!c.digest) return { ok: false, error: '서버가 구성 확인값(digest)을 주지 않아 적용할 수 없습니다 (봇 코드 갱신 필요).', data: pre.data };
-    if (
+    const plan = method ? pre.data.method_plan : undefined;
+    if (method) {
+      if (!plan) return { ok: false, error: '서버가 방식별 구성 적용을 모릅니다 (봇 코드 갱신 필요).', data: pre.data };
+      if (!plan.ok || !plan.digest || !plan.lists || !plan.watch) return { ok: false, error: plan.error || '방식별 구성을 만들지 못했습니다.', data: pre.data };
+    }
+    if (method && plan?.ok && plan.lists && plan.watch) {
+      const ko = TRADE_STRATEGY_KO[method as 'rule' | 'edge' | 'vwap'];
+      const n = (k: string) => (plan.lists as Record<string, string[] | undefined>)[k]?.length ?? 0;
+      const others = (['rule', 'edge', 'vwap'] as const).filter((x) => x !== method);
+      const ov = Object.entries(plan.overlap || {}).filter(([, v]) => v && v.length);
+      if (
+        !(await confirm(
+          '대상 종목 구성 적용',
+          `${ko} 대상만 ${n(method)}종목으로 저장하고, 감시목록을 ${plan.watch.length}종목으로 맞춥니다 (${deps.hostLabel()}).`,
+          `${others.map((x) => `${TRADE_STRATEGY_KO[x]} ${n(x)}종목`).join(' · ')}은 저장된 그대로 둡니다 (스캔 ${pre.data.date}).\n` +
+            (plan.write?.includes('vrm') ? `VRM 매매 ${n('vrm')}종목도 함께 저장합니다 (VWAP 대상 따라가기 켜짐: VWAP 대상 + VRM 탭 추가 - 제외).\n` : `VRM 매매 ${n('vrm')}종목은 그대로 둡니다.\n`) +
+            `감시목록 = 네 방식 대상의 합${plan.watch.length - new Set(Object.values(plan.lists).flat()).size > 0 ? ` + 09:30 예비 ${plan.watch.length - new Set(Object.values(plan.lists).flat()).size}종목` : ''} (지금 ${plan.watch_now ?? '?'}종목). 틱 수집 ${plan.tick_cap ?? c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP).\n` +
+            (plan.tick_short?.length ? `주의: 규칙 / VWAP 대상 ${plan.tick_short.length}종목은 틱 수집 밖이라 사지 못합니다.\n` : '') +
+            // (Codex review 1) targets of the other methods that have tick slots now and lose them with this list
+            (plan.tick_lost?.length
+              ? `주의: 다른 방식(규칙 / VWAP)의 대상 ${plan.tick_lost.length}종목이 지금은 틱 수집 안인데 이 적용 뒤 밖으로 밀려 그 방식이 사지 못하게 됩니다: ${plan.tick_lost.join(', ')}\n`
+              : '') +
+            (ov.length && c.mode !== 'unified' ? `주의: 다른 방식의 저장 목록과 겹치는 종목: ${ov.map(([x, v]) => `${TRADE_STRATEGY_KO[x as 'rule' | 'edge' | 'vwap']} ${v!.length}`).join(', ')} (두 방식이 같은 종목을 살 수 있습니다).\n` : '') +
+            `${ko}의 저장된 대상 목록(직접 지정한 것 포함)을 이 구성으로 덮어씁니다. 기존 감시목록은 백업됩니다. r003 재시작 후 적용됩니다.`,
+          '적용',
+        ))
+      )
+        return { ok: false, cancelled: true };
+    } else if (
       !(await confirm(
         '대상 종목 구성 적용',
         `감시목록을 ${c.watch.length}종목으로 바꾸고 매매법별 대상을 저장합니다 (${deps.hostLabel()}).`,
-        (c.mode === 'split'
+        (c.mode === 'unified'
+          ? // [2026-12-24] (user) unified: one common list for the four methods
+            (() => {
+              // (agy P2) the four lists can differ (a method's always-include / -exclude, the tick cut): say each count then
+              const ls = c.lists as Partial<Record<string, string[]>>;
+              const ns = (['rule', 'edge', 'vwap', 'vrm'] as const).map((m) => ls[m]?.length ?? 0);
+              return ns.every((x) => x === ns[0])
+                ? `4개 방식 공통: 규칙 · Edge AI · VWAP · VRM 모두 같은 ${ns[0]}종목`
+                : `4개 방식 공통 (방식별 포함 / 제외 반영): 규칙 ${ns[0]} · Edge AI ${ns[1]} · VWAP ${ns[2]} · VRM ${ns[3]}종목`;
+            })() +
+            ` = 데이터작업 선별 ${c.a.length} + Edge AI 선별 ${c.edge_ai?.length ?? 0}` +
+            `${(c.fill?.rule || 0) + (c.fill?.edge || 0) ? ` + 스캔 순위 채움 ${(c.fill?.rule || 0) + (c.fill?.edge || 0)}` : ''} (스캔 ${pre.data.date}). 한 종목은 먼저 산 방식만 보유합니다.\n` +
+            `틱 수집 ${c.tick_cap}종목 = 감시목록 앞${c.no_tick.length ? ` (밖 ${c.no_tick.length}종목)` : ''}.\n` +
+            (c.unified_warn?.length ? `주의: ${c.unified_warn.join(' / ')}\n` : '') +
+            (c.tick_short?.length ? `주의: 규칙 / VWAP 대상 ${c.tick_short.length}종목(${c.tick_short.slice(0, 8).join(', ')}${c.tick_short.length > 8 ? ' ...' : ''})은 틱 수집 밖이라 사지 못합니다.\n` : '') +
+            ((c.tick_cut?.vwap?.length || c.tick_cut?.vrm?.length) ? `주의: VWAP / VRM 항상 포함 ${new Set([...(c.tick_cut?.vwap || []), ...(c.tick_cut?.vrm || [])]).size}종목은 틱 수집 ${c.tick_cap}칸 밖이라 VWAP / VRM 대상에서 빠집니다.\n` : '')
+          : c.mode === 'split'
           ? // [2026-11-30] split: every method its own selection (g060), none in two lists
             `방식별 분리: 규칙 매매 ${c.lists.rule.length}종목 (Select) · VWAP 매매 ${c.lists.vwap.length}종목 (VWAP 선별${c.vwap_fill ? `, 규칙이 남긴 틱 칸 +${c.vwap_fill}` : ''}) · Edge AI 매매 ${c.lists.edge.length}종목 (EdgeAI 선별), 스캔 ${pre.data.date}.\n` +
             `틱 수집 ${c.tick_cap}종목 = 감시목록 앞(규칙 + VWAP). 그 밖 ${c.no_tick.length - (c.tick_short?.length || 0)}종목은 Edge AI 대상(1분봉 판정)입니다.\n` +
@@ -1143,10 +1213,20 @@ export function createControl(deps: ControlDeps) {
               : '')
           : `규칙 매매 ${c.lists.rule.length}종목 · Edge AI 매매 ${c.lists.edge.length}종목 · VWAP 매매 ${c.lists.vwap.length}종목 (선별 A ${c.a.length}종목 기준, 스캔 ${pre.data.date}).\n` +
             `틱 수집 ${c.tick_cap}종목 밖 ${c.no_tick.length}종목은 규칙 매매 · VWAP 매매가 사지 못합니다. 순위로 추가된 종목은 대부분 선별에서 탈락한 종목입니다.\n`) +
+          // [2026-12-21] (user: "VRM 탭 고정") the VWAP 회복 모멘텀 list = the VRM tab (its codes at the end of the watchlist)
+          (() => {
+            const vrm = (c.lists as Partial<Record<string, string[]>>).vrm;
+            if (!Array.isArray(vrm)) return '';
+            // (user: VRM follows the VWAP list, r031 vrm_follow_vwap - default on)
+            const follow = (pre.data.config as { vrm_follow_vwap?: boolean } | undefined)?.vrm_follow_vwap !== false;
+            return vrm.length
+              ? `VRM 매매 ${vrm.length}종목 (${follow ? 'VWAP 대상 + VRM 탭 추가 - 제외' : 'VRM 탭'}) - 이 종목만 신규 매수, 감시목록에 없던 종목은 끝에 추가.\n`
+              : 'VRM 매매: VRM 탭 비어 있음 - 감시목록 전체를 판정합니다.\n';
+          })() +
           (pre.data.active_size && c.watch.length > pre.data.active_size
             ? `r003 은 감시 종목 중 ${pre.data.active_size}종목을 동시에 감시하고 나머지 ${c.watch.length - pre.data.active_size}종목은 대기합니다.\n`
             : '') +
-          '세 매매법의 저장된 대상 목록(직접 지정한 것 포함)을 이 구성으로 덮어씁니다. 기존 감시목록은 백업됩니다. r003 재시작 후 적용됩니다.',
+          '매매법별 저장된 대상 목록(직접 지정한 것 포함)을 이 구성으로 덮어씁니다. 기존 감시목록은 백업됩니다. r003 재시작 후 적용됩니다.',
         '적용',
       ))
     ) {
@@ -1156,7 +1236,7 @@ export function createControl(deps: ControlDeps) {
     if (why) return { ok: false, error: why };
     // the server checks the digest again inside its write lock: nothing changes between this check and the writes
     const at = { gen: myGen, host: hostId, sid }; // (connection pinning) the connection the composition was read / confirmed on
-    const r = await client.run<TargetsDoc & { watchlist?: WatchlistSetResult }>(['targets', 'apply', ...d, '--expect', c.digest], {
+    const r = await client.run<TargetsDoc & { watchlist?: WatchlistSetResult }>(['targets', 'apply', ...d, ...m, '--expect', method && plan?.digest ? plan.digest : c.digest], {
       timeoutMs: R016_SERVICE_TIMEOUT,
       guard: moved, // again at the moment the command is started (it may have waited in the queue)
       pin: sid,
@@ -1416,7 +1496,7 @@ export function createControl(deps: ControlDeps) {
     clear: () => {
       gen++;
       statusInFlight = null;
-      push({ status: null, statusAt: undefined, error: undefined, nxt: undefined, paper: undefined, strategy: undefined, autoSell: undefined, autoSellScope: undefined, paperLogOnly: undefined, ruleBuy: undefined, rulePaperMode: undefined, ruleVariant: undefined, vwapMode: undefined, vwapExit: undefined, vwapLive: undefined, vwapLiveLimits: undefined, edgeLive: undefined, edgeLiveLimits: undefined, ruleExit: undefined, edgeExit: undefined, adaptiveExit: undefined, strategyLimits: undefined, strategySell: undefined, targets: undefined, exitWhenOff: undefined, dayClose: undefined, offHolds: undefined, lastAction: undefined });
+      push({ status: null, statusAt: undefined, error: undefined, nxt: undefined, paper: undefined, strategy: undefined, autoSell: undefined, autoSellScope: undefined, paperLogOnly: undefined, ruleBuy: undefined, rulePaperMode: undefined, ruleVariant: undefined, vwapMode: undefined, vwapExit: undefined, vwapLive: undefined, vwapLiveLimits: undefined, vwapRebound: undefined, vrm: undefined, edgeLive: undefined, edgeLiveLimits: undefined, ruleExit: undefined, edgeExit: undefined, adaptiveExit: undefined, strategyLimits: undefined, strategySell: undefined, targets: undefined, exitWhenOff: undefined, dayClose: undefined, offHolds: undefined, lastAction: undefined });
     },
   };
 }

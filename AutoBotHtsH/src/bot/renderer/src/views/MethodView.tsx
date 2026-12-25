@@ -1,5 +1,11 @@
 /*
  * Update log
+ * - [2026-12-25] type=fix - (Antigravity agy1 P2 / P3) a method asked for (sidebar, another page) that does not run now says why
+ *   종합 현황 is shown; the VRM texts name what the AutoBotH window really has (staysHere() false: no watchlist tabs / other
+ *   windows - the VRM list's own additions are AutoBotHtsH's watchlist VRM tab, a row opens the timeline)
+ * - [2026-12-25] type=feat - (user 2026-12-25: AutoBotH 사이드바에 VRM 매매) the VRM view is the store's methodTab 'vrm' (was a state
+ *   of this page): the AutoBotH sidebar opens it; shown while VRM runs, else 종합 현황 (as a method with nothing running). 전체 현황
+ *   in the sidebar now also leaves a VRM view opened from the overview (the same methodTab 'all' did not reset the old state)
  * - [2026-12-24] type=feat owner=claude - (user "설정위치 값 앱에서 설정 가능하도록") Edge AI "매매 설정 & 규칙" 에 실행 중인 정규장
  *   매수 시간 (r022 상태 entry_window = r001 EDGE_ENTRY_START / _END, 세부 설정 > 매수 시간 에서 변경)
  * - [2026-12-13] type=fix - (user A plan, Codex 13th re-review) bot running / stopped / not known from botRunningOf (shared/strategy),
@@ -225,9 +231,7 @@ export function MethodView() {
   // [2026-12-21] the VRM card: the control tab's VRM banner state; (user) its 현황 shows here too (was a link to the control tab)
   const vrmB = useVrmBoard(control.vrm, botRunning);
   const vrmRun = botRunning === true && vrmB && (vrmB.run === 'paper' || vrmB.run === 'live') ? vrmB.run : null;
-  const [vrmView, setVrmView] = useState(false);
-  // another page (or a tile) picks a method: the VRM view gives way
-  useEffect(() => setVrmView(false), [tab]);
+  // [2026-12-25] the VRM view = methodTab 'vrm' (another page or a tile picking a method leaves it)
   const vrmTg = targetsInUse(control.targets?.vrm, botRunning);
   const vrmRows = useMemo(
     () =>
@@ -299,18 +303,14 @@ export function MethodView() {
     if (m === 'rule' && running(ruleUnit)) return ruleUnit;
     return units.find((u) => u.method === m && u.entryRunning === true)?.key ?? null;
   };
-  const sel: UnitKey | 'all' | 'vrm' = vrmView && vrmRun ? 'vrm' : tab === 'all' ? 'all' : (unitOfTab(tab) ?? 'all');
+  const sel: UnitKey | 'all' | 'vrm' = tab === 'vrm' ? (vrmRun ? 'vrm' : 'all') : tab === 'all' ? 'all' : (unitOfTab(tab) ?? 'all');
   const method: TradeStrategy | null = sel === 'all' || sel === 'vrm' ? null : UNIT_METHOD[sel];
   const pickUnit = (k: UnitKey) => {
     if (!running(k)) return;
-    setVrmView(false);
     setUnitPick(k);
     setTabM(UNIT_METHOD[k]);
   };
-  const pickAll = () => {
-    setVrmView(false);
-    setTabM('all');
-  };
+  const pickAll = () => setTabM('all');
   /** the day's records of a unit: the rule records belong to the rule unit in use (the other one has none of its own) */
   const ownsData = (k: UnitKey) => !UNIT_VARIANT[k] || k === ruleUnit;
   // [2026-12-21] (user: "감시 · 기록 종목" follows the tile picked) the rows of the picked unit: a side method's 가상 / 실전 tile shows
@@ -376,6 +376,12 @@ export function MethodView() {
           가상 매매
         </button>
       </div>
+      {tab !== 'all' && sel === 'all' && (
+        // [2026-12-25] (agy1 P2) the sidebar / another page asked for a method that does not run now: say why 종합 현황 is shown
+        <p className="muted small method-line">
+          {tab === 'vrm' ? 'VRM 매매' : TRADE_STRATEGY_KO[tab]}는 지금 실행 중이 아니라 종합 현황을 보여 줍니다 - 봇이 실행 중인 방식만 따로 볼 수 있습니다.
+        </p>
+      )}
 
       <MethodCards
         units={units}
@@ -386,7 +392,7 @@ export function MethodView() {
         pickAll={pickAll}
         vrm={vrmB}
         vrmRun={vrmRun}
-        pickVrm={() => vrmRun && setVrmView(true)}
+        pickVrm={() => vrmRun && setTabM('vrm')}
       />
       {sel === 'vrm' ? (
         <VrmBanner vrm={vrmB} run={vrmRun} rows={vrmRows} tg={vrmTg} evals={vrmD.evals?.total} onClose={pickAll} />
@@ -1207,7 +1213,7 @@ function VrmDetail(props: {
           <h5>매매 설정 &amp; 규칙</h5>
           <ul className="mv-bullets">
             <li>VWAP 회복 모멘텀 신호로 매수합니다 (r038).</li>
-            <li>대상: VWAP 대상을 따르고 관심종목 VRM 탭으로 더합니다. 목록이 비면 신규 매수하지 않습니다.</li>
+            <li>대상: VWAP 대상을 따르고 {staysHere() ? '관심종목 VRM 탭으로 더합니다' : 'AutoBotHtsH 관심종목 VRM 탭에서 더할 수 있습니다'}. 목록이 비면 신규 매수하지 않습니다.</li>
             {run === 'live' ? <li>실전 주문은 VWAP 실전 한도 · 장부를 함께 씁니다 (체결 · 손익은 VWAP 실전에 기록).</li> : <li>가상 매매: 실제 주문 없이 장부에만 기록합니다.</li>}
             <li>켜고 끄기 · 가상 / 실전 전환: 제어 창 VRM 카드 (r003 재시작 후 적용).</li>
           </ul>
@@ -1220,7 +1226,10 @@ function VrmDetail(props: {
             <h4 title="VRM 의 대상 종목과 그 기록만 보여 줍니다">감시 대상 종목 현황 (VRM {run === 'live' ? '실전' : '가상'})</h4>
             <span className="muted small">대상 {listRows.filter((r) => !r.notTarget && !r.extra).length}종목 · {vrmTargetsKo(props.tg)}</span>
           </div>
-          <p className="muted small method-line">대상 바꾸기: 대상 구성(VWAP)의 "항상 포함" 또는 관심종목 VRM 탭 → 구성 적용 → r003 재시작. 행을 누르면 다른 창에 종목 표시.</p>
+          <p className="muted small method-line">
+            대상 바꾸기: 대상 구성(VWAP)의 "항상 포함" 또는 {staysHere() ? '관심종목 VRM 탭' : 'AutoBotHtsH 관심종목 VRM 탭'} → 구성 적용 → r003 재시작.{' '}
+            {staysHere() ? '행을 누르면 다른 창에 종목 표시.' : '행을 누르면 타임라인에서 그 종목을 봅니다.'}
+          </p>
           <div className="toolbar method-bar">
             <div className="mv-pills">
               {FILTERS.map((f) => (

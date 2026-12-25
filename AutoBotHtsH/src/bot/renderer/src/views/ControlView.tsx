@@ -1,6 +1,8 @@
 import { TrainingHistory } from './TrainingHistory';
 /*
  * Update log
+ * - [2026-12-25] type=fix - (Antigravity agy1 P3) the emergency stop question names where AutoBotH's user clears open orders /
+ *   holdings (staysHere() false: AutoBotHtsH's order window or the broker's HTS - AutoBotH has no order window)
  * - [2026-12-25] type=change - (user dual-basis-swing-20261225 step 1) one fixed mode per method: the detail cards' 실행 대상
  *   (실제 / 가상) and the rule 조건값 (Normal / Extended) pickers are replaced by a fixed line - 규칙 실전 Extended, Edge AI 가상,
  *   VWAP 실전, VRM 실전 (r016 refuses the other modes, r001 TRADE_MODE_LOCK coerces them)
@@ -132,6 +134,7 @@ import { MethodCards, MethodOption, methodLock } from '../components/MethodCards
 import { VrmBoardCard, useVrmSwitch } from '../components/VrmBoardCard';
 import { peek, put } from '../dataCache';
 import { pnlKrw } from '../../../shared/fees';
+import { staysHere } from '../showCode';
 import {
   BOT_ALERT_KINDS,
   BOT_ALERT_KIND_KO,
@@ -1111,7 +1114,8 @@ export function ControlView() {
         '비상 정지를 실행합니다.\n\n' +
           `- 신규 실전 매수 잠금: ${changeNames.length ? changeNames.join(', ') : '이미 모두 꺼짐'}\n` +
           `- r003 봇: 정지 요청 (마지막 상태: ${botRun === true ? '실행 중' : botRun === null ? '확인 안 됨' : '정지'})\n` +
-          '- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 주문 창에서 직접 정리).\n\n' +
+          // [2026-12-25] (agy1 P3) AutoBotH has no order window of its own
+          `- 기존 보유 종목의 자동 시장가 청산은 수행하지 않습니다 (미체결/보유는 ${staysHere() ? '주문 창' : 'AutoBotHtsH 주문 창 또는 증권사 HTS'}에서 직접 정리).\n\n` +
           '계속할까요?',
       )
     )
