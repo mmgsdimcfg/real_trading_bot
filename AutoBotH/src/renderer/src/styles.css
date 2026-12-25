@@ -1,4 +1,8 @@
 /* Update log
+ * - [2026-12-25] type=feat - (user 2026-12-25, AutoBotHtsH 봇 차트) .chartview is a row now: .chartview-main (toolbar rows + chart) |
+ *   .chart-side from the top; .cv-qhead (name · code · price in one line), .q-wide (a label / value row across the panel), order book
+ *   depth picker (.ob-head .ob-depth), price cell click -> .ob-pop 매수 / 매도 (as the HtsH current price window). .q-wide stays
+ *   one line (the label gives way with an ellipsis, the values never wrap); header price 16px / change 11px
  * - [2026-12-18] type=feat - (user 2026-12-18) 매매 결과 사유: description line (.reason-doc), double-click cursor (.has-setting);
  *   설정 values: key description (.vdoc), focused row flash (tr.flash), engine group rows (.values.engine .egroup)
  * - [2026-12-08] type=style - (user 2026-12-08) rows are centred vertically everywhere: align-items baseline -> center,
@@ -980,7 +984,9 @@ details.adv .actions { margin: 8px 0; }
 .pc-ind { font-size: 11.5px; color: var(--text-2); margin-top: 2px; font-variant-numeric: tabular-nums; }
 
 /* ---- chart tab (2026-11-06) ---- */
-.chartview { height: 100%; display: flex; flex-direction: column; }
+.chartview { height: 100%; display: flex; }
+/* [2026-12-25] (user) the side panel runs from the top of the view: toolbar rows and chart share the left column */
+.chartview-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .chartview .toolbar { padding: 6px 12px; gap: 10px; }
 .chartview .ind-bar { padding-top: 0; }
 .sym-input { width: 170px; font-family: Consolas, monospace; }
@@ -994,6 +1000,15 @@ details.adv .actions { margin: 8px 0; }
 .chart-side h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--text-2); }
 .q-name { font-size: 14px; }
 .q-price { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
+/* [2026-12-25] (user) 종목명 · 코드 · 현재가 in one line: a long name is cut, the price keeps its width */
+.cv-qhead { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+.cv-qhead .q-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cv-qhead .q-price { margin: 0 0 0 auto; flex-shrink: 0; font-size: 16px; }
+.cv-qhead .q-chg { font-size: 11px; margin-left: 6px; }
+/* [2026-12-25] (user) two values in one row (거래량 / 체결강도, 52주 최고 / 최저): label and value across the panel */
+.q-grid .q-wide { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; }
+.q-grid .q-wide > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-grid .q-wide > b { margin-left: auto; flex-shrink: 0; white-space: nowrap; }
 .q-chg { font-size: 13px; font-weight: 600; margin-left: 8px; }
 .q-grid { display: grid; grid-template-columns: 90px 1fr; gap: 3px 8px; margin-top: 6px; font-size: 12.5px; }
 .q-grid span { color: var(--text-3); }
@@ -1037,6 +1052,16 @@ table.ob td { padding: 2px 4px; border-bottom: 1px solid var(--grid); }
 .ob-bid { text-align: left; }
 tr.ob-cur .ob-price { outline: 1.5px solid var(--text-2); outline-offset: -1px; }
 tr.ob-total td { font-weight: 600; border-bottom: none; }
+/* [2026-12-25] (user) 5 / 10호가 picker; a price click (AutoBotHtsH) shows 매수 / 매도 on the row */
+.ob-head { display: flex; align-items: center; gap: 6px; }
+.ob-head .ob-depth { margin-left: auto; padding: 1px; border-radius: 7px; }
+.chartview .seg.ob-depth button { padding: 0 7px; font-size: 11px; line-height: 18px; border-radius: 5px; }
+.ob-price.pick { cursor: pointer; position: relative; }
+.ob-price.pick:hover, .ob-price.sel { background: var(--surface-2); }
+.ob-pop { position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; gap: 3px; padding: 2px; border-radius: 6px; background: var(--surface); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35); }
+.ob-pop button { padding: 1px 9px; border: 0; border-radius: 4px; color: #fff; font-weight: 700; }
+.ob-pop button.buy { background: var(--gain); }
+.ob-pop button.sell { background: var(--loss); }
 
 /* [2026-11-10] local mode */
 .host-tag { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-2); margin-right: 2px; }

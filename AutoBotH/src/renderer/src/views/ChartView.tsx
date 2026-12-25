@@ -1,5 +1,12 @@
 /*
  * Update log
+ * - [2026-12-25] type=fix - 52주 (N일) 최고 / 최저 row: label "52주 고/저" (최고 / 최저 + dates in the title) - "52주 최고 / 최저"
+ *   pushed the row onto two lines once a price had 6 digits (AutoBotH: also at 5); the header price 16px / change 11px (AutoBotH)
+ * - [2026-12-25] type=feat - (user 2026-12-25: AutoBotHtsH 봇 차트, then "AutoBotH 봇 차트에도") side panel: from the top of the
+ *   view (the right column beside the symbol / indicator rows - was below them), 종목명 · 코드 · 현재가 in one line, 거래량 / 체결강도
+ *   and 52주 (N일) 최고 / 최저 in one row each, no 매도 / 매수 1호가 rows (the order book shows them); order book 5 levels (default)
+ *   or 10 (saved, obLevels). The AutoBotHtsH copy also offers 매수 / 매도 on a book price for its order window - AutoBotH has no
+ *   order code, so that part is not here
  * - [2026-12-01] type=feat - (user 2026-12-01: 청산 사유) hovering a buy / sell marker shows the trade (lib tradeTip): price × qty,
  *   method, exit reason ("VWAP 손절", a rule sell's condition) and P&L - the markers had no text
  * - [2026-11-23] type=fix - The chart shows every bar it gets whatever the bot's operating hours are (user 2026-11-23: displaying data
@@ -92,6 +99,31 @@ const pct = (a: number, b: number) => ((a - b) / b) * 100;
 /** [2026-11-18] colour of a price vs the reference close (red above, blue below) */
 const vsCls = (v: number | undefined, base: number | undefined) => (ok(v) && ok(base) ? cls(v - base) : '');
 const signed = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+
+/** [2026-12-25] order book depth of the side panel: 5 (default) or 10 levels, saved */
+export type ObDepth = 5 | 10;
+export const OB_DEPTH_KEY = 'autoboth.chartObDepth';
+export const loadObDepth = (): ObDepth => {
+  try {
+    return localStorage.getItem(OB_DEPTH_KEY) === '10' ? 10 : 5;
+  } catch {
+    return 5;
+  }
+};
+export const saveObDepth = (d: ObDepth) => {
+  try {
+    localStorage.setItem(OB_DEPTH_KEY, String(d));
+  } catch {
+    /* not saved */
+  }
+};
+/** [2026-12-25] the shown levels of an order book: asks highest first (the ask nearest the price at the bottom), bids from the best
+ *  one, `depth` of each; max = the largest shown quantity (the bars' 100 %) */
+export function obLevels(ob: Pick<NonNullable<MarketQuote['orderbook']>, 'asks' | 'bids'>, depth: number) {
+  const asks = ob.asks.slice(0, depth).reverse();
+  const bids = ob.bids.slice(0, depth);
+  return { asks, bids, max: Math.max(1, ...asks.map((a) => a[1]), ...bids.map((b) => b[1])) };
+}
 /** [2026-11-18] " (+1.23%)" after a price: change vs the reference close (nothing when either is unknown) */
 const VsPrev = ({ v, base }: { v: number | undefined; base: number | undefined }) =>
   ok(v) && ok(base) && base > 0 ? (
@@ -198,6 +230,7 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
   const [quoteRes, setQuoteRes] = useState<{ q: MarketQuote | null; unsupported?: boolean; error?: string } | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [chartKey, setChartKey] = useState(0);
+  const [obDepth, setObDepth] = useState<ObDepth>(loadObDepth);
   /** [2026-11-18] tick / minute bars of earlier days loaded while panning left (newest first) */
   const [older, setOlder] = useState<PriceResponse[]>([]);
   /** why no older day can be loaded (no more data / error); null = more may come */
@@ -406,8 +439,6 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
   const lo200 = hlBars.length ? Math.min(...hlBars.map((b) => b.l)) : undefined;
   const tickStrength = quote && quote.sellVol > 0 ? (quote.buyVol / quote.sellVol) * 100 : undefined;
   const strength = tickFirst ? (tickStrength ?? q?.strength) : (q?.strength ?? tickStrength);
-  const ask1 = (tickFirst ? quote!.ask : undefined) ?? q?.orderbook?.asks?.[0]?.[0] ?? quote?.ask;
-  const bid1 = (tickFirst ? quote!.bid : undefined) ?? q?.orderbook?.bids?.[0]?.[0] ?? quote?.bid;
 
   const sym = snap?.symbols.find((s) => s.code === code);
   const name = sym?.name || q?.name || data?.name || '';
@@ -450,120 +481,126 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
 
   return (
     <div className="chartview">
-      <div className="toolbar">
-        {/* today's watched symbols (+ recent codes) like the timeline picker; it shows the current symbol when it is one of them.
-            The code input next to it takes any 6-digit code (the datalist only offers entries matching the typed text) */}
-        <select className="picker sym-select" value={symbolOptions.some((o) => o.code === code) ? code : ''} title="감시 종목 / 최근 본 종목" onChange={(e) => e.target.value && choose(e.target.value)}>
-          <option value="">감시 종목 선택…</option>
-          {symbolOptions.map((o) => (
-            <option key={o.code} value={o.code}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <input
-          className="sym-input"
-          list="chart-symbols"
-          value={input}
-          placeholder="종목 코드 또는 이름"
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && choose(input)}
-          onBlur={() => input !== code && choose(input)}
-        />
-        <datalist id="chart-symbols">
-          {symbolOptions.map((o) => (
-            <option key={o.code} value={o.code}>
-              {o.label}
-            </option>
-          ))}
-        </datalist>
+      {/* [2026-12-25] (user) the side panel runs from the top: the toolbar rows and the chart share the left column */}
+      <div className="chartview-main">
+        <div className="toolbar">
+          {/* today's watched symbols (+ recent codes) like the timeline picker; it shows the current symbol when it is one of them.
+              The code input next to it takes any 6-digit code (the datalist only offers entries matching the typed text) */}
+          <select className="picker sym-select" value={symbolOptions.some((o) => o.code === code) ? code : ''} title="감시 종목 / 최근 본 종목" onChange={(e) => e.target.value && choose(e.target.value)}>
+            <option value="">감시 종목 선택…</option>
+            {symbolOptions.map((o) => (
+              <option key={o.code} value={o.code}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <input
+            className="sym-input"
+            list="chart-symbols"
+            value={input}
+            placeholder="종목 코드 또는 이름"
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && choose(input)}
+            onBlur={() => input !== code && choose(input)}
+          />
+          <datalist id="chart-symbols">
+            {symbolOptions.map((o) => (
+              <option key={o.code} value={o.code}>
+                {o.label}
+              </option>
+            ))}
+          </datalist>
 
-        <span className="sym-name">
-          {name} {(sym?.nxt || data?.nxt === true) && <NxtMark />}
-        </span>
-        <div className="seg">
-          {KINDS.map(([k, label]) => (
-            <button key={k} className={prefs.kind === k ? 'on' : ''} onClick={() => setPrefs({ kind: k })}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {prefs.kind === 'tick' && (
-          <select value={prefs.tickN} onChange={(e) => setPrefs({ tickN: Number(e.target.value) })}>
-            {TICK_SIZES.map((v) => (
-              <option key={v} value={v}>
-                {v}틱
-              </option>
+          <span className="sym-name">
+            {name} {(sym?.nxt || data?.nxt === true) && <NxtMark />}
+          </span>
+          <div className="seg">
+            {KINDS.map(([k, label]) => (
+              <button key={k} className={prefs.kind === k ? 'on' : ''} onClick={() => setPrefs({ kind: k })}>
+                {label}
+              </button>
             ))}
-          </select>
-        )}
-        {prefs.kind === 'min' && (
-          <select value={prefs.minN} onChange={(e) => setPrefs({ minN: Number(e.target.value) })}>
-            {MIN_SIZES.map((v) => (
-              <option key={v} value={v}>
-                {v}분
-              </option>
-            ))}
-          </select>
-        )}
-        {intraday && (
-          <label className="check" title="분봉·틱봉 앞에 전일 봉을 이어 붙여 보여 줍니다 (HTS처럼). 끄면 당일만 보이고 지표는 봇과 같은 예열(전일 마지막 180분)로 계산합니다.">
-            <input type="checkbox" checked={prefs.prevDay} onChange={(e) => setPrefs({ prevDay: e.target.checked })} /> 전일 포함
-          </label>
-        )}
-        <button className="mini" onClick={() => setChartKey((k) => k + 1)} title="확대·이동을 처음 상태로 (차트 더블클릭과 같음)">
-          화면 초기화
-        </button>
-        <span className="muted small">
-          {loading
-            ? '불러오는 중…'
-            : data?.ok
-              ? `${bars.length.toLocaleString()}봉${older.length ? ` (이전 ${older.length}일 포함)` : ''}${olderBusy ? ' · 이전 날짜 불러오는 중…' : olderEnd && intraday ? ` · ${olderEnd}` : ''}${data.note ? ` · ${data.note}` : ''} · 휠 확대/축소 · 끌어서 이동${intraday ? '(왼쪽 끝 = 이전 날짜)' : ''} · Ctrl+끌기 구간 확대`
-              : ''}
-        </span>
-      </div>
-      <div className="toolbar ind-bar">
-        <IndicatorToggles value={prefs.ind} onChange={(ind) => withIndices ? setStackInd(ind) : setPrefs({ ind })} kind={prefs.kind} />
-      </div>
-      <div className="chartview-body">
-        <div className="chart-area" style={withIndices ? {overflowY:"auto"} : undefined} ref={areaRef}>
-          {!code && <div className="empty">종목 코드를 입력하세요.</div>}
-          {data && !data.ok && <div className="empty">{data.error}</div>}
-          {data?.ok && bars.length > 0 && (
-            <PriceChart
-              key={`${chartKey}/${key}`}
-              drawKey={code}
-              bars={bars}
-              warm={warm}
-              warmBot={warmBot}
-              kind={prefs.kind}
-              n={n}
-              indicators={prefs.ind.filter((k) => k !== 'vwap' || intraday)}
-              trades={trades}
-              tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
-              buyPrice={sym?.position?.buyPrice}
-              date={day}
-              mode="index"
-              axis="right"
-              left={8}
-              right={72}
-              market={withIndices ? {code,kind:prefs.kind,n} : undefined}
-              height={Math.max(withIndices ? 440 : 300, areaH - 4)}
-              oscHeight={withIndices ? Math.min(oscH,areaH*.22/Math.max(1,nOsc)) : oscH}
-              interactive
-              tooltip={false}
-              onHover={setHover}
-              prevCloseOf={prevCloseOf}
-              onNeedOlder={intraday ? loadOlder : undefined}
-            />
+          </div>
+          {prefs.kind === 'tick' && (
+            <select value={prefs.tickN} onChange={(e) => setPrefs({ tickN: Number(e.target.value) })}>
+              {TICK_SIZES.map((v) => (
+                <option key={v} value={v}>
+                  {v}틱
+                </option>
+              ))}
+            </select>
           )}
+          {prefs.kind === 'min' && (
+            <select value={prefs.minN} onChange={(e) => setPrefs({ minN: Number(e.target.value) })}>
+              {MIN_SIZES.map((v) => (
+                <option key={v} value={v}>
+                  {v}분
+                </option>
+              ))}
+            </select>
+          )}
+          {intraday && (
+            <label className="check" title="분봉·틱봉 앞에 전일 봉을 이어 붙여 보여 줍니다 (HTS처럼). 끄면 당일만 보이고 지표는 봇과 같은 예열(전일 마지막 180분)로 계산합니다.">
+              <input type="checkbox" checked={prefs.prevDay} onChange={(e) => setPrefs({ prevDay: e.target.checked })} /> 전일 포함
+            </label>
+          )}
+          <button className="mini" onClick={() => setChartKey((k) => k + 1)} title="확대·이동을 처음 상태로 (차트 더블클릭과 같음)">
+            화면 초기화
+          </button>
+          <span className="muted small">
+            {loading
+              ? '불러오는 중…'
+              : data?.ok
+                ? `${bars.length.toLocaleString()}봉${older.length ? ` (이전 ${older.length}일 포함)` : ''}${olderBusy ? ' · 이전 날짜 불러오는 중…' : olderEnd && intraday ? ` · ${olderEnd}` : ''}${data.note ? ` · ${data.note}` : ''} · 휠 확대/축소 · 끌어서 이동${intraday ? '(왼쪽 끝 = 이전 날짜)' : ''} · Ctrl+끌기 구간 확대`
+                : ''}
+          </span>
         </div>
-        <aside className="chart-side">
-          <section className="quote">
-            <div className="q-name">
+        <div className="toolbar ind-bar">
+          <IndicatorToggles value={prefs.ind} onChange={(ind) => withIndices ? setStackInd(ind) : setPrefs({ ind })} kind={prefs.kind} />
+        </div>
+        <div className="chartview-body">
+          <div className="chart-area" style={withIndices ? {overflowY:"auto"} : undefined} ref={areaRef}>
+            {!code && <div className="empty">종목 코드를 입력하세요.</div>}
+            {data && !data.ok && <div className="empty">{data.error}</div>}
+            {data?.ok && bars.length > 0 && (
+              <PriceChart
+                key={`${chartKey}/${key}`}
+                drawKey={code}
+                bars={bars}
+                warm={warm}
+                warmBot={warmBot}
+                kind={prefs.kind}
+                n={n}
+                indicators={prefs.ind.filter((k) => k !== 'vwap' || intraday)}
+                trades={trades}
+                tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
+                buyPrice={sym?.position?.buyPrice}
+                date={day}
+                mode="index"
+                axis="right"
+                left={8}
+                right={72}
+                market={withIndices ? {code,kind:prefs.kind,n} : undefined}
+                height={Math.max(withIndices ? 440 : 300, areaH - 4)}
+                oscHeight={withIndices ? Math.min(oscH,areaH*.22/Math.max(1,nOsc)) : oscH}
+                interactive
+                tooltip={false}
+                onHover={setHover}
+                prevCloseOf={prevCloseOf}
+                onNeedOlder={intraday ? loadOlder : undefined}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+      <aside className="chart-side">
+        <section className="quote">
+          {/* [2026-12-25] (user) 종목명 · 종목코드 · 현재가 in one line (a long name is cut, the price stays whole) */}
+          <div className="cv-qhead">
+            <span className="q-name" title={`${name || code} ${code}`}>
               <b>{name || code}</b> <span className="muted mono">{code}</span>
-            </div>
-            <div className={`q-price ${cls(chg)}`}>
+            </span>
+            <span className={`q-price ${cls(chg)}`}>
               {fmtInt(price)}
               {ok(chg) && (
                 <span className="q-chg">
@@ -571,239 +608,263 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
                   {ok(chgPct) ? chgPct.toFixed(2) : '-'}%)
                 </span>
               )}
-            </div>
-            <div className="muted small">
-              {tickFirst && quote
-                ? `${fmtKstTime(quote.t)} 체결 기준 (틱)${useQ?.orderbook?.asof ? ` · 호가 ${useQ.orderbook.asof.slice(-8)} KIS` : ''}`
-                : useQ
-                  ? `${useQ.asof ? useQ.asof.slice(11, 19) : ''} KIS 현재가`
-                : quote
-                  ? `${fmtKstTime(quote.t)} 체결 기준`
-                  : dayBar
-                    ? `${day.slice(4, 6)}-${day.slice(6)} 일봉 기준`
-                    : ''}{' '}
-              · 서버 KST
-              {q?.vi && <b className="q-flag">VI</b>}
-              {q?.halted && <b className="q-flag">거래정지</b>}
-            </div>
-            <div className="q-grid">
-              <span>전일 종가</span>
-              <b>{fmtInt(prevC)}</b>
-              <span>시가</span>
-              <b className={cls(ok(dOpen) && ok(prevC) ? dOpen - prevC : undefined)}>
-                {fmtInt(dOpen)}
-                <VsPrev v={dOpen} base={prevC} />
+            </span>
+          </div>
+          <div className="muted small">
+            {tickFirst && quote
+              ? `${fmtKstTime(quote.t)} 체결 기준 (틱)${useQ?.orderbook?.asof ? ` · 호가 ${useQ.orderbook.asof.slice(-8)} KIS` : ''}`
+              : useQ
+                ? `${useQ.asof ? useQ.asof.slice(11, 19) : ''} KIS 현재가`
+              : quote
+                ? `${fmtKstTime(quote.t)} 체결 기준`
+                : dayBar
+                  ? `${day.slice(4, 6)}-${day.slice(6)} 일봉 기준`
+                  : ''}{' '}
+            · 서버 KST
+            {q?.vi && <b className="q-flag">VI</b>}
+            {q?.halted && <b className="q-flag">거래정지</b>}
+          </div>
+          <div className="q-grid">
+            <span>전일 종가</span>
+            <b>{fmtInt(prevC)}</b>
+            <span>시가</span>
+            <b className={cls(ok(dOpen) && ok(prevC) ? dOpen - prevC : undefined)}>
+              {fmtInt(dOpen)}
+              <VsPrev v={dOpen} base={prevC} />
+            </b>
+            <span>고가</span>
+            <b className={cls(ok(dHigh) && ok(prevC) ? dHigh - prevC : undefined)}>
+              {fmtInt(dHigh)}
+              <VsPrev v={dHigh} base={prevC} />
+            </b>
+            <span>저가</span>
+            <b className={cls(ok(dLow) && ok(prevC) ? dLow - prevC : undefined)}>
+              {fmtInt(dLow)}
+              <VsPrev v={dLow} base={prevC} />
+            </b>
+            {/* [2026-12-25] (user) 거래량 / 체결강도 in one row */}
+            <div className="q-wide">
+              <span>{ok(strength) ? '거래량 / 체결강도' : '거래량'}</span>
+              <b>
+                {fmtInt(dVol)}
+                {ok(strength) && (
+                  <>
+                    {' / '}
+                    <b
+                      className={strength >= 100 ? 'gain' : 'loss'}
+                      title={!tickFirst && q?.strength !== undefined ? 'KIS 체결강도' : '체결강도 = 매수 체결량 / 매도 체결량 × 100 (틱 파일의 체결 구분 기준)'}
+                    >
+                      {strength.toFixed(1)}%
+                    </b>
+                  </>
+                )}
               </b>
-              <span>고가</span>
-              <b className={cls(ok(dHigh) && ok(prevC) ? dHigh - prevC : undefined)}>
-                {fmtInt(dHigh)}
-                <VsPrev v={dHigh} base={prevC} />
-              </b>
-              <span>저가</span>
-              <b className={cls(ok(dLow) && ok(prevC) ? dLow - prevC : undefined)}>
-                {fmtInt(dLow)}
-                <VsPrev v={dLow} base={prevC} />
-              </b>
-              <span>거래량</span>
-              <b>{fmtInt(dVol)}</b>
-              {useQ?.amount ? (
-                <>
-                  <span>거래대금</span>
-                  <b>{fmtInt(useQ.amount / 1e8)}억</b>
-                </>
-              ) : null}
-              {(ask1 || bid1) && (
-                <>
-                  <span>매도 1호가</span>
-                  <b className={cls(ok(ask1) && ok(prevC) ? ask1 - prevC : undefined)}>
-                    {fmtInt(ask1)}
-                    <VsPrev v={ask1} base={prevC} />
-                  </b>
-                  <span>매수 1호가</span>
-                  <b className={cls(ok(bid1) && ok(prevC) ? bid1 - prevC : undefined)}>
-                    {fmtInt(bid1)}
-                    <VsPrev v={bid1} base={prevC} />
-                  </b>
-                </>
-              )}
-              {ok(strength) && (
-                <>
-                  <span title={!tickFirst && q?.strength !== undefined ? 'KIS 체결강도' : '매수 체결량 / 매도 체결량 × 100 (틱 파일의 체결 구분 기준)'}>체결강도</span>
-                  <b className={strength >= 100 ? 'gain' : 'loss'}>{strength.toFixed(1)}%</b>
-                </>
-              )}
-              {q?.upper_limit ? (
-                <>
-                  <span>상한가 / 하한가</span>
-                  <b>
-                    <span className="gain">{fmtInt(q.upper_limit)}</span> / <span className="loss">{fmtInt(q.lower_limit)}</span>
-                  </b>
-                </>
-              ) : null}
-              {q?.w52_high ? (
-                <>
-                  <span title={q.w52_high_date || ''}>52주 최고</span>
-                  <b className={vsCls(q.w52_high, prevC)}>
-                    {fmtInt(q.w52_high)}
-                    {ok(price) ? <small className={cls(pct(price, q.w52_high))}> ({pct(price, q.w52_high).toFixed(1)}%)</small> : null}
-                  </b>
-                  <span title={q.w52_low_date || ''}>52주 최저</span>
-                  <b className={vsCls(q.w52_low, prevC)}>
-                    {fmtInt(q.w52_low)}
-                    {ok(price) && q.w52_low ? <small className={cls(pct(price, q.w52_low))}> ({signed(pct(price, q.w52_low))}%)</small> : null}
-                  </b>
-                </>
-              ) : (
-                <>
-                  <span title="서버 일봉 데이터 기준 (최근 250거래일)">{hlBars.length}일 최고</span>
-                  <b className={vsCls(hi200, prevC)}>
-                    {fmtInt(hi200)}
-                    {ok(hi200) && ok(price) ? <small className={cls(pct(price, hi200))}> ({pct(price, hi200).toFixed(1)}%)</small> : null}
-                  </b>
-                  <span>{hlBars.length}일 최저</span>
-                  <b className={vsCls(lo200, prevC)}>
-                    {fmtInt(lo200)}
-                    {ok(lo200) && ok(price) ? <small className={cls(pct(price, lo200))}> ({signed(pct(price, lo200))}%)</small> : null}
-                  </b>
-                </>
-              )}
-              {q?.per !== undefined && (
-                <>
-                  <span>PER / PBR</span>
-                  <b>
-                    {q.per ?? '-'} / {q.pbr ?? '-'}
-                  </b>
-                </>
-              )}
-              {q?.market_cap_eok ? (
-                <>
-                  <span>시가총액</span>
-                  <b>{q.market_cap_eok >= 10000 ? `${(q.market_cap_eok / 10000).toFixed(1)}조` : `${fmtInt(q.market_cap_eok)}억`}</b>
-                </>
-              ) : null}
             </div>
-            {quoteRes?.unsupported && (
-              <p className="muted small q-note">
-                현재가·호가·체결: 서버에 <code>quote</code> 명령이 추가되면 표시됩니다 (KIS 조회 요청서 docs/server_kis_market_data_request_20261106.md).
-              </p>
-            )}
-            {quoteRes?.error && (
-              <p className="muted small q-note">
-                {/token file|token_not_ready/.test(quoteRes.error)
-                  ? '현재가: 서버의 KIS 토큰이 아직 없습니다 (봇 r003이 시작되면 생깁니다).'
-                  : `현재가 조회 실패: ${quoteRes.error}`}
-              </p>
-            )}
-          </section>
-
-          {q?.orderbook && (q.orderbook.asks.length > 0 || q.orderbook.bids.length > 0) && (
-            <section className="orderbook">
-              <h4>
-                호가 {q.orderbook.asof ? <span className="muted small">{q.orderbook.asof}</span> : null}
-              </h4>
-              <OrderBook ob={q.orderbook} price={q.price} prevClose={prevC} />
-            </section>
-          )}
-
-          <section>
-            <h4>데이터 창 {hover !== null ? '' : '(마지막 봉)'}</h4>
-            {hb ? (
+            {useQ?.amount ? (
               <>
-                <div className="mono small">{barWhen(hb, prefs.kind)}</div>
-                <div className="pc-ohlc">
-                  <span>시 <b className={vsCls(hb.o, hbRef)}>{fmtInt(hb.o)}</b></span>
-                  <span>고 <b className={vsCls(hb.h, hbRef)}>{fmtInt(hb.h)}</b></span>
-                  <span>저 <b className={vsCls(hb.l, hbRef)}>{fmtInt(hb.l)}</b></span>
-                  <span>종 <b className={vsCls(hb.c, hbRef)}>{fmtInt(hb.c)}</b></span>
-                  <span>량 {fmtInt(hb.v)}</span>
-                  {ok(hbRef) && (
-                    <span className={cls(hb.c - hbRef)} title={`${intraday || prefs.kind === 'day' ? '전일' : '직전 봉'} 종가 ${fmtInt(hbRef)} 대비`}>
-                      {intraday || prefs.kind === 'day' ? '전일비' : '전봉비'} {hb.c >= hbRef ? '+' : ''}
-                      {pct(hb.c, hbRef).toFixed(2)}%
-                    </span>
-                  )}
-                </div>
-                <IndicatorLines S={shownS} i={hi} />
+                <span>거래대금</span>
+                <b>{fmtInt(useQ.amount / 1e8)}억</b>
               </>
-            ) : (
-              <p className="muted small">-</p>
-            )}
-          </section>
-
-          <section>
-            <h4>지표 신호 ({KINDS.find((k) => k[0] === prefs.kind)?.[1]}봉 마지막)</h4>
-            {sigs.length ? (
-              <table className="sig">
-                <tbody>
-                  {sigs.map((s) => (
-                    <tr key={s.name}>
-                      <td>{s.name}</td>
-                      <td className={s.tone === 'up' ? 'gain' : s.tone === 'down' ? 'loss' : ''}>{s.text}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <p className="muted small">봉이 부족합니다.</p>
-            )}
-          </section>
-
-          {sym && (
-            <section>
-              <h4>봇 상태 (오늘)</h4>
-              <div className="q-grid">
-                <span>감시</span>
-                <b>{sym.watch}</b>
-                <span>마지막 평가</span>
-                <b>{sym.lastEval ? `${fmtKstTime(sym.lastEval.ts)} ${sym.lastEval.condKey === 'ORDER' ? '주문' : condTitle(conditions, 'buy', sym.lastEval.condKey)}` : '-'}</b>
-                <span>보유</span>
-                <b>{sym.position ? `${sym.position.qty}주 @ ${fmtInt(sym.position.buyPrice)}` : '-'}</b>
+            ) : null}
+            {q?.upper_limit ? (
+              <>
+                <span>상한가 / 하한가</span>
+                <b>
+                  <span className="gain">{fmtInt(q.upper_limit)}</span> / <span className="loss">{fmtInt(q.lower_limit)}</span>
+                </b>
+              </>
+            ) : null}
+            {/* [2026-12-25] (user) 52주 (N일) 최고 / 최저 in one row; the % = the current price vs each. Label "고/저" (최고 / 최저 + dates in
+                its title) so the row stays one line at 6-7 digit prices too (.q-wide: the label gives way, never the values) */}
+            {q?.w52_high ? (
+              <div className="q-wide">
+                <span title={`52주 최고 ${q.w52_high_date || '-'} · 최저 ${q.w52_low_date || '-'}`}>52주 고/저</span>
+                <b>
+                  <b className={vsCls(q.w52_high, prevC)}>{fmtInt(q.w52_high)}</b>
+                  {ok(price) ? <small className={cls(pct(price, q.w52_high))}> ({pct(price, q.w52_high).toFixed(1)}%)</small> : null}
+                  {' / '}
+                  <b className={vsCls(q.w52_low, prevC)}>{fmtInt(q.w52_low)}</b>
+                  {ok(price) && q.w52_low ? <small className={cls(pct(price, q.w52_low))}> ({signed(pct(price, q.w52_low))}%)</small> : null}
+                </b>
               </div>
-            </section>
+            ) : (
+              <div className="q-wide">
+                <span title={`${hlBars.length}일 최고 / 최저 (서버 일봉 데이터 기준, 최근 250거래일)`}>{hlBars.length}일 고/저</span>
+                <b>
+                  <b className={vsCls(hi200, prevC)}>{fmtInt(hi200)}</b>
+                  {ok(hi200) && ok(price) ? <small className={cls(pct(price, hi200))}> ({pct(price, hi200).toFixed(1)}%)</small> : null}
+                  {' / '}
+                  <b className={vsCls(lo200, prevC)}>{fmtInt(lo200)}</b>
+                  {ok(lo200) && ok(price) ? <small className={cls(pct(price, lo200))}> ({signed(pct(price, lo200))}%)</small> : null}
+                </b>
+              </div>
+            )}
+            {q?.per !== undefined && (
+              <>
+                <span>PER / PBR</span>
+                <b>
+                  {q.per ?? '-'} / {q.pbr ?? '-'}
+                </b>
+              </>
+            )}
+            {q?.market_cap_eok ? (
+              <>
+                <span>시가총액</span>
+                <b>{q.market_cap_eok >= 10000 ? `${(q.market_cap_eok / 10000).toFixed(1)}조` : `${fmtInt(q.market_cap_eok)}억`}</b>
+              </>
+            ) : null}
+          </div>
+          {quoteRes?.unsupported && (
+            <p className="muted small q-note">
+              현재가·호가·체결: 서버에 <code>quote</code> 명령이 추가되면 표시됩니다 (KIS 조회 요청서 docs/server_kis_market_data_request_20261106.md).
+            </p>
           )}
+          {quoteRes?.error && (
+            <p className="muted small q-note">
+              {/token file|token_not_ready/.test(quoteRes.error)
+                ? '현재가: 서버의 KIS 토큰이 아직 없습니다 (봇 r003이 시작되면 생깁니다).'
+                : `현재가 조회 실패: ${quoteRes.error}`}
+            </p>
+          )}
+        </section>
 
-          {q?.trades?.length && !(tickFirst && quote?.recent.length) ? (
-            <section className="ticks">
-              <h4>체결 내역 (KIS, 최근 {q.trades.length}건)</h4>
-              <table className="grid compact">
-                <tbody>
-                  {q.trades.map(([t, p, v, side], j) => (
-                    <tr key={j} className="nohover">
-                      <td className="mono">{t}</td>
-                      <td className={`num ${ok(prevC) ? cls(p - prevC) : ''}`}>{fmtInt(p)}</td>
-                      <td className={`num ${side === 'buy' ? 'gain' : side === 'sell' ? 'loss' : ''}`}>{fmtInt(v)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          ) : quote ? (
-            <section className="ticks">
-              <h4>체결 내역 (최근 {quote.recent.length}건)</h4>
-              <table className="grid compact">
-                <tbody>
-                  {quote.recent.map((k, j) => (
-                    <tr key={j} className="nohover">
-                      <td className="mono">{fmtKstTime(k.t)}</td>
-                      <td className={`num ${ok(prevC) ? cls(k.p - prevC) : ''}`}>{fmtInt(k.p)}</td>
-                      <td className={`num ${k.s === 1 ? 'gain' : k.s === 5 ? 'loss' : ''}`}>{fmtInt(k.v)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          ) : null}
-        </aside>
-      </div>
+        {q?.orderbook && (q.orderbook.asks.length > 0 || q.orderbook.bids.length > 0) && (
+          <section className="orderbook">
+            <h4 className="ob-head">
+              호가 {q.orderbook.asof ? <span className="muted small">{q.orderbook.asof}</span> : null}
+              <span className="seg ob-depth" title="호가 단계 (선택은 저장됨)">
+                {([5, 10] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    className={obDepth === d ? 'on' : ''}
+                    onClick={() => {
+                      setObDepth(d);
+                      saveObDepth(d);
+                    }}
+                  >
+                    {d}호가
+                  </button>
+                ))}
+              </span>
+            </h4>
+            <OrderBook
+              key={q.code}
+              ob={q.orderbook}
+              price={q.price}
+              prevClose={prevC}
+              depth={obDepth}
+            />
+          </section>
+        )}
+
+        <section>
+          <h4>데이터 창 {hover !== null ? '' : '(마지막 봉)'}</h4>
+          {hb ? (
+            <>
+              <div className="mono small">{barWhen(hb, prefs.kind)}</div>
+              <div className="pc-ohlc">
+                <span>시 <b className={vsCls(hb.o, hbRef)}>{fmtInt(hb.o)}</b></span>
+                <span>고 <b className={vsCls(hb.h, hbRef)}>{fmtInt(hb.h)}</b></span>
+                <span>저 <b className={vsCls(hb.l, hbRef)}>{fmtInt(hb.l)}</b></span>
+                <span>종 <b className={vsCls(hb.c, hbRef)}>{fmtInt(hb.c)}</b></span>
+                <span>량 {fmtInt(hb.v)}</span>
+                {ok(hbRef) && (
+                  <span className={cls(hb.c - hbRef)} title={`${intraday || prefs.kind === 'day' ? '전일' : '직전 봉'} 종가 ${fmtInt(hbRef)} 대비`}>
+                    {intraday || prefs.kind === 'day' ? '전일비' : '전봉비'} {hb.c >= hbRef ? '+' : ''}
+                    {pct(hb.c, hbRef).toFixed(2)}%
+                  </span>
+                )}
+              </div>
+              <IndicatorLines S={shownS} i={hi} />
+            </>
+          ) : (
+            <p className="muted small">-</p>
+          )}
+        </section>
+
+        <section>
+          <h4>지표 신호 ({KINDS.find((k) => k[0] === prefs.kind)?.[1]}봉 마지막)</h4>
+          {sigs.length ? (
+            <table className="sig">
+              <tbody>
+                {sigs.map((s) => (
+                  <tr key={s.name}>
+                    <td>{s.name}</td>
+                    <td className={s.tone === 'up' ? 'gain' : s.tone === 'down' ? 'loss' : ''}>{s.text}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="muted small">봉이 부족합니다.</p>
+          )}
+        </section>
+
+        {sym && (
+          <section>
+            <h4>봇 상태 (오늘)</h4>
+            <div className="q-grid">
+              <span>감시</span>
+              <b>{sym.watch}</b>
+              <span>마지막 평가</span>
+              <b>{sym.lastEval ? `${fmtKstTime(sym.lastEval.ts)} ${sym.lastEval.condKey === 'ORDER' ? '주문' : condTitle(conditions, 'buy', sym.lastEval.condKey)}` : '-'}</b>
+              <span>보유</span>
+              <b>{sym.position ? `${sym.position.qty}주 @ ${fmtInt(sym.position.buyPrice)}` : '-'}</b>
+            </div>
+          </section>
+        )}
+
+        {q?.trades?.length && !(tickFirst && quote?.recent.length) ? (
+          <section className="ticks">
+            <h4>체결 내역 (KIS, 최근 {q.trades.length}건)</h4>
+            <table className="grid compact">
+              <tbody>
+                {q.trades.map(([t, p, v, side], j) => (
+                  <tr key={j} className="nohover">
+                    <td className="mono">{t}</td>
+                    <td className={`num ${ok(prevC) ? cls(p - prevC) : ''}`}>{fmtInt(p)}</td>
+                    <td className={`num ${side === 'buy' ? 'gain' : side === 'sell' ? 'loss' : ''}`}>{fmtInt(v)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : quote ? (
+          <section className="ticks">
+            <h4>체결 내역 (최근 {quote.recent.length}건)</h4>
+            <table className="grid compact">
+              <tbody>
+                {quote.recent.map((k, j) => (
+                  <tr key={j} className="nohover">
+                    <td className="mono">{fmtKstTime(k.t)}</td>
+                    <td className={`num ${ok(prevC) ? cls(k.p - prevC) : ''}`}>{fmtInt(k.p)}</td>
+                    <td className={`num ${k.s === 1 ? 'gain' : k.s === 5 ? 'loss' : ''}`}>{fmtInt(k.v)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : null}
+      </aside>
     </div>
   );
 }
 
-/** 10-level order book: asks (highest at the top) above bids, quantity bars, the current price row marked */
-function OrderBook({ ob, price, prevClose }: { ob: NonNullable<MarketQuote['orderbook']>; price: number; prevClose?: number }) {
-  const asks = [...ob.asks].slice(0, 10).reverse();
-  const bids = ob.bids.slice(0, 10);
-  const max = Math.max(1, ...ob.asks.map((a) => a[1]), ...ob.bids.map((b) => b[1]));
+/** [2026-12-25] 5 / 10-level order book (depth, obLevels): asks (highest at the top) above bids, quantity bars (vs the largest shown
+ *  level), the current price row marked - display only (the AutoBotHtsH copy adds 매수 / 매도 on a price for its order window) */
+export function OrderBook({
+  ob,
+  price,
+  prevClose,
+  depth,
+}: {
+  ob: NonNullable<MarketQuote['orderbook']>;
+  price: number;
+  prevClose?: number;
+  depth: number;
+}) {
+  const { asks, bids, max } = obLevels(ob, depth);
   const pc = (p: number) => (prevClose ? ((p - prevClose) / prevClose) * 100 : undefined);
   const row = (p: number, qty: number, side: 'ask' | 'bid', key: string) => {
     const d = pc(p);
