@@ -76,7 +76,7 @@ import { DayEngine } from '../shared/engine';
 import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } from 'electron';
 import { parseVwapTrail, type VwapTrailResponse } from '../../shared/vwapTrail';
-import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperBookOf, VRM_PAPER_PREFIX, type PaperStatus } from '../shared/paper';
+import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperPrefixOf, EDGE_1M_PAPER_PREFIX, type PaperStatus } from '../shared/paper';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -727,7 +727,8 @@ ipcMain.handle('paper:get', async (_e, date: string, book?: string) => {
   const g = hostGen;
   try {
     // [2026-12-20] book 'vrm' = the VWAP 회복 모멘텀 paper book (r038), asked by the timeline
-    const text = await pricesFor(mode).paperLog(String(date), book === 'vrm' ? VRM_PAPER_PREFIX : PAPER_BOOK_PREFIX[paperBookOf(book)]);
+    // [2026-12-25] (dual-basis step 3) book 'edge_1m' = the 1-minute Edge AI book (edge_only_1m)
+    const text = await pricesFor(mode).paperLog(String(date), paperPrefixOf(book));
     if (g !== hostGen) return { ok: false, trades: [], error: '실행 위치가 바뀌었습니다.' };
     return { ok: true, trades: text ? parsePaperLines(text) : [] };
   } catch (e) {
@@ -739,7 +740,7 @@ ipcMain.handle('paper:status', async (_e, date: string, book?: string) => {
   if (!files.connected) return { ok: false, status: null, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;
   try {
-    const text = await pricesFor(mode).paperStatus(String(date), PAPER_BOOK_PREFIX[paperBookOf(book)]);
+    const text = await pricesFor(mode).paperStatus(String(date), paperPrefixOf(book === 'vrm' ? 'edge' : book));
     if (g !== hostGen) return { ok: false, status: null, error: '실행 위치가 바뀌었습니다.' };
     return { ok: true, status: text ? parsePaperStatus(text) : null };
   } catch (e) {
@@ -757,9 +758,18 @@ export async function edgeProbNow(code: string, maxAgeMs = 5 * 60_000): Promise<
   if (!edgeProbCache || edgeProbCache.ymd !== ymd || edgeProbCache.gen !== hostGen || now - edgeProbCache.at > 30_000) {
     const g = hostGen;
     try {
-      const text = await pricesFor(mode).paperStatus(ymd, PAPER_BOOK_PREFIX.edge);
+      // [2026-12-25] (dual-basis step 3, agy7/agy8 P3) the 60-tick status as before; the 1-minute one (edge_only_1m_status_*) when
+      // the 60-tick file is missing or stale (a 1-minute-only run, also after a same-day switch from 60t)
+      const t60 = await pricesFor(mode).paperStatus(ymd, PAPER_BOOK_PREFIX.edge);
+      const s60 = t60 ? parsePaperStatus(t60) : null;
+      let st = s60;
+      if (!s60 || !(now - s60.asof <= maxAgeMs)) {
+        const t1m = await pricesFor(mode).paperStatus(ymd, EDGE_1M_PAPER_PREFIX);
+        const s1m = t1m ? parsePaperStatus(t1m) : null;
+        if (s1m && (!s60 || s1m.asof > s60.asof)) st = s1m;
+      }
       if (g !== hostGen) return undefined;
-      edgeProbCache = { at: now, ymd, gen: g, st: text ? parsePaperStatus(text) : null };
+      edgeProbCache = { at: now, ymd, gen: g, st };
     } catch {
       return undefined;
     }

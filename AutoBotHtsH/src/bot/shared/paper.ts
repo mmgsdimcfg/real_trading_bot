@@ -974,6 +974,21 @@ export const PAPER_BOOK_KO: Record<PaperBook, string> = { edge: 'Edge AI 매매'
 export const PAPER_BOOK_PREFIX: Record<PaperBook, string> = { edge: 'edge_only', vwap: 'vwap_paper' };
 /** [2026-12-20] the VWAP 회복 모멘텀 paper book (server r038 vrm_paper_<date>.jsonl) - read by the timeline only, not a 가상 매매 tab */
 export const VRM_PAPER_PREFIX = 'vrm_paper';
+/** [2026-12-25] (dual-basis step 3) the 1-minute Edge AI paper book of a dual run (server r022 edge_only_1m_*): book key 'edge_1m',
+ *  timeline trace strategy 'edge_1m'. The 60-tick book keeps edge_only_* / 'edge' */
+export const EDGE_1M_PAPER_PREFIX = 'edge_only_1m';
+export type EdgeBasisView = '60t' | '1m';
+export const EDGE_BASIS_VIEW_KO: Record<EdgeBasisView, string> = { '60t': '60틱봉', '1m': '1분봉' };
+export const EDGE_BASIS_VIEW_KEY = 'autoboth.edgeBasisView';
+export const edgeBasisViewOf = (v: unknown): EdgeBasisView => (v === '1m' ? '1m' : '60t');
+/** the paper book key / trace strategy of the Edge AI book of a basis ('edge' = 60-tick as before) */
+export const edgeBookOf = (b: EdgeBasisView): 'edge' | 'edge_1m' => (b === '1m' ? 'edge_1m' : 'edge');
+/** the file prefix of a book key the main process is asked for ('vrm', 'edge_1m' or a PaperBook) */
+export function paperPrefixOf(book: unknown): string {
+  if (book === 'vrm') return VRM_PAPER_PREFIX;
+  if (book === 'edge_1m') return EDGE_1M_PAPER_PREFIX;
+  return PAPER_BOOK_PREFIX[paperBookOf(book)];
+}
 export const paperBookOf = (v: unknown): PaperBook => (v === 'vwap' ? 'vwap' : 'edge');
 
 /** [2026-12-11] PaperView tab selector includes the rule strategy paper book alongside Edge AI and VWAP */

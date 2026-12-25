@@ -69,10 +69,16 @@ class ResolveTest(unittest.TestCase):
         self.assertEqual((n["VWAP_BASIS_1M"], n["VWAP_BASIS_60T"], n["VWAP_BAR_BASIS"]), (False, True, "60t"))
 
     def test_both_on_before_the_dual_runners_keeps_the_old_basis(self):
-        self.assertEqual(r001._BASIS_DUAL_READY, frozenset())
+        self.assertEqual(r001._BASIS_DUAL_READY, frozenset({"EDGE"}))     # [2026-12-25] step 3: Edge AI paper only
+        n = ns(VWAP_BAR_BASIS="60t", VWAP_BASIS_1M=True, VWAP_BASIS_60T=True)
+        run(n, stored={"VWAP_BASIS_1M", "VWAP_BASIS_60T"})
+        self.assertEqual((n["VWAP_BASIS_1M"], n["VWAP_BASIS_60T"], n["VWAP_BAR_BASIS"]), (False, True, "60t"))
+
+    def test_edge_both_on_runs_both_and_leaves_the_old_key(self):
         n = ns(EDGE_BAR_BASIS="60t", EDGE_BASIS_1M=True, EDGE_BASIS_60T=True)
-        run(n, stored={"EDGE_BASIS_1M", "EDGE_BASIS_60T"})
-        self.assertEqual((n["EDGE_BASIS_1M"], n["EDGE_BASIS_60T"], n["EDGE_BAR_BASIS"]), (False, True, "60t"))
+        got = run(n, stored={"EDGE_BASIS_1M", "EDGE_BASIS_60T"})
+        self.assertEqual((n["EDGE_BASIS_1M"], n["EDGE_BASIS_60T"], n["EDGE_BAR_BASIS"]), (True, True, "60t"))
+        self.assertNotIn("EDGE_BAR_BASIS", got)
 
     def test_both_off_keeps_the_old_basis(self):
         n = ns(RULE_BAR_BASIS="1m", RULE_BASIS_1M=False, RULE_BASIS_60T=False)

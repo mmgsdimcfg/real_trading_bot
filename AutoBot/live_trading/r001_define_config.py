@@ -2,6 +2,11 @@
 
 # Update log
 # - [2026-12-25] type=feat owner=claude
+#     summary: (사용자 dual-basis-swing-20261225 3단계) _BASIS_DUAL_READY = {"EDGE"}: EDGE_BASIS_1M + EDGE_BASIS_60T 둘 다 켜면 Edge AI 가상
+#       러너 2개 (r003). 둘 다 켜졌을 때 EDGE_BAR_BASIS 는 그대로 둔다.
+#     impact: paper only (r003 재시작 후, 둘 다 켜야 바뀜)
+#     compatibility: backward-compatible
+# - [2026-12-25] type=feat owner=claude
 #     summary: (사용자 dual-basis-swing-20261225 2단계) 방식마다 봉 기준 켜기 RULE / EDGE / VWAP / VRM _BASIS_1M / _BASIS_60T +
 #       _apply_basis_switches: 파일에 없으면 *_BAR_BASIS 에서 계산, 있으면 새 키가 이기고 *_BAR_BASIS 를 맞춤. 두 기준 동시는 그 방식
 #       러너가 준비된 단계 전까지 (_BASIS_DUAL_READY 비어 있음) 경고 후 기준 하나. BASIS_SWITCH_APPLIED 에 기록.
@@ -3456,7 +3461,8 @@ def _apply_trade_mode_lock(namespace: dict | None = None) -> dict[str, tuple]:
 # [2026-12-25] (dual-basis-swing-20261225 2단계) 봉 기준 켜기 -> *_BAR_BASIS. 방식 접두사 -> 예전 키.
 _BASIS_OLD_KEYS = {"RULE": "RULE_BAR_BASIS", "EDGE": "EDGE_BAR_BASIS", "VWAP": "VWAP_BAR_BASIS", "VRM": "VRM_BAR_BASIS"}
 # 두 기준 동시 매매가 준비된 방식 (그 단계에서 넣는다). 그 전에는 둘 다 켜짐 = 경고 후 *_BAR_BASIS 하나.
-_BASIS_DUAL_READY: frozenset = frozenset()
+#   [2026-12-25] 3단계: EDGE (가상 러너 2개 - r003 _make_edge_only_runner, 장부 edge_only_* / edge_only_1m_*)
+_BASIS_DUAL_READY: frozenset = frozenset({"EDGE"})
 BASIS_SWITCH_APPLIED: dict[str, tuple] = {}
 
 

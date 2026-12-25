@@ -788,7 +788,10 @@ def paper_summary(paths: ControlPaths, strategy: str, overrides: dict | None = N
     today = datetime.now().strftime("%Y%m%d")
     strat = str(strategy).strip().lower()
     if strat == "edge":
-        return _summarize_paper_ledger(live / f"edge_only_{today}.jsonl", is_rule=False)
+        # [2026-12-25] (dual-basis step 3, agy7 P3) a 1-minute-only run writes edge_only_1m_* (no 60-tick book): summarize that one
+        _e60 = live / f"edge_only_{today}.jsonl"
+        _e1m = live / f"edge_only_1m_{today}.jsonl"
+        return _summarize_paper_ledger(_e60 if (_e60.exists() or not _e1m.exists()) else _e1m, is_rule=False)
     if strat == "vwap":
         return _summarize_paper_ledger(live / f"vwap_paper_{today}.jsonl", is_rule=False)
     ov = overrides if overrides is not None else read_overrides(paths)

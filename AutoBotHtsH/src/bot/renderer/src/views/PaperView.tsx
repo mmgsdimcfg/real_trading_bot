@@ -94,6 +94,11 @@ import {
   paperExploring,
   PAPER_VIEW_BOOKS,
   PAPER_VIEW_BOOK_KO,
+  EDGE_BASIS_VIEW_KEY,
+  EDGE_BASIS_VIEW_KO,
+  edgeBasisViewOf,
+  edgeBookOf,
+  type EdgeBasisView,
   ruleVariantOf,
   type PaperBook,
   type PaperViewBook,
@@ -639,7 +644,14 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
   const day = snap?.date || status.date;
   const cursor = snap?.replay?.cursor ?? null;
   const tick = status.live ? snap?.generatedAt : 0;
-  const pKey = `paper:${book}:${day}`;
+  // [2026-12-25] (user dual-basis-swing-20261225 step 3) the Edge AI book of a basis: 60틱봉 (edge_only, as before) / 1분봉 (edge_only_1m)
+  const [edgeBasis, setEdgeBasisState] = useState<EdgeBasisView>(() => edgeBasisViewOf(localStorage.getItem(EDGE_BASIS_VIEW_KEY)));
+  const setEdgeBasis = (b: EdgeBasisView) => {
+    localStorage.setItem(EDGE_BASIS_VIEW_KEY, b);
+    setEdgeBasisState(b);
+  };
+  const fetchBook: string = book === 'edge' ? edgeBookOf(edgeBasis) : book;
+  const pKey = `paper:${fetchBook}:${day}`;
   const [res, setRes] = useState<PaperRes | null>(() => (day ? peek<PaperRes>(pKey) || null : null));
 
   useEffect(() => {
@@ -647,31 +659,31 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
     let alive = true;
     const kept = peek<PaperRes>(pKey);
     setRes(kept || null);
-    void window.api.getPaper(day, book).then((r) => {
+    void window.api.getPaper(day, fetchBook).then((r) => {
       if (r.ok) put(pKey, { day, ...r });
       if (alive && (r.ok || !kept)) setRes({ day, ...r });
     });
     return () => {
       alive = false;
     };
-  }, [day, tick, status.conn, book]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [day, tick, status.conn, fetchBook]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // [2026-11-19] status of the paper-traded symbols (server r022 edge_only_status_<date>.json)
-  const sKey = `paperStatus:${book}:${day}`;
+  const sKey = `paperStatus:${fetchBook}:${day}`;
   const [stRes, setStRes] = useState<StatusRes | null>(() => (day ? peek<StatusRes>(sKey) || null : null));
   useEffect(() => {
     if (!day) return;
     let alive = true;
     const kept = peek<StatusRes>(sKey);
     setStRes(kept || null);
-    void window.api.getPaperStatus(day, book).then((r) => {
+    void window.api.getPaperStatus(day, fetchBook).then((r) => {
       if (r.ok) put(sKey, { day, ...r });
       if (alive && (r.ok || !kept)) setStRes({ day, ...r });
     });
     return () => {
       alive = false;
     };
-  }, [day, tick, status.conn, book]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [day, tick, status.conn, fetchBook]); // eslint-disable-line react-hooks/exhaustive-deps
   const pst = cursor === null && stRes && stRes.day === day ? stRes.status : null;
   const statusPrice = useMemo(() => new Map((pst?.symbols || []).map((x) => [x.code, x.price])), [pst]);
 
@@ -778,6 +790,15 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
             </button>
           ))}
         </div>
+        {book === 'edge' && (
+          <div className="seg" title="Edge AI 가상 매매 장부의 봉 기준 (제어 탭 Edge AI 카드 봉 기준 - 둘 다 켜면 장부 2개). 60틱봉 = 예전 장부 그대로">
+            {(['60t', '1m'] as EdgeBasisView[]).map((b) => (
+              <button key={b} type="button" className={edgeBasis === b ? 'on' : ''} onClick={() => setEdgeBasis(b)}>
+                {EDGE_BASIS_VIEW_KO[b]}
+              </button>
+            ))}
+          </div>
+        )}
         {/* [2026-11-28] real orders of this method run: its paper runner only closes - not "가상 매매 진행 중" (user: one of the two) */}
         <span className={`badge-mode ${running === 'paper' && !liveNow ? 'on' : ''}`}>{liveNow ? '실행 중인 봇: 실제 매매 중 (가상 매수 없음, 남은 가상 보유만 청산)' : besideLive ? '실행 중인 봇: 실제 + 가상 매매 진행 중 (가상은 같은 신호 · 주문 없음)' : modeText}</span>
         {/* [2026-11-26] not from a stale status file: after a restart with other settings the old file said "꺼짐" until the new r003 wrote its own */}

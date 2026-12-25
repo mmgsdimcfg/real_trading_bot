@@ -15,7 +15,7 @@ export function basisKeys(m: BasisMethod): Record<BasisSide, string> {
 export const ALL_BASIS_KEYS: string[] = BASIS_METHODS.flatMap((m) => Object.values(basisKeys(m)));
 
 /** methods whose two runners exist (server r001 _BASIS_DUAL_READY) - both bases on is refused until then */
-export const BASIS_DUAL_READY: BasisMethod[] = [];
+export const BASIS_DUAL_READY: BasisMethod[] = ['edge'];   // [2026-12-25] step 3: Edge AI paper (two runners / books)
 /** the plan step that brings both bases at once to a method */
 export const BASIS_DUAL_STEP: Record<BasisMethod, string> = { edge: '3단계', vwap: '4단계', vrm: '4단계', rule: '5단계' };
 export const BASIS_KO: Record<BasisSide, string> = { m1: '1분봉', t60: '60틱봉' };

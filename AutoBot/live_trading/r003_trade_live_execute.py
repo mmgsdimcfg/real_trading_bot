@@ -3744,8 +3744,11 @@ def _settle_paper_books_without_runner(date_str: str, edge_runner, vwap_runner, 
     n = 0
     try:
         import r001_define_config as _cfg_ps
-        from r022_edge_only import TODAY_REGULAR_SETTLE_FROM, close_today_after_close, open_codes_in
-        books = [(p, m) for p, m, r in (("edge_only", r023.EDGE, edge_runner), ("vwap_paper", r023.VWAP, vwap_runner)) if r is None]
+        from r022_edge_only import EDGE_PAPER_PREFIXES, TODAY_REGULAR_SETTLE_FROM, close_today_after_close, open_codes_in
+        # [2026-12-25] (dual-basis step 3) an Edge AI book its runner(s) do not write (1m off this run, or no runner) settles here
+        _e_cov = set(getattr(edge_runner, "file_prefixes", None) or ([getattr(edge_runner, "FILE_PREFIX", "edge_only")] if edge_runner is not None else []))
+        books = [(p, r023.EDGE) for p in EDGE_PAPER_PREFIXES if p not in _e_cov]
+        books += [(p, m) for p, m, r in (("vwap_paper", r023.VWAP, vwap_runner),) if r is None]
         if not books:
             return 0
         mono = time.monotonic()
@@ -3777,7 +3780,9 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
         from r022_edge_only import settle_earlier_days
         # [2026-12-07] 당일 청산 off: carried into today's file instead of closed (as the real holdings)
         # [2026-12-15] (user 2026-12-15: 가상은 항상 당일 정산) paper positions are closed in their day whatever 당일 청산 says
-        settle_earlier_days(Path(LIVE_RUNTIME_DIR), Path(_cfg_days.TICK_DATA_DIR), date_str, log, PAPER_DAY_CLOSE)
+        from r022_edge_only import EDGE_PAPER_PREFIXES as _e_pfx_days   # [2026-12-25] (dual-basis step 3) both Edge AI books
+        for _p in _e_pfx_days:
+            settle_earlier_days(Path(LIVE_RUNTIME_DIR), Path(_cfg_days.TICK_DATA_DIR), date_str, log, PAPER_DAY_CLOSE, prefix=_p)
     except Exception as exc:
         log(f"  [EDGE ONLY   ] earlier days' paper positions check failed: {exc}")
     # [2026-12-15] (user 2026-12-15) started after today's close (stopped before it): today's open paper positions are closed now at
@@ -3785,20 +3790,28 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
     # guards below (Codex 91)
     try:
         import r001_define_config as _cfg_today
-        from r022_edge_only import close_today_after_close
-        close_today_after_close(Path(LIVE_RUNTIME_DIR), Path(_cfg_today.TICK_DATA_DIR), date_str, log, quote=_krx_quote_for_paper,
-                                nxt_open=_paper_nxt_open(r023.EDGE))
+        from r022_edge_only import EDGE_PAPER_PREFIXES as _e_pfx_today, close_today_after_close
+        for _p in _e_pfx_today:                   # [2026-12-25] (dual-basis step 3) both Edge AI books
+            close_today_after_close(Path(LIVE_RUNTIME_DIR), Path(_cfg_today.TICK_DATA_DIR), date_str, log, prefix=_p,
+                                    quote=_krx_quote_for_paper, nxt_open=_paper_nxt_open(r023.EDGE))
     except Exception as exc:
         log(f"  [EDGE ONLY   ] today's paper positions after the close check failed: {exc}")
     close_only = False
+    # [2026-12-25] (dual-basis step 3, agy7 P2) today's open paper positions per Edge AI book: a book with open positions but no
+    # runner of its own (paper off, or its basis switched off during the day) gets a close-only runner below
+    open_by_prefix: dict = {}
+    try:
+        from r022_edge_only import EDGE_PAPER_PREFIXES as _e_pfx_open, open_codes_in
+        for _p in _e_pfx_open:
+            open_by_prefix[_p] = set(open_codes_in(Path(LIVE_RUNTIME_DIR) / f"{_p}_{date_str}.jsonl"))
+    except Exception as exc:
+        log(f"  [EDGE ONLY   ] open paper positions check failed: {exc}")
+        open_by_prefix = {}
     if str(EDGE_ONLY_MODE).lower() != "paper" or str(TRADING_STRATEGY_MODE).lower() == "edge":
         # [2026-11-25] paper trading off (or the edge strategy): still close today's open paper positions, nothing new
-        try:
-            from r022_edge_only import open_codes_in
-            still_open = open_codes_in(Path(LIVE_RUNTIME_DIR) / f"edge_only_{date_str}.jsonl")
-        except Exception as exc:
-            log(f"  [EDGE ONLY   ] open paper positions check failed: {exc}")
-            still_open = set()
+        still_open = set()                        # [2026-12-25] (dual-basis step 3) both Edge AI books
+        for _codes in open_by_prefix.values():
+            still_open |= _codes
         if not still_open:
             if str(TRADING_STRATEGY_MODE).lower() == "edge" and str(EDGE_ONLY_MODE).lower() == "paper":
                 log("  [EDGE ONLY   ] paper mode skipped - TRADING_STRATEGY_MODE=edge trades the same policy with real orders")
@@ -3823,80 +3836,128 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
         _e_sell_mode = _side_sell_mode("edge")
         _e_adaptive = adaptive_exit_config_for("edge") if (str(EXIT_ENGINE_MODE).strip().lower() == "live" and _e_sell_mode == "all") else None
         # [2026-12-23] (user) Edge AI paper on 60-tick bars (r001 EDGE_BAR_BASIS "60t"): the 60-tick model of g072 / g073
+        # [2026-12-25] (user dual-basis-swing-20261225 step 3) one runner per basis switched on (r001 EDGE_BASIS_60T / EDGE_BASIS_1M):
+        # 60t = the files as before (edge_only_*), 1m = edge_only_1m_* + timeline strategy_eval_edge_1m; both = EdgeRunnerGroup
         import r041_tick_basis as _r041_e
-        _e_60t = _r041_e.basis_of(_cfg_mod, "EDGE_BAR_BASIS") == _r041_e.BASIS_60T
-        _e_model_dir = (Path(_cfg_mod.RUNTIME_ROOT) / "edge_ai_60t") if _e_60t else EDGE_AI_DIR
-        runner = EdgeOnlyRunner(_e_model_dir, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, SHARED_STRATEGY_CONFIG,
-                                min_prob=EDGE_ONLY_MIN_PROB, max_positions=_e_lim.get("positions") or EDGE_ONLY_MAX_POSITIONS,
-                                max_entries=_e_lim.get("entries") or EDGE_ONLY_MAX_ENTRIES_PER_DAY,
-                                collector_max_positions=c_pos, collector_max_entries=c_ent,
-                                exclude_funds=bool(getattr(_cfg_mod, "EDGE_ONLY_EXCLUDE_FUNDS", True)),
-                                no_reentry_after_sl=bool(getattr(_cfg_mod, "EDGE_ONLY_NO_REENTRY_AFTER_SL", True)),
-                                # [2026-11-25] Edge AI live orders on: candidates only (the same signal is not counted twice)
-                                log_only=bool(getattr(_cfg_mod, "EDGE_ONLY_LOG_ONLY", False)) or _edge_live_config_ok()[0],
-                                # [2026-11-25] paper NXT follows the trading hours (nxt_trading_enabled), not EDGE_ONLY_NXT
-                                nxt=bool(nxt_trading_for(r023.EDGE) or nxt_pre_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
-                                close_only=close_only,  # [2026-12-06] exits = the model's label (no user-set values)
-                                # [2026-12-07] the model has no cut: paper trading explores the top N % (live orders never do)
-                                explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0),
-                                # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off)
-                                max_tick_pct=float(getattr(_cfg_mod, "EDGE_MAX_TICK_PCT", 0.0) or 0.0),
-                                # [2026-12-08] (user) time exit on / off, default off
-                                time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)),
-                                # [2026-12-12] (user) trailing exits of the paper buys (r001 EDGE_PAPER_TRAIL_*; None = label tp / sl)
-                                trail=_edge_paper_trail(),
-                                # [2026-12-12] (user) fixed tp / sl of the paper buys (r001 EDGE_PAPER_EXIT_*; 0 = model label)
-                                fixed_exits=_edge_paper_exits(),
-                                # [2026-12-16] index crash-open defense (shorter SL + conservative entry)
-                                crash_open_gap_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_GAP_PCT", 0.0) or 0.0),
-                                crash_open_sl_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_SL_PCT", 0.0) or 0.0),
-                                crash_open_explore_top_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_EXPLORE_TOP_PCT", 0.0) or 0.0),
-                                crash_open_min_prob_bonus=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.0) or 0.0),
-                                order_krw=float(_e_lim.get("order") or 0),
-                                daily_loss_krw=float(_e_lim.get("loss") or 0),
-                                adaptive_cfg=_e_adaptive,
-                                extra_exits={
-                                    "tp": float(getattr(_cfg_mod, "EDGE_EXIT_TP_PCT", 0.0) or 0.0),
-                                    "sl": float(getattr(_cfg_mod, "EDGE_EXIT_SL_PCT", 0.0) or 0.0),
-                                    "horizon": float(getattr(_cfg_mod, "EDGE_EXIT_HORIZON_MIN", 0) or 0),
-                                },
-                                sell_mode=_e_sell_mode,
-                                # [2026-12-24] (user) the regular-session buy window: r001 EDGE_ENTRY_START / EDGE_ENTRY_END
-                                entry_window=_r022_win(_cfg_mod))
-        runner._adaptive_tick_dir = Path(_cfg_mod.TICK_DATA_DIR)
-        runner._adaptive_data_dir = Path(DATA_DIR)
-        if _e_60t:
-            runner.bar_basis = _r041_e.BASIS_60T
-            log(f"  [EDGE ONLY   ] bars=60t (EDGE_BAR_BASIS) model_dir={_e_model_dir}")
-        if market_frames_source is not None:
-            runner.market_frames_source = market_frames_source
-        if confirmed_open_gaps_source is not None:
-            runner.confirmed_open_gaps_source = confirmed_open_gaps_source
-        runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
-        # [2026-12-07] (user) 당일 청산 off: no paper session close either -> [2026-12-15] (user) paper always closes in its day
-        runner.day_close = PAPER_DAY_CLOSE
-        _paper_trade_sessions(runner, r023.EDGE)   # [2026-12-09] 프리 / 정규장 / 애프터 of Edge AI
-        runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes
-        # [2026-11-20] the day's KRX tick files also price the paper positions r003 did not evaluate (poll_orphans)
-        runner.tick_feed = CollectorTickFeed(_cfg_mod.TICK_DATA_DIR / date_str, date_str, CANDLE_CONFIRM_DELAY_SECONDS)
-        # [2026-11-25] NXT tick files (g011: ticks/<date>/nxt) price the NXT holdings r003 did not evaluate (poll_orphans)
-        runner.nxt_feed = (CollectorTickFeed(_cfg_mod.TICK_DATA_DIR / date_str / "nxt", date_str, CANDLE_CONFIRM_DELAY_SECONDS,
-                                             sessions=("pre", "regular", "post")) if runner.nxt else None)
-        runner.collector_feed = runner.tick_feed if collector else None
-        # [2026-12-08] (user) the feature history of a symbol without a tick file, after a restart: KIS 1m bars in the background
-        runner.history_source = _MINUTE_HISTORY.get
-        # [2026-12-08] (review 20261208) the regular close of a symbol without a tick file: the KRX quote (= the close from 15:30 on)
-        runner.quote_source = _krx_quote_for_paper
-        runner.held_quote_source = _krx_live_quote_for_paper   # [2026-12-12] poll_held: tp / sl between two turns
-        runner.held_quotes_source = _krx_live_quotes_for_paper  # [2026-12-20] poll_held: every held symbol in one request
-        runner.collector_poll_s =float(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_POLL_SECONDS", 5) or 0)
-        log(f"  [EDGE ONLY   ] paper mode enabled (no orders) | min_prob={EDGE_ONLY_MIN_PROB} "
-            f"max_positions={EDGE_ONLY_MAX_POSITIONS} max_entries={EDGE_ONLY_MAX_ENTRIES_PER_DAY} | "
-            f"collector={'on' if collector else 'off'}"
-            f"{f' max_positions={c_pos} max_entries={c_ent}' if collector else ''} | exclude_funds={runner.exclude_funds} "
-            f"no_reentry_after_sl={runner.no_reentry_after_sl} log_only={runner.log_only} "
-            f"explore_top_pct={runner.explore_top_pct:g} | out={runner.out_path}")
-        return runner
+        from r022_edge_only import EDGE_PAPER_PREFIX_1M, EDGE_PAPER_PREFIX_60T, EDGE_TRACE_STRATEGY, EdgeRunnerGroup
+        _e_bases = [b for b, k in ((_r041_e.BASIS_60T, "EDGE_BASIS_60T"), (_r041_e.BASIS_1M, "EDGE_BASIS_1M"))
+                    if getattr(_cfg_mod, k, None) is True]
+        if not _e_bases:                          # an r001 without the switches: the old key alone (files as before)
+            _e_bases = [_r041_e.basis_of(_cfg_mod, "EDGE_BAR_BASIS")]
+
+        def _prefix_of(_basis: str) -> str:
+            # a single 1m runner of an r001 without the switches keeps the old file names (as before step 3)
+            return (EDGE_PAPER_PREFIX_60T if (_basis == _r041_e.BASIS_60T or not hasattr(_cfg_mod, "EDGE_BASIS_1M"))
+                    else EDGE_PAPER_PREFIX_1M)
+
+        def _basis_of_prefix(_p: str) -> str:
+            if _p == EDGE_PAPER_PREFIX_1M:
+                return _r041_e.BASIS_1M
+            return _r041_e.BASIS_60T if hasattr(_cfg_mod, "EDGE_BASIS_1M") else _e_bases[0]
+
+        def _build(_basis: str, _prefix: str, _close_only: bool):
+            _e_60t = _basis == _r041_e.BASIS_60T
+            _e_model_dir = (Path(_cfg_mod.RUNTIME_ROOT) / "edge_ai_60t") if _e_60t else EDGE_AI_DIR
+            runner = EdgeOnlyRunner(    _e_model_dir, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, SHARED_STRATEGY_CONFIG,
+                                    min_prob=EDGE_ONLY_MIN_PROB, max_positions=_e_lim.get("positions") or EDGE_ONLY_MAX_POSITIONS,
+                                    max_entries=_e_lim.get("entries") or EDGE_ONLY_MAX_ENTRIES_PER_DAY,
+                                    collector_max_positions=c_pos, collector_max_entries=c_ent,
+                                    exclude_funds=bool(getattr(_cfg_mod, "EDGE_ONLY_EXCLUDE_FUNDS", True)),
+                                    no_reentry_after_sl=bool(getattr(_cfg_mod, "EDGE_ONLY_NO_REENTRY_AFTER_SL", True)),
+                                    # [2026-11-25] Edge AI live orders on: candidates only (the same signal is not counted twice)
+                                    log_only=bool(getattr(_cfg_mod, "EDGE_ONLY_LOG_ONLY", False)) or _edge_live_config_ok()[0],
+                                    # [2026-11-25] paper NXT follows the trading hours (nxt_trading_enabled), not EDGE_ONLY_NXT
+                                    nxt=bool(nxt_trading_for(r023.EDGE) or nxt_pre_trading_for(r023.EDGE)),   # [2026-12-04] Edge AI 의 매매 시간
+                                    close_only=_close_only,  # [2026-12-06] exits = the model's label (no user-set values)
+                                    # [2026-12-07] the model has no cut: paper trading explores the top N % (live orders never do)
+                                    explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0),
+                                    # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off)
+                                    max_tick_pct=float(getattr(_cfg_mod, "EDGE_MAX_TICK_PCT", 0.0) or 0.0),
+                                    # [2026-12-08] (user) time exit on / off, default off
+                                    time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)),
+                                    # [2026-12-12] (user) trailing exits of the paper buys (r001 EDGE_PAPER_TRAIL_*; None = label tp / sl)
+                                    trail=_edge_paper_trail(),
+                                    # [2026-12-12] (user) fixed tp / sl of the paper buys (r001 EDGE_PAPER_EXIT_*; 0 = model label)
+                                    fixed_exits=_edge_paper_exits(),
+                                    # [2026-12-16] index crash-open defense (shorter SL + conservative entry)
+                                    crash_open_gap_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_GAP_PCT", 0.0) or 0.0),
+                                    crash_open_sl_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_SL_PCT", 0.0) or 0.0),
+                                    crash_open_explore_top_pct=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_EXPLORE_TOP_PCT", 0.0) or 0.0),
+                                    crash_open_min_prob_bonus=float(getattr(_cfg_mod, "EDGE_CRASH_OPEN_MIN_PROB_BONUS", 0.0) or 0.0),
+                                    order_krw=float(_e_lim.get("order") or 0),
+                                    daily_loss_krw=float(_e_lim.get("loss") or 0),
+                                    adaptive_cfg=_e_adaptive,
+                                    extra_exits={
+                                        "tp": float(getattr(_cfg_mod, "EDGE_EXIT_TP_PCT", 0.0) or 0.0),
+                                        "sl": float(getattr(_cfg_mod, "EDGE_EXIT_SL_PCT", 0.0) or 0.0),
+                                        "horizon": float(getattr(_cfg_mod, "EDGE_EXIT_HORIZON_MIN", 0) or 0),
+                                    },
+                                    sell_mode=_e_sell_mode,
+                                    # [2026-12-24] (user) the regular-session buy window: r001 EDGE_ENTRY_START / EDGE_ENTRY_END
+                                    entry_window=_r022_win(_cfg_mod),
+                                    file_prefix=_prefix, trace_strategy=EDGE_TRACE_STRATEGY[_prefix])
+            runner._adaptive_tick_dir = Path(_cfg_mod.TICK_DATA_DIR)
+            runner._adaptive_data_dir = Path(DATA_DIR)
+            if _e_60t:
+                runner.bar_basis = _r041_e.BASIS_60T
+            log(f"  [EDGE ONLY   ] bars={_basis} model_dir={_e_model_dir} files={_prefix}_*")
+            if market_frames_source is not None:
+                runner.market_frames_source = market_frames_source
+            if confirmed_open_gaps_source is not None:
+                runner.confirmed_open_gaps_source = confirmed_open_gaps_source
+            runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar of a watched symbol
+            # [2026-12-07] (user) 당일 청산 off: no paper session close either -> [2026-12-15] (user) paper always closes in its day
+            runner.day_close = PAPER_DAY_CLOSE
+            _paper_trade_sessions(runner, r023.EDGE)   # [2026-12-09] 프리 / 정규장 / 애프터 of Edge AI
+            runner.targets = _METHOD_TARGETS["edge"]   # [2026-11-27] EDGE_TARGET_CODES: new paper entries only on listed codes
+            # [2026-11-20] the day's KRX tick files also price the paper positions r003 did not evaluate (poll_orphans)
+            runner.tick_feed = CollectorTickFeed(_cfg_mod.TICK_DATA_DIR / date_str, date_str, CANDLE_CONFIRM_DELAY_SECONDS)
+            # [2026-11-25] NXT tick files (g011: ticks/<date>/nxt) price the NXT holdings r003 did not evaluate (poll_orphans)
+            runner.nxt_feed = (CollectorTickFeed(_cfg_mod.TICK_DATA_DIR / date_str / "nxt", date_str, CANDLE_CONFIRM_DELAY_SECONDS,
+                                                 sessions=("pre", "regular", "post")) if runner.nxt else None)
+            runner.collector_feed = runner.tick_feed if collector else None
+            # [2026-12-08] (user) the feature history of a symbol without a tick file, after a restart: KIS 1m bars in the background
+            runner.history_source = _MINUTE_HISTORY.get
+            # [2026-12-08] (review 20261208) the regular close of a symbol without a tick file: the KRX quote (= the close from 15:30 on)
+            runner.quote_source = _krx_quote_for_paper
+            runner.held_quote_source = _krx_live_quote_for_paper   # [2026-12-12] poll_held: tp / sl between two turns
+            runner.held_quotes_source = _krx_live_quotes_for_paper  # [2026-12-20] poll_held: every held symbol in one request
+            runner.collector_poll_s =float(getattr(_cfg_mod, "EDGE_ONLY_COLLECTOR_POLL_SECONDS", 5) or 0)
+            log(f"  [EDGE ONLY   ] paper mode enabled (no orders) | min_prob={EDGE_ONLY_MIN_PROB} "
+                f"max_positions={EDGE_ONLY_MAX_POSITIONS} max_entries={EDGE_ONLY_MAX_ENTRIES_PER_DAY} | "
+                f"collector={'on' if collector else 'off'}"
+                f"{f' max_positions={c_pos} max_entries={c_ent}' if collector else ''} | exclude_funds={runner.exclude_funds} "
+                f"no_reentry_after_sl={runner.no_reentry_after_sl} log_only={runner.log_only} "
+                f"explore_top_pct={runner.explore_top_pct:g} | out={runner.out_path}")
+            return runner
+
+        # [2026-12-25] (agy7 P2) the plan: (basis, book, close only). Paper off -> a close-only runner per book with open positions.
+        # Paper on -> a runner per basis switched on, plus a close-only runner per other book still holding today (unless METHOD_OFF_HOLDS)
+        if close_only:
+            _plan = [(_basis_of_prefix(_p), _p, True) for _p, _codes in open_by_prefix.items() if _codes]
+        else:
+            _plan = [(_b, _prefix_of(_b), False) for _b in _e_bases]
+            _covered = {_p for _, _p, _ in _plan}
+            for _p, _codes in open_by_prefix.items():
+                if _codes and _p not in _covered:
+                    if bool(getattr(_cfg_mod, "METHOD_OFF_HOLDS", False)):
+                        log(f"  [EDGE ONLY   ] {_p} 기준 꺼짐 - 오늘 열린 가상 보유 {len(_codes)}개도 청산하지 않음 (METHOD_OFF_HOLDS)")
+                        continue
+                    log(f"  [EDGE ONLY   ] {_p} 기준 꺼짐 - 오늘 열린 가상 보유 {len(_codes)}개만 청산 (새 가상 매수 없음)")
+                    _plan.append((_basis_of_prefix(_p), _p, True))
+        _runners = []
+        for _b, _p, _co in _plan:                 # one basis failing to start leaves the other running
+            try:
+                _runners.append(_build(_b, _p, _co))
+            except Exception as exc:
+                log(f"  [EDGE ONLY   ] {_b} runner init failed: {exc}")
+        if not _runners:
+            return None
+        if len(_runners) == 1:
+            return _runners[0]
+        log(f"  [EDGE ONLY   ] Edge AI 가상 장부 {len(_runners)}개 동시 실행: "
+            f"{', '.join(r.FILE_PREFIX + (' (청산만)' if r.close_only else '') for r in _runners)}")
+        return EdgeRunnerGroup(_runners, log)
     except Exception as exc:
         log(f"  [EDGE ONLY   ] init failed, paper mode disabled: {exc}")
         return None
@@ -4089,7 +4150,9 @@ def _tick_basis_in_use() -> bool:
     try:
         import r001_define_config as _cfg_tb
         import r041_tick_basis as _r041
-        return any(_r041.basis_of(_cfg_tb, k) == _r041.BASIS_60T for k in ("VWAP_BAR_BASIS", "VRM_BAR_BASIS", "EDGE_BAR_BASIS"))
+        # [2026-12-25] (dual-basis step 3) + the 60-tick switches (with both bases on <M>_BAR_BASIS may still say "1m")
+        return (any(_r041.basis_of(_cfg_tb, k) == _r041.BASIS_60T for k in ("VWAP_BAR_BASIS", "VRM_BAR_BASIS", "EDGE_BAR_BASIS"))
+                or any(getattr(_cfg_tb, k, None) is True for k in ("VWAP_BASIS_60T", "VRM_BASIS_60T", "EDGE_BASIS_60T")))
     except Exception:
         return False
 

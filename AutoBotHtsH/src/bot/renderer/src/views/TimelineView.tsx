@@ -164,7 +164,7 @@ import { SymbolPicker } from '../components/SymbolPicker';
 import { AutoView } from '../components/AutoView';
 import { condTitle, fmtInt, fmtKrw, pnlClass, sortedConds, tradeTip } from '../lib';
 import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
-import { paperTradesFor } from '../../../shared/paper';
+import { paperTradesFor, EDGE_BASIS_VIEW_KEY, EDGE_BASIS_VIEW_KO, edgeBasisViewOf, edgeBookOf, type EdgeBasisView } from '../../../shared/paper';
 import { levelGapKo, sellHolder } from '../../../shared/sellHolder';
 import { layoutLanes, textWidth } from '../../../shared/labelLanes';
 import { condKeyOf } from '../../../shared/mapping';
@@ -607,7 +607,15 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   const replayX = snap?.replay?.cursor ?? null;
   const [evalRes, setEvalRes] = useState<{ key: string; rows: StrategyEvalRowX[]; total: number } | null>(null);
   const [paperRes, setPaperRes] = useState<{ key: string; rows: PaperTrade[] } | null>(null);
-  const sideKey = sideKind && selected && dayX ? `${dayX}/${sideKind}/${selected}` : '';
+  // [2026-12-25] (user dual-basis-swing-20261225 step 3) the Edge AI tab's basis: 60틱봉 (strategy_eval_edge / edge_only, as before) or
+  // 1분봉 (strategy_eval_edge_1m / edge_only_1m) - the same pick as the 가상 매매 tab's
+  const [edgeBasis, setEdgeBasisState] = useState<EdgeBasisView>(() => edgeBasisViewOf(localStorage.getItem(EDGE_BASIS_VIEW_KEY)));
+  const setEdgeBasis = (b: EdgeBasisView) => {
+    localStorage.setItem(EDGE_BASIS_VIEW_KEY, b);
+    setEdgeBasisState(b);
+  };
+  const sideFile: string | null = sideKind === 'edge' ? edgeBookOf(edgeBasis) : sideKind;
+  const sideKey = sideKind && selected && dayX ? `${dayX}/${sideFile}/${selected}` : '';
   // [2026-11-30] fix: an answer is kept while the tab still shows the same day / method / symbol (sideKeyRef), not only while the
   // effect that asked is the current one. The trace read waits in the main process' file queue behind the price reads and took
   // longer than one snapshot (2 s in local mode): every answer came after the next snapshot had cancelled it, so the buy-judgement
@@ -622,7 +630,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     if (evalBusy.current !== key) {
       evalBusy.current = key;
       void window.api
-        .getStrategyEvals(dayX, sideKind, selected)
+        .getStrategyEvals(dayX, sideFile || sideKind, selected)
         .then((r) => {
           if (r.ok && sideKeyRef.current === key) setEvalRes({ key, rows: r.rows, total: r.total || 0 });
         })
@@ -630,13 +638,13 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
           if (evalBusy.current === key) evalBusy.current = '';
         });
     }
-    const pk = `paper:${sideKind}:${dayX}`;
+    const pk = `paper:${sideFile}:${dayX}`;
     const kept = peek<{ day: string; ok: boolean; trades: PaperTrade[] }>(pk);
     if (kept?.ok) setPaperRes((cur) => (cur && cur.key === key ? cur : { key, rows: kept.trades }));
     if (paperBusy.current !== key) {
       paperBusy.current = key;
       void window.api
-        .getPaper(dayX, sideKind)
+        .getPaper(dayX, sideFile || sideKind)
         .then((r) => {
           if (r.ok) put(pk, { day: dayX, ...r });
           if (r.ok && sideKeyRef.current === key) setPaperRes({ key, rows: r.trades });
@@ -1088,6 +1096,15 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
             </button>
           );
         })}
+        {sideKind === 'edge' && (
+          <span className="seg tl-edge-basis" title="Edge AI 기록의 봉 기준 (제어 탭 Edge AI 카드 봉 기준 - 둘 다 켜면 기록 2개)">
+            {(['60t', '1m'] as EdgeBasisView[]).map((b) => (
+              <button key={b} type="button" className={edgeBasis === b ? 'on' : ''} onClick={() => setEdgeBasis(b)}>
+                {EDGE_BASIS_VIEW_KO[b]}
+              </button>
+            ))}
+          </span>
+        )}
         {/* [2026-12-20] VWAP 회복 모멘텀 (r038): paper only, judges every watched symbol (r001 VRM_ENABLED) */}
         <button
           type="button"

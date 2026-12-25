@@ -574,12 +574,21 @@ class BasisSwitchTests(Base):
         self.assertEqual((st["VWAP_BASIS_1M"], st["VWAP_BASIS_60T"], st["VWAP_BAR_BASIS"]), (False, True, "60t"))
 
     def test_both_on_is_refused_before_the_dual_runners(self):
+        self.write(VWAP_BAR_BASIS="60t")
+        rc, out = self.run_cli("set", "VWAP_BASIS_1M=true")
+        self.assertEqual((rc, list(out["rejected"])), (2, ["VWAP_BASIS_1M"]), out)
+        self.assertEqual(self.stored(), {"VWAP_BAR_BASIS": "60t"})
+        rc, out = self.run_cli("set", "VWAP_BASIS_1M=true", "VWAP_BASIS_60T=true")
+        self.assertEqual((rc, sorted(out["rejected"])), (2, ["VWAP_BASIS_1M", "VWAP_BASIS_60T"]), out)
+
+    def test_edge_both_on_is_stored(self):
+        # [2026-12-25] (dual-basis step 3) Edge AI paper has its two runners: both on is stored, EDGE_BAR_BASIS stays as it was
         self.write(EDGE_BAR_BASIS="60t")
         rc, out = self.run_cli("set", "EDGE_BASIS_1M=true")
-        self.assertEqual((rc, list(out["rejected"])), (2, ["EDGE_BASIS_1M"]), out)
-        self.assertEqual(self.stored(), {"EDGE_BAR_BASIS": "60t"})
-        rc, out = self.run_cli("set", "EDGE_BASIS_1M=true", "EDGE_BASIS_60T=true")
-        self.assertEqual((rc, sorted(out["rejected"])), (2, ["EDGE_BASIS_1M", "EDGE_BASIS_60T"]), out)
+        self.assertEqual((rc, out["rejected"]), (0, {}), out)
+        self.assertEqual(self.stored(), {"EDGE_BAR_BASIS": "60t", "EDGE_BASIS_1M": True, "EDGE_BASIS_60T": True})
+        rc, out = self.run_cli("set", "EDGE_BASIS_60T=false")              # back to one basis: the old key follows
+        self.assertEqual(self.stored(), {"EDGE_BAR_BASIS": "1m", "EDGE_BASIS_1M": True, "EDGE_BASIS_60T": False})
 
     def test_both_off_is_refused(self):
         rc, out = self.run_cli("set", "VRM_BASIS_1M=false", "VRM_BASIS_60T=false")

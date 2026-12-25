@@ -268,7 +268,7 @@ export class PriceService {
   /** [2026-11-12] text of the day's Edge-AI-only paper trade file (null = no file: the mode was off or nothing was bought) */
   paperLog(date: string, prefix = 'edge_only'): Promise<string | null> {
     const job = this.tail.then(async () => {
-      if (!/^\d{8}$/.test(date) || !/^[a-z_]+$/.test(prefix)) return null;
+      if (!/^\d{8}$/.test(date) || !/^[a-z0-9_]+$/.test(prefix)) return null; // [2026-12-25] digits: edge_only_1m (agy7 P1)
       // [2026-11-27] prefix: 'edge_only' (Edge AI trade, r022) or 'vwap_paper' (VWAP trade, r029)
       const path = `${this.root()}/runtime/data/live_runtime/${prefix}_${date}.jsonl`;
       const st = await this.host.stat(path);
@@ -304,7 +304,8 @@ export class PriceService {
   private evalTail: Promise<unknown> = Promise.resolve();
   strategyEvals(date: string, strategy: string): Promise<StrategyEvalRowX[]> {
     const job = this.evalTail.then(async () => {
-      if (!/^\d{8}$/.test(date) || !/^(edge|vwap|vrm)$/.test(strategy)) return []; // [2026-12-20] vrm = VWAP 회복 모멘텀 (r038)
+      // [2026-12-20] vrm = VWAP 회복 모멘텀 (r038); [2026-12-25] edge_1m = the 1-minute Edge AI runner of a dual run
+      if (!/^\d{8}$/.test(date) || !/^(edge|edge_1m|vwap|vrm)$/.test(strategy)) return [];
       const path = `${this.root()}/runtime/data/live_runtime/strategy_eval_${strategy}_${date}.jsonl`;
       const key = `${this.root()}|${path}`;
       const st = await this.host.stat(path);
@@ -331,7 +332,7 @@ export class PriceService {
   /** [2026-11-19] text of the day's paper status file (server r022 write_status; null = none: paper mode off / bot not run) */
   paperStatus(date: string, prefix = 'edge_only'): Promise<string | null> {
     const job = this.tail.then(async () => {
-      if (!/^\d{8}$/.test(date) || !/^[a-z_]+$/.test(prefix)) return null;
+      if (!/^\d{8}$/.test(date) || !/^[a-z0-9_]+$/.test(prefix)) return null; // [2026-12-25] digits: edge_only_1m (agy7 P1)
       const path = `${this.root()}/runtime/data/live_runtime/${prefix}_status_${date}.json`;
       const st = await this.host.stat(path);
       if (!st || !st.size || st.size > 4_000_000) return null;

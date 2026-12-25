@@ -33,6 +33,13 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-25] type=feat owner=claude
+    summary: (사용자 dual-basis-swing-20261225 3단계 "Edge AI 매매도 1분봉, 60틱봉 2가지가 동시에 on/off") EdgeOnlyRunner(file_prefix=,
+      trace_strategy=) - 1분봉 러너는 edge_only_1m_* 파일 + 타임라인 strategy_eval_edge_1m (60틱 = edge_only / edge 그대로).
+      EdgeRunnerGroup: r003 이 쓰는 호출을 러너마다 전달 (한 러너 오류가 다른 러너를 막지 않음). EDGE_PAPER_PREFIXES, 장 마감 정산
+      (settle_at_daily_close) 은 두 장부 모두.
+    impact: paper only (실주문 없음). 기준 하나만 켜면 동작 무변경
+    compatibility: backward-compatible
 - [2026-12-24] type=feat owner=claude
     summary: (사용자 2026-12-24 "설정위치 값 앱에서 설정 가능하도록") Edge AI 정규장 신규 매수 시간 = r001 EDGE_ENTRY_START / EDGE_ENTRY_END
       ("HHMM", 기본 0905 / 1450 = 종전 ENTRY_START / ENTRY_END). edge_entry_window(cfg) 로 읽고(없음 / 잘못된 값 / 09:05~15:20 밖 /
@@ -639,12 +646,19 @@ def close_missed_days(out_dir: Path, ticks_root: Path, today: str, log: Callable
     return n
 
 
+# [2026-12-25] (dual-basis step 3) the Edge AI paper books: 60-tick basis (the file names as before) and 1-minute basis
+EDGE_PAPER_PREFIX_60T = "edge_only"
+EDGE_PAPER_PREFIX_1M = "edge_only_1m"
+EDGE_PAPER_PREFIXES = (EDGE_PAPER_PREFIX_60T, EDGE_PAPER_PREFIX_1M)
+EDGE_TRACE_STRATEGY = {EDGE_PAPER_PREFIX_60T: "edge", EDGE_PAPER_PREFIX_1M: "edge_1m"}
+
+
 def settle_at_daily_close(data_root: Path, now: datetime) -> int:
     """Settle today's Edge and VWAP paper books under the caller's r003 instance lock."""
     day = now.strftime("%Y%m%d")
     pending = []
     prices: dict[str, float] = {}
-    for prefix in ("edge_only", "vwap_paper"):
+    for prefix in (*EDGE_PAPER_PREFIXES, "vwap_paper"):        # [2026-12-25] + the 1-minute Edge AI book
         path = data_root / "live_runtime" / f"{prefix}_{day}.jsonl"
         if not path.is_file():
             continue
@@ -843,6 +857,12 @@ class EdgeOnlyRunner:
     FILE_PREFIX = "edge_only"
     # [2026-11-27] strategy name in the timeline trace file strategy_eval_<name>_<date>.jsonl (r030)
     TRACE_STRATEGY = "edge"
+    # [2026-12-25] (dual-basis step 3, agy7 P1) the method of the book, apart from its trace file name: the 1-minute Edge book traces
+    # as "edge_1m" but keeps every Edge-only exit rule (crash-open SL cap, adaptive engine "edge" config, r037 surge hold).
+    # A property: the VWAP / VRM / VSB subclasses keep their own TRACE_STRATEGY as their kind
+    @property
+    def STRATEGY_KIND(self) -> str:
+        return "edge" if self.TRACE_STRATEGY in EDGE_TRACE_STRATEGY.values() else self.TRACE_STRATEGY
     # [2026-11-27] the method's target codes (r001 EDGE_TARGET_CODES / VWAP_TARGET_CODES, set by r003 after the runner is made).
     # Empty = everything as before. New entries only: an open paper position is closed whatever the list says.
     targets: frozenset = frozenset()
@@ -869,7 +889,13 @@ class EdgeOnlyRunner:
                  crash_open_explore_top_pct: float = 0.0, crash_open_min_prob_bonus: float = 0.0,
                  order_krw: float = 0.0, daily_loss_krw: float = 0.0,
                  adaptive_cfg=None, extra_exits: dict | None = None,
-                 sell_mode: str = "all", entry_window: tuple | None = None):
+                 sell_mode: str = "all", entry_window: tuple | None = None,
+                 file_prefix: str | None = None, trace_strategy: str | None = None):
+        # [2026-12-25] (dual-basis step 3) the 1-minute Edge AI book of a dual run: its own files / timeline trace (before the paths)
+        if file_prefix:
+            self.FILE_PREFIX = str(file_prefix)
+        if trace_strategy:
+            self.TRACE_STRATEGY = str(trace_strategy)
         # [2026-12-24] (user) the regular-session buy window (edge_entry_window(r001)); None = ENTRY_START / ENTRY_END as before
         if entry_window:
             self.entry_start, self.entry_end = entry_window
@@ -2250,7 +2276,7 @@ class EdgeOnlyRunner:
             tick_dir = self._adaptive_tick_dir or Path(getattr(self, "tick_dir", self.data_root / "ticks"))
             data_dir = self._adaptive_data_dir or Path(self.data_root)
             self._adaptive_tracker = PaperAdaptiveExitTracker(
-                self.TRACE_STRATEGY,
+                self.STRATEGY_KIND,   # [2026-12-25] agy7 P1: "edge" for the 1-minute book too (r037 surge hold / REST lows)
                 tick_dir=tick_dir,
                 data_dir=data_dir,
                 out_dir=self.out_path.parent,
@@ -2328,7 +2354,7 @@ class EdgeOnlyRunner:
                 return
             if ex_sl > 0:
                 eff_sl_pct = ex_sl
-                if self.TRACE_STRATEGY == "edge" and self.crash_open_sl_pct > 0 and r011.is_market_crash_open(self._market_features(now), self.crash_open_gap_pct):
+                if self.STRATEGY_KIND == "edge" and self.crash_open_sl_pct > 0 and r011.is_market_crash_open(self._market_features(now), self.crash_open_gap_pct):
                     eff_sl_pct = min(eff_sl_pct, self.crash_open_sl_pct)
                 if price <= pos["entry"] * (1.0 - eff_sl_pct / 100.0):
                     self._close(code, now, "sl", tick_down(price))
@@ -2339,7 +2365,7 @@ class EdgeOnlyRunner:
             tracker = self._get_adaptive_tracker(now)
             if tracker is not None and dt_time(9, 0) <= now.time() < REGULAR_CLOSE:
                 cfg_use = self.adaptive_cfg
-                if self.TRACE_STRATEGY == "edge":
+                if self.STRATEGY_KIND == "edge":
                     from r024_adaptive_exit import adaptive_exit_config_for
                     crash_now = r011.is_market_crash_open(self._market_features(now), self.crash_open_gap_pct)
                     cfg_use = adaptive_exit_config_for("edge", crash_open=crash_now)
@@ -2485,6 +2511,121 @@ class EdgeOnlyRunner:
                        f"{' (' + fill + (', estimated' if estimated else '') + ')' if fill else ''} net={net:+.2f}% held={held_min:.0f}min "
                        f"| day: {len(self.closed)} trades {wins} wins sum={sum(self.closed):+.2f}%")
         return True
+
+class EdgeRunnerGroup:
+    """[2026-12-25] (user dual-basis-swing-20261225 step 3) two Edge AI paper runners (60-tick + 1-minute basis), each with its own book
+    (edge_only_* / edge_only_1m_*), its own limits and its own feeds - r003 holds this in place of one runner. Every call goes to each
+    runner; one runner's error is logged and does not stop the other. The first runner is the primary (score_now, log lines)."""
+
+    def __init__(self, runners: list, log: Callable[[str], None] | None = None):
+        self.runners = [r for r in runners if r is not None]
+        if not self.runners:
+            raise ValueError("EdgeRunnerGroup needs a runner")
+        self._log = log
+
+    def _each(self, name: str, fn) -> list:
+        out = []
+        for r in self.runners:
+            try:
+                out.append(fn(r))
+            except Exception as exc:
+                try:
+                    if self._log:
+                        self._log(f"{TAG} [{getattr(r, 'FILE_PREFIX', '?')}] {name} error: {type(exc).__name__}: {exc}")
+                except Exception:
+                    pass
+        return out
+
+    # ---- what r003 reads ----
+    @property
+    def primary(self):
+        return self.runners[0]
+
+    @property
+    def file_prefixes(self) -> tuple[str, ...]:
+        return tuple(getattr(r, "FILE_PREFIX", "") for r in self.runners)
+
+    @property
+    def positions(self) -> dict:
+        merged: dict = {}
+        for r in self.runners:
+            merged.update(getattr(r, "positions", None) or {})
+        return merged
+
+    @property
+    def nxt(self) -> bool:
+        return any(bool(getattr(r, "nxt", False)) for r in self.runners)
+
+    @property
+    def close_only(self) -> bool:
+        return all(bool(getattr(r, "close_only", False)) for r in self.runners)
+
+    @property
+    def log_only(self) -> bool:
+        return all(bool(getattr(r, "log_only", False)) for r in self.runners)
+
+    @property
+    def collector_feed(self):
+        return next((f for f in (getattr(r, "collector_feed", None) for r in self.runners) if f is not None), None)
+
+    @property
+    def tick_feed(self):
+        return next((f for f in (getattr(r, "tick_feed", None) for r in self.runners) if f is not None), None)
+
+    @property
+    def collector_poll_s(self) -> float:
+        return float(getattr(self.primary, "collector_poll_s", 5.0) or 0.0)
+
+    @property
+    def out_path(self):
+        return getattr(self.primary, "out_path", None)
+
+    @property
+    def score_why(self):
+        return getattr(self.primary, "score_why", "")
+
+    @property
+    def targets(self):
+        return getattr(self.primary, "targets", frozenset())
+
+    @targets.setter
+    def targets(self, value) -> None:
+        for r in self.runners:
+            r.targets = value
+
+    # ---- what r003 calls ----
+    def on_symbol(self, *args, **kwargs) -> None:
+        self._each("on_symbol", lambda r: r.on_symbol(*args, **kwargs))
+
+    def session_close(self, now: datetime, final: bool = False, wait_s: float = 0.0, codes: list[str] | None = None) -> int:
+        # [2026-12-25] (agy7 P2) the runners close one after another: the next one gets the real time and only the rest of the auction
+        # wait (was: the same `now` and the whole wait_s again - up to 2 x 120 s, and EXIT rows stamped earlier than they ran)
+        t0 = time.monotonic()
+
+        def _one(r):
+            el = max(0.0, time.monotonic() - t0)
+            return r.session_close(now + timedelta(seconds=el), final=final, wait_s=max(0.0, float(wait_s or 0.0) - el), codes=codes)
+        return sum(int(x or 0) for x in self._each("session_close", _one))
+
+    def write_status(self, *args, **kwargs) -> bool:
+        return any(bool(x) for x in self._each("write_status", lambda r: r.write_status(*args, **kwargs)))
+
+    def poll_held(self, *args, **kwargs) -> int:
+        return sum(int(x or 0) for x in self._each("poll_held", lambda r: r.poll_held(*args, **kwargs)))
+
+    def poll_orphans(self, _feed, now: datetime, since: datetime) -> int:
+        # each runner prices its orphans from its own tick feed (a feed keeps read offsets)
+        return sum(int(x or 0) for x in self._each("poll_orphans", lambda r: r.poll_orphans(getattr(r, "tick_feed", None), now, since)))
+
+    def poll_collector(self, _feed, now: datetime, exclude: set[str], every_s: float = 5.0) -> int:
+        return sum(int(x or 0) for x in self._each(
+            "poll_collector",
+            lambda r: (r.poll_collector(r.collector_feed, now, exclude, every_s) if getattr(r, "collector_feed", None) is not None else 0)))
+
+    def score_now(self, *args, **kwargs):
+        fn = getattr(self.primary, "score_now", None)
+        return fn(*args, **kwargs) if callable(fn) else None
+
 
 class CollectorTickFeed:
     """[2026-11-19] Confirmed 1m bars + the last price of a symbol from the day's KRX tick file of the collector (g011).
