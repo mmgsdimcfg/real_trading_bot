@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-25] type=feat - rule-60t (P2-1 option A): 1MIN_MA5_MA20_CROSS_TIME_UNKNOWN (cross time not known - no buy) and
+ *   1MIN_MA5_MA20_MISSING (no full 20-bar average) in words
  * - [2026-12-25] type=feat - rule-60t (server r001 RULE_BAR_BASIS "60t"): a triple-trigger reason ending in "@t60" was judged on the
  *   60-tick bars - the same codes (1MIN_... = the trigger bars) in words with 60틱봉 for 1분봉; TRIPLE_CROSS_T60_FRAME_<why>
  * - [2026-12-24] type=feat - EDGE_SIGNAL_OUTSIDE_WINDOW_HH:MM-HH:MM_now|bar=... (r005 _e09, Edge AI 정규장 매수 시간 밖)
@@ -19,6 +21,9 @@ const RULES: Rule[] = [
   [/^1MIN_MA(\d+)_MA(\d+)_NOT_ABOVE$/, (m) => `1분봉 MA${m[1]}가 MA${m[2]} 아래`],
   [/^(?:TRIPLE_CROSS_MISSING_)?1MIN_MA(\d+)_MA(\d+)_ABOVE_TOO_OLD_(\d+)s_GT_(\d+)s$/, (m) => `1분봉 MA${m[1]}>MA${m[2]} 상태가 너무 오래됨 (크로스 후 ${m[3]}초 > ${m[4]}초)`], // [2026-11-16]
   [/^1MIN_MA(\d+)_MA(\d+)_NO_CROSS_IN_FRAME$/, (m) => `1분봉 MA${m[1]}/MA${m[2]} 골든크로스 없음`],
+  // [2026-12-25] rule-60t (P2-1 option A): the cross time is not known / no full average on the last bar - no buy
+  [/^(?:TRIPLE_CROSS_MISSING_)?1MIN_MA(\d+)_MA(\d+)_CROSS_TIME_UNKNOWN$/, (m) => `1분봉 MA${m[1]} > MA${m[2]} 골든크로스 시각 모름 (전일 봉 부족 · 무효봉) - 매수 안 함`],
+  [/^(?:TRIPLE_CROSS_MISSING_)?1MIN_MA(\d+)_MA(\d+)_MISSING$/, (m) => `1분봉 MA${m[1]}/MA${m[2]} 값 없음 (봉 ${m[2]}개 미만 · 무효봉)`],
   [/^(?:TRIPLE_CROSS_)?1MIN_MA(\d+)_ABOVE_MA(\d+)$/, (m) => `1분봉 MA${m[1]} > MA${m[2]}`],
   [/^TRIPLE_CROSS_MISSING_TICK(\d+)_MA(\d+)_NOT_ABOVE_MA(\d+)$/, (m) => `${TICK(m)} MA${m[2]}가 MA${m[3]} 아래`],
   [/^TICK(\d+)_MA(\d+)_NOT_ABOVE_MA(\d+)$/, (m) => `${TICK(m)} MA${m[2]}가 MA${m[3]} 아래`],

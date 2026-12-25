@@ -12,6 +12,8 @@
  *   floor is RELAXED_ENTRY_ATR_MIN_PCT (0.004) from 12:00 / on the triple path, else STAGED_TP1_PCT x MIN_ENTRY_ATR_TO_TP1_RATIO.
  *   Rules added for the 3-minute ATR floor, the liquidity floors (LOW_VOL_MA_ABS / LOW_ABS_VOLUME + turnover alternative), the
  *   Edge AI probability and the aux sell score
+ * - [2026-12-25] type=feat - rule-60t (P2-1 option A): 1MIN_MA5_MA20_CROSS_TIME_UNKNOWN (MA5 > MA20 but the cross time is not known:
+ *   no prior-day 60-tick bars / an invalid bar) and 1MIN_MA5_MA20_MISSING (no full 20-bar average on the last bar) are items with keys
  * - [2026-12-25] type=feat - rule-60t (agy P3): TRIPLE_CROSS_T60_FRAME_<why> (no usable 60-tick bars) is one item with the keys
  *   RULE_BAR_BASIS / RULE_60T_BAR_STALE_SECONDS (was the raw code without keys); bar_stale shows the bar age against the setting
  */
@@ -114,6 +116,15 @@ const SPECIFIC: [RegExp, Builder][] = [
   [/^1MIN_MA(\d+)_MA(\d+)_(NO_CROSS\w*|CROSS_TIME_INVALID)$/, (m, _v, ma) => ({
     label: `1분봉 MA${m[1]}/MA${m[2]} 골든크로스 없음`, limit: '골든크로스 필요', actual: maActual(ma['1m']),
     keys: ['TRIPLE_1MIN_CONDITION', 'TRIPLE_1MIN_MA_FAST', 'TRIPLE_1MIN_MA_SLOW'],
+  })],
+  // [2026-12-25] rule-60t (P2-1 option A): MA5 > MA20 back to an average of fewer bars than its window or over an invalid bar
+  [/^1MIN_MA(\d+)_MA(\d+)_CROSS_TIME_UNKNOWN$/, (m, _v, ma) => ({
+    label: `1분봉 MA${m[1]} > MA${m[2]} 골든크로스 시각을 알 수 없음 (전일 봉 부족 · 무효봉)`, limit: '크로스 시각 확인',
+    actual: maActual(ma['1m']), keys: ['RULE_BAR_BASIS', 'TRIPLE_1MIN_ABOVE_MAX_AGE_SECONDS', 'TRIPLE_1MIN_CONDITION'],
+  })],
+  [/^1MIN_MA(\d+)_MA(\d+)_MISSING$/, (m) => ({
+    label: `1분봉 MA${m[1]}/MA${m[2]} 값 없음 (봉 ${m[2]}개 미만 · 무효봉)`, limit: `봉 ${m[2]}개`,
+    keys: ['RULE_BAR_BASIS', 'TRIPLE_1MIN_MA_SLOW'],
   })],
   [/^TICK(\d+)_MA(\d+)_NOT_ABOVE_MA(\d+)$/, (m, _v, ma) => ({
     label: `${m[1]}틱봉 MA${m[2]}가 MA${m[3]} 아래`, limit: `MA${m[2]} > MA${m[3]}`, actual: maActual(ma[`t${m[1]}`]),

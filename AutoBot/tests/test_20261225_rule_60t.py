@@ -137,6 +137,7 @@ def bars(closes, opens, end: datetime, step_s: float) -> pd.DataFrame:
 
 
 WARM = bars([10_000.0] * 40, [10_000.0] * 40, datetime(2026, 12, 24, 15, 19), 30.0)
+RULE_COLS = r005.RULE_60T_FRAME_COLS
 
 
 def turn_up_day() -> pd.DataFrame:
@@ -160,8 +161,9 @@ class Rule60tRealTrigger(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         r005._TRIGGER_AGE_SEEN.clear()
 
-    def _run(self, day, price):
+    def _run(self, day, price, warm=None):
         from r013_tick_trigger import TickCross, TickTriggerResult
+        warm = WARM if warm is None else warm
         crosses = {n: TickCross(True, f"TICK{n}_MA5_MA15_GOLDEN_CROSS", n, cross_time=NOW - timedelta(seconds=10))
                    for n in (60, 120)}
         tick = TickTriggerResult(True, "TICK60_MA5_MA15", "", NOW - timedelta(seconds=10), crosses)
@@ -179,9 +181,85 @@ class Rule60tRealTrigger(unittest.TestCase):
             trigger_flag="", steps_text="", trigger_reason="", trigger_info=None, triple_cross=False, bypassed_gates=[],
             rule_basis="1m")
         ctx.log = logs.append
-        with mock.patch.object(r041, "frames", return_value=(day, WARM, "")):
+        with mock.patch.object(r041, "frames", return_value=(day, warm, "")):
             ok = r005._009_hybrid_1min_trigger(ctx)
         return ok, ctx, logs, recs
+
+    @staticmethod
+    def _old_cross(day, warm):
+        """the cross the 60t path found before P2-1 (on the indicator frame: min_periods=1 averages, no prior-day bar)"""
+        w = warm[RULE_COLS] if len(warm) else None
+        return r005.find_1min_ma_golden_cross(r005.calculate_indicators_with_warmup(day[RULE_COLS].astype(float), w), 5, 20)
+
+    @staticmethod
+    def _reject(logs):
+        return logs[-1].split(" | ")[1]        # "[REJECT] label | reason | MAVAL ..."
+
+    def test_no_prior_day_bars_above_since_the_partial_averages_is_cross_time_unknown(self):
+        # [2026-12-25] (user "크로스 시각 모르면 매수 안 하게", agy P2-1 option A) a symbol new to the list: no prior-day 60t bars;
+        # rising from the open, so MA5 > MA20 on every full 20-bar average - the cross time is not known: no buy
+        closes = [10_000.0 + 3 * i for i in range(30)]
+        day = bars(closes, [c - 1 for c in closes], NOW - timedelta(seconds=5), 20.0)
+        no_warm = WARM.iloc[0:0]
+        old = self._old_cross(day, no_warm)
+        self.assertTrue(old["ok"])                                         # before: a cross made by the partial averages
+        self.assertLess(day.index.get_loc(old["cross_bar_time"]), 19)     # (5th bar, ~8 min old -> "above" passed)
+        ok, ctx, logs, _ = self._run(day, closes[-1], warm=no_warm)
+        self.assertFalse(ok)
+        self.assertEqual(self._reject(logs), "TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_CROSS_TIME_UNKNOWN@t60")
+        self.assertFalse(ctx.triple_cross)
+        self.assertNotIn("005930", ctx.state.buy_confirm_state)
+
+    def test_too_few_bars_for_a_full_average_on_the_last_bar_is_a_reject(self):
+        closes = [10_000.0 + 3 * i for i in range(12)]
+        day = bars(closes, [c - 1 for c in closes], NOW - timedelta(seconds=5), 20.0)
+        ok, _ctx, logs, _ = self._run(day, closes[-1], warm=WARM.iloc[0:0])
+        self.assertFalse(ok)
+        self.assertEqual(self._reject(logs), "TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_MISSING@t60")
+
+    def test_a_cross_on_the_first_day_bar_is_found_against_the_prior_day(self):
+        # an opening gap up above the flat prior day, rising since: before, NO_CROSS_IN_FRAME passed "above" with no age limit
+        closes = [10_050.0 + 3 * i for i in range(30)]
+        day = bars(closes, [c - 1 for c in closes], NOW - timedelta(seconds=5), 60.0)
+        self.assertTrue(self._old_cross(day, WARM)["reason"].endswith("_NO_CROSS_IN_FRAME"))
+        ma = r005.find_1min_ma_golden_cross(r005._t60_cross_frame(day, WARM), 5, 20)
+        self.assertEqual((ma["ok"], ma["cross_bar_time"]), (True, day.index[0]))
+        ok, _ctx, logs, _ = self._run(day, closes[-1])
+        self.assertFalse(ok)
+        self.assertEqual(self._reject(logs), "TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_ABOVE_TOO_OLD_1745s_GT_900s@t60")
+
+    def test_a_prior_day_cross_keeps_its_real_age(self):
+        warm_closes = [10_000.0] * 25 + [10_000.0 + 5 * k for k in range(1, 16)]
+        warm = bars(warm_closes, warm_closes, datetime(2026, 12, 24, 15, 19), 30.0)
+        closes = [10_080.0 + 3 * i for i in range(30)]
+        day = bars(closes, [c - 1 for c in closes], NOW - timedelta(seconds=5), 20.0)
+        self.assertTrue(self._old_cross(day, warm)["reason"].endswith("_NO_CROSS_IN_FRAME"))
+        ma = r005.find_1min_ma_golden_cross(r005._t60_cross_frame(day, warm), 5, 20)
+        self.assertEqual((ma["ok"], ma["cross_bar_time"]), (True, warm.index[25]))
+        ok, _ctx, logs, _ = self._run(day, closes[-1], warm=warm)
+        self.assertFalse(ok)
+        self.assertRegex(self._reject(logs), r"^TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_ABOVE_TOO_OLD_\d{6}s_GT_900s@t60$")
+
+    def test_an_invalid_bar_between_the_cross_and_now_makes_the_cross_time_unknown(self):
+        closes = [10_000.0 - 4 * i for i in range(25)] + [9_904.0 + 6 * k for k in range(1, 36)]
+        day = bars(closes, [c - 1 for c in closes], NOW - timedelta(seconds=5), 5.0)
+        old = self._old_cross(day, WARM)
+        r = day.index.get_loc(old["cross_bar_time"])
+        self.assertTrue(old["ok"] and r <= 36, old)
+        day.iloc[r + 2, day.columns.get_loc("invalid")] = True         # missed prints after the cross, not in the last 20 bars
+        self.assertFalse(bool(day["invalid"].iloc[-20:].any()))
+        ok, _ctx, logs, _ = self._run(day, closes[-1])
+        self.assertFalse(ok)
+        self.assertEqual(self._reject(logs), "TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_CROSS_TIME_UNKNOWN@t60")
+
+    def test_a_late_collection_start_does_not_join_the_prior_day(self):
+        closes = [10_050.0 + 3 * i for i in range(30)]
+        day = bars(closes, [c - 1 for c in closes], NOW - timedelta(seconds=5), 20.0)
+        self.assertEqual(len(r005._t60_cross_frame(day, WARM)), len(day) + len(WARM))
+        day.attrs["late_start_end"] = day.index[0]
+        cross = r005._t60_cross_frame(day, WARM)
+        self.assertEqual(list(cross.index), list(day.index))
+        self.assertTrue(r005.find_1min_ma_golden_cross(cross, 5, 20)["reason"].endswith("_NO_CROSS_IN_FRAME"))
 
     def test_pass_on_the_60t_cross_is_marked_and_recorded(self):
         day = turn_up_day()

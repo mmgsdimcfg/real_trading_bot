@@ -836,6 +836,9 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
     TRIGGER_AGE 기록 `basis`. 12-25 27일 재생에서 60틱 쪽이 건당 -0.31 -> -0.43% 로 나빠 기본 "1m".
     [2026-12-25] (rule-60t-on, agy P2 / P3) 사용자 결정으로 노트북 live_overrides `RULE_BAR_BASIS` "60t". `set` 검사: `RULE_BAR_BASIS` 는
     "1m" / "60t" 만, `RULE_60T_BAR_STALE_SECONDS` 는 10 ~ 600 (그 밖 = rejected). 60틱으로 통과한 트리거 사유(buy_reason)에도 `@t60`.
+    [2026-12-25] (agy P2-1 A안, 사용자 "크로스 시각 모르면 매수 안 하게") 60틱 MA5 / MA20 크로스는 전일 + 당일 60틱봉에서 창이 다 찬
+    평균으로만 찾는다(봉 20개 미만 / 무효봉이 낀 평균 = 모름). 새 [REJECT] 항목: `1MIN_MA5_MA20_CROSS_TIME_UNKNOWN` (크로스 시각 모름 -
+    매수 안 함), `1MIN_MA5_MA20_MISSING` (마지막 봉의 20봉 평균 없음), 둘 다 `TRIPLE_CROSS_MISSING_...@t60` 안. 앱 1.1.104_003 이 한글로 표시.
   - `auto: true` 이면 장 마감 작업의 `watchlist apply --date D` 가 picks 복사 대신 이 구성을 적용한다(기본 false = 기존 동작).
     `watchlist_vs_picks` 의 `applied` 는 구성 적용 시 "picks 가 모두 감시목록에 있음"으로 판정(`composed: true`).
   - [2026-11-30] 구성 방식 `mode`: `"split"`(기본, 설정에 mode 가 없던 것도 split) | `"ranking"`(위 방식). split = 매매 방식별로 겹치지

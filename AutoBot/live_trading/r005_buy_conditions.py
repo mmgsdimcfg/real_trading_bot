@@ -133,6 +133,15 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
 
 Update log (append only):
 - [2026-12-25] type=fix owner=claude
+    summary: (rule-60t-on, agy 검토 P2-1 A안, 사용자 "크로스 시각 모르면 매수 안 하게") 60틱 판정의 MA5 / MA20 크로스는 전일 60틱봉에
+      이어 붙인 당일 60틱봉 종가에서 창이 다 찬 평균으로만 찾는다(_t60_cross_frame -> ctx.rule_t60_cross; 봉 20개 미만 / 무효봉이 낀
+      평균 = 모름, 수집이 늦게 시작한 날은 전일 봉을 잇지 않음). 크로스를 찾지 못하면(모르는 값까지 MA5 > MA20) 1MIN_MA5_MA20_
+      CROSS_TIME_UNKNOWN@t60 으로 반려 - 전일 60틱 파일이 없는 종목에서 당일 앞 19봉 부분 평균이 만들던 가짜 크로스(5번째 봉)와,
+      크로스 시각 불명(NO_CROSS_IN_FRAME)을 나이 제한 없이 통과시키던 것을 막는다. 당일 첫 봉의 크로스(갭 상승 시가)는 전일 마지막 봉과
+      비교해 찾고, 전일에 생긴 크로스는 실제 나이(ABOVE_TOO_OLD). 가드 / 실시간 가드의 프레임과 1분 경로는 그대로.
+    impact: live (RULE_BAR_BASIS "60t", r003 다음 시작부터) - 매수가 줄기만 한다 (새 반려 사유, 통과 조건 완화 없음)
+    compatibility: backward-compatible (1분 경로 무변경)
+- [2026-12-25] type=fix owner=claude
     summary: (rule-60t-on, agy 검토 P3) 60틱으로 판정해 통과한 트리거 사유(trigger_reason -> buy_reason)에도 "@t60" (앱이 60틱봉 으로
       표시; 사유 문자열로 판정하는 코드 없음). _020 Edge AI 메타 필터는 60틱 트리거면 trigger_info 를 넘기지 않음 (1분 모델 피처
       trig_bars_since_cross 가 60틱봉 개수가 되던 것 -> r011 이 1분 프레임으로 다시 계산; 20번은 기본 꺼짐). 9번 조건
@@ -507,6 +516,8 @@ class BuyContext:
     triple_cross: bool = False
     # [2026-12-25] (rule-60t) the bars the triple trigger judged: "1m" | "60t" (r001 RULE_BAR_BASIS) - records / logs only
     rule_basis: str = "1m"
+    # [2026-12-25] (rule-60t P2-1) the closes the 60-tick MA5 / MA20 cross is searched on (_t60_cross_frame), set with rule_basis "60t"
+    rule_t60_cross: pd.DataFrame | None = None
     # [2026-11-27] what a side strategy's signal condition saw on this bar (stage, vwap, gap ...) - written to the timeline
     # trace by r003 (r030), never read by a condition
     side_eval: dict | None = None
@@ -1029,11 +1040,33 @@ def rule_bar_basis() -> str:
     return "60t" if str(_cfg_value("RULE_BAR_BASIS", "1m")).strip().lower() == "60t" else "1m"
 
 
+def _t60_cross_frame(day: pd.DataFrame, warm: pd.DataFrame | None) -> pd.DataFrame:
+    """[2026-12-25] (user "크로스 시각 모르면 매수 안 하게", rule-60t agy P2-1 option A) the closes the 60-tick MA5 / MA20 cross of
+    _008 is searched on: the prior collection day's 60-tick bars before the day's first bar (as calculate_indicators_with_warmup),
+    then the day's bars; an invalid bar's close is blank. Without MA_5 / BB_MIDDLE columns r002 find_1min_ma_golden_cross takes
+    full-window averages only (min_periods = the window), so an average over fewer bars than its window, or over an invalid bar, is
+    unknown and the backward search stops there (NO_CROSS_IN_FRAME = the cross time is not known). The search also sees the last
+    prior-day bar: a cross on the day's first bar (an opening gap up) is found, and one from the prior day keeps its real age.
+    The prior day is not joined when today's collection started late (day.attrs["late_start_end"]: the prints before it are missing)."""
+    cols = [c for c in ("close", "invalid") if c in day.columns]
+    parts = [day[cols]]
+    if warm is not None and len(warm) and day.attrs.get("late_start_end") is None:
+        prior = warm.loc[warm.index < day.index[0], [c for c in cols if c in warm.columns]]
+        if len(prior):
+            parts.insert(0, prior)
+    both = pd.concat(parts) if len(parts) > 1 else parts[0]
+    close = pd.to_numeric(both["close"], errors="coerce").astype(float)
+    if "invalid" in both.columns:
+        close = close.mask(both["invalid"].eq(True).to_numpy())
+    return pd.DataFrame({"close": close.to_numpy()}, index=both.index)
+
+
 def _load_entry_frame_60t(ctx: BuyContext) -> pd.DataFrame | None:
     """[2026-12-25] (user, rule-60t) the triple trigger's bar frame on the 60-tick basis: the day's completed 60-tick bars at
     ctx.current_dt (r041 frames, index = the moment each bar was known complete) with the r002 indicators computed over the prior
     collection day's 60-tick bars first (calculate_indicators_with_warmup, as the 1-minute frame). None = no buy (logged):
-    no tick file / feed stale / few bars / an invalid bar among the last 20 / the last bar older than RULE_60T_BAR_STALE_SECONDS."""
+    no tick file / feed stale / few bars / an invalid bar among the last 20 / the last bar older than RULE_60T_BAR_STALE_SECONDS.
+    [2026-12-25] (P2-1 option A) also sets ctx.rule_t60_cross (_t60_cross_frame) - _008 searches the MA cross on it."""
     try:
         import r041_tick_basis as r041
         stale = float(_cfg_value("RULE_60T_BAR_STALE_SECONDS", 90.0))
@@ -1046,6 +1079,7 @@ def _load_entry_frame_60t(ctx: BuyContext) -> pd.DataFrame | None:
             if frame is None or len(frame) < 2:
                 why = "no_frame"
             else:
+                ctx.rule_t60_cross = _t60_cross_frame(day, warm)
                 return frame
     except Exception as exc:
         why = f"error_{type(exc).__name__}"
@@ -1067,7 +1101,19 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
     [2026-11-02] r001 TRIPLE_1MIN_CONDITION="above"면 1분은 MA5>MA20 상태만, TRIPLE_TICK_CONDITION="any"면 틱은 60/120 중 하나만
     요구(r002 evaluate_triple_trigger). 크로스가 1분 프레임 밖이면 BB갭 가드 경과봉 = HYBRID_1MIN_TRIGGER_LOOKBACK_BARS.
     """
-    ma = find_1min_ma_golden_cross(frame_1min, TRIPLE_1MIN_MA_FAST, TRIPLE_1MIN_MA_SLOW)
+    # [2026-12-25] (user "크로스 시각 모르면 매수 안 하게", rule-60t agy P2-1 option A) on the 60-tick basis the MA cross is searched on
+    # the prior-day + day closes with full-window averages only (ctx.rule_t60_cross, _t60_cross_frame; no frame there = the day's
+    # closes alone), and a cross not found (MA5 > MA20 back to an unknown average) is a reject: CROSS_TIME_UNKNOWN, not the
+    # NO_CROSS_IN_FRAME that "above" passes without an age limit. The guards below keep the indicator frame.
+    t60 = getattr(ctx, "rule_basis", "1m") == "60t"
+    cross_src = frame_1min
+    if t60:
+        cross_src = getattr(ctx, "rule_t60_cross", None)
+        if cross_src is None:
+            cross_src = frame_1min[["close"]]
+    ma = find_1min_ma_golden_cross(cross_src, TRIPLE_1MIN_MA_FAST, TRIPLE_1MIN_MA_SLOW)
+    if t60 and str(ma.get("reason", "")).endswith("_NO_CROSS_IN_FRAME"):
+        ma = dict(ma, reason=f"1MIN_MA{TRIPLE_1MIN_MA_FAST}_MA{TRIPLE_1MIN_MA_SLOW}_CROSS_TIME_UNKNOWN")
     ma_age = _cross_age_seconds(ctx, ma["cross_bar_time"]) if ma["ok"] else float("nan")
     if TRIPLE_1MIN_AGE_FROM_REGULAR_OPEN and ma["ok"]:  # [2026-11-18] same-day pre-open (NXT) cross aged from 09:00
         ma_age = clamp_cross_age_to_regular_open(ma_age, ctx.current_dt, ma["cross_bar_time"], REGULAR_START)

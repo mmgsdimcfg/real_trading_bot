@@ -40,6 +40,19 @@ describe('explainBlock', () => {
     expect(c.label).toContain('60틱봉');
   });
 
+  it('rule-60t: an unknown cross time / no full average are items with their keys (P2-1 option A)', () => {
+    const reason = 'TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_CROSS_TIME_UNKNOWN@t60';
+    const raw = `[REJECT] 005930_TEST | ${reason} | MAVAL 1m(5=10069.00,20=10055.50) t60(5=10070.00,20=10050.00,bars=30)`;
+    const [a] = explainBlock(reason, v, [], raw);
+    expect(a).toMatchObject({
+      label: '60틱봉 MA5 > MA20 골든크로스 시각을 알 수 없음 (전일 봉 부족 · 무효봉)', limit: '크로스 시각 확인',
+      actual: 'MA5 10,069 / MA20 10,055.5 (+0.13%)',
+      keys: ['RULE_BAR_BASIS', 'TRIPLE_1MIN_ABOVE_MAX_AGE_SECONDS', 'TRIPLE_1MIN_CONDITION'],
+    });
+    const [b] = explainBlock('TRIPLE_CROSS_MISSING_1MIN_MA5_MA20_MISSING@t60', v);
+    expect(b).toMatchObject({ label: '60틱봉 MA5/MA20 값 없음 (봉 20개 미만 · 무효봉)', limit: '봉 20개', keys: ['RULE_BAR_BASIS', 'TRIPLE_1MIN_MA_SLOW'] });
+  });
+
   it('reads comparison reasons and maps them to their keys', () => {
     const [a] = explainBlock('TRIPLE_CROSS_1MIN_LIVE_DROP_0.55%_GT_0.40%', v);
     expect(a).toMatchObject({ actual: '0.55%', limit: '≤ 0.4%', keys: ['HYBRID_1MIN_TRIGGER_LIVE_DROP_MAX_PCT'] });
