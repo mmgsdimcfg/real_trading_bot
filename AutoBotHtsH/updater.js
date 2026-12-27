@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-28] type=feat owner=copilot - The update payload carries app (productName): update-ui.js shows the program name in its title
  * - [2026-11-23] type=fix - The installer stayed in %LOCALAPPDATA%\<updaterCacheDirName>\pending after it was installed (80-110 MB per
  *   program, until the next update download): pruneInstalledPending() removes that folder at the startup check when its installer
  *   (update-info.json fileName ..._vX.Y.Z_NNN.exe) is not newer than the running version. A newer installer that waits for its
@@ -30,6 +31,7 @@ const STARTUP_CHECK_DELAY_MS = 5000;
 const isPortable = !!process.env.PORTABLE_EXECUTABLE_DIR;
 
 let feedUrl = '';
+let appName = '';
 let versionLabel = () => `v${app.getVersion()}`;
 let autoUpdater = null;
 let latestInfo = null;
@@ -90,6 +92,7 @@ function toPayload(info) {
   if (typeof info.releaseNotes === 'string') notes = info.releaseNotes;
   else if (Array.isArray(info.releaseNotes)) notes = info.releaseNotes.map(n => n.note || '').join('\n');
   return {
+    app: appName,
     version: info.version,
     label: `v${info.version}${build ? '_' + build : ''}`,
     current: versionLabel(),
@@ -142,6 +145,7 @@ async function checkForUpdate() {
 }
 
 function initUpdater({ productName, getMainWindow, getVersionLabel } = {}) {
+  appName = productName || '';
   feedUrl = process.env.UPDATE_FEED || `https://update.iccid.dev/${productName}/`;
   versionLabel = getVersionLabel || readVersionTxtLabel;
   const mainWindow = () => {

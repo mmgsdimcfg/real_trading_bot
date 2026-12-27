@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-28] type=feat owner=copilot - The title names the program in every stage (info.app from updater.js), e.g. "A new version of NoteH is ready"
  * - [2026-12-08] type=feat - Each release-notes line is shown as a list: its text is split at top-level ", " / ". " / "; " / " - "
  *   (not inside ( ) [ ] or "...") and every part gets its own "- " line under the NEW / FIX / UPD tag (user 2026-12-08: one long
  *   paragraph was hard to read). Collapsed, each line is cut with "..."; "show all" wraps them
@@ -49,10 +50,10 @@
   const canCancel = typeof bridge.cancel === 'function';
 
   const KO = {
-    newTitle: '새 버전이 준비됐어요',
-    downloadingTitle: '업데이트 다운로드 중',
-    readyTitle: '업데이트 준비 완료',
-    failedTitle: '업데이트를 받지 못했어요',
+    newTitle: '{app} 새 버전이 준비됐어요',
+    downloadingTitle: '{app} 업데이트 다운로드 중',
+    readyTitle: '{app} 업데이트 준비 완료',
+    failedTitle: '{app} 업데이트를 받지 못했어요',
     thisRelease: '이번 업데이트',
     showAll: '전체 보기 ›',
     collapse: '접기',
@@ -82,10 +83,10 @@
     checkFailed: '업데이트 확인 실패'
   };
   const EN = {
-    newTitle: 'A new version is ready',
-    downloadingTitle: 'Downloading the update',
-    readyTitle: 'Update ready',
-    failedTitle: 'The update could not be downloaded',
+    newTitle: 'A new version of {app} is ready',
+    downloadingTitle: 'Downloading the {app} update',
+    readyTitle: '{app} update ready',
+    failedTitle: 'The {app} update could not be downloaded',
     thisRelease: 'This update',
     showAll: 'Show all ›',
     collapse: 'Collapse',
@@ -135,7 +136,7 @@
 .uh-head { display:flex; align-items:center; gap:14px; margin-bottom:16px; padding-right:34px; }
 .uh-icon { width:46px; height:46px; border-radius:13px; flex:none; display:flex; align-items:center; justify-content:center; background:#ffffff; }
 .uh-icon svg { width:22px; height:22px; stroke:#000000; fill:none; stroke-width:2.4; stroke-linecap:round; stroke-linejoin:round; }
-.uh-title { font-size:15px; font-weight:700; margin-bottom:6px; color:#ffffff; }
+.uh-title { word-break:keep-all; font-size:15px; font-weight:700; margin-bottom:6px; color:#ffffff; }
 .uh-vers { display:flex; align-items:center; gap:7px; font-family:Consolas,monospace; font-size:11.5px; }
 .uh-old { color:#9a9a9a; text-decoration:line-through; }
 .uh-old:empty { display:none; }
@@ -306,7 +307,7 @@
     e.card.dataset.stage = stage;
     e.x.title = t('close');
     e.icon.innerHTML = stage === 'downloaded' ? ICON_OK : stage === 'failed' ? ICON_ERR : ICON_DOWN;
-    e.title.textContent = t(stage === 'downloaded' ? 'readyTitle' : stage === 'downloading' ? 'downloadingTitle' : stage === 'failed' ? 'failedTitle' : 'newTitle');
+    e.title.textContent = t(stage === 'downloaded' ? 'readyTitle' : stage === 'downloading' ? 'downloadingTitle' : stage === 'failed' ? 'failedTitle' : 'newTitle', { app: info.app });
     const first = stage === 'available' || stage === 'failed';
     e.old.textContent = first ? (info.current || '') : '';
     e.arrow.classList.toggle('uh-hidden', !(first && info.current));
