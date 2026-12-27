@@ -62,6 +62,8 @@ import { computeIndicators, OSCILLATORS, type IndicatorKey, type IndicatorSet } 
 import { condTitle, fmtInt, tradeTip } from '../lib';
 import { barsUpTo } from '../../../shared/replay';
 import { peek, put } from '../dataCache';
+import { usePendingSymbols } from '../pendingSymbols';
+import { botRunningOf } from '../../../shared/strategy';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 
 const KINDS: [ChartKind, string][] = [
@@ -453,7 +455,7 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
 
   const choose = (raw: string) => {
     const m = /^\s*([0-9A-Z]{6})/i.exec(raw) || /\(([0-9A-Z]{6})\)/.exec(raw);
-    const byName = !m && snap?.symbols.find((s) => s.name && raw.trim() && s.name.includes(raw.trim()));
+    const byName = !m && [...(snap?.symbols || []), ...pending].find((s) => s.name && raw.trim() && s.name.includes(raw.trim()));
     const c = m ? m[1].toUpperCase() : byName ? byName.code : '';
     if (!c) return;
     setCode(c);
@@ -471,13 +473,17 @@ export function ChartView({ withIndices = false }: { withIndices?: boolean }) {
     takeChartRequest();
   }, [chartRequest]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // [2026-12-28] before r003 starts the day's log names no symbol: the list offers the methods' targets
+  const control = useStore((s) => s.control);
+  const pending = usePendingSymbols(control.targets, botRunningOf(control));
   const symbolOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: { code: string; label: string }[] = [];
     for (const s of snap?.symbols || []) if (!seen.has(s.code)) (seen.add(s.code), out.push({ code: s.code, label: `${s.code} ${s.name}${s.nxt ? ' [NXT]' : ''}${s.position ? ' (보유)' : ''}` }));
+    for (const s of pending) if (!seen.has(s.code)) (seen.add(s.code), out.push({ code: s.code, label: `${s.code} ${s.name} (봇 시작 전)`.replace(/ +/g, ' ') }));
     for (const c of recent) if (!seen.has(c)) (seen.add(c), out.push({ code: c, label: `${c} (최근)` }));
     return out;
-  }, [snap, recent]);
+  }, [snap, recent, pending]);
 
   return (
     <div className="chartview">

@@ -1,4 +1,5 @@
 import { useStore } from '../store';
+import type { PendingSymbol } from '../pendingSymbols';
 import { quoteText, type LiveQuote } from '../../../shared/liveQuote';
 
 /** [2026-11-12] "11,650 ▲ 60 (+0.52%)" for the option text (an <option> cannot hold coloured markup) */
@@ -14,8 +15,9 @@ const dirClass = (q: LiveQuote | undefined) => {
   return d > 0 ? 'up' : d < 0 ? 'down' : '';
 };
 
-/** [2026-11-30] `only`: list only the symbols it accepts (the timeline's method tab = that method's targets); the selected one stays */
-export function SymbolPicker({ allowAll = true, only }: { allowAll?: boolean; only?: (code: string) => boolean }) {
+/** [2026-11-30] `only`: list only the symbols it accepts (the timeline's method tab = that method's targets); the selected one stays
+ *  [2026-12-28] `pending`: target symbols listed while the day's log names none (before r003 starts) */
+export function SymbolPicker({ allowAll = true, only, pending }: { allowAll?: boolean; only?: (code: string) => boolean; pending?: PendingSymbol[] }) {
   const snap = useStore((s) => s.snapshot);
   const selected = useStore((s) => s.selected);
   const select = useStore((s) => s.select);
@@ -30,6 +32,11 @@ export function SymbolPicker({ allowAll = true, only }: { allowAll?: boolean; on
           {s.code} {s.name}
           {s.nxt ? ' [NXT]' : ''}
           {quotes[s.code] ? `  ${quoteLine(quotes[s.code])}` : ''}
+        </option>
+      ))}
+      {pending?.filter((s) => !only || only(s.code) || s.code === selected).map((s) => (
+        <option key={s.code} value={s.code} className="flat">
+          {`${s.code} ${s.name} (봇 시작 전)`.replace(/ +/g, ' ')}
         </option>
       ))}
     </select>

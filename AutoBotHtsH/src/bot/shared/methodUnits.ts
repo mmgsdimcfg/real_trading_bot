@@ -566,6 +566,13 @@ export function targetsInUse(t: MethodTargetState | undefined, botRunning: boole
   return { list: t.effective, from: 'stored' };
 }
 
+/** [2026-12-28] every code on a method's target list (union, sorted): what the symbol lists offer before the day's log names a symbol */
+export function targetCodesOf(targets: MethodTargets | undefined, botRunning: boolean | null): string[] {
+  const out = new Set<string>();
+  for (const m of Object.keys(TARGET_KEYS) as TargetMethod[]) for (const c of targetsInUse(targets?.[m], botRunning).list) out.add(c);
+  return [...out].sort();
+}
+
 /** what to store for a picked set: all watched symbols picked (or none) = no list. Codes outside `watched` that are kept stay. */
 export function targetListToStore(picked: Iterable<string>, watched: string[]): string[] {
   const set = new Set(picked);

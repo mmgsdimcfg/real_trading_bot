@@ -161,6 +161,7 @@ import { useVrmBoard } from '../components/VrmBoardCard';
 import { vrmBadge } from '../../../shared/vrm';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { SymbolPicker } from '../components/SymbolPicker';
+import { usePendingSymbols } from '../pendingSymbols';
 import { AutoView } from '../components/AutoView';
 import { condTitle, fmtInt, fmtKrw, pnlClass, sortedConds, tradeTip } from '../lib';
 import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
@@ -586,6 +587,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   }, [pastDay]);
   const usedTargets = pastDay && dayTargets?.date === pastDay ? dayTargets.targets : control.targets;
   const inMethod = useMemo(() => methodMembership(usedTargets, pastDay && dayTargets?.date === pastDay ? false : botRunningX), [usedTargets, pastDay, dayTargets, botRunningX]);
+  // [2026-12-28] before r003 starts the day's log names no symbol: the picker lists the targets
+  const pending = usePendingSymbols(usedTargets, pastDay && dayTargets?.date === pastDay ? false : botRunningX);
   // the bot's own word wins: its log said "rule 대상 종목 아님" ([TARGET] NOT_RULE_TARGET) for this symbol
   const ruleSaysNo = !!timeline && timeline.code === selected && timeline.events.some((e) => e.reason === 'NOT_RULE_TARGET');
   const members = useMemo(() => TRADE_STRATEGIES.filter((m) => inMethod(m, selected) && !(m === 'rule' && ruleSaysNo)), [inMethod, selected, ruleSaysNo]);
@@ -1251,7 +1254,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
         <aside className="tl-side">
           <section className="tl-sec">
             <div className="tl-sym">
-              <SymbolPicker allowAll={false} only={methodOnly} />
+              <SymbolPicker allowAll={false} only={methodOnly} pending={pending} />
               {sym?.nxt && <NxtMark />}
             </div>
             {selected && <PriceTag code={selected} detail />}
