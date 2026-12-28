@@ -2863,12 +2863,13 @@ class TurnScan:
             return True
         return False
 
-    def recheck_due(self) -> bool:
+    def recheck_due(self, within_s: float = 0.0) -> bool:
         """[2026-12-08] (review 20261208) a re-check is due now (read only: nothing is taken, expired or dropped). The VWAP fast
         lane asks it between its symbols and lets the main loop take the re-check first (12/08: a 24.3 s fast lane turned the
         15 s re-check into 33 - 37 s)"""
         now = self.clock()
-        return any(p[0] <= now <= p[1] for p in self.pending)
+        # [2026-12-29] within_s: also one that comes due that soon (_poll_side_held must not push it past its time)
+        return any(p[0] - timedelta(seconds=within_s) <= now <= p[1] for p in self.pending)
 
     def next(self):
         while True:
@@ -9448,6 +9449,8 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         if live_only:                             # [2026-12-29] _poll_side_held: no judgement on the account's old price
             return
         px, src = float(pos.get("current_price") or 0.0), "account"
+    if live_only and datetime.now().time() >= REGULAR_FORCE_EXIT:
+        return                                    # the quote came back after 15:20: the day's close decides
     avg = api.edge_cost(norm)
     priced = px > 0 and avg > 0
     if priced and nxt_px and not is_regular_session(now) and (src != "live" or _LAST_QUOTE_MKT.get(norm) == "J"):
@@ -11456,7 +11459,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             break
                         if _nxt_force_exit_pending(datetime.now(), liquidation_state, api):
                             break
-                        if not _scan.recheck_due():
+                        if not _scan.recheck_due(5.0):
                             _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] the lane takes ~20 s a minute: exits go on
                         if _scan.recheck_due():
                             vwap_fast_lane_defer(_VWAP_FAST_STATE, _fl_codes[_fi:], _fl_start,
@@ -11507,7 +11510,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 # [2026-12-08 Codex] right after a yield the due re-check is taken first (the flow waits come in the next step)
                 if api.buy_flow_waits and not _fl_yield:   # [2026-12-06] rule buys waiting for trade flow: every symbol step
                     _poll_flow_waits()
-                if not _fl_yield and not _scan.recheck_due():   # a rule re-check that is due goes first
+                if not _fl_yield and not _scan.recheck_due(5.0):   # a rule re-check that is due goes first
                     _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] (user) live side holdings: exit check every 10 s
                 # [2026-12-12] (user, Edge AI paper review 12/09-12/11) the watched paper positions' tp / sl between two symbol
                 # steps (KRX quote at most every r022 HELD_POLL_S per symbol, HELD_POLL_MAX per step) - before, only once a turn.

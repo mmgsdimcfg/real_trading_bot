@@ -287,6 +287,28 @@ class OpenGuardTest(unittest.TestCase):
             conns, logs, _f, _r = RunTest._run(self, krx_until_in=5, nxt_window=(-1, 1.2))
         self.assertEqual(len(conns), 1, logs)
 
+    def test_nxt_executions_do_not_hide_a_dead_krx_feed_in_the_session(self):
+        class _NxtOnly(_WS):
+            async def recv(self):
+                await asyncio.sleep(0.02)
+                return frame("H0NXCNT0", "000001", "100001", 1)
+        now = datetime.now()
+        real = RunTest._run
+
+        def run(krx_window):
+            with mock.patch.object(sys.modules[__name__], "_WS", _NxtOnly), mock.patch.object(g011, "open_guard", return_value=""), \
+                    mock.patch.object(g011, "nxt_idle_windows", return_value=[]), \
+                    mock.patch.object(g011, "IDLE_RECONNECT_SECONDS", 0.3), \
+                    mock.patch.object(g011, "SUB_ACK_TIMEOUT_SECONDS", 99):
+                orig = mock.patch.object
+
+                def patched(target, attr, *a, **k):         # RunTest._run switches the KRX window off: this test needs it
+                    return orig(target, attr, **{"return_value": krx_window}) if attr == "idle_check_window" else orig(target, attr, *a, **k)
+                with mock.patch.object(mock.patch, "object", patched):
+                    return real(self, krx_until_in=5, nxt_window=(-1, 1.2))[0]
+        self.assertGreater(len(run((now - timedelta(seconds=1), now + timedelta(seconds=60)))), 1)
+        self.assertEqual(len(run(None)), 1)
+
     def test_the_run_reconnects_on_the_guard(self):
         calls = []
 

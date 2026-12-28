@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import unittest
-from datetime import datetime, time as dt_time
+from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -125,6 +125,27 @@ class SideHeldPollTest(unittest.TestCase):
             self.assertEqual(so.call_count, 0)
             r003._edge_live_manage(self.api, "005930", "x", NOW)   # the turn: as before
             self.assertEqual(so.call_count, 1)
+
+    def test_a_quote_that_comes_back_after_1520_is_not_judged(self):
+        self.api._fills = _state(CODES[:1])
+        self.api.positions = {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 9_000.0}}
+        self.now = datetime.combine(NOW.date(), dt_time(15, 19, 59))
+
+        def slow(*_a):
+            self.now = datetime.combine(NOW.date(), dt_time(15, 20, 1))
+            return 9_000.0
+        with mock.patch.object(r003, "fetch_live_price", side_effect=slow), \
+                mock.patch.object(r003, "side_live_exits_off", return_value=False), \
+                mock.patch.object(self.api, "_refresh_bot_fills", return_value=True), \
+                mock.patch.object(self.api, "place_sell_order", return_value=True) as so:
+            self.assertEqual(self.poll(), 1)
+        self.assertEqual(so.call_count, 0)
+
+    def test_a_re_check_that_comes_due_soon_is_seen(self):
+        t = NOW
+        scan = r003.TurnScan.__new__(r003.TurnScan)
+        scan.clock, scan.pending = (lambda: t), [(t + timedelta(seconds=4), t + timedelta(seconds=34), "005930")]
+        self.assertEqual((scan.recheck_due(), scan.recheck_due(5.0), scan.recheck_due(3.0)), (False, True, False))
 
     def test_a_part_filled_buy_is_left_to_the_turn_unless_the_mode_is_all(self):
         self.api._fills = _state(CODES[:1])

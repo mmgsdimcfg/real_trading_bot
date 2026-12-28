@@ -603,10 +603,15 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
                             raise _Reconnect("PREOPEN fresh connection before the open" if guard == "preopen" else
                                              f"OPEN no KRX execution for {mono - last_krx:.0f}s after the open")
                         # [2026-12-29] the NXT windows count only while NXT codes are subscribed (40 KRX codes leave no slot)
-                        windows = idle_windows + (nxt_idle if any(tr == NXT_TR_ID for tr, _c in active) else [])
-                        if (any(lo <= now_dt < hi for lo, hi in windows)
-                                and mono - last_data >= IDLE_RECONNECT_SECONDS):
-                            raise _Reconnect(f"IDLE no execution for {mono - last_data:.0f}s")
+                        # and the KRX session counts KRX executions only
+                        silent = 0.0
+                        if any(lo <= now_dt < hi for lo, hi in idle_windows):
+                            silent = mono - last_krx
+                        elif (any(lo <= now_dt < hi for lo, hi in nxt_idle)
+                              and any(tr == NXT_TR_ID for tr, _c in active)):
+                            silent = mono - last_data
+                        if silent >= IDLE_RECONNECT_SECONDS:
+                            raise _Reconnect(f"IDLE no execution for {silent:.0f}s")
                         try:
                             raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
                         except asyncio.TimeoutError:
