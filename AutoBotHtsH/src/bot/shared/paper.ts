@@ -290,6 +290,49 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   limit_expired: '지정가 미체결 취소',
 };
 
+/** [2026-12-28] text of a server stage; r022 writes the 60-tick data problem as "no_tick:<reason>" */
+export function paperStageText(stage: string | undefined): string {
+  if (!stage) return '-';
+  const why = /^no_tick:(.+)$/.exec(stage)?.[1];
+  if (!why) return PAPER_STAGE_KO[stage] || stage;
+  if (why === 'no_nxt_tick') return 'NXT 60틱봉 없음 (장후 체결 부족 · 수신 끊김)';
+  const age = /^(?:nxt_)?bar_stale_(\d+)s$/.exec(why)?.[1];
+  if (age) return `새 60틱봉 없음 (마지막 봉 ${Number(age) >= 60 ? `${Math.floor(Number(age) / 60)}분` : `${age}초`} 전 - 체결 뜸함 · 수신 끊김)`;
+  return PAPER_STAGE_KO[why] || `60틱 데이터 없음 (${why})`;
+}
+
+/** [2026-12-28] a target the runner's status file does not list now (it keeps the symbols looked at in the last 10 minutes) */
+export interface UnseenTarget {
+  code: string;
+  name: string;
+  why: string;
+}
+
+/** the targets missing from the status rows + why, as far as the day's log tells */
+export function unseenTargets(
+  targets: string[],
+  seen: Iterable<string>,
+  symbols: { code: string; name: string; nxt?: boolean; position?: unknown; held?: unknown; holdSkipped?: boolean }[],
+  asof: number,
+): UnseenTarget[] {
+  const has = new Set(seen);
+  const by = new Map(symbols.map((s) => [s.code, s]));
+  const kst = new Date(asof + 9 * 3600_000);
+  const min = kst.getUTCHours() * 60 + kst.getUTCMinutes();
+  const regular = min >= 540 && min < 930;
+  return targets
+    .filter((c) => !has.has(c))
+    .map((code) => {
+      const s = by.get(code);
+      const why = s?.position || s?.held || s?.holdSkipped
+        ? '계좌 보유 종목 - 가상 매매 판정 안 함'
+        : !regular && s && s.nxt !== true
+          ? 'NXT 거래 종목 아님 - 정규장에만 판정'
+          : '최근 10분 판정 기록 없음';
+      return { code, name: s?.name || '', why };
+    });
+}
+
 export interface PaperStatusSymbol {
   code: string;
   name: string;

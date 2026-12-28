@@ -7,6 +7,7 @@ import asyncio
 import json
 import sys
 import tempfile
+import time
 import types
 import unittest
 from datetime import datetime, time as dt_time, timedelta
@@ -182,6 +183,61 @@ class RunTest(unittest.TestCase):
         self.assertEqual(files, ["000001.csv"])
         self.assertEqual([(m["tr"], m["type"]) for m in conns[0].sent], [("H0STCNT0", "1")])
         self.assertFalse(any("nxt_rows" in m or m.startswith("SUBSCRIBED") for m in logs), logs)
+
+
+class _DeadWS(_WS):
+    """Delivers for a few frames, then only PINGPONG (open connection, no executions)."""
+
+    async def recv(self):
+        if self.n >= 5:
+            await asyncio.sleep(0.02)
+            return json.dumps({"header": {"tr_id": "PINGPONG"}})
+        return await super().recv()
+
+
+class _SleepyWS(_WS):
+    """The PC sleeps once: the whole loop stands still."""
+
+    async def recv(self):
+        if self.n == 5:
+            time.sleep(0.4)
+        return await super().recv()
+
+
+class DeadFeedTest(unittest.TestCase):
+    """2026-12-28 16:06: the PC slept, the socket stayed open without executions until a restart by hand."""
+
+    def _run(self, ws, idle_from=-1.0):
+        now = datetime.now()
+        win = [(now + timedelta(seconds=idle_from), now + timedelta(seconds=30))]
+        with mock.patch.object(sys.modules[__name__], "_WS", ws), \
+                mock.patch.object(g011, "nxt_idle_windows", return_value=win), \
+                mock.patch.object(g011, "IDLE_RECONNECT_SECONDS", 0.3), \
+                mock.patch.object(g011, "STALL_RECONNECT_SECONDS", 0.25):
+            return RunTest._run(self, krx_until_in=-1, nxt_window=(-1, 1.5))
+
+    def test_idle_nxt_feed_reconnects(self):
+        conns, logs, _f, _r = self._run(_DeadWS)
+        self.assertGreater(len(conns), 1)
+        self.assertTrue(any("IDLE no execution" in m for m in logs), logs)
+
+    def test_no_idle_check_outside_the_windows(self):
+        conns, _logs, _f, _r = self._run(_DeadWS, idle_from=20)
+        self.assertEqual(len(conns), 1)
+
+    def test_live_feed_is_kept(self):
+        conns, _logs, _f, _r = self._run(_WS)
+        self.assertEqual(len(conns), 1)
+
+    def test_a_sleep_reconnects(self):
+        conns, logs, _f, _r = self._run(_SleepyWS, idle_from=20)
+        self.assertGreater(len(conns), 1)
+        self.assertTrue(any("STALL" in m for m in logs), logs)
+
+    def test_windows(self):
+        self.assertEqual(g011.nxt_idle_windows(DAY, (at(8), at(20))), [(at(8, 5), at(8, 48)), (at(15, 45), at(19, 58))])
+        self.assertEqual(g011.nxt_idle_windows(DAY, (at(15, 30), at(20))), [(at(15, 45), at(19, 58))])
+        self.assertEqual(g011.nxt_idle_windows(DAY, None), [])
 
 
 class WindowTest(unittest.TestCase):

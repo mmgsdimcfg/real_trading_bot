@@ -155,6 +155,8 @@ export interface SymbolSummary {
   /** sell condKey -> number of SELL TRIGGER / SELL HOLD lines */
   sellCounts: Record<string, number>;
   realizedKrw: number;
+  /** [2026-12-28] r003 skips the symbol as an account holding while rule trading is off ([HOLD SKIP] RULE_OFF): no method judges it */
+  holdSkipped?: boolean;
   evalCount: number;
   /** [2026-11-27] what the side strategies (Edge AI / VWAP) wrote about the symbol today, per strategy (shared/methodBoard) */
   side?: Partial<Record<'edge' | 'vwap', import('./methodBoard').SideSymSummary>>;

@@ -33,6 +33,12 @@ Run:
   --until defaults to the r014 calendar close + 1 min (15:31 normally, 16:31 on CSAT day); exits on a holiday.
 
 Update log:
+- [2026-12-28] type=fix owner=claude
+    summary: NXT 장전 / 장후에도 체결이 IDLE_RECONNECT_SECONDS(120초) 동안 하나도 없으면 재접속 (종전: 정규장 09:02~15:20 만). PC 절전
+      등으로 수신 루프가 STALL_RECONNECT_SECONDS(30초) 넘게 멈췄다 깨어나면 바로 재접속. 12-28 16:06 절전 뒤 끊긴 소켓을 연결된 것으로
+      알고 NXT 체결이 멈춘 문제 (12-08~12-24 정상 구간의 장후 무체결 간격은 최대 18초).
+    impact: collector (g011 재시작 후)
+    compatibility: backward-compatible
 - [2026-11-20] type=feat owner=claude
     summary: 사용자 요청(운용 시간 설정 - 정규장만 / 프리·애프터 포함) - NXT 체결 수집은 r001 ENABLE_NXT_SESSION 도 켜져 있을 때만
       (TICK_COLLECT_NXT 와 함께). 정규장만이면 KRX 체결만 기록한다.
@@ -166,6 +172,9 @@ MAX_ACK_RECONNECTS = 3              # consecutive ACK-loss reconnects; afterward
 IDLE_RECONNECT_SECONDS = 120.0      # no execution for ANY code during continuous trading -> reconnect
 IDLE_OPEN_GRACE_MINUTES = 2         # idle check starts open+2m ...
 IDLE_CLOSE_AUCTION_MINUTES = 10     # ... and stops at close-10m (closing call auction prints only at the close)
+NXT_IDLE_START_GRACE_MINUTES = 5    # NXT: the check starts this long after a session's first prints (08:00 / 15:40) ...
+NXT_IDLE_END_MINUTES = 2            # ... and stops this long before its end (08:50 / 20:00)
+STALL_RECONNECT_SECONDS = 30.0      # the receive loop (<= 5 s a turn) stood still this long = the PC slept -> reconnect
 MAX_BACKOFF_SECONDS = 60.0
 
 
@@ -206,6 +215,19 @@ def idle_check_window(day: datetime) -> tuple[datetime, datetime] | None:
     start = datetime.combine(day.date(), hours[0]) + timedelta(minutes=IDLE_OPEN_GRACE_MINUTES)
     end = datetime.combine(day.date(), hours[1]) - timedelta(minutes=IDLE_CLOSE_AUCTION_MINUTES)
     return start, end
+
+
+def nxt_idle_windows(day: datetime, nxt_window: tuple[datetime, datetime] | None) -> list[tuple[datetime, datetime]]:
+    """[2026-12-28] [start, end) of the NXT pre / after-market in which a feed with zero executions is considered dead."""
+    if nxt_window is None:
+        return []
+    out = []
+    for lo, hi in ((dt_time(8, 0), dt_time(8, 50)), (dt_time(15, 40), dt_time(20, 0))):
+        start = max(datetime.combine(day.date(), lo), nxt_window[0]) + timedelta(minutes=NXT_IDLE_START_GRACE_MINUTES)
+        end = min(datetime.combine(day.date(), hi), nxt_window[1]) - timedelta(minutes=NXT_IDLE_END_MINUTES)
+        if start < end:
+            out.append((start, end))
+    return out
 
 
 VENUE = "KRX"   # H0STCNT0 = KRX executions only (NXT would be H0NXCNT0, unified H0UNCNT0)
@@ -466,7 +488,10 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
 
     if not isinstance(ka.requests, _RequestsWithTimeout):
         ka.requests = _RequestsWithTimeout(ka.requests)
-    idle_window = idle_check_window(datetime.now())
+    krx_idle = idle_check_window(datetime.now())
+    idle_windows = [(lo, min(hi, until)) for lo, hi in ([krx_idle] if krx_idle else [])]
+    if nxt_codes:
+        idle_windows += nxt_idle_windows(datetime.now(), nxt_window)
     writer = TickWriter(out_dir)
     nxt_writer = TickWriter(out_dir / NXT_SUBDIR) if nxt_codes else None
     backoff = 1.0
@@ -523,8 +548,12 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
                     ack_checked = False
                     got_data = False
                     connected_at = last_data = last_flush = time.monotonic()
+                    last_turn = time.time()   # wall clock: it goes on while the PC sleeps
                     while not stop.is_set() and datetime.now() < end_all:
                         mono = time.monotonic()
+                        stalled, last_turn = time.time() - last_turn, time.time()
+                        if stalled >= STALL_RECONNECT_SECONDS:
+                            raise _Reconnect(f"STALL receive loop stood still for {stalled:.0f}s (PC sleep?)")
                         if nxt_codes and mono - last_sync >= SUBSCRIPTION_SYNC_SECONDS:
                             last_sync = mono
                             await sync_subscriptions()
@@ -542,7 +571,7 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
                             else:
                                 ack_reconnects = 0
                         now_dt = datetime.now()
-                        if (idle_window is not None and idle_window[0] <= now_dt < idle_window[1] and now_dt < until
+                        if (any(lo <= now_dt < hi for lo, hi in idle_windows)
                                 and mono - last_data >= IDLE_RECONNECT_SECONDS):
                             raise _Reconnect(f"IDLE no execution for {mono - last_data:.0f}s")
                         try:

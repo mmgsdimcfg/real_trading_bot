@@ -71,13 +71,15 @@ import { NxtTag } from '../components/NxtTag';
 import { fmtInt, fmtKrw, fmtPct, pnlClass } from '../lib';
 import { feeLabel, pnlKrw as calcPnlKrw, pnlPct as calcPnlPct } from '../../../shared/fees';
 import { fmtKstTime } from '../../../shared/time';
-import { rulePaperModeLine } from '../../../shared/strategy';
+import { botRunningOf, rulePaperModeLine } from '../../../shared/strategy';
+import { targetsInUse } from '../../../shared/methodUnits';
 import {
   PAPER_EXIT_KO,
   trailRuleText,
   PAPER_GROUP_KO,
   PAPER_SESSION_KO,
-  PAPER_STAGE_KO,
+  paperStageText,
+  unseenTargets,
   paperAsOf,
   paperEval,
   paperOpenPx,
@@ -725,6 +727,15 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
   }, [allTrades, grp, edgeOn, edgeTrace]);
   const groupCount = (g: PaperGroup) => allTrades.filter((t) => t.group === g).length;
   const stRows = useMemo(() => sortStatusRows((pst?.symbols || []).filter((x) => grp === 'all' || x.group === grp)), [pst, grp]);
+  // [2026-12-28] (user: 대상 40종목인데 12종목만 보임) the method's other targets below them, with the reason (today only)
+  const control = useStore((s) => s.control);
+  const unseen = useMemo(
+    () =>
+      pst && status.live && grp !== 'collector'
+        ? unseenTargets(targetsInUse(control.targets?.[book === 'vwap' ? 'vwap' : 'edge'], botRunningOf(control)).list, pst.symbols.map((x) => x.code), snap?.symbols || [], pst.asof)
+        : [],
+    [pst, status.live, grp, control, book, snap],
+  );
   /** [2026-11-20] per code: the open virtual buy, else the last closed one of the day */
   const tradeOf = useMemo(() => {
     const m = new Map<string, { open?: PaperTrade; last?: PaperTrade }>();
@@ -893,7 +904,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
         <div className="seg" role="tablist" aria-label="가상 매매 구역">
           {(
             [
-              ['targets', `가상 매매 대상 (${stRows.length})`],
+              ['targets', `가상 매매 대상 (${stRows.length + unseen.length})`],
               ['open', `가상 보유 (${open.length})`],
               ['closed', `청산 내역 (${closed.length})`],
             ] as const
@@ -908,7 +919,8 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
       {sec === 'targets' && (
         <>
       <h4>
-        가상 매매 대상 ({stRows.length})
+        가상 매매 대상 ({stRows.length + unseen.length})
+        {unseen.length > 0 && <span className="muted small"> · 지금 판정 중 {stRows.length}</span>}
         {pst && <span className="muted small"> · {fmtKstTime(pst.asof)} 기준{stale ? ' (오래됨 - 봇이 멈췄거나 정규장 밖)' : ''}</span>}
       </h4>
       {pst ? (
@@ -1047,7 +1059,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
                 </td>
                 <td className="num mono">{x.bar || '-'}</td>
                 <td className="num">{x.bars || '-'}</td>
-                <td>{x.position ? '가상 보유 중' : PAPER_STAGE_KO[x.stage || ''] || x.stage || '-'}</td>
+                <td>{x.position ? '가상 보유 중' : paperStageText(x.stage)}</td>
                 {(() => {
                   // [2026-12-08] (user 2026-12-08) VWAP book: no probability of its own - the Edge AI one of the symbol's last
                   // VWAP signal bar (limit wait / held), marked "E"
@@ -1069,7 +1081,31 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
               </ColTr>
               );
             })}
-            {!stRows.length && (
+            {unseen.map((x) => {
+              const last = tradeOf.get(x.code)?.last;
+              const pct = last?.netPct;
+              return (
+                <ColTr cols={paperSymCols} key={x.code} onClick={() => go(x.code)} onDoubleClick={() => showCode(x.code)} title={DBL_TIP}>
+                  <td className="muted">
+                    {x.code} {x.name} <NxtTag code={x.code} />
+                  </td>
+                  <td className="muted">{PAPER_GROUP_KO.watch}</td>
+                  <td className="num muted">{quotes[x.code] ? fmtInt(quotes[x.code].price) : '-'}</td>
+                  <td className="num">{last?.entry ? fmtInt(last.entry) : '-'}</td>
+                  {BuySize({ entry: last?.entry, budget: orderKrw })}
+                  <td className={`num ${pnlClass(pct)}`}>{pct !== undefined ? `${fmtPct(pct)} 청산` : '-'}</td>
+                  <td className={`num ${pnlClass(pct)}`} title={krwTip}>
+                    {fmtKrw(last ? paperKrw(last.entry, orderKrw, { netPct: last.netPct ?? 0 }) : undefined)}
+                  </td>
+                  <td className="num">-</td>
+                  <td className="num">-</td>
+                  <td className="muted">{x.why}</td>
+                  <td className="num">-</td>
+                  <td className="num">-</td>
+                </ColTr>
+              );
+            })}
+            {!stRows.length && !unseen.length && (
               <ColTr cols={paperSymCols}>
                 <td colSpan={13} className="muted center">
                   {stRes && !stRes.ok

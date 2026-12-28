@@ -92,6 +92,8 @@ interface SymState {
   prevWatch?: WatchState;
   carriedTs?: number;
   unmanagedTs?: number;
+  /** [2026-12-28] last "[HOLD SKIP] ... RULE_OFF / RULE_NXT_OFF" (every 10 minutes): an account holding every method's judging skips */
+  ruleOffTs?: number;
   /** [2026-11-13] last "[HOLD SKIP] ... NOT_BOT_POSITION": bought by hand today, the bot leaves it alone (AUTO_SELL_SCOPE=bot_only) */
   manualTs?: number;
   /** [2026-11-13] the account no longer holds the symbol although the trade log has no sell for it (sold by hand): time of the
@@ -287,6 +289,7 @@ export class DayEngine {
 
     if (p.tag === 'HOLD SKIP' && p.rest.trim().startsWith('NOT_TODAY_BUY_POSITION')) s.carriedTs = p.ts;
     if (p.tag === 'HOLD SKIP' && p.rest.trim().startsWith('NOT_BOT_POSITION')) s.manualTs = p.ts;
+    if (p.tag === 'HOLD SKIP' && /^RULE_(NXT_)?OFF\b/.test(p.rest.trim())) s.ruleOffTs = p.ts;
     // outside the symbol's session r003 logs [SKIP] can_trade_code_now=False instead of HOLD SKIP (a carried holding that is
     // not NXT-tradeable, after the regular close) - the holding is still there, so keep it fresh
     if (p.tag === 'SKIP' && p.rest.includes('can_trade_code_now=False')) {
@@ -661,6 +664,7 @@ export class DayEngine {
           : s.unmanagedTs !== undefined && now - s.unmanagedTs <= UNMANAGED_FRESH_MS
             ? 'unmanaged'
             : undefined;
+      sum.holdSkipped = s.ruleOffTs !== undefined && now - s.ruleOffTs <= UNMANAGED_FRESH_MS ? true : undefined;
       // taken off the watchlist before anything happened to it: not a symbol of the day
       if (sum.watch === 'removed' && !s.timeline.length && !s.side.length && !traded.has(code) && !sum.held) continue;
       symbols.push(sum);
