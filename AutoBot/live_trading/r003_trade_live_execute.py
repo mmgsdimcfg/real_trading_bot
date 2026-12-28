@@ -9343,30 +9343,42 @@ def _edge_note(api: TradingAPI, code: str, key: str, msg: str, every_s: float = 
         log(msg)
 
 
+def _side_buy_open_stop_only(api: TradingAPI, code: str) -> bool:
+    """[2026-12-29] a buy order of the symbol is not finished and its sell mode is not "all" (_edge_live_manage stop_only sells
+    without cancelling the rest of the buy) - left to the turn, as before"""
+    pending = api.pending_orders.get(code) or {}
+    side = r023.side_of(getattr(api, "_fills", None), code) or str(pending.get("strategy") or "") or r023.EDGE
+    is_open = pending.get("side") == "buy" or code in r023.edge_open_buy_codes(getattr(api, "_fills", None))
+    return is_open and _side_sell_mode(side) != "all"
+
+
 def _poll_side_held(api: TradingAPI, watch_map: dict, nxt_map: dict, every_s: float | None = None) -> int:
     """[2026-12-29] (user) between two symbols of a turn: the side-strategy holding (Edge AI / VWAP live) that waited longest gets
     its exit judgement once SIDE_HELD_POLL_SECONDS passed since the last one. At most one per call. The judgement and the order
     are _edge_live_manage itself, called in r003's own thread like the turn does (a sell that is out returns at once there), so no
     second exit rule and no second order path. Regular session only; the turn keeps the NXT sessions and the day's close.
-    A slow answer (broker / network trouble) spaces the next look out to 5x its own time. Returns 1 when one was judged."""
+    Only on a price just received (live_only: the account's older price is left to the turn), and not while a buy is still open
+    unless the sell mode is "all" (only that path cancels the rest of the buy first). A slow answer (broker / network trouble) spaces the next look out to 5x its own time. Returns 1 when one was judged."""
     every = float(SIDE_HELD_POLL_SECONDS if every_s is None else every_s)
     if not every > 0 or getattr(api, "stopping", False):   # NaN too
         return 0
     now = datetime.now()
-    if not is_regular_session(now) or is_regular_call_auction(now):
+    if not is_regular_session(now) or is_regular_call_auction(now) or now.time() >= REGULAR_FORCE_EXIT:
         return 0
     last = api.__dict__.setdefault("_side_managed_at", {})
     mono = time.monotonic()
     if mono < api.__dict__.get("_side_poll_wait", 0.0):
         return 0
-    due = sorted((last.get(c, 0.0), c) for c in api.edge_codes() if c not in last or mono - last[c] >= every)
+    due = sorted((last.get(c, 0.0), c) for c in api.edge_codes()
+                 if (c not in last or mono - last[c] >= every) and not _side_buy_open_stop_only(api, c))
     if not due:
         return 0
     code = due[0][1]
     name = watch_map.get(code) or _SYMBOL_NAME_MAP.get(code) or code
     last[code] = mono                             # also when the call fails: never the same symbol at every step
     try:
-        _edge_live_manage(api, code, name, now, nxt_map[code] if code in nxt_map else is_nxt_tradeable(code))
+        _edge_live_manage(api, code, name, now, nxt_map[code] if code in nxt_map else is_nxt_tradeable(code),
+                          live_only=True)
     except Exception as exc:
         log(f"  [EDGE LIVE   ] {_symbol_log_label(code, name)} held poll error: {exc}")
     end = time.monotonic()
@@ -9375,7 +9387,8 @@ def _poll_side_held(api: TradingAPI, watch_map: dict, nxt_map: dict, every_s: fl
     return 1
 
 
-def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_tradeable: bool = False) -> None:
+def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_tradeable: bool = False,
+                      live_only: bool = False) -> None:
     """[2026-11-25] Everything r003 does with a symbol the edge strategy holds or is buying - the rule paths never see it.
     Exits use the current price only (no watchlist, no 3-minute bars, no "bought today"): stop loss / take profit / time limit
     (r006 edge_exit_values) and the 15:20 close, which is tried every turn until nothing is left. Quantity = the edge book's
@@ -9432,6 +9445,8 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     except Exception as exc:
         log(f"{_sp.tag} {label} | 현재가 조회 오류: {exc}")
     if px is None or px <= 0:
+        if live_only:                             # [2026-12-29] _poll_side_held: no judgement on the account's old price
+            return
         px, src = float(pos.get("current_price") or 0.0), "account"
     avg = api.edge_cost(norm)
     priced = px > 0 and avg > 0
@@ -11441,13 +11456,14 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             break
                         if _nxt_force_exit_pending(datetime.now(), liquidation_state, api):
                             break
+                        if not _scan.recheck_due():
+                            _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] the lane takes ~20 s a minute: exits go on
                         if _scan.recheck_due():
                             vwap_fast_lane_defer(_VWAP_FAST_STATE, _fl_codes[_fi:], _fl_start,
                                                  _fl_used + (datetime.now() - _fl_chunk).total_seconds())
                             log(f"  [VWAP FAST   ] 규칙 재확인 먼저 - 남은 {len(_fl_codes) - _fi}종목은 이어서 판정")
                             _fl_yield = True
                             break
-                        _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] the lane takes ~20 s a minute: exits go on
                         _fpos = api.get_open_positions().get(_fc)
                         if ((_fpos is not None and int(_fpos.get("quantity", 0) or 0) > 0) or api.has_pending_order(_fc)
                                 or api.has_buy_exposure(_fc)):
@@ -11491,7 +11507,8 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 # [2026-12-08 Codex] right after a yield the due re-check is taken first (the flow waits come in the next step)
                 if api.buy_flow_waits and not _fl_yield:   # [2026-12-06] rule buys waiting for trade flow: every symbol step
                     _poll_flow_waits()
-                _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] (user) live side holdings: exit check every 10 s
+                if not _fl_yield and not _scan.recheck_due():   # a rule re-check that is due goes first
+                    _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] (user) live side holdings: exit check every 10 s
                 # [2026-12-12] (user, Edge AI paper review 12/09-12/11) the watched paper positions' tp / sl between two symbol
                 # steps (KRX quote at most every r022 HELD_POLL_S per symbol, HELD_POLL_MAX per step) - before, only once a turn.
                 # [2026-12-12 Codex review] never while a rule re-check waits (a slow paper quote must not push it past its deadline)

@@ -52,7 +52,7 @@ class SideHeldPollTest(unittest.TestCase):
 
     def seen(self, steps, dt=2.0, **kw):
         out = []
-        with mock.patch.object(r003, "_edge_live_manage", side_effect=lambda _a, c, *_x: out.append((self.mono, c))):
+        with mock.patch.object(r003, "_edge_live_manage", side_effect=lambda _a, c, *_x, **_k: out.append((self.mono, c))):
             for _ in range(steps):
                 self.poll(**kw)
                 self.mono += dt
@@ -77,7 +77,7 @@ class SideHeldPollTest(unittest.TestCase):
     def test_off_outside_the_session_stopping_and_nothing_held(self):
         for v in (0, -1, float("nan")):
             self.assertEqual(self.seen(3, every_s=v), [])
-        for t in (dt_time(8, 30), dt_time(15, 20, 5), dt_time(16, 0)):
+        for t in (dt_time(8, 30), dt_time(15, 20), dt_time(15, 30), dt_time(16, 0)):
             self.now = datetime.combine(NOW.date(), t)
             self.assertEqual(self.seen(2), [], t)
         self.now = NOW
@@ -113,10 +113,31 @@ class SideHeldPollTest(unittest.TestCase):
         self.assertEqual(so.call_count, 1)
         self.assertEqual(so.call_args.args[1], 10)
 
+    def test_no_judgement_on_the_accounts_old_price(self):
+        self.api._fills = _state(CODES[:1])
+        self.api.positions = {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 9_000.0}}
+        with mock.patch.object(r003, "fetch_live_price", return_value=None), mock.patch.object(r003, "log"), \
+                mock.patch.object(r003, "side_live_exits_off", return_value=False), \
+                mock.patch.object(self.api, "_refresh_bot_fills", return_value=True), \
+                mock.patch.object(self.api, "_save_fills"), \
+                mock.patch.object(self.api, "place_sell_order", return_value=True) as so:
+            self.poll()
+            self.assertEqual(so.call_count, 0)
+            r003._edge_live_manage(self.api, "005930", "x", NOW)   # the turn: as before
+            self.assertEqual(so.call_count, 1)
+
+    def test_a_part_filled_buy_is_left_to_the_turn_unless_the_mode_is_all(self):
+        self.api._fills = _state(CODES[:1])
+        self.api.pending_orders = {"005930": {"side": "buy", "quantity": 5, "strategy": r023.VWAP}}
+        with mock.patch.object(r003, "_side_sell_mode", return_value="stop_only"):
+            self.assertEqual(self.seen(2), [])
+        with mock.patch.object(r003, "_side_sell_mode", return_value="all"):
+            self.assertEqual(len(self.seen(2)), 1)
+
     def test_an_error_or_a_slow_broker_does_not_hold_the_loop(self):
         n = []
 
-        def bad(*_a):
+        def bad(*_a, **_k):
             n.append(self.mono)
             self.mono += 4.0
             raise RuntimeError("timeout")

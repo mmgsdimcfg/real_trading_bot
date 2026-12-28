@@ -225,17 +225,18 @@ def idle_check_window(day: datetime) -> tuple[datetime, datetime] | None:
     return start, end
 
 
-def open_guard(now: datetime, krx_open: datetime | None, silent_s: float, refreshed: bool) -> str:
+def open_guard(now: datetime, krx_open: datetime | None, silent_s: float, krx_silent_s: float, refreshed: bool) -> str:
     """[2026-12-29] "preopen" / "open" = reconnect now, "" = keep. The KRX feed is silent 08:40 - 09:00 on a normal day too, so a
     connection that died there cannot be told from a live one: it is made anew once, PREOPEN_REFRESH_SECONDS before the open
-    (only when nothing came for IDLE_RECONNECT_SECONDS). After the open OPEN_SILENT_SECONDS without any execution is dead."""
+    (only when nothing came for IDLE_RECONNECT_SECONDS). After the open OPEN_SILENT_SECONDS without a KRX execution is dead
+    (NXT executions on the same connection do not count)."""
     if krx_open is None:
         return ""
     to_open = (krx_open - now).total_seconds()
     if (not refreshed and PREOPEN_REFRESH_SECONDS - 60.0 < to_open <= PREOPEN_REFRESH_SECONDS
             and silent_s >= IDLE_RECONNECT_SECONDS):
         return "preopen"
-    if OPEN_SILENT_SECONDS <= -to_open < IDLE_OPEN_GRACE_MINUTES * 60.0 and silent_s >= OPEN_SILENT_SECONDS:
+    if OPEN_SILENT_SECONDS <= -to_open < IDLE_OPEN_GRACE_MINUTES * 60.0 and krx_silent_s >= OPEN_SILENT_SECONDS:
         return "open"
     return ""
 
@@ -571,7 +572,7 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
                     sub_reported = False
                     ack_checked = False
                     got_data = False
-                    connected_at = last_data = last_flush = time.monotonic()
+                    connected_at = last_data = last_krx = last_flush = time.monotonic()
                     last_turn = time.time()   # wall clock: it goes on while the PC sleeps
                     while not stop.is_set() and datetime.now() < end_all:
                         mono = time.monotonic()
@@ -595,12 +596,12 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
                             else:
                                 ack_reconnects = 0
                         now_dt = datetime.now()
-                        guard = open_guard(now_dt, open_at, mono - last_data, preopen_done)
+                        guard = open_guard(now_dt, open_at, mono - last_data, mono - last_krx, preopen_done)
                         if guard:
                             preopen_done = True
                             backoff = 1.0
                             raise _Reconnect("PREOPEN fresh connection before the open" if guard == "preopen" else
-                                             f"OPEN no execution for {mono - last_data:.0f}s after the open")
+                                             f"OPEN no KRX execution for {mono - last_krx:.0f}s after the open")
                         # [2026-12-29] the NXT windows count only while NXT codes are subscribed (40 KRX codes leave no slot)
                         windows = idle_windows + (nxt_idle if any(tr == NXT_TR_ID for tr, _c in active) else [])
                         if (any(lo <= now_dt < hi for lo, hi in windows)
@@ -645,6 +646,8 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
                             continue
                         if recs:
                             last_data = time.monotonic()
+                            if any(rec["venue"] == VENUE for rec in recs):
+                                last_krx = last_data
                             if not got_data:
                                 got_data = True
                                 backoff = 1.0  # reset only once the feed really delivers (not on a bare connect)

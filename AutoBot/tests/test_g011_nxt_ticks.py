@@ -254,8 +254,9 @@ class _KrxOnlyWS(_WS):
 class OpenGuardTest(unittest.TestCase):
     """2026-12-28: a socket that died before the open was noticed at 09:02:03 - the first two minutes were lost."""
 
-    def g(self, h, m, s, silent, done=False):
-        return g011.open_guard(datetime(2026, 12, 28, h, m, s), datetime(2026, 12, 28, 9, 0), silent, done)
+    def g(self, h, m, s, silent, done=False, krx=None):
+        return g011.open_guard(datetime(2026, 12, 28, h, m, s), datetime(2026, 12, 28, 9, 0), silent,
+                               silent if krx is None else krx, done)
 
     def test_one_fresh_connection_before_the_open(self):
         self.assertEqual(self.g(8, 56, 59, 900), "")
@@ -270,7 +271,9 @@ class OpenGuardTest(unittest.TestCase):
         self.assertEqual(self.g(9, 0, 40, 5), "")                  # executions arrive
         self.assertEqual(self.g(9, 0, 50, 15), "")                 # just reconnected: gets its own 30 s
         self.assertEqual(self.g(9, 2, 0, 200), "")                 # the normal idle check from here
-        self.assertEqual(g011.open_guard(datetime(2026, 12, 28, 9, 1), None, 999, False), "")
+        self.assertEqual(g011.open_guard(datetime(2026, 12, 28, 9, 1), None, 999, 999, False), "")
+        self.assertEqual(self.g(9, 0, 40, 1, krx=200), "open")     # NXT executions do not hide a dead KRX feed
+        self.assertEqual(self.g(8, 57, 5, 1, krx=900), "")         # before the open NXT executions show the connection lives
 
     def test_nxt_idle_check_needs_an_nxt_subscription(self):
         now = datetime.now()
@@ -287,7 +290,7 @@ class OpenGuardTest(unittest.TestCase):
     def test_the_run_reconnects_on_the_guard(self):
         calls = []
 
-        def guard(now, open_at, silent, done):
+        def guard(now, open_at, silent, krx_silent, done):
             calls.append(done)
             return "" if done else "preopen"
         with mock.patch.object(g011, "open_guard", side_effect=guard):
