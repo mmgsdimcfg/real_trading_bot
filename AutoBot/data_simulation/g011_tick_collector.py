@@ -33,6 +33,12 @@ Run:
   --until defaults to the r014 calendar close + 1 min (15:31 normally, 16:31 on CSAT day); exits on a holiday.
 
 Update log:
+- [2026-12-29] type=fix owner=claude
+    summary: 개장 직전 끊김 보완 - (1) 개장 3분 전에 체결이 2분 넘게 없었으면 연결을 한 번 새로 맺는다, (2) 개장 뒤 30초 동안 체결이 하나도
+      없으면 바로 재접속 (종전 2분). 12-28 에 개장 전 끊긴 소켓을 09:02 에야 알아채 첫 2분이 비고 오전 Edge AI 판정이 막혔다.
+      (3) NXT 무체결 검사는 NXT 종목을 실제로 구독 중일 때만 (12-28 수정이 KRX 40종목만 구독한 장전에도 2분마다 재접속시키는 문제).
+    impact: collector (g011 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-28] type=fix owner=claude
     summary: NXT 장전 / 장후에도 체결이 IDLE_RECONNECT_SECONDS(120초) 동안 하나도 없으면 재접속 (종전: 정규장 09:02~15:20 만). PC 절전
       등으로 수신 루프가 STALL_RECONNECT_SECONDS(30초) 넘게 멈췄다 깨어나면 바로 재접속. 12-28 16:06 절전 뒤 끊긴 소켓을 연결된 것으로
@@ -174,6 +180,8 @@ IDLE_OPEN_GRACE_MINUTES = 2         # idle check starts open+2m ...
 IDLE_CLOSE_AUCTION_MINUTES = 10     # ... and stops at close-10m (closing call auction prints only at the close)
 NXT_IDLE_START_GRACE_MINUTES = 5    # NXT: the check starts this long after a session's first prints (08:00 / 15:40) ...
 NXT_IDLE_END_MINUTES = 2            # ... and stops this long before its end (08:50 / 20:00)
+PREOPEN_REFRESH_SECONDS = 180.0     # [2026-12-29] this long before the open: a silent connection is made anew, once
+OPEN_SILENT_SECONDS = 30.0          # [2026-12-29] no execution at all this long after the open (normally 1 ~ 3 s) -> reconnect
 STALL_RECONNECT_SECONDS = 30.0      # the receive loop (<= 5 s a turn) stood still this long = the PC slept -> reconnect
 MAX_BACKOFF_SECONDS = 60.0
 
@@ -215,6 +223,21 @@ def idle_check_window(day: datetime) -> tuple[datetime, datetime] | None:
     start = datetime.combine(day.date(), hours[0]) + timedelta(minutes=IDLE_OPEN_GRACE_MINUTES)
     end = datetime.combine(day.date(), hours[1]) - timedelta(minutes=IDLE_CLOSE_AUCTION_MINUTES)
     return start, end
+
+
+def open_guard(now: datetime, krx_open: datetime | None, silent_s: float, refreshed: bool) -> str:
+    """[2026-12-29] "preopen" / "open" = reconnect now, "" = keep. The KRX feed is silent 08:40 - 09:00 on a normal day too, so a
+    connection that died there cannot be told from a live one: it is made anew once, PREOPEN_REFRESH_SECONDS before the open
+    (only when nothing came for IDLE_RECONNECT_SECONDS). After the open OPEN_SILENT_SECONDS without any execution is dead."""
+    if krx_open is None:
+        return ""
+    to_open = (krx_open - now).total_seconds()
+    if (not refreshed and PREOPEN_REFRESH_SECONDS - 60.0 < to_open <= PREOPEN_REFRESH_SECONDS
+            and silent_s >= IDLE_RECONNECT_SECONDS):
+        return "preopen"
+    if OPEN_SILENT_SECONDS <= -to_open < IDLE_OPEN_GRACE_MINUTES * 60.0 and silent_s >= OPEN_SILENT_SECONDS:
+        return "open"
+    return ""
 
 
 def nxt_idle_windows(day: datetime, nxt_window: tuple[datetime, datetime] | None) -> list[tuple[datetime, datetime]]:
@@ -490,8 +513,9 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
         ka.requests = _RequestsWithTimeout(ka.requests)
     krx_idle = idle_check_window(datetime.now())
     idle_windows = [(lo, min(hi, until)) for lo, hi in ([krx_idle] if krx_idle else [])]
-    if nxt_codes:
-        idle_windows += nxt_idle_windows(datetime.now(), nxt_window)
+    nxt_idle = nxt_idle_windows(datetime.now(), nxt_window) if nxt_codes else []
+    preopen_done = False
+    open_at = datetime.combine(datetime.now().date(), session_hours_today[0]) if codes and session_hours_today else None
     writer = TickWriter(out_dir)
     nxt_writer = TickWriter(out_dir / NXT_SUBDIR) if nxt_codes else None
     backoff = 1.0
@@ -571,7 +595,15 @@ async def run_collector(codes: list[str], until: datetime, out_dir: Path, log, n
                             else:
                                 ack_reconnects = 0
                         now_dt = datetime.now()
-                        if (any(lo <= now_dt < hi for lo, hi in idle_windows)
+                        guard = open_guard(now_dt, open_at, mono - last_data, preopen_done)
+                        if guard:
+                            preopen_done = True
+                            backoff = 1.0
+                            raise _Reconnect("PREOPEN fresh connection before the open" if guard == "preopen" else
+                                             f"OPEN no execution for {mono - last_data:.0f}s after the open")
+                        # [2026-12-29] the NXT windows count only while NXT codes are subscribed (40 KRX codes leave no slot)
+                        windows = idle_windows + (nxt_idle if any(tr == NXT_TR_ID for tr, _c in active) else [])
+                        if (any(lo <= now_dt < hi for lo, hi in windows)
                                 and mono - last_data >= IDLE_RECONNECT_SECONDS):
                             raise _Reconnect(f"IDLE no execution for {mono - last_data:.0f}s")
                         try:

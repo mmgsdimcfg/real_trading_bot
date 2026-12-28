@@ -240,6 +240,62 @@ class DeadFeedTest(unittest.TestCase):
         self.assertEqual(g011.nxt_idle_windows(DAY, None), [])
 
 
+class _KrxOnlyWS(_WS):
+    """40 KRX codes and no NXT code: a live connection with nothing to print before the open."""
+
+    async def recv(self):
+        await asyncio.sleep(0.02)
+        self.n += 1
+        if self.n == 1:
+            return json.dumps({"header": {"tr_id": "H0STCNT0", "tr_key": "000001"}, "body": {"rt_cd": "0", "msg1": "SUBSCRIBE SUCCESS"}})
+        return json.dumps({"header": {"tr_id": "PINGPONG"}})
+
+
+class OpenGuardTest(unittest.TestCase):
+    """2026-12-28: a socket that died before the open was noticed at 09:02:03 - the first two minutes were lost."""
+
+    def g(self, h, m, s, silent, done=False):
+        return g011.open_guard(datetime(2026, 12, 28, h, m, s), datetime(2026, 12, 28, 9, 0), silent, done)
+
+    def test_one_fresh_connection_before_the_open(self):
+        self.assertEqual(self.g(8, 56, 59, 900), "")
+        self.assertEqual(self.g(8, 57, 0, 900), "preopen")
+        self.assertEqual(self.g(8, 57, 5, 900, done=True), "")
+        self.assertEqual(self.g(8, 57, 5, 20), "")                 # just connected / receiving
+        self.assertEqual(self.g(8, 58, 30, 900), "")               # too close to the open: left alone
+
+    def test_a_silent_open_reconnects_after_30_seconds(self):
+        self.assertEqual(self.g(9, 0, 29, 200), "")
+        self.assertEqual(self.g(9, 0, 30, 200, done=True), "open")
+        self.assertEqual(self.g(9, 0, 40, 5), "")                  # executions arrive
+        self.assertEqual(self.g(9, 0, 50, 15), "")                 # just reconnected: gets its own 30 s
+        self.assertEqual(self.g(9, 2, 0, 200), "")                 # the normal idle check from here
+        self.assertEqual(g011.open_guard(datetime(2026, 12, 28, 9, 1), None, 999, False), "")
+
+    def test_nxt_idle_check_needs_an_nxt_subscription(self):
+        now = datetime.now()
+        win = [(now - timedelta(seconds=1), now + timedelta(seconds=30))]
+        with mock.patch.object(sys.modules[__name__], "_WS", _KrxOnlyWS), \
+                mock.patch.object(g011, "nxt_idle_windows", return_value=win), \
+                mock.patch.object(g011, "open_guard", return_value=""), \
+                mock.patch.object(g011, "MAX_SUBSCRIPTIONS", 1), \
+                mock.patch.object(g011.subscription_plan, "__defaults__", (1,) + g011.subscription_plan.__defaults__[1:]), \
+                mock.patch.object(g011, "IDLE_RECONNECT_SECONDS", 0.3):
+            conns, logs, _f, _r = RunTest._run(self, krx_until_in=5, nxt_window=(-1, 1.2))
+        self.assertEqual(len(conns), 1, logs)
+
+    def test_the_run_reconnects_on_the_guard(self):
+        calls = []
+
+        def guard(now, open_at, silent, done):
+            calls.append(done)
+            return "" if done else "preopen"
+        with mock.patch.object(g011, "open_guard", side_effect=guard):
+            conns, logs, _f, _r = RunTest._run(self, krx_until_in=5, nxt_window=(-1, 1.2))
+        self.assertEqual(len(conns), 2)
+        self.assertTrue(any("PREOPEN" in m for m in logs), logs)
+
+
 class WindowTest(unittest.TestCase):
     HOURS = (dt_time(9, 0), dt_time(15, 30))
 
