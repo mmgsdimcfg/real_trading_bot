@@ -297,6 +297,9 @@ STEPS: dict[str, Step] = {
     "edge_check": Step("edge_check", lambda a, rc: _py("g024_ops_check.py", "--edge-ai", "--rc-dataset",
                                                        str(rc.get("edge_dataset", 0)), "--rc-train",
                                                        str(rc.get("edge_train", 0))), required=False),
+    # [2026-12-28] (user) holes of today's tick files filled from the KIS trade list (g075: copies in ticks/D/filled for the charts, the
+    # collected files stay). Last, and also after a failed collect: KIS lists today's executions only
+    "tickfill": Step("tickfill", lambda a, rc: _py("g075_tick_gap_fill.py", "--date", a.date), required=False, after_failure=True),
     "universe": Step("universe", lambda a, rc: _py("g010_universe_update.py")),
     # [2026-12-07] raw data archive (g063): pack the stock files of days older than r001 DATA_KEEP_DAYS / unpack a range
     "archive": Step("archive", lambda a, rc: _py("g063_data_archive.py")),
@@ -318,7 +321,8 @@ JOBS: dict[str, dict] = {
     "universe": {"title": "유니버스 갱신 (g010)", "steps": ["universe"]},
     "postclose": {"title": "장 마감 파이프라인 (데이터 수집(g001) -> 종목 선별(g002) -> 감시목록 반영(r004))",
                   "steps": ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log",
-                            "apply"]},
+                            "apply", "tickfill"]},
+    "tickfill": {"title": "빈 틱 채우기 (g075)", "steps": ["tickfill"]},
     # [2026-12-07] raw data archive / restore (g063)
     "archive": {"title": "원본 데이터 압축 (g063)", "steps": ["archive"]},
     "unarchive": {"title": "압축 해제 (g063 --restore)", "steps": ["unarchive"]},
@@ -328,7 +332,7 @@ JOBS: dict[str, dict] = {
 
 BACKFILL_MAX_DAYS = 400  # KIS minute bars reach about a year back
 
-STEP_SWITCH = {"collect": "collect", "history": "collect", "hi52": "collect", "gh52": "collect", "hi52acct": "collect", "vwaplog": "collect", "edgesplit": "collect", "scan": "scan", "picklog": "scan", "s1log": "scan", "apply": "apply"}  # step -> JobArgs flag
+STEP_SWITCH = {"collect": "collect", "history": "collect", "hi52": "collect", "gh52": "collect", "hi52acct": "collect", "vwaplog": "collect", "edgesplit": "collect", "scan": "scan", "picklog": "scan", "s1log": "scan", "apply": "apply", "tickfill": "collect"}  # step -> JobArgs flag
 
 
 def job_steps(name: str, args: JobArgs) -> list[Step]:

@@ -41,12 +41,12 @@ class TestStepsAndArgv(unittest.TestCase):
 
     def test_step_combinations(self):
         names = lambda **kw: [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261110", **kw))]  # noqa: E731
-        self.assertEqual(names(), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "apply"])
+        self.assertEqual(names(), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "apply", "tickfill"])
         self.assertEqual(names(collect=False), ["scan", "picklog", "s1log", "apply"])
         self.assertEqual(names(collect=False, scan=False), ["apply"])
-        self.assertEqual(names(apply=False), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log"])
+        self.assertEqual(names(apply=False), ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "tickfill"])
         self.assertEqual(names(edge_ai=True, apply=False),
-                         ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "exit_search", "edge_dataset", "edge_train", "edge_check", "trade_dataset", "trade_train"])
+                         ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "tickfill", "exit_search", "edge_dataset", "edge_train", "edge_check", "trade_dataset", "trade_train"])
         self.assertEqual([s.name for s in r021.job_steps("scan", r021.JobArgs(date="20261110", apply=False))], ["scan"])
         self.assertEqual([s.name for s in r021.job_steps("collect", r021.JobArgs(date="20261110", scan=False, apply=False))], ["collect"])
 
@@ -91,7 +91,7 @@ class TestStepsAndArgv(unittest.TestCase):
         self.assertTrue(argv[0].endswith("g061_s1_shadow_log.py"), argv)
         self.assertEqual(argv[1:], ["--date", "20261130"])
         names = [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261130"))]
-        self.assertEqual(names[names.index("picklog") + 1:], ["s1log", "apply"])
+        self.assertEqual(names[names.index("picklog") + 1:], ["s1log", "apply", "tickfill"])
         self.assertNotIn("s1log", [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261130", scan=False))])
         self.assertNotIn("s1log", [s.name for s in r021.job_steps("scan", r021.JobArgs(date="20261130"))])
 
@@ -281,7 +281,7 @@ class TestHistoryAfterFailedCollect(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             steps = {n: r021.Step(n, (lambda a, rc, n=n: ["-c", "raise SystemExit(1)" if n == "collect" else f"print('{n}')"]),
                                   required=r021.STEPS[n].required, after_failure=r021.STEPS[n].after_failure)
-                     for n in ("collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "apply")}
+                     for n in ("collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log", "apply", "tickfill")}
             with mock.patch.dict(r021.STEPS, steps):
                 rc = r021.run_detached_entry("postclose", r021.JobArgs(date="20261118"), "t", r021.Paths(Path(tmp)))
             st = r021.read_state(r021.Paths(Path(tmp)), "postclose")
@@ -289,7 +289,7 @@ class TestHistoryAfterFailedCollect(unittest.TestCase):
         self.assertEqual(st["state"], "failed")
         self.assertIn("collect failed", st["error"])
         self.assertEqual([(s["name"], s["state"]) for s in st["steps"]],
-                         [("collect", "failed"), ("history", "done"), ("hi52", "skipped"), ("gh52", "skipped"), ("hi52acct", "skipped"), ("vwaplog", "skipped"), ("edgesplit", "skipped"), ("scan", "skipped"), ("picklog", "skipped"), ("s1log", "skipped"), ("apply", "skipped")])
+                         [("collect", "failed"), ("history", "done"), ("hi52", "skipped"), ("gh52", "skipped"), ("hi52acct", "skipped"), ("vwaplog", "skipped"), ("edgesplit", "skipped"), ("scan", "skipped"), ("picklog", "skipped"), ("s1log", "skipped"), ("apply", "skipped"), ("tickfill", "done")])
         self.assertEqual(st["steps"][2]["note"], "collect failed")
 
 

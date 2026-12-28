@@ -108,7 +108,7 @@ import { parseQuoteRows, quoteHeader, QuoteBook, type LiveQuote } from '../share
 import { BOT_PARAMS } from '../shared/indicators';
 import type { R016Client } from './control';
 import type { PriceFileCache } from './priceCache';
-import { TickFeed } from './tickFeed';
+import { TickFeed, filledTickPath } from './tickFeed';
 
 export interface PrefetchProgress {
   date: string;
@@ -124,6 +124,8 @@ const MAX_READ = 4 * 1024 * 1024;
 const LIMIT = { ticks: 40, files: 160, min1: 40, daily: 40, server: 80, fill: 80 } as const;
 
 interface TickCache {
+  /** the file read (the collected one or its filled copy) */
+  path?: string;
   off: number;
   lb: LineBuffer;
   cols?: Map<string, number>;
@@ -532,13 +534,14 @@ export class PriceService {
 
   /** All trades of the day so far (null = no tick file). */
   private async loadTicks(date: string, code: string): Promise<Tick[] | null> {
-    const path = `${this.root()}/runtime/data/ticks/${date}/${code}.csv`;
+    let path = `${this.root()}/runtime/data/ticks/${date}/${code}.csv`;
     const key = `${date}/${code}`;
     const fc = this.cached(date);
     if (fc) {
       const have = touch(this.ticks, key);
       if (have) return have.ticks;
-      const buf = await fc.file(date, `ticks/${code}.csv`, path);
+      // [2026-12-28] the copy with the holes filled (AutoBot g075) first
+      const buf = (await fc.file(date, `ticks/filled/${code}.csv`, filledTickPath(path))) ?? (await fc.file(date, `ticks/${code}.csv`, path));
       if (!buf) return null;
       const c: TickCache = { off: buf.length, lb: new LineBuffer(), ticks: [] };
       let lines = c.lb.push(new Uint8Array(buf.buffer, buf.byteOffset, buf.length));
@@ -549,13 +552,15 @@ export class PriceService {
       }
       return remember(this.ticks, key, c, LIMIT.ticks).ticks;
     }
-    const st = await this.host.stat(path);
+    const full = await this.host.stat(filledTickPath(path));
+    if (full) path = filledTickPath(path);
+    const st = full ?? (await this.host.stat(path));
     if (!st) {
       this.ticks.delete(key);
       return null;
     }
     let c = touch(this.ticks, key);
-    if (!c || st.size < c.off) c = remember(this.ticks, key, { off: 0, lb: new LineBuffer(), ticks: [] }, LIMIT.ticks);
+    if (!c || st.size < c.off || (c.path ?? path) !== path) c = remember(this.ticks, key, { path, off: 0, lb: new LineBuffer(), ticks: [] }, LIMIT.ticks);
     while (c.off < st.size) {
       const end = Math.min(st.size, c.off + MAX_READ);
       const buf = await this.host.readRange(path, c.off, end);
@@ -664,6 +669,7 @@ export class PriceService {
       const job = this.tail.then(async () => {
         const days = prev && this.isPast(prev) ? [date, prev] : [date];
         for (const d of days) {
+          await fc.file(d, `ticks/filled/${code}.csv`, `${this.root()}/runtime/data/ticks/${d}/filled/${code}.csv`);
           await fc.file(d, `ticks/${code}.csv`, `${this.root()}/runtime/data/ticks/${d}/${code}.csv`);
           const names = await this.filesFor(d, code, false);
           for (const n of names.filter((x) => x.endsWith('_10s.txt') || (d === date && x.endsWith('_daily.csv')))) {

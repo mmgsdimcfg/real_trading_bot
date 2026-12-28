@@ -98,6 +98,31 @@ describe('TickFeed (main process, incremental)', () => {
   const path = `R/runtime/data/ticks/${DAY}/123456.csv`;
   const syn = readFileSync(join(FX, 'synthetic_20261223.csv'));
 
+  // [2026-12-28] AutoBot g075: ticks/<date>/filled/<code>.csv
+  it('the copy with the holes filled is read once it exists, and stays through a stat that fails for a moment', async () => {
+    const full = path.replace('/123456.csv', '/filled/123456.csv');
+    const files = new Map([[path, syn.subarray(0, Math.floor(syn.length / 2))]]);
+    const feed = new TickFeed(memHost(files, new Map()), () => 'R');
+    const now = vi.spyOn(Date, 'now');
+    try {
+      const t0 = 1_800_000_000_000;
+      now.mockReturnValue(t0);
+      const a = await feed.bars(DAY, '123456', 3);
+      files.set(full, syn);
+      now.mockReturnValue(t0 + 61_000);
+      const b = await feed.bars(DAY, '123456', 3);
+      expect(b.ok && rows(b.bars)).toEqual(expected['synthetic_20261223.csv/3/regular']);
+      expect(a.ok && b.ok && a.gen !== b.gen).toBe(true); // the chart window loads the whole day again
+      files.delete(full);
+      now.mockReturnValue(t0 + 122_000);
+      expect((await feed.bars(DAY, '123456', 3)).ok).toBe(false); // unreadable now: an error / no file, not half a day
+      now.mockReturnValue(t0 + 123_000);
+      expect((await feed.bars(DAY, '123456', 3)).ok).toBe(true); // really gone: the collected file again
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it('a file growing in odd cuts, a size asked later, ends at r017 bars', async () => {
     const files = new Map([[path, syn]]);
     const visible = new Map<string, number>();

@@ -353,8 +353,12 @@ def indicators(date_str: str, code: str, frame: str, last: int | None = None) ->
 # bars
 # ---------------------------------------------------------------------------
 def tick_file(date_str: str, code: str) -> Path | None:
-    p = _data_root() / "ticks" / date_str / f"{code}.csv"
-    return p if p.is_file() else None
+    """the collected file, or its copy with the holes filled after the close (g075, [2026-12-28]) when there is one"""
+    d = _data_root() / "ticks" / date_str
+    for p in (d / "filled" / f"{code}.csv", d / f"{code}.csv"):
+        if p.is_file():
+            return p
+    return None
 
 
 TICK_FIELDS = ("bsop_date", "trade_time", "price", "cntg_vol", "acml_vol", "session")

@@ -18,6 +18,8 @@
  *   waiting behind a read that a reset ended no longer runs as a new one beside a newer request); stat() null is checked by opening
  *   the file (1 byte): only ENOENT / SFTP 2 is "no tick file" - LocalHost.readdir drops entries it cannot stat, so a listing could
  *   not tell a transient local error from a missing file
+ * - [2026-12-28] type=feat - (user: 빈 틱 채우기) a day's file with the holes filled after the close (AutoBot g075,
+ *   ticks/<date>/filled/<code>.csv, a full copy) is read instead of the collected one when it exists (looked for once a minute)
  */
 
 import type { FileHost } from './host';
@@ -39,6 +41,12 @@ const WARM_SIZES_MAX = 4;
 const WARM_MIN_N = 5;
 const CAL_MS = 10 * 60000;
 const CAL_FAIL_MS = 30000;
+
+/** [2026-12-28] how long "there is a / no filled copy" is believed */
+const FILLED_MS = 60000;
+
+/** path of the g075 copy of a tick file */
+export const filledTickPath = (path: string): string => path.replace(/\/([^/]+)$/, '/filled/$1');
 
 /** the host has no such file / folder (local ENOENT, SFTP NO_SUCH_FILE = 2) */
 const isMissing = (e: unknown) => {
@@ -85,6 +93,7 @@ export class TickFeed {
   private chains = new Map<string, Promise<unknown>>();
   private hot = new Map<number, number>([[60, Infinity]]);
   private cal: { at: number; key: string; map: RegularHours | null } | null = null;
+  private filled = new Map<string, { at: number; yes: boolean }>();
   private warming = false;
   /** a reset() since a read started: that read stores nothing */
   private resetGen = 0;
@@ -104,6 +113,7 @@ export class TickFeed {
     this.resetGen++;
     this.feeds.clear();
     this.chains.clear();
+    this.filled.clear();
     this.cal = null;
   }
 
@@ -230,7 +240,8 @@ export class TickFeed {
     rg: number,
     hk: string,
   ): Promise<{ ok: true; feed: Feed } | { ok: false; noFile?: boolean; error?: string }> {
-    const path = this.tickPath(date, code);
+    const raw = this.tickPath(date, code);
+    let path = raw;
     /** after every await: a reset or another host connection meanwhile ends this read (nothing stored) */
     const alive = () => {
       if (rg !== this.resetGen || hk !== this.hostKey()) throw new ResetError();
@@ -246,7 +257,7 @@ export class TickFeed {
       const frozen = feed?.frozen ? feed : undefined;
       if (!frozen || sizes.some((s) => !frozen.builders.has(s))) {
         // the file is not held in memory: read again from the local copy when a new tick size is asked for
-        const buf = await fc.file(date, `ticks/${code}.csv`, path);
+        const buf = (await fc.file(date, `ticks/filled/${code}.csv`, filledTickPath(raw))) ?? (await fc.file(date, `ticks/${code}.csv`, raw));
         alive();
         if (!buf) {
           this.feeds.delete(key);
@@ -267,9 +278,20 @@ export class TickFeed {
       return { ok: true, feed: f };
     }
 
+    let fl = this.filled.get(key);
+    if (!fl || Date.now() - fl.at > FILLED_MS) {
+      const has = !!(await this.host.stat(filledTickPath(raw)));
+      alive();
+      // a stat that fails for a moment does not take a copy already in use away
+      fl = { at: Date.now(), yes: has || !!fl?.yes };
+      this.filled.set(key, fl);
+    }
+    if (fl.yes) path = filledTickPath(raw);
+    if (feed && feed.path !== path) feed = this.keep(this.fresh(key, path, hk), feed, want);
     const st = await this.host.stat(path);
     alive();
     if (!st) {
+      this.filled.delete(key);
       // null is also what a transient SFTP / I/O error gives: open the file - only "no such file" (ENOENT / SFTP 2) is no tick file
       try {
         await this.host.readRange(path, 0, 1);
