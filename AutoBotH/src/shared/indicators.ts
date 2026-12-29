@@ -309,11 +309,11 @@ export function sma(close: Series, period: number): Series {
   return rollingMean(close, period, period);
 }
 
-export type IndicatorKey = 'ma' | 'bb' | 'ichimoku' | 'vwap' | 'vol' | 'rsi' | 'macd' | 'adx' | 'stoch' | 'williams' | 'mfi' | 'obv';
+export type IndicatorKey = 'ma' | 'bb' | 'ichimoku' | 'vwap' | 'vprofile' | 'vol' | 'rsi' | 'macd' | 'adx' | 'stoch' | 'williams' | 'mfi' | 'obv';
 /** volume bars under the price pane (a switch like the indicators; nothing to compute) */
 export const VOLUME: IndicatorKey = 'vol';
 /** drawn on the price pane */
-export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'ichimoku', 'vwap'];
+export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'ichimoku', 'vwap', 'vprofile'];
 /** one pane each below the price pane */
 export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv'];
 export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
@@ -321,6 +321,7 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   bb: '볼린저',
   ichimoku: '일목',
   vwap: 'VWAP',
+  vprofile: '매물대', // [2026-12-29] (user) drawn from the bars on screen, nothing to compute here
   vol: '거래량',
   rsi: 'RSI',
   macd: 'MACD',

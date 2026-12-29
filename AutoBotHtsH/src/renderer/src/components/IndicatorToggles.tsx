@@ -28,6 +28,7 @@ export function indicatorTitle(k: IndicatorKey, P: IndicatorParams = HTS_PARAMS)
     case 'bb': return `볼린저 밴드 ${P.bbPeriod}, ${P.bbMult}σ`;
     case 'ichimoku': return `일목균형표 전환 ${P.ichiTenkan} / 기준 ${P.ichiKijun} / 선행B ${P.ichiSenkouB}, 선행 ${P.ichiShift}봉`;
     case 'vwap': return 'VWAP - 당일 누적 (종가×거래량) / 거래량 (분봉·틱봉만)';
+    case 'vprofile': return '매물대 - 화면에 보이는 봉의 거래량을 가격대별로 합친 막대 (봉 안에서는 저가~고가에 고르게 나눈 추정값). 가장 두꺼운 가격대는 진하게, 비중과 함께 표시';
     case 'rsi': return P.rsiMethod === 'wilder' ? `RSI ${P.rsiPeriod} (Wilder), 시그널 ${P.rsiSignal} (단순평균)` : `RSI ${P.rsiPeriod} (MTS 방식 - 단순평균), 시그널 ${P.rsiSignal} (지수평균), 시그널선 교차 = 매수/매도`;
     case 'macd': return `MACD ${P.macdFast}/${P.macdSlow}/${P.macdSignal}`;
     case 'adx': return `ADX ${P.adxPeriod} + DI+/DI- (${P.adxMethod === 'wilder' ? 'Wilder' : 'MTS 방식 - 지수평균'}), 기준선 ${P.adxMethod === 'wilder' ? 25 : 20}`;

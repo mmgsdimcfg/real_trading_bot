@@ -56,7 +56,7 @@ import { clearAll as clearDataCache, peek, put } from './dataCache';
 import { startPrefetch, timelineKey } from './prefetch';
 
 type ChartPrefs = { kind: ChartKind; tickN: number; minN: number; ind: IndicatorKey[] };
-const IND_KEYS: IndicatorKey[] = ['ma', 'bb', 'ichimoku', 'vwap', 'vol', 'rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv'];
+const IND_KEYS: IndicatorKey[] = ['ma', 'bb', 'ichimoku', 'vwap', 'vprofile', 'vol', 'rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv'];
 /** prefs saved before volume became a switch (no `v`) keep showing volume */
 const PREFS_V = 2;
 const withVol = (v: { v?: number }, ind: IndicatorKey[]): IndicatorKey[] => (v.v === PREFS_V || ind.includes('vol') ? ind : ['vol', ...ind]);

@@ -95,6 +95,7 @@ import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
 import { layoutLanes, textWidth } from '../../../shared/labelLanes';
 import { startHeightDrag } from './HeightGrip';
+import { profileText, useVolumeProfile, VolumeProfile } from './VolumeProfile';
 import { addDrawing, clearDrawings, getDrawings, removeDrawing, subscribeDrawings, type DrawTool, type Drawing } from '../drawings';
 
 /** must match the ScatterChart margins + YAxis width in TimelineView */
@@ -113,7 +114,8 @@ const VOL_RATIO = 0.2 / 3; // volume pane share of the price+volume area (0.2 ->
 const KST = 9 * 3600000;
 const MIN_BARS = 10;
 
-/** [2026-11-12] grey ramp (theme tokens): the short average is the brightest; red / blue belong to the candles */
+/** [2026-12-29] (user) one hue per period (theme tokens) instead of the grey ramp, apart from the candles (red / blue), Bollinger (grey),
+ *  VWAP (violet) and 보유 평단 (orange) */
 export const MA_COLORS: Record<number, string> = { 5: 'var(--ma-1)', 20: 'var(--ma-2)', 60: 'var(--ma-3)', 120: 'var(--ma-4)' };
 /** colours of the price-pane overlays (legend chips, check boxes) - the lines themselves are styled by the .ind-* classes */
 export const OVERLAY_COLOR = { bb: '#9ca3af', vwap: '#a78bfa', tenkan: '#f59e0b', kijun: '#10b981' } as const;
@@ -539,7 +541,6 @@ export function PriceChart(props: Props) {
     const pts = (s: Series | undefined) => slots.map((sl) => [sl.x, s?.[sl.i]] as [number, number | undefined]);
     const overlay: PaneLine[] = [];
     let cloudPaths: { up: string; dn: string } | null = null;
-    if (S.ma) for (const p of MA_PERIODS) overlay.push({ color: MA_COLORS[p], d: line(pts(S.ma[p]), sy) });
     // [2026-11-12] Bollinger: a faint band between upper and lower instead of two more curves, the mid line stays
     let bandPath = '';
     if (S.bb) {
@@ -547,6 +548,8 @@ export function PriceChart(props: Props) {
       bandPath = b.up + b.dn;
       overlay.push({ cls: 'ind-bb-mid', d: line(pts(S.bb.mid), sy) });
     }
+    // [2026-12-29] after the Bollinger mid line: it has the same values as MA20 and greyed its colour
+    if (S.ma) for (const p of MA_PERIODS) overlay.push({ color: MA_COLORS[p], d: line(pts(S.ma[p]), sy) });
     if (S.vwap) overlay.push({ cls: 'ind-vwap', d: line(pts(S.vwap), sy), top: true });   // [2026-11-30] over the candles
     if (S.ichimoku) {
       const k = S.ichimoku;
@@ -651,6 +654,8 @@ export function PriceChart(props: Props) {
     };
     return { empty: false as const, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, badW, badB, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, xOfT, tOfX, dayLines, step, d0, d1 };
   }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, levelsKey, refPrice, date, width, intraday, L, W, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive, axis]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const profile = useVolumeProfile(indicators.includes('vprofile') && model && !model.empty ? model.slots : null, priceH); // [2026-12-29] 매물대
 
   // ---- drawings (HTS-style tools) ----
   const [tool, setTool] = useState<DrawTool>('pointer');
@@ -982,6 +987,8 @@ export function PriceChart(props: Props) {
 
           <g clipPath={`url(#pc-clip-${L}-${R})`}>
             {/* [2026-11-12] back to front: context fills, reference lines, then the candles on top */}
+            {/* [2026-12-29] 매물대 */}
+            {profile && <VolumeProfile vp={profile} sy={model.sy} x={L} width={W} />}
             {model.bandPath && <path d={model.bandPath} className="ind-bb-band" />}
             {model.cloudPaths && (
               <>
@@ -1073,6 +1080,12 @@ export function PriceChart(props: Props) {
                     {l.label} <tspan className="pc-legend-val">{fmtNum(l.value, l.digits ?? 1)}</tspan>
                   </tspan>
                 ))}
+                {profile && W >= 420 && (
+                  <tspan dx={14}>
+                    <tspan className="pc-vp-key">■ </tspan>
+                    매물대 <tspan className="pc-legend-val">{profileText(profile, fmtInt)}</tspan>
+                  </tspan>
+                )}
               </text>
             </g>
           )}

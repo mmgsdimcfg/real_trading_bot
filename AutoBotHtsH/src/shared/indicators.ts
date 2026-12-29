@@ -555,6 +555,7 @@ export type IndicatorKey =
   | 'sar'
   | 'ichimoku'
   | 'vwap'
+  | 'vprofile'
   | 'rsi'
   | 'macd'
   | 'adx'
@@ -578,7 +579,7 @@ export type IndicatorKey =
   | 'funds'
   | 'amount';
 /** drawn on the price pane */
-export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'env', 'donchian', 'sar', 'ichimoku', 'vwap'];
+export const OVERLAYS: IndicatorKey[] = ['ma', 'bb', 'env', 'donchian', 'sar', 'ichimoku', 'vwap', 'vprofile'];
 /** one pane each below the price pane */
 export const OSCILLATORS: IndicatorKey[] = ['rsi', 'macd', 'adx', 'stoch', 'williams', 'mfi', 'obv', 'cci', 'atr', 'roc', 'trix', 'disparity', 'psy', 'investor', 'program', 'breadth', 'limits', 'highlow', 'adr', 'basis', 'funds', 'amount'];
 /** [2026-11-30] panes of a domestic market's data (the index window only - not the chart window, the ETF or the futures card) */
@@ -597,6 +598,7 @@ export const INDICATOR_LABEL: Record<IndicatorKey, string> = {
   sar: 'Parabolic SAR',
   ichimoku: '일목',
   vwap: 'VWAP',
+  vprofile: '매물대', // [2026-12-29] (user) drawn from the bars on screen, nothing to compute here
   rsi: 'RSI',
   macd: 'MACD',
   adx: 'ADX/DMI',

@@ -98,6 +98,7 @@ import type { MarketSelection } from '../../../shared/chartContext';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
+import { profileText, useVolumeProfile, VolumeProfile } from '../../../bot/renderer/src/components/VolumeProfile';
 import { indexBarLayout, placeLineLabels, placeNoteBox, stackLabelsRight, stackTagWidth, tagWidth, textW, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
 import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
@@ -129,7 +130,8 @@ const MIN_PANE_H = 28;
 const KST = 9 * 3600000;
 const MIN_BARS = 10;
 
-/** [2026-11-19] grey ramp (theme tokens): the short average is the brightest; red / blue belong to the candles */
+/** [2026-12-29] (user) one hue per period (theme tokens) instead of the grey ramp, apart from the candles (red / blue), Bollinger (grey),
+ *  VWAP (violet) and 보유 평단 (orange) */
 export const MA_COLORS: Record<number, string> = { 5: 'var(--ma-1)', 20: 'var(--ma-2)', 60: 'var(--ma-3)', 120: 'var(--ma-4)', 200: 'var(--ma-5)', 300: 'var(--ma-6)' };
 /** [2026-12-12] the MA periods computed for this chart (params.maPeriods), ascending */
 const maKeys = (S: IndicatorSet): number[] => (S.ma ? Object.keys(S.ma).map(Number).sort((a, b) => a - b) : []);
@@ -611,7 +613,8 @@ export function PriceChart(props: Props) {
     return { start: Math.max(0, end - count), end, count };
   }, [view, bars, defaultCount, props.focusT, props.viewCount, props.defaultZoomSteps]);
 
-  const reserveTags = mode === 'index' && !!props.lineLabels && (kind === 'tick' || kind === 'day')
+  // [2026-12-29] (user) every bar kind: on minute charts the tags lay over the candles
+  const reserveTags = mode === 'index' && !!props.lineLabels
     && !!(S.ma || S.bb || S.vwap || S.env || S.donchian || S.ichimoku || cmpClose);
   const labelWidth = reserveTags && vp.count ? Math.max(
     stackTagWidth([{ name: '볼린저 중', value: fp(bars[vp.end - 1].c) }, { name: 'MA200', value: fp(bars[vp.end - 1].c * 1.1) }]).w,
@@ -771,8 +774,6 @@ export function PriceChart(props: Props) {
     const pts = (s: Series | undefined) => slots.map((sl) => [sl.x, s?.[sl.i]] as [number, number | undefined]);
     const overlay: PaneLine[] = [];
     let cloudPaths: { up: string; dn: string } | null = null;
-    // [2026-12-12] (user) each MA line as thick as its setting (params.maWidths, default 1)
-    for (const p of maKeys(S)) overlay.push({ color: MA_COLORS[p], w: P.maWidths?.[String(p)] ?? 1, d: line(pts(S.ma![p]), sy) });
     // [2026-11-19] Bollinger: a faint band between upper and lower instead of two more curves, the mid line stays
     let bandPath = '';
     if (S.bb) {
@@ -780,6 +781,9 @@ export function PriceChart(props: Props) {
       bandPath = bb.up + bb.dn;
       overlay.push({ cls: 'ind-bb-mid', d: line(pts(S.bb.mid), sy) });
     }
+    // [2026-12-29] after the Bollinger mid line: it has the same values as MA20 and greyed its colour
+    // [2026-12-12] (user) each MA line as thick as its setting (params.maWidths, default 1)
+    for (const p of maKeys(S)) overlay.push({ color: MA_COLORS[p], w: P.maWidths?.[String(p)] ?? 1, d: line(pts(S.ma![p]), sy) });
     if (S.vwap) overlay.push({ cls: 'ind-vwap', d: line(pts(S.vwap), sy) });
     if (S.env) overlay.push({ cls: 'ind-env', d: line(pts(S.env.upper), sy) }, { cls: 'ind-env', d: line(pts(S.env.lower), sy) }, { cls: 'ind-env-mid', d: line(pts(S.env.mid), sy) });
     if (S.donchian) overlay.push({ cls: 'ind-donchian', d: line(pts(S.donchian.upper), sy) }, { cls: 'ind-donchian', d: line(pts(S.donchian.lower), sy) });
@@ -1154,6 +1158,7 @@ export function PriceChart(props: Props) {
     }
     return out;
   }, [limitRunsAll, model, props.priceLimits]); // eslint-disable-line react-hooks/exhaustive-deps
+  const profile = useVolumeProfile(indicators.includes('vprofile') && model && !model.empty ? model.slots : null, priceH); // [2026-12-29] 매물대
   const tagCache = useRef<{ key: string; placed: PlacedLabel[] } | null>(null);
   const lineTags = useMemo(() => {
     if (!props.lineLabels || !model || model.empty || !model.labelLines.length) return [];
@@ -1181,6 +1186,8 @@ export function PriceChart(props: Props) {
     tagCache.current = { key, placed };
     return placed;
   }, [props.lineLabels, model, L, W, priceH]); // eslint-disable-line react-hooks/exhaustive-deps
+  // [2026-12-29] the 전일 종가 / 보유 평단 lines stop at the tag column: they ran through the tags' text
+  const lineEnd = lineTags.length && lineTags[0].valW !== undefined ? lineTags[0].x - 4 : L + W;
   // [2026-11-28] what the alert note box keeps off: the candles, the overlay lines, the legend block
   const noteAvoid = useMemo(() => {
     const out = { candles: [] as Box[], lines: [] as [number, number][][], blocked: [] as Box[] };
@@ -1255,6 +1262,8 @@ export function PriceChart(props: Props) {
               </g>
             ))}
             {/* [2026-11-19] back to front: context fills, reference lines, then the candles on top */}
+            {/* [2026-12-29] 매물대 */}
+            {profile && <VolumeProfile vp={profile} sy={model.sy} x={L} width={W} />}
             {model.bandPath && <path d={model.bandPath} className="ind-bb-band" />}
             {model.cloudPaths && (
               <>
@@ -1392,6 +1401,12 @@ export function PriceChart(props: Props) {
                     {l.label} <tspan className="pc-legend-val">{fmtNum(l.value, l.digits ?? 1)}</tspan>
                   </tspan>
                 ))}
+                {profile && W >= 420 && (
+                  <tspan dx={14}>
+                    <tspan className="pc-vp-key">■ </tspan>
+                    매물대 <tspan className="pc-legend-val">{profileText(profile, fp)}</tspan>
+                  </tspan>
+                )}
               </text>
             </g>
           )}
@@ -1505,7 +1520,7 @@ export function PriceChart(props: Props) {
             ? daySegs.map((g, k) =>
                 g.ref && g.ref > model.lo && g.ref < model.hi ? (
                   <g key={`ref${g.day}`}>
-                    <line x1={g.x0} x2={k === daySegs.length - 1 ? L + W : g.x1} y1={model.sy(g.ref)} y2={model.sy(g.ref)} className="pc-ref" />
+                    <line x1={g.x0} x2={k === daySegs.length - 1 ? lineEnd : Math.min(g.x1, lineEnd)} y1={model.sy(g.ref)} y2={model.sy(g.ref)} className="pc-ref" />
                     {(k === daySegs.length - 1 ? L + W : g.x1) - g.x0 > 96 ? (
                       (() => {
                         const at = k === daySegs.length - 1 ? refLabelAt(g.x0, model.sy(g.ref) - 3) : { x: g.x0 + 4, anchor: 'start' as const };
@@ -1523,7 +1538,7 @@ export function PriceChart(props: Props) {
               )
             : refPrice && refPrice > model.lo && refPrice < model.hi && (
                 <g>
-                  <line x1={L} x2={L + W} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
+                  <line x1={L} x2={lineEnd} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
                   {(() => {
                     const at = refLabelAt(L, model.sy(refPrice) - 3);
                     return (
@@ -1568,7 +1583,7 @@ export function PriceChart(props: Props) {
             const lx = x - 4;
             return (
               <g>
-                <line x1={L} x2={L + W} y1={y0} y2={y0} className="pc-pos" />
+                <line x1={L} x2={lineEnd} y1={y0} y2={y0} className="pc-pos" />
                 <g className="pc-line-tag pc-pos-tag" pointerEvents="none">
                   {lead && <polyline points={`${x},${ty + th / 2} ${lx},${ty + th / 2} ${lx},${y0}`} className="pc-pos-lead" />}
                   {lead && <circle cx={lx} cy={y0} r={2} className="pc-pos-dot" />}

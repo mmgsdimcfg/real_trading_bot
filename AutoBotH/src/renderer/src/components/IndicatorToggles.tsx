@@ -23,6 +23,7 @@ export const INDICATOR_TITLE: Record<IndicatorKey, string> = {
   bb: `볼린저 밴드 ${P.bbPeriod}, ${P.bbMult}σ (봇 BB_PERIOD / BB_STD_MULTIPLIER)`,
   ichimoku: `일목균형표 ${P.ichiTenkan}/${P.ichiKijun}/${P.ichiSenkouB}, 선행 ${P.ichiShift}봉 (봇은 사용하지 않음 - 표준값)`,
   vwap: 'VWAP - 당일 누적 (종가×거래량) / 거래량, 봇과 같은 식 (분봉·틱봉만)',
+  vprofile: '매물대 - 화면에 보이는 봉의 거래량을 가격대별로 합친 막대 (봉 안에서는 저가~고가에 고르게 나눈 추정값). 가장 두꺼운 가격대는 진하게, 비중과 함께 표시',
   vol: '거래량 막대 (가격 칸 아래)',
   rsi: `RSI ${P.rsiPeriod} (Wilder), 시그널 ${P.rsiSignal} (봇 RSI_PERIOD / RSI_SIGNAL_PERIOD)`,
   macd: `MACD ${P.macdFast}/${P.macdSlow}/${P.macdSignal} (봇 MACD_FAST / MACD_SLOW / MACD_SIGNAL_PERIOD)`,
