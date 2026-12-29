@@ -483,6 +483,17 @@ export const dailyParams = (a: Account, ymd: string, ccld: '01' | '02', venue = 
   CTX_AREA_NK100: nk,
   EXCG_ID_DVSN_CD: venue,
 });
+/** [2026-12-29] a day the fills can be asked for: YYYYMMDD, not in the future, within 90 days (the TR's 3 months); '' = not one */
+export function fillsDay(v: unknown, now = Date.now()): string {
+  const s = String(v ?? '');
+  const m = /^(\d{4})(\d{2})(\d{2})$/.exec(s);
+  if (!m) return '';
+  const at = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  // a day that does not exist (20261131) would roll over to the next month
+  if (new Date(at).toISOString().slice(0, 10).replace(/-/g, '') !== s) return '';
+  const age = Math.floor((now + 9 * 3600000) / 86400000) - at / 86400000;
+  return age >= 0 && age <= 90 ? s : '';
+}
 /** paper server: today's unfilled orders through 주식일별주문체결조회 (CCLD_DVSN 02) */
 export const dailyOpenParams = (a: Account, ymd: string, fk = '', nk = ''): Record<string, string> => dailyParams(a, ymd, '02', 'KRX', fk, nk);
 

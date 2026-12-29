@@ -125,6 +125,8 @@ export class DayEngine {
   /** [2026-11-27] side-strategy buy orders of the buy_sell log by order number, and the trade list with them merged in */
   private sideOrders = new Map<string, SideOrder>();
   private mergedTrades: Trade[] | null = null;
+  /** [2026-12-29] whose order each order number of the day is, the bot's shares and the handed-over symbols (통합 내역) */
+  private orderBook: import('./types').OrderBook = { read: false, orders: {}, share: {}, handed: {} };
   private strategyNotes: StrategyNote[] = [];
   /** the side strategy that last signalled / ordered the symbol (older logs tag every fill line "[EDGE LIVE]") */
   private lastSide = new Map<string, SideStrategy>();
@@ -239,6 +241,8 @@ export class DayEngine {
       return;
     }
 
+    if (p.tag === 'BOT FILLS' || p.tag === 'HANDOVER' || p.tag === 'BUY SUBMIT' || p.tag === 'SELL SUBMIT' || p.tag === 'BUY RP RSUB' || p.tag === 'SEL RP RSUB') this.orderLine(p.code, p.tag, p.rest, p.ts);
+
     // ignored tags (except ACT state changes) never introduce a symbol - e.g. [WARMUP] of the market-regime ETFs
     if (!this.syms.has(p.code) && IGNORED_TAGS.has(p.tag) && !p.tag.startsWith('ACT ')) return;
     const s = this.sym(p.code);
@@ -316,6 +320,42 @@ export class DayEngine {
    *  (068270: ~10k evaluations by 12:45, nothing before 11:00 on the chart). Repeats of the same (side, condition, step, result) are
    *  thinned to one per bucket; passes, orders and the newest COMPACT_KEEP_RECENT events are never dropped. Only if the widest
    *  bucket is still too many, the oldest events go. */
+  /** [2026-12-29] the order number of a SUBMIT / [BOT FILLS] / [HANDOVER] line -> orderBook. An order of another day is left out
+   *  (order numbers start again every day) */
+  private orderLine(code: string, tag: string, rest: string, ts: number): void {
+    const book = this.orderBook;
+    // RP RSUB = the new order of a reprice (its line has no reason)
+    if (tag === 'BUY SUBMIT' || tag === 'SELL SUBMIT' || tag === 'BUY RP RSUB' || tag === 'SEL RP RSUB') {
+      const no = /order_no=0*(\d+)/.exec(rest)?.[1];
+      if (!no) return;
+      const reason = /\breason=(.*)$/.exec(rest)?.[1]?.trim();
+      const side = tag.startsWith('BUY') ? 'buy' : 'sell';
+      const strategy = side === 'buy' && reason ? buyStrategyOf(reason) : undefined;
+      book.orders[no] = { ...book.orders[no], code, by: 'bot', side, applied: book.orders[no]?.applied || 0, strategy, reason };
+      return;
+    }
+    const key = /\(order (\d{8}):0*(\d+)\)/.exec(rest);
+    if (!key || key[1] !== this.date) return;
+    if (tag === 'HANDOVER') {
+      const q = /봇 몫 (\d+)주를 직접 관리로/.exec(rest);
+      if (q) book.handed[code] = { ts, no: key[2], qty: +q[1] };
+      return;
+    }
+    const m = /^\s*(buy|sell|직접 매수|직접 매도) (\d+)주/.exec(rest);
+    if (!m) return;
+    const old = book.orders[key[2]];
+    const share = /봇 몫 (\d+)\s*$/.exec(rest);
+    book.orders[key[2]] = {
+      ...old,
+      code,
+      by: m[1].startsWith('직접') ? 'hand' : 'bot',
+      side: m[1] === 'buy' || m[1] === '직접 매수' ? 'buy' : 'sell',
+      applied: (old?.applied || 0) + +m[2],
+      share: share ? +share[1] : old?.share,
+    };
+    if (share) book.share[code] = { qty: +share[1], ts };
+  }
+
   private compact(s: SymState): void {
     const tl = s.timeline;
     const head = tl.slice(0, Math.max(0, tl.length - Math.min(COMPACT_KEEP_RECENT, Math.floor(this.cap / 5))));
@@ -448,7 +488,7 @@ export class DayEngine {
     // order itself is remembered by its number - see allTrades()
     // [2026-11-27] the bot's record of a side strategy's shares sold by hand: a sell of that method in the trade list (hand).
     // Price and cost are the line's; the gross result is their difference x quantity, like every other sell of the list
-    const hl = /^\[(VWAP LIVE|EDGE LIVE)\s*\]\s+(\d{6})_(\S*)\s*\|(.*)$/.exec(p.body);
+    const hl = /^\[(VWAP LIVE|EDGE LIVE)\s*\]\s+(\d{6})(?:_(\S*))?\s*\|(.*)$/.exec(p.body);
     if (hl) {
       const hs = parseHandSale(hl[4]);
       // [Codex review] only a record with its price and cost is a result row (one without them would count as a sell with no
@@ -458,7 +498,8 @@ export class DayEngine {
         const known = true;
         this.trades.push({
           code: hl[2],
-          name: hl[3].replace(/~+$/, ''),
+          // [2026-12-29] a symbol outside the run's list is logged without its name (437730 at the 22:20 restart)
+          name: (hl[3] || this.syms.get(hl[2])?.summary.name || '').replace(/~+$/, ''),
           side: 'SELL',
           ts: p.ts,
           price: hs.price ?? NaN,
@@ -678,6 +719,7 @@ export class DayEngine {
       sellStats: Object.fromEntries(this.sellStats),
       trades,
       strategyNotes: this.strategyNotes.slice(),
+      orderBook: { read: this.lineCount > 0, orders: { ...this.orderBook.orders }, share: { ...this.orderBook.share }, handed: { ...this.orderBook.handed } },
       unknown: [...this.unknown.values()].sort((a, b) => b.count - a.count),
       warnings: this.unknownLines,
       regime: this.regime,

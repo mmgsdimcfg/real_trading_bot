@@ -41,7 +41,8 @@ export interface Trader {
   buyable(code: string, type: OrderType, price: number): Promise<Buyable>;
   balance(): Promise<Balance>;
   openOrders(): Promise<OpenOrder[]>;
-  fills(): Promise<Fill[]>;
+  /** ymd: a past day (default today) */
+  fills(ymd?: string): Promise<Fill[]>;
   place(o: OrderReq): Promise<OrderResult>;
   revise(r: ReviseReq): Promise<OrderResult>;
 }
@@ -51,6 +52,8 @@ const kstYmd = () => new Date(Date.now() + KST).toISOString().slice(0, 10).repla
 const kstHms = () => new Date(Date.now() + KST).toISOString().slice(11, 19).replace(/:/g, '');
 /** pages of one inquiry at most (100 rows a page on the real server) */
 const MAX_PAGES = 5;
+/** the day's fills are read to the end: a cut list would give wrong costs and holdings */
+const MAX_FILL_PAGES = 30;
 
 export class KisTrader implements Trader {
   readonly kind = 'kis' as const;
@@ -111,19 +114,24 @@ export class KisTrader implements Trader {
     return out.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
   }
 
-  async fills(): Promise<Fill[]> {
+  async fills(ymd?: string): Promise<Fill[]> {
     const venue = this.client.env === 'real' ? 'ALL' : 'KRX';
     const out: Fill[] = [];
     let fk = '';
     let nk = '';
     let cont = '';
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const r = await this.client.trade('daily_ccld', dailyParams(this.acct, kstYmd(), '01', venue, fk, nk), cont);
+    for (let page = 0; ; page++) {
+      if (page >= MAX_FILL_PAGES) throw new Error('체결 내역이 너무 많아 끝까지 읽지 못했습니다.');
+      const r = await this.client.trade('daily_ccld', dailyParams(this.acct, ymd || kstYmd(), '01', venue, fk, nk), cont);
       out.push(...toFills(r.output1));
       if (r.trCont !== 'F' && r.trCont !== 'M') break;
       fk = r.ctx?.fk || '';
       nk = r.ctx?.nk || '';
-      if (!nk.trim()) break;
+      if (!nk.trim()) {
+        // 통합 내역 (a named day) computes costs from the list: more rows that cannot be asked for = not a list to compute from
+        if (ymd) throw new Error('체결 내역을 끝까지 읽지 못했습니다. 다시 읽어 주세요.');
+        break;
+      }
       cont = 'N';
     }
     return out.sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0));
@@ -191,7 +199,8 @@ export class DemoTrader implements Trader {
     return [...this.open].reverse();
   }
 
-  async fills(): Promise<Fill[]> {
+  async fills(ymd?: string): Promise<Fill[]> {
+    if (ymd && ymd !== kstYmd()) return [];
     return [...this.done].reverse();
   }
 

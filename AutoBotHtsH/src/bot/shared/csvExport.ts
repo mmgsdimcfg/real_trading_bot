@@ -19,7 +19,7 @@ export function csvCell(v: unknown): string {
   return s;
 }
 
-const toCsv = (headers: string[], rows: unknown[][]): string => {
+export const toCsv = (headers: string[], rows: unknown[][]): string => {
   const lines = [headers.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))];
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 };

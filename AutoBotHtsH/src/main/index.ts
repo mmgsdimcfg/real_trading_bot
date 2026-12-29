@@ -48,7 +48,7 @@ import { join } from 'node:path';
 import { KisClient, KisError } from './kisClient';
 import { KisMarket } from './kisMarket';
 import { DemoTrader, KisTrader, type Trader } from './kisOrder';
-import { maskAccount, ORDER_TYPE_KO, ORDER_TYPES, orderNeedsPrice, orderProblem, orderText, orderVenue, parseAccount, reviseProblem, venueProblem, type OrderReq, type OrderState, type OrderType, type OrderVenue, type ReviseReq } from '../shared/order';
+import { maskAccount, ORDER_TYPE_KO, ORDER_TYPES, orderNeedsPrice, orderProblem, orderText, orderVenue, fillsDay, parseAccount, reviseProblem, venueProblem, type OrderReq, type OrderState, type OrderType, type OrderVenue, type ReviseReq } from '../shared/order';
 import { DemoMarket, DEMO_MASTER } from './demoMarket';
 import { Master } from './master';
 import { DemoFeed, KisFeed, type Feed, type RtData, type RtStatus } from './realtime';
@@ -387,11 +387,15 @@ ipcMain.handle('ord:open', () =>
     return t.openOrders();
   }),
 );
-ipcMain.handle('ord:fills', () =>
+ipcMain.handle('ord:fills', (_e, ymd?: unknown) =>
   ordRes(async () => {
     const t = trader();
     if (!t) throw new Error(noTrader);
-    return t.fills();
+    if (ymd === undefined || ymd === null) return t.fills();
+    // [2026-12-29] 통합 내역 of a past day: the TR answers the last 3 months
+    const day = fillsDay(ymd);
+    if (!day) throw new Error('계좌 체결은 최근 90일까지만 조회할 수 있습니다.');
+    return t.fills(day);
   }),
 );
 ipcMain.handle('ord:place', (_e, raw: Partial<OrderReq>) =>

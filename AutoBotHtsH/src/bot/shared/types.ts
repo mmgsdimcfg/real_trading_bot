@@ -194,6 +194,29 @@ export interface FileProgress {
   offset: number;
 }
 
+/** [2026-12-29] who sent an order, from r003's own lines (통합 내역): SUBMIT = the bot's; [BOT FILLS] "buy / sell N주 체결 반영" = the
+ *  bot's, "직접 매수 / 매도 N주" = by hand. Keyed by the order number without leading zeros */
+export interface OrderSource {
+  code: string;
+  by: 'bot' | 'hand';
+  side: 'buy' | 'sell';
+  /** shares named by [BOT FILLS] lines so far (0 = none: a fill the bot saw itself goes into its ledger without such a line) */
+  applied: number;
+  /** the bot's shares its last line gives ("-> 봇 몫 N") */
+  share?: number;
+  strategy?: 'rule' | 'edge' | 'vwap';
+  reason?: string;
+}
+export interface OrderBook {
+  /** r003's main log of the day was read (without it no order can be called direct) */
+  read: boolean;
+  orders: Record<string, OrderSource>;
+  /** the bot's own shares of a symbol after its last fill line ("-> 봇 몫 N") */
+  share: Record<string, { qty: number; ts: number }>;
+  /** symbols the bot handed over to the user today ([HANDOVER]): the direct buy that did it, the bot's shares at that time */
+  handed: Record<string, { ts: number; no: string; qty: number }>;
+}
+
 export interface Snapshot {
   date: string;
   generatedAt: number;
@@ -210,6 +233,8 @@ export interface Snapshot {
   files: FileProgress[];
   /** [2026-11-27] what the side strategies wrote without naming a symbol (new buys on / stopped and why), oldest first */
   strategyNotes?: import('./strategyEvents').StrategyNote[];
+  /** [2026-12-29] order numbers of the day and whose they are (통합 내역) */
+  orderBook?: OrderBook;
   /** past day loaded with time replay: the day's log time range and the replay cursor (null = whole day) */
   replay?: ReplayInfo;
 }

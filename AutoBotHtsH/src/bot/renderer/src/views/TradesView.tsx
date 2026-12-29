@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user 2026-12-29) 통합 내역 (일간, AutoBotHtsH only): bot + direct orders of the account by order
+ *   time, in place of the results list (UnifiedTrades)
  * - [2026-12-18] type=feat - (user 2026-12-18) 사유: the reason code with a Korean description line under it (shared/reasonDoc); a double
  *   click on it opens 설정 at the setting that decides it (focusSetting; the tooltip names the setting)
  * - [2026-12-13] type=fix - (Codex 14th re-review) the bot running / stopped / not known from botRunningOf (shared/strategy): a status
@@ -53,6 +55,7 @@ import { paperKrw, ProbBandTable, usePaperBudget, useVwapEdgeProbs } from './Pap
 import { liveBlocks, liveNotes, runNotes, runStartMs, unitInfos } from '../../../shared/methodUnits';
 import { blockReasonKo, blockShortKo } from '../../../shared/strategyEvents';
 import { completedTradeRows, hasFilledQuantity, isYmd, paperFillQuantity, PERIODS, PERIOD_KO, periodRange, rangeCsv, shiftPeriod, sumResults, type DayResults, type Period, type RangeResults, paperDaySum, paperOf } from '../../../shared/rangeResults';
+import { unifiedReady, UnifiedTrades } from './UnifiedTrades';
 import { tradesRowsCsv } from '../../../shared/csvExport';
 import { reasonDoc, targetLabel } from '../../../shared/reasonDoc';
 
@@ -204,6 +207,7 @@ export function TradesView() {
   );
   const [orderMode, setOrderMode] = useState<Mode | 'all'>('live');
   const [fillScope, setFillScope] = useState<'completed' | 'all'>('completed');
+  const [unifiedOn, setUnifiedOn] = useState(false);
   const [ruleScope, setRuleScope] = useState<RuleScope | null>(null);
   const [ruleReplay, setRuleReplay] = useState<{ day: string; books: RulePaperBooks } | null>(null);
   const [ruleRev, setRuleRev] = useState(0);
@@ -441,6 +445,8 @@ export function TradesView() {
     () => (fillScope === 'completed' ? completedTradeRows(rawOrderRows) : rawOrderRows).slice().sort((a, b) => a.ts - b.ts),
     [fillScope, rawOrderRows],
   );
+  /** 통합 내역 is a day's list */
+  const unified = unifiedOn && isDay && unifiedReady();
   const liveCompletedCount = useMemo(() => completedTradeRows(allRows).length, [allRows]);
   const missingPaper = orderMode !== 'live' && (isDay
     ? ((filter === 'all' || filter === 'edge') && !paperEdge) || ((filter === 'all' || filter === 'vwap') && !paperVwap) || (filter === 'rule' && (!ruleScope ? !dayRuleBooks?.normal && !dayRuleBooks?.extended : ruleScope === 'unknown' || !dayRuleBooks?.[ruleScope]))
@@ -462,6 +468,7 @@ export function TradesView() {
     }
   };
   const selectScope = (mode: Mode | 'all', strategy: TradeStrategy | 'all', scope: RuleScope | null = null) => {
+    setUnifiedOn(false);
     setRuleScope(scope);
     setOrderMode(mode);
     setFilter(strategy);
@@ -508,7 +515,7 @@ export function TradesView() {
               <button
                 type="button"
                 className="chip link"
-                disabled={!orderRows.length}
+                disabled={!orderRows.length || unified}
                 title="선택한 범위의 당일 체결 목록을 CSV 파일로 저장합니다"
                 onClick={() =>
                   void window.api
@@ -656,7 +663,7 @@ export function TradesView() {
             <strong>주문 내역</strong>
             <div className="seg" role="group" aria-label="주문 내역 모드">
               {(['all', ...MODES] as const).map((mode) => (
-                <button type="button" key={mode} aria-pressed={orderMode === mode} className={orderMode === mode ? 'on' : ''} onClick={() => setOrderMode(mode)}>{MODE_KO[mode]}</button>
+                <button type="button" key={mode} aria-pressed={orderMode === mode} className={orderMode === mode ? 'on' : ''} onClick={() => { setUnifiedOn(false); setOrderMode(mode); }}>{MODE_KO[mode]}</button>
               ))}
             </div>
             <div className="seg" role="group" aria-label="주문 내역 전략">
@@ -666,15 +673,19 @@ export function TradesView() {
               ))}
             </div>
             <div className="seg" role="group" aria-label="주문 내역 범위">
-              <button type="button" aria-pressed={fillScope === 'completed'} className={fillScope === 'completed' ? 'on' : ''} onClick={() => setFillScope('completed')}>청산 완료</button>
-              <button type="button" aria-pressed={fillScope === 'all'} className={fillScope === 'all' ? 'on' : ''} onClick={() => setFillScope('all')}>전체 체결</button>
+              <button type="button" aria-pressed={!unified && fillScope === 'completed'} className={!unified && fillScope === 'completed' ? 'on' : ''} onClick={() => { setUnifiedOn(false); setFillScope('completed'); }}>청산 완료</button>
+              <button type="button" aria-pressed={!unified && fillScope === 'all'} className={!unified && fillScope === 'all' ? 'on' : ''} onClick={() => { setUnifiedOn(false); setFillScope('all'); }}>전체 체결</button>
+              {isDay && unifiedReady() && (
+                <button type="button" aria-pressed={unified} className={unified ? 'on' : ''} title="봇 주문과 직접(MTS / 주문 창) 주문을 주문 시각순으로 함께 봅니다. 왼쪽의 모드 / 전략 선택은 적용되지 않습니다" onClick={() => setUnifiedOn(true)}>통합 내역</button>
+              )}
             </div>
             {orderMode !== 'live' && (filter === 'edge' || filter === 'vwap' || filter === 'rule') && (
               <button type="button" className="chip link" onClick={() => openResults(filter, 'paper')}>가상 매매 탭 →</button>
             )}
           </div>
       </div>
-      <div className="table-wrap" aria-label={`매매 결과 내역 (${fillScope === 'completed' ? '청산 완료' : '전체 체결'}) · ${MODE_KO[orderMode]}`}>
+      {unified && <UnifiedTrades day={day} live={!!status.live} snap={daySnap} trades={allTrades} net={net} />}
+      {!unified && <div className="table-wrap" aria-label={`매매 결과 내역 (${fillScope === 'completed' ? '청산 완료' : '전체 체결'}) · ${MODE_KO[orderMode]}`}>
         <h4>매매 결과 내역 ({fillScope === 'completed' ? '청산 완료' : '전체 체결'}) · {MODE_KO[orderMode]}{filter === 'rule' && ruleScope ? ` · ${RULE_LABEL[ruleScope]}` : ''}</h4>
         {missingPaper && <p className="muted small">선택한 전략의 가상 장부를 확인할 수 없습니다.</p>}
         <ColReset cols={tradeCols} />
@@ -789,7 +800,7 @@ export function TradesView() {
             )}
           </tbody>
         </table>
-      </div>
+      </div>}
       {period !== 'day' && (
         <div className="table-wrap range-days">
           <ColReset cols={rangeCols} />

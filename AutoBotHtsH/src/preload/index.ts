@@ -156,7 +156,8 @@ const hts = {
   orderBuyable: (code: string, type: OrderType, price: number): Promise<Res<Buyable>> => ipcRenderer.invoke('ord:buyable', code, type, price),
   orderBalance: (): Promise<Res<Balance>> => ipcRenderer.invoke('ord:balance'),
   orderOpen: (): Promise<Res<OpenOrder[]>> => ipcRenderer.invoke('ord:open'),
-  orderFills: (): Promise<Res<Fill[]>> => ipcRenderer.invoke('ord:fills'),
+  /** the account's filled orders of today, or of a past day (YYYYMMDD, the last 90 days) */
+  orderFills: (ymd?: string): Promise<Res<Fill[]>> => ipcRenderer.invoke('ord:fills', ymd),
   orderPlace: (o: OrderReq): Promise<Res<OrderResult>> => ipcRenderer.invoke('ord:place', o),
   orderRevise: (r: ReviseReq & { code: string; side: string }): Promise<Res<OrderResult>> => ipcRenderer.invoke('ord:revise', r),
   orderCancelAll: (): Promise<Res<CancelAllResult>> => ipcRenderer.invoke('ord:cancelAll'),

@@ -2327,7 +2327,7 @@ const HOURS_MODE_KO: Record<'bulk' | 'each', string> = { bulk: '일괄', each: '
 const SESSION_NOTE: Record<TradeSession, string> = {
   pre: 'NXT 프리마켓 - 보유분 매도 · 청산 (VWAP 는 장전 신규 매수 08:00~08:40 도)',
   regular: '정규장 신규 매수 - 끄면 새로 사지 않고 보유분의 손절 · 익절 · 청산만 합니다',
-  after: 'NXT 애프터마켓 - 보유분 매도 · 19:59:50 당일 청산 (VWAP 는 장후 신규 매수 15:35~19:30 도)',
+  after: 'NXT 애프터마켓 - 보유분 매도 · 19:59:50 당일 청산 (VWAP 의 장후 신규 매수는 VWAP 카드 > 세부 설정 > 장후 매수에서 따로 켭니다)',
 };
 /** [2026-12-04] the rule trade's two boxes */
 const RULE_VARIANT_SHORT: Record<RuleVariant, string> = { normal: '지금까지의 조건값 (세부 설정 저장값 포함)', extended: '상승 초입 매수용 조건값 묶음 (백테스트 초기값)' };

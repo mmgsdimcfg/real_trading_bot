@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user "장후 신규 매수만 끄기 설정") VWAP 세부 설정에 "장후 매수 (NXT)": VWAP_NXT_AFTER_NEW_ENTRY (server
+ *   r001, 기본 False) - 장후 신규 매수만, 보유분의 장후 매도는 매매 시간의 애프터
  * - [2026-12-24] type=feat owner=claude - (user "설정위치 값 앱에서 설정 가능하도록") Edge AI 세부 설정 맨 앞에 "매수 시간 (정규장)"
  *   구역: EDGE_ENTRY_START / EDGE_ENTRY_END (server r001 "HHMM", 기본 0905 / 1450, r016 09:05~15:20 · 시작 < 끝, 가상 · 실주문 공통).
  *   outside_window 문구는 Edge 를 "설정 시간" 으로 (가상 매매 탭 상단에 실제 창 표시)
@@ -939,6 +941,12 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_ENTRY_SLOPE_GATE', 'VWAP 하락 중 매수 안 함 - 60틱 판정에서 거래소 VWAP 30분 기울기가 기준 이하이거나 모르면 매수 안 함 (추세 · 저점 반등 공통)'],
         ['VWAP_ENTRY_SLOPE_MIN_PCT', 'VWAP 30분 기울기 기준 (%) - 이 값보다 커야 매수'],
       ],
+    },
+    {
+      // [2026-12-29] r001 VWAP_NXT_AFTER_NEW_ENTRY
+      title: '장후 매수 (NXT)',
+      note: '끄면 장후(15:35~19:30)에 새로 사지 않습니다. 보유분의 장후 손절 · 익절 · 청산은 카드의 매매 시간 "애프터"가 정하며 그대로 유지됩니다. 켜도 "애프터"가 꺼져 있으면 사지 않습니다. r003 재시작 후 적용됩니다.',
+      keys: [['VWAP_NXT_AFTER_NEW_ENTRY', '장후 신규 매수 (기본 끔 · 38거래일 검증에서 건당 약 -0.3%)']],
     },
     {
       // [2026-12-19] low rebound entry (r001 VWAP_REBOUND_*)
