@@ -20,6 +20,12 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-29] type=fix owner=claude
+    summary: VWAP / VRM / Edge 실전 보유분의 적응형 청산 엔진 매도가 매수 (또는 부분 매도) 뒤 3분 거래 잠금 (TRADE_COOLDOWN_MINUTES) 에
+      막히던 오류 수정 - 바로 아래 고정 청산 경로처럼 매도 직전에 잠금을 푼다. 12-29 디아이씨 손절이 09:23:52 (7,450원) 에 거부되고
+      09:27:30 에 7,380원에 팔림 (-0.40% -> -1.34%). 매수 주문 미체결 중에는 종전처럼 엔진 매도 없음, 매도 대기 중 중복 매도 차단 그대로.
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-29] type=feat owner=claude
     summary: 사용자 요청(실전 보유분 판정 간격) - Edge AI / VWAP(VRM 포함) 실전 보유분을 종목 사이마다 확인해 r001 SIDE_HELD_POLL_SECONDS(10초)
       마다 판정한다 (_poll_side_held: 본 루프와 VWAP 빠른 판정 안, 정규장만). 종전엔 한 바퀴에 한 번(12-28 중앙값 약 80초). 청산 기준·주문
@@ -9515,9 +9521,13 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
             log(f"{_sp.tag} {label} | adaptive decide error: {exc}")
             order = None
         if order is not None:
+            # [2026-12-29] as below: without it a stop within 3 minutes of the buy (or a part sale) was refused without a log
+            lock = api.trade_lock_until.pop(norm, None)
             ok = api.place_sell_order(norm, int(order.qty), now, order.reason, nxt_px,
                                       price=px if px > 0 else None, code_name=name, market_order=True,
                                       strategy=_sp.key, bypass_edge_cap=(scope == "all"))
+            if not ok and lock is not None:
+                api.trade_lock_until.setdefault(norm, lock)   # no sale: the old lock stays (no earlier buy)
             after = api.get_pending_order(norm) if hasattr(api, "get_pending_order") else None
             unknown = (not ok) and after is not None and str(after.get("side", "")).lower() == "sell"
             mgr.submitted(order, ok, unknown, now)
