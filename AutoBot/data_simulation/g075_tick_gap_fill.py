@@ -19,11 +19,22 @@ Run:  python g075_tick_gap_fill.py [--date YYYYMMDD] [--code 066570,..] [--rate 
       (r021 postclose step "tickfill", last, also after a failed collect - the data is gone the next day)
 rc: 0 = done / nothing to do / partly filled (see the summary), 3 = already running
 
---live (r016 tickfill, asked by the apps when a chart of today with a hole is looked at): one KRX file now, also while it is still being
-collected. Only the missing rows are written, to D/live_fill/<code>.csv; the apps merge them with the growing collected file by acml_vol.
+--live (r016 tickfill, asked by the apps when a chart of today with a hole is looked at): the KRX file, then the NXT one (when there is one) now, also while it is still being
+collected. Only the missing rows are written, to D/live_fill/<code>.csv and D/live_fill/nxt/<code>.csv; the apps merge them with the growing collected file by acml_vol.
 Short runs (--max-minutes) that go on from the rows found before; the last stdout line is one JSON result.
 
 Update log:
+- [2026-12-29] type=fix owner=claude
+    summary: --live 가 긴 빈 구간을 채우지 못하던 오류 수정 - 시간 제한 / 무응답으로 조각이 끝나면 그때까지 받은 체결을 버려, 다음 실행이 같은
+      곳을 처음부터 다시 받고 또 버렸다 (12-29 009150: 25초 실행마다 0건). 받은 만큼 저장하고 (다음 실행은 그 앞부터), 큰 구간부터 받는다.
+      끝까지 물어본 구간(KIS 가 다 주지 않는 초당 30건 초과)은 <code>.asked 에 적어 다시 묻지 않는다.
+    impact: 차트 표시만
+    compatibility: backward-compatible
+- [2026-12-29] type=feat owner=claude
+    summary: (사용자 "NXT 종목 15:30 이후 틱이 없다") --live 가 NXT 파일(D/nxt)의 장전 / 장후 빈 틱도 채워 D/live_fill/nxt/<code>.csv 에 저장.
+      장 마감 뒤 채우기는 이 행들을 이어받는다.
+    impact: 차트 표시만 (원본 틱 / 봇 판정 / 학습 데이터 불변)
+    compatibility: backward-compatible
 - [2026-12-29] type=feat owner=claude
     summary: (사용자 "볼 때 다시 데이터를 가져와서 그려지도록") --live - 장중에 한 종목의 빈 틱만 채워 D/live_fill/<code>.csv 에 저장. 장 마감 뒤
       채우기는 이 행들을 이어받는다. 원본에 이미 있는 체결은 채운 행에서 뺀다 (장중에는 원본이 계속 늘어남).
@@ -130,9 +141,11 @@ def find_gaps(rows: list[dict], nxt: bool, end_hms: str) -> list[dict]:
     return out
 
 
-def fetch_gap(gap: dict, page_of, known: dict[int, dict], expired=lambda: False) -> tuple[dict[int, dict], bool]:
-    """({acml: KIS row}, whole hole reached). page_of(hms) -> up to 30 rows at or before hms, newest first."""
-    got: dict[int, dict] = {}
+def fetch_gap(gap: dict, page_of, known: dict[int, dict], expired=lambda: False,
+              got: dict[int, dict] | None = None) -> tuple[dict[int, dict], bool]:
+    """({acml: KIS row}, whole hole reached). page_of(hms) -> up to 30 rows at or before hms, newest first. got: the caller's dict,
+    so the pages read before a NoAnswer are not lost."""
+    got = {} if got is None else got
     hour, whole = gap["end"], True
     while True:
         if expired():
@@ -258,7 +271,8 @@ def fill_file(src: Path, dst: Path, code: str, date: str, nxt: bool, page_of, en
     cols, rows = read_rows(src)
     if not {"acml_vol", "cntg_vol", "trade_time", "price"} <= set(cols):
         return {"error": "columns"}
-    fills = found_rows(cols, dst.parent.parent / LIVE_FILL / dst.name, dst) if not nxt else found_rows(cols, dst)
+    day = dst.parent.parent.parent if nxt else dst.parent.parent
+    fills = found_rows(cols, (day / LIVE_FILL / "nxt" if nxt else day / LIVE_FILL) / dst.name, dst)
     stored = {_num(r["acml_vol"]) for r in rows}
     fills = {a: r for a, r in fills.items() if a not in stored}
     kept = len(fills)
@@ -273,34 +287,53 @@ def fill_file(src: Path, dst: Path, code: str, date: str, nxt: bool, page_of, en
         return {**res, "left": missing_volume(base, nxt)}
     known = {_num(r["acml_vol"]): r for r in base}
     if live:
-        def one(g: dict) -> dict | None:
+        def one(g: dict) -> tuple[dict, bool]:
+            got: dict[int, dict] = {}
             if expired():
-                return {}
+                cut.add(g["lo"])
+                return got, True
             try:
-                return fetch_gap(g, page_of, known, expired)[0]
+                fetch_gap(g, page_of, known, expired, got)
             except NoAnswer:
-                return None
+                cut.add(g["lo"])
+                return got, False
+            if expired():
+                cut.add(g["lo"])
+            return got, True
+        # the big holes first: the small ones are mostly bursts KIS cannot give and would use up every short run
+        asked_file = dst.with_suffix(".asked")
+        asked = read_asked(asked_file)
+        gaps = [g for g in gaps if g["hi"] is None or not any(a <= g["lo"] and g["hi"] <= b for a, b in asked)]
+        gaps.sort(key=lambda g: g["lo"] - g["hi"] if g["hi"] is not None else float("-inf"))
+        todo = slices(gaps, known)
+        cut: set[int] = set()          # lo of the holes not asked for to the end
         with ThreadPoolExecutor(LIVE_THREADS) as pool:
-            for got in pool.map(one, slices(gaps, known)):
-                res["no_answer"] += got is None
-                fills.update({a: make_row(cols, code, date, x, nxt) for a, x in (got or {}).items()})
+            for got, answered in pool.map(one, todo):
+                res["no_answer"] += not answered
+                fills.update({a: make_row(cols, code, date, x, nxt) for a, x in got.items()})
+        new = [[g["lo"], g["hi"]] for g in gaps if g["hi"] is not None and g["lo"] not in cut]
+        if new:
+            asked_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = asked_file.with_suffix(".asked.tmp")
+            tmp.write_text(json.dumps(asked + new), encoding="utf-8")
+            os.replace(tmp, asked_file)
         gaps = []
     in_row = 0
     for g in gaps:
         if expired():
             res["timeout"] = True
             break
+        got: dict[int, dict] = {}
         try:
-            got, _whole = fetch_gap(g, page_of, known, expired)
+            fetch_gap(g, page_of, known, expired, got)
+            in_row = 0
         except NoAnswer:
             res["no_answer"] += 1
             in_row += 1
-            if in_row >= MAX_FAILED_GAPS:
-                break
-            continue
-        in_row = 0
         for a, x in got.items():
             fills[a] = make_row(cols, code, date, x, nxt)
+        if in_row >= MAX_FAILED_GAPS:
+            break
     res["filled"] = len(fills) - kept
     out = merge(rows, fills)
     count_back(out)
@@ -316,6 +349,14 @@ def _secs(hms: str) -> int:
 
 def _hms(s: int) -> str:
     return f"{s // 3600:02d}{s % 3600 // 60:02d}{s % 60:02d}"
+
+
+def read_asked(path: Path) -> list[list[int]]:
+    """--live: [lo, hi] volume ranges KIS was asked for to the end; what is still missing in them it does not give"""
+    try:
+        return [[int(a), int(b)] for a, b in json.loads(path.read_text(encoding="utf-8"))]
+    except (OSError, ValueError, TypeError):
+        return []
 
 
 def slices(gaps: list[dict], known: dict[int, dict]) -> list[dict]:
@@ -359,6 +400,12 @@ def live_main(code: str, max_s: float, rate: float, page=None, now: datetime | N
             page = kis.page
         r = fill_file(src, d / LIVE_FILL / src.name, code, date, False, lambda h: page("J", code, h),
                       min(now.strftime("%H%M%S"), "153100"), expired, live=True)
+        nsrc = d / "nxt" / src.name
+        if not r.get("error") and nsrc.is_file():
+            x = fill_file(nsrc, d / LIVE_FILL / "nxt" / src.name, code, date, True, lambda h: page("NX", code, h),
+                          min(now.strftime("%H%M%S"), "200000"), expired, live=True)
+            if not x.get("error"):
+                r = {**r, **{k: r[k] + x[k] for k in ("filled", "left", "no_answer")}}
     except Exception as exc:
         return answer({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}, 1)
     if r.get("error"):

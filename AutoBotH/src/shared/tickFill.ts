@@ -1,12 +1,13 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - NXT tick files (ticks/<date>/nxt/<code>.csv): their found rows are in live_fill/nxt/
  * - [2026-12-29] type=feat owner=claude - (user: holes of today's tick chart filled when it is looked at) FillMerge: the rows AutoBot
  *   g075 --live found for the holes of a tick file (ticks/<date>/live_fill/<code>.csv, missing executions only) put between the
  *   lines of the collected file while that file is read forward, in the order of the day's accumulated volume (acml_vol).
  */
 
 /** path of the rows found for a tick file during the day */
-export const liveFillPath = (path: string): string => path.replace(/\/([^/]+)$/, '/live_fill/$1');
+export const liveFillPath = (path: string): string => path.replace(/\/((?:nxt\/)?[^/]+)$/, '/live_fill/$1');
 
 export class FillMerge {
   private rows: { a: number; line: string }[] = [];

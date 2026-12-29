@@ -128,7 +128,7 @@ class FillTest(unittest.TestCase):
                 raise g.NoAnswer("down")
             return page(hms)
         r = self.fill(all_t, page=flaky)
-        self.assertEqual((r["filled"], r["no_answer"]), (50, 2))
+        self.assertEqual((r["filled"], r["no_answer"]), (50 + 29, 2))        # the page read before the network went down is kept too
         self.assertGreater(r["left"], 0)
 
 
@@ -201,11 +201,69 @@ class LiveFillTest(unittest.TestCase):
         self.assertEqual((r["filled"], r["left"]), (0, 0))                # the after-close copy starts from the live rows ...
         self.assertEqual([int(x["acml_vol"]) for x in g.read_rows(dst)[1]], [t[3] for t in self.all])   # ... and is written with them
 
+    def test_nxt_file_is_filled_too_and_the_close_copy_goes_on_from_it(self):
+        self.write(self.all)                                               # KRX whole
+        nx = day_trades(600, start=15 * 3600 + 40 * 60)
+        nsrc, npart = self.d / "nxt" / "000001.csv", self.d / g.LIVE_FILL / "nxt" / "000001.csv"
+        g.write_csv(nsrc, r009.TICK_FILE_COLUMNS, [{**stored(t), "venue": "NXT"} for t in nx[:100] + nx[400:]])
+        before = nsrc.read_bytes()
+        asked = []
+
+        def page(market, code, hms):
+            asked.append(market)
+            return kis(nx if market == "NX" else self.all)(hms)
+        with mock.patch.object(g, "ticks_dir", lambda _d: self.d), mock.patch("builtins.print") as out:
+            rc = g.live_main("000001", 30.0, 3.0, page, datetime(2026, 12, 28, 15, 50, 5, tzinfo=g.KST))
+        r = g.json.loads(out.call_args[0][0])
+        self.assertEqual((rc, r["ok"], r["filled"], r["complete"]), (0, True, 300, True))
+        self.assertEqual([int(x["acml_vol"]) for x in g.read_rows(npart)[1]], [t[3] for t in nx[100:400]])
+        self.assertEqual({x["venue"] for x in g.read_rows(npart)[1]}, {"NXT"})
+        self.assertEqual(nsrc.read_bytes(), before)
+        self.assertIn("NX", asked)
+        dst = self.d / g.FILLED / "nxt" / "000001.csv"
+        r = g.fill_file(nsrc, dst, "000001", DAY, True, kis(nx), "200000")
+        self.assertEqual(r["filled"], 0)
+        self.assertEqual([int(x["acml_vol"]) for x in g.read_rows(dst)[1]], [t[3] for t in nx])
+
     def test_a_long_hole_in_pieces_is_whole(self):
         self.all = day_trades(3000)                                        # 50 minutes, pieces of 5
         self.write(self.all[:50] + self.all[2900:])
         self.run_live("095000")
         self.assertEqual(self.acml(), [t[3] for t in self.all[50:2900]])
+
+    def test_a_run_cut_short_keeps_what_it_read_and_the_next_one_goes_on(self):
+        self.all = day_trades(1200)                                        # one hole of 1,150 executions = 39 pages
+        self.write(self.all[:25] + self.all[1175:])
+        found = []
+        for _ in range(12):
+            left = [8]                                                     # KIS stops after 8 pages a run (time limit)
+
+            def ask(hms):
+                if left[0] <= 0:
+                    raise g.NoAnswer("time limit")
+                left[0] -= 1
+                return kis(self.all)(hms)
+            r = self.run_live("092100", page=ask)[1]
+            found.append(len(self.acml()))
+            if r["complete"]:
+                break
+        self.assertGreater(found[0], 0)
+        self.assertEqual(sorted(set(found)), sorted(found))                # every run adds some
+        self.assertEqual(self.acml(), [t[3] for t in self.all[25:1175]])
+
+    def test_a_burst_kis_cannot_give_is_asked_for_once(self):
+        self.all = day_trades(3000, per_sec=100)                           # 100 a second: 30 of each second can be reached
+        self.write(self.all[:100] + self.all[1000:])
+        calls = []
+
+        def ask(hms):
+            calls.append(hms)
+            return kis(self.all)(hms)
+        a = self.run_live("090031", page=ask)[1]
+        n, have = len(calls), self.acml()
+        b = self.run_live("090031", page=ask)[1]
+        self.assertTrue(a["complete"] and b["complete"] and a["left"] > 0 and n > 0)
+        self.assertEqual((len(calls), b["filled"], self.acml()), (n, 0, have))
 
     def test_no_kis_call_after_the_time_limit(self):
         k = g.Kis.__new__(g.Kis)

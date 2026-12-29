@@ -170,7 +170,7 @@ const control = createControl({
   send: (ch, data) => {
     send(ch, data);
     // (Codex 16th re-review) the running values come after the status (refreshPaper): follow every control state
-    if (ch === 'control') updateKeepAwake(botRunningOf(data as ControlState));
+    if (ch === 'control') updateKeepAwake(botRunningOf(data as ControlState), (data as ControlState).status?.collector?.running === true);
   },
   win: () => win,
   reloadConditions: (bg?: boolean) => refreshConditions(bg),
@@ -222,8 +222,10 @@ const scheduler = createScheduler({
 
 // ---- keep the PC awake while the local r003 trades ----
 let awakeId: number | null = null;
-function updateKeepAwake(run: boolean | null): void {
-  const want = mode === 'local' && localHost.connected && getSettings().keepAwake && run === true;
+function updateKeepAwake(run: boolean | null, collecting = false): void {
+  // [2026-12-29] also while only the tick collector runs (it ends itself at 20:00): after a reboot the bot stayed stopped, the PC
+  // slept 17:13 - 19:36 and the NXT after-market prints of these hours were lost
+  const want = mode === 'local' && localHost.connected && getSettings().keepAwake && (run === true || collecting);
   // the display is kept on: with 'prevent-app-suspension' the PC still entered Modern Standby (Idle Timeout, 12-29) and froze r003
   if (want && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep');
   else if (!want && awakeId !== null) {

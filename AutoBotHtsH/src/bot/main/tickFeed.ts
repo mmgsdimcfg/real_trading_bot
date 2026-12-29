@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user: tick charts of NXT symbols ended at 15:30) nxtBars(): the pre / after market prints g011
+ *   writes to ticks/<date>/nxt/<code>.csv, as bars of their own (each NXT session is counted apart from the other, like r022 does for
+ *   the after-market); regular-session NXT prints are left out. holes = executions are missing inside a session
  * - [2026-12-24] type=perf - (user 2026-12-24: tick charts were slow to appear) The bot's N-tick bars built in the app: each g011
  *   tick file (runtime/data/ticks/<date>/<code>.csv) is read by byte offset (only the bytes appended since the last read, complete
  *   lines only) into r009 builders (shared/r009Ticks.ts) - one per tick size asked for, all fed from the same read. Replaces the
@@ -50,7 +53,7 @@ const CAL_FAIL_MS = 30000;
 const FILLED_MS = 60000;
 
 /** path of the g075 copy of a tick file */
-export const filledTickPath = (path: string): string => path.replace(/\/([^/]+)$/, '/filled/$1');
+export const filledTickPath = (path: string): string => path.replace(/\/((?:nxt\/)?[^/]+)$/, '/filled/$1');
 
 /** the host has no such file / folder (local ENOENT, SFTP NO_SUCH_FILE = 2) */
 const isMissing = (e: unknown) => {
@@ -87,7 +90,19 @@ interface Feed {
   fillText: string;
   header: string;
   fill: FillMerge | null;
+  /** an NXT file: only the pre / after market prints are used */
+  nxt: boolean;
+  /** NXT: session and accumulated volume of the last print used, executed volume missing inside the sessions */
+  nxtLast: { s: string; acml: number } | null;
+  nxtMissing: number;
 }
+
+/** NXT session of a print (HHMMSS); '' = the KRX regular session (drawn from the KRX file) */
+const nxtSession = (hms: string): '' | 'pre' | 'zafter' => (hms < '090000' ? 'pre' : hms > '153000' ? 'zafter' : '');
+/** a session's first stored print this long after its start: the prints before it may be missing */
+const NXT_LATE_MS = 60000;
+const NXT_START = { pre: 8 * 3600000, zafter: 15 * 3600000 + 40 * 60000 };
+const KST_MS = 9 * 3600000;
 
 export type TickFeedAnswer =
   | { ok: true; bars: Bar[]; gen: string; regular: [string, string] }
@@ -128,8 +143,10 @@ export class TickFeed {
 
   /** look for the filled files of a code at the next read (one was just written) */
   recheck(date: string, code: string): void {
-    const f = this.filled.get(`${date}/${code}`);
-    if (f) f.at = 0;
+    for (const k of [`${date}/${code}`, `${date}/nxt/${code}`]) {
+      const f = this.filled.get(k);
+      if (f) f.at = 0;
+    }
   }
 
   private tickPath(date: string, code: string): string {
@@ -166,6 +183,15 @@ export class TickFeed {
     if (!b) return { ok: false, error: '틱봉 생성 실패' };
     const hours = regularHms(await this.calendar(), date);
     return { ok: true, bars: r009Frame(b, date, regularOnly ? hours : null), gen: r.feed.gen, regular: hours };
+  }
+
+  /** [2026-12-29] the `n`-tick bars of the NXT pre / after market prints; holes = executions of these sessions are missing */
+  async nxtBars(date: string, code: string, n: number): Promise<{ bars: Bar[]; holes: boolean } | null> {
+    if (!/^\d{8}$/.test(date) || !/^[0-9A-Z]{6}$/.test(code)) return null;
+    const size = Math.max(1, Math.floor(n));
+    const r = await this.refresh(date, `nxt/${code}`, [size]);
+    const b = r.ok ? r.feed.builders.get(size) : undefined;
+    return r.ok && b ? { bars: r009Frame(b, date, null), holes: r.feed.nxtMissing > 0 } : null;
   }
 
   /** background: every collected code of `date` (the ticks folder) read up to now for the hot tick sizes, one file at a time */
@@ -248,6 +274,9 @@ export class TickFeed {
       fillText: '',
       header: '',
       fill: null,
+      nxt: key.includes('/nxt/'),
+      nxtLast: null,
+      nxtMissing: 0,
     };
   }
 
@@ -377,7 +406,7 @@ export class TickFeed {
         pos = 0;
       }
     }
-    if (feed.fill) this.ingest([...feed.builders.values()], feed, feed.fill.tail());
+    if (feed.fill) this.ingest([...feed.builders.values()], feed, feed.fill.tail(), true);
     feed.size = st.size;
     feed.mtime = st.mtime;
     feed.usedAt = Date.now();
@@ -448,10 +477,23 @@ export class TickFeed {
     this.ingest([b], f, m ? [...m.push(lines), ...m.tail()] : lines);
   }
 
-  private ingest(builders: R009Builder[], f: Feed, lines: string[]): void {
+  private ingest(builders: R009Builder[], f: Feed, lines: string[], first = false): void {
     if (!f.cols || !lines.length) return;
     for (const line of lines) {
       const t = parseR009Line(line, f.cols);
+      if (t && f.nxt) {
+        const inDay = (t.t + KST_MS) % 86400000;
+        const s = nxtSession(new Date(inDay).toISOString().slice(11, 19).replace(/:/g, ''));
+        if (!s) continue;
+        t.day += s; // the builder's session key: print numbers of the two NXT sessions do not go on from each other
+        if (first) {
+          const last = f.nxtLast?.s === s ? f.nxtLast.acml : null;
+          if (last === null) {
+            if (inDay > NXT_START[s] + NXT_LATE_MS) f.nxtMissing += 1;
+          } else if (t.acml > last) f.nxtMissing += Math.max(0, t.acml - last - Math.max(t.qty, 0));
+          if (last === null || t.acml > last) f.nxtLast = { s, acml: t.acml };
+        }
+      }
       if (t) for (const b of builders) b.ingest(t);
     }
     for (const b of builders) b.trim();
@@ -480,7 +522,7 @@ export class TickFeed {
     }
     const lines = this.lines(body);
     const builders = [...f.builders.values()];
-    if (body.length) this.ingest(builders, f, f.fill ? f.fill.push(lines) : lines);
+    if (body.length) this.ingest(builders, f, f.fill ? f.fill.push(lines) : lines, true);
     const used = end + 1;
     f.off = at + used;
     f.tail = used >= FP ? Buffer.from(buf.subarray(used - FP, used)) : Buffer.concat([f.tail, buf.subarray(0, used)]).subarray(-FP);

@@ -1,6 +1,9 @@
 import { parseTraining, type EdgeRole, type TrainingRow } from '../shared/training';
 /*
  * Update log
+ * - [2026-12-29] type=fix owner=claude - (user: NXT symbols had no tick / minute bars after 15:30) tick charts also draw the NXT pre /
+ *   after market prints (ticks/<date>/nxt, TickFeed.nxtBars) and ask for a fill when some are missing; a minute chart whose KIS
+ *   minutes outside the regular session could not be read says so (it ended at 15:30 without a word)
  * - [2026-12-29] type=feat owner=claude - (user 2026-12-29: parts of today's charts had no bars after the PC slept) a tick / minute
  *   chart of today that is looked at (req.fill) asks the host to fill the ranges the collector missed (r016 `tickfill`, one symbol at a
  *   time, short runs until complete) and answers `filling` meanwhile; the rows found are merged into the ticks (shared/tickFill.ts)
@@ -528,7 +531,7 @@ export class PriceService {
     const hours = fill.hours || hoursKnown;
     const nxt = typeof fill.nxt === 'boolean' ? fill.nxt : known ?? (viaUn ? true : null);
     const outside = fill.bars ? outsideKrxHours(fill.bars, hours) : [];
-    if (!outside.length) return { bars: base, added: 0, hours, nxt };
+    if (!outside.length) return { bars: base, added: 0, hours, nxt, ...(fill.error ? { note: `정규장 밖(장전/장후) KIS 분봉을 받지 못했습니다 - 잠시 뒤 다시 조회합니다: ${fill.error}` } : {}) };
     const note = nxt
       ? `NXT 장전/장후·KRX 장후 ${outside.length}분은 KIS 통합 분봉입니다 (틱 수집기는 KRX 정규장 체결만 수집)`
       : `KRX 장후 ${outside.length}분은 KIS 분봉입니다 (NXT 비대상 종목 - 장전 없음, 틱 수집기는 KRX 정규장 체결만 수집)`;
@@ -853,7 +856,9 @@ export class PriceService {
       const ticks = await this.loadTicks(date, code);
       // [2026-11-12] tick chart of an NXT symbol whose tick file has KRX pre-open prints only (08:30 - 09:00): not a tick chart
       // yet - the minute bars below (combined market) are shown instead
-      const preOnly = kind === 'tick' && !!req.nxt && !!ticks?.length && !ticks.some((t) => kstMinuteOfDay(t.t) >= 9 * 60);
+      // [2026-12-29] the NXT pre / after market prints of the collector (a code known as KRX-only has none)
+      const nx = kind === 'tick' && (req.nxt || this.nxtOf.get(code) !== false) ? await this.tickFeed.nxtBars(date, code, n) : null;
+      const preOnly = kind === 'tick' && !nx?.bars.length && !!req.nxt && !!ticks?.length && !ticks.some((t) => kstMinuteOfDay(t.t) >= 9 * 60);
       // [2026-12-24] tick chart = the bot's r009 bars of every session's prints (as before: the boundaries change, not the range)
       let fileTicks: Bar[] | null = null;
       let tickFail: string | undefined;
@@ -874,7 +879,7 @@ export class PriceService {
         const gaps = minuteGaps(m1, date, live ? Date.now() : Infinity);
         const quote = quoteFromTicks(ticks);
         // a hole = minutes without a bar, or executed volume the lines do not add up to (a short one)
-        const holes = gaps.length > 0 || (this.ticks.get(`${date}/${code}`)?.fill?.missing ?? 0) > 0;
+        const holes = gaps.length > 0 || (this.ticks.get(`${date}/${code}`)?.fill?.missing ?? 0) > 0 || !!nx?.holes;
         const fs = holes && req.fill ? this.wantFill(date, code) : null;
         const filling = fs?.filling || undefined;
         if (kind === 'tick') {
@@ -886,8 +891,11 @@ export class PriceService {
               : fs?.done
                 ? `${where}은 체결이 없었거나 KIS에서 받지 못한 구간입니다`
                 : `틱 수집이 끊긴 ${where}은 틱봉에 없습니다${fs?.error ? ` - 채우지 못함: ${fs.error}` : ' - 분봉은 KIS 분봉으로 채워 보여 줍니다'}`;
-          const note = [tickFail, gapNote].filter(Boolean).join(' · ') || undefined;
-          return this.withWarmup({ ok: true, source: 'ticks', bars: fileTicks ?? tickBars(ticks, n), quote, gaps, filling, note }, req, kind, n);
+          const nxNote = !nx?.holes || (fs?.done && !filling) ? undefined : filling ? 'NXT 장전/장후의 빠진 체결을 KIS에서 받는 중입니다' : 'NXT 장전/장후에 받지 못한 체결이 있습니다';
+          const note = [tickFail, gapNote, nxNote].filter(Boolean).join(' · ') || undefined;
+          const krx = fileTicks ?? tickBars(ticks, n);
+          const bars = nx?.bars.length ? [...krx, ...nx.bars].sort((a, b) => a.t - b.t) : krx;
+          return this.withWarmup({ ok: true, source: 'ticks', bars, quote, gaps, filling, note }, req, kind, n);
         }
         let bars = resampleMinuteBars(m1, n);
         let note: string | undefined;
@@ -905,16 +913,14 @@ export class PriceService {
         }
         // [2026-11-19] every symbol: the minutes outside the KRX regular session (NXT pre / after market, KRX after-hours market)
         const ext = await this.withOutside(date, code, req, live, base);
-        if (ext.added) {
-          bars = resampleMinuteBars(ext.bars, n);
-          note = [note, ext.note].filter(Boolean).join(' · ');
-        }
+        if (ext.added) bars = resampleMinuteBars(ext.bars, n);
+        note = [note, ext.note].filter(Boolean).join(' · ') || undefined;
         return this.withWarmup({ ok: true, source: 'ticks', bars, quote, gaps, filled, filling, note, ...sessionInfo(ext) }, req, kind, n);
       }
       const m1 = kind === 'min' ? await this.loadMin1(date, code, live) : null;
       if (m1 && m1.length) {
         const ext = await this.withOutside(date, code, req, live, m1);
-        const note = ['틱 파일이 없어 서버의 1분봉(10초 파일)으로 그렸습니다.', ext.added ? ext.note : undefined].filter(Boolean).join(' · ');
+        const note = ['틱 파일이 없어 서버의 1분봉(10초 파일)으로 그렸습니다.', ext.note].filter(Boolean).join(' · ');
         return this.withWarmup({ ok: true, source: 'min1', bars: resampleMinuteBars(ext.bars, n), note, ...sessionInfo(ext) }, req, kind, n);
       }
       // no file for this code/day (not collected, or today's minutes before g001 runs) -> server `bars` (KIS once the server adds it)
