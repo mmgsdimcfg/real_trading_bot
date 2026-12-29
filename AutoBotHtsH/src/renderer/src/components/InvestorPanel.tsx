@@ -8,9 +8,9 @@
 
 import { useMemo } from 'react';
 import { useStore, type Win } from '../store';
-import { useCall } from '../hooks';
+import { type CallState, useCall } from '../hooks';
 import type { InvestorDay, InvestorRow } from '../../../shared/market';
-import { CUM_MONTHS, cumLabel, investorSum, mergeInvestor } from '../../../shared/investor';
+import { CUM_MONTHS, cumLabel, investorPct, investorSum, mergeInvestor } from '../../../shared/investor';
 import { fmtInt, fmtPct, upDown } from '../lib';
 import { MovableHead, useCols, type ColDef } from './MovableHead';
 
@@ -38,23 +38,17 @@ const ICOLS: Record<ICol, ColDef> = {
 const ICOL_ORDER: ICol[] = ['date', 'close', 'pct', 'person', 'foreign', 'inst', 'famt', 'iamt'];
 const SUM_KEY = { person: 'person', foreign: 'foreign', inst: 'institution', famt: 'foreignAmt', iamt: 'institutionAmt' } as const;
 
-export function InvestorPanel({ win, inTab = false }: { win: Win; inTab?: boolean }) {
+/** `data`: the rows of a window that already asks for them (no second poll) */
+export function InvestorPanel({ win, inTab = false, data }: { win: Win; inTab?: boolean; data?: { year: CallState<InvestorDay[]>; recent: CallState<InvestorRow[]> } }) {
   const setOpts = useStore((s) => s.setOpts);
-  const year = useCall<InvestorDay[]>('investorDaily', [win.code], 300000);
-  const recent = useCall<InvestorRow[]>('investor', [win.code], 60000);
+  const ownYear = useCall<InvestorDay[]>('investorDaily', [win.code], 300000, !data);
+  const ownRecent = useCall<InvestorRow[]>('investor', [win.code], 60000, !data);
+  const { year, recent } = data ?? { year: ownYear, recent: ownRecent };
   const rows = useMemo(() => mergeInvestor(year.data, recent.data), [year.data, recent.data]);
   const cum = CUM_MONTHS.includes(win.opts.cum as never) ? (win.opts.cum as number) : win.opts.cum === 0 ? 0 : 1;
   const sum = useMemo(() => (cum ? investorSum(rows, cum) : null), [rows, cum]);
   // [2026-11-29] the period's change: its newest close against the close before its first day
-  const sumPct = useMemo(() => {
-    if (!sum) return null;
-    const inRange = rows.filter((r) => r.date >= sum.from && r.date <= sum.to && r.close !== undefined);
-    if (!inRange.length) return null;
-    const newest = inRange.reduce((x, r) => (r.date > x.date ? r : x));
-    const oldest = inRange.reduce((x, r) => (r.date < x.date ? r : x));
-    const base = oldest.change !== undefined ? oldest.close! - oldest.change : 0;
-    return base > 0 ? ((newest.close! - base) / base) * 100 : null;
-  }, [rows, sum]);
+  const sumPct = useMemo(() => (cum ? investorPct(rows, cum) : null), [rows, cum]);
   const err = !rows.length ? year.error || recent.error : '';
   const order = useCols<ICol>(win, 'icols', ICOL_ORDER).shown;
   return (

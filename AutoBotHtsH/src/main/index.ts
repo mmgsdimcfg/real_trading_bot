@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-29] type=feat owner=claude (user 2026-12-29: 종목정보 종합 화면) profile:get / profile:themes / profile:ai (stockProfile.ts)
 // - [2026-12-18] type=feat owner=copilot (market method investorIntraday (stock code checked like investorDaily))
 // - [2026-12-15] type=feat (user 2026-12-15: VWAP 매수 후 직접 익절) profitTick: every PROFIT_TICK_MS while the bot is live, today's
 //   bot holdings of the alert's scope (VWAP by default) are priced with this app's own quote and a holding that reached a profitPcts
@@ -71,6 +72,7 @@ import { AlertPopups, reboundDir, type AlertInfo } from './reboundAlert';
 import { ReboundHistory } from './reboundHistory';
 import { KakaoTalk, type KakaoState } from './reboundKakao';
 import { alertSummary, isReference } from '../shared/rebound';
+import { StockProfiles, summarizeProfile } from './stockProfile';
 import { NewsWatcher } from './newsWatcher';
 import type { NewsItem } from '../shared/news';
 
@@ -790,7 +792,7 @@ const newsWatcher = new NewsWatcher({
     }
   },
 });
-ipcMain.handle('news:feed', (_e, code: string) => (isCode(String(code)) ? newsWatcher.getFeed(String(code)) : { items: [], sources: { kis: 0, naverNews: 0, naverNotice: 0 } }));
+ipcMain.handle('news:feed', (_e, code: string, webOnly?: boolean) => (isCode(String(code)) ? newsWatcher.getFeed(String(code), !!webOnly) : { items: [], sources: { kis: 0, naverNews: 0, naverNotice: 0 } }));
 ipcMain.handle('news:detail', (_e, item: NewsItem, forceGemini?: boolean) => newsWatcher.getDetail(item, !!forceGemini));
 ipcMain.handle('news:flow', (_e, code: string) => (isCode(String(code)) ? newsWatcher.getFlow(String(code)) : { summary: '수급 데이터 없음' }));
 ipcMain.handle('news:config', () => newsWatcher.getConfig());
@@ -812,6 +814,25 @@ ipcMain.handle('news:openExternal', (_e, url: string) => {
   if (typeof url === 'string' && /^https:\/\//.test(url)) return shell.openExternal(url);
   return undefined;
 });
+
+// ---- [2026-12-29] stock info window: company profile from public pages (no KIS call, no login needed) ----
+const profiles = new StockProfiles({ themePath: () => join(app.getPath('userData'), 'cache', 'themes.json'), log });
+const profileRes = async <T>(f: () => Promise<T>): Promise<Res<T>> => {
+  try {
+    return { ok: true, data: await f() };
+  } catch (e) {
+    return { ok: false, error: errMsg(e) };
+  }
+};
+ipcMain.handle('profile:get', (_e, code: string, force?: boolean) => (isCode(String(code)) ? profileRes(() => profiles.get(String(code), !!force)) : { ok: false, error: '종목 코드 형식 오류' }));
+ipcMain.handle('profile:themes', (_e, code: string) => (isCode(String(code)) ? profileRes(() => profiles.themesOf(String(code))) : { ok: false, error: '종목 코드 형식 오류' }));
+ipcMain.handle('profile:ai', (_e, facts: string) =>
+  profileRes(() => {
+    const key = newsWatcher.getGeminiKey();
+    if (!key) throw new Error('뉴스 설정에 Gemini API 키가 없습니다.');
+    return summarizeProfile(key, newsWatcher.getConfig().geminiModel, String(facts || '').slice(0, 9000));
+  }),
+);
 
 // ---- [2026-12-12] #7 target price alerts (notification only, no auto-order) ----
 const priceAlerts = new PriceAlertStore(log);

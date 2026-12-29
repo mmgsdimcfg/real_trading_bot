@@ -22,6 +22,7 @@ import type { HistoryItem } from '../main/reboundHistory';
 import type { KakaoState as KakaoStateT } from '../main/reboundKakao';
 import type { BotAlertConfig, BotAlertEvent } from '../bot/shared/botAlerts';
 import type { PriceAlertDir, PriceAlertRule } from '../shared/priceAlerts';
+import type { ProfileAi, StockProfile, ThemeRef } from '../shared/stockProfile';
 import type { NewsAlertConfig, NewsAlertItem, NewsDetailResult, NewsFeedResult, NewsFlowSummary, NewsItem, NewsWatcherStatus } from '../shared/news';
 
 export type ReboundHistoryItem = HistoryItem;
@@ -173,8 +174,12 @@ const hts = {
   priceAlertRemove: (id: string): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:remove', id),
   priceAlertToggle: (id: string, enabled: boolean): Promise<PriceAlertRule[]> => ipcRenderer.invoke('priceAlert:toggle', id, enabled),
   onPriceAlertUpdated: (cb: (rules: PriceAlertRule[]) => void) => on('priceAlert:updated', cb),
+  // [2026-12-29] stock info window: company profile from public pages
+  stockProfile: (code: string, force?: boolean): Promise<Res<StockProfile>> => ipcRenderer.invoke('profile:get', code, !!force),
+  stockThemes: (code: string): Promise<Res<ThemeRef[]>> => ipcRenderer.invoke('profile:themes', code),
+  stockProfileAi: (facts: string): Promise<Res<ProfileAi>> => ipcRenderer.invoke('profile:ai', facts),
   // [2026-12-24] multi-source stock news/disclosure viewer, analyzer & alert watcher
-  newsFeed: (code: string): Promise<NewsFeedResult> => ipcRenderer.invoke('news:feed', code),
+  newsFeed: (code: string, webOnly?: boolean): Promise<NewsFeedResult> => ipcRenderer.invoke('news:feed', code, !!webOnly),
   newsDetail: (item: NewsItem, forceGemini?: boolean): Promise<NewsDetailResult> => ipcRenderer.invoke('news:detail', item, !!forceGemini),
   newsFlow: (code: string): Promise<NewsFlowSummary> => ipcRenderer.invoke('news:flow', code),
   newsConfig: (): Promise<NewsAlertConfig> => ipcRenderer.invoke('news:config'),

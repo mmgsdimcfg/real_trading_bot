@@ -360,10 +360,11 @@ export class NewsWatcher {
     return [...out].slice(0, WATCH_MAX_CODES);
   }
 
-  async getFeed(code: string): Promise<NewsFeedResult> {
-    const be = this.d.backend();
+  /** webOnly: without the KIS news call (stock info window) */
+  async getFeed(code: string, webOnly = false): Promise<NewsFeedResult> {
+    const be = webOnly ? null : this.d.backend();
     const res = await fetchStockNewsFeed(code, () => (be ? be.news(code) : Promise.resolve([])), this.isKnown);
-    this.feedCache.set(code, res.items);
+    if (!webOnly) this.feedCache.set(code, res.items);
     return res;
   }
 

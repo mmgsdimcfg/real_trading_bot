@@ -734,6 +734,38 @@ tr.ob-total td { font-weight: 600; border-bottom: none; }
   .info-main, .info-inv { flex: none; overflow: visible; }
   .info-inv .tab-scroll { flex: none; overflow: visible; }
 }
+/* [2026-12-29] stock info window: tabs and the overall view */
+.pf-price { margin-left: auto; font-weight: 700; }
+.pf-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.pf-body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 8px; }
+.pf-body p { margin: 4px 0; }
+.pf-text, .pf-quote, .pf-rep p, .pf-themes p { line-height: 1.5; user-select: text; -webkit-user-select: text; }
+.pf-quote { padding-left: 8px; border-left: 3px solid var(--border); }
+.pf-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 6px; margin-top: 8px; }
+.pf-cats > div { padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+.pf-cats p { color: var(--text-2); font-size: calc(var(--fs) - 1px); }
+.pf-cats .g-good b, .pf-points.pos h4 { color: var(--up); }
+.pf-cats .g-bad b, .pf-points.neg h4 { color: var(--down); }
+.pf-cats .g-na b { color: var(--text-3); font-weight: 400; }
+.pf-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 22px; }
+.pf-two > * { min-width: 0; }
+.pf-body ul { margin: 0; padding-left: 16px; }
+.pf-body li { margin: 3px 0; line-height: 1.45; }
+.pf-body .pf-themes, .pf-body .pf-news { padding-left: 0; list-style: none; }
+.pf-body .pf-themes li { margin-bottom: 7px; }
+.pf-themes p { color: var(--text-2); }
+.pf-rep { margin-bottom: 8px; }
+.pf-rep p { color: var(--text-2); }
+.pf-body .pf-link { color: inherit; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; cursor: pointer; }
+.pf-body .pf-link:hover { color: var(--accent); }
+.pf-prod > div { display: grid; grid-template-columns: minmax(80px, 40%) 1fr 56px; align-items: center; gap: 8px; padding: 2px 0; }
+.pf-prod span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-prod i { height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
+.pf-prod em { display: block; height: 100%; background: var(--accent); }
+.pf-prod b { text-align: right; font-variant-numeric: tabular-nums; }
+.pf-x { overflow-x: auto; }
+.pf-table small { color: var(--text-3); font-weight: 400; }
+.pf-body .pf-src { margin-top: 14px; }
 .range-bar { position: relative; display: inline-block; width: 80px; height: 6px; margin-left: 8px; background: linear-gradient(90deg, var(--down), var(--up)); border-radius: 3px; vertical-align: middle; opacity: 0.8; }
 .range-bar i { position: absolute; top: -3px; width: 3px; height: 12px; background: var(--text); border-radius: 1px; transform: translateX(-1px); }
 .idx-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; }

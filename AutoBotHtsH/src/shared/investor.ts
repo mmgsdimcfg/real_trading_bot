@@ -22,6 +22,17 @@ export function mergeInvestor(year: InvestorDay[] | null | undefined, recent: In
   return [...map.values()].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
+/** price change of the period investorSum(rows, months) covers: its newest close against the close before its first day */
+export function investorPct(rows: InvestorDay[], months: number): number | null {
+  const s = investorSum(rows, months);
+  const r = s ? rows.filter((x) => x.date >= s.from && x.date <= s.to && x.close !== undefined) : [];
+  if (!r.length) return null;
+  const newest = r.reduce((x, y) => (y.date > x.date ? y : x));
+  const oldest = r.reduce((x, y) => (y.date < x.date ? y : x));
+  const base = oldest.change !== undefined ? oldest.close! - oldest.change : 0;
+  return base > 0 ? ((newest.close! - base) / base) * 100 : null;
+}
+
 export interface InvestorSum {
   /** first / last date summed (YYYYMMDD) and the number of days */
   from: string;
