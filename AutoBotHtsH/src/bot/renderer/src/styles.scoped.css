@@ -933,6 +933,14 @@
 .bot-root .pc-cur.loss { stroke: var(--loss); }
 .bot-root .pc-label.gain { fill: var(--gain); }
 .bot-root .pc-label.loss { fill: var(--loss); }
+/* [2026-12-29] (user) 현재가 / 보유 평단 / 익절 / 손절 tags in the column right of the newest bar */
+.bot-root .pc-ltag { --tag: var(--text-2); }
+.bot-root .pc-ltag.gain { --tag: var(--gain); }
+.bot-root .pc-ltag.loss { --tag: var(--loss); }
+.bot-root .pc-ltag.pos { --tag: var(--st-hold); }
+.bot-root .pc-ltag path { stroke: var(--tag); stroke-width: 1; fill: none; }
+.bot-root .pc-ltag rect { fill: var(--surface); stroke: var(--tag); stroke-width: 1; }
+.bot-root .pc-ltag text { fill: var(--tag); font-size: calc(var(--fs) - 2px); font-weight: 600; font-variant-numeric: tabular-nums; }
 .bot-root .pc-buy { stroke: var(--fill-buy); stroke-dasharray: 4 3; stroke-width: 1; }
 .bot-root .pc-sell { stroke: var(--fill-sell); stroke-dasharray: 4 3; stroke-width: 1; }
 .bot-root .pc-buy-dot { fill: var(--fill-buy); stroke: var(--surface); stroke-width: 1.5; }

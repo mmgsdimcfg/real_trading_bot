@@ -940,6 +940,14 @@ details.adv .actions { margin: 8px 0; }
 .pc-cur.loss { stroke: var(--loss); }
 .pc-label.gain { fill: var(--gain); }
 .pc-label.loss { fill: var(--loss); }
+/* [2026-12-29] (user) 현재가 / 보유 평단 / 익절 / 손절 tags in the column right of the newest bar */
+.pc-ltag { --tag: var(--text-2); }
+.pc-ltag.gain { --tag: var(--gain); }
+.pc-ltag.loss { --tag: var(--loss); }
+.pc-ltag.pos { --tag: var(--st-hold); }
+.pc-ltag path { stroke: var(--tag); stroke-width: 1; fill: none; }
+.pc-ltag rect { fill: var(--surface); stroke: var(--tag); stroke-width: 1; }
+.pc-ltag text { fill: var(--tag); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .pc-buy { stroke: var(--fill-buy); stroke-dasharray: 4 3; stroke-width: 1; }
 .pc-sell { stroke: var(--fill-sell); stroke-dasharray: 4 3; stroke-width: 1; }
 .pc-buy-dot { fill: var(--fill-buy); stroke: var(--surface); stroke-width: 1.5; }

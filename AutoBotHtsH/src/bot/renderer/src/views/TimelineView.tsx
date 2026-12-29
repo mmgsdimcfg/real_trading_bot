@@ -175,7 +175,7 @@ import { nxtSessionOn } from '../../../shared/control';
 import type { EvalEvent, Trade } from '../../../shared/types';
 import { MIN_SIZES, TICK_SIZES, type ChartKind, type PriceResponse } from '../../../shared/price';
 import { fillPollMs, fillText, fillTitle } from '../../../shared/tickFill';
-import { OSC_PANE_H, PRICE_PANE_H, PriceChart, chartHeight } from '../components/PriceChart';
+import { LABEL_COL, OSC_PANE_H, PLOT_RIGHT, PRICE_PANE_H, PriceChart, chartHeight } from '../components/PriceChart';
 import { HeightGrip } from '../components/HeightGrip';
 
 /** the timeline's price chart is twice the default size (price + volume area and every indicator pane) */
@@ -1484,7 +1484,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                   <div className="chart-buy" style={{ height: buyH }}>
                     <ResponsiveContainer>
                       <ScatterChart
-                        margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
+                        margin={{ top: FILL_BAND, right: PLOT_RIGHT + LABEL_COL, bottom: 8, left: 8 }}
                         onMouseMove={(e) => setHovBuy(nearestPt(e, buyPts, buyScales.current))}
                         onMouseLeave={() => setHovBuy(null)}
                         onClick={(e) => {
@@ -1601,7 +1601,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                     ) : (
                       <ResponsiveContainer>
                         <ScatterChart
-                          margin={{ top: FILL_BAND, right: 24, bottom: 8, left: 8 }}
+                          margin={{ top: FILL_BAND, right: PLOT_RIGHT + LABEL_COL, bottom: 8, left: 8 }}
                           onMouseMove={(e) => setHovSell(nearestPt(e, sellShownPts, sellScales.current))}
                           onMouseLeave={() => setHovSell(null)}
                           onClick={(e) => {

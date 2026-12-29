@@ -50,3 +50,18 @@ export function layoutLanes(items: { x: number; w: number }[], left: number, rig
   }
   return out;
 }
+
+/** [2026-12-29] centres of the tags of a column: each as close to its line (`ys`) as possible, `step` apart, inside [top, bottom], in the
+ *  order of the lines; a column too short for them gets a smaller step. Input order is kept in the output */
+export function stackTags(ys: number[], top: number, bottom: number, step: number): number[] {
+  const n = ys.length;
+  const st = Math.min(step, (bottom - top) / Math.max(1, n));
+  const order = ys.map((_, i) => i).sort((a, b) => ys[a] - ys[b]);
+  const pos = order.map((i) => Math.min(bottom - st / 2, Math.max(top + st / 2, ys[i])));
+  for (let k = 1; k < n; k++) pos[k] = Math.max(pos[k], pos[k - 1] + st);
+  if (n) pos[n - 1] = Math.min(pos[n - 1], bottom - st / 2);
+  for (let k = n - 2; k >= 0; k--) pos[k] = Math.min(pos[k], pos[k + 1] - st);
+  const out = new Array<number>(n);
+  order.forEach((i, k) => (out[i] = pos[k]));
+  return out;
+}

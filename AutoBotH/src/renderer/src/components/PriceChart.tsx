@@ -93,7 +93,7 @@ import {
 import type { Trade } from '../../../shared/types';
 import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
-import { layoutLanes, textWidth } from '../../../shared/labelLanes';
+import { layoutLanes, stackTags, textWidth } from '../../../shared/labelLanes';
 import { startHeightDrag } from './HeightGrip';
 import { profileText, useVolumeProfile, VolumeProfile } from './VolumeProfile';
 import { addDrawing, clearDrawings, getDrawings, removeDrawing, subscribeDrawings, type DrawTool, type Drawing } from '../drawings';
@@ -101,6 +101,12 @@ import { addDrawing, clearDrawings, getDrawings, removeDrawing, subscribeDrawing
 /** must match the ScatterChart margins + YAxis width in TimelineView */
 export const PLOT_LEFT = 8 + 150;
 export const PLOT_RIGHT = 24;
+/** [2026-12-29] (user) empty column right of the newest bar for the 현재가 / 보유 평단 / 익절 / 손절 tags (they lay over the candles). The
+ *  timeline's evaluation charts share the time axis: their right margin is PLOT_RIGHT + LABEL_COL */
+export const LABEL_COL = 154;
+/** leader line between the bars and a tag, tag height */
+const TAG_LEAD = 10;
+const TAG_H = 16;
 const TOP0 = 10;
 /** [2026-12-18] header strip above the price pane: two summary lines, top left, apart from the candles */
 const HEAD_H = 24;
@@ -393,6 +399,9 @@ export function PriceChart(props: Props) {
   const marketH = props.market ? Math.min(420, Math.floor(height * 0.45)) : 0;
   const osc = oscOf(indicators);
   const W = Math.max(10, width - L - R);
+  /** [2026-12-29] width the bars take; the rest of W is the tag column (none on a narrow chart with an axis of its own) */
+  const PW = mode === 'time' || W >= 520 ? Math.max(10, W - LABEL_COL) : W;
+  const tagCol = PW < W;
   const oscHs = osc.map((k) => props.oscHeights?.[k] ?? oscH);
   const oscSum = oscHs.reduce((a, h) => a + h + GAP, 0);
   /** the price + volume area as chartHeight counts it (resize handle start value) */
@@ -405,7 +414,7 @@ export function PriceChart(props: Props) {
   const oscTop = (j: number) => volTop + volH + GAP + oscHs.slice(0, j).reduce((a, h) => a + h + GAP, 0);
   const bottom = marketH + (osc.length ? oscTop(osc.length - 1) + oscHs[osc.length - 1] : volTop + volH);
   const shift = indicators.includes('ichimoku') ? BOT_PARAMS.ichiShift : 0;
-  const defaultCount = Math.max(MIN_BARS, Math.floor(W / (interactive ? 8 : 7)) - shift);
+  const defaultCount = Math.max(MIN_BARS, Math.floor(PW / (interactive ? 8 : 7)) - shift);
 
   // indicators over warm-up + bars (recomputed only when the data or the selection changes)
   const S = useMemo(() => computeIndicators(bars, indicators, { warm, warmBot }, BOT_PARAMS, intraday), [bars, warm, warmBot, indicators, intraday]);
@@ -430,14 +439,14 @@ export function PriceChart(props: Props) {
     if (mode === 'time') {
       const end = (i: number) => (kind === 'min' ? bars[i].t + n * 60000 : i + 1 < bars.length ? bars[i + 1].t : (bars[i].t2 ?? bars[i].t) + 1000);
       [d0, d1] = props.domain && props.domain[1] > props.domain[0] ? props.domain : [bars[0].t, end(bars.length - 1)];
-      const sx = (t: number) => L + ((t - d0) / (d1 - d0)) * W;
+      const sx = (t: number) => L + ((t - d0) / (d1 - d0)) * PW;
       if (kind === 'min') {
         step = sx(d0 + n * 60000) - sx(d0);
         bars.forEach((b, i) => {
           const e = end(i);
           if (e < d0 || b.t > d1) return;
-          const x0 = sx(b.t);
-          const x1 = sx(e);
+          const x0 = Math.max(L, sx(b.t));
+          const x1 = Math.min(L + PW, sx(e)); // a bar cut by the end of the span stays out of the tag column
           slots.push({ b, i, x: (x0 + x1) / 2, w: Math.max(1, (x1 - x0) * 0.7), prevClose: i > 0 ? bars[i - 1].c : undefined });
         });
       } else {
@@ -447,15 +456,15 @@ export function PriceChart(props: Props) {
         const gaps = vis.slice(1).map(({ b }, j) => sx(at(b)) - sx(at(vis[j].b))).sort((a, b) => a - b);
         step = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 6;
         const w = Math.max(1, Math.min(12, step * 0.8));
-        for (const { b, i } of vis) slots.push({ b, i, x: sx(at(b)), w, prevClose: i > 0 ? bars[i - 1].c : undefined });
+        for (const { b, i } of vis) slots.push({ b, i, x: Math.min(L + PW, sx(at(b))), w, prevClose: i > 0 ? bars[i - 1].c : undefined });
       }
     } else {
       const { start, end, count } = vp;
-      const slot = W / Math.max(count + shift, interactive ? 0 : Math.min(defaultCount, 40));
+      const slot = PW / Math.max(count + shift, interactive ? 0 : Math.min(defaultCount, 40));
       step = slot;
       for (let i = start; i < end; i++) {
         // right-aligned, leaving `shift` empty slots for the ichimoku cloud ahead
-        const x = L + W - slot * (end - i - 0.5 + shift);
+        const x = L + PW - slot * (end - i - 0.5 + shift);
         slots.push({ b: bars[i], i, x, w: Math.max(1, Math.min(24, slot * 0.7)), prevClose: i > 0 ? bars[i - 1].c : undefined });
         if (!intraday && samePeriod(kind, bars[i].t, date)) highlight = { x: x - slot / 2, w: slot };
         if (intraday && i > start && iso(bars[i].t).slice(0, 10) !== iso(bars[i - 1].t).slice(0, 10)) dayLines.push(x - slot / 2);
@@ -504,7 +513,7 @@ export function PriceChart(props: Props) {
 
     // x of a trade time: time mode -> scale; index mode -> the bar holding it
     const xOfTime = (t: number): number | null => {
-      if (mode === 'time') return L + ((t - d0) / (d1 - d0)) * W;
+      if (mode === 'time') return L + ((t - d0) / (d1 - d0)) * PW;
       let best: (typeof slots)[number] | null = null;
       for (const s of slots) if (s.b.t <= t) best = s;
       return best ? best.x : null;
@@ -613,7 +622,7 @@ export function PriceChart(props: Props) {
     // ---- x labels ----
     const labels: { x: number; text: string }[] = [];
     if (mode === 'time') {
-      const sx = (t: number) => L + ((t - d0) / (d1 - d0)) * W;
+      const sx = (t: number) => L + ((t - d0) / (d1 - d0)) * PW;
       for (const t of xTicks) if (t >= d0 && t <= d1) labels.push({ x: sx(t), text: fmtKstTime(t).slice(0, 5) });
     } else {
       const gap = slots.length > 1 ? slots[1].x - slots[0].x : 70;
@@ -635,7 +644,7 @@ export function PriceChart(props: Props) {
     }
     // drawings: time <-> x for the whole bar range (index mode: by bar position, may fall outside the view - clipped)
     const xOfT = (t: number): number => {
-      if (mode === 'time') return L + ((t - d0) / (d1 - d0)) * W;
+      if (mode === 'time') return L + ((t - d0) / (d1 - d0)) * PW;
       let lo2 = 0;
       let hi2 = bars.length - 1;
       let i = -1;
@@ -644,16 +653,16 @@ export function PriceChart(props: Props) {
         if (bars[mid].t <= t) (i = mid), (lo2 = mid + 1);
         else hi2 = mid - 1;
       }
-      return L + W - step * (vp.end - i - 0.5 + shift);
+      return L + PW - step * (vp.end - i - 0.5 + shift);
     };
     const tOfX = (x: number): number => {
-      if (mode === 'time') return d0 + ((x - L) / W) * (d1 - d0);
+      if (mode === 'time') return d0 + ((x - L) / PW) * (d1 - d0);
       let best = slots[0];
       for (const sl of slots) if (Math.abs(sl.x - x) < Math.abs(best.x - x)) best = sl;
       return best.b.t;
     };
     return { empty: false as const, slots, sy, py, lo, hi, upW, dnW, upB, dnB, upV, dnV, badW, badB, labels, highlight, marks, overlay, cloudPaths, bandPath, panes, xOfTime, xOfT, tOfX, dayLines, step, d0, d1 };
-  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, levelsKey, refPrice, date, width, intraday, L, W, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive, axis]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bars, S, indicators, kind, n, mode, props.domain, xTicks, trades, buyPrice, levelsKey, refPrice, date, width, intraday, L, W, PW, priceH, volTop, volH, oscHs.join(), osc.join(), vp, shift, defaultCount, interactive, axis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const profile = useVolumeProfile(indicators.includes('vprofile') && model && !model.empty ? model.slots : null, priceH); // [2026-12-29] 매물대
 
@@ -743,7 +752,7 @@ export function PriceChart(props: Props) {
       // [2026-11-12] plain drag = move the zoomed time span sideways (clamped to zoomLimit)
       const { x, d0, d1 } = panT.current;
       const span = d1 - d0;
-      let n0 = d0 - ((mx - x) / W) * span;
+      let n0 = d0 - ((mx - x) / PW) * span;
       const lim = props.zoomLimit;
       if (lim) n0 = Math.min(lim[1] - span, Math.max(lim[0], n0));
       props.onZoom?.([n0, n0 + span]);
@@ -751,7 +760,7 @@ export function PriceChart(props: Props) {
     }
     if (pending) setGhost({ x: mx, y: my });
     if (selRef.current) {
-      selRef.current = { x0: selRef.current.x0, x1: Math.min(L + W, Math.max(L, mx)) };
+      selRef.current = { x0: selRef.current.x0, x1: Math.min(L + PW, Math.max(L, mx)) };
       setSel(selRef.current);
     }
     if (mx < L || mx > L + W) return setHov(null);
@@ -767,7 +776,7 @@ export function PriceChart(props: Props) {
     const r = e.currentTarget.getBoundingClientRect();
     const mx = e.clientX - r.left;
     const canZoom = mode === 'time' ? !!props.onZoom : interactive;
-    if (!canZoom || mx < L || mx > L + W) return;
+    if (!canZoom || mx < L || mx > L + PW) return;
     // [2026-11-12] plain drag = pan, ctrl + drag = select a span to zoom into (was: drag = select, shift + drag = pan)
     if (!e.ctrlKey) {
       e.preventDefault();
@@ -793,7 +802,7 @@ export function PriceChart(props: Props) {
       props.onZoom?.(t1 - t0 >= MIN_ZOOM_MS ? [t0, t1] : [mid - MIN_ZOOM_MS / 2, mid + MIN_ZOOM_MS / 2]);
       return;
     }
-    const idx = (x: number) => vp.end - shift - (L + W - x) / Math.max(1, model.step);
+    const idx = (x: number) => vp.end - shift - (L + PW - x) / Math.max(1, model.step);
     const i0 = Math.max(0, Math.floor(idx(a)));
     const i1 = Math.min(bars.length, Math.ceil(idx(b)));
     const count = Math.max(MIN_BARS, i1 - i0);
@@ -836,7 +845,7 @@ export function PriceChart(props: Props) {
       if (!e.ctrlKey && !pan) return;
       e.preventDefault();
       const r = el.getBoundingClientRect();
-      const frac = Math.min(1, Math.max(0, (e.clientX - r.left - L) / W));
+      const frac = Math.min(1, Math.max(0, (e.clientX - r.left - L) / PW));
       const span = d1 - d0;
       let n0: number;
       let n1: number;
@@ -863,7 +872,7 @@ export function PriceChart(props: Props) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [hasZoom, L, W]);
+  }, [hasZoom, L, PW]);
   // wheel zoom (non-passive listener so the page does not scroll)
   useEffect(() => {
     const el = ref.current;
@@ -873,14 +882,14 @@ export function PriceChart(props: Props) {
       const count = Math.round(Math.min(bars.length, Math.max(MIN_BARS, vp.count * (e.deltaY > 0 ? 1.15 : 1 / 1.15))));
       // keep the bar under the cursor in place
       const r = el.getBoundingClientRect();
-      const frac = Math.min(1, Math.max(0, (e.clientX - r.left - L) / W));
+      const frac = Math.min(1, Math.max(0, (e.clientX - r.left - L) / PW));
       const anchor = vp.start + frac * vp.count;
       const end = Math.round(Math.min(bars.length, Math.max(count, anchor + (1 - frac) * count)));
       setView(end >= bars.length && !view ? { end: bars.length, count } : { end, count });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [interactive, mode, vp, bars.length, L, W, view]);
+  }, [interactive, mode, vp, bars.length, L, PW, view]);
   // live: a viewport that ends at the newest bar keeps following it.
   // [2026-11-18] older bars put in front (history while panning): the view keeps showing the same bars
   const prevBars = useRef<{ len: number; first?: number }>({ len: bars.length, first: bars[0]?.t });
@@ -1093,7 +1102,7 @@ export function PriceChart(props: Props) {
           {/* position + fills */}
           {refPrice && refPrice > model.lo && refPrice < model.hi && (
             <g>
-              <line x1={L} x2={L + W} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
+              <line x1={L} x2={L + PW} y1={model.sy(refPrice)} y2={model.sy(refPrice)} className="pc-ref" />
               <text x={L + 4} y={model.sy(refPrice) - 3} className="pc-label pc-ref-label">
                 전일 종가 {fmtInt(refPrice)}
               </text>
@@ -1102,7 +1111,7 @@ export function PriceChart(props: Props) {
           {(props.levels || [])
             .filter((lv) => lv.price > model.lo && lv.price < model.hi)
             .map((lv) => (
-              <line key={`${lv.kind}${lv.price}`} x1={L} x2={L + W} y1={model.sy(lv.price)} y2={model.sy(lv.price)} className={`pc-level pc-level-${lv.kind}`} />
+              <line key={`${lv.kind}${lv.price}`} x1={L} x2={L + PW} y1={model.sy(lv.price)} y2={model.sy(lv.price)} className={`pc-level pc-level-${lv.kind}`} />
             ))}
           {/* [2026-11-30] fix (user 2026-11-30: labels drawn over each other): labels of the horizontal lines - one whose height clashes
               with another moves to the next column (layoutLanes). [2026-12-08] (user) the tp / sl levels, 보유 평단 and 현재가 are
@@ -1110,10 +1119,10 @@ export function PriceChart(props: Props) {
           {(() => {
             const left = intraday ? [] : model.marks.map((t) => ({ y: model.sy(t.price), text: `${t.side === 'BUY' ? '매수' : '매도'} ${fmtInt(t.price)} (${fmtKstTime(t.ts).slice(0, 5)})`, cls: '' }));
             const right = [
-              ...(props.levels || []).filter((lv) => lv.price > model.lo && lv.price < model.hi).map((lv) => ({ y: model.sy(lv.price), text: `${lv.label} ${fmtInt(lv.price)}`, cls: '' })),
-              ...(buyPrice && buyPrice > model.lo && buyPrice < model.hi ? [{ y: model.sy(buyPrice), text: `보유 평단 ${fmtInt(buyPrice)}`, cls: '' }] : []),
+              ...(props.levels || []).filter((lv) => lv.price > model.lo && lv.price < model.hi).map((lv) => ({ y: model.sy(lv.price), text: `${lv.label} ${fmtInt(lv.price)}`, name: lv.label, val: fmtInt(lv.price), cls: lv.kind === 'tp' ? 'gain' : lv.kind === 'sl' ? 'loss' : '' })),
+              ...(buyPrice && buyPrice > model.lo && buyPrice < model.hi ? [{ y: model.sy(buyPrice), text: `보유 평단 ${fmtInt(buyPrice)}`, name: '보유 평단', val: fmtInt(buyPrice), cls: 'pos' }] : []),
               ...(curPrice !== undefined && curPrice > model.lo && curPrice < model.hi
-                ? [{ y: model.sy(curPrice), text: `현재가 ${fmtInt(curPrice)}${curPct !== undefined ? ` (${curPct > 0 ? '+' : ''}${curPct.toFixed(2)}%)` : ''}`, cls: curCls }]
+                ? [{ y: model.sy(curPrice), text: `현재가 ${fmtInt(curPrice)}${curPct !== undefined ? ` (${curPct > 0 ? '+' : ''}${curPct.toFixed(2)}%)` : ''}`, name: '현재가', val: `${fmtInt(curPrice)}${curPct !== undefined ? ` (${curPct > 0 ? '+' : ''}${curPct.toFixed(2)}%)` : ''}`, cls: curCls }]
                 : []),
             ];
             const draw = (items: { y: number; text: string; cls: string }[], side: 'l' | 'r') => {
@@ -1129,14 +1138,33 @@ export function PriceChart(props: Props) {
                 </text>
               ));
             };
-            return [...draw(left, 'l'), ...draw(right, 'r')];
+            if (!tagCol) return [...draw(left, 'l'), ...draw(right, 'r')];
+            // [2026-12-29] (user) the tags in the column right of the newest bar, in price order, a leader from each line's end
+            const ys = stackTags(right.map((it) => it.y), TOP, TOP + priceH, TAG_H + 2);
+            const x0 = L + PW;
+            const tw = W - PW - TAG_LEAD - 2;
+            return [
+              ...draw(left, 'l'),
+              ...right.map((it, i) => (
+                <g key={`tag${i}`} className={`pc-ltag ${it.cls}`} pointerEvents="none">
+                  <path d={`M${x0} ${it.y.toFixed(1)}L${x0 + TAG_LEAD} ${ys[i].toFixed(1)}`} />
+                  <rect x={x0 + TAG_LEAD} y={ys[i] - TAG_H / 2} width={tw} height={TAG_H} rx={3} />
+                  <text x={x0 + TAG_LEAD + 5} y={ys[i] + 4}>
+                    {it.name}
+                  </text>
+                  <text x={x0 + TAG_LEAD + tw - 5} y={ys[i] + 4} textAnchor="end">
+                    {it.val}
+                  </text>
+                </g>
+              )),
+            ];
           })()}
           {buyPrice && buyPrice > model.lo && buyPrice < model.hi && (
-            <line x1={L} x2={L + W} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />
+            <line x1={L} x2={L + PW} y1={model.sy(buyPrice)} y2={model.sy(buyPrice)} className="pc-pos" />
           )}
           {/* [2026-12-08] (user) the current price as a line: the last bar's close, its change vs 전일 종가 (intraday) / the bar before */}
           {curPrice !== undefined && curPrice > model.lo && curPrice < model.hi && (
-            <line x1={L} x2={L + W} y1={model.sy(curPrice)} y2={model.sy(curPrice)} className={`pc-cur ${curCls}`} />
+            <line x1={L} x2={L + PW} y1={model.sy(curPrice)} y2={model.sy(curPrice)} className={`pc-cur ${curCls}`} />
           )}
           {model.marks.map((t, i) => {
             if (intraday) {
@@ -1158,7 +1186,7 @@ export function PriceChart(props: Props) {
             return (
               <g key={i}>
                 {props.tradeTip && <title>{props.tradeTip(t)}</title>}
-                <line x1={L} x2={L + W} y1={model.sy(t.price)} y2={model.sy(t.price)} className={t.side === 'BUY' ? 'pc-buy' : 'pc-sell'} />
+                <line x1={L} x2={L + PW} y1={model.sy(t.price)} y2={model.sy(t.price)} className={t.side === 'BUY' ? 'pc-buy' : 'pc-sell'} />
                 {/* label: with the level labels above (layoutLanes) */}
               </g>
             );
@@ -1204,7 +1232,7 @@ export function PriceChart(props: Props) {
                     <line x1={x1} y1={y1} x2={x2} y2={y2} className="pc-draw-hit" />
                     <line x1={x1} y1={y1} x2={x2} y2={y2} className="pc-draw-line" />
                     {label && (
-                      <text x={L + W - 4} y={y1 - 3} className="pc-draw-label" textAnchor="end">
+                      <text x={L + PW - 4} y={y1 - 3} className="pc-draw-label" textAnchor="end">
                         {label}
                       </text>
                     )}
