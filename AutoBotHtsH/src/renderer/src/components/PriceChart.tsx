@@ -98,7 +98,7 @@ import type { MarketSelection } from '../../../shared/chartContext';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { samePeriod, type Bar, type ChartKind } from '../../../shared/price';
-import { profileText, useVolumeProfile, VolumeProfile } from '../../../bot/renderer/src/components/VolumeProfile';
+import { profileAt, useVolumeProfile, VolumeProfile } from '../../../bot/renderer/src/components/VolumeProfile';
 import { indexBarLayout, placeLineLabels, placeNoteBox, stackLabelsRight, stackTagWidth, tagWidth, textW, type Box, type LabelLine, type PlacedLabel } from './lineLabels';
 import { HTS_PARAMS, computeIndicators, investorCum, INV_MONTHS_LABEL, programCum, programIntraday, breadthDaily, breadthIntraday, adrDays, alignClose, sampleDaily, sampleIntraday, sumDaily, RECORD_PANES, type InvestorDayRow, type InvMonths, type ProgramDayRow, type ProgramMinuteRow, OSCILLATORS, signalLine, signals as signalsOf, type IndicatorKey, type IndicatorParams, type IndicatorSet, type Series } from '../../../shared/indicators';
 import type { Trade } from '../../../shared/types';
@@ -1263,7 +1263,7 @@ export function PriceChart(props: Props) {
             ))}
             {/* [2026-11-19] back to front: context fills, reference lines, then the candles on top */}
             {/* [2026-12-29] 매물대 */}
-            {profile && <VolumeProfile vp={profile} sy={model.sy} x={L} width={W} />}
+            {profile && <VolumeProfile part="bars" vp={profile} sy={model.sy} x={L} width={barRight} last={bars[bars.length - 1]?.c} />}
             {model.bandPath && <path d={model.bandPath} className="ind-bb-band" />}
             {model.cloudPaths && (
               <>
@@ -1309,6 +1309,7 @@ export function PriceChart(props: Props) {
                 {model.badB && <path d={model.badB} className="pc-bad" />}
               </>
             )}
+            {profile && <VolumeProfile part="text" vp={profile} sy={model.sy} x={L} width={barRight} />}
             {showVol && <rect x={L} y={volTop} width={W} height={volH} className="pc-pane" />}
             <path d={model.upV} className="pc-up vol" />
             <path d={model.dnV} className="pc-dn vol" />
@@ -1404,7 +1405,8 @@ export function PriceChart(props: Props) {
                 {profile && W >= 420 && (
                   <tspan dx={14}>
                     <tspan className="pc-vp-key">■ </tspan>
-                    매물대 <tspan className="pc-legend-val">{profileText(profile, fp)}</tspan>
+                    {profileAt(profile, hoverY === null ? null : model.py(hoverY), fp).name}{' '}
+                    <tspan className="pc-legend-val">{profileAt(profile, hoverY === null ? null : model.py(hoverY), fp).text}</tspan>
                   </tspan>
                 )}
               </text>

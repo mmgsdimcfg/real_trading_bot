@@ -973,8 +973,11 @@ details.adv .actions { margin: 8px 0; }
 /* [2026-11-12] one colour per family, context as faint fills: Bollinger = grey band + dashed mid, Ichimoku = orange / green
    lines + faint cloud. Red and blue are the candles' colours only. */
 /* [2026-12-29] (user) 매물대: volume by price behind the candles, the largest step darker */
-.pc-vp { fill: var(--text-3); fill-opacity: 0.2; }
-.pc-vp.poc { fill-opacity: 0.42; }
+.pc-vp { fill: var(--text-3); fill-opacity: 0.17; }
+.pc-vp.poc { fill-opacity: 0.36; }
+.pc-vp.cur { stroke: var(--text-2); stroke-opacity: 0.75; stroke-width: 1; }
+.pc-vp-text { fill: var(--text-2); font-size: 10.5px; paint-order: stroke; stroke: var(--surface); stroke-width: 2.5px; stroke-linejoin: round; font-variant-numeric: tabular-nums; }
+.pc-vp-text.poc { fill: var(--text); font-weight: 700; }
 .pc-vp-key { fill: var(--text-3); }
 .ind-bb-band { fill: #9ca3af; fill-opacity: 0.07; stroke: #9ca3af; stroke-opacity: 0.28; stroke-width: 0.5; }
 .ind-bb-mid { stroke: #9ca3af; stroke-dasharray: 4 3; stroke-width: 1; }

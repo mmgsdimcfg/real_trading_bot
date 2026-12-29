@@ -95,7 +95,7 @@ import { fmtKstDateTime, fmtKstTime } from '../../../shared/time';
 import { fmtInt } from '../lib';
 import { layoutLanes, stackTags, textWidth } from '../../../shared/labelLanes';
 import { startHeightDrag } from './HeightGrip';
-import { profileText, useVolumeProfile, VolumeProfile } from './VolumeProfile';
+import { profileAt, useVolumeProfile, VolumeProfile } from './VolumeProfile';
 import { addDrawing, clearDrawings, getDrawings, removeDrawing, subscribeDrawings, type DrawTool, type Drawing } from '../drawings';
 
 /** must match the ScatterChart margins + YAxis width in TimelineView */
@@ -997,7 +997,7 @@ export function PriceChart(props: Props) {
           <g clipPath={`url(#pc-clip-${L}-${R})`}>
             {/* [2026-11-12] back to front: context fills, reference lines, then the candles on top */}
             {/* [2026-12-29] 매물대 */}
-            {profile && <VolumeProfile vp={profile} sy={model.sy} x={L} width={W} />}
+            {profile && <VolumeProfile part="bars" vp={profile} sy={model.sy} x={L} width={PW} last={curPrice} />}
             {model.bandPath && <path d={model.bandPath} className="ind-bb-band" />}
             {model.cloudPaths && (
               <>
@@ -1014,6 +1014,7 @@ export function PriceChart(props: Props) {
             <path d={model.dnB} className="pc-dn" />
             {model.badW && <path d={model.badW} className="pc-bad-line" />}
             {model.badB && <path d={model.badB} className="pc-bad" />}
+            {profile && <VolumeProfile part="text" vp={profile} sy={model.sy} x={L} width={PW} />}
             {/* [2026-11-30] VWAP over the candles: it runs through the bars' price range and was hidden under them (NXT pre-market) */}
             {model.overlay.filter((o) => o.top).map((o, i) => (
               <path key={`t${i}`} d={o.d} className={`ind-line ${o.cls || ''}`} style={o.color ? { stroke: o.color } : undefined} />
@@ -1092,7 +1093,8 @@ export function PriceChart(props: Props) {
                 {profile && W >= 420 && (
                   <tspan dx={14}>
                     <tspan className="pc-vp-key">■ </tspan>
-                    매물대 <tspan className="pc-legend-val">{profileText(profile, fmtInt)}</tspan>
+                    {profileAt(profile, hoverY === null ? null : model.py(hoverY), fmtInt).name}{' '}
+                    <tspan className="pc-legend-val">{profileAt(profile, hoverY === null ? null : model.py(hoverY), fmtInt).text}</tspan>
                   </tspan>
                 )}
               </text>

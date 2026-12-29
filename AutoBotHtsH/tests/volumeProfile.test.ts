@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { volumeProfile } from '../src/shared/volumeProfile';
+import { stepAt, volumeProfile } from '../src/shared/volumeProfile';
 
 const bar = (l: number, h: number, v: number) => ({ l, h, v });
 
@@ -25,5 +25,10 @@ describe('volumeProfile (매물대)', () => {
     expect(volumeProfile([], 10)).toBeNull();
     expect(volumeProfile([bar(1, 2, 0)], 10)).toBeNull();
     expect(volumeProfile([bar(NaN, 2, 5), bar(1, 2, 7)], 3)!.total).toBeCloseTo(7);
+  });
+  it('stepAt: the step of a price, upper step on a shared edge, -1 outside', () => {
+    const p = volumeProfile([bar(100, 200, 1000)], 4)!;
+    expect([100, 124, 125, 199, 200].map((x) => stepAt(p, x))).toEqual([0, 0, 1, 3, 3]);
+    expect([99, 201, NaN].map((x) => stepAt(p, x))).toEqual([-1, -1, -1]);
   });
 });

@@ -58,3 +58,11 @@ export function volumeProfile(bars: ProfileBar[], count: number): VolumeProfile 
   });
   return { bins: sums.map((v, k) => ({ lo: lo + size * k, hi: k === n - 1 ? hi : lo + size * (k + 1), v })), total, max: sums[poc], poc };
 }
+
+/** index of the step holding `price` (a shared edge belongs to the upper step), -1 outside the range */
+export function stepAt(vp: VolumeProfile, price: number): number {
+  const n = vp.bins.length;
+  if (!(price >= vp.bins[0].lo && price <= vp.bins[n - 1].hi)) return -1;
+  for (let k = n - 1; k > 0; k--) if (price >= vp.bins[k].lo) return k;
+  return 0;
+}
