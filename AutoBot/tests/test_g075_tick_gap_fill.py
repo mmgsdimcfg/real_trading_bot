@@ -156,5 +156,72 @@ class MainTest(unittest.TestCase):
         self.assertIsNotNone(g.too_early(datetime(2026, 12, 28, 15, 40), True))
 
 
+class LiveFillTest(unittest.TestCase):
+    """[2026-12-29] --live: missing rows only, beside a file that still grows"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name) / DAY
+        self.src = self.d / "000001.csv"
+        self.part = self.d / g.LIVE_FILL / "000001.csv"
+        self.all = day_trades()
+        p = mock.patch.object(g, "ticks_dir", return_value=self.d)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def write(self, trades):
+        g.write_csv(self.src, r009.TICK_FILE_COLUMNS, [stored(t) for t in trades])
+
+    def run_live(self, hms, page=None, max_s=60.0):
+        now = datetime(2026, 12, 28, int(hms[:2]), int(hms[2:4]), int(hms[4:]), tzinfo=g.KST)
+        with mock.patch("builtins.print") as out:
+            ask = page or kis([t for t in self.all if t[0] <= hms])
+            rc = g.live_main("000001", max_s, 3.0, lambda _market, _code, h: ask(h), now)
+        return rc, g.json.loads(out.call_args[0][0])
+
+    def acml(self):
+        return [int(r["acml_vol"]) for r in g.read_rows(self.part)[1]]
+
+    def test_only_the_missing_rows_and_the_file_untouched(self):
+        self.write(self.all[:100] + self.all[180:200])
+        before = self.src.read_bytes()
+        rc, r = self.run_live("090322")                                   # the last stored execution is 3 s old: no tail asked for
+        self.assertEqual((rc, r["ok"], r["filled"], r["left"], r["complete"]), (0, True, 80, 0, True))
+        self.assertEqual(self.acml(), [t[3] for t in self.all[100:180]])
+        self.assertEqual(self.src.read_bytes(), before)
+
+    def test_a_quiet_collector_gets_its_tail_and_rows_it_writes_later_are_dropped(self):
+        self.write(self.all[:100])
+        self.run_live("090500")
+        self.assertEqual(self.acml(), [t[3] for t in self.all[100:]])
+        self.write(self.all[:100] + self.all[200:])                       # the collector goes on and has some of them itself
+        dst = self.d / g.FILLED / "000001.csv"
+        r = g.fill_file(self.src, dst, "000001", DAY, False, kis(self.all), "153100")
+        self.assertEqual((r["filled"], r["left"]), (0, 0))                # the after-close copy starts from the live rows ...
+        self.assertEqual([int(x["acml_vol"]) for x in g.read_rows(dst)[1]], [t[3] for t in self.all])   # ... and is written with them
+
+    def test_a_long_hole_in_pieces_is_whole(self):
+        self.all = day_trades(3000)                                        # 50 minutes, pieces of 5
+        self.write(self.all[:50] + self.all[2900:])
+        self.run_live("095000")
+        self.assertEqual(self.acml(), [t[3] for t in self.all[50:2900]])
+
+    def test_no_kis_call_after_the_time_limit(self):
+        k = g.Kis.__new__(g.Kis)
+        k.ka, k.gap, k.next, k.calls = mock.Mock(), 0.3, g.time.monotonic() + 5.0, 0
+        k.lock, k.deadline = g.threading.Lock(), g.time.monotonic() + 1.0
+        with self.assertRaises(g.NoAnswer):
+            k.page("J", "000001", "100000")                               # its turn would come after the limit
+        k.ka._url_fetch.assert_not_called()
+
+    def test_a_run_out_of_time_is_not_complete_and_no_file_is_an_error(self):
+        self.write(self.all[:10] + self.all[290:])
+        rc, r = self.run_live("090500", max_s=-1.0)
+        self.assertEqual((rc, r["complete"]), (0, False))
+        self.src.unlink()
+        self.assertEqual(self.run_live("090500")[1]["error"], "no tick file")
+
+
 if __name__ == "__main__":
     unittest.main()

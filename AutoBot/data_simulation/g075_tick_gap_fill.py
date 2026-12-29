@@ -19,7 +19,16 @@ Run:  python g075_tick_gap_fill.py [--date YYYYMMDD] [--code 066570,..] [--rate 
       (r021 postclose step "tickfill", last, also after a failed collect - the data is gone the next day)
 rc: 0 = done / nothing to do / partly filled (see the summary), 3 = already running
 
+--live (r016 tickfill, asked by the apps when a chart of today with a hole is looked at): one KRX file now, also while it is still being
+collected. Only the missing rows are written, to D/live_fill/<code>.csv; the apps merge them with the growing collected file by acml_vol.
+Short runs (--max-minutes) that go on from the rows found before; the last stdout line is one JSON result.
+
 Update log:
+- [2026-12-29] type=feat owner=claude
+    summary: (사용자 "볼 때 다시 데이터를 가져와서 그려지도록") --live - 장중에 한 종목의 빈 틱만 채워 D/live_fill/<code>.csv 에 저장. 장 마감 뒤
+      채우기는 이 행들을 이어받는다. 원본에 이미 있는 체결은 채운 행에서 뺀다 (장중에는 원본이 계속 늘어남).
+    impact: 차트 표시만 (원본 틱 / 봇 판정 / 학습 데이터 불변). KIS 호출은 r003 과 한도를 나눠 쓰므로 초당 3건
+    compatibility: backward-compatible
 - [2026-12-28] type=feat owner=claude
     summary: 신규 (사용자 요청 "빈 틱 자동으로 채우는 기능") - 당일 수집 틱의 빈 구간을 KIS 당일 시간대별 체결로 채운 사본을 filled/ 에 저장.
     impact: 차트 표시만 (원본 틱 / 봇 판정 / 학습 데이터 불변)
@@ -33,7 +42,9 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -49,6 +60,10 @@ KST = timezone(timedelta(hours=9))
 API = "/uapi/domestic-stock/v1/quotations/inquire-time-itemconclusion"
 TR = "FHPST01060000"
 FILLED = "filled"
+LIVE_FILL = "live_fill"
+LIVE_THREADS = 4
+LIVE_SLICE_S = 300       # --live: long holes are asked for in pieces of this length side by side (a KIS answer takes ~1.2 s)
+LIVE_STALE_S = 90       # --live: the tail after the last stored execution is asked for only when that one is older than this
 PAGE = 30
 RETRIES = 4
 EXIT_ALREADY_RUNNING = 3
@@ -225,23 +240,51 @@ def write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
         raise
 
 
-def fill_file(src: Path, dst: Path, code: str, date: str, nxt: bool, page_of, end_hms: str, expired=lambda: False, dry: bool = False) -> dict:
-    """one tick file. A second run goes on from the rows filled before."""
+def found_rows(cols: list[str], *paths: Path) -> dict[int, dict]:
+    """{acml: row} filled by earlier runs"""
+    fills: dict[int, dict] = {}
+    for p in paths:
+        if p.is_file():
+            c2, old = read_rows(p)
+            if c2 == cols:
+                fills.update({_num(r["acml_vol"]): r for r in old if not r.get("recv_ts")})
+    return fills
+
+
+def fill_file(src: Path, dst: Path, code: str, date: str, nxt: bool, page_of, end_hms: str, expired=lambda: False, dry: bool = False,
+              live: bool = False) -> dict:
+    """one tick file. A second run goes on from the rows filled before. live: only the filled rows are written, and the tail is asked
+    for only when the collector is quiet."""
     cols, rows = read_rows(src)
     if not {"acml_vol", "cntg_vol", "trade_time", "price"} <= set(cols):
         return {"error": "columns"}
-    fills: dict[int, dict] = {}
-    if dst.is_file():
-        c2, old = read_rows(dst)
-        if c2 == cols:
-            fills = {_num(r["acml_vol"]): r for r in old if not r.get("recv_ts")}
+    fills = found_rows(cols, dst.parent.parent / LIVE_FILL / dst.name, dst) if not nxt else found_rows(cols, dst)
+    stored = {_num(r["acml_vol"]) for r in rows}
+    fills = {a: r for a, r in fills.items() if a not in stored}
     kept = len(fills)
+    in_dst = found_rows(cols, dst)
+    carried = any(a not in in_dst for a in fills)      # found during the day (live_fill), not yet in the after-close copy
     base = merge(rows, fills)
     gaps = find_gaps(base, nxt, end_hms)
+    if live and gaps and gaps[-1]["hi"] is None and rows and not stale(str(rows[-1].get("trade_time", "")).zfill(6), end_hms):
+        gaps.pop()
     res = {"rows": len(rows), "gaps": len(gaps) - (1 if gaps and gaps[-1]["hi"] is None else 0), "filled": 0, "no_answer": 0}
     if dry:
         return {**res, "left": missing_volume(base, nxt)}
     known = {_num(r["acml_vol"]): r for r in base}
+    if live:
+        def one(g: dict) -> dict | None:
+            if expired():
+                return {}
+            try:
+                return fetch_gap(g, page_of, known, expired)[0]
+            except NoAnswer:
+                return None
+        with ThreadPoolExecutor(LIVE_THREADS) as pool:
+            for got in pool.map(one, slices(gaps, known)):
+                res["no_answer"] += got is None
+                fills.update({a: make_row(cols, code, date, x, nxt) for a, x in (got or {}).items()})
+        gaps = []
     in_row = 0
     for g in gaps:
         if expired():
@@ -261,10 +304,66 @@ def fill_file(src: Path, dst: Path, code: str, date: str, nxt: bool, page_of, en
     res["filled"] = len(fills) - kept
     out = merge(rows, fills)
     count_back(out)
-    if res["filled"]:
-        write_csv(dst, cols, out)
+    if res["filled"] or carried:
+        write_csv(dst, cols, [r for r in out if not r.get("recv_ts")] if live else out)
     res["left"] = missing_volume(out, nxt)
     return res
+
+
+def _secs(hms: str) -> int:
+    return int(hms[:2]) * 3600 + int(hms[2:4]) * 60 + int(hms[4:6])
+
+
+def _hms(s: int) -> str:
+    return f"{s // 3600:02d}{s % 3600 // 60:02d}{s % 60:02d}"
+
+
+def slices(gaps: list[dict], known: dict[int, dict]) -> list[dict]:
+    """the holes cut into pieces of LIVE_SLICE_S (end / floor of fetch_gap), so they can be asked for side by side"""
+    out = []
+    for g in gaps:
+        before = known.get(g["lo"])
+        start = max(_secs(g["floor"]), _secs(str(before["trade_time"]).zfill(6)) if before else 8 * 3600)
+        end = _secs(g["end"])
+        while end - start > LIVE_SLICE_S:
+            out.append({**g, "end": _hms(end), "floor": _hms(end - LIVE_SLICE_S + 1)})
+            end -= LIVE_SLICE_S
+        out.append({**g, "end": _hms(end)})
+    return out
+
+
+def stale(last_hms: str, end_hms: str) -> bool:
+    return _secs(end_hms) - _secs(last_hms) > LIVE_STALE_S
+
+
+def live_main(code: str, max_s: float, rate: float, page=None, now: datetime | None = None) -> int:
+    """--live: one JSON line {ok, code, filled, left, complete | error}"""
+    def answer(out: dict, rc: int = 0) -> int:
+        print(json.dumps({"code": code, **out}, ensure_ascii=False), flush=True)
+        return rc
+    now = now or datetime.now(KST)
+    date = now.strftime("%Y%m%d")
+    d = ticks_dir(date)
+    src = d / f"{code}.csv"
+    if len(code) != 6 or not code.isalnum() or not src.is_file():
+        return answer({"ok": False, "error": "no tick file"}, 2)
+    lock = r019.acquire_instance_lock(d.parent / ".g075live.lock")
+    if lock is None:
+        return answer({"ok": False, "error": "busy"}, EXIT_ALREADY_RUNNING)
+    t0 = time.monotonic()
+    expired = lambda: time.monotonic() - t0 > max_s  # noqa: E731
+    try:
+        if page is None:
+            kis = Kis(rate)
+            kis.deadline = t0 + max_s
+            page = kis.page
+        r = fill_file(src, d / LIVE_FILL / src.name, code, date, False, lambda h: page("J", code, h),
+                      min(now.strftime("%H%M%S"), "153100"), expired, live=True)
+    except Exception as exc:
+        return answer({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}, 1)
+    if r.get("error"):
+        return answer({"ok": False, "error": r["error"]}, 1)
+    return answer({"ok": True, "filled": r["filled"], "left": r["left"], "complete": not expired() and not r["no_answer"]})
 
 
 class Kis:
@@ -275,15 +374,22 @@ class Kis:
         g001._install_kis_http_session()
         g001.ka.auth(svr="prod")
         self.ka, self.gap, self.next, self.calls = g001.ka, 1.0 / max(0.5, rate), 0.0, 0
+        self.lock = threading.Lock()
+        self.deadline = float("inf")     # monotonic: no call (nor a retry) after it
 
     def page(self, market: str, code: str, hms: str) -> list[dict]:
         why = ""
         for i in range(RETRIES):
-            wait = self.next - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            self.next = time.monotonic() + self.gap
-            self.calls += 1
+            if time.monotonic() > self.deadline:
+                raise NoAnswer("time limit")
+            with self.lock:
+                wait = self.next - time.monotonic()
+                if time.monotonic() + max(0.0, wait) > self.deadline:
+                    raise NoAnswer("time limit")
+                if wait > 0:
+                    time.sleep(wait)
+                self.next = time.monotonic() + self.gap
+                self.calls += 1
             try:
                 r = self.ka._url_fetch(API, TR, "", {"FID_COND_MRKT_DIV_CODE": market, "FID_INPUT_ISCD": code, "FID_INPUT_HOUR_1": hms})
                 if r.isOK():
@@ -291,7 +397,8 @@ class Kis:
                 why = str(r.getErrorMessage())
             except Exception as exc:   # network
                 why = f"{type(exc).__name__}: {exc}"
-            time.sleep(1.0 + i)
+            if i + 1 < RETRIES:
+                time.sleep(1.0 + i)
         raise NoAnswer(why[:160])
 
 
@@ -309,7 +416,10 @@ def main(argv: list[str] | None = None, page=None, now: datetime | None = None) 
     ap.add_argument("--max-minutes", type=float, default=40.0)
     ap.add_argument("--force", action="store_true", help="also during trading hours")
     ap.add_argument("--dry-run", action="store_true", help="count the holes, no KIS call")
+    ap.add_argument("--live", action="store_true", help="one --code of today now, missing rows only (D/live_fill)")
     args = ap.parse_args(argv)
+    if args.live:
+        return live_main(args.code, args.max_minutes * 60, min(args.rate, 3.0), page, now)
     now = now or datetime.now(KST)
     today = now.strftime("%Y%m%d")
     date = args.date or today

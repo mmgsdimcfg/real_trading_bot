@@ -845,6 +845,13 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   // [2026-11-19] request + dataCache key shared with the background fetch (prefetch.ts)
   const fx = selected && day ? timelinePriceFetch(day, selected, chart, !!sym?.nxt) : null;
   const lastKey = useRef('');
+  const [fillTick, setFillTick] = useState(0);
+  // [2026-12-29] today's missed ranges are being filled from KIS: ask again (the day may be stopped, so no snapshot does)
+  useEffect(() => {
+    if (!price?.filling) return;
+    const t = setTimeout(() => setFillTick((n) => n + 1), 8000);
+    return () => clearTimeout(t);
+  }, [price]);
   useEffect(() => {
     if (!selected || !day || !fx) return setPrice(null);
     const seq = ++reqSeq.current;
@@ -873,7 +880,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
       }
       setPriceLoading(false);
       // a failed live refresh keeps the bars already shown (also the kept bars of a switch)
-      if (r.ok || (changed && !peek(ck))) setPrice(r);
+      if (r.ok || ((changed || r.filling) && !peek(ck))) setPrice(r);
     };
     // the late answer still draws (finish above); the wait only ends the loading line when nothing is shown
     const timer = setTimeout(() => {
@@ -885,10 +892,10 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
       setPrice({ ok: false, bars: [], error: `주가 응답이 ${PRICE_WAIT_MS / 1000}초 넘게 없습니다 - 응답이 오면 바로 그리고, 다음 갱신 때도 다시 요청합니다` });
     }, PRICE_WAIT_MS);
     void window.api
-      .getPrice(fx.req)
+      .getPrice({ ...fx.req, fill: true })
       .then(finish, (e) => finish({ ok: false, bars: [], error: `주가 요청 실패: ${String((e as Error)?.message || e).split('\n')[0]}` }))
       .finally(() => clearTimeout(timer));
-  }, [reqKey, liveTick, status.conn, method]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [reqKey, liveTick, status.conn, method, fillTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // past-day replay: intraday bars after the replay time are not shown yet
   const shownBars = useMemo(

@@ -201,6 +201,8 @@ export interface R016Config {
  *  call each (1.5 ~ 10 s; the charts ask every 10 s in market hours) - run in a queue of their own, so a setting change and the
  *  reads after it never wait behind them */
 const DATA_LANE_CMDS = new Set(['bars', 'quote', 'chart-context']);
+/** [2026-12-29] tick hole filling for charts (up to ~25 s of KIS calls a run): a queue of its own */
+const FILL_LANE_CMD = 'tickfill';
 /** [2026-12-13] (connection pinning) r016 calls that change nothing on the host - every other call is pinned to its connection */
 const READ_CMDS = new Set(['status', 'schema', 'get', 'history', 'conditions', 'doctor', 'holdings', 'indicators', 'bars', 'quote', 'chart-context']);
 const READ_ACTIONS: Record<string, Set<string>> = {
@@ -249,6 +251,7 @@ export class R016Client {
   /** [2026-12-01] the background lane (opts.lane 'bg'): read-only re-reads after a quick set - the next set never waits behind
    *  them (r016 writes go through its lock + temp file + os.replace, so a read beside a write sees the old or the new file) */
   private bgTail: Promise<unknown> = Promise.resolve();
+  private fillTail: Promise<unknown> = Promise.resolve();
   /** stderr lines of every call (kept for diagnostics, never parsed) */
   readonly stderrLog: string[] = [];
   /** [2026-12-13] (connection pinning) the connection identity, set by the app (SSH session number + target / local paths);
@@ -341,6 +344,11 @@ export class R016Client {
     if (data) {
       const done = this.dataTail.then(work);
       this.dataTail = done.catch(() => undefined);
+      return done;
+    }
+    if (args[0] === FILL_LANE_CMD) {
+      const done = this.fillTail.then(work);
+      this.fillTail = done.catch(() => undefined);
       return done;
     }
     if (opts.lane === 'bg' && BG_LANE_CMDS.has(args[0])) {

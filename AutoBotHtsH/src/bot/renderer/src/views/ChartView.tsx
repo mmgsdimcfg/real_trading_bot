@@ -299,6 +299,13 @@ export function ChartView() {
     if (day && /^[0-9A-Z]{6}$/.test(code)) setChartCode(day, code);
   }, [day, code]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const [fillTick, setFillTick] = useState(0);
+  // [2026-12-29] today's missed ranges are being filled from KIS: ask again (the day may be stopped, so no snapshot does)
+  useEffect(() => {
+    if (!data?.filling) return;
+    const t = setTimeout(() => setFillTick((n) => n + 1), 8000);
+    return () => clearTimeout(t);
+  }, [data]);
   useEffect(() => {
     if (!code || !day || !/^[0-9A-Z]{6}$/.test(code)) return;
     const changed = lastKey.current !== key;
@@ -326,7 +333,7 @@ export function ChartView() {
       setQuoteRes(keptQ ? { q: keptQ } : null);
     }
     void Promise.all([
-      window.api.getPrice(fx.main.req),
+      window.api.getPrice({ ...fx.main.req, fill: true }),
       fx.day ? window.api.getPrice(fx.day.req) : null,
       window.api.getQuote(code),
     ]).then(([r, d, q]) => {
@@ -338,12 +345,12 @@ export function ChartView() {
       else if (q.unsupported) setQuoteRes({ q: null, unsupported: true });
       else if ((changed && !peek(kQuote)) || !quoteRes?.q) setQuoteRes({ q: null, error: q.error });
       setLoading(false);
-      if (r.ok || (changed && !peek(kMain))) setData(r);
+      if (r.ok || ((changed || r.filling) && !peek(kMain))) setData(r);
       if (prefs.kind === 'day') {
         if (r.ok || (changed && !peek(kMain))) setDaily(r);
       } else if (d && (d.ok || (changed && !peek(kDay)))) setDaily(d);
     });
-  }, [key, live, status.conn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, live, status.conn, fillTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // shown bars: intraday = [earlier days loaded while panning] + previous day + the day (HTS style), else as returned.
   // A loaded earlier day replaces the (maybe partial) warm-up bars of the day after it; the oldest one's warm-up stays in front

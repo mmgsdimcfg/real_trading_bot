@@ -1,6 +1,9 @@
 import { parseTraining, type EdgeRole, type TrainingRow } from '../shared/training';
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user 2026-12-29: parts of today's charts had no bars after the PC slept) a tick / minute
+ *   chart of today that is looked at (req.fill) asks the host to fill the ranges the collector missed (r016 `tickfill`, one symbol at a
+ *   time, short runs until complete) and answers `filling` meanwhile; the rows found are merged into the ticks (shared/tickFill.ts)
  * - [2026-12-24] type=feat - (user 2026-12-24: the timeline on the bot's tick boundaries) tick charts (timeline / chart tab, their
  *   warm-up day) are the bot's r009 N-tick bars from TickFeed (tickFeed.ts: byte-offset reads of the tick file, invalid bars
  *   flagged bad) instead of every N trades from the first print - the boundaries only: like before every session's prints are drawn
@@ -109,6 +112,7 @@ import { BOT_PARAMS } from '../shared/indicators';
 import type { R016Client } from './control';
 import type { PriceFileCache } from './priceCache';
 import { TickFeed, filledTickPath } from './tickFeed';
+import { FillMerge, liveFillPath } from '../shared/tickFill';
 
 export interface PrefetchProgress {
   date: string;
@@ -130,7 +134,22 @@ interface TickCache {
   lb: LineBuffer;
   cols?: Map<string, number>;
   ticks: Tick[];
+  /** the live_fill rows merged in: size:mtime ('' = none), text, state */
+  fillId?: string;
+  fillText?: string;
+  fill?: FillMerge;
 }
+
+/** [2026-12-29] r016 tickfill of one day/code */
+interface FillState {
+  /** not asked again before this (epoch ms) */
+  until: number;
+  done: boolean;
+  error?: string;
+}
+/** after a complete answer / a failed one */
+const FILL_DONE_MS = 5 * 60000;
+const FILL_FAIL_MS = 60000;
 
 /** KIS minute bars for gap filling are re-asked at most this often per day/code (the server caches them too) */
 const KIS_FILL_TTL_MS = 60000;
@@ -214,6 +233,14 @@ export class PriceService {
   private hoursOf = new Map<string, TradingHours>();
   /** r003 quote log of one day (the newest day asked): byte offset + parsed rows */
   private quoteLog: { key: string; off: number; lb: LineBuffer; cols?: Map<string, number>; book: QuoteBook } | null = null;
+  /** [2026-12-29] today's tick holes: state per day/code, the one being filled */
+  private fills = new Map<string, FillState>();
+  private fillNow: string | null = null;
+  private noTickFill = false;
+  /** the request being answered (they run one at a time) has no ticks yet and a fill is on its way */
+  private fillAsked = false;
+  /** the connection was reset since a fill started: its answer says nothing about this one */
+  private fillGen = 0;
   /** requests run one at a time: two concurrent readers of the same incremental tick cache would read the same byte range twice */
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -244,6 +271,9 @@ export class PriceService {
 
   resetServerSupport(): void {
     this.noServerBars = false;
+    this.noTickFill = false;
+    this.fillGen++;
+    this.fills.clear();
     this.serverCache.clear();
   }
 
@@ -560,7 +590,21 @@ export class PriceService {
       return null;
     }
     let c = touch(this.ticks, key);
-    if (!c || st.size < c.off || (c.path ?? path) !== path) c = remember(this.ticks, key, { path, off: 0, lb: new LineBuffer(), ticks: [] }, LIMIT.ticks);
+    // [2026-12-29] the rows found for today's holes (AutoBot g075 --live)
+    const lp = liveFillPath(path);
+    const ls = full ? null : await this.host.stat(lp);
+    const fillId = ls ? `${ls.size}:${ls.mtime}` : full ? '' : (c?.fillId ?? '');
+    if (!c || st.size < c.off || (c.path ?? path) !== path || (c.fillId ?? '') !== fillId) {
+      let fillText = '';
+      for (let p = 0; ls && p < ls.size; ) {
+        const buf = await this.host.readRange(lp, p, Math.min(ls.size, p + MAX_READ));
+        if (!buf.length) break;
+        fillText += buf.toString('latin1'); // ASCII file
+        p += buf.length;
+      }
+      c = remember(this.ticks, key, { path, off: 0, lb: new LineBuffer(), ticks: [], fillId: fillText ? fillId : '', fillText }, LIMIT.ticks);
+    }
+    let again = false;
     while (c.off < st.size) {
       const end = Math.min(st.size, c.off + MAX_READ);
       const buf = await this.host.readRange(path, c.off, end);
@@ -569,11 +613,54 @@ export class PriceService {
       let lines = c.lb.push(new Uint8Array(buf.buffer, buf.byteOffset, buf.length));
       if (!c.cols && lines.length) {
         c.cols = tickHeader(lines[0]);
+        c.fill = new FillMerge(c.fillText || '', lines[0]);
         lines = lines.slice(1);
+      }
+      if (c.fill) lines = c.fill.push(lines);
+      if (c.fill?.conflict && !again) {
+        // the collector wrote executions older than found rows already used: once more from the first line
+        again = true;
+        c = remember(this.ticks, key, { path, off: 0, lb: new LineBuffer(), ticks: [], fillId: c.fillId, fillText: c.fillText }, LIMIT.ticks);
+        continue;
       }
       if (c.cols) for (const t of parseTickLines(lines, c.cols)) c.ticks.push(t);
     }
+    if (c.fill && c.cols) for (const t of parseTickLines(c.fill.tail(), c.cols)) c.ticks.push(t);
     return c.ticks;
+  }
+
+  /**
+   * [2026-12-29] today's tick holes of a chart that is looked at: start (or go on with) r016 `tickfill` for it, one symbol at a time.
+   * Never waits - the next request of the chart draws what was found. KIS lists today's executions only.
+   */
+  private wantFill(date: string, code: string): { filling: boolean; done: boolean; error?: string } {
+    const key = `${date}/${code}`;
+    const st = this.fills.get(key);
+    const c = this.r016();
+    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
+    if (date !== today || !c || this.noTickFill) return { filling: false, done: !!st?.done, error: st?.error };
+    if (this.fillNow) return { filling: true, done: false };
+    if (st && Date.now() < st.until) return { filling: false, done: st.done, error: st.error };
+    this.fillNow = key;
+    const gen = this.fillGen;
+    const sid = typeof c.sessionId === 'function' ? c.sessionId() : '';
+    const same = () => gen === this.fillGen && this.r016() === c && (typeof c.sessionId === 'function' ? c.sessionId() : '') === sid;
+    const put = (s: FillState) => same() && remember(this.fills, key, s, 200);
+    void c
+      .run<{ ok: boolean; complete?: boolean; error?: string }>(['tickfill', '--code', code], { timeoutMs: 70000 })
+      .then((r) => {
+        if (!same()) return;
+        const err = r.ok && r.data?.ok ? '' : r.data?.error || r.error || 'tickfill 실패';
+        if (/invalid choice|unrecognized arguments/.test(`${err} ${r.stderr || ''}`)) this.noTickFill = true;
+        else if (err) put({ until: Date.now() + FILL_FAIL_MS, done: false, error: err });
+        else put({ until: r.data?.complete ? Date.now() + FILL_DONE_MS : 0, done: !!r.data?.complete });
+      })
+      .catch((e) => put({ until: Date.now() + FILL_FAIL_MS, done: false, error: String((e as Error)?.message || e).split('\n')[0] }))
+      .finally(() => {
+        this.fillNow = null;
+        this.tickFeed.recheck(date, code);
+      });
+    return { filling: true, done: false };
   }
 
   /** file names in runtime/data/<date> that start with "<code>_" */
@@ -749,7 +836,10 @@ export class PriceService {
   }
 
   private async getNow(req: PriceRequest, live: boolean): Promise<PriceResponse> {
+    this.fillAsked = false;
     const r = await this.getBars(req, live);
+    // also an answer without ticks (a tick file with its header only): the chart asks again until the fill is done
+    if (this.fillAsked) r.filling = true;
     if (r.ok && req.withName) r.name = await this.nameFor(req.date, req.code, live);
     return r;
   }
@@ -775,6 +865,7 @@ export class PriceService {
           tickFail = `봇 틱봉을 만들지 못해 체결 순서대로 ${n}틱씩 묶었습니다 (${fb.error || '오류'})`;
         }
       }
+      if (ticks && !ticks.length && req.fill) this.fillAsked = this.wantFill(date, code).filling; // a file with its header only
       const tickEmpty = fileTicks !== null && !fileTicks.length;
       if (ticks && ticks.length && !preOnly && !tickEmpty) {
         // [2026-11-11] minutes the tick collector missed (g011 outage, a code subscribed late): the minute chart fills them with
@@ -782,10 +873,21 @@ export class PriceService {
         const m1 = minuteBarsFromTicks(ticks, 1);
         const gaps = minuteGaps(m1, date, live ? Date.now() : Infinity);
         const quote = quoteFromTicks(ticks);
+        // a hole = minutes without a bar, or executed volume the lines do not add up to (a short one)
+        const holes = gaps.length > 0 || (this.ticks.get(`${date}/${code}`)?.fill?.missing ?? 0) > 0;
+        const fs = holes && req.fill ? this.wantFill(date, code) : null;
+        const filling = fs?.filling || undefined;
         if (kind === 'tick') {
-          const gapNote = gaps.length ? `틱 수집이 끊긴 ${gapText(gaps)} (${gapMinutes(gaps)}분)은 틱봉에 없습니다 - 분봉은 KIS 분봉으로 채워 보여 줍니다` : undefined;
+          const where = gaps.length ? `${gapText(gaps)} (${gapMinutes(gaps)}분)` : '';
+          const gapNote = !gaps.length
+            ? undefined
+            : filling
+              ? `틱 수집이 끊긴 ${where}을 KIS 체결로 채우는 중입니다`
+              : fs?.done
+                ? `${where}은 체결이 없었거나 KIS에서 받지 못한 구간입니다`
+                : `틱 수집이 끊긴 ${where}은 틱봉에 없습니다${fs?.error ? ` - 채우지 못함: ${fs.error}` : ' - 분봉은 KIS 분봉으로 채워 보여 줍니다'}`;
           const note = [tickFail, gapNote].filter(Boolean).join(' · ') || undefined;
-          return this.withWarmup({ ok: true, source: 'ticks', bars: fileTicks ?? tickBars(ticks, n), quote, gaps, note }, req, kind, n);
+          return this.withWarmup({ ok: true, source: 'ticks', bars: fileTicks ?? tickBars(ticks, n), quote, gaps, filling, note }, req, kind, n);
         }
         let bars = resampleMinuteBars(m1, n);
         let note: string | undefined;
@@ -807,7 +909,7 @@ export class PriceService {
           bars = resampleMinuteBars(ext.bars, n);
           note = [note, ext.note].filter(Boolean).join(' · ');
         }
-        return this.withWarmup({ ok: true, source: 'ticks', bars, quote, gaps, filled, note, ...sessionInfo(ext) }, req, kind, n);
+        return this.withWarmup({ ok: true, source: 'ticks', bars, quote, gaps, filled, filling, note, ...sessionInfo(ext) }, req, kind, n);
       }
       const m1 = kind === 'min' ? await this.loadMin1(date, code, live) : null;
       if (m1 && m1.length) {

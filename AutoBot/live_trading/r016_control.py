@@ -3176,6 +3176,31 @@ def _emit(obj, code: int = 0) -> int:
     return code
 
 
+TICK_FILL_MAX_SEC = 25.0
+
+
+def tick_fill(code: str) -> dict:
+    """[2026-12-29] g075 --live in its own process (its KIS login prints; here stdout is one JSON). One short run - the app asks again
+    until `complete`."""
+    if not re.fullmatch(r"[0-9A-Z]{6}", code or ""):
+        return {"ok": False, "error": "code must be 6 characters"}
+    script = Path(__file__).resolve().parents[1] / "data_simulation" / "g075_tick_gap_fill.py"
+    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}   # CREATE_NO_WINDOW
+    try:
+        cp = subprocess.run([sys.executable, str(script), "--live", "--code", code, "--max-minutes", str(TICK_FILL_MAX_SEC / 60)],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TICK_FILL_MAX_SEC + 30,
+                            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, **kw)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "timeout"}
+    for line in reversed(cp.stdout.splitlines()):
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                break
+    return {"ok": False, "error": f"g075 rc={cp.returncode}"}
+
+
 COMMAND_HARD_DEADLINE_SEC = 27.0  # AutoBotH 타임아웃 30초 - JSON 출력할 여유. r018 예산(25초)의 마지막 안전장치
 
 
@@ -3399,6 +3424,8 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
     p = sub.add_parser("chart-context", help="KIS 지수 분봉 및 투자자 매매 수량 (읽기 전용)")
     p.add_argument("--code", required=True)
     p.add_argument("--period", choices=("min","day","week","month","year"), default="min")
+    p = sub.add_parser("tickfill", help="오늘 틱 파일의 빈 구간을 KIS 당일 체결로 채움 (차트용, g075 --live, 원본 불변)")
+    p.add_argument("--code", required=True)
     p = sub.add_parser("quote", help="KIS 현재가+호가+최근 체결 (읽기 전용, r018)")
     p.add_argument("--code", required=True)
     p.add_argument("--trades", type=int, default=30)
@@ -3418,6 +3445,9 @@ def main(argv: list[str] | None = None, paths: ControlPaths | None = None, runne
             return _emit({"ok": False, "error": f"{args.cmd} failed ({type(exc).__name__})"}, 3)
         rc = out.pop("_rc", None)
         return _emit(out, 0 if out.get("ok") else (rc or 2))
+    if args.cmd == "tickfill" and not extra:
+        out = tick_fill(args.code)
+        return _emit(out, 0 if out.get("ok") else 3)
     if args.cmd in ("quote", "chart-context") and not extra:
         import r018_kis_market as r018  # noqa: E402  (requests/yaml only)
         try:

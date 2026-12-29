@@ -692,7 +692,7 @@ ipcMain.handle('sched:get', () => scheduler.state());
 ipcMain.handle('price:get', (_e, req: PriceRequest): Promise<PriceResponse> | PriceResponse => {
   // past days are read from the local copy (pricecache) when offline
   if (!files.connected && !isPastDate(req.date)) return { ok: false, bars: [], error: '서버에 연결되어 있지 않아 주가를 불러올 수 없습니다.' };
-  const key = `${mode}/${req.date}/${req.code}/${req.kind}/${req.n}/${req.warmup ? 'w' : ''}${req.withName ? 'n' : ''}${req.nxt ? 'x' : ''}`;
+  const key = `${mode}/${req.date}/${req.code}/${req.kind}/${req.n}/${req.warmup ? 'w' : ''}${req.withName ? 'n' : ''}${req.nxt ? 'x' : ''}${req.fill ? 'f' : ''}`;
   const running = priceInFlight.get(key);
   if (running) return running;
   const live = status.live && req.date === status.date;

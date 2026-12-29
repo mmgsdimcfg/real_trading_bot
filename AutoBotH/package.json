@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-29] type=feat owner=claude - v2.4.3_001: 오늘 차트의 빈 구간을 볼 때 채움 - PC 절전이나 통신 끊김, 수집기 정지로 틱을 받지 못한 구간이 있으면, 타임라인이나 차트에서 그 종목을 볼 때 KIS 당일 체결을 받아 다시 그립니다. 받는 동안에는 채우는 중이라고 표시합니다. 봇이 실제로 받은 원본 틱과 봇 판정은 바꾸지 않습니다. 장 마감 뒤 채운 체결이 분봉에는 빠지던 문제도 고쳤습니다. (AutoBot r016 tickfill 필요)",
     "[2026-12-28] type=feat owner=claude - v2.4.2_001: 빈 틱 채우기 - 장 마감 작업 마지막에 틱 수집이 끊겼던 구간을 KIS 당일 체결로 채운 사본을 만들고(서버 g075), 틱 차트는 채운 사본이 있으면 그것으로 그립니다. 봇이 실제로 받은 원본 틱 파일은 바꾸지 않습니다. 1초에 30건이 넘는 체결은 KIS 가 다 주지 않아 일부가 빠질 수 있습니다",
     "[2026-12-28] type=fix owner=claude - v2.4.1_004: 가상 매매 대상에 매매 방식의 대상 종목을 모두 표시 - 예전에는 최근 10분 안에 판정한 종목만 보여 NXT 장후에 40종목 중 12종목만 나왔습니다. 지금 판정하지 않는 종목은 아래에 이유(NXT 거래 종목 아님 / 계좌 보유 종목 / 최근 판정 기록 없음)와 함께 나옵니다. 마지막 판단의 no_tick:... 코드를 한글로 표시합니다",
     "[2026-12-28] type=feat owner=copilot - v2.4.1_003: 업데이트 창 제목에 앱 이름 표시 - 어떤 앱의 업데이트인지 바로 알 수 있음 (새 버전 안내, 다운로드 중, 준비 완료, 실패 화면)",
@@ -368,7 +369,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",

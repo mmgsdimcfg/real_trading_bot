@@ -20,11 +20,15 @@
  *   not tell a transient local error from a missing file
  * - [2026-12-28] type=feat - (user: 빈 틱 채우기) a day's file with the holes filled after the close (AutoBot g075,
  *   ticks/<date>/filled/<code>.csv, a full copy) is read instead of the collected one when it exists (looked for once a minute)
+ * - [2026-12-29] type=feat owner=claude - (user: holes of today filled when the chart is looked at) the rows of ticks/<date>/live_fill/
+ *   <code>.csv (AutoBot g075 --live) are merged with the growing collected file (shared/tickFill.ts); another version of that file =
+ *   the bars are built again from the first print. recheck() = look for it now (prices.ts, after a fill)
  */
 
 import type { FileHost } from './host';
 import type { PriceFileCache } from './priceCache';
 import type { Bar } from '../shared/price';
+import { FillMerge, liveFillPath } from '../shared/tickFill';
 import { R009Builder, parseCalendar, parseR009Line, r009Cols, r009Frame, regularHms, type R009Cols, type RegularHours } from '../shared/r009Ticks';
 
 const CHUNK = 4 * 1024 * 1024;
@@ -78,6 +82,11 @@ interface Feed {
   /** a past day read whole from the download cache (never refreshed) */
   frozen: boolean;
   usedAt: number;
+  /** the live_fill rows used: size:mtime + text ('' = none), and their merge state */
+  fillId: string;
+  fillText: string;
+  header: string;
+  fill: FillMerge | null;
 }
 
 export type TickFeedAnswer =
@@ -93,7 +102,7 @@ export class TickFeed {
   private chains = new Map<string, Promise<unknown>>();
   private hot = new Map<number, number>([[60, Infinity]]);
   private cal: { at: number; key: string; map: RegularHours | null } | null = null;
-  private filled = new Map<string, { at: number; yes: boolean }>();
+  private filled = new Map<string, { at: number; yes: boolean; fillId: string; fillText: string }>();
   private warming = false;
   /** a reset() since a read started: that read stores nothing */
   private resetGen = 0;
@@ -115,6 +124,12 @@ export class TickFeed {
     this.chains.clear();
     this.filled.clear();
     this.cal = null;
+  }
+
+  /** look for the filled files of a code at the next read (one was just written) */
+  recheck(date: string, code: string): void {
+    const f = this.filled.get(`${date}/${code}`);
+    if (f) f.at = 0;
   }
 
   private tickPath(date: string, code: string): string {
@@ -229,6 +244,10 @@ export class TickFeed {
       builders: new Map(),
       frozen: false,
       usedAt: Date.now(),
+      fillId: '',
+      fillText: '',
+      header: '',
+      fill: null,
     };
   }
 
@@ -283,11 +302,34 @@ export class TickFeed {
       const has = !!(await this.host.stat(filledTickPath(raw)));
       alive();
       // a stat that fails for a moment does not take a copy already in use away
-      fl = { at: Date.now(), yes: has || !!fl?.yes };
+      const next = { at: Date.now(), yes: has || !!fl?.yes, fillId: fl?.fillId ?? '', fillText: fl?.fillText ?? '' };
+      if (!next.yes) {
+        const lp = liveFillPath(raw);
+        const ls = await this.host.stat(lp);
+        alive();
+        const id = ls ? `${ls.size}:${ls.mtime}` : next.fillId;
+        if (ls && id !== next.fillId) {
+          try {
+            next.fillText = (await this.readAll(lp, 0, ls.size)).toString('utf8');
+            next.fillId = id;
+          } catch {
+            /* chart extra: the collected file alone */
+          }
+          alive();
+        }
+      }
+      fl = next;
       this.filled.set(key, fl);
     }
     if (fl.yes) path = filledTickPath(raw);
-    if (feed && feed.path !== path) feed = this.keep(this.fresh(key, path, hk), feed, want);
+    const fillId = fl.yes ? '' : fl.fillId;
+    const start = (old: Feed | undefined): Feed => {
+      const f = this.keep(this.fresh(key, path, hk), old, want);
+      f.fillId = fillId;
+      f.fillText = fillId ? fl!.fillText : '';
+      return f;
+    };
+    if (feed && (feed.path !== path || feed.fillId !== fillId)) feed = start(feed);
     const st = await this.host.stat(path);
     alive();
     if (!st) {
@@ -304,11 +346,11 @@ export class TickFeed {
       this.feeds.delete(key);
       return { ok: false, noFile: true, error: 'tick collector file not found' };
     }
-    if (!feed) feed = this.keep(this.fresh(key, path, hk), undefined, want);
+    if (!feed) feed = start(undefined);
     // shrank / replaced, or changed under what was read: from the first print again
     if (st.size < feed.off || (feed.off > 0 && (st.size !== feed.size || st.mtime !== feed.mtime) && !(await this.tailMatches(feed)))) {
       alive();
-      feed = this.keep(this.fresh(key, path, hk), feed, want);
+      feed = start(feed);
     }
     alive();
     // new tick sizes: their builders catch up on the bytes already read (before the new bytes, so all stay in step)
@@ -319,8 +361,8 @@ export class TickFeed {
       for (const s of missing) this.replay(feed, s, old, want);
     }
     for (const s of missing) if (!feed.builders.has(s)) this.addBuilder(feed, s, want);
-    let pos = feed.off;
-    while (pos < st.size) {
+    let again = false;
+    for (let pos = feed.off; pos < st.size; ) {
       const end = Math.min(st.size, pos + CHUNK);
       const buf = await this.host.readRange(path, pos, end);
       alive();
@@ -328,7 +370,14 @@ export class TickFeed {
       const used = this.consume(feed, buf, pos);
       if (used === 0) break; // no complete line yet (a tick line is ~200 bytes, never a whole chunk)
       pos += used;
+      if (feed.fill?.conflict && !again) {
+        // the collector wrote executions older than found rows already drawn: once more from the first print
+        again = true;
+        feed = start(feed);
+        pos = 0;
+      }
     }
+    if (feed.fill) this.ingest([...feed.builders.values()], feed, feed.fill.tail());
     feed.size = st.size;
     feed.mtime = st.mtime;
     feed.usedAt = Date.now();
@@ -394,11 +443,18 @@ export class TickFeed {
     if (!f.cols) return;
     const end = body.lastIndexOf(NL);
     if (end < 0) return;
-    for (const line of this.lines(body.subarray(0, end))) {
+    const m = f.fillText ? new FillMerge(f.fillText, f.header) : null;
+    const lines = this.lines(body.subarray(0, end));
+    this.ingest([b], f, m ? [...m.push(lines), ...m.tail()] : lines);
+  }
+
+  private ingest(builders: R009Builder[], f: Feed, lines: string[]): void {
+    if (!f.cols || !lines.length) return;
+    for (const line of lines) {
       const t = parseR009Line(line, f.cols);
-      if (t) b.ingest(t);
+      if (t) for (const b of builders) b.ingest(t);
     }
-    b.trim();
+    for (const b of builders) b.trim();
   }
 
   /**
@@ -416,19 +472,15 @@ export class TickFeed {
       let h = headerBytes.toString('utf8');
       if (h.endsWith('\r')) h = h.slice(0, -1);
       f.cols = r009Cols(h);
+      f.header = h;
+      f.fill = f.fillText ? new FillMerge(f.fillText, h) : null;
       headerUsed = (nl < 0 ? body.length : nl) + 1;
       f.headerLen = at + headerUsed;
       body = nl < 0 ? Buffer.alloc(0) : body.subarray(nl + 1);
     }
     const lines = this.lines(body);
     const builders = [...f.builders.values()];
-    if (builders.length && body.length) {
-      for (const line of lines) {
-        const t = parseR009Line(line, f.cols);
-        if (t) for (const b of builders) b.ingest(t);
-      }
-      for (const b of builders) b.trim();
-    }
+    if (body.length) this.ingest(builders, f, f.fill ? f.fill.push(lines) : lines);
     const used = end + 1;
     f.off = at + used;
     f.tail = used >= FP ? Buffer.from(buf.subarray(used - FP, used)) : Buffer.concat([f.tail, buf.subarray(0, used)]).subarray(-FP);

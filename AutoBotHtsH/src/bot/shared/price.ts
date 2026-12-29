@@ -159,6 +159,8 @@ export interface PriceRequest {
   withName?: boolean;
   /** [2026-11-12] NXT symbol: minute charts add the KRX + NXT combined minute bars of the hours KRX is closed (08:00 - 09:00, 15:30 - 20:00) */
   nxt?: boolean;
+  /** [2026-12-29] the chart is being looked at: today's tick holes may be filled from KIS (never set by the background fetch) */
+  fill?: boolean;
 }
 
 export interface PriceResponse {
@@ -186,6 +188,8 @@ export interface PriceResponse {
   gaps?: [number, number][];
   /** min: how many 1-minute bars the KIS minute chart added for those gaps */
   filled?: number;
+  /** [2026-12-29] tick/min of today: the missed ranges are being fetched from KIS now - ask again shortly */
+  filling?: boolean;
   /** [2026-11-19] tick/min: the day's sessions from the server (absent: older server) */
   hours?: TradingHours;
   /** [2026-11-19] tick/min: the symbol trades on NXT (server's KIS flag); absent / null = unknown */
@@ -256,7 +260,8 @@ export function parseTickLines(lines: string[], cols: Map<string, number>): Tick
   const iB = cols.get('bidp1');
   const out: Tick[] = [];
   for (const line of lines) {
-    if (!line || line.charCodeAt(0) < 48 || line.charCodeAt(0) > 57) continue;
+    // [2026-12-29] a filled row (AutoBot g075) starts with an empty recv_ts
+    if (!line || (line[0] !== ',' && (line.charCodeAt(0) < 48 || line.charCodeAt(0) > 57))) continue;
     const f = line.split(',');
     const d = f[iD];
     const tm = (f[iT] || '').padStart(6, '0');
