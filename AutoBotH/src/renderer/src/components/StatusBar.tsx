@@ -141,7 +141,7 @@ export function StatusBar({ embedded = false, part }: { embedded?: boolean; part
           </b>
         </span>
         {status.keepAwake && (
-          <span className="sb-item muted" title="이 PC의 r003이 실행 중이라 절전을 막고 있습니다 (앱이 켜져 있는 동안)">
+          <span className="sb-item muted" title="이 PC의 r003이 실행 중이라 화면을 켜 둔 채 절전을 막고 있습니다 (앱이 켜져 있는 동안)">
             절전 방지
           </span>
         )}

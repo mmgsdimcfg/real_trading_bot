@@ -654,7 +654,7 @@ function RunModeSection({ form, set, onConnect, onSave, msg, connecting }: { for
               <input type="checkbox" checked={form.syncWatchlistToPeer} onChange={(e) => set('syncWatchlistToPeer', e.target.checked)} /> 장 마감 작업이 끝나면 새 감시목록을 라즈베리파이로 복사 (예비 실행 대비)
             </label>
             <label className="check">
-              <input type="checkbox" checked={form.keepAwake} onChange={(e) => set('keepAwake', e.target.checked)} /> 이 PC의 r003이 실행 중이면 절전 방지
+              <input type="checkbox" checked={form.keepAwake} onChange={(e) => set('keepAwake', e.target.checked)} /> 이 PC의 r003이 실행 중이면 절전 방지 (화면도 켜 둠)
             </label>
           </div>
           <p className="muted small">

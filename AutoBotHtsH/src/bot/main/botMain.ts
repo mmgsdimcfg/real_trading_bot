@@ -231,7 +231,8 @@ const scheduler = createScheduler({
 let awakeId: number | null = null;
 function updateKeepAwake(run: boolean | null): void {
   const want = mode === 'local' && localHost.connected && getSettings().keepAwake && run === true;
-  if (want && awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension');
+  // the display is kept on: with 'prevent-app-suspension' the PC still entered Modern Standby (Idle Timeout, 12-29) and froze r003
+  if (want && awakeId === null) awakeId = powerSaveBlocker.start('prevent-display-sleep');
   else if (!want && awakeId !== null) {
     powerSaveBlocker.stop(awakeId);
     awakeId = null;
