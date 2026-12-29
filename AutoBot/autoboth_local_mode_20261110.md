@@ -1197,6 +1197,7 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 
 - `r016 tickfill --code <6자리>`: g075 `--live` 를 한 번 (최대 25초) 실행. 오늘 KRX 틱 파일의 빈 구간을 KIS 당일 시간대별 체결 (초당 3건 이하) 로
   채워 **빠진 행만** `ticks/D/live_fill/<code>.csv` 에 저장한다. 원본 틱 파일은 바꾸지 않는다 (봇 판정 · 학습은 원본만 읽음).
-- 응답 `{ok, code, filled, left, complete}` 또는 `{ok:false, error}` (`no tick file` / `busy` / ...). `complete:false` = 시간이 다 됨 - 다시 부르면 이어서 채움.
+- 응답 `{ok, code, filled, left, complete, volume, holes, hole_count}` (뒤 세 개는 2026-12-29 추가: 채우는 세션의 거래량, 못 받은 큰 곳 8개
+  `{market: krx|nxt, t: HHMMSS, qty, burst}` - burst = 1초 30건 초과, 전체 곳 수) 또는 `{ok:false, error}` (`no tick file` / `busy` / ...). `complete:false` = 시간이 다 됨 - 다시 부르면 이어서 채움.
 - 앱: 오늘 틱 / 분 차트를 보는 중에 빈 구간이 있으면 그 종목만 부르고, 원본과 `acml_vol` 순서로 합쳐 그린다 (`shared/tickFill.ts`).
-  장 마감 뒤 사본 (`filled/`) 이 생기면 그것이 먼저다. 가격 응답에 `filling` (채우는 중) 추가.
+  장 마감 뒤 사본 (`filled/`) 이 생기면 그것에 `live_fill` 행을 합쳐 그린다. 가격 응답에 `filling` (채우는 중) 추가.

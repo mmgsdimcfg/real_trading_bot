@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { classify } from '../src/shared/mapping';
+import { reasonKo } from '../src/shared/reasonKo';
 
 const evOf = (tag: string, rest: string) => {
   const o = classify(tag, rest);
@@ -61,5 +62,17 @@ describe('[2026-12-02] sell reprice / cancel lines (unknown list of 2026-12-02)'
       expect(evOf(t, '무엇인가 오류')).toMatchObject({ side: 'sell', condKey: 'ORDER', result: 'fail' });
     }
     expect(evOf('SELL REJECT', 'STALE_LIVE_PRICE | age=40s')).toMatchObject({ side: 'sell', condKey: '_001', result: 'hold' });
+  });
+});
+
+// [2026-12-29] (user) the leftovers of 2026-12-29's 알 수 없는 태그 list
+describe('[2026-12-29] HANDOVER / EXPOSURE / RULE BUY OFF', () => {
+  it('are on the ORDER row', () => {
+    expect(evOf('HANDOVER', '봇 보유 종목에 직접 추가매수 체결 (order 20261229:5786600) -> 봇 몫 14주를 직접 관리로 넘김 (봇은 이 종목을 팔지 않음: 손절·익절·당일 청산 없음, 오늘 다시 사지 않음)')).toMatchObject({ side: 'buy', condKey: 'ORDER', sub: 'HANDOVER', result: 'info' });
+    expect(evOf('HANDOVER', '미체결 봇 주문 취소 오류: timeout').result).toBe('fail');
+    expect(evOf('EXPOSURE', '계좌 0주 2회 연속 (봇 청산 경로 밖 매도) - 열린 주문 없음, 보유 수에서 뺌')).toMatchObject({ side: 'sell', condKey: 'ORDER', result: 'info' });
+    const r = evOf('RULE BUY OFF', 'would BUY qty=45 price=15,410 session=regular | reason=TRIPLE_CROSS_1MIN_MA5_ABOVE_MA20+HYBRID_3MIN_CTX_SCORE_12');
+    expect(r).toMatchObject({ side: 'buy', condKey: 'ORDER', result: 'info' });
+    expect(reasonKo(r.reason)).toBe('규칙 매매 꺼짐 - 매수 조건은 통과했지만 주문하지 않음 (45주, 15,410원)');
   });
 });

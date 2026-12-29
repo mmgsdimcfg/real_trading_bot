@@ -188,6 +188,7 @@ class LiveFillTest(unittest.TestCase):
         before = self.src.read_bytes()
         rc, r = self.run_live("090322")                                   # the last stored execution is 3 s old: no tail asked for
         self.assertEqual((rc, r["ok"], r["filled"], r["left"], r["complete"]), (0, True, 80, 0, True))
+        self.assertEqual((r["holes"], r["hole_count"], r["volume"]), ([], 0, self.all[199][3]))
         self.assertEqual(self.acml(), [t[3] for t in self.all[100:180]])
         self.assertEqual(self.src.read_bytes(), before)
 
@@ -273,6 +274,8 @@ class LiveFillTest(unittest.TestCase):
         b = self.run_live("090031", page=ask)[1]
         self.assertTrue(a["complete"] and b["complete"] and a["left"] > 0 and n > 0)
         self.assertEqual((len(calls), b["filled"], self.acml()), (n, 0, have))
+        self.assertTrue(b["holes"] and all(h["burst"] and h["market"] == "krx" for h in b["holes"]))
+        self.assertLessEqual(len(b["holes"]), g.LIVE_HOLES)
 
     def test_no_kis_call_after_the_time_limit(self):
         k = g.Kis.__new__(g.Kis)

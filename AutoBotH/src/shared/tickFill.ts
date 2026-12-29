@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user: 917주 못 받음 = 끝인가?) done says 완료 · KIS 미제공 N주 (x%), the tooltip where and why
  * - [2026-12-29] type=feat owner=claude - (user: 종목별 빈 틱 채우기 표시) FillInfo + its badge text
  * - [2026-12-29] type=feat owner=claude - NXT tick files (ticks/<date>/nxt/<code>.csv): their found rows are in live_fill/nxt/
  * - [2026-12-29] type=feat owner=claude - (user: holes of today's tick chart filled when it is looked at) FillMerge: the rows AutoBot
@@ -10,6 +11,13 @@
 /** path of the rows found for a tick file during the day */
 export const liveFillPath = (path: string): string => path.replace(/\/((?:nxt\/)?[^/]+)$/, '/live_fill/$1');
 
+/** a place where shares are missing: before the print at t (HHMMSS); burst = 30+ prints in that second, KIS lists only 30 */
+export interface FillHole {
+  market: 'krx' | 'nxt';
+  t: string;
+  qty: number;
+  burst: boolean;
+}
 /** what the fill of one symbol's holes of today is doing (absent = no hole, or nothing to ask) */
 export interface FillInfo {
   /** run = being read from KIS now, wait = behind another symbol, done = asked to the end, fail = asked again shortly */
@@ -18,6 +26,11 @@ export interface FillInfo {
   got?: number;
   /** shares still missing after the last run */
   left?: number;
+  /** shares traded in the sessions that are filled (left included) */
+  volume?: number;
+  /** the biggest places still missing after the last run, and how many there are */
+  holes?: FillHole[];
+  holeCount?: number;
   /** wait: the symbol being filled now */
   behind?: string;
   error?: string;
@@ -29,14 +42,26 @@ export function fillText(f: FillInfo): string {
   if (f.state === 'run') return `빈 틱 채우기 중…${got}`;
   if (f.state === 'wait') return `빈 틱 채우기 대기 중${f.behind ? ` (${f.behind} 먼저)` : ''}${got}`;
   if (f.state === 'fail') return `빈 틱 채우기 실패 - 잠시 뒤 다시 시도${got}`;
-  return `빈 틱 채우기 끝${got}${f.left ? ` · ${f.left.toLocaleString()}주 못 받음` : ''}`;
+  return `빈 틱 채우기 완료${got}${f.left ? ` · KIS 미제공 ${f.left.toLocaleString()}주${leftPct(f)}` : ''}`;
 }
-export const fillTitle = (f: FillInfo): string =>
-  f.state === 'fail'
-    ? `오류: ${f.error || '알 수 없음'}`
-    : f.state === 'done'
-      ? '이 종목의 오늘 빈 구간을 KIS에 모두 물어봤습니다. 체결이 몰린 순간은 KIS가 일부만 주어 빈 틱이 남을 수 있습니다.'
-      : '이 종목의 오늘 빠진 체결을 KIS에서 받는 중입니다. 받는 대로 차트에 그려집니다 (한 번에 한 종목씩).';
+/** " (0.3%)": the missing shares of the day's collected sessions; '' when the server does not say the volume */
+function leftPct(f: FillInfo): string {
+  if (!f.left || !f.volume) return '';
+  const p = (f.left / f.volume) * 100;
+  return p < 0.1 ? ' (0.1% 미만)' : ` (${p.toFixed(1)}%)`;
+}
+const hhmmss = (s: string) => s.replace(/^(\d\d)(\d\d)(\d\d)$/, '$1:$2:$3');
+export function fillTitle(f: FillInfo): string {
+  if (f.state === 'fail') return `오류: ${f.error || '알 수 없음'}`;
+  if (f.state !== 'done') return '이 종목의 오늘 빠진 체결을 KIS에서 받는 중입니다. 받는 대로 차트에 그려집니다 (한 번에 한 종목씩).';
+  if (!f.left) return '이 종목의 오늘 빈 구간을 모두 채웠습니다.';
+  const h = f.holes ?? [];
+  return [
+    'KIS가 주는 체결은 모두 받았습니다. 남은 수량은 KIS가 주지 않아 더 채울 수 없습니다.',
+    ...h.map((x) => `· ${x.market === 'nxt' ? 'NXT' : 'KRX'} ${hhmmss(x.t)} ${x.qty.toLocaleString()}주 - ${x.burst ? '1초에 체결 30건 초과 (KIS는 30건까지만 제공)' : 'KIS 체결 목록에 없음'}`),
+    ...(f.holeCount && f.holeCount > h.length ? [`· 그 밖에 ${(f.holeCount - h.length).toLocaleString()}곳`] : []),
+  ].join('\n');
+}
 
 /** a chart asks again after this (ms) while its holes are being filled; null = no need to */
 export const fillPollMs = (f: FillInfo | undefined): number | null => (!f || f.state === 'done' ? null : f.state === 'fail' ? 30000 : 5000);

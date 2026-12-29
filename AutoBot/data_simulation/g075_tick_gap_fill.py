@@ -24,6 +24,10 @@ collected. Only the missing rows are written, to D/live_fill/<code>.csv and D/li
 Short runs (--max-minutes) that go on from the rows found before; the last stdout line is one JSON result.
 
 Update log:
+- [2026-12-29] type=feat owner=claude
+    summary: (사용자 "917주 못 받음 - 그것으로 끝인가") --live 응답에 volume, holes(큰 곳 8개: 시장·시각·수량·1초 30건 초과 여부), hole_count 추가.
+    impact: 앱 표시만
+    compatibility: backward-compatible (필드 추가)
 - [2026-12-29] type=fix owner=claude
     summary: --live 가 장 마감 채움본(D/filled)에 이미 있는 체결을 다시 묻지 않는다 (앱은 채움본 위에 live_fill 행을 합쳐 그린다).
     impact: 차트 표시만
@@ -59,6 +63,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -78,6 +83,7 @@ FILLED = "filled"
 LIVE_FILL = "live_fill"
 LIVE_THREADS = 4
 LIVE_SLICE_S = 300       # --live: long holes are asked for in pieces of this length side by side (a KIS answer takes ~1.2 s)
+LIVE_HOLES = 8           # --live: places named in the answer (the biggest ones)
 LIVE_STALE_S = 90       # --live: the tail after the last stored execution is asked for only when that one is older than this
 PAGE = 30
 RETRIES = 4
@@ -243,6 +249,23 @@ def missing_volume(rows: list[dict], nxt: bool) -> int:
     return n
 
 
+def left_holes(rows: list[dict], nxt: bool) -> tuple[list[dict], int]:
+    """(places missing_volume counts, biggest first; shares traded in the filled sessions). burst: a full page of prints in the
+    second of the print after the hole - KIS lists only the last PAGE of a second"""
+    per = Counter(str(r.get("trade_time", "")).zfill(6) for r in rows)
+    out, last, vol = [], 0, 0
+    for r in rows:
+        a, q, t = _num(r.get("acml_vol")), _num(r.get("cntg_vol")), str(r.get("trade_time", "")).zfill(6)
+        if a > last:
+            if q > 0 and (not nxt or nxt_floor(t)):
+                gap = max(0, a - last - q) if not nxt or last > 0 else 0
+                vol += q + gap
+                if gap:
+                    out.append({"market": "nxt" if nxt else "krx", "t": t, "qty": gap, "burst": per[t] >= PAGE})
+            last = a
+    return sorted(out, key=lambda h: -h["qty"]), vol
+
+
 def write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=str(path.parent))
@@ -346,6 +369,8 @@ def fill_file(src: Path, dst: Path, code: str, date: str, nxt: bool, page_of, en
     if res["filled"] or carried:
         write_csv(dst, cols, [r for r in out if not r.get("recv_ts")] if live else out)
     res["left"] = missing_volume(out, nxt)
+    if live:
+        res["holes"], res["volume"] = left_holes(out, nxt)
     return res
 
 
@@ -411,12 +436,13 @@ def live_main(code: str, max_s: float, rate: float, page=None, now: datetime | N
             x = fill_file(nsrc, d / LIVE_FILL / "nxt" / src.name, code, date, True, lambda h: page("NX", code, h),
                           min(now.strftime("%H%M%S"), "200000"), expired, live=True)
             if not x.get("error"):
-                r = {**r, **{k: r[k] + x[k] for k in ("filled", "left", "no_answer")}}
+                r = {**r, **{k: r[k] + x[k] for k in ("filled", "left", "no_answer", "holes", "volume")}}
     except Exception as exc:
         return answer({"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}, 1)
     if r.get("error"):
         return answer({"ok": False, "error": r["error"]}, 1)
-    return answer({"ok": True, "filled": r["filled"], "left": r["left"], "complete": not expired() and not r["no_answer"]})
+    return answer({"ok": True, "filled": r["filled"], "left": r["left"], "complete": not expired() and not r["no_answer"],
+                   "volume": r["volume"], "holes": sorted(r["holes"], key=lambda h: -h["qty"])[:LIVE_HOLES], "hole_count": len(r["holes"])})
 
 
 class Kis:

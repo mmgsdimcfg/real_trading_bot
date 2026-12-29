@@ -120,7 +120,7 @@ import { BOT_PARAMS } from '../shared/indicators';
 import type { R016Client } from './control';
 import type { PriceFileCache } from './priceCache';
 import { TickFeed, filledTickPath, type TickFeedAnswer } from './tickFeed';
-import { FillMerge, liveFillPath, type FillInfo } from '../shared/tickFill';
+import { FillMerge, liveFillPath, type FillHole, type FillInfo } from '../shared/tickFill';
 
 export interface PrefetchProgress {
   date: string;
@@ -157,6 +157,9 @@ interface FillState {
   /** executions found so far, shares missing after the last run */
   got?: number;
   left?: number;
+  volume?: number;
+  holes?: FillHole[];
+  holeCount?: number;
 }
 /** after a complete answer / a failed one */
 const FILL_DONE_MS = 5 * 60000;
@@ -664,7 +667,7 @@ export class PriceService {
     const c = this.r016();
     const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '');
     if (date !== today || !c || this.noTickFill) return null;
-    const so = { got: st?.got, left: st?.left };
+    const so = { got: st?.got, left: st?.left, volume: st?.volume, holes: st?.holes, holeCount: st?.holeCount };
     if (this.fillNow === key) return { state: 'run', ...so };
     const cool = !!st && Date.now() < st.until;
     if (cool && st.error !== 'busy') return st.done ? { state: 'done', ...so } : { state: 'fail', error: st.error, ...so };
@@ -680,13 +683,16 @@ export class PriceService {
     const same = () => gen === this.fillGen && this.r016() === c && (typeof c.sessionId === 'function' ? c.sessionId() : '') === sid;
     const put = (s: FillState) => same() && remember(this.fills, key, s, 200);
     void c
-      .run<{ ok: boolean; complete?: boolean; error?: string; filled?: number; left?: number }>(['tickfill', '--code', code], { timeoutMs: 70000 })
+      .run<{ ok: boolean; complete?: boolean; error?: string; filled?: number; left?: number; volume?: number; holes?: FillHole[]; hole_count?: number }>(['tickfill', '--code', code], { timeoutMs: 70000 })
       .then((r) => {
         if (!same()) return;
         const err = r.ok && r.data?.ok ? '' : r.data?.error || r.error || 'tickfill 실패';
         if (/invalid choice|unrecognized arguments/.test(`${err} ${r.stderr || ''}`)) this.noTickFill = true;
         else if (err) put({ until: Date.now() + (err === 'busy' ? FILL_BUSY_MS : FILL_FAIL_MS), done: false, error: err, ...so });
-        else put({ until: r.data?.complete ? Date.now() + FILL_DONE_MS : 0, done: !!r.data?.complete, got: (so.got ?? 0) + (r.data?.filled ?? 0), left: r.data?.left });
+        else {
+          const d = r.data;
+          put({ until: d?.complete ? Date.now() + FILL_DONE_MS : 0, done: !!d?.complete, got: (so.got ?? 0) + (d?.filled ?? 0), left: d?.left, volume: d?.volume, holes: d?.holes, holeCount: d?.hole_count });
+        }
       })
       .catch((e) => put({ until: Date.now() + FILL_FAIL_MS, done: false, error: String((e as Error)?.message || e).split('\n')[0], ...so }))
       .finally(() => {

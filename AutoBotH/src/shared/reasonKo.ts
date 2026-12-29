@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - RULE_BUY_OFF (r003 [RULE BUY OFF]) in words
  * - [2026-12-25] type=feat - rule-60t (P2-1 option A): 1MIN_MA5_MA20_CROSS_TIME_UNKNOWN (cross time not known - no buy) and
  *   1MIN_MA5_MA20_MISSING (no full 20-bar average) in words
  * - [2026-12-25] type=feat - rule-60t (server r001 RULE_BAR_BASIS "60t"): a triple-trigger reason ending in "@t60" was judged on the
@@ -73,6 +74,7 @@ const RULES: Rule[] = [
   // [2026-12-24] Edge AI live signal (r005 _e09) outside the regular buy window r001 EDGE_ENTRY_START / _END
   [/^EDGE_SIGNAL_OUTSIDE_WINDOW_(\d{2}:\d{2})-(\d{2}:\d{2})_(?:now|bar)=(\S+)$/, (m) => `Edge AI 매수 시간 밖 (정규장 ${m[1]}~${m[2]}, ${m[3]}) - 세부 설정 > 매수 시간`],
   [/^RULE_BUY_CLOSED (\S+)$/, (m) => `규칙 매매 정규장 신규 매수 마감 (${m[1]} 이후) - 신규 매수 조건을 평가하지 않음 (설정 RULE_REGULAR_NO_BUY_AFTER)`],
+  [/^RULE_BUY_OFF(?: qty=(\S+) price=(\S+))?$/, (m) => `규칙 매매 꺼짐 - 매수 조건은 통과했지만 주문하지 않음${m[1] ? ` (${m[1]}주, ${m[2]}원)` : ''}`],
   [/^WAIT_NEXT_POLL_CONFIRM$/, () => '다음 폴링에서 재확인 대기'],
   [/^count=(\d+)\/(\d+)$/, (m) => `확인 ${m[1]}/${m[2]}`],
   [/^INTRABAR_RSI_([\d.]+)_OUT_OF_(\d+)-(\d+)$/, (m) => `봉 내 RSI ${m[1]} (${m[2]}~${m[3]} 범위 밖)`],

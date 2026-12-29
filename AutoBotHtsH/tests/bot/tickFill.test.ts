@@ -9,7 +9,7 @@ vi.mock('electron', () => ({ app: { getPath: () => '.' }, dialog: {}, ipcMain: {
 
 import { PriceService } from '../../src/bot/main/prices';
 import { TickFeed, filledTickPath } from '../../src/bot/main/tickFeed';
-import { FillMerge, fillPollMs, fillText, liveFillPath } from '../../src/bot/shared/tickFill';
+import { FillMerge, fillPollMs, fillText, fillTitle, liveFillPath } from '../../src/bot/shared/tickFill';
 import type { FileHost } from '../../src/bot/main/host';
 import type { R016Client } from '../../src/bot/main/control';
 
@@ -178,9 +178,19 @@ describe('PriceService asks for a fill only when the chart is looked at', () => 
     expect((await look('009150'))?.state).toBe('run');
     await end({ complete: true, filled: 3, left: 7 });
     const done = (await look('009150'))!;
-    expect([done.state, fillText(done), fillPollMs(done)]).toEqual(['done', '빈 틱 채우기 끝 · 3건 받음 · 7주 못 받음', null]);
+    expect([done.state, fillText(done), fillPollMs(done)]).toEqual(['done', '빈 틱 채우기 완료 · 3건 받음 · KIS 미제공 7주', null]);
     expect((await look('005830'))?.state).toBe('run');
     expect((await t.svc.get({ ...req }, false)).fill).toBeUndefined(); // a background request
+  });
+  it('what KIS does not give: share of the volume, where and why', async () => {
+    const holes = [{ market: 'krx', t: '121420', qty: 462, burst: true }, { market: 'nxt', t: '155819', qty: 3, burst: false }];
+    const t = make(() => ({ ok: true, data: { ok: true, complete: true, filled: 0, left: 917, volume: 334000, holes, hole_count: 6 } }));
+    await t.svc.get({ ...req, fill: true }, false);
+    await new Promise((r) => setTimeout(r, 5));
+    const f = (await t.svc.get({ ...req, fill: true }, false)).fill!;
+    expect(fillText(f)).toBe('빈 틱 채우기 완료 · KIS 미제공 917주 (0.3%)');
+    expect(fillTitle(f).split('\n').slice(1)).toEqual(['· KRX 12:14:20 462주 - 1초에 체결 30건 초과 (KIS는 30건까지만 제공)', '· NXT 15:58:19 3주 - KIS 체결 목록에 없음', '· 그 밖에 4곳']);
+    expect(fillText({ state: 'done', left: 3, volume: 90000 })).toContain('(0.1% 미만)');
   });
   it('busy (the other app fills) = waiting, not a failure', async () => {
     const t = make(() => ({ ok: false, data: { ok: false, error: 'busy' } }));

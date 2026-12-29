@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-29] type=fix owner=claude - (user: 알 수 없는 태그) [HANDOVER] / [EXPOSURE] / [RULE BUY OFF] -> ORDER row
  * - [2026-12-08] type=fix - (user 2026-12-08: 알 수 없는 태그) r003 order lines on the ORDER rows: [BUY FAIL] (buy order refused,
  *   "qty=N | role=R | <error>") = buy fail with the error; [ORDER BLOCK] (no order sent: r003 stopping / earlier order held / order
  *   record not saved) = fail on the side of "buy|sell qty=N" (buy when absent); [STOP CANCEL] (r003 stop cancels its open orders) =
@@ -381,6 +382,19 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
       const side: Side = /side=sell\b/.test(rest) ? 'sell' : 'buy';
       const released = /보류 해제|열린 주문 없음/.test(rest);
       return ev({ side, condKey: 'ORDER', sub: tag, result: released ? 'info' : 'hold', reason: firstSeg(rest) });
+    }
+    case 'HANDOVER': {
+      // [2026-12-29] r003 MANUAL_ADD_HANDOVER: a direct buy on a bot position -> the bot's shares become the user's for the day; the
+      // bot's open orders of the symbol are cancelled (a cancel that raised an error = fail)
+      return ev({ side: 'buy', condKey: 'ORDER', sub: tag, result: /오류/.test(rest) ? 'fail' : 'info', reason: firstSeg(rest) });
+    }
+    case 'EXPOSURE':
+      // [2026-12-29] r003: the account holds 0 shares in a row (sold outside the bot's exits) -> no longer counted as held
+      return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'info', reason: firstSeg(rest) });
+    case 'RULE BUY OFF': {
+      // [2026-12-29] every rule buy condition passed, but rule buys are switched off (r001 RULE_BUY_ENABLED): no order was sent
+      const m = /would BUY qty=(\S+) price=(\S+)/.exec(rest);
+      return ev({ side: 'buy', condKey: 'ORDER', sub: tag, result: 'info', reason: m ? `RULE_BUY_OFF qty=${m[1]} price=${m[2]}` : 'RULE_BUY_OFF' });
     }
     case 'SELL PENDING':
       // [2026-11-30] r003 sell order progress "filled=0/1 | remaining=1 | ..." (the sell is still open)
