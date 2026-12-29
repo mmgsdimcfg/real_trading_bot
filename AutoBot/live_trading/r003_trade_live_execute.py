@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-29] type=feat owner=claude
+    summary: (사용자 요청) r001 VWAP_NXT_AFTER_NEW_ENTRY (기본 False) - VWAP 장후 신규 매수만 끔 (_vwap_nxt_after_entry_open, side_entry_closed 는
+      14:30 마감으로, 가상 러너의 nxt_after 매수도). 보유분의 장후 매도 / 청산은 그대로. 시작 로그에 "장후 신규 매수 꺼짐"
+    impact: live (재시작 후)
+    compatibility: 롤백 VWAP_NXT_AFTER_NEW_ENTRY=True
 - [2026-12-29] type=fix owner=claude
     summary: VWAP / VRM / Edge 실전 보유분의 적응형 청산 엔진 매도가 매수 (또는 부분 매도) 뒤 3분 거래 잠금 (TRADE_COOLDOWN_MINUTES) 에
       막히던 오류 수정 - 바로 아래 고정 청산 경로처럼 매도 직전에 잠금을 푼다. 12-29 디아이씨 손절이 09:23:52 (7,450원) 에 거부되고
@@ -2788,8 +2793,10 @@ def regular_trading_for(method: str) -> bool:
 def _paper_trade_sessions(runner, method: str) -> None:
     """[2026-12-09] a paper runner (r022 / r029) follows the method's 프리 / 정규장 / 애프터: new paper buys only in the sessions that
     are on, NXT holdings kept to 19:59:50 only with 애프터 (as the live orders)"""
+    # [2026-12-29] VWAP: the after-market buys have their own switch (VWAP_NXT_AFTER_NEW_ENTRY); nxt_close below stays with 애프터
+    after = nxt_trading_for(method) and (method != r023.VWAP or _vwap_nxt_after_buys_on())
     runner.entry_sessions = {k for k, on in (("regular", regular_trading_for(method)), ("nxt_pre", nxt_pre_trading_for(method)),
-                                             ("nxt_after", nxt_trading_for(method))) if on}
+                                             ("nxt_after", after)) if on}
     runner.nxt_close = bool(nxt_trading_for(method))
 
 
@@ -8968,9 +8975,19 @@ def _vwap_nxt_after_now(strategy: str, now: datetime, nxt_tradeable: bool) -> bo
     return _r005.vwap_nxt_after_session(classify_buy_session(now), nxt_tradeable)
 
 
-def _vwap_nxt_after_entry_open(now: datetime) -> bool:
-    """[2026-12-07] the after-market window of new VWAP buys (r001 VWAP_NXT_AFTER_ENTRY_START <= t < _END)"""
+def _vwap_nxt_after_buys_on() -> bool:
+    """[2026-12-29] (user 2026-12-29) new VWAP buys in the NXT after-market: r001 VWAP_NXT_AFTER_NEW_ENTRY (only a real True). False
+    stops the buys only - the holdings' after-market sells follow VWAP_NXT_TRADING (nxt_trading_for)"""
     import r001_define_config as _c
+    return _c.VWAP_NXT_AFTER_NEW_ENTRY is True
+
+
+def _vwap_nxt_after_entry_open(now: datetime) -> bool:
+    """[2026-12-07] the after-market window of new VWAP buys (r001 VWAP_NXT_AFTER_ENTRY_START <= t < _END)
+    [2026-12-29] never with VWAP_NXT_AFTER_NEW_ENTRY off"""
+    import r001_define_config as _c
+    if not _vwap_nxt_after_buys_on():
+        return False
     t = now.time()
     return _c.VWAP_NXT_AFTER_ENTRY_START <= t < _c.VWAP_NXT_AFTER_ENTRY_END
 
@@ -8986,7 +9003,7 @@ def side_entry_closed(strategy: str, t, entry_end) -> str:
     (entry_end - Edge AI 14:50 / VWAP 14:30), or in the NXT after-market for VWAP with its 매매 시간 = 프리 / 애프터 the
     after-market close (VWAP_NXT_AFTER_ENTRY_END). Reason text ENTRY_WINDOW_CLOSED_HH:MM (the app shows it)."""
     import r001_define_config as _c
-    if (strategy == r023.VWAP and nxt_trading_for(r023.VWAP) and ENABLE_NXT_SESSION
+    if (strategy == r023.VWAP and nxt_trading_for(r023.VWAP) and _vwap_nxt_after_buys_on() and ENABLE_NXT_SESSION
             and AFTERNOON_NXT_START <= t <= AFTERNOON_NXT_END):
         end = _c.VWAP_NXT_AFTER_ENTRY_END
         return f"ENTRY_WINDOW_CLOSED_{end:%H:%M}" if t >= end else ""
@@ -9316,7 +9333,8 @@ def _vwap_live_setup(api: TradingAPI) -> dict:
         log(f"{sp.tag} 신규 매수 {'켜짐' if ok else '꺼짐'}" + (f" ({why})" if why else "")
             + (f" | 1회 {sp.order_krw:,.0f}원 동시 {sp.max_positions} 하루 {sp.max_entries}회 손실 한도 {sp.daily_loss:,.0f}원" if ok else "")
             + ((" | NXT " + (f"장전 {_c.VWAP_LIVE_NXT_PRE_ENTRY_START:%H:%M}~{_c.VWAP_LIVE_NXT_PRE_ENTRY_END:%H:%M} / "
-                             f"장후 {_c.VWAP_NXT_AFTER_ENTRY_START:%H:%M}~{_c.VWAP_NXT_AFTER_ENTRY_END:%H:%M} 매수"   # [2026-12-07]
+                             + (f"장후 {_c.VWAP_NXT_AFTER_ENTRY_START:%H:%M}~{_c.VWAP_NXT_AFTER_ENTRY_END:%H:%M} 매수"   # [2026-12-07]
+                                if _vwap_nxt_after_buys_on() else "장후 신규 매수 꺼짐 (보유분 매도만)")   # [2026-12-29]
                              if nxt_trading_for(r023.VWAP) else "꺼짐 (VWAP 매매 시간 = 정규장만)"))
                if ok else "")   # [2026-11-30]
             + (f" | VWAP 보유·주문 중: {', '.join(held)} ({_held_note(r023.VWAP)})" if held else ""))

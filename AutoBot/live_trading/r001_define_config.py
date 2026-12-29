@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-29] type=feat owner=claude
+#     summary: (사용자 12-29 "장후 신규 매수만 끄기 설정도 추가해줘") VWAP_NXT_AFTER_NEW_ENTRY = False 신설 - VWAP 의 NXT 장후(15:35~19:30)
+#       신규 매수만 끈다. 보유분의 장후 손절 / 익절 / 청산은 VWAP_NXT_TRADING(애프터) 그대로. 근거: 38거래일 1분봉 재현에서 장후 매수 건당
+#       -0.31%, 같은 종목 · 비슷한 시각의 신호 없는 진입보다 0.14~0.17%p 나쁨 (runtime/data/sim/nxt_after_20261229).
+#     impact: live (r003 재시작 후 VWAP 장후 신규 매수 없음, 가상 러너도 같음)
+#     compatibility: breaking (장후 매수 중단). 롤백: r016 set VWAP_NXT_AFTER_NEW_ENTRY=true
 # - [2026-12-25] type=change owner=claude
 #     summary: (사용자 12-25 "종목 리스트 등 매번 바뀌는 것 말고 나머지는 현재 변경된 값을 기본값으로") 앱에 저장된 값 25개를 기본값으로:
 #       EDGE / RULE / VWAP _ADAPTIVE_ 익절 · 손절 단계, EDGE_EXIT_ENGINE_CONFIG 45분, RULE_BAR_BASIS 60t, VRM_COOLDOWN_MIN 15 / VRM_END 1445 /
@@ -2297,6 +2303,9 @@ RULE_NXT_TRADING = True
 RULE_NXT_NEW_ENTRY = False
 EDGE_NXT_TRADING = True    # [2026-12-19] 다시 True (운영 오버라이드 값을 기본값으로). [2026-12-16] True -> False 였음
 VWAP_NXT_TRADING = True    # [2026-12-09] 기본 False -> True
+# [2026-12-29] (사용자 결정) VWAP 의 NXT 장후 신규 매수 (VWAP_NXT_AFTER_ENTRY_START ~ _END). False(기본): 장후에는 새로 사지 않고 보유분의
+#   손절 / 익절 / 청산만 한다 (그것은 VWAP_NXT_TRADING 이 정함). True 는 VWAP_NXT_TRADING 이 켜져 있을 때만 뜻이 있다. r003 재시작 후 적용.
+VWAP_NXT_AFTER_NEW_ENTRY = False
 # [2026-12-09] (사용자 요청) 프리 = NXT 장전 08:00~08:50 의 매매 (그 방식의 신규 매수 / 보유분 매도). False(기본) = 장전에는 주문 없음.
 #   ENABLE_NXT_SESSION / ENABLE_NXT_TRADING 도 켜져 있어야 한다. 규칙 신규 매수는 RULE_NXT_NEW_ENTRY, Edge AI 실제 신규 매수는 정규장만인 것은 그대로.
 RULE_NXT_PRE_TRADING = False
