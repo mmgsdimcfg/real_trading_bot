@@ -47,9 +47,9 @@ describe('bot tick file bars (r016 bars --kind tick)', () => {
   it('refresh every 5 s while KRX trades (weekdays 09:00 - 15:40 KST), 60 s otherwise / minimised', () => {
     const at = (iso: string) => kstIsoToEpoch(iso);
     expect(botTickPollMs(at('2026-12-22T09:00:00'), false)).toBe(BOT_TICK_POLL_MS); // Tuesday
-    expect(botTickPollMs(at('2026-12-22T15:39:59'), false)).toBe(BOT_TICK_POLL_MS);
-    expect(botTickPollMs(at('2026-12-22T15:40:00'), false)).toBe(BOT_TICK_IDLE_MS);
-    expect(botTickPollMs(at('2026-12-22T08:59:00'), false)).toBe(BOT_TICK_IDLE_MS);
+    expect(botTickPollMs(at('2026-12-22T19:59:59'), false)).toBe(BOT_TICK_POLL_MS);
+    expect(botTickPollMs(at('2026-12-22T20:01:00'), false)).toBe(BOT_TICK_IDLE_MS);
+    expect(botTickPollMs(at('2026-12-22T07:59:00'), false)).toBe(BOT_TICK_IDLE_MS);
     expect(botTickPollMs(at('2026-12-26T10:00:00'), false)).toBe(BOT_TICK_IDLE_MS); // Saturday
     expect(botTickPollMs(at('2026-12-22T10:00:00'), true)).toBe(BOT_TICK_IDLE_MS);
   });

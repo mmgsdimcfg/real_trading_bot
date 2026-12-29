@@ -43,8 +43,10 @@ function host(files: Record<string, string>): FileHost {
     listPrefix: async () => [],
   };
 }
-const service = (files: Record<string, string>, run: (a: string[]) => unknown) =>
-  new PriceService(host(files), () => '/r', () => ({ run: async (a: string[]) => run(a) }) as unknown as R016Client);
+const service = (files: Record<string, string>, run: (a: string[]) => unknown) => {
+  const client = { run: async (a: string[]) => run(a) } as unknown as R016Client; // one connection
+  return new PriceService(host(files), () => '/r', () => client);
+};
 const req = { date: DATE, code: '009150', kind: 'tick' as const, n: 60, nxt: true };
 
 describe('NXT tick files', () => {
@@ -100,6 +102,45 @@ describe('NXT tick files', () => {
     const good = (r: typeof a) => r.bars.filter((x) => hm(x.t) >= '15:40' && !x.bad).length;
     expect(good(b)).toBeGreaterThan(good(a) + 10);
     expect(b.note || '').not.toMatch(/NXT/);
+  });
+
+  it('the chart window: pre + regular + after market, a refresh from the last bar keeps its gen, a late KRX print is a new one', async () => {
+    const files: Record<string, string> = { [KRX]: text(seq(REG, 1, 600)), [NXT]: text(seq(PRE, 1, 300)) };
+    const s = service(files, () => ({ ok: false, error: 'x' }));
+    const get = async () => {
+      const r = await s.windowTickBars(DATE, '009150', 60);
+      if (!r.ok) throw new Error(r.error);
+      return r;
+    };
+    const a = await get();
+    expect([a.bars.length, hm(a.bars[0].t), a.holes]).toEqual([15, '08:00', false]);
+    files[KRX] = text(seq(REG, 1, 700));
+    const b = await get();
+    expect([b.gen === a.gen, b.bars.length]).toEqual([true, 17]);
+    files[NXT] = text([...seq(PRE, 1, 300), ...aft(5001, 5100)]);
+    const c = await get();
+    expect(hm(c.bars[c.bars.length - 1].t) >= '15:40').toBe(true);
+    files[NXT] = text([...seq(PRE, 1, 300), ...aft(5001, 5200)]);
+    const d = await get();
+    expect([d.gen === c.gen, d.bars.length > c.bars.length]).toEqual([true, true]);
+    files[KRX] = text(seq(REG, 1, 710));
+    expect((await get()).gen).not.toBe(d.gen);
+  });
+
+  it('the chart window asks for a fill when executions are missing (KRX or NXT), not for a whole file', async () => {
+    for (const [krx, nxt, want] of [
+      [seq(REG, 1, 600), aft(5001, 5100), 0],
+      [[...seq(REG, 1, 200), ...seq(REG, 400, 600)], aft(5001, 5100), 1],
+      [seq(REG, 100, 600), [], 1],
+      [seq(REG, 1, 600), [...aft(5001, 5100), ...aft(5300, 5400)], 1],
+    ] as [string[], string[], number][]) {
+      let fills = 0;
+      const s = service({ [KRX]: text(krx), ...(nxt.length ? { [NXT]: text(nxt) } : {}) }, () => (fills++, { ok: true, data: { ok: true, complete: true } }));
+      await s.windowTickBars(DATE, '009150', 60);
+      await new Promise((r) => setTimeout(r, 2));
+      await s.windowTickBars(DATE, '009150', 60);
+      expect(fills).toBe(want); // complete: not again for a while
+    }
   });
 
   it('a minute chart says that the minutes after 15:30 could not be read', async () => {

@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-29] type=feat owner=claude (user: 차트 창 틱봉도 15:30 이후까지) the file bars go on with the NXT pre / after market (main windowTickBars)
 // - [2026-12-24] type=perf owner=claude (REST tick back-fill: 20 calls per request (was 10) - main pages them in parallel ranges)
 // - [2026-12-22] type=feat (user 2026-12-22: tick mode from the bot's tick file) a symbol with a g011 tick file today (the collector's
 //   40) draws the whole day at once from the bot's N-tick bars (window.api.getTickBars -> r016 `bars --kind tick`: r009 bars, the same

@@ -1,6 +1,8 @@
 import { parseTraining, type EdgeRole, type TrainingRow } from '../shared/training';
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user: 차트 그려지는 곳에서는 모두) windowTickBars(): the chart window's tick bars ('market:tickBars')
+ *   go on with the NXT pre / after market prints too and ask for a fill of today's holes, like the timeline
  * - [2026-12-29] type=fix owner=claude - (user: NXT symbols had no tick / minute bars after 15:30) tick charts also draw the NXT pre /
  *   after market prints (ticks/<date>/nxt, TickFeed.nxtBars) and ask for a fill when some are missing; a minute chart whose KIS
  *   minutes outside the regular session could not be read says so (it ended at 15:30 without a word)
@@ -114,7 +116,7 @@ import { parseQuoteRows, quoteHeader, QuoteBook, type LiveQuote } from '../share
 import { BOT_PARAMS } from '../shared/indicators';
 import type { R016Client } from './control';
 import type { PriceFileCache } from './priceCache';
-import { TickFeed, filledTickPath } from './tickFeed';
+import { TickFeed, filledTickPath, type TickFeedAnswer } from './tickFeed';
 import { FillMerge, liveFillPath } from '../shared/tickFill';
 
 export interface PrefetchProgress {
@@ -845,6 +847,27 @@ export class PriceService {
     if (this.fillAsked) r.filling = true;
     if (r.ok && req.withName) r.name = await this.nameFor(req.date, req.code, live);
     return r;
+  }
+
+  /**
+   * [2026-12-29] tick bars of the chart window: the KRX regular session (as r017) + the NXT pre / after market prints, by time. The
+   * window refreshes from its last bar on, so a KRX bar that still changes once after-market bars follow it is a new gen (= the
+   * window reads the day again).
+   */
+  async windowTickBars(date: string, code: string, n: number): Promise<TickFeedAnswer> {
+    const k = await this.tickFeed.bars(date, code, n);
+    if (!k.ok) return k;
+    const nx = this.nxtOf.get(code) !== false ? await this.tickFeed.nxtBars(date, code, n) : null;
+    if (k.holes || nx?.holes) this.wantFill(date, code);
+    if (!nx?.bars.length) return k;
+    const end = k.bars[k.bars.length - 1];
+    const after = !!end && nx.bars[nx.bars.length - 1].t >= end.t;
+    return {
+      ...k,
+      bars: [...k.bars, ...nx.bars].sort((a, b) => a.t - b.t),
+      gen: `${k.gen}+${nx.gen}${after ? `+${end.t2 ?? end.t}/${end.v}` : ''}`,
+      holes: k.holes || nx.holes,
+    };
   }
 
   private async getBars(req: PriceRequest, live: boolean): Promise<PriceResponse> {

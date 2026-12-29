@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-29] type=feat owner=claude - the answers carry the NXT pre / after market bars too: refresh every 2 s from 08:00 to 20:00
 // - [2026-12-24] type=perf - the answers come from the app's r009 tick feed (botMain 'market:tickBars', same rows as r017);
 //   refresh every 2 s in KRX hours (was 5 s)
 // - [2026-12-22] type=feat (user 2026-12-22: chart window tick mode from the bot's tick file) the bot's N-tick bars of a g011 tick
@@ -66,8 +67,7 @@ export function spliceBotTicks(held: Bar[], fresh: Bar[], since: number): Bar[] 
   return [...held.slice(0, k), ...fresh];
 }
 
-/** refresh of the file bars: 2 s after the answer while KRX trades (weekday 09:00 - 15:40, the closing-auction print is at
- *  15:30), 60 s otherwise or while the window is minimised. [2026-12-24] 5 s -> 2 s: a refresh is the app's own builder reading
+/** refresh of the file bars: 2 s after the answer while KRX or NXT trades (weekday 08:00 - 20:00), 60 s otherwise or while the window is minimised. [2026-12-24] 5 s -> 2 s: a refresh is the app's own builder reading
  *  the file's new bytes (main tickFeed, a few ms) - no Python run on the host any more */
 export const BOT_TICK_POLL_MS = 2000;
 export const BOT_TICK_IDLE_MS = 60000;
@@ -76,7 +76,7 @@ export function botTickPollMs(now: number, minimised: boolean): number {
   const d = new Date(now + KST);
   const dow = d.getUTCDay();
   const hm = d.getUTCHours() * 60 + d.getUTCMinutes();
-  return dow > 0 && dow < 6 && hm >= 9 * 60 && hm < 15 * 60 + 40 ? BOT_TICK_POLL_MS : BOT_TICK_IDLE_MS;
+  return dow > 0 && dow < 6 && hm >= 8 * 60 && hm < 20 * 60 + 1 ? BOT_TICK_POLL_MS : BOT_TICK_IDLE_MS;
 }
 
 /** the next refresh asks from here: the last bar held (it may be unfinished, the server answers it again) */

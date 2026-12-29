@@ -1047,7 +1047,7 @@ ipcMain.handle('market:tickBars', async (_e, req: { code?: unknown; date?: unkno
   // [2026-12-24] the app's own r009 builder over the tick file first (same bars as r017, tests/bot/r009Ticks.test.ts)
   const feedMode = mode;
   try {
-    const fb = await pricesFor(feedMode).tickFeed.bars(date, code, ticks);
+    const fb = await pricesFor(feedMode).windowTickBars(date, code, ticks); // [2026-12-29] + the NXT pre / after market
     if (g !== hostGen || activeClient() !== client || client.sessionId() !== sid) return { ok: false, error: '실행 위치가 바뀌었습니다.' };
     if (fb.ok) {
       const cut = since ? kstIsoMs(since) : -Infinity;
