@@ -1,4 +1,5 @@
 // Update log
+// - [2026-12-29] type=feat owner=claude (user: 종목별 빈 틱 채우기 표시) a badge says what the fill of this symbol's holes is doing
 // - [2026-12-29] type=feat owner=claude (user: 차트 창 틱봉도 15:30 이후까지) the file bars go on with the NXT pre / after market (main windowTickBars)
 // - [2026-12-24] type=perf owner=claude (REST tick back-fill: 20 calls per request (was 10) - main pages them in parallel ranges)
 // - [2026-12-22] type=feat (user 2026-12-22: tick mode from the bot's tick file) a symbol with a g011 tick file today (the collector's
@@ -97,6 +98,7 @@ import { WatchStar } from './ListWindows';
 import { ParamsDialog } from '../components/ParamsDialog';
 import { FloatPop } from '../components/FloatPop';
 import { acmlMismatches, applyTrades, tickBarsFromTrades, TRADE_CAP } from '../../../shared/live';
+import { fillPollMs, fillText, fillTitle, type FillInfo } from '../../../bot/shared/tickFill';
 import { botTickPollMs, botTickRowsToBars, botTickSince, kstIsoToEpoch, spliceBotTicks } from '../../../shared/botTicks';
 import type { ChartRes, InvestorDay, TicksCursor, TicksRes } from '../../../shared/market';
 import type { TradeTick } from '../../../shared/kis';
@@ -163,7 +165,7 @@ const fileOff = new Map<string, number>();
 const FILE_RETRY_NOFILE_MS = 5 * 60000;
 const FILE_RETRY_ERR_MS = 60000;
 const fileOffNow = (k: string) => (fileOff.get(k) ?? 0) > Date.now();
-type FileTicks = { key: string; mode: 'probe' | 'on' | 'off'; bars: Bar[]; err: string; at: number };
+type FileTicks = { key: string; mode: 'probe' | 'on' | 'off'; bars: Bar[]; err: string; at: number; fill?: FillInfo };
 type Draw = { h: number[]; t: { t1: number; p1: number; t2: number; p2: number }[] };
 
 /** [2026-11-30] `v`, passed on at most every `ms` (the newest value after the wait); a new `key` passes at once */
@@ -468,6 +470,7 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let held: Bar[] = NO_BARS;
     let heldGen = '';
+    let fillMs: number | null = null; // the holes of today are being filled: ask again sooner than once a minute after the close
     const later = (ms: number) => (timer = setTimeout(() => void step(), ms));
     const step = async (): Promise<void> => {
       const since = held.length ? botTickSince(held) : undefined;
@@ -498,7 +501,8 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
         held = next;
         heldGen = r.gen || '';
         fileOff.delete(offKey);
-        setFt((f) => (!changed && f.key === ftKey && f.mode === 'on' && !f.err ? f : { key: ftKey, mode: 'on', bars: held, err: '', at: Date.now() }));
+        setFt((f) => (!changed && f.key === ftKey && f.mode === 'on' && !f.err && JSON.stringify(f.fill) === JSON.stringify(r.fill) ? f : { key: ftKey, mode: 'on', bars: held, err: '', at: Date.now(), fill: r.fill }));
+        fillMs = fillPollMs(r.fill);
       } else if (held.length) {
         setFt((f) => (f.key === ftKey ? { ...f, err: r.error || '갱신 실패' } : f)); // keep the bars, ask again
       } else {
@@ -507,7 +511,8 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
         setFt(offState(r.noFile || r.offline ? '' : r.error || ''));
         return void later(wait);
       }
-      later(botTickPollMs(Date.now(), minRef.current));
+      const ms = botTickPollMs(Date.now(), minRef.current);
+      later(fillMs !== null && !minRef.current ? Math.min(ms, fillMs) : ms);
     };
     const until = fileOff.get(offKey) ?? 0;
     if (until > Date.now()) {
@@ -731,6 +736,11 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
         <button className="mini" onClick={() => (setChartKey((k) => k + 1), setZoom((z) => ({ ...z, [`${kind}/${n}`]: 0 })))} title="확대·이동 초기화 (차트 더블클릭)">
           ⟲
         </button>
+        {fileOn && ft.fill && (
+          <span className={`fill-badge ${ft.fill.state}`} title={fillTitle(ft.fill)}>
+            {fillText(ft.fill)}
+          </span>
+        )}
         <span className="muted small">
           {loading ? '불러오는 중…' : err ? '' : `${bars.length.toLocaleString()}봉`}
           {fileOn

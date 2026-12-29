@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user: 종목별 빈 틱 채우기 표시) FillInfo + its badge text
  * - [2026-12-29] type=feat owner=claude - NXT tick files (ticks/<date>/nxt/<code>.csv): their found rows are in live_fill/nxt/
  * - [2026-12-29] type=feat owner=claude - (user: holes of today's tick chart filled when it is looked at) FillMerge: the rows AutoBot
  *   g075 --live found for the holes of a tick file (ticks/<date>/live_fill/<code>.csv, missing executions only) put between the
@@ -8,6 +9,37 @@
 
 /** path of the rows found for a tick file during the day */
 export const liveFillPath = (path: string): string => path.replace(/\/((?:nxt\/)?[^/]+)$/, '/live_fill/$1');
+
+/** what the fill of one symbol's holes of today is doing (absent = no hole, or nothing to ask) */
+export interface FillInfo {
+  /** run = being read from KIS now, wait = behind another symbol, done = asked to the end, fail = asked again shortly */
+  state: 'run' | 'wait' | 'done' | 'fail';
+  /** executions found so far (since the app looks at this symbol) */
+  got?: number;
+  /** shares still missing after the last run */
+  left?: number;
+  /** wait: the symbol being filled now */
+  behind?: string;
+  error?: string;
+}
+
+/** the text of the badge next to a chart */
+export function fillText(f: FillInfo): string {
+  const got = f.got ? ` · ${f.got.toLocaleString()}건 받음` : '';
+  if (f.state === 'run') return `빈 틱 채우기 중…${got}`;
+  if (f.state === 'wait') return `빈 틱 채우기 대기 중${f.behind ? ` (${f.behind} 먼저)` : ''}${got}`;
+  if (f.state === 'fail') return `빈 틱 채우기 실패 - 잠시 뒤 다시 시도${got}`;
+  return `빈 틱 채우기 끝${got}${f.left ? ` · ${f.left.toLocaleString()}주 못 받음` : ''}`;
+}
+export const fillTitle = (f: FillInfo): string =>
+  f.state === 'fail'
+    ? `오류: ${f.error || '알 수 없음'}`
+    : f.state === 'done'
+      ? '이 종목의 오늘 빈 구간을 KIS에 모두 물어봤습니다. 체결이 몰린 순간은 KIS가 일부만 주어 빈 틱이 남을 수 있습니다.'
+      : '이 종목의 오늘 빠진 체결을 KIS에서 받는 중입니다. 받는 대로 차트에 그려집니다 (한 번에 한 종목씩).';
+
+/** a chart asks again after this (ms) while its holes are being filled; null = no need to */
+export const fillPollMs = (f: FillInfo | undefined): number | null => (!f || f.state === 'done' ? null : f.state === 'fail' ? 30000 : 5000);
 
 export class FillMerge {
   private rows: { a: number; line: string }[] = [];

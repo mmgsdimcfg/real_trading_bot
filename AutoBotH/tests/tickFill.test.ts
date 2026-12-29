@@ -8,8 +8,8 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ app: { getPath: () => '.' }, dialog: {}, ipcMain: { handle: () => undefined, on: () => undefined } }));
 
 import { PriceService } from '../src/main/prices';
-import { TickFeed } from '../src/main/tickFeed';
-import { FillMerge, liveFillPath } from '../src/shared/tickFill';
+import { TickFeed, filledTickPath } from '../src/main/tickFeed';
+import { FillMerge, fillPollMs, fillText, liveFillPath } from '../src/shared/tickFill';
 import type { FileHost } from '../src/main/host';
 import type { R016Client } from '../src/main/control';
 
@@ -157,10 +157,48 @@ describe('PriceService asks for a fill only when the chart is looked at', () => 
     const old = make(() => ({ ok: false, error: "invalid choice: 'tickfill'" }));
     for (let i = 0; i < 3; i++) (await old.svc.get({ ...req, fill: true }, false), await new Promise((r) => setTimeout(r, 2)));
     expect(fills(old.calls)).toBe(1);
-    const bad = make(() => ({ ok: false, error: 'busy' }));
+    const bad = make(() => ({ ok: false, error: 'KIS down' }));
     await bad.svc.get({ ...req, fill: true }, false);
     await new Promise((r) => setTimeout(r, 2));
-    expect((await bad.svc.get({ ...req, fill: true }, false)).note).toContain('busy');
+    const r = await bad.svc.get({ ...req, fill: true }, false);
+    expect(r.note).toContain('KIS down');
+    expect([r.fill?.state, r.filling]).toEqual(['fail', undefined]);
     expect(fills(bad.calls)).toBe(1);
+  });
+  it('says which chart is filled, waits or is done, and the waiting one is next', async () => {
+    const open: ((v: unknown) => void)[] = [];
+    const t = make(() => new Promise((r) => open.push(r)));
+    t.files[P.replace('005830', '009150')] = t.files[P];
+    const look = async (code: string) => (await t.svc.get({ ...req, code, fill: true }, false)).fill;
+    const end = async (data: object) => (open.shift()!({ ok: true, data: { ok: true, ...data } }), await new Promise((r) => setTimeout(r, 5)));
+    expect((await look('005830'))?.state).toBe('run');
+    expect(await look('009150')).toMatchObject({ state: 'wait', behind: '005830' });
+    await end({ complete: false, filled: 1200, left: 500 });
+    expect(await look('005830')).toMatchObject({ state: 'wait', behind: '009150', got: 1200, left: 500 }); // not its turn again
+    expect((await look('009150'))?.state).toBe('run');
+    await end({ complete: true, filled: 3, left: 7 });
+    const done = (await look('009150'))!;
+    expect([done.state, fillText(done), fillPollMs(done)]).toEqual(['done', '빈 틱 채우기 끝 · 3건 받음 · 7주 못 받음', null]);
+    expect((await look('005830'))?.state).toBe('run');
+    expect((await t.svc.get({ ...req }, false)).fill).toBeUndefined(); // a background request
+  });
+  it('busy (the other app fills) = waiting, not a failure', async () => {
+    const t = make(() => ({ ok: false, data: { ok: false, error: 'busy' } }));
+    await t.svc.get({ ...req, fill: true }, false);
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await t.svc.get({ ...req, fill: true }, false)).fill?.state).toBe('wait');
+    expect(fills(t.calls)).toBe(1);
+  });
+  it('rows found after the after-close copy was written are drawn', async () => {
+    const t = make(() => {
+      t.files[liveFillPath(P)] = text(seq(201, 1200, false));
+      return { ok: true, data: { ok: true, complete: true, filled: 1000, left: 0 } };
+    });
+    t.files[filledTickPath(P)] = text([...seq(1, 250), ...seq(1201, 1300)]);
+    const a = await t.svc.get({ ...req, fill: true }, false);
+    expect(a.fill?.state).toBe('run');
+    await new Promise((r) => setTimeout(r, 5));
+    const b = await t.svc.get({ ...req, fill: true }, false);
+    expect(b.bars.reduce((x, y) => x + (y.bad ? 0 : y.v), 0)).toBeGreaterThan(1200);
   });
 });

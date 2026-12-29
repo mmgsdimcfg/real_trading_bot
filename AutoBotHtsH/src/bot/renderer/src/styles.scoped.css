@@ -1795,3 +1795,9 @@
   .bot-root .mv-detail { grid-template-columns: minmax(0, 1fr); }
   .bot-root .mv-detail > .method-main, .bot-root .mv-detail > .mv-process { grid-column: auto; grid-row: auto; }
 }
+
+/* [2026-12-29] what the fill of this symbol's missing ticks is doing (timeline, chart) */
+.bot-root .fill-badge { flex: none; padding: 1px 8px; border-radius: 4px; border: 1px solid currentColor; font-size: var(--fs); font-weight: 600; white-space: nowrap; color: var(--accent); }
+.bot-root .fill-badge.wait { color: var(--st-hold); }
+.bot-root .fill-badge.fail { color: var(--st-fail, #d05050); }
+.bot-root .fill-badge.done { color: var(--text-3); font-weight: 500; }

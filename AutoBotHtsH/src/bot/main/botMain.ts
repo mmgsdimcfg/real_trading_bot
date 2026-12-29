@@ -1053,7 +1053,7 @@ ipcMain.handle('market:tickBars', async (_e, req: { code?: unknown; date?: unkno
       const cut = since ? kstIsoMs(since) : -Infinity;
       const rows = fb.bars.filter((b) => b.t >= cut).map((b) => [kstIso(b.t), b.o, b.h, b.l, b.c, b.v, kstIso(b.t2 ?? b.t), b.bad ? 1 : 0]);
       const data = { ok: true, kind: 'tick', code, date, source: 'app r009', ticks, columns: ['t', 'o', 'h', 'l', 'c', 'v', 't2', 'bad'], bars: rows, count: rows.length };
-      return { ok: true, data, gen: `app:${feedMode}:${g}:${sid}:${fb.gen}` };
+      return { ok: true, data, gen: `app:${feedMode}:${g}:${sid}:${fb.gen}`, fill: fb.fill };
     }
     if (fb.noFile) return { ok: false, error: 'tick collector file not found', noFile: true };
   } catch {

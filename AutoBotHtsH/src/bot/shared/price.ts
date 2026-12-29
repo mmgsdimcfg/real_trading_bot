@@ -13,6 +13,7 @@
  * - [2026-11-20] type=feat - regularOnly(): tick / minute bars inside the regular session 09:00 - 15:30 KST (운용 시간 = 정규장만)
  */
 
+import type { FillInfo } from './tickFill';
 import { kstSecondOfDay, kstToEpoch } from './time';
 
 export type ChartKind = 'tick' | 'min' | 'day' | 'week' | 'month' | 'year';
@@ -190,6 +191,8 @@ export interface PriceResponse {
   filled?: number;
   /** [2026-12-29] tick/min of today: the missed ranges are being fetched from KIS now - ask again shortly */
   filling?: boolean;
+  /** [2026-12-29] what the fill of today's holes is doing (only for a chart that asked for one) */
+  fill?: FillInfo;
   /** [2026-11-19] tick/min: the day's sessions from the server (absent: older server) */
   hours?: TradingHours;
   /** [2026-11-19] tick/min: the symbol trades on NXT (server's KIS flag); absent / null = unknown */

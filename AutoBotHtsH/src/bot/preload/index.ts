@@ -119,7 +119,7 @@ export const api = {
   getQuotes: (date: string, upTo?: number | null): Promise<Record<string, LiveQuote>> => ipcRenderer.invoke('quotes:get', date, upTo),
   getQuote: (code: string): Promise<{ ok: boolean; data?: MarketQuote; error?: string; unsupported?: boolean }> => ipcRenderer.invoke('market:quote', code),
   /** [2026-12-22] (HtsH chart window) the bot's N-tick bars of today's tick file (r016 bars --kind tick); since = refresh from that bar */
-  getTickBars: (req: { code: string; date: string; ticks: number; since?: string }): Promise<{ ok: boolean; data?: ServerBars; gen?: string; error?: string; noFile?: boolean; offline?: boolean }> =>
+  getTickBars: (req: { code: string; date: string; ticks: number; since?: string }): Promise<{ ok: boolean; data?: ServerBars; gen?: string; error?: string; noFile?: boolean; offline?: boolean; fill?: import('../shared/tickFill').FillInfo }> =>
     ipcRenderer.invoke('market:tickBars', req),
   onStatus: (cb: (s: AppStatus) => void) => on('status', cb),
   onSnapshot: (cb: (s: Snapshot | null) => void) => on('snapshot', cb),

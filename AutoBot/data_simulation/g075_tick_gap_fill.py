@@ -25,6 +25,10 @@ Short runs (--max-minutes) that go on from the rows found before; the last stdou
 
 Update log:
 - [2026-12-29] type=fix owner=claude
+    summary: --live 가 장 마감 채움본(D/filled)에 이미 있는 체결을 다시 묻지 않는다 (앱은 채움본 위에 live_fill 행을 합쳐 그린다).
+    impact: 차트 표시만
+    compatibility: backward-compatible
+- [2026-12-29] type=fix owner=claude
     summary: --live 가 긴 빈 구간을 채우지 못하던 오류 수정 - 시간 제한 / 무응답으로 조각이 끝나면 그때까지 받은 체결을 버려, 다음 실행이 같은
       곳을 처음부터 다시 받고 또 버렸다 (12-29 009150: 25초 실행마다 0건). 받은 만큼 저장하고 (다음 실행은 그 앞부터), 큰 구간부터 받는다.
       끝까지 물어본 구간(KIS 가 다 주지 않는 초당 30건 초과)은 <code>.asked 에 적어 다시 묻지 않는다.
@@ -272,7 +276,9 @@ def fill_file(src: Path, dst: Path, code: str, date: str, nxt: bool, page_of, en
     if not {"acml_vol", "cntg_vol", "trade_time", "price"} <= set(cols):
         return {"error": "columns"}
     day = dst.parent.parent.parent if nxt else dst.parent.parent
-    fills = found_rows(cols, (day / LIVE_FILL / "nxt" if nxt else day / LIVE_FILL) / dst.name, dst)
+    # live: also the rows of the after-close copy (filled/), so its holes are not asked for twice
+    full = [day / FILLED / "nxt" / dst.name if nxt else day / FILLED / dst.name] if live else []
+    fills = found_rows(cols, *full, (day / LIVE_FILL / "nxt" if nxt else day / LIVE_FILL) / dst.name, dst)
     stored = {_num(r["acml_vol"]) for r in rows}
     fills = {a: r for a, r in fills.items() if a not in stored}
     kept = len(fills)

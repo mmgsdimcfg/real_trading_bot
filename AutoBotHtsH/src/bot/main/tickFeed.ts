@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-29] type=fix owner=claude - the rows of live_fill/ are merged with the after-close copy (filled/) too: a hole filled later was not drawn
  * - [2026-12-29] type=feat owner=claude - (user: 15:30 이후가 모든 차트에) bars() / nxtBars() say whether executions are missing (holes) and
  *   nxtBars() its generation - for the chart window (prices.ts windowTickBars)
  * - [2026-12-29] type=feat owner=claude - (user: tick charts of NXT symbols ended at 15:30) nxtBars(): the pre / after market prints g011
@@ -334,7 +335,7 @@ export class TickFeed {
       alive();
       // a stat that fails for a moment does not take a copy already in use away
       const next = { at: Date.now(), yes: has || !!fl?.yes, fillId: fl?.fillId ?? '', fillText: fl?.fillText ?? '' };
-      if (!next.yes) {
+      {
         const lp = liveFillPath(raw);
         const ls = await this.host.stat(lp);
         alive();
@@ -353,7 +354,7 @@ export class TickFeed {
       this.filled.set(key, fl);
     }
     if (fl.yes) path = filledTickPath(raw);
-    const fillId = fl.yes ? '' : fl.fillId;
+    const fillId = fl.fillId;
     const start = (old: Feed | undefined): Feed => {
       const f = this.keep(this.fresh(key, path, hk), old, want);
       f.fillId = fillId;

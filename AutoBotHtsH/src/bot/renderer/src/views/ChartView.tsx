@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user: 종목별 빈 틱 채우기 표시) a badge says what the fill of this symbol's holes is doing
  * - [2026-12-25] type=fix - 52주 (N일) 최고 / 최저 row: label "52주 고/저" (최고 / 최저 + dates in the title) - "52주 최고 / 최저"
  *   pushed the row onto two lines once a price had 6 digits (AutoBotH: also at 5); the header price 16px / change 11px (AutoBotH)
  * - [2026-12-25] type=feat - (user 2026-12-25, AutoBotHtsH 봇 차트) side panel: from the top of the view (the right column beside the
@@ -60,6 +61,7 @@ import { useStore } from '../store';
 import { PriceChart, IndicatorLines, barWhen, kstDayStart, refCloseAt } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { MIN_SIZES, TICK_SIZES, groupDaily, ymdEpoch, type Bar, type ChartKind, type MarketQuote, type PriceResponse } from '../../../shared/price';
+import { fillPollMs, fillText, fillTitle } from '../../../shared/tickFill';
 import { computeIndicators, OSCILLATORS, type IndicatorKey, type IndicatorSet } from '../../../shared/indicators';
 import { condTitle, fmtInt, tradeTip } from '../lib';
 import { barsUpTo } from '../../../shared/replay';
@@ -302,8 +304,9 @@ export function ChartView() {
   const [fillTick, setFillTick] = useState(0);
   // [2026-12-29] today's missed ranges are being filled from KIS: ask again (the day may be stopped, so no snapshot does)
   useEffect(() => {
-    if (!data?.filling) return;
-    const t = setTimeout(() => setFillTick((n) => n + 1), 8000);
+    const ms = fillPollMs(data?.fill);
+    if (ms === null) return;
+    const t = setTimeout(() => setFillTick((n) => n + 1), ms);
     return () => clearTimeout(t);
   }, [data]);
   useEffect(() => {
@@ -571,6 +574,11 @@ export function ChartView() {
           <button className="mini" onClick={() => setChartKey((k) => k + 1)} title="확대·이동을 처음 상태로 (차트 더블클릭과 같음)">
             화면 초기화
           </button>
+          {data?.fill && (
+            <span className={`fill-badge ${data.fill.state}`} title={fillTitle(data.fill)}>
+              {fillText(data.fill)}
+            </span>
+          )}
           <span className="muted small">
             {loading
               ? '불러오는 중…'

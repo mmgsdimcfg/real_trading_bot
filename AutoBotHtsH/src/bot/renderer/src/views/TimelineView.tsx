@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-29] type=feat owner=claude - (user: 종목별 빈 틱 채우기 표시) a badge says what the fill of this symbol's holes is doing
  * - [2026-12-24] type=fix - (agy P3) a skip line newer than the last judged bar (judged earlier, then the price crossed a tick band
  *   / the per-order cap) is shown above 마지막 판정 too - it showed only when there was no judged bar at all
  * - [2026-12-24] type=fix - (user 2026-12-24 "매수 판정 부분이 종목별로 비어 있다") a symbol r003 skipped before judging (VWAP live
@@ -173,6 +174,7 @@ import { fmtKstTime, kstDayRange, shownSessionRange } from '../../../shared/time
 import { nxtSessionOn } from '../../../shared/control';
 import type { EvalEvent, Trade } from '../../../shared/types';
 import { MIN_SIZES, TICK_SIZES, type ChartKind, type PriceResponse } from '../../../shared/price';
+import { fillPollMs, fillText, fillTitle } from '../../../shared/tickFill';
 import { OSC_PANE_H, PRICE_PANE_H, PriceChart, chartHeight } from '../components/PriceChart';
 import { HeightGrip } from '../components/HeightGrip';
 
@@ -848,8 +850,9 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   const [fillTick, setFillTick] = useState(0);
   // [2026-12-29] today's missed ranges are being filled from KIS: ask again (the day may be stopped, so no snapshot does)
   useEffect(() => {
-    if (!price?.filling) return;
-    const t = setTimeout(() => setFillTick((n) => n + 1), 8000);
+    const ms = fillPollMs(price?.fill);
+    if (ms === null) return;
+    const t = setTimeout(() => setFillTick((n) => n + 1), ms);
     return () => clearTimeout(t);
   }, [price]);
   useEffect(() => {
@@ -1431,6 +1434,11 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                 {!zoomOk && win > 0 && (
                   <span className="mono small muted">
                     {fmtKstTime(domain[0]).slice(0, 5)} ~ {fmtKstTime(domain[1]).slice(0, 5)}
+                  </span>
+                )}
+                {price?.fill && (
+                  <span className={`fill-badge ${price.fill.state}`} title={fillTitle(price.fill)}>
+                    {fillText(price.fill)}
                   </span>
                 )}
                 {/* [2026-12-05] 축소 / 확대 (user 2026-12-05) - every chart follows, the bar below scrolls the span */}

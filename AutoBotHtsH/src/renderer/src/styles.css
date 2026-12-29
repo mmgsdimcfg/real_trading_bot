@@ -1048,3 +1048,8 @@ button.ord-go:disabled { opacity: 0.45; }
 .bal-detail .bal-kv > b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .bal-win .q-tab-body { border-top: 1px solid var(--grid); }
 .bal-win .q-tab-body tbody tr[title] { cursor: pointer; }
+/* [2026-12-29] chart window: what the fill of this symbol's missing ticks is doing (same look as the bot views) */
+.fill-badge { flex: none; padding: 0 7px; border-radius: 4px; border: 1px solid currentColor; font-weight: 600; white-space: nowrap; color: var(--accent); }
+.fill-badge.wait { color: var(--st-hold); }
+.fill-badge.fail { color: var(--st-fail); }
+.fill-badge.done { color: var(--text-3); font-weight: 500; }

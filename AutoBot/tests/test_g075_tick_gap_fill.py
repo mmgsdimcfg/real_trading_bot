@@ -201,6 +201,15 @@ class LiveFillTest(unittest.TestCase):
         self.assertEqual((r["filled"], r["left"]), (0, 0))                # the after-close copy starts from the live rows ...
         self.assertEqual([int(x["acml_vol"]) for x in g.read_rows(dst)[1]], [t[3] for t in self.all])   # ... and is written with them
 
+    def test_rows_of_the_close_copy_are_not_asked_for_again(self):
+        self.write(self.all[:100] + self.all[180:200])
+        g.write_csv(self.d / g.FILLED / "000001.csv", r009.TICK_FILE_COLUMNS, [stored(t) if i < 100 or i >= 180 else {**stored(t), "recv_ts": ""}
+                                                                               for i, t in enumerate(self.all[:200])])
+        page = mock.Mock(side_effect=kis(self.all))
+        rc, r = self.run_live("090322", page)
+        self.assertEqual((rc, r["ok"], r["filled"], r["left"]), (0, True, 0, 0))
+        self.assertEqual(page.call_count, 0)
+
     def test_nxt_file_is_filled_too_and_the_close_copy_goes_on_from_it(self):
         self.write(self.all)                                               # KRX whole
         nx = day_trades(600, start=15 * 3600 + 40 * 60)
