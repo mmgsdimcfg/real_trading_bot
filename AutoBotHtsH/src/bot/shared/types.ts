@@ -233,6 +233,8 @@ export interface Snapshot {
   files: FileProgress[];
   /** [2026-11-27] what the side strategies wrote without naming a symbol (new buys on / stopped and why), oldest first */
   strategyNotes?: import('./strategyEvents').StrategyNote[];
+  /** [2026-12-30] live day, renderer only: the account's holdings laid over the symbols (shared/accountHold); missing = not known */
+  account?: import('./accountHold').AccountHold;
   /** [2026-12-29] order numbers of the day and whose they are (통합 내역) */
   orderBook?: OrderBook;
   /** past day loaded with time replay: the day's log time range and the replay cursor (null = whole day) */

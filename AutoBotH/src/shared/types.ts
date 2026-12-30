@@ -210,6 +210,8 @@ export interface Snapshot {
   files: FileProgress[];
   /** [2026-11-27] what the side strategies wrote without naming a symbol (new buys on / stopped and why), oldest first */
   strategyNotes?: import('./strategyEvents').StrategyNote[];
+  /** [2026-12-30] live day, renderer only: the account's holdings laid over the symbols (shared/accountHold); missing = not known */
+  account?: import('./accountHold').AccountHold;
   /** past day loaded with time replay: the day's log time range and the replay cursor (null = whole day) */
   replay?: ReplayInfo;
 }

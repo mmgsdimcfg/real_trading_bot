@@ -1,5 +1,8 @@
 /*
  * Update log
+ * - [2026-12-30] type=fix - (user 2026-12-30: 007340 sold by hand still read 보유 in the timeline) shares sold by hand while r003 was off:
+ *   the next run starts with an empty ledger view, so no "[BOT LEDGER] bot=N->0" is written, only "[BOT FILLS] 직접 매도 N주 ... ->
+ *   봇 몫 0". That line and "[HANDOVER] ... 직접 관리로 넘김" now end the side strategy's holding too (endSideHolding, once)
  * - [2026-12-15] type=feat - "[BOT LEDGER] 주문번호 없는 봇 매도 N주 - 체결된 것으로 보고 봇 몫 a->b" kept as SymbolSummary.assumedSells (every line, id each)
  *   (bot alert: the user checks whether the shares are still in the account)
  * - [2026-12-14] type=fix - (user 2026-12-14: 매매 결과 listed "규칙 매매 (미분류)") r003 writes the rule variant at the end of the
@@ -271,6 +274,15 @@ export class DayEngine {
       const a = /주문번호 없는 봇 매도 (\d+)주 - 체결된 것으로 보고 봇 몫 (\d+)->(\d+)/.exec(p.rest);
       if (a) s.assumedSells = [...(s.assumedSells || []), { id: this.nextId++, ts: p.ts, qty: +a[1], from: +a[2], to: +a[3] }].slice(-20);
     }
+    // [2026-12-30] the same end written another way: sold by hand while r003 was off (found at its next start), or the bot's shares
+    // handed to the user after a hand buy
+    if (p.tag === 'BOT FILLS' && /^\s*직접 매도 \d+주 .*봇 몫 0\s*$/.test(p.rest)) {
+      s.closedTs = p.ts;
+      this.endSideHolding(s, p.code, p.ts, p.rest, raw);
+    } else if (p.tag === 'HANDOVER') {
+      const m = /봇 몫 (\d+)주를 직접 관리로/.exec(p.rest);
+      if (m && +m[1] > 0) this.endSideHolding(s, p.code, p.ts, p.rest, raw, +m[1]);
+    }
     // [2026-11-27] the bot's own quantity of the symbol went to 0 (2026-11-27 18:25: the 5 VWAP shares of 237690 were sold by hand -
     // no line of the strategy says so, its last one still read "잔량 5주"): the side strategy that held it holds nothing now
     if (p.tag === 'BOT LEDGER' && s.side.length) {
@@ -354,6 +366,20 @@ export class DayEngine {
       share: share ? +share[1] : old?.share,
     };
     if (share) book.share[code] = { qty: +share[1], ts };
+  }
+
+  /** [2026-12-30] 'gone' for every side strategy whose real holding is still open in the log (a hold check or a buy fill after its
+   *  last sale); nothing when none is, so the other lines of the same hand sale add no second one */
+  private endSideHolding(s: SymState, code: string, ts: number, rest: string, raw: string, qty?: number): void {
+    const open = new Map<SideStrategy, number | undefined>();
+    for (const e of s.side) {
+      if (e.mode !== 'live') continue;
+      if (e.kind === 'hold' || (e.kind === 'fill' && e.reason === 'buy')) open.set(e.strategy, e.qty);
+      else if (e.kind === 'gone' || (e.kind === 'fill' && e.reason === 'sell')) open.delete(e.strategy);
+    }
+    for (const [strategy, held] of open) {
+      s.side.push({ id: this.nextId++, ts, code, strategy, mode: 'live', kind: 'gone', text: rest.trim(), qty: qty ?? held, raw });
+    }
   }
 
   private compact(s: SymState): void {

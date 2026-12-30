@@ -53,6 +53,8 @@ import type { ChartKind } from '../../shared/price';
 import type { IndicatorKey } from '../../shared/indicators';
 import { fromMarketQuote, type LiveQuote } from '../../shared/liveQuote';
 import { clearAll as clearDataCache, peek, put } from './dataCache';
+import { startAccountPoll } from './accountPoll';
+import { withAccount, type AccountHold } from '../../shared/accountHold';
 import { startPrefetch, timelineKey } from './prefetch';
 
 type ChartPrefs = { kind: ChartKind; tickN: number; minN: number; ind: IndicatorKey[] };
@@ -476,14 +478,29 @@ export const useStore = create<State>()((set, get) => ({
 export function initStore(): void {
   const api = window.api;
   void api.getStatus().then((status: AppStatus) => useStore.setState({ status }));
-  const applySnapshot = (snapshot: Snapshot | null) => {
+  // [2026-12-30] the engine's snapshot as it came, and the account's holdings laid over it on the live day (shared/accountHold)
+  let rawSnap: Snapshot | null = null;
+  let account: AccountHold | null = null;
+  const applySnapshot = (raw: Snapshot | null) => {
     const { status } = useStore.getState();
+    rawSnap = raw;
+    const snapshot = raw && status.live && !raw.replay ? withAccount(raw, account, Date.now()) : raw;
     if (snapshot && status.date && status.date !== snapshot.date) return;
     if (snapshot && status.live && !snapshot.replay) {
       useStore.setState({ snapshot, currentTradeNotes: { date: snapshot.date, strategyNotes: snapshot.strategyNotes } });
     } else useStore.setState({ snapshot });
   };
   void api.getSnapshot().then(applySnapshot);
+  startAccountPoll(
+    () => {
+      const { status } = useStore.getState();
+      return rawSnap && status.live && !rawSnap.replay && status.date === rawSnap.date ? { day: rawSnap.date, connected: status.conn === 'connected' } : null;
+    },
+    (a) => {
+      account = a;
+      if (rawSnap) applySnapshot(rawSnap);
+    },
+  );
   void api.getConditions().then((conditions: ConditionsDoc) => useStore.setState({ conditions }));
   void api.getSettings().then((settings: Settings) => useStore.setState({ settings }));
   api.onStatus((status) => {
@@ -495,8 +512,10 @@ export function initStore(): void {
       useStore.setState({ currentTradeNotes: null });
     }
     // another day: nothing of the old day may stay on screen (the new day's snapshot follows)
-    if (prev && status.date && prev !== status.date) useStore.setState({ status, snapshot: null, quotes: {}, selected: null, timeline: null });
-    else useStore.setState({ status });
+    if (prev && status.date && prev !== status.date) {
+      rawSnap = null;
+      useStore.setState({ status, snapshot: null, quotes: {}, selected: null, timeline: null });
+    } else useStore.setState({ status });
   });
   api.onConditions((conditions) => useStore.setState({ conditions }));
   void api.ctlState().then((control) => useStore.setState({ control }));

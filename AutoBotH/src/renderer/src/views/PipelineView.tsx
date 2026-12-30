@@ -30,6 +30,7 @@ import { NxtMark } from '../components/NxtTag';
 import { Background, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps } from '@xyflow/react';
 import dagre from '@dagrejs/dagre';
 import { useStore } from '../store';
+import { accountRow } from '../../../shared/accountHold';
 import { SymbolPicker } from '../components/SymbolPicker';
 import { condIndex, editItemsFor, fmtInt, fmtKrw, isEnableItem, pnlClass, PSEUDO_LABEL, sortedConds, STAGE_LABEL } from '../lib';
 import { netTrades, realizedByCode } from '../../../shared/fees';
@@ -607,7 +608,7 @@ export function PipelineView() {
     const sells = ruleTrades.filter((x) => x.side === 'SELL');
     return {
       parts: [
-        `보유 ${fmtInt(syms.filter((x) => x.position).length)}종목`,
+        `보유 ${fmtInt(syms.filter((x) => x.position || accountRow(snap, x.code)).length)}종목`,
         `발동 합 ${fmtInt(trig)}회 · 보류 ${fmtInt(hold)}회`,
         t ? `최다 발동 ${titleOf(t[0])} ${fmtInt(t[1])}회` : '',
         `규칙 매도 체결 ${fmtInt(sells.length)}건`,
@@ -630,7 +631,10 @@ export function PipelineView() {
         <SymbolPicker />
         {sym && (
           <span className="symline">
-            {sym.position ? `보유 ${sym.position.qty}주 @ ${fmtInt(sym.position.buyPrice)}` : '미보유'}
+            {(() => {
+              const a = accountRow(snap, sym.code);
+              return a ? `보유 ${a.qty}주 @ ${fmtInt(a.avg)}` : sym.position ? `보유 ${sym.position.qty}주 @ ${fmtInt(sym.position.buyPrice)}` : '미보유';
+            })()}
             {(() => {
               const rz = realBy ? (realBy.get(sym.code) ?? sym.realizedKrw) : sym.realizedKrw;
               return rz ? ` · 실현 ${fmtKrw(rz)}${net ? ' (제세금 포함)' : ''}` : '';

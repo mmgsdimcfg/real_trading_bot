@@ -25,6 +25,7 @@ import { useMemo, useState } from 'react';
 import { PriceTag } from '../components/PriceTag';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
+import { accountRow } from '../../../shared/accountHold';
 import { staysHere, syncCode } from '../showCode';
 import { condTitle, fmtInt, fmtKrw, pnlClass } from '../lib';
 import { netTrades, realizedByCode } from '../../../shared/fees';
@@ -186,7 +187,7 @@ export function BoardView() {
               const res: Record<string, number> = {};
               for (const s of rows) if (s.lastEval) res[s.lastEval.result] = (res[s.lastEval.result] || 0) + 1;
               const allPass = rows.filter((s) => total > 0 && s.furthestOrderToday >= total).length;
-              const pos = rows.filter((s) => s.position).length;
+              const pos = rows.filter((s) => s.position || accountRow(snap, s.code)).length;
               const real = rows.reduce((a, s) => a + (realOf(s) || 0), 0);
               const sells = rows.reduce((a, s) => a + (sellsBy.get(s.code)?.length || 0), 0);
               return (
@@ -242,7 +243,12 @@ export function BoardView() {
                   <td className="today" title={`오늘 최대 도달 ${depth} · 최다 막힘 ${tb ? `${condTitle(conditions, 'buy', tb[0])} (${fmtInt(tb[1])}회)` : '-'}`}>
                     <b>{depth}</b> · {tb ? `${fmtInt(tb[1])}회 ${condTitle(conditions, 'buy', tb[0])}` : '-'}
                   </td>
-                  <td className="num">{s.position ? `${s.position.qty}주 @ ${fmtInt(s.position.buyPrice)}` : ''}</td>
+                  <td className="num">
+                    {(() => {
+                      const a = accountRow(snap, s.code);
+                      return a ? `${a.qty}주 @ ${fmtInt(a.avg)}` : s.position ? `${s.position.qty}주 @ ${fmtInt(s.position.buyPrice)}` : '';
+                    })()}
+                  </td>
                   {(() => {
                     const sells = sellsBy.get(s.code) || [];
                     const others = [...new Set(sells.map(strategyOfTrade).filter((m) => m !== 'rule'))];

@@ -24,6 +24,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
+import { mergeHoldings } from '../../../shared/accountHold';
 import { staysHere, syncCode } from '../showCode';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
 import { peek, put, storedAt } from '../dataCache';
@@ -120,7 +121,7 @@ export function PositionsView() {
 
   const allRows = useMemo<Row[]>(() => {
     if (doc?.available) {
-      return doc.holdings
+      return mergeHoldings(doc.holdings, snap?.account)
         .filter((h) => h.qty > 0)
         .map((h) => {
           const sym = symByCode.get(h.code);

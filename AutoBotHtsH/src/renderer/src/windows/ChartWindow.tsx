@@ -70,6 +70,7 @@ import type { Quote } from '../../../shared/kis';
 import type { Balance, Fill } from '../../../shared/order';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { kstDay, useStore, type Win } from '../store';
+import { useAccountEpoch } from '../liveBalance';
 import { useStore as useBotStore } from '../../../bot/renderer/src/store';
 import { kstToEpoch } from '../../../bot/shared/time';
 import type { Trade } from '../../../bot/shared/types';
@@ -116,14 +117,19 @@ const DAYS = [1, 2, 3, 5, 10, 20];
 const DEFAULT_DAYS = 3;
 
 // [2026-12-12] #5 shared 60s single-flight cache for account balance + today's fills overlay across open ChartWindow instances
-const OVERLAY_TTL_MS = 60_000;
+// [2026-12-30] (user: 보유 평단 was missing after a buy / stayed after a sale) 15 s (was 60), and a balance that could be read decides
+// alone: a symbol it does not hold shows no average from the bot's log
+const OVERLAY_TTL_MS = 15_000;
+/** a balance not renewed for this long says nothing any more */
+const OVERLAY_BAL_MAX_MS = 120_000;
 const chartOverlayCache: {
   key: string;
   at: number;
+  balAt: number;
   bal: Balance | null;
   fills: Fill[] | null;
   inflight: Promise<void> | null;
-} = { key: '', at: 0, bal: null, fills: null, inflight: null };
+} = { key: '', at: 0, balAt: 0, bal: null, fills: null, inflight: null };
 
 async function loadChartOverlay(key: string): Promise<{ bal: Balance | null; fills: Fill[] | null }> {
   if (chartOverlayCache.key !== key) {
@@ -143,7 +149,10 @@ async function loadChartOverlay(key: string): Promise<{ bal: Balance | null; fil
     ])
       .then(([b, f]) => {
         if (chartOverlayCache.key !== key) return;
-        if (b.ok) chartOverlayCache.bal = b.data;
+        if (b.ok) {
+          chartOverlayCache.bal = b.data;
+          chartOverlayCache.balAt = Date.now();
+        } else if (Date.now() - chartOverlayCache.balAt > OVERLAY_BAL_MAX_MS) chartOverlayCache.bal = null;
         if (f.ok) chartOverlayCache.fills = f.data;
         chartOverlayCache.at = Date.now();
       })
@@ -307,7 +316,8 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
   const sig = o.sig ?? true;
   const tags = o.tags ?? true;
   const posOverlay = o.posOverlay !== false;
-  const overlayKey = auth?.status === 'in' && auth.mode !== 'guest' ? `${auth.mode}|${auth.env}` : '';
+  const acctEpoch = useAccountEpoch();
+  const overlayKey = auth?.status === 'in' && auth.mode !== 'guest' ? `${auth.mode}|${auth.env}|${acctEpoch}` : '';
   const [acctOverlay, setAcctOverlay] = useState<{ bal: Balance | null; fills: Fill[] | null }>(() => ({
     bal: chartOverlayCache.key === overlayKey ? chartOverlayCache.bal : null,
     fills: chartOverlayCache.key === overlayKey ? chartOverlayCache.fills : null,
@@ -331,6 +341,7 @@ export function ChartWindow({ win, embed }: { win: Win; embed?: ChartEmbed }) {
     if (!posOverlay) return undefined;
     const h = acctOverlay.bal?.holdings.find((x) => x.code === win.code);
     if (h && h.qty > 0 && h.avgPrice > 0) return h.avgPrice;
+    if (acctOverlay.bal) return undefined; // the account was read and does not hold it
     const bp = botSnap?.symbols.find((s) => s.code === win.code)?.position?.buyPrice;
     return bp && bp > 0 ? bp : undefined;
   }, [posOverlay, acctOverlay.bal, botSnap, win.code]);

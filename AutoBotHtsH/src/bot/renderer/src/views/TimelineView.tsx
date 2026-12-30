@@ -1,5 +1,7 @@
 /*
  * Update log
+ * - [2026-12-30] type=fix - (user 2026-12-30: holdings differed from the 잔고 window) the head lines and the
+ *   chart's 보유 평단 follow the account's holdings (계좌 보유 N주 · 평단, shares bought by hand too); a holding the account no longer has is not shown
  * - [2026-12-29] type=feat owner=claude - (user: 종목별 빈 틱 채우기 표시) a badge says what the fill of this symbol's holes is doing
  * - [2026-12-24] type=fix - (agy P3) a skip line newer than the last judged bar (judged earlier, then the price crossed a tick band
  *   / the per-order cap) is shown above 마지막 판정 too - it showed only when there was no judged bar at all
@@ -167,6 +169,7 @@ import { AutoView } from '../components/AutoView';
 import { condTitle, fmtInt, fmtKrw, pnlClass, sortedConds, tradeTip } from '../lib';
 import { netTrades, pnlKrw as feePnlKrw, pnlPct as feePnlPct } from '../../../shared/fees';
 import { paperTradesFor, EDGE_BASIS_VIEW_KEY, EDGE_BASIS_VIEW_KO, edgeBasisViewOf, edgeBookOf, type EdgeBasisView } from '../../../shared/paper';
+import { accountRow, fitHolding } from '../../../shared/accountHold';
 import { levelGapKo, sellHolder } from '../../../shared/sellHolder';
 import { layoutLanes, textWidth } from '../../../shared/labelLanes';
 import { condKeyOf } from '../../../shared/mapping';
@@ -942,14 +945,22 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   const realSold = realSells.length > 0;
   const realPnl = realSells.reduce((a2, t) => a2 + (t.pnlKrw as number), 0);
   // ---- [2026-11-30] (user 2026-11-30) 매도 평가 follows the method shown: whose holding it is, the method's holding line, tp / sl
-  const holder = useMemo(() => sellHolder(!!sym?.position && sym.position.qty > 0, allTrades, sideEvents), [sym?.position, allTrades, sideEvents]);
+  // [2026-12-30] the account's shares of the symbol (live day): undefined = not known (the bot's log alone), null = none held. The bot's
+  // hold check stays only while the account still holds the symbol
+  const acctRow = replayX === null ? accountRow(snap, selected) : undefined;
+  const acct = replayX === null ? snap?.account : undefined;
+  const sideHold = useMemo(() => fitHolding(sideTl?.holding, acct), [sideTl?.holding, acct]);
+  const holder = useMemo(() => {
+    const h = sellHolder(!!sym?.position && sym.position.qty > 0, allTrades, sideEvents);
+    return acctRow === null && !sym?.position ? { ...h, real: null } : h;
+  }, [sym?.position, allTrades, sideEvents, acctRow]);
   const lastPx = shownBars.length ? shownBars[shownBars.length - 1].c : undefined;
   /** the open paper trade of this symbol on the side tab (paperRows are the tab's method) */
   const paperOpen = sideKind ? (paperRows || []).filter((t) => t.code === selected && t.exitTs === undefined && (replayX === null || t.entryTs <= replayX)).pop() : undefined;
   const sellLevels = useMemo(() => {
     const out: { price: number; label: string; kind: 'tp' | 'sl' }[] = [];
     if (!sideKind) return out;
-    const h = sideTl?.holding;
+    const h = sideHold;
     if (h) {
       const lv = holdLevels(h);
       if (lv.tp) out.push({ price: lv.tp, label: `${SIDE_STRATEGY_KO[sideKind]} 익절`, kind: 'tp' });
@@ -959,7 +970,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
       if (paperOpen.slPx) out.push({ price: paperOpen.slPx, label: '가상 손절', kind: 'sl' });
     }
     return out;
-  }, [sideKind, sideTl?.holding, paperOpen?.tpPx, paperOpen?.slPx]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sideKind, sideHold, paperOpen?.tpPx, paperOpen?.slPx]); // eslint-disable-line react-hooks/exhaustive-deps
   const otherHolder = holder.real && holder.real !== method ? holder.real : null;
   const holdLine = (() => {
     const pct = (v: number | undefined) => (v === undefined ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(2)}%`);
@@ -981,7 +992,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
         </span>
       );
     }
-    const h = sideTl?.holding;
+    const h = sideHold;
     if (h)
       return (
         <span className="tl-sell-pos" title={h.raw}>
@@ -1012,7 +1023,29 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
     }
     return null;
   })();
-  const sellHead = holdLine;
+  /** [2026-12-30] the account's holding as the 잔고 window shows it, on every method tab (also shares bought by hand) */
+  const acctLine = (() => {
+    if (!acctRow || !acct) return null;
+    const k = lastPx ? feePnlKrw(acctRow.avg, lastPx, acctRow.qty, net) : undefined;
+    const r = lastPx ? feePnlPct(acctRow.avg, lastPx, acctRow.qty, net) : undefined;
+    return (
+      <span className="tl-sell-pos" title={`계좌 잔고 (${acct.src === 'kis' ? 'KIS 잔고 조회' : '봇의 계좌 동기화'} ${fmtKstTime(acct.at)}) - 직접 매수분 포함, 최근 봉 종가 기준 평가${net ? ' (제세금 포함)' : ''}`}>
+        계좌 보유 {fmtInt(acctRow.qty)}주 · 평단 {fmtInt(acctRow.avg)}
+        {lastPx && (
+          <>
+            {' '}· 평가 <b className={r ? (r > 0 ? 'gain' : 'loss') : ''}>{fmtKrw(k)} ({r === undefined ? '-' : `${r > 0 ? '+' : ''}${r.toFixed(2)}%`})</b>
+          </>
+        )}
+      </span>
+    );
+  })();
+  const sellHead = (
+    <>
+      {acctLine}
+      {/* the rule tab's line would say the same holding twice */}
+      {acctLine && !sideKind ? null : holdLine}
+    </>
+  );
   // [2026-11-30] (user 2026-11-30 "매수 평가 칸도 같은 방식으로 보유 요약") the buy panel's head: the method's buys of the symbol today
   // (real / paper, the last one against the last bar), how far the rule conditions got, and the same holding line as 매도 평가
   const buyHead = (() => {
@@ -1043,7 +1076,8 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
             최고 도달 {depth < 0 ? '없음' : depth >= buyConds.length ? `전 조건 통과 (${buyConds.length})` : `${depth + 1}/${buyConds.length}`}
           </span>
         )}
-        {holdLine}
+        {acctLine}
+        {acctLine && !sideKind ? null : holdLine}
       </span>
     );
   })();
@@ -1068,7 +1102,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
   // [2026-12-21] (user: 자동 = 4개 매매 방식의 대상 종목, 각 방식 = 그 방식에 적용 중인 대상 종목) VRM lists its own targets (was every
   // symbol); 자동 lists the union of the four methods' targets + the symbols held (their sells are judged) - was every watched symbol,
   // the reserves included. A method without a list (= its whole scope) or not known lets every symbol through, as before
-  const held = useMemo(() => new Set((snap?.symbols || []).filter((s) => s.position).map((s) => s.code)), [snap?.symbols]);
+  const held = useMemo(() => new Set([...(snap?.symbols || []).filter((s) => s.position).map((s) => s.code), ...Object.keys(snap?.account?.rows || {})]), [snap?.symbols, snap?.account]);
   // only a VRM list counts under 자동 (an empty VRM list = VRM buys nothing; a list not known lets every symbol through)
   const vrmListed = targetsInUse(usedTargets?.vrm, pastDay && dayTargets?.date === pastDay ? false : botRunningX).list.length > 0;
   const methodOnly = useMemo(
@@ -1546,7 +1580,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                         zoomLimit={full}
                         trades={intradayKind ? dayTrades : trades}
                         tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
-                        buyPrice={sideTl ? (sideTl.holding?.avg ?? paperOpen?.entry) : holder.real === 'rule' || !holder.real ? sym?.position?.buyPrice : undefined}
+                        buyPrice={acctRow ? acctRow.avg : sideTl ? (sideHold?.avg ?? paperOpen?.entry) : holder.real === 'rule' || !holder.real ? sym?.position?.buyPrice : undefined}
                         levels={sellLevels}
                         date={day}
                         hoverTime={hovBuy ? hovBuy.ev.ts : hovSell ? hovSell.ev.ts : null}
@@ -1564,7 +1598,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
                   <div className="chart-head">
                     <h4>④ {sideKind ? `${SIDE_STRATEGY_KO[sideKind]} 매도 평가 · 보유 점검 · 청산 (봇 기록)` : '규칙 매매 매도 평가 (보유 중 발동/보류)'}</h4>
                     {sellHead}
-                    {sideKind && holder.paper.includes(sideKind) && !paperOpen && !sideTl?.holding && <span className="muted small">가상 보유 중 (봇 기록)</span>}
+                    {sideKind && holder.paper.includes(sideKind) && !paperOpen && !sideHold && <span className="muted small">가상 보유 중 (봇 기록)</span>}
                     <YPick
                       side={sideKind ? `${SIDE_STRATEGY_KO[sideKind]} 매도` : '매도'}
                       rows={sellRows}

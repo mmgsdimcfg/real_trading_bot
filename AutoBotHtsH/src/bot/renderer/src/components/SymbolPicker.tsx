@@ -1,4 +1,5 @@
 import { useStore } from '../store';
+import { accountRow } from '../../../shared/accountHold';
 import type { PendingSymbol } from '../pendingSymbols';
 import { quoteText, type LiveQuote } from '../../../shared/liveQuote';
 
@@ -28,7 +29,7 @@ export function SymbolPicker({ allowAll = true, only, pending }: { allowAll?: bo
       {!allowAll && <option value="" className="flat">종목 선택…</option>}
       {snap?.symbols.filter((s) => !only || only(s.code) || s.code === selected).map((s) => (
         <option key={s.code} value={s.code} className={dirClass(quotes[s.code]) || 'flat'}>
-          {s.position ? '● ' : ''}
+          {s.position || accountRow(snap, s.code) ? '● ' : ''}
           {s.code} {s.name}
           {s.nxt ? ' [NXT]' : ''}
           {quotes[s.code] ? `  ${quoteLine(quotes[s.code])}` : ''}

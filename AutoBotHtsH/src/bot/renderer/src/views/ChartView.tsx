@@ -58,6 +58,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { chartPriceFetch, quoteKey } from '../prefetch';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
+import { accountRow } from '../../../shared/accountHold';
 import { PriceChart, IndicatorLines, barWhen, kstDayStart, refCloseAt } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
 import { MIN_SIZES, TICK_SIZES, groupDaily, ymdEpoch, type Bar, type ChartKind, type MarketQuote, type PriceResponse } from '../../../shared/price';
@@ -464,6 +465,8 @@ export function ChartView() {
   const strength = tickFirst ? (tickStrength ?? q?.strength) : (q?.strength ?? tickStrength);
 
   const sym = snap?.symbols.find((s) => s.code === code);
+  /** [2026-12-30] the account's shares (live day): undefined = not known, null = none held */
+  const acctRow = accountRow(snap, code);
   const name = sym?.name || q?.name || data?.name || '';
   const trades = timeline && timeline.code === code ? timeline.trades : [];
   const hi = hover ?? bars.length - 1;
@@ -606,7 +609,7 @@ export function ChartView() {
                 indicators={prefs.ind.filter((k) => k !== 'vwap' || intraday)}
                 trades={trades}
                 tradeTip={(t) => tradeTip(t, useStore.getState().conditions)}
-                buyPrice={sym?.position?.buyPrice}
+                buyPrice={acctRow === undefined ? sym?.position?.buyPrice : acctRow?.avg}
                 date={day}
                 mode="index"
                 axis="right"
@@ -849,7 +852,7 @@ export function ChartView() {
               <span>마지막 평가</span>
               <b>{sym.lastEval ? `${fmtKstTime(sym.lastEval.ts)} ${sym.lastEval.condKey === 'ORDER' ? '주문' : condTitle(conditions, 'buy', sym.lastEval.condKey)}` : '-'}</b>
               <span>보유</span>
-              <b>{sym.position ? `${sym.position.qty}주 @ ${fmtInt(sym.position.buyPrice)}` : '-'}</b>
+              <b>{acctRow ? `${acctRow.qty}주 @ ${fmtInt(acctRow.avg)}` : sym.position ? `${sym.position.qty}주 @ ${fmtInt(sym.position.buyPrice)}` : '-'}</b>
             </div>
           </section>
         )}

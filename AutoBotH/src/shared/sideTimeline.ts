@@ -338,7 +338,7 @@ export function sideTimeline(strategy: SideStrategy, events: StrategyEvent[], ev
         push(e.ts, e.code, 'sell', 'hand', 'info', e.mode, 'HAND_SELL', `직접 매도 ${e.qty ?? ''}주 (봇 기록)${e.price ? ` · 매도가 ${n0(e.price)}` : ''}${e.avg ? ` · 원가 ${n0(e.avg)}` : ''}${e.pnlKrw === undefined ? '' : ` · 손익 ${e.pnlKrw > 0 ? '+' : ''}${n0(e.pnlKrw)}원`}${e.pnlPct === undefined ? '' : ` (${sp(e.pnlPct)})`} · 전략 실현 손익 · 한도에는 넣지 않음`, e.raw, L2('hand'));
         break;
       case 'gone':
-        push(e.ts, e.code, 'sell', 'hand', 'info', e.mode, 'BOT_LEDGER', `봇 보유 종료 · 봇 장부에서 봇 몫 ${e.qty ?? ''}주 -> 0 (직접 매도 등) · ${e.text}`, e.raw, L2('hand'));
+        push(e.ts, e.code, 'sell', 'hand', 'info', e.mode, 'BOT_LEDGER', /직접 관리로/.test(e.text) ? `봇 보유 종료 · ${e.text}` : `봇 보유 종료 · 봇 장부에서 봇 몫 ${e.qty ?? ''}주 -> 0 (직접 매도 등) · ${e.text}`, e.raw, L2('hand'));
         holding = undefined;
         break;
       case 'paper_sell':
