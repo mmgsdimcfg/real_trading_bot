@@ -41,6 +41,7 @@ import { METHOD_FIXED_MODE, METHOD_FIXED_UNIT, type UnitInfo, type UnitKey } fro
 import type { TradeStrategy } from '../../../shared/strategy';
 import { vrmLiveSet, vwapExitClause } from '../../../shared/vrm';
 import { BasisRow } from './BasisRow';
+import { StopLossRow } from './StopLossRow';
 
 const METHOD_KO: Record<TradeStrategy, string> = { rule: '규칙 매매', edge: 'Edge AI 매매', vwap: 'VWAP 매매' };
 const PAIR: Record<TradeStrategy, [UnitKey, UnitKey]> = { rule: ['rule_normal', 'rule_ext'], edge: ['edge_paper', 'edge_live'], vwap: ['vwap_paper', 'vwap_live'] };
@@ -447,6 +448,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit, ex
           )}
           {/* [2026-12-25] (user dual-basis-swing-20261225 step 2) 1분봉 / 60틱봉 */}
           <BasisRow m={m} botRunning={botRunning} disabled={disabled} />
+          <StopLossRow m={m} disabled={disabled} />
           {on === false && (
             <p className="mc-off-note">
               {holdNote} 켜면 {METHOD_FIXED_MODE[m] === 'live' ? '실전' : '가상'} 모드로 다시 시작합니다.

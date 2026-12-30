@@ -115,7 +115,7 @@ class TestConfig(unittest.TestCase):
         self.assertIn("isinstance(_flow_waits, dict) and str(code).zfill(6) in _flow_waits", src)   # side strategies keep off a waiting symbol
         # [2026-12-21] (Codex High) a symbol the 09:30 re-evaluation took off the list while it waited: no order
         poll = src[src.index("    def _poll_flow_waits("):]
-        poll = poll[:poll.index("_rule_buy_order(p, now")]
+        poll = poll[:poll.index("_rule_buy_order(p, order_dt")]
         self.assertIn("if not method_is_target(_wm, norm, _METHOD_TARGETS[_wm]):", poll)
         self.assertIn("대기 중 대상 종목에서 빠짐", poll)
 

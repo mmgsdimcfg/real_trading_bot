@@ -41,6 +41,11 @@ turnover >= VWAP_TURNOVER_MIN_PCT (tick_vwap_signal). The NXT sessions keep the 
 
 Update log:
 - [2026-12-30] type=fix owner=claude
+    summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) 저점 반등 매수에도 하락 차단 + 주문가 / VWAP 이격 상한,
+      하락 차단은 당일 봉으로만 판정
+    impact: live (r003 재시작 후)
+    compatibility: breaking (저점 반등 매수는 거의 없어짐)
+- [2026-12-30] type=fix owner=claude
     summary: (사용자 "분봉 MA5 가 우하향인데 매수됐다, 로직이 잘못됐다") VwapParams.trend_gate (r001 VWAP_ENTRY_TREND_GATE): vwap_signal 2단계가
       "MA5 상승 또는 BB 중심선 상승" 이라 MA5 가 내려가도 20봉 평균만 오르면 샀다 (12-30 한라캐스트 등). 켜지면 falling_why 가 비어야 매수:
       MA5 상승 AND 현재가 / 마지막 종가 >= MA5 AND MA5 >= 20봉 평균. 단계 이름은 no_trend 그대로, trace 에 trend_why.
@@ -307,6 +312,13 @@ def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapPar
         failed = rebound_check(raw, vwap, p, info)
         if failed:
             return False, failed, info
+        if p.trend_gate:                       # [2026-12-30] (review: three P0) the rebound buy skipped the falling-chart gate
+            ma = close.rolling(p.ma_fast).mean()
+            why = falling_why(last, float(price), float(ma.iloc[-1]), float(ma.iloc[-2]), float(close.rolling(p.bb_period).mean().iloc[-1]))
+            if why:
+                info["trend_why"] = why
+                return False, "no_trend", info
+            info["trend_ma5"] = float(ma.iloc[-1])
     else:
         if not (vwap == vwap and vwap > 0) or not (last > vwap and price > vwap):
             return False, "below_vwap", info
@@ -339,7 +351,7 @@ def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapPar
             return False, "chase", info
     else:
         info["tick"] = "TICK_OFF"
-    if not p.rebound and price > vwap * (1 + p.max_vwap_gap_pct / 100.0):
+    if price > vwap * (1 + p.max_vwap_gap_pct / 100.0):
         return False, "chase", info
     if price < last * (1 - p.live_drop_max_pct / 100.0):
         return False, "price_drop", info
@@ -748,7 +760,7 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         if pos is None or after is None or not len(after):
             return
         for k, (_, b) in enumerate(after.iterrows()):
-            if float(b["low"]) <= pos["sl"]:
+            if self.stop_on and float(b["low"]) <= pos["sl"]:
                 self._close(code, now, "sl", r022.tick_down(pos["sl"]))
                 return
             if k > 0 and float(b["high"]) >= pos["tp"]:
@@ -798,7 +810,7 @@ class VwapPaperRunner(r022.EdgeOnlyRunner):
         # The fill bar itself has unknown sequencing; preserve the resting limit's stop-only check.
         first_full = entered.ceil("min") + pd.Timedelta(minutes=1)
         earlier = completed.loc[(completed.index >= first_full) & (completed.index <= signal)]
-        has_ex_sl = (self.vwap_exits.get("sl", 0) > 0) or (self.adaptive_cfg is None)
+        has_ex_sl = self.stop_on and ((self.vwap_exits.get("sl", 0) > 0) or (self.adaptive_cfg is None))
         has_ex_tp = (self.vwap_exits.get("tp", 0) > 0) or (self.adaptive_cfg is None)
         if since_fill is not None and len(since_fill) and has_ex_sl:
             fill_bar = since_fill.index[0]
@@ -956,6 +968,7 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             adaptive_cfg=adaptive_cfg, sell_mode=vwap_sell_mode)
         runner._adaptive_tick_dir = Path(cfg.TICK_DATA_DIR)
         runner._adaptive_data_dir = Path(getattr(cfg, "RUNTIME_DATA_DIR", out_dir.parent))
+        runner.stop_on = _r001.stop_loss_on("vwap", cfg)   # [2026-12-30] r001 VWAP_STOP_LOSS_ON
         runner.trace_enabled = True             # [2026-11-27] timeline trace (r030): one row per judged bar
         runner.day_close = day_close            # [2026-12-07] 당일 청산 off: no session close (positions go on to the next day)
         # the day's KRX tick files price the paper positions r003 did not evaluate this turn (r022 poll_orphans)

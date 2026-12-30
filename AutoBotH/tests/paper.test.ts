@@ -498,7 +498,7 @@ describe('strategy settings sections', () => {
       expect(new Set(keys).size).toBe(keys.length);
       expect(keys.length).toBeGreaterThan(10);
       for (const k of ['EDGE_LIVE_ORDERS', 'EDGE_ONLY_MODE', 'EDGE_ONLY_LOG_ONLY', 'VWAP_TRADE_MODE', 'VWAP_TRADE_LIVE_ORDERS']) expect(keys).not.toContain(k);
-      expect(keys.every((k) => k.startsWith(kind === 'edge' ? 'EDGE_' : 'VWAP_'))).toBe(true);
+      expect(keys.every((k) => k.startsWith(kind === 'edge' ? 'EDGE_' : 'VWAP_') || (kind === 'vwap' && /^(LIVE_|LAST_STOP_LOSS_PCT$)/.test(k)))).toBe(true);
     }
   });
 

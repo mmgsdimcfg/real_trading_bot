@@ -33,6 +33,9 @@ Runs the same on Linux (Raspberry Pi) and Windows. Each host uses its own model 
 post-close job from that host's data folder).
 
 Update log:
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) 가상 매매도 손절을 껐을 때 최후 손절선 적용
+    impact: paper (r003 재시작 후)
 - [2026-12-25] type=feat owner=claude
     summary: (사용자 dual-basis-swing-20261225 3단계 "Edge AI 매매도 1분봉, 60틱봉 2가지가 동시에 on/off") EdgeOnlyRunner(file_prefix=,
       trace_strategy=) - 1분봉 러너는 edge_only_1m_* 파일 + 타임라인 strategy_eval_edge_1m (60틱 = edge_only / edge 그대로).
@@ -1199,8 +1202,14 @@ class EdgeOnlyRunner:
         self.last_market_feats = feats
         return feats
 
+    stop_on = True       # [2026-12-30] r001 <M>_STOP_LOSS_ON, set by the factories: False = no paper sale at a loss stop (as live)
+
     def _effective_sl(self, pos: dict, now: datetime) -> float:
-        """Stop price evaluated dynamically against base_sl and current day's crash-open cap (symmetric with live _e11)."""
+        """Stop price evaluated dynamically against base_sl and current day's crash-open cap (symmetric with live _e11). 0 = off"""
+        if not self.stop_on:
+            import r001_define_config as _r001
+            last = _r001.last_stop_loss_pct()    # [2026-12-30] (review) the last line stays
+            return float(pos["entry"]) * (1.0 - last / 100.0) if last > 0 else 0.0
         base_sl = float(pos.get("base_sl") or pos["sl"])
         crash_sl = float(getattr(self, "crash_open_sl_pct", 0.0) or 0.0)
         gap_thr = float(getattr(self, "crash_open_gap_pct", 0.0) or 0.0)
@@ -2335,7 +2344,10 @@ class EdgeOnlyRunner:
         if self.sell_mode == "stop_only":
             import r006_sell_conditions as _r006
             net_stop_pct = float(getattr(_r006, "AUTO_SELL_STOP_NET_PCT", 0.02) or 0.02)
-            if net_pct(pos["entry"], price) <= -net_stop_pct * 100.0:
+            if not self.stop_on:
+                import r001_define_config as _r001
+                net_stop_pct = _r001.last_stop_loss_pct() / 100.0
+            if net_stop_pct > 0 and net_pct(pos["entry"], price) <= -net_stop_pct * 100.0:
                 self._close(code, now, "sl", tick_down(price), fill="stop_only_net")
             return
         if self.day_close and now.time() >= close_time_of(pos, self.nxt_closes()):
@@ -2352,7 +2364,7 @@ class EdgeOnlyRunner:
             if ex_tp > 0 and price >= pos["entry"] * (1.0 + ex_tp / 100.0):
                 self._close(code, now, "tp", pos["entry"] * (1.0 + ex_tp / 100.0))
                 return
-            if ex_sl > 0:
+            if ex_sl > 0 and self.stop_on:
                 eff_sl_pct = ex_sl
                 if self.STRATEGY_KIND == "edge" and self.crash_open_sl_pct > 0 and r011.is_market_crash_open(self._market_features(now), self.crash_open_gap_pct):
                     eff_sl_pct = min(eff_sl_pct, self.crash_open_sl_pct)

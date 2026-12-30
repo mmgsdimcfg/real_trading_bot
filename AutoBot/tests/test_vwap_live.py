@@ -416,9 +416,11 @@ class DefaultsTest(unittest.TestCase):
 
     def test_the_vwap_conditions_are_the_shared_guards_around_the_vwap_signal(self):
         import r005_buy_conditions as r005
-        self.assertEqual([c.no for c in r005.VWAP_BUY_CONDITIONS], [1, 2, 3, 4, 5, 6, 7, 8, 9, 23, 24, 25])
+        self.assertEqual([c.no for c in r005.VWAP_BUY_CONDITIONS], 
+                         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 16, 18, 19, 21, 23, 24, 25])   # [2026-12-30] + the rule's safety checks
+        self.assertEqual([c.no for c in r005.VRM_BUY_CONDITIONS], [c.no for c in r005.VWAP_BUY_CONDITIONS])
         self.assertEqual(r005.VWAP_BUY_CONDITIONS[8].func_name, "_v09_vwap_signal")
-        self.assertEqual([c.func_name for c in r005.VWAP_BUY_CONDITIONS if c.no != 9],
+        self.assertEqual([c.func_name for c in r005.VWAP_BUY_CONDITIONS if c.no != 9 and c.no not in r005.SIDE_COMMON_NOS],
                          [c.func_name for c in r005.EDGE_BUY_CONDITIONS if c.no != 9])
 
 

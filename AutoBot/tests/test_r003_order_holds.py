@@ -449,9 +449,11 @@ class OrderHoldTest(unittest.TestCase):
     def test_stop_settling_uses_only_the_row_of_this_order(self):
         api = _api()
         rows = pd.DataFrame([{"pdno": "005930", "odno": "0000000099", "ord_qty": "3", "tot_ccld_qty": "0", "rmn_qty": "0",
-                              "cncl_yn": "Y", "ord_dt": DAY, "ord_tmd": "100000"}])
+                              "cncl_yn": "Y", "ord_dt": DAY, "ord_tmd": "100000", "sll_buy_dvsn_cd": "02"}])
         with mock.patch.object(r003.dsf, "inquire_daily_ccld", create=True, return_value=(rows, None)):
-            self.assertIsNotNone(api._fetch_today_order_status("005930", "buy", NOW, "11"))   # normal: unchanged behaviour
+            self.assertIsNone(api._fetch_today_order_status("005930", "buy", NOW, "11"))   # [2026-12-30] (Codex P0) never another order
+            self.assertIsNone(api._fetch_today_order_status("005930", "buy", NOW, ""))
+            self.assertIsNotNone(api._fetch_today_order_status("005930", "buy", NOW, "99"))
             api.stopping = True
             self.assertIsNone(api._fetch_today_order_status("005930", "buy", NOW, "11"))      # stopping: another order
             self.assertIsNotNone(api._fetch_today_order_status("005930", "buy", NOW, "99"))   # leading zeros ignored

@@ -168,6 +168,15 @@ export function blockReasonKo(why: string): string {
   const rules: [RegExp, (m: RegExpExecArray) => string][] = [
     [/^MIXED_HOLDING_(\d{6})/, (m) => `${m[1]} 종목에 직접 산 주식이 섞여 있습니다 (이 전략 보유분 + 직접 매수분). 봇은 직접 산 수량을 팔지 않으며, 섞여 있는 동안 이 전략은 새로 사지 않습니다`],
     [/^DAILY_LOSS_/, () => '하루 손실 한도에 도달했습니다'],
+    // [2026-12-30] account-wide limits (server r043, LIVE_*)
+    [/^TOTAL_DAILY_LOSS_/, () => '모든 방식을 합친 오늘 손실(평가손실 포함)이 한도에 도달했습니다'],
+    [/^TOTAL_COST_/, () => '봇이 산 전체 금액이 한도를 넘습니다'],
+    [/^TOTAL_POSITIONS_/, () => '모든 방식을 합친 보유 종목 수가 한도에 도달했습니다'],
+    [/^LOSS_STREAK_/, () => '손실 매도가 연속으로 나와 오늘 신규 매수를 멈췄습니다'],
+    [/^BUY_BURST_/, () => '짧은 시간에 너무 많이 사지 않도록 잠시 멈췄습니다'],
+    [/^EXIT_CHECK_LATE_/, () => '보유 종목의 매도 판정이 늦어 새로 사지 않습니다'],
+    [/^HELD_(PRICE|COST)_UNKNOWN/, () => '보유 종목의 현재가나 원가를 확인하지 못해 새로 사지 않습니다'],
+    [/^NO_STOP_LOSS/, () => '손절과 최후 손절선이 모두 꺼져 있어 새로 사지 않습니다'],
     [/^MAX_ENTRIES_PER_DAY_/, () => '하루 매수 횟수 한도에 도달했습니다'],
     [/^MAX_POSITIONS_/, () => '동시 보유 한도에 도달했습니다'],
     [/^STOPPED_OUT_TODAY/, () => '오늘 손절한 종목입니다 (다시 사지 않음)'],
@@ -194,6 +203,7 @@ export function blockShortKo(why: string, after?: string): { label: string; sche
   const rules: [RegExp, string][] = [
     [/^MIXED_HOLDING_/, '직접 매수분 섞임'],
     [/^DAILY_LOSS_/, '하루 손실 한도'],
+    [/^NO_STOP_LOSS/, '손절선 없음'],
     [/^MAX_ENTRIES_PER_DAY_/, '하루 매수 횟수 한도'],
     [/^MAX_POSITIONS_/, '동시 보유 한도'],
     [/^UNRESOLVED_ORDER_HOLD/, '확인 안 된 주문 대기'],
@@ -300,6 +310,8 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
     // [2026-12-25] VRM E7: judged after the 60-tick conditions
     { key: 'quality', label: '매수 품질 (호가 스프레드 · 신호봉 윗꼬리)', stages: ['wide_spread', 'upper_wick', 'no_quote'] },
     { key: 'tick60', label: '60틱 조건 (VWAP 기울기 · VWAP 위 체류 · 회전율)', stages: ['vwap_falling', 'below_vwap_time', 'low_turnover', 'no_shares'] },
+    // [2026-12-30] r001 VRM_ENTRY_TREND_GATE (r038 _falling), judged after the transition
+    { key: 'trend', label: '추세 (MA5 상승 · 현재가 ≥ MA5 ≥ MA20)', stages: ['no_trend'] },
     { key: 'turn', label: '전환 (직전 봉 미충족)', stages: ['no_transition', 'no_prev'] },
     { key: 'cond', label: '필수 조건 (VWAP 이격 · MA · 구름 · RSI · MACD)', stages: ['vrm_fail'] },
     ...COMMON_BOTTOM.map((r) => (r.key === 'data' ? { ...r, stages: [...r.stages, 'no_data', 'no_tick', 'invalid_bar', 'no_vwap'] } : r)),

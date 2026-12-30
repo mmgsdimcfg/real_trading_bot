@@ -2,6 +2,18 @@
 
 # Update log
 # - [2026-12-30] type=fix owner=claude
+#     summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) 신설: LAST_STOP_LOSS_PCT 5.0 (손절을 꺼도 남는 최후 손절선),
+#       LIVE_RISK_GUARD 와 LIVE_* 6개 (계좌 전체 신규 매수 한도, r043), SIDE_COMMON_BUY_CONDITIONS, ENTRY_TREND_TODAY_BARS_ONLY, RULE_BUY_FLOW_TIMEOUT_BUY False.
+#       기본값 변경: HARD_STOP_BLOCK_REENTRY_TODAY / MANAGE_POSITIONS_OUTSIDE_WATCHLIST / EDGE_, VWAP_LIVE_EXIT_WHEN_OFF False -> True,
+#       METHOD_OFF_HOLDS / MARKET_REGIME_FAIL_OPEN True -> False (방식을 꺼도 봇 보유분의 손절은 계속, 지수를 모르면 매수 안 함)
+#     impact: live (r003 재시작 후 신규 매수 감소, 방식을 꺼도 보유분 청산 계속)
+#     compatibility: breaking. 롤백: 각 키를 r016 set 또는 이 파일에서 앞의 값으로
+# - [2026-12-30] type=fix owner=claude
+#     summary: (사용자 "VRM, 규칙 매매에도 하락 차단 넣고 손절 지연도 수정해줘") VRM_ENTRY_TREND_GATE / RULE_ENTRY_TREND_GATE = True,
+#       RULE_HELD_POLL_SECONDS = 10 신설 (r038, r005, r003). ("각 매매에 손절 on/off") RULE_ / EDGE_ / VWAP_STOP_LOSS_ON = True 신설.
+#     impact: live (r003 재시작 후 매수 감소, 규칙 보유분 매도 판정 간격 단축)
+#     compatibility: breaking. 롤백: 두 GATE false, RULE_HELD_POLL_SECONDS 0
+# - [2026-12-30] type=fix owner=claude
 #     summary: (사용자 "분봉 MA5 가 우하향인데 매수됐다") VWAP_ENTRY_TREND_GATE = True 신설 - VWAP 추세 매수는 MA5 상승 + 현재가 / 종가 >= MA5 +
 #       MA5 >= 20봉 평균일 때만. 전에는 MA5 가 내려가도 20봉 평균만 오르면 샀다 (r029 vwap_signal).
 #     impact: live (r003 재시작 후 VWAP 매수 감소)
@@ -1499,7 +1511,7 @@ INTRABAR_ADX_MIN = 20.0
 # 당일 HARD_STOP_LOSS 발생 종목 재진입 차단 여부 (같은 날 같은 종목 손절 후 재매수 금지)
 # [2026-11-11] 사용자 결정: 손절(HARD/ATR) 종목도 당일 재진입 허용 (20261111 086450 동국제약 09:54 ATR 손절 뒤 10:10 재상승
 # 구간에 매수 평가조차 없었음). 손절 집합(hard_stop_today)은 계속 기록·보존하므로 True 로 되돌리면 종전 차단으로 복귀.
-HARD_STOP_BLOCK_REENTRY_TODAY = False
+HARD_STOP_BLOCK_REENTRY_TODAY = True    # [2026-12-30] False -> True (손실 검토: 손절한 종목을 같은 날 다시 사지 않음)
 # 같은 날 같은 종목 재매수를 막는 명시적 규칙은 두지 않는다(2026-09-20 사용자 결정 - 종전
 # ALLOW_REBUY_SAME_CODE=False는 실전이 읽은 적 없는 죽은 설정이라 삭제). 재진입 제어는
 # has_buy_exposure(보유/주문중)/TRADE_COOLDOWN_MINUTES/HARD_STOP_BLOCK_REENTRY_TODAY뿐이다.
@@ -2081,6 +2093,11 @@ VWAP_ENTRY_SLOPE_MIN_PCT = 0.0          # VWAP 기울기 (30분 전 대비 %) �
 #   25거래일 틱 재생: 매수 15% 감소, 건당 손익은 그대로 (-0.457 -> -0.454%) - 하락 중 매수를 막는 조건이지 수익 근거가 아님
 #   (.ai-handoff/vwap-falling-buy-20261230.md). r003 재시작 후 적용. 롤백: False.
 VWAP_ENTRY_TREND_GATE = True
+# [2026-12-30] (사용자 "VRM, 규칙 매매에도 하락 차단 넣고") 같은 하락 차단 (MA5 상승, 현재가와 마지막 종가 >= MA5, MA5 >= 20봉 평균) 을 VRM 신호 봉과
+#   규칙 매매 (triple 트리거, 판정 봉 = RULE_BAR_BASIS) 에도 적용. 규칙 매매는 체결 흐름 대기가 끝난 주문 직전에도 다시 본다.
+#   하락 중 매수를 막는 조건이지 수익 근거가 아님 (VRM / 규칙은 손익 재생 안 함). r003 재시작 후 적용. 롤백: False.
+VRM_ENTRY_TREND_GATE = True
+RULE_ENTRY_TREND_GATE = True
 TICK_BASIS_FEED_STALE_SECONDS = 120.0   # 60틱 판정: 마지막 체결 수신이 이보다 오래되면 매수 안 함
 # [2026-12-23] (사용자 "Edge AI 도 60틱으로 전체 수정, 60틱으로 학습, 오늘 애프터장에도 적용") Edge AI 가상 매매 (r022 EdgeOnlyRunner) 의
 #   매수 판정 봉: "60t" = g011 틱 파일의 완성 60틱봉 (정규장 = r041 공유 피드 KRX, 애프터 = ticks/<날짜>/nxt 의 NXT 체결로 만든 60틱봉,
@@ -2365,6 +2382,8 @@ RULE_REGULAR_NO_BUY_AFTER = ""
 #   근거: runtime/research/17_uptrend_scenario/r003_timing.txt (g003 25일 규칙 매수 + 틱, 학습/검증 모두 거래당 약 +0.04%p).
 #   0 = 끔 (예전처럼 신호 즉시 주문). VWAP / Edge AI 매매, NXT 세션, 피라미딩은 영향 없음. r003 재시작 후 적용.
 RULE_BUY_FLOW_WAIT_SECONDS = 60
+# [2026-12-30] 대기 끝까지 조건이 안 되거나 틱 파일이 없으면 사지 않는다. True = 종전 (그래도 주문)
+RULE_BUY_FLOW_TIMEOUT_BUY = False
 RULE_BUY_FLOW_OFI10_MIN = 0.3
 RULE_BUY_FLOW_L1IMB_MIN = 0.0
 RULE_BUY_FLOW_STALE_SECONDS = 30   # 마지막 체결 수신이 이보다 오래되면 조건 판단 안 함 (대기 끝까지 기다렸다가 주문)
@@ -2414,7 +2433,8 @@ DAY_CLOSE_ENABLED = False
 # (매도 평가 제외 [HOLD SKIP] NOT_IN_WATCHLIST, 15:20/19:59 청산은 종전부터 감시목록 종목만). 20261111 12:02 GS건설을 감시목록에서
 # 뺀 뒤 재시작하자 계좌에서 복원된 당일 매수 포지션에 ATR 손절이 바로 걸려 매도됨 - 사용자: 감시 대상에서 빠지면 매매에서도 빠져야
 # 한다. True = 종전(당일 매수분이면 감시목록과 무관하게 매도 관리). 주의: False 면 그 종목의 손절/청산은 사용자가 직접 한다.
-MANAGE_POSITIONS_OUTSIDE_WATCHLIST = False
+# [2026-12-30] False -> True (검토: 목록이 날마다 바뀌면 봇이 산 보유분의 손절이 끊긴다). 봇이 산 수량만 판다 (AUTO_SELL_SCOPE bot_only)
+MANAGE_POSITIONS_OUTSIDE_WATCHLIST = True
 # 세션 종료 홀드 예외 허용 여부
 ENABLE_SESSION_EXIT_HOLD_WITHIN_STOP = False
 # 오전 NXT 신규 진입 종료 시각(별도 변수)
@@ -2459,18 +2479,22 @@ VWAP_FAST_LANE = True
 # [2026-12-29] (사용자) 실전 Edge AI / VWAP(VRM 포함) 보유분의 익절·손절 판정 간격 (초, 정규장). 종목 하나를 처리할 때마다 확인해, 마지막 판정에서
 # 이 시간이 지난 보유분을 먼저 판정한다. 0 = 종전처럼 한 바퀴에 한 번 (12-28 중앙값 약 80초)
 SIDE_HELD_POLL_SECONDS = 10.0
+# [2026-12-30] (사용자 "손절 지연도 수정해줘") 규칙 매매 보유분도 같은 간격으로 판정 (적응형 청산 엔진이 켜져 있을 때, 정규장). 전에는 한 바퀴에 한 번이라
+# 12-30 디아이씨 손절이 손절선 도달 뒤 3분 걸렸다. 0 = 종전
+RULE_HELD_POLL_SECONDS = 10.0
 VWAP_FAST_LANE_MAX_SECONDS = 25.0   # 한 번의 빠른 판정에 쓰는 시간 상한 (넘으면 나머지는 본 루프 차례에)
 # [2026-12-02] 실전 매매를 끈 뒤 그 방식이 이미 산 보유분 (사용자 요청 - VWAP 를 가상으로 바꾼 뒤 실주문으로 산 삼성생명이 손절 매도됨):
 #   True = 실전을 꺼도 보유분의 청산(손절 / 익절 / 시간 / 15:20)은 계속 (2026-12-02 오전까지의 동작).
 #   False (기본, 사용자 2026-12-02: "off / 가상이면 실제 매매는 안 한다") = 실전이 꺼져 있으면(가상 / OFF) 그 방식이 산 보유분은 봇이
 #   팔지 않는다 (직접 관리 - 손절도 하지 않음).
-EDGE_LIVE_EXIT_WHEN_OFF = False
-VWAP_LIVE_EXIT_WHEN_OFF = False
+# [2026-12-30] False -> True (검토: 신규 매수를 멈추려고 방식을 끄면 보유분 손절까지 멈췄다) - 끄기 = 신규 매수만 멈춤
+EDGE_LIVE_EXIT_WHEN_OFF = True
+VWAP_LIVE_EXIT_WHEN_OFF = True
 # [2026-12-02] 매매 방식 OFF = 그 방식으로는 사지도 팔지도 않는다 (사용자 2026-12-02). True:
 #   규칙 매매 OFF(RULE_BUY_ENABLED False) -> 규칙 보유분의 매도 판단 / 15:20 · 19:59 청산도 하지 않음 (직접 관리)
 #   Edge AI / VWAP 매매 OFF -> 오늘 열린 가상 보유를 마감까지 청산하던 close-only 러너도 만들지 않음 (가상 매수 / 매도 없음)
 # False = 이전 동작 (OFF 는 신규 매수만 멈추고 보유분 청산은 계속).
-METHOD_OFF_HOLDS = True
+METHOD_OFF_HOLDS = False    # [2026-12-30] True -> False (위와 같은 이유: 꺼도 보유분 청산은 계속)
 # 실시간 현재가 재조회 간격(초) - [2026-09-14] 활성 종목 순회 턴에는 더 이상 쓰이지 않음
 # (MAIN_LOOP_MIN_CYCLE_SECONDS로 대체). 정규장/NXT 외 유휴 대기, 동시호가 구간 대기 등
 # 턴 자체를 돌지 않는 구간의 폴링 간격으로만 남아있음(r003 참고).
@@ -2948,6 +2972,35 @@ EDGE_EXIT_ENGINE_CONFIG: dict = {"time_stop_min": 45.0, "max_hold_min": 45.0}  #
 VWAP_EXIT_ENGINE_CONFIG: dict = {}  # VWAP 적응형 청산 엔진 필드 덮어쓰기 (예: {"be_arm_pct": 1.5})
 
 # =============================================================================
+# [2026-12-30] (사용자 "각 매매에 손절 on/off 설정가능하도록") 방식별 손절 스위치. False = 그 방식은 손실 가격에 닿았다는 이유로 팔지 않는다:
+#   적응형 엔진의 초기 손절선, 추가 손절 %, 순손익 손절 (stop_only · 엔진 대체), 규칙의 하드 / ATR / 매수 직후 하락 / 본전 실패 매도.
+#   그대로 남는 매도: 익절, 트레일링, 수익 뒤 올린 손절선 (본전 · 급등 전환 보호), 시간 청산 (TIME_STOP / MAX_HOLD / *_HORIZON_MIN), 당일 청산.
+#   VRM 은 VWAP 실전 장부 · 청산 설정을 같이 쓰므로 VWAP_STOP_LOSS_ON 을 따른다. 가상 · 실전 공통, r003 재시작 후 적용.
+#   False 그 자체만 끔 (다른 값 = 켬).
+RULE_STOP_LOSS_ON = True
+EDGE_STOP_LOSS_ON = True
+VWAP_STOP_LOSS_ON = True
+# [2026-12-30] (검토 Codex / Antigravity / Copilot: 손절을 끄면 끝없이 떨어져도 팔지 않는다) 손절을 꺼도 남는 최후 손절선 (%, 수수료 · 세금 전 손실).
+#   손절을 켠 방식에는 쓰이지 않는다. 0 = 최후 손절선도 없음 - 이때 손절을 끈 방식은 실제 신규 매수를 하지 않는다.
+LAST_STOP_LOSS_PCT = 5.0
+
+# =============================================================================
+# [2026-12-30] 실제 신규 매수 공통 한도 (r043, r003 place_buy_order - 규칙 / Edge AI / VWAP / VRM 합산, 보유분 매도에는 영향 없음).
+#   사용자 "오늘과 같은 심각한 손실 문제가 발생되는것은 없어야 한다": 12-30 09:21 에 48초 동안 8종목 423만원을 샀고, 하루 손실 한도는
+#   방식별 확정 손익만 셌다. 각 값 0 = 그 한도만 끔. 롤백: LIVE_RISK_GUARD = False (전부 끔).
+# =============================================================================
+LIVE_RISK_GUARD = True
+LIVE_TOTAL_DAILY_LOSS_KRW = 100_000     # 오늘 확정 손익 + 보유분 평가손실이 -이 금액 이하면 매수 안 함 (평가이익은 더하지 않음)
+LIVE_TOTAL_MAX_COST_KRW = 3_500_000     # 봇 보유 원가 + 미체결 매수 + 이번 주문의 상한. 350만원 x 손절 2.73% = 약 9.6만원 (하루 손실 한도 안)
+LIVE_LOSS_STREAK_STOP = 3               # 손실 매도가 이 횟수 연속이면 그날 신규 매수 중단 (수익 매도가 나오면 0 부터)
+LIVE_BUY_BURST_MAX = 2                  # LIVE_BUY_BURST_SECONDS 초 안에 새로 사는 종목 수 상한
+LIVE_BUY_BURST_SECONDS = 300
+LIVE_EXIT_LATE_BLOCK_SECONDS = 60       # 보유분 손절 점검이 이 시간 넘게 밀리면 매수 안 함 (정규장)
+# VWAP / VRM 실제 매수에도 규칙 매매의 공용 조건 (시장 추세, 전일 대비 급등, 당일 과열, VI · 거래정지 · 경고, 계좌 동기화, 호가 간격)
+SIDE_COMMON_BUY_CONDITIONS = True
+# 하락 차단의 MA5 / MA20 을 오늘 정규장 봉만으로 계산 (규칙 / VRM: 전일 봉이 섞이면 갭상승 종목이 떨어져도 상승으로 나옴). 09:20 쯤까지 매수 없음
+ENTRY_TREND_TODAY_BARS_ONLY = True
+
 # [2026-12-17] 방식별(규칙 · Edge AI · VWAP) 독립 적응형 청산 · 추가 기준 · 주문 한도 · 매도 설정
 # =============================================================================
 # (1) 방식별 적응형 청산 엔진 익절/손절 기준 (r024 ExitConfig 기본값과 동일: 일반 2/3/4%, 급등 3/4/5%, 손절 1.2~2.0%)
@@ -3102,6 +3155,22 @@ def order_limits_for(strategy: str, live: bool, cfg=None) -> dict[str, int]:
 	return {k: max(0, int(float(_cfg_lookup(cfg, cfg_key, 0) or 0))) for k, cfg_key in keys.items()}
 
 
+def stop_loss_on(strategy: str, cfg=None) -> bool:
+	"[2026-12-30] the loss stop of a method (rule / edge / vwap; vrm = vwap): off only for a stored False"
+	name = str(strategy or "rule").strip().upper()
+	name = "VWAP" if name == "VRM" else name if name in ("EDGE", "VWAP") else "RULE"
+	key = f"{name}_STOP_LOSS_ON"
+	return (globals().get(key, True) if cfg is None else getattr(cfg, key, True)) is not False
+
+
+def last_stop_loss_pct(cfg=None) -> float:
+	"[2026-12-30] the loss (%) that is sold at even with the method's loss stop switched off; 0 = none. Unreadable = 5"
+	v = globals().get("LAST_STOP_LOSS_PCT", 5.0) if cfg is None else getattr(cfg, "LAST_STOP_LOSS_PCT", 5.0)
+	if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 <= v <= 30:
+		return 5.0
+	return float(v)
+
+
 def adaptive_exit_keys(strategy: str) -> dict[str, str]:
 	prefix = str(strategy).strip().upper()
 	if prefix not in ("RULE", "EDGE", "VWAP"):
@@ -3148,7 +3217,7 @@ ENABLE_MARKET_REGIME_GATE = True
 MARKET_REGIME_ETF = {"KOSPI": "069500", "KOSDAQ": "229200"}   # KODEX 200 / KODEX 코스닥150
 MARKET_REGIME_MA_FAST = 5
 MARKET_REGIME_MA_SLOW = 20
-MARKET_REGIME_FAIL_OPEN = True
+MARKET_REGIME_FAIL_OPEN = False   # [2026-12-30] True -> False (지수 데이터를 모르면 매수 안 함)
 # [2026-11-13] 상대강도 예외(사용자 결정): 시장 추세가 DOWN 이어도 종목 1분봉의 최근 MARKET_REGIME_RS_LOOKBACK_MINUTES 분 수익률이
 #     (a) 0 보다 크고 (b) 같은 구간 지수 ETF 수익률보다 MARKET_REGIME_RS_BYPASS_PCT(%p) 이상 높으면 통과(r002
 #     market_relative_strength_ok, r005 _010 / g003 parity). 근거: 20261113 010060 OCI홀딩스 - KOSPI 게이트가 10:35~11:00 DOWN 인

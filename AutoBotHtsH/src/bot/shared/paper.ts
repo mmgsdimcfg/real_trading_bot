@@ -1003,6 +1003,23 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_PAPER_DAILY_LOSS_KRW', '가상 하루 손실 한도 (원) - 닿으면 그날 신규 가상 매수 중단'],
       ],
     },
+    {
+      // [2026-12-30] (user, loss review) r001 LIVE_* (r043) / LAST_STOP_LOSS_PCT
+      title: '손실 방지 (모든 방식 공통)',
+      note:
+        '규칙 · VWAP · VRM · Edge AI 실제 매수를 합쳐서 적용합니다. 한도에 닿으면 새로 사는 것만 멈추고 보유분 매도는 계속합니다. ' +
+        '0 = 그 한도만 끔. r003 재시작 후 적용됩니다.',
+      keys: [
+        ['LIVE_RISK_GUARD', '공통 매수 한도 사용 (끄면 아래 한도를 모두 쓰지 않음)'],
+        ['LIVE_TOTAL_DAILY_LOSS_KRW', '하루 손실 한도 (원) - 실현손익 + 보유분 평가손실'],
+        ['LIVE_TOTAL_MAX_COST_KRW', '봇이 산 전체 금액 한도 (원)'],
+        ['LIVE_LOSS_STREAK_STOP', '연속 손실 매도 횟수 - 닿으면 그날 신규 매수 중단'],
+        ['LIVE_BUY_BURST_MAX', '짧은 시간 안의 신규 매수 수 한도'],
+        ['LIVE_BUY_BURST_SECONDS', '위 매수 수를 세는 시간 (초)'],
+        ['LIVE_EXIT_LATE_BLOCK_SECONDS', '보유 종목 매도 판정이 이 시간(초)보다 늦으면 신규 매수 중단'],
+        ['LAST_STOP_LOSS_PCT', '최후 손절선 (%) - 손절을 꺼도 이 손실에서 전량 매도 (0 = 없음, 이때 손절을 끈 방식은 새로 사지 않음)'],
+      ],
+    },
   ],
 };
 /** every key of a strategy's settings window */

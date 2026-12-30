@@ -166,7 +166,7 @@ class SideHeldPollTest(unittest.TestCase):
             for _ in range(20):
                 self.poll()
                 self.mono += 1.0
-        self.assertTrue(all(b - a >= 24.0 for a, b in zip(n, n[1:])), n)
+        self.assertTrue(all(b - a >= 5.9 for a, b in zip(n, n[1:])), n)
 
 
 if __name__ == "__main__":

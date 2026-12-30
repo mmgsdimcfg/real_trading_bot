@@ -53,6 +53,11 @@ AUTOBOT_SERVICE_BACKEND=systemd|process 로 강제할 수 있다. Windows 에는
 종료 코드: 0 성공, 2 검증 실패/거부, 3 systemctl 실패/실행 거부.
 
 Update log:
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) LIVE_* 한도 6개와 LAST_STOP_LOSS_PCT 의 설정 범위,
+      VRM 실전 검사에 최후 손절선 반영
+    impact: none (설정 검사)
+    compatibility: backward-compatible
 - [2026-12-25] type=feat owner=claude
     summary: (dual-basis-swing-20261225 7단계) watchlist get selection.swing_open = r042 status_doc (오늘 이전 최근 09:30 스윙 선정,
       가상 스윙 장부 보유 · 최근 청산 20건 · 합계). 읽을 수 없으면 키 없음.
@@ -947,7 +952,8 @@ VRM_RANGES = {
 VRM_WINDOW = ("0905", "1520")     # VRM_START / VRM_END as "HHMM" inside this (r022 judges no entry before 09:05)
 # the settings stop_loss_ready() reads: touching one while the method is on checks the stop loss again
 VRM_STOP_KEYS = {"VRM_ENABLED", "VRM_MODE", "VWAP_AUTO_SELL_MODE", "EXIT_ENGINE_MODE", "VWAP_TRADE_SL_PCT",
-                 "VWAP_ADAPTIVE_SL_MIN_PCT", "VWAP_ADAPTIVE_SL_MAX_PCT", "VWAP_EXIT_ENGINE_CONFIG"}
+                 "VWAP_ADAPTIVE_SL_MIN_PCT", "VWAP_ADAPTIVE_SL_MAX_PCT", "VWAP_EXIT_ENGINE_CONFIG",
+                 "VWAP_STOP_LOSS_ON", "LAST_STOP_LOSS_PCT"}
 
 
 def _hhmm_ok(v) -> bool:
@@ -1053,6 +1059,14 @@ def validate_vrm(accepted: dict, overrides: dict) -> dict:
 
 
 STRATEGY_CONTROL_RANGES = {
+    # [2026-12-30] account-wide limits of new real buys (r043), 0 = that limit off
+    "LIVE_TOTAL_DAILY_LOSS_KRW": (0, 5_000_000),
+    "LIVE_TOTAL_MAX_COST_KRW": (0, 100_000_000),
+    "LIVE_LOSS_STREAK_STOP": (0, 50),
+    "LIVE_BUY_BURST_MAX": (0, 30),
+    "LIVE_BUY_BURST_SECONDS": (0, 3_600),
+    "LIVE_EXIT_LATE_BLOCK_SECONDS": (0, 600),
+    "LAST_STOP_LOSS_PCT": (0.0, 30.0),
     "MAX_ORDER_AMOUNT_KRW": (10_000, 5_000_000),
     "MAX_OPEN_POSITIONS": (1, 30),
     "RULE_LIVE_MAX_ENTRIES_PER_DAY": (1, 200),

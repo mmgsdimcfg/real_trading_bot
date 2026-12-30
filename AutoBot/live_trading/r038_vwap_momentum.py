@@ -56,6 +56,14 @@ bar is judged (a newer bar ends the old signal). No tick file / stale feed / an 
 <= VRM_MAX_UPPER_WICK; no quote / a quote older than VRM_BAR_STALE_SECONDS = no buy (stages no_quote / wide_spread / upper_wick).
 
 Update log:
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) 하락 차단은 당일 봉으로만 판정, stop_loss_ready 는
+      손절을 껐을 때 최후 손절선이 있어야 참
+    impact: live (r003 재시작 후)
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "VRM 에도 하락 차단") VrmParams.trend_gate (r001 VRM_ENTRY_TREND_GATE): 전환 봉이라도 MA5 하락 / 현재가 < MA5 / MA5 < MA20 이면
+      매수 안 함 (stage no_trend, trend_why). 전환 판정은 그대로. 실전 신호에 trend_ma5 (주문가 하한)
+    impact: live, paper (r003 재시작 후)
 - [2026-12-25] type=feat owner=claude
     summary: (사용자 "VRM E7 실전 반영", 연구 entry-split-stop-60t-20261224: 27일 60틱 재생 뒤 14일(H2) 손익 +52%, 건당 -0.32 -> -0.19%)
       60틱 판정 마지막 단계에 호가 스프레드 <= VRM_MAX_SPREAD_PCT (0.15%) + 신호봉 윗꼬리 <= VRM_MAX_UPPER_WICK (0.35).
@@ -176,6 +184,8 @@ class VrmParams:
     turnover_min: float = 0.25      # cumulative turnover (% of listed shares)
     # [2026-12-25] (user, VRM E7) 60-tick basis only; 0 = off. The dataclass defaults stay off (tests, replays); r001 0.15 / 0.35
     spread_max: float = 0.0         # quote spread (ask1 - bid1) / price x 100 at the judgement must be <= this
+    # [2026-12-30] (user) no buy unless MA5 is rising, the price is at / over it and MA5 >= MA20 (r029 falling_why); r001 True
+    trend_gate: bool = False
     wick_max: float = 0.0           # the signal bar's upper wick (high - close) / max(high - low, 1 tick) must be <= this
 
     @classmethod
@@ -199,7 +209,8 @@ class VrmParams:
                    above_min=min(1.0, max(0.0, g("VRM_ABOVE_VWAP_MIN", d.above_min))),
                    turnover_min=max(0.0, g("VRM_TURNOVER_MIN_PCT", d.turnover_min)),
                    spread_max=max(0.0, g("VRM_MAX_SPREAD_PCT", d.spread_max)),
-                   wick_max=max(0.0, g("VRM_MAX_UPPER_WICK", d.wick_max)))
+                   wick_max=max(0.0, g("VRM_MAX_UPPER_WICK", d.wick_max)),
+                   trend_gate=getattr(cfg, "VRM_ENTRY_TREND_GATE", True) is not False)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------
@@ -394,11 +405,17 @@ def stop_loss_ready(cfg) -> tuple[bool, str]:
         sell_mode = _r001.sell_mode_for("vwap", cfg) if hasattr(_r001, "sell_mode_for") else "all"
         if sell_mode == "off":
             return False, "VWAP 매도 꺼짐 (VWAP_AUTO_SELL_MODE off) - 손절 없음"
+        # [2026-12-30] (user) the user's own switch, not a missing value: VRM may run without a loss stop then (the app warns)
+        if hasattr(_r001, "stop_loss_on") and not _r001.stop_loss_on("vwap", cfg):
+            last = _r001.last_stop_loss_pct(cfg)      # (review) only with the last line left
+            if last > 0:
+                return True, f"손절 꺼짐 (사용자 설정 VWAP_STOP_LOSS_ON) - 최후 손절선 {last:g}%"
+            return False, "손절 꺼짐 + 최후 손절선 없음 (LAST_STOP_LOSS_PCT 0)"
         exit_mode = str(getattr(cfg, "EXIT_ENGINE_MODE", "live")).strip().lower()
         if exit_mode == "live" and sell_mode == "all":
             from r024_adaptive_exit import adaptive_exit_config_for
             ec = adaptive_exit_config_for("vwap", cfg)
-            if float(getattr(ec, "sl_min_pct", 0) or 0) > 0:
+            if ec.sl_on and float(getattr(ec, "sl_min_pct", 0) or 0) > 0:
                 return True, f"r024 engine stop {float(ec.sl_min_pct):g}~{float(ec.sl_max_pct):g}%"
             return False, "r024 엔진 손절 0"
         sl = _f(getattr(cfg, "VWAP_TRADE_SL_PCT", 0))
@@ -931,7 +948,28 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             # (Codex round 2) the bar before had no data / is missing: not "the bar before passed too"
             self._stage(code, "no_prev" if v.prev_ok is None else "no_transition")
             return
+        if self._falling(code, frame, price, v, info):
+            return
         self._signal_bar(code, name, now, price, group, session, bar_end, age, v, info)
+
+    def _falling(self, code: str, frame: pd.DataFrame, price: float, v: BarVerdict, info: dict) -> bool:
+        """[2026-12-30] (user, r001 VRM_ENTRY_TREND_GATE) a transition bar on a falling MA5 is not a signal (stage no_trend): r029
+        falling_why on the judged frame. The transition itself is unchanged, so the gate only takes buys away. v.values["trend_ma5"]
+        = the floor of the order price."""
+        if not self.params.trend_gate:
+            return False
+        from r029_vwap_trade import falling_why
+        prev = _f(frame["ma5"].iloc[-2]) if len(frame) > 1 else float("nan")
+        why = falling_why(v.values["close"], _f(price), v.values["ma5"], prev, v.values["ma20"])
+        if not why:                              # (review) MA20 of the day's own bars only: a gap-up chart falling since the open
+            from r005_buy_conditions import today_bars_short
+            why = today_bars_short(frame.index)
+        if why:
+            info["trend_why"] = why
+            self._stage(code, "no_trend")
+            return True
+        v.values["trend_ma5"] = v.values["ma5"]
+        return False
 
     def _signal_bar(self, code: str, name: str, now: datetime, price: float, group: str, session: str, bar_end: pd.Timestamp,
                     age: float, v: BarVerdict, info: dict, reason_tail: str = "") -> None:
@@ -1012,6 +1050,7 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
                                        "reason": reason, "name": name,
                                        "vwap": float(v.values["vwap"]), "price": float(price), "at": pd.Timestamp(now),
                                        "gap_min": float(p.vwap_gap_min), "gap_max": float(p.vwap_gap_max),
+                                       "trend_ma5": v.values.get("trend_ma5"),   # [2026-12-30] None = the gate is off
                                        "deadline": deadline.to_pydatetime(), "basis": "60t" if tick else "1m"}
             self._stage(code, "live_signal")
             self.log(f"{LIVE_TAG} {code}_{name} | 신호 {bar_end.strftime('%H:%M:%S' if tick else '%H:%M')} - 실전 주문으로 넘김 | {reason}")
@@ -1112,6 +1151,8 @@ class VrmPaperRunner(r022.EdgeOnlyRunner):
             return
         if not v.transition:
             self._stage(code, "no_prev" if v.prev_ok is None else "no_transition")
+            return
+        if self._falling(code, frame, price, v, info):
             return
         eps = 1e-9
         turn, slope, above = ctx["turnover"], ctx["vwap_slope"], ctx["above_vwap"]
@@ -1335,6 +1376,8 @@ def make_runner(cfg, out_dir: Path, date_str: str, log: Callable[[str], None], c
             order_krw=float(lim.get("order") or getattr(cfg, "VWAP_PAPER_ORDER_KRW", 500_000)),
             daily_loss_krw=0.0 if live else float(lim.get("loss") or getattr(cfg, "VWAP_PAPER_DAILY_LOSS_KRW", 150_000)),
             adaptive_cfg=adaptive_cfg, sell_mode=sell_mode, live=live)
+        import r001_define_config as _r001s
+        runner.stop_on = _r001s.stop_loss_on("vwap", cfg)   # [2026-12-30] VWAP_STOP_LOSS_ON (shared exits)
         runner._adaptive_tick_dir = Path(cfg.TICK_DATA_DIR)
         runner._adaptive_data_dir = Path(getattr(cfg, "RUNTIME_DATA_DIR", out_dir.parent))
         runner.trace_enabled = True

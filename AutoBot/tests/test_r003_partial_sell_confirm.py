@@ -70,7 +70,7 @@ class TestPartialSellConfirm(unittest.TestCase):
         self.assertNotIn(code, api.pending_orders)
         self.assertEqual(api.last_sell_fill_price[code], 36900.0)
         self.assertTrue(api.live_state["positions_meta"][code]["tp1_done"])  # meta values preserved, not reset
-        self.assertEqual(api.positions[code]["quantity"], 4)  # local qty is corrected by the next account sync
+        self.assertEqual(api.positions[code]["quantity"], 2)  # [2026-12-30] the rest at once (was: at the next account sync)
         # realized P&L accounted net of estimated costs: (36900-35575)*2 - costs
         gross = (36900 - 35575) * 2
         self.assertLess(api.live_state["realized_pnl_krw"], gross)

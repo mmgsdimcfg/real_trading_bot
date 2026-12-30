@@ -446,6 +446,8 @@ export interface ControlState {
   vrm?: import('./vrm').VrmState;
   /** [2026-12-25] (dual-basis step 2) per-method bar bases r001 <M>_BASIS_1M / _60T - undefined until read / older server */
   barBasis?: import('./barBasis').BarBasisState;
+  /** [2026-12-30] RULE_ / EDGE_ / VWAP_STOP_LOSS_ON - undefined until read / older server */
+  stopLoss?: import('./stopLoss').StopLossState;
   vwapLiveLimits?: EdgeLiveLimits;
   /** [2026-12-02] server EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF (shares of a side strategy once its real orders are off: exits go on /
    *  left to the user) - a method the server does not know is left out */
@@ -1084,6 +1086,7 @@ const PERCENT_UNIT_PCT: RegExp[] = [
   /^(EDGE_MAX_TICK|\w+_SELECT_MAX_TICK|TICK_COST_MAX|TICK_COST_SHADOW_MAX)_PCT$/,
   /^MARKET_REGIME_RS_BYPASS_PCT$/,
   /^SWING_\w+_PCT$/,
+  /^LAST_STOP_LOSS_PCT$/, // [2026-12-30]
 ];
 
 export function isPercentUnitKey(key: string): boolean {

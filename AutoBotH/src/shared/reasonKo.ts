@@ -18,6 +18,13 @@ const TICK = (m: RegExpMatchArray, i = 1) => `${m[i]}틱`;
 /** ordered: the first matching rule wins */
 const RULES: Rule[] = [
   // --- triple cross (r005 _008 / r002 evaluate_triple_cross) ---
+  // [2026-12-30] r001 RULE_ENTRY_TREND_GATE (r005 rule_trend_why)
+  [/^TRIPLE_CROSS_FALLING_ma5_not_rising$/, () => '1분봉 MA5 하락 중 - 매수 안 함'],
+  [/^TRIPLE_CROSS_FALLING_below_ma5$/, () => '1분봉 현재가 · 종가가 MA5 아래 - 매수 안 함'],
+  [/^TRIPLE_CROSS_FALLING_ma5_below_ma20$/, () => '1분봉 MA5가 MA20 아래 - 매수 안 함'],
+  [/^TRIPLE_CROSS_FALLING_today_bars_(\d+)$/, (m) => `오늘 1분봉 부족 (${m[1]}개) - 하락 여부를 알 수 없어 매수 안 함`],
+  [/^TRIPLE_CROSS_FALLING_today_bars_unknown$/, () => '1분봉 시각을 알 수 없음 - 매수 안 함'],
+  [/^TRIPLE_CROSS_FALLING_no_history$/, () => '1분봉 추세 판정 봉 부족 - 매수 안 함'],
   [/^TRIPLE_CROSS_MISSING_1MIN_MA(\d+)_MA(\d+)_NOT_ABOVE$/, (m) => `1분봉 MA${m[1]}가 MA${m[2]} 아래`],
   [/^1MIN_MA(\d+)_MA(\d+)_NOT_ABOVE$/, (m) => `1분봉 MA${m[1]}가 MA${m[2]} 아래`],
   [/^(?:TRIPLE_CROSS_MISSING_)?1MIN_MA(\d+)_MA(\d+)_ABOVE_TOO_OLD_(\d+)s_GT_(\d+)s$/, (m) => `1분봉 MA${m[1]}>MA${m[2]} 상태가 너무 오래됨 (크로스 후 ${m[3]}초 > ${m[4]}초)`], // [2026-11-16]

@@ -82,7 +82,9 @@ class TestMarketRegime(unittest.TestCase):
             with mock.patch.object(r005, "MARKET_REGIME_FAIL_OPEN", False):
                 self.assertFalse(r005._010_market_regime(self._ctx(lambda c: (None, "no"))[0]))
             self.assertTrue(r005._010_market_regime(self._ctx(None)[0]))
-            self.assertTrue(r005._010_market_regime(self._ctx(lambda c: 1 / 0)[0]))  # exception -> fail-open
+            for fail_open in (True, False):              # an exception = not known; [2026-12-30] shipped: no buy
+                with mock.patch.object(r005, "MARKET_REGIME_FAIL_OPEN", fail_open):
+                    self.assertIs(r005._010_market_regime(self._ctx(lambda c: 1 / 0)[0]), fail_open)
         with mock.patch.object(r005, "ENABLE_MARKET_REGIME_GATE", False):
             self.assertTrue(r005._010_market_regime(self._ctx(lambda c: (False, "x"))[0]))
 

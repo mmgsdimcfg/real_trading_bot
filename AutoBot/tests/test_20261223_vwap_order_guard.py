@@ -235,6 +235,20 @@ class VwapOrderGuard(_Base):
             self.assertEqual((bool(out), len(sent)), (bool(sent_n), sent_n), (ma5, end))
             self.assertEqual(r023.edge_day(api._fills, DAY, r023.VWAP)["entries"], sent_n)
 
+    def test_a_resting_limit_under_ma5_is_not_sent(self):
+        """[2026-12-30] (Codex P0) the ask is over MA5, the discounted limit is not"""
+        api = _api(r023.new_fill_state())
+        sent: list = []
+        for lim, n in ((None, 1), (14_990.0, 1)):                    # (sent stays 1: the second is refused)
+            with mock.patch.object(api, "get_affordable_buy_qty", return_value=5), mock.patch.object(r003, "get_order_spec", return_value={"exchange": "KRX"}), \
+                    mock.patch.object(r003, "_fetch_bid_ask_price", return_value=(15_000.0, 15_010.0)), mock.patch.object(api, "persist_live_state"), \
+                    mock.patch.object(r003, "vwap_entry_limit", return_value=(lim, 60.0)), mock.patch.object(api, "has_buy_exposure", return_value=False), \
+                    mock.patch.object(api, "has_pending_order", return_value=False), mock.patch.object(api, "_in_cooldown", return_value=False), \
+                    mock.patch.object(api, "edge_live_block_reason", return_value=""), mock.patch.object(r003, "_wall_now", return_value=NOW), \
+                    mock.patch.object(api, "_order_cash", side_effect=lambda **k: sent.append(k) or dict(OK_ANSWER)):
+                api.place_buy_order(CODE, 15_010.0, 5, NOW, False, "regular", strategy=r023.VWAP, min_price=15_000.0)
+            self.assertEqual(len(sent), n, lim)
+
     def test_the_nxt_windows_carry_no_guard(self):
         seen: dict = {}
 

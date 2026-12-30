@@ -2601,6 +2601,11 @@ def _triple_entry_decision(
                                                         TRIPLE_CHASE_FROM_CROSS_MAX_PCT)
         if not chase_ok:
             return False, f"TRIPLE_CROSS_{chase_reason}"
+    from r005_buy_conditions import rule_trend_gate_on, rule_trend_why   # [2026-12-30] r005 parity - no rule buy on a falling MA5
+    if rule_trend_gate_on():
+        down = rule_trend_why(frame_1min["close"], price)[0]
+        if down:
+            return False, f"TRIPLE_CROSS_FALLING_{down}"
     ok, ctx_reason = run_3min_context_decision(
         buy_available, ts, price, cross_info, SHARED_STRATEGY_CONFIG, triple_cross=True,
     )

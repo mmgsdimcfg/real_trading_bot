@@ -51,6 +51,7 @@
 
 import type { Condition, ConditionsDoc, EvalResult, Side } from './types';
 import { parseSteps, splitSegments } from './logLine';
+import { blockReasonKo } from './strategyEvents';
 
 export interface Classified {
   side: Side;
@@ -140,6 +141,7 @@ const BUY_SKIP_RULES = sortRules([
   { p: 'HARD_STOP_REENTRY_BLOCKED_TODAY', cond: '_006' },
   { p: 'DAILY_LOSS_LIMIT', cond: '_007' },
   { p: 'MAX_OPEN_POSITIONS', cond: '_008' },
+  { p: 'STRAY_BUY_OPEN', cond: 'ORDER' }, // [2026-12-30] an earlier buy order may still be open
 ]);
 
 // [SELL TRIGGER] / [SELL HOLD] reasons (guide 3.2)
@@ -147,6 +149,7 @@ const SELL_RULES = sortRules([
   { p: 'AUX_BLOCKED_SCORE', cond: '_015' },
   { p: 'AUX_TRIGGER_BUFFER_BLOCK', cond: '_015' },
   { p: 'HARD_STOP_LOSS', cond: '_004' },
+  { p: 'LAST_STOP_LOSS_', cond: '_004' }, // [2026-12-30] the stop switched off: r001 LAST_STOP_LOSS_PCT
   { p: 'NET_STOP_LOSS', cond: '_004' }, // [2026-11-12] AUTO_SELL_MODE=stop_only: the only automatic sell (r006 _s04)
   { p: 'ADAPTIVE_', cond: '_010' }, // [2026-11-15] EXIT_ENGINE_MODE=live: adaptive exit engine sells (r006 _x10, r027)
   { p: 'EDGE_TP_', cond: '_010' }, // [2026-11-12] edge mode sells (r006 _e10 / _e11 / _e12)
@@ -388,6 +391,14 @@ export function classify(tag: string, rest: string): ClassifyOutcome {
       // bot's open orders of the symbol are cancelled (a cancel that raised an error = fail)
       return ev({ side: 'buy', condKey: 'ORDER', sub: tag, result: /오류/.test(rest) ? 'fail' : 'info', reason: firstSeg(rest) });
     }
+    case 'RISK GUARD': {
+      // [2026-12-30] r003 / r043: account-wide limits of new real buys - "매수 안 함 | BUY_BURST_2/2_IN_300s" (no order), else a note
+      const why = /매수 안 함 \| (.+)$/.exec(rest)?.[1];
+      return ev({ side: 'buy', condKey: 'ORDER', sub: tag, result: why ? 'fail' : 'info', reason: why ? blockReasonKo(why) : firstSeg(rest) });
+    }
+    case 'SELL WAIT':
+      // [2026-12-30] r003: the rest of a buy is cancelled before the sell goes out
+      return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'hold', reason: firstSeg(rest) });
     case 'EXPOSURE':
       // [2026-12-29] r003: the account holds 0 shares in a row (sold outside the bot's exits) -> no longer counted as held
       return ev({ side: 'sell', condKey: 'ORDER', sub: tag, result: 'info', reason: firstSeg(rest) });

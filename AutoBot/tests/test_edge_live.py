@@ -489,14 +489,18 @@ class EdgeLiveTest(unittest.TestCase):
             api.settle_edge_pending_by_ledger(datetime.now())
         args = confirm.call_args[0]
         self.assertEqual((args[0], args[2]["filled_qty"], args[2]["avg_price"], args[3]), ("005930", 5, 9_800.0, 5))
-        # a rule sell keeps the account-quantity confirmation it had
+        # [2026-12-30] a rule sell too: the broker's open-order list must say it is over (not readable = still tracked)
         api2 = _api(r023.new_fill_state(), {})
         api2.pending_orders["000660"] = {"side": "sell", "quantity": 3, "submitted_at": sub, "order_no": "9", "pre_submit_qty": 3}
         api2._last_pending_poll_at = None
+        api2.SELL_GONE_SECONDS = 0.0              # the minute it must be missing: test_20261230_loss_guards
         with mock.patch.object(api2, "_mark_bot_order_windows"), mock.patch.object(api2, "sync_positions_from_account"), \
                 mock.patch.object(api2, "_fetch_today_order_status", return_value=None), \
+                mock.patch.object(api2, "_open_orders_at_broker", side_effect=[None, {("000660", "sell")}, set()]), \
                 mock.patch.object(api2, "_confirm_pending_sell") as confirm2:
-            api2.refresh_pending_orders(datetime.now())
+            for i in range(3):
+                self.assertEqual(confirm2.call_count, 0)
+                api2.refresh_pending_orders(datetime.now() + timedelta(minutes=10 * i))
         self.assertEqual(confirm2.call_count, 1)
 
     def test_an_edge_buy_whose_status_cannot_be_read_is_still_cancelled_in_time_and_closed_by_the_ledger(self):

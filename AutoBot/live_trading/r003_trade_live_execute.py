@@ -21,6 +21,25 @@ Update log format (append only):
 
 Update log:
 - [2026-12-30] type=fix owner=claude
+    summary: (사용자 "VRM, 규칙 매매에도 하락 차단 넣고 손절 지연도 수정해줘") (1) _poll_rule_held - 규칙 보유분도 종목 사이마다 확인해 RULE_HELD_POLL_SECONDS
+      (10초) 마다 r006 매도 조건 (적응형 엔진) 으로 판정. 전에는 한 바퀴에 한 번 (12-30 디아이씨: 손절선 도달 뒤 184초). (2) 실패한 매도는 r027 재시도
+      시각 (5초) 에 바로 다시 판정 (_exit_retry_due, Edge AI / VWAP / VRM / 규칙 공통). (3) 느린 응답 뒤 쉬는 시간 상한 = 판정 간격 (전에는 응답 시간의
+      5배). (4) 규칙 매수는 체결 흐름 대기 뒤, VRM 은 주문 직전에 하락 차단을 다시 확인.
+    (5) 부분 매도가 체결되면 보유 수량을 바로 잔량으로 낮춘다 (_settle_part_sell - 옛 수량으로 1차 익절이 반복되던 문제).
+    (6) (사용자 "각 매매에 손절 on/off") r001 RULE_ / EDGE_ / VWAP_STOP_LOSS_ON (기본 True) - 끄면 최후 손절선 (LAST_STOP_LOSS_PCT) 만 남음.
+    (7) (사용자 "지적사항 전부 수정", Codex / Antigravity / Copilot 심층 검토) 주문 상태는 그 주문번호 · 방향의 행만 인정, 분할 매수 취소 중 체결분을
+      빼고 재주문 · 합산, 매수 잔량이 열린 종목의 매도는 취소 확인 뒤 (_buy_open_before_sell), 부분 매도 뒤 수량 상한 (_apply_sold_caps),
+      매수 지정가 · 재주문가도 MA5 이상, 새 매수 공통 한도 (r043, risk_block_reason), 체결 흐름 대기는 보유분 점검 뒤 · 미충족이면 매수 안 함,
+      고정 청산 실패 재시도 시각을 본 루프에서도 지킴, VWAP 1분봉 주문 직전 새 봉 확인, 빠른 판정은 호가 비용이 작은 종목부터.
+    (8) (Codex 재검토 18건) 주문 행이 없는 규칙 매도는 체결 장부 / 브로커 미체결 목록으로만 확정, 취소해도 계속 열린 매수는 재취소 후 90초에
+      매도를 먼저 내고 계속 추적 (stray_buys), 매수1 / 매도1 호가 모두 필요, 한도는 실제 주문가 · 재주문에서도 확인, 매수 시각은 주문 전에 저장,
+      수량 상한 300초 유지 · 저장, 15:20 청산이 매수 잔량을 직접 취소, 모든 미체결 주문을 종목 사이에서 5초마다 확인.
+    (9) (Antigravity 재검토) 매도를 기다리는 매수는 재주문하지 않음, 남은 매수는 두 번 종결 확인 + 체결 / 계좌 재조회 뒤에만 추적 종료 (그동안
+      당일 매수 종목으로 유지), 계좌에 아직 안 보이는 체결분도 한도에 포함, 체결 내역 없는 매도 확정은 60초 뒤 + 그날 신규 매수 중단,
+      15:20 / 19:59 청산은 남은 매수가 끝날 때까지 완료하지 않음, 형식이 틀린 상태 파일도 안전 상태로 시작.
+    impact: live (r003 재시작 후)
+    compatibility: 롤백 RULE_HELD_POLL_SECONDS 0, RULE_ENTRY_TREND_GATE / VRM_ENTRY_TREND_GATE False
+- [2026-12-30] type=fix owner=claude
     summary: (사용자 "우하향인데 매수", Codex P2) VWAP 추세 매수의 주문 직전 재확인 - 매도1호가가 판정한 MA5 아래면 주문 안 함 (place_buy_order
       min_price), 1분봉 판정은 판정 봉 + 70초를 넘기면 주문 안 함 (_vwap_trend_limits). VWAP_ENTRY_TREND_GATE 가 꺼져 있으면 종전과 같음
     impact: live (r003 재시작 후)
@@ -1285,6 +1304,7 @@ import collections
 import contextlib
 import io
 import json
+import math
 import os
 import queue
 import signal
@@ -1397,6 +1417,7 @@ from r001_define_config import (
     RULE_TICK_PRIORITY_SECONDS,
     DAY_CLOSE_ENABLED,
     SIDE_HELD_POLL_SECONDS,
+    RULE_HELD_POLL_SECONDS,
     VWAP_FAST_LANE,
     VWAP_FAST_LANE_MAX_SECONDS,
     ENABLE_INTRABAR_LIVE_ENTRY_FILTER,
@@ -1432,6 +1453,7 @@ from r001_define_config import (
     RULE_BUY_ENABLED,
     RULE_PAPER_MODE,
     RULE_BUY_FLOW_WAIT_SECONDS,
+    RULE_BUY_FLOW_TIMEOUT_BUY,
     RULE_BUY_FLOW_OFI10_MIN,
     RULE_BUY_FLOW_L1IMB_MIN,
     RULE_BUY_FLOW_STALE_SECONDS,
@@ -1502,7 +1524,7 @@ from r002_strategy_core_shared import (
 from r036_rule_tick_priority import RuleTickPriority
 from r005_buy_conditions import (
     BuyContext, BuyDecision, BuyServices, BuyState, RiskState, check_buy_conditions, evaluate_entry_time_shadow, EDGE_BUY_CONDITIONS, VWAP_BUY_CONDITIONS,
-    VRM_BUY_CONDITIONS, max_positions_full,
+    VRM_BUY_CONDITIONS, max_positions_full, rule_order_trend_why,
 )
 from r006_sell_conditions import (
     SellContext, SellServices, SellState, evaluate_sell_conditions, auto_sell_mode, edge_exit_values, vwap_exit_values,
@@ -1527,6 +1549,7 @@ import kis_auth as ka
 import domestic_stock_functions as dsf
 import r019_platform as r019  # [2026-11-10] Linux/Windows locks + processes
 import r023_bot_holdings as r023  # [2026-11-13] bot / manual quantity ledger + holdings snapshot
+import r043_risk_guard as r043     # [2026-12-30] account-wide limits of new real buys
 import r032_buy_flow_wait as r032  # [2026-12-06] rule buy: 60 s trade-flow / L1 book wait
 
 
@@ -2979,13 +3002,19 @@ def vwap_fast_lane_defer(state: dict, codes, start: datetime, used_s: float = 0.
     state["rest"] = (start.replace(second=0, microsecond=0), list(codes), start, float(used_s))
 
 
-def vwap_fast_lane_codes(codes, targets) -> list[str]:
+def vwap_fast_lane_codes(codes, targets, prices=None) -> list[str]:
     """[2026-12-02] the turn's codes that are VWAP targets, in order. No target list (= every symbol) -> none: the fast lane is
     for a short list, the whole watch list stays with the main loop."""
     if not targets:
         return []
     t = {str(c).zfill(6) for c in targets}
-    return [c for c in codes if str(c).zfill(6) in t]
+    out = [c for c in codes if str(c).zfill(6) in t]
+    if prices is None:
+        return out
+    # [2026-12-30] (review: 09:21 buys went out in code order) the lowest tick cost first - the only entry property that helped in
+    # every replay (combo-rules-20261222); a symbol without a price yet comes last
+    from r005_buy_conditions import tick_cost_pct
+    return sorted(out, key=lambda c: tick_cost_pct(prices.get(c)) or 99.0)
 
 
 def can_trade_code_now(now: datetime, nxt_tradeable: bool) -> bool:
@@ -3928,6 +3957,7 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
                                     # [2026-12-24] (user) the regular-session buy window: r001 EDGE_ENTRY_START / EDGE_ENTRY_END
                                     entry_window=_r022_win(_cfg_mod),
                                     file_prefix=_prefix, trace_strategy=EDGE_TRACE_STRATEGY[_prefix])
+            runner.stop_on = _cfg_mod.stop_loss_on("edge")   # [2026-12-30] r001 EDGE_STOP_LOSS_ON
             runner._adaptive_tick_dir = Path(_cfg_mod.TICK_DATA_DIR)
             runner._adaptive_data_dir = Path(DATA_DIR)
             if _e_60t:
@@ -4083,7 +4113,7 @@ def _make_exit_live_manager(date_str: str, strategy: str = "rule"):
         prefix = "exit_live" if strategy == "rule" else f"exit_live_{strategy}"
         mgr = LiveExitManager(_cfg_mod.TICK_DATA_DIR, DATA_DIR, LIVE_RUNTIME_DIR, date_str, log, cfg, file_prefix=prefix)
         log(f"  [EXIT ENGINE ] ({strategy}) adaptive exit engine LIVE (real sell orders, market) | basis={cfg.pnl_basis} "
-            f"tp={cfg.tp_normal_pct}/{cfg.tp_surge_pct} sl={cfg.sl_min_pct}~{cfg.sl_max_pct}% | out={prefix}_engine_{date_str}.jsonl")
+            f"tp={cfg.tp_normal_pct}/{cfg.tp_surge_pct} sl={f'{cfg.sl_min_pct}~{cfg.sl_max_pct}%' if cfg.sl_on else '꺼짐 (사용자 설정)'} | out={prefix}_engine_{date_str}.jsonl")
         return mgr
     except Exception as exc:
         log(f"  [EXIT ENGINE ] ({strategy}) init failed - selling falls back to safety stop: {exc}")
@@ -4833,7 +4863,12 @@ def _serialize_live_state(live_state: dict) -> dict:
             "positions_meta": positions_meta, "traded_today": traded, "hard_stop_today": hard_stop_today,
             "reentry": _serialize_reentry_state(live_state.get("reentry")),
             "gapdip_shadow": _serialize_gapdip_state(live_state.get("gapdip_shadow")),
-            "realized_pnl_krw": float(live_state.get("realized_pnl_krw", 0.0) or 0.0)}
+            "realized_pnl_krw": float(live_state.get("realized_pnl_krw", 0.0) or 0.0),
+            "realized_unknown": live_state.get("realized_unknown") is True,   # [2026-12-30] r043
+            "loss_streak": r043.clean_book(live_state.get("loss_streak")),
+            "live_buy_at": r043.clean_times(live_state.get("live_buy_at")),
+            "realized_side_krw": live_state.get("realized_side_krw"),
+            "sold_caps": _json_safe(live_state.get("sold_caps") or {}), "stray_buys": _json_safe(live_state.get("stray_buys") or {})}
 
 
 def _serialize_gapdip_state(raw) -> dict:
@@ -4878,13 +4913,20 @@ def _serialize_reentry_state(raw) -> dict:
 def load_live_state(date_str: str) -> dict:
     path = _live_state_path(date_str)
     if not path.exists():
-        return {"date": date_str, "positions_meta": {}, "traded_today": set(), "hard_stop_today": set(), "reentry": {}, "gapdip_shadow": {}}
+        return {"date": date_str, "positions_meta": {}, "traded_today": set(), "hard_stop_today": set(), "reentry": {}, "gapdip_shadow": {},
+                "realized_side_krw": 0.0}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        return _parse_live_state(json.loads(path.read_text(encoding="utf-8")), date_str)   # (agy P1) valid JSON of a wrong shape too
     except Exception as exc:
-        log(f"  [WARN        ] live state load failed ({path}): {exc}")
-        return {"date": date_str, "positions_meta": {}, "traded_today": set(), "hard_stop_today": set(), "reentry": {}, "gapdip_shadow": {}}
+        # [2026-12-30] (re-review P1) the day's result and losses in a row are lost with the file: no new real buys today (r043)
+        log(f"  [WARN        ] live state load failed ({path}): {exc} - 오늘 손익을 알 수 없어 실전 신규 매수를 하지 않음")
+        return {"date": date_str, "positions_meta": {}, "traded_today": set(), "hard_stop_today": set(), "reentry": {}, "gapdip_shadow": {},
+                "realized_unknown": True}
 
+
+def _parse_live_state(raw: dict, date_str: str) -> dict:
+    if not isinstance(raw, dict):
+        raise ValueError(f"not a state record: {type(raw).__name__}")
     positions_meta: dict[str, dict] = {}
     for code, meta in (raw.get("positions_meta") or {}).items():
         norm = str(code).zfill(6)
@@ -4917,15 +4959,24 @@ def load_live_state(date_str: str) -> dict:
         }
     traded = {str(c).zfill(6) for c in (raw.get("traded_today") or [])}
     hard_stop_today = {str(c).zfill(6) for c in (raw.get("hard_stop_today") or [])}
+    realized_bad = False
     try:
         realized = float(raw.get("realized_pnl_krw", 0.0) or 0.0)
+        realized_bad = not math.isfinite(realized)
     except (TypeError, ValueError):
-        realized = 0.0
+        realized_bad = True
+    realized = 0.0 if realized_bad else realized
+    split = raw.get("realized_side_krw")
     return {"date": date_str, "rule_entries_today": raw.get("rule_entries_today", 0),
             "positions_meta": positions_meta, "traded_today": traded, "hard_stop_today": hard_stop_today,
             "reentry": _serialize_reentry_state(raw.get("reentry")),
             "gapdip_shadow": _serialize_gapdip_state(raw.get("gapdip_shadow")),
-            "realized_pnl_krw": realized}
+            "realized_pnl_krw": realized, "realized_unknown": raw.get("realized_unknown") is True or realized_bad,
+            "realized_side_krw": float(split) if isinstance(split, (int, float)) and not isinstance(split, bool) and math.isfinite(split) else None,
+            "sold_caps": {str(c).zfill(6): v for c, v in (raw.get("sold_caps") or {}).items() if isinstance(v, dict)},
+            "stray_buys": {str(c).zfill(6): [r for r in v if isinstance(r, dict) and r.get("no")]
+                           for c, v in (raw.get("stray_buys") or {}).items() if isinstance(v, list)},
+            "loss_streak": r043.clean_book(raw.get("loss_streak")), "live_buy_at": r043.clean_times(raw.get("live_buy_at"))}
 
 
 def save_live_state(live_state: dict, date_str: str | None = None) -> None:
@@ -5229,6 +5280,26 @@ def _write_active_watchlist_txt(
 # ---------------------------------------------------------------------------
 # Trading API
 # ---------------------------------------------------------------------------
+
+def _leg_fill(leg: dict) -> tuple[int, float]:
+    """[2026-12-30] (Codex P0) (shares, amount) a split buy's leg filled over all its orders: the ones before a re-order + the current"""
+    st = leg.get("last_status") or {}
+    now_qty = int(st.get("filled_qty", 0) or 0)
+    now_px = float(st.get("avg_price", 0.0) or 0.0) or float(leg.get("requested_price", 0.0) or 0.0)
+    return int(leg.get("done_qty", 0) or 0) + now_qty, float(leg.get("done_amt", 0.0) or 0.0) + now_qty * now_px
+
+
+def _status_open(status: dict) -> bool:
+    return int(status.get("remaining_qty", 0) or 0) > 0 and str(status.get("cancel_yn", "")) != "Y"
+
+
+def _under_floor(rec: dict, price) -> bool:
+    """[2026-12-30] the order record has a price floor (place_buy_order min_price = the judged MA5) and `price` is under it / unknown"""
+    floor = rec.get("min_price")
+    if floor is None:
+        return False
+    return not (price is not None and float(price) >= float(floor))
+
 
 class TradingAPI:
     def __init__(self, env_dv: str | None = None, dry_run: bool = False, live_state: dict | None = None):
@@ -5896,6 +5967,7 @@ class TradingAPI:
             self._record_position_meta(code, updated[code])
 
         gone = [c for c, p in self.positions.items() if c not in updated and int((p or {}).get("quantity", 0) or 0) > 0]
+        self._apply_sold_caps(updated, acct_today)
         self.positions = updated
         self._release_gone_inflight(gone, set(updated), unsure)
         self._acct_today = acct_today
@@ -5905,6 +5977,7 @@ class TradingAPI:
         self._reconcile_pending_positions()
         self._bot_ledger_empty_syncs = 0
         self._update_bot_ledger(self.positions)
+        self._note_held_since(datetime.now())
 
     GONE_EXPOSURE_CONFIRM_SYNCS = 2
 
@@ -6231,6 +6304,177 @@ class TradingAPI:
             return "STOPPED_OUT_TODAY"
         return ""
 
+    HELD_PRICE_FRESH_SECONDS = 20.0
+
+    def note_held_price(self, code: str, price) -> None:
+        """a live price an exit judgement of the holding just used (the risk guard takes it instead of one more quote)"""
+        self.__dict__.setdefault("_held_px", {})[str(code).zfill(6)] = (float(price), time.monotonic())
+
+    def note_exit_judged(self, code: str) -> None:
+        self.__dict__.setdefault("_exit_judged_at", {})[str(code).zfill(6)] = time.monotonic()
+
+    def _bot_held_qty(self, norm: str) -> int:
+        """the bot's shares as the limits count them. (re-review P1) The fill ledger knows a fill before the account shows it: with a
+        ledger its count stands, whatever the account says"""
+        st = getattr(self, "_fills", None)
+        if st is not None:
+            return int(r023.fill_bot_quantity(st, norm))
+        return min(int((self.positions.get(norm) or {}).get("quantity", 0) or 0), int(self.bot_quantity(norm)))
+
+    def _buy_reserved(self, norm: str, p: dict) -> tuple[int, float]:
+        """(shares, money) of an open buy that the holdings do not count yet - a fill leaves the reservation only once it is there"""
+        total = int(p.get("quantity", 0) or 0)
+        there = max(0, self._bot_held_qty(norm) - int(p.get("pre_bot_qty", p.get("pre_buy_qty", 0)) or 0))
+        rest = max(0, total - there)
+        per = float(p.get("reserved_krw", 0.0) or 0.0) / total if total > 0 and p.get("reserved_krw") else float(p.get("requested_price", 0.0) or 0.0)
+        return rest, (rest * per) or (0.0 if rest == 0 else float(MAX_ORDER_AMOUNT_KRW))
+
+    def _risk_refused(self, norm: str, code: str, now: datetime, amount: float, strategy: str, add_on: bool) -> bool:
+        why = self.risk_block_reason(norm, now, amount, strategy, add_on=add_on)
+        if why:
+            _edge_note(self, "*", f"risk_{why.split('_')[0]}_{norm}", f"  [RISK GUARD  ] {_sym_label(code)} | 매수 안 함 | {why}", 60.0)
+        return bool(why)
+
+    def _resubmit_refused(self, code: str, pending: dict, now: datetime, qty: int, price: float, nxt_tradeable: bool) -> str:
+        """[2026-12-30] (re-review P1) a re-order of a cancelled buy is a new order: the entry window and the limits again, with the
+        money of its other leg. "" = go"""
+        if self.dry_run:
+            return ""
+        if not bool(pending.get("pyramid")) and not is_new_entry_allowed(datetime.now(), nxt_tradeable):
+            return "신규 매수 시간 끝"
+        norm = str(code).zfill(6)
+        rest, money = self._buy_reserved(norm, pending)
+        other = money * max(0, rest - int(qty)) / rest if rest > 0 else 0.0
+        return self.risk_block_reason(norm, now, qty * float(price or 0.0) + other, str(pending.get("strategy", "")), add_on=True)
+
+    def _risk_state(self, now: datetime, code: str, lim) -> "r043.State":
+        """[2026-12-30] what the account-wide limits (r043) look at: the bot's own holdings of every method and day (fill ledger),
+        its open / unknown / waiting buys, today's closed result, the exits' last judgement"""
+        st = getattr(self, "_fills", None)
+        today = now.strftime("%Y%m%d")
+        live = self.live_state or {}
+        realized: float | None = float(live.get("realized_pnl_krw", 0.0) or 0.0)
+        if live.get("realized_unknown") is True:
+            realized = None
+        if st is not None:
+            days = [r023.edge_day(st, today, k) for k in r023.SIDE]
+            if any(int(d.get("unpriced_sells", 0) or 0) > 0 for d in days):
+                realized = None
+            elif realized is not None:
+                # (re-review P1) the rule trade's own part + the ledger's side days (a side sale filled during a restart is only there);
+                # the state file's sum when that is worse. No split known (a file from before it): the worse of the two records
+                side_book = sum(float(d.get("realized", 0.0) or 0.0) for d in days)
+                split = live.get("realized_side_krw")
+                realized = min(realized, side_book if split is None else realized - float(split) + side_book)
+        holdings = []
+        full = float(MAX_ORDER_AMOUNT_KRW)
+        open_buys: dict[str, float] = {}
+        for norm in sorted({str(c).zfill(6) for c in [*self.positions, *((st or {}).get("codes") or ())]}):
+            pos = self.positions.get(norm) or {}
+            bot = self._bot_held_qty(norm)
+            if bot <= 0:
+                continue
+            side = st is not None and self.edge_quantity(norm) > 0
+            cost = float((self.edge_cost(norm) if side else pos.get("buy_price")) or 0.0)
+            if not cost > 0 and not int(pos.get("quantity", 0) or 0) > 0:
+                # bought, not in the account answer yet: held at its order's price ((agy P0) as an open buy it was replaced below by
+                # the reservation, which leaves the filled shares out)
+                p = self.pending_orders.get(norm) or {}
+                each = (float(p.get("reserved_krw", 0.0) or 0.0) / max(1, int(p.get("quantity", 0) or 0))
+                        or float(p.get("requested_price", 0.0) or 0.0)) if p.get("side") == "buy" else 0.0
+                each = each if each > 0 else full / bot
+                holdings.append(r043.Holding(norm, bot, each, each))
+                continue
+            price = None
+            if lim.daily_loss > 0:
+                px, at = (self.__dict__.get("_held_px") or {}).get(norm, (None, 0.0))
+                if px and time.monotonic() - at <= self.HELD_PRICE_FRESH_SECONDS:
+                    price = px
+                else:
+                    try:
+                        price = fetch_live_price(norm, now, is_nxt_session(now) and is_nxt_tradeable(norm))
+                    except Exception as exc:
+                        log(f"  [RISK GUARD  ] {_sym_label(norm)} | 현재가 조회 오류: {exc}")
+                    if price is not None and price > 0:
+                        self.note_held_price(norm, price)
+            holdings.append(r043.Holding(norm, bot, cost, price))
+        for c, p in self.pending_orders.items():
+            if p.get("side") == "buy":
+                open_buys[str(c).zfill(6)] = self._buy_reserved(str(c).zfill(6), p)[1]
+        for c, rows in (live.get("stray_buys") or {}).items():
+            open_buys.setdefault(str(c).zfill(6), full if rows else 0.0)
+        for c, h in (getattr(self, "order_holds", None) or {}).items():
+            if h.get("side") != "sell":
+                open_buys.setdefault(str(c).zfill(6), full)
+        for it in (getattr(self, "_submit_intents", None) or {}).values():
+            if it.get("side") == "buy" and it.get("state") == "sent":
+                open_buys.setdefault(str(it.get("code")).zfill(6), full)
+        waits = getattr(self, "buy_flow_waits", None)
+        for c in (waits if isinstance(waits, dict) else ()):
+            open_buys.setdefault(str(c).zfill(6), full)
+        open_buys.pop(code, None)                 # this order itself (its reservation) is `amount`
+        return r043.State(realized=realized, holdings=holdings, open_buys=open_buys,
+                          buy_times=[datetime.fromisoformat(t) for t in r043.clean_times(live.get("live_buy_at"))],
+                          loss_streak=r043.clean_book(live.get("loss_streak"))["n"],
+                          late_exits=self._late_exits(now, {h.code for h in holdings}))
+
+    def _note_held_since(self, now: datetime) -> None:
+        """(agy P1) at every account read: when a holding came under care, not when the first new buy asked (_late_exits)"""
+        if not is_regular_session(now) or is_regular_call_auction(now):
+            return
+        since = self.__dict__.setdefault("_exit_watch_from", {})
+        for c in list(self.positions):
+            norm = str(c).zfill(6)
+            if norm not in since and self._bot_held_qty(norm) > 0:
+                since[norm] = time.monotonic()
+
+    def _late_exits(self, now: datetime, held: set) -> dict:
+        """seconds since the last exit judgement of a held symbol (regular session), or since it came under the bot's care when there
+        was none yet. Side holdings always count (their poll looks at every one); a rule holding when the held poll takes it
+        (_rule_watch, set by the main loop: one left to the user is never judged) or once it was judged"""
+        if not is_regular_session(now) or is_regular_call_auction(now):
+            self.__dict__.pop("_exit_watch_from", None)
+            return {}
+        mono = time.monotonic()
+        since = self.__dict__.setdefault("_exit_watch_from", {})
+        for c in list(since):
+            if c not in held:
+                since.pop(c, None)
+        watch = self.__dict__.get("_rule_watch")
+        seen = self.__dict__.setdefault("_exit_judged_at", {})
+        for c in list(seen):
+            if c not in held:
+                seen.pop(c, None)
+        side = self.edge_codes()
+        out = {}
+        for c in held:
+            start = since.setdefault(c, mono)
+            if c in side:
+                counts = SIDE_HELD_POLL_SECONDS > 0
+            else:                                 # (agy P1) judged once, then left to the user / being sold: no longer waited for
+                counts = RULE_HELD_POLL_SECONDS > 0 and (watch(c, now) is True if callable(watch) else c in seen)
+            if counts:
+                out[c] = mono - max(seen.get(c, start), start)
+        return out
+
+    def risk_block_reason(self, code: str, now: datetime, amount: float, strategy: str = "", add_on: bool = False) -> str:
+        """[2026-12-30] "" = a new real buy may go out, else why not (r043 limits + the method's stop). Fail-closed."""
+        if self.dry_run:
+            return ""
+        try:
+            import r001_define_config as _c
+            method = strategy if strategy in r023.SIDE else ("edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule")
+            if not _c.stop_loss_on(method) and not _c.last_stop_loss_pct() > 0:
+                return "NO_STOP_LOSS (손절 꺼짐 + LAST_STOP_LOSS_PCT 0)"
+            lim = r043.limits_from(_c)
+            if not lim.on:
+                return ""
+            if getattr(self, "_fills", None) is not None and getattr(self, "_fills_broken", False):
+                return "NO_FILL_LEDGER"
+            return r043.block_reason(self._risk_state(now, code, lim), lim, now, code, amount, add_on)
+        except Exception as exc:
+            return f"RISK_CHECK_ERROR_{type(exc).__name__}: {exc}"
+
     def _apply_edge_status(self, code: str, side: str, pending: dict, status: dict, now: datetime) -> None:
         """the fills an order status shows for an edge order go into the fill ledger (and the edge book) at once"""
         st = getattr(self, "_fills", None)
@@ -6338,6 +6582,7 @@ class TradingAPI:
                                            max(0, int(pending.get("pre_submit_qty", filled) or 0) - filled))
             else:
                 self.pending_orders.pop(code, None)
+                _exit_failed(self, str(code).zfill(6))   # [2026-12-30] (Codex P1)
 
     def _edge_entry_back(self, pending: dict) -> None:
         """an edge buy that closed without a single fill gives the day's entry back (nothing was bought)"""
@@ -6556,11 +6801,46 @@ class TradingAPI:
                         f"(직접 취소하거나 체결되면 해제)")
                 continue
             # closed at the broker: released after the next account sync, so a last fill is in the r023 ledger first
+            if not self._note_hold_sales(code, hold, now):
+                continue                          # asked again at the next check
             hold["release_after_sync"] = True
             self._holds_warned_at.pop(code, None)
             log(f"  [ORDER HOLD  ] {_sym_label(code)} | side={hold.get('side')} - 브로커에 열린 주문 없음, 다음 계좌 동기화 뒤 보류 해제 "
                 f"(그 사이 체결은 계좌 동기화로 반영)")
         self.save_order_holds_if_changed(now.strftime("%Y%m%d"))
+
+    HOLD_SALE_CHECKS = 5
+
+    def _note_hold_sales(self, code: str, hold: dict, now: datetime) -> bool:
+        """[2026-12-30] (re-review P1) a rule sell that ended while no r003 followed it: its result is in no record, so the day's loss
+        and the losses in a row are not known (r043: no new real buys today). None filled = nothing to add. False = the status could
+        not be read, asked again at the next hold check ((agy P2) one failed query is no reason to stop the day; HOLD_SALE_CHECKS are)"""
+        if hold.get("side") not in ("sell", "both") or self.live_state is None:
+            return True
+        today = now.strftime("%Y%m%d")
+        nos = [no for no, d in (hold.get("order_detail") or {}).items()
+               if d.get("side") == "sell" and d.get("strategy") not in r023.SIDE and str(d.get("date", "")) == today]
+        # (agy P1) sells without an order number are in no detail row: the known orders of the hold say nothing about them
+        no_number = not hold.get("order_detail") or self._unknown_sell_qty(hold) > 0
+        if not nos and not no_number:
+            return True                           # only buys / side orders (their results are in the fill ledger)
+        unknown, unread = no_number, False
+        for no in nos:
+            status = self._fetch_today_order_status(code, "sell", now, no)
+            unread = unread or status is None
+            unknown = unknown or (status is not None and int(status["filled_qty"]) > 0)
+        checks = self.__dict__.setdefault("_hold_sale_checks", {})
+        if unread and not unknown:
+            checks[code] = int(checks.get(code, 0)) + 1
+            if checks[code] < self.HOLD_SALE_CHECKS:
+                return False
+            unknown = True
+        checks.pop(code, None)
+        if unknown:
+            self.live_state["realized_unknown"] = True
+            self._persist_quiet()
+            log(f"  [RISK GUARD  ] {_sym_label(code)} | 재시작 전 매도 주문의 손익을 알 수 없음 - 오늘 실전 신규 매수 중단")
+        return True
 
     def save_order_holds_if_changed(self, date_str: str, force: bool = False, turn_end: bool = False) -> bool:
         """A2: the unresolved bot orders (holds not released yet + submit intents + this r003's pending orders) when they
@@ -6588,14 +6868,141 @@ class TradingAPI:
             return True
         return False
 
-    def _cancel_for_stop(self, code: str, pending: dict, why: str = "종료 전") -> None:
+    SELL_AFTER_BUY_CANCEL_SECONDS = 30.0
+    SELL_WAIT_MAX_SECONDS = 90.0
+    STRAY_BUY_CHECK_SECONDS = 10.0
+
+    def _keep_stray_buys(self, norm: str, pending: dict, orders: list) -> None:
+        """[2026-12-30] (re-review P0) buy orders that may still be open although the symbol is being sold: on disk (live_state)"""
+        rows = self.live_state.setdefault("stray_buys", {}).setdefault(norm, [])
+        have = {r["no"] for r in rows}
+        for t in orders:
+            no = str(t.get("order_no") or "")
+            if no and no not in have:
+                rows.append({"no": no, "org": str(t.get("order_org_no") or ""), "qty": int(t.get("quantity", 0) or 0),
+                             "exchange": str(t.get("exchange") or pending.get("exchange") or "KRX"),
+                             "filled": int((t.get("last_status") or {}).get("filled_qty", t.get("last_filled_qty", 0)) or 0)})
+
+    def _check_stray_buys(self, now: datetime) -> None:
+        """their cancel is asked for again and their end followed; while one is there the symbol is not bought. Shares it still
+        filled are bought today (traded_today): the ordinary exits sell them. Never raises."""
+        strays = (self.live_state or {}).get("stray_buys") if self.live_state else None
+        if not strays or self.dry_run or time.monotonic() < self.__dict__.get("_stray_next", 0.0):
+            return
+        self._stray_next = time.monotonic() + self.STRAY_BUY_CHECK_SECONDS
+        try:
+            open_ = self._open_orders_at_broker()
+            for code, rows in list(strays.items()):
+                late = False
+                for r in list(rows):
+                    status = self._fetch_today_order_status(code, "buy", now, r["no"])
+                    if status is not None and int(status["filled_qty"]) > int(r.get("filled", 0) or 0):
+                        log(f"  [SELL WAIT   ] {_sym_label(code)} | 매도 뒤 매수 잔량 체결 {int(status['filled_qty'])}주 (order {r['no']}) - 봇이 다시 청산")
+                        r["filled"], r["late"] = int(status["filled_qty"]), True
+                        self.live_state.setdefault("traded_today", set()).add(code)
+                        (self.live_state.get("sold_caps") or {}).pop(code, None)      # more shares than the part sale left
+                        self.sync_positions_from_account(force=True)
+                    late = late or r.get("late") is True
+                    if (status is not None and not _status_open(status)) or (
+                            status is None and open_ is not None and (code, "buy") not in open_):
+                        r["ended"] = int(r.get("ended", 0) or 0) + 1
+                        continue
+                    r.pop("ended", None)
+                    self._cancel_for_stop(code, {"side": "buy", "order_no": r["no"], "order_org_no": r["org"], "quantity": r["qty"],
+                                                 "exchange": r["exchange"]}, "매도한 종목의 남은 매수", market=True)
+                # (agy P0) let go only when it was seen ended twice, no sell of the symbol is out (its confirmation would take the
+                # symbol off traded_today) and the fills / the account were read after that: its last shares keep an owner
+                selling = (self.pending_orders.get(code) or {}).get("side") == "sell"
+                if all(int(r.get("ended", 0) or 0) >= 2 for r in rows) and not selling:
+                    if not self._refresh_bot_fills(now, force=True):
+                        continue
+                    self.sync_positions_from_account(force=True)
+                    traded = self.live_state.setdefault("traded_today", set())
+                    if late or self._bot_held_qty(code) > 0:
+                        traded.add(code)
+                    elif code not in self.pending_orders:
+                        traded.discard(code)
+                    strays.pop(code, None)
+                elif self._bot_held_qty(code) > 0:
+                    self.live_state.setdefault("traded_today", set()).add(code)
+            self.persist_live_state()
+        except Exception as exc:
+            log(f"  [WARN        ] 남은 매수 주문 확인 오류: {exc}")
+
+    def _persist_quiet(self) -> None:
+        """state that must be on disk now (a restart right after it); a failed save is logged, the interval save tries again"""
+        try:
+            self.persist_live_state()
+        except Exception as exc:
+            log(f"  [WARN        ] 상태 저장 실패: {exc}")
+
+    def _buy_open_before_sell(self, norm: str, pending: dict, reason: str) -> bool:
+        """[2026-12-30] (Codex P0) a sell while the rest of a buy is open replaced the buy's own order record: its later fills
+        had no owner. Now the rest is cancelled first and the buy confirmed; the sell condition asks again (5 s / next poll).
+        True = still open, no sell yet. False = the sell may go out: a buy without any order number, one whose accepted cancel has no
+        confirmation for SELL_AFTER_BUY_CANCEL_SECONDS while nothing says it is still open, or any after SELL_WAIT_MAX_SECONDS (a
+        stop is never blocked for good). (re-review P0) A buy not known to be closed then moves to the stray list: cancelled again
+        and followed there, its late fills stay the bot's to sell (_check_stray_buys)."""
+        mono = time.monotonic()
+        first = pending.setdefault("sell_wait_first", mono)
+        legs = [leg for leg in (pending.get("legs") or []) if not leg.get("done")] if pending.get("legs") else [pending]
+        known = [t for t in legs if str(t.get("order_no") or "")]
+        if known and mono - float(pending.get("sell_wait_tried", -1e9)) >= 10.0 and any(not t.get("cancel_inflight") for t in known):
+            pending["sell_wait_tried"] = mono
+            if pending.get("strategy") in r023.SIDE:
+                self._edge_cancel_buy(norm, pending, datetime.now())   # its own 10 s spacing
+            else:
+                self._cancel_for_stop(norm, pending, f"매도({reason}) 전", market=True)
+        for t in [pending, *legs]:                # (agy P0) and never ordered again: the symbol is being sold
+            t["reprice_pending"] = False
+            t["reprice_attempt"] = max(int(t.get("reprice_attempt", 0) or 0), int(BUY_ORDER_REPRICE_MAX_ATTEMPTS))
+        if known and all(t.get("cancel_inflight") for t in known):
+            pending.setdefault("sell_wait_accepted", mono)
+        accepted = pending.get("sell_wait_accepted")
+        wait, closed = bool(known), False
+        if known and mono - (first if accepted is None else accepted) >= self.SELL_AFTER_BUY_CANCEL_SECONDS:   # (agy P2) refused too
+            open_ = self._open_orders_at_broker()
+            closed = open_ is not None and (norm, "buy") not in open_
+            seen = any((t.get("status_seen") or (-1e9, False))[1] and mono - t["status_seen"][0] <= 60.0 for t in known)
+            wait = not closed and (open_ is not None or seen)
+            if wait:                              # the cancel was taken but the order is still there: once more
+                pending.pop("sell_wait_accepted", None)
+                for t in known:
+                    t["cancel_inflight"] = False
+        if wait and mono - first >= self.SELL_WAIT_MAX_SECONDS:
+            wait = False
+        if wait:
+            pending.pop("next_status_poll_at", None)
+            _edge_note(self, norm, "sell_wait_buy", f"  [SELL WAIT   ] {_sym_label(norm)} | 매수 잔량 취소 확인 뒤 매도 | reason={reason}", 10.0)
+            return True
+        if known:                                 # its end was not read from its own row: followed until it is, on disk now
+            self._keep_stray_buys(norm, pending, known)
+            self._persist_quiet()
+            try:
+                self.sync_positions_from_account(force=True)      # the shares it filled so far
+            except Exception as exc:
+                log(f"  [WARN        ] {_sym_label(norm)} | 계좌 재조회 오류: {exc}")
+        pos = self.positions.get(norm)
+        log(f"  [SELL WAIT   ] {_sym_label(norm)} | " + ("매수 잔량 종결 확인" if closed else "매수 주문 상태를 확인할 수 없음 (주문은 계속 추적)")
+            + f" - 보유 수량으로 매수를 확정하고 매도 | reason={reason}")
+        if self.pending_orders.get(norm) is not pending:
+            pass                                  # the account sync confirmed it already
+        elif pos is not None:
+            self._confirm_pending_buy(norm, pending, pos, None)
+        else:
+            self.pending_orders.pop(norm, None)
+        return False
+
+    def _cancel_for_stop(self, code: str, pending: dict, why: str = "종료 전", market: bool = False) -> None:
         """A1: cancel request for a bot order (the existing cancel flags: confirmed -> closed without a resubmit).
         why: the reason in the log ([2026-12-21] also used when the user takes a symbol over)"""
         targets = [leg for leg in (pending.get("legs") or []) if not leg.get("done")] if pending.get("legs") else [pending]
         for t in targets:
             order_no, org_no = str(t.get("order_no") or ""), str(t.get("order_org_no") or "")
             t["reprice_pending"] = False
-            if not order_no or not org_no or t.get("is_market_order"):
+            if t.get("cancel_inflight") and market:
+                continue
+            if not order_no or not org_no or (t.get("is_market_order") and not market):
                 continue                      # no identifiers (submission unknown) / market: left to the status check and A2
             try:
                 res = dsf.order_rvsecncl(
@@ -6749,17 +7156,15 @@ class TradingAPI:
         orders = df_orders.copy()
         if "pdno" in orders.columns:
             orders = orders[orders["pdno"].astype(str).str.zfill(6) == code]
-        if getattr(self, "stopping", False) and (not order_no or "odno" not in orders.columns):
-            return None                           # [2026-11-25] stop settling: no order number -> not this order's status
-        if order_no and "odno" in orders.columns:
-            matched = orders[orders["odno"].astype(str).str.strip() == order_no]
-            if getattr(self, "stopping", False):
-                # [2026-11-25] stop settling (A1, Codex review): only the row of this very order (leading zeros ignored)
-                matched = orders[orders["odno"].astype(str).str.strip().str.lstrip("0") == str(order_no).strip().lstrip("0")]
-                if matched.empty:
-                    return None
-            if not matched.empty:
-                orders = matched
+        # [2026-12-30] (Codex P0) always, not only while stopping: the row of this very order and side - the symbol's latest row
+        # instead (an earlier order of the day) closed a pending order that was still open
+        want_no = str(order_no or "").strip().lstrip("0")
+        if not want_no or "odno" not in orders.columns:
+            return None
+        orders = orders[orders["odno"].astype(str).str.strip().str.lstrip("0") == want_no]
+        if "sll_buy_dvsn_cd" not in orders.columns:   # (re-review P2) a row whose side is not known proves nothing
+            return None
+        orders = orders[orders["sll_buy_dvsn_cd"].astype(str).str.strip().str.zfill(2) == self._pending_side_to_ccld_code(side)]
         if orders.empty:
             return None
 
@@ -6769,8 +7174,8 @@ class TradingAPI:
 
         row = orders.iloc[-1].to_dict()
         order_qty = self._to_int(row.get("ord_qty"), 0)
-        if getattr(self, "stopping", False) and order_qty <= 0:
-            return None                           # [2026-11-25] stop settling: a row without its order quantity proves nothing
+        if order_qty <= 0:
+            return None                           # [2026-11-25] (always since 12-30) a row without its order quantity proves nothing
         filled_qty = self._to_int(row.get("tot_ccld_qty"), 0)
         remaining_qty = self._to_int(row.get("rmn_qty"), max(0, order_qty - filled_qty))
         rejected_qty = self._to_int(row.get("rjct_qty"), 0)
@@ -6799,6 +7204,7 @@ class TradingAPI:
         requested_qty = int(pending.get("quantity", 0))
         filled_qty = int(status.get("filled_qty", 0)) if status else int(pos.get("quantity", 0))
         avg_price = float(status.get("avg_price", 0.0)) if status else 0.0
+        ((self.live_state or {}).get("sold_caps") or {}).pop(str(code).zfill(6), None)   # [2026-12-30] new shares of the bot's own
         fill_price = avg_price if avg_price > 0 else float(pos.get("buy_price") or pos.get("current_price") or pending.get("requested_price", 0.0))
 
         if bool(pending.get("pyramid")):
@@ -6806,6 +7212,8 @@ class TradingAPI:
             # 그대로 두고, 브로커 계좌의 실제 가중평균 단가·수량(sync)만 신뢰해서 반영한다.
             # (직접 가중평균을 계산하면 sync 타이밍에 따라 이중계산될 위험이 있어 회피)
             add_qty = filled_qty if filled_qty > 0 else requested_qty
+            if status is None and "pre_buy_qty" in pending:       # [2026-12-30] (agy P2) the account count holds the old shares too
+                add_qty = max(0, int(pos.get("quantity", 0) or 0) - int(pending["pre_buy_qty"] or 0))
             pos["entry_quantity"] = int(pos.get("entry_quantity", 0) or 0) + add_qty
             self.sync_positions_from_account(force=True)
             pos = self.positions.get(code) or pos
@@ -6906,6 +7314,17 @@ class TradingAPI:
             est_costs = (fill_price * filled_qty * (V2_COMMISSION_PCT + V2_SELL_TAX_PCT)
                          + buy_price * filled_qty * V2_COMMISSION_PCT) / 100.0
             self.live_state["realized_pnl_krw"] = float(self.live_state.get("realized_pnl_krw", 0.0) or 0.0) + profit_amount - est_costs
+            if str(pending.get("strategy", "")) in r023.SIDE and self.live_state.get("realized_side_krw") is not None:
+                self.live_state["realized_side_krw"] = float(self.live_state["realized_side_krw"]) + profit_amount - est_costs
+            _entry = pending.get("buy_time")
+            if str(pending.get("strategy", "")) in r023.SIDE and getattr(self, "_fills", None) is not None:
+                _entry = pending.get("entry_at") or r023.edge_entry_at(self._fills, str(code).zfill(6)) or _entry
+            _n = r043.note_sell(self.live_state.setdefault("loss_streak", {}), str(code).zfill(6), profit_amount - est_costs, event_time,
+                                entry=str(_entry or ""))
+            if _n:
+                log(f"  [RISK GUARD  ] {_sym_label(code)} | 손실 매도 {_n}회 연속")
+        elif filled_qty > 0:
+            self.live_state["realized_unknown"] = True   # [2026-12-30] a sale without its price: the day's loss is not known
         # [2026-11-04] 재진입 한도용 포지션 순실현손익(분할매도 합산) - 봇이 산(reentry_state에 있는) 종목만 기록
         _re_st = (self.live_state.get("reentry") or {}).get(str(code).zfill(6))
         if isinstance(_re_st, dict) and str(pending.get("strategy", "")) not in r023.SIDE:   # [2026-11-25] not for Edge AI live sells
@@ -6923,12 +7342,58 @@ class TradingAPI:
             self.positions.pop(code, None)
             (self.live_state.get("positions_meta") or {}).pop(str(code).zfill(6), None)
             traded = self.live_state.setdefault("traded_today", set())
-            traded.discard(str(code).zfill(6))
+            if str(code).zfill(6) not in (self.live_state.get("stray_buys") or {}):   # (agy P0) its open buy can still fill
+                traded.discard(str(code).zfill(6))
+        elif (str(pending.get("strategy", "")) not in r023.SIDE
+              or _side_sell_scope(str(pending.get("strategy", ""))) == "all"):   # (agy P1) that scope sells by the account's count
+            self._settle_part_sell(code, int(remaining_qty))
         self.persist_live_state()
         self.pending_orders.pop(str(code).zfill(6), None)
 
+    def _settle_part_sell(self, code: str, remaining_qty: int) -> None:
+        """[2026-12-30] (agy P0) a part sale is done: the holding and the bot's share are read now, not at the next 90 s sync. The old
+        count looked like new shares to the adaptive engine after 30 s (r027 _sync rebase) - its first take-profit was sold again."""
+        # (Codex P0) and no later sync brings the old count back: a ceiling until the account shows the sale (_apply_sold_caps)
+        norm = str(code).zfill(6)
+        before = (getattr(self, "_acct_today", None) or {}).get(norm, (None, None))[0]
+        cap = {"qty": int(remaining_qty), "at": datetime.now().isoformat(timespec="seconds"), "buys": None}
+        self.live_state.setdefault("sold_caps", {})[norm] = cap
+        try:
+            self._refresh_bot_fills(datetime.now(), force=True)   # (agy P1) first: the sync's view of the bot's share reads it
+            self.sync_positions_from_account(force=True)
+        except Exception as exc:
+            log(f"  [WARN        ] {_sym_label(code)} | 부분 매도 뒤 계좌 재조회 오류: {exc}")
+        # (agy P2) counted from this read on: an earlier buy the last answer did not have yet is no new one
+        after = (getattr(self, "_acct_today", None) or {}).get(norm, (None, None))[0]
+        cap["buys"] = max([b for b in (before, after) if b is not None], default=None)
+        self._apply_sold_caps(self.positions, getattr(self, "_acct_today", None) or {})
+
+    SOLD_CAP_SECONDS = 300.0
+
+    def _apply_sold_caps(self, positions: dict, acct_today: dict) -> None:
+        """[2026-12-30] (Codex P0) after a part sale the account answer can lag: the holding is never read above what the confirmed
+        sale left. (re-review P1) One right answer does not end the ceiling (an old one can still follow) and it is kept over a
+        restart: it ends when the account counts a new buy of today, when a buy of the bot is confirmed, or after 300 s."""
+        caps = (self.live_state or {}).get("sold_caps") or {}
+        for norm, cap in list(caps.items()):
+            pos = positions.get(norm)
+            qty = int((pos or {}).get("quantity", 0) or 0)
+            buys = (acct_today.get(norm) or (None, None))[0]
+            try:
+                grown = cap.get("buys") is not None and buys is not None and buys > cap["buys"]
+                age = (datetime.now() - datetime.fromisoformat(str(cap["at"]))).total_seconds()
+                over = grown or not 0 <= age <= self.SOLD_CAP_SECONDS
+                left = max(0, int(cap["qty"]))
+            except (KeyError, TypeError, ValueError):
+                over, left = True, 0
+            if over:
+                caps.pop(norm, None)
+            elif pos is not None and qty > left:
+                pos["quantity"] = left
+
     def refresh_pending_orders(self, now: datetime) -> None:
         self._mark_bot_order_windows()  # [2026-11-13] 체결 확인으로 pending 이 사라지기 전에 봇 주문 종목을 표시(r023 장부)
+        self._check_stray_buys(now)
         if not self.pending_orders:
             return
         if self._last_pending_poll_at is not None:
@@ -6991,6 +7456,7 @@ class TradingAPI:
                 pending["status_fail_count"] = 0
                 pending.pop("next_status_poll_at", None)
                 pending["last_filled_qty"] = int(status.get("filled_qty", 0) or 0)   # [2026-11-25] A2 hold size
+                pending["status_seen"] = (time.monotonic(), _status_open(status))
             if status is None and getattr(self, "stopping", False):
                 continue                          # [2026-11-25] stop settling: no confirm from account quantities alone
 
@@ -7041,8 +7507,11 @@ class TradingAPI:
                     # settle_edge_pending_by_ledger) - never by the account quantity alone (the order may still be open).
                     # (its time limit is checked at the top of the loop, with or without a status)
                     continue
+                if status is None and "pre_buy_qty" in pending and int((pos or {}).get("quantity", 0) or 0) < (
+                        int(pending["pre_buy_qty"]) + int(pending.get("quantity", 0) or 0)):
+                    continue                      # [2026-12-30] (Codex P0) no row of this order, the account does not show all of it
                 if pos is not None and pos.get("quantity", 0) > 0:
-                    if status and int(status.get("remaining_qty", 0)) > 0:
+                    if status and int(status.get("remaining_qty", 0)) > 0 and str(status.get("cancel_yn", "")) != "Y":
                         # [2026-11-04 Codex #15] 부분체결 잔량이 PARTIAL_BUY_CANCEL_AFTER_SECONDS 이상 남아 있으면 취소
                         _sub_at = pending.get("submitted_at")
                         # [2026-11-25] Edge AI live: its own time limit, checked at the top of the loop (_edge_cancel_buy)
@@ -7170,7 +7639,19 @@ class TradingAPI:
                     continue
             # [2026-11-25] Edge AI live: an edge sell is closed by its own order row or the fill ledger only - a lower account
             # quantity can be a sale by hand while the edge sell is still open (a second sell would follow)
-            if current_qty <= expected_remaining_qty and pending.get("strategy") not in r023.SIDE:
+            _open = status is not None and int(status.get("remaining_qty", 0)) > 0 and str(status.get("cancel_yn", "")) != "Y"
+            if current_qty <= expected_remaining_qty and pending.get("strategy") not in r023.SIDE and not _open:
+                if status is None:
+                    # [2026-12-30] (re-review P0) no row of this order: fewer shares alone can be a sale by hand while it is open
+                    ended, status = self._sell_ended_elsewhere(code, pending, now)
+                    if not ended:
+                        continue
+                    if status is not None and int(status["filled_qty"]) <= 0:
+                        log(f"  [SELL NOFILL ] {_sym_label(code)} | 체결 장부: 체결 없이 종결 | order_no={pending.get('order_no', '')}")
+                        self.pending_orders.pop(code, None)
+                        continue
+                    if status is not None:
+                        current_qty = max(0, pre_submit_qty - int(status["filled_qty"]))
                 self._confirm_pending_sell(code, pending, status, current_qty)
                 continue
 
@@ -7190,6 +7671,8 @@ class TradingAPI:
                         "sell_closed_without_fill",
                     )
                     self.pending_orders.pop(code, None)
+                    if pending.get("strategy") in r023.SIDE:
+                        _exit_failed(self, str(code).zfill(6))   # [2026-12-30] (Codex P1) taken, then closed unfilled: tried again
                     continue
 
                 # [2026-10-06] NXT 매도 지정가(ask)가 체결 0주로 오래 걸려 있으면 취소 후 bid로 재주문.
@@ -7211,6 +7694,33 @@ class TradingAPI:
                     f"| remaining={int(status.get('remaining_qty', 0))} | current_qty={current_qty} | reason={pending.get('reason', 'UNKNOWN')}",
                     f"sell_pending:{int(status.get('filled_qty', 0))}:{int(status.get('remaining_qty', 0))}:{current_qty}",
                 )
+
+    SELL_GONE_SECONDS = 60.0
+
+    def _sell_ended_elsewhere(self, code: str, pending: dict, now: datetime) -> tuple[bool, dict | None]:
+        """[2026-12-30] (is this sell order closed, its fills when known) without its status row: the fill ledger's own entry of the
+        order number. (agy P1) The broker's list of open orders says only that it is not open, not what it sold: it counts after the
+        order was missing there for SELL_GONE_SECONDS, and the day's result is then not known (r043). Else = it stays tracked."""
+        st, no = getattr(self, "_fills", None), str(pending.get("order_no", "") or "").strip()
+        if st is not None and no:
+            self._refresh_bot_fills(now)          # its own 10 s spacing
+            sub = pending.get("submitted_at")
+            key = r023.fill_key((sub if isinstance(sub, datetime) else now).strftime("%Y%m%d"), no)
+            if ((st.get("registry") or {}).get(key) or {}).get("terminal"):
+                filled = int((st.get("applied") or {}).get(key, 0) or 0)
+                amt = float(((st.get("applied_amt") or {}).get(key) or [0.0, 0])[0] or 0.0)
+                return True, {"filled_qty": filled, "avg_price": amt / filled if filled > 0 and amt > 0 else 0.0}
+        open_ = self._open_orders_at_broker()
+        if open_ is None:
+            return False, None
+        if (str(code).zfill(6), "sell") in open_:
+            pending.pop("gone_since", None)
+            return False, None
+        if time.monotonic() - pending.setdefault("gone_since", time.monotonic()) < self.SELL_GONE_SECONDS:
+            return False, None
+        self.live_state["realized_unknown"] = True
+        log(f"  [RISK GUARD  ] {_sym_label(code)} | 매도 체결 내역을 확인할 수 없음 (order_no={no}) - 오늘 실전 신규 매수 중단")
+        return True, None
 
     def get_affordable_buy_qty(self, code: str, price: float, now: datetime, nxt_tradeable: bool) -> int:
         price_krw = max(1, int(round(price)))
@@ -7301,6 +7811,7 @@ class TradingAPI:
                 continue  # 다음 폴링에서 재시도
 
             leg["last_status"] = status
+            leg["status_seen"] = (time.monotonic(), _status_open(status))
             filled_qty = int(status.get("filled_qty", 0))
             remaining_qty = int(status.get("remaining_qty", 0))
             rejected_qty = int(status.get("rejected_qty", 0))
@@ -7373,8 +7884,8 @@ class TradingAPI:
         if not all(leg.get("done") for leg in legs):
             return
 
-        total_requested = sum(int(leg.get("quantity", 0)) for leg in legs)
-        total_filled = sum(int((leg.get("last_status") or {}).get("filled_qty", 0)) for leg in legs)
+        total_requested = sum(int(leg.get("ordered_total", leg.get("quantity", 0)) or 0) for leg in legs)
+        total_filled = sum(_leg_fill(leg)[0] for leg in legs)
         norm_code = str(code).zfill(6)
 
         if total_filled <= 0:
@@ -7391,11 +7902,7 @@ class TradingAPI:
         if pos is None:
             return  # 계좌 동기화 반영 전 - 다음 폴링에서 재시도
 
-        fill_amount = sum(
-            int((leg.get("last_status") or {}).get("filled_qty", 0))
-            * float((leg.get("last_status") or {}).get("avg_price", 0.0) or leg.get("requested_price", 0.0))
-            for leg in legs
-        )
+        fill_amount = sum(_leg_fill(leg)[1] for leg in legs)
         avg_price = fill_amount / total_filled if total_filled > 0 else 0.0
         pending["quantity"] = total_requested
         self._confirm_pending_buy(code, pending, pos, {"filled_qty": total_filled, "avg_price": avg_price})
@@ -7434,6 +7941,10 @@ class TradingAPI:
                     f"| 추격 포기, 취소만 진행"
                 )
                 give_up = True
+
+        if _under_floor(leg, candidate):   # [2026-12-30] (Codex P0 / P1) the order price keeps the judged MA5
+            log(f"  [BUY RP ABAND] {_sym_label(code)} | leg={leg.get('role')} | 호가 {candidate:,.0f} < MA5 {float(leg['min_price']):,.1f} (하락 추세) | 취소만 진행")
+            give_up = True
 
         if is_final_attempt and exchange != "NXT":
             next_price_mode = "market"
@@ -7481,7 +7992,14 @@ class TradingAPI:
         전체를 정리하지 않고 이 leg만 done 처리한다(다른 leg는 독립적으로 계속 진행)."""
         norm_code = str(code).zfill(6)
         price_mode = str(leg.get("reprice_next_mode", "bid"))
-        qty = int(leg.get("quantity", 0))
+        # [2026-12-30] (Codex P0) shares filled between the cancel request and its end are kept and not ordered again
+        order_total = int(leg.get("quantity", 0))
+        filled_now = int((leg.get("last_status") or {}).get("filled_qty", 0) or 0)
+        qty = order_total - filled_now
+        if qty <= 0:
+            log(f"  [BUY RP DONE ] {_sym_label(code)} | leg={leg.get('role')} | 취소 전에 모두 체결 - 재주문 없음")
+            leg["done"] = True
+            return
         exchange = str(leg.get("exchange", "KRX"))
         market_div = "NX" if exchange == "NXT" else "J"
         reference_price = float(leg.get("entry_reference_price") or 0.0)
@@ -7496,6 +8014,11 @@ class TradingAPI:
 
         if price_mode == "market" and exchange != "NXT":
             ord_dvsn, ord_unpr, price_for_log = "01", "0", None
+            # [2026-12-30] a market order is checked at the best ask it will meet (floor and money); no ask = not now
+            candidate_floor = _fetch_bid_ask_price(norm_code, market_div)[1]
+            if not candidate_floor or candidate_floor <= 0:
+                log(f"  [BUY RP SKIP ] {_sym_label(code)} | 매도호가 조회 실패 - 다음 폴링에서 재시도")
+                return
         else:
             bid_price, ask_price = _fetch_bid_ask_price(norm_code, market_div)
             candidate = ask_price if price_mode == "ask" else bid_price
@@ -7504,7 +8027,19 @@ class TradingAPI:
                 log(f"  [BUY RP SKIP ] {_sym_label(code)} | leg={leg.get('role')} | 호가 조회 실패 - 다음 폴링에서 재시도")
                 return  # leg 그대로 유지(reprice_pending=True) -> 다음 폴링에서 재시도
             ord_dvsn, ord_unpr, price_for_log = "00", str(int(round(candidate))), candidate
+            candidate_floor = candidate
 
+        if _under_floor(leg, candidate_floor):
+            log(f"  [BUY RP ABORT] {_sym_label(code)} | leg={leg.get('role')} | 재주문가 {candidate_floor or 0:,.0f} < MA5 "
+                f"{float(leg['min_price']):,.1f} (하락 추세) - 포기")
+            leg["done"] = True
+            return
+        _no = self._resubmit_refused(code, self.pending_orders.get(norm_code) or leg, now, qty, candidate_floor, nxt_tradeable)
+        if _no:
+            log(f"  [BUY RP ABORT] {_sym_label(code)} | leg={leg.get('role')} | 재주문 안 함 | {_no}")
+            leg["done"] = True
+            return
+        done_qty, done_amt = _leg_fill(leg)
         order_result = self._submit_buy_order_cash(code, qty, ord_dvsn, ord_unpr, exchange, price_for_log or 0.0)
         if order_result is None or not _order_succeeded(order_result):
             detail = _extract_order_error_detail(order_result) if order_result is not None else "SUBMIT_EXCEPTION"
@@ -7513,7 +8048,13 @@ class TradingAPI:
             return
 
         new_price = float(_extract_order_price(order_result) or price_for_log or reference_price)
+        _pend = self.pending_orders.get(norm_code)
+        if _pend and _pend.get("reserved_krw"):   # (agy P2) a dearer re-order takes more of the money limit
+            _pend["reserved_krw"] = float(_pend["reserved_krw"]) + qty * max(
+                0.0, max(new_price, float(candidate_floor)) - float(leg.get("requested_price", 0.0) or 0.0))
+        leg.setdefault("ordered_total", order_total)
         leg.update({
+            "done_qty": done_qty, "done_amt": done_amt,
             "quantity": qty,
             "submitted_at": now,
             "requested_price": new_price,
@@ -7605,6 +8146,10 @@ class TradingAPI:
                 )
                 give_up = True
 
+        if _under_floor(pending, candidate):   # [2026-12-30] (Codex P0 / P1) the order price keeps the judged MA5
+            log(f"  [BUY RP ABAND] {_sym_label(code)} | 호가 {candidate:,.0f} < MA5 {float(pending['min_price']):,.1f} (하락 추세) | 취소만 진행")
+            give_up = True
+
         if is_final_attempt and exchange != "NXT":
             next_price_mode = "market"
         else:
@@ -7672,6 +8217,11 @@ class TradingAPI:
 
         if price_mode == "market" and exchange != "NXT":
             ord_dvsn, ord_unpr, price_for_log = "01", "0", None
+            # [2026-12-30] a market order is checked at the best ask it will meet (floor and money); no ask = not now
+            candidate_floor = _fetch_bid_ask_price(norm_code, market_div)[1]
+            if not candidate_floor or candidate_floor <= 0:
+                log(f"  [BUY RP SKIP ] {_sym_label(code)} | 매도호가 조회 실패 - 다음 폴링에서 재시도")
+                return
         else:
             bid_price, ask_price = _fetch_bid_ask_price(norm_code, market_div)
             candidate = ask_price if price_mode == "ask" else bid_price
@@ -7680,7 +8230,19 @@ class TradingAPI:
                 log(f"  [BUY RP SKIP ] {_sym_label(code)} | 호가 조회 실패 - 다음 폴링에서 재시도")
                 return  # pending 그대로 유지(reprice_pending=True) -> 다음 폴링에서 재시도
             ord_dvsn, ord_unpr, price_for_log = "00", str(int(round(candidate))), candidate
+            candidate_floor = candidate
 
+        if _under_floor(pending, candidate_floor):
+            log(f"  [BUY RP ABORT] {_sym_label(code)} | 재주문가 {candidate_floor:,.0f} < MA5 {float(pending['min_price']):,.1f} (하락 추세) - 포기")
+            self.buy_inflight_codes.discard(norm_code)
+            self.pending_orders.pop(norm_code, None)
+            return
+        _no = self._resubmit_refused(code, pending, now, qty, candidate_floor, nxt_tradeable)
+        if _no:
+            log(f"  [BUY RP ABORT] {_sym_label(code)} | 재주문 안 함 | {_no}")
+            self.buy_inflight_codes.discard(norm_code)
+            self.pending_orders.pop(norm_code, None)
+            return
         if self.dry_run:
             log(f"DRY_RUN BUY REPRICE | {code} | qty={qty} | mode={price_mode} | price={price_for_log or 0:,.0f}")
             order_result = {
@@ -7715,6 +8277,7 @@ class TradingAPI:
 
         pending.update({
             "quantity": qty,
+            "reserved_krw": qty * max(float(new_price or 0.0), float(candidate_floor)),
             "submitted_at": now,
             "requested_price": float(new_price or 0.0),
             "order_no": new_order_no,
@@ -8026,6 +8589,9 @@ class TradingAPI:
         if not pyramid and self.has_buy_exposure(norm_code):
             log(f"  [BUY SKIP    ] {_sym_label(code)} | BUY_EXPOSURE_ACTIVE")
             return False
+        if norm_code in ((self.live_state or {}).get("stray_buys") or {}):   # [2026-12-30] an old buy of it may still be open
+            log(f"  [BUY SKIP    ] {_sym_label(code)} | STRAY_BUY_OPEN (끝나지 않은 이전 매수 확인 중)")
+            return False
         if qty <= 0 or self._in_cooldown(norm_code, now) or self.has_pending_order(norm_code):
             return False
 
@@ -8039,13 +8605,34 @@ class TradingAPI:
         if order_spec is None:
             return False
 
+        if self._risk_refused(norm_code, code, now, qty * float(price), strategy, pyramid):
+            return False                          # [2026-12-30] every method's real buy passes here (a flow wait's end too)
+
         exchange = order_spec["exchange"]
         market_div = "NX" if exchange == "NXT" else "J"
         _lim_s = None                               # [2026-12-03] a VWAP limit entry's own wait (seconds) before the rest is cancelled
         bid_price, ask_price = _fetch_bid_ask_price(norm_code, market_div)
         limit_price = int(round(bid_price)) if (bid_price and bid_price > 0) else int(round(price))
         cross_price = int(round(ask_price)) if (ask_price and ask_price > 0) else limit_price
+        if not edge and not self.dry_run:         # [2026-12-30] (review) a rule buy: no ask = no order (its market part had no price)
+            if not (ask_price and ask_price > 0 and bid_price and 0 < bid_price <= ask_price):   # (re-review P0) both sides, in order
+                log(f"  [BUY SKIP    ] {_sym_label(code)} | 매수 안 함 | 호가 확인 안 됨 (매수1 {bid_price or 0:,.0f} / 매도1 {ask_price or 0:,.0f})")
+                return False
+            # the market part fills at the ask or above: the money limit holds there (+ the reprice chase limit)
+            qty = min(int(qty), int(float(MAX_ORDER_AMOUNT_KRW) // max(1.0, cross_price * (1 + BUY_ORDER_REPRICE_MAX_CHASE_PCT / 100.0))))
+            if qty <= 0:
+                log(f"  [BUY SKIP    ] {_sym_label(code)} | 매수 안 함 | 1주 가격 {cross_price:,} > 1회 한도 {float(MAX_ORDER_AMOUNT_KRW):,.0f}")
+                return False
+            if min_price is not None and not (limit_price >= float(min_price)):   # (Codex P0) the part resting at the best bid
+                log(f"  [BUY SKIP    ] {_sym_label(code)} | 매수 안 함 | 매수1호가 {limit_price:,} < MA5 {float(min_price):,.1f} (하락 추세)")
+                return False
+        # [2026-12-30] (Codex / agy P2) VWAP / VRM / rule entry: the best ask now, not the signal price, must still be at / over the
+        # judged MA5 (no ask: the bid / signal price)
+        if min_price is not None and not (cross_price >= float(min_price)):
+            log(f"{_sp.tag if edge else '  [BUY SKIP    ]'} {_sym_label(code)} | 매수 안 함 | 주문 직전 매도1호가 {cross_price:,} < MA5 {float(min_price):,.1f} (하락 추세)")
+            return False
 
+        _reserved = qty * float(cross_price) * (1.0 if edge else 1 + BUY_ORDER_REPRICE_MAX_CHASE_PCT / 100.0)
         # [2026-09-18] 신규 진입(비-피라미딩) 매수를 시장가 leg(즉시체결)+매수1호가
         # 지정가 leg(추격재주문)로 분할한다 - 183300 코미코 사례(지정가 전량이 급등을
         # 못 따라가 체결까지 61초)처럼 느린 체결을 완화(r001/r003 Update log 2026-09-18
@@ -8064,10 +8651,6 @@ class TradingAPI:
             if not (ask_price and ask_price > 0):
                 log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 매도1호가 없음")
                 return False
-            # [2026-12-30] (Codex P2) VWAP trend entry: the best ask now, not the signal price, must still be at / over the judged MA5
-            if min_price is not None and not (float(ask_price) >= float(min_price)):
-                log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 주문 직전 매도1호가 {float(ask_price):,.0f} < MA5 {float(min_price):,.1f} (하락 추세)")
-                return False
             # [2026-12-03] (user decision) VWAP limit entry: the signal price - r001 VWAP_ENTRY_LIMIT_OFFSET_PCT (tick-floored),
             # resting VWAP_ENTRY_LIMIT_WAIT_MIN minutes; the best ask when that is already lower. 0 = the best ask as before
             # [2026-12-03 Codex] KRX only: an NXT pre-market buy keeps the best ask and the short cancel (its window ends 08:40 and
@@ -8078,6 +8661,10 @@ class TradingAPI:
                     log(f"{_sp.tag} {_sym_label(code)} | 지정가 대기 매수 {int(min(cross_price, _lim_px)):,} "
                         f"(신호가 {float(price):,.0f} 기준 {_lim_px:,.0f}, 매도1호가 {cross_price:,}) | {_lim_s / 60:g}분 뒤 미체결 취소")
                     cross_price = int(min(cross_price, _lim_px))
+            # (Codex P0) and the limit the order really carries: a resting limit under MA5 only fills once the price has fallen there
+            if min_price is not None and not (float(cross_price) >= float(min_price)):
+                log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 주문가 {cross_price:,} < MA5 {float(min_price):,.1f} (하락 추세)")
+                return False
             # the amount limits at the price the order really carries (the smaller of the edge and the general limit)
             qty = min(int(qty), int(min(_sp.order_krw, float(MAX_ORDER_AMOUNT_KRW)) // max(1, cross_price)))
             if qty <= 0:
@@ -8089,6 +8676,9 @@ class TradingAPI:
             if _tick is not None:
                 log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 호가 비용 {_tick[0]:.3f}% >= 상한 {_tick[1]:g}% "
                     f"(주문가 {cross_price:,}, VWAP_LIVE_MAX_TICK_PCT)")
+                return False
+            _reserved = qty * float(cross_price)
+            if self._risk_refused(norm_code, code, now, _reserved, strategy, pyramid):   # [2026-12-30] (re-review P1) the real price
                 return False
             _eday = r023.edge_day(self._fills, now.strftime("%Y%m%d"), strategy)
             _eday["entries"] = int(_eday.get("entries", 0)) + 1     # counted before the order: an unknown answer keeps the slot
@@ -8126,12 +8716,28 @@ class TradingAPI:
             market_qty = max(1, min(market_qty, qty - 1))
             legs_spec = [("market", market_qty), ("limit", qty - market_qty)]
 
+        if not edge and self._risk_refused(norm_code, code, now, _reserved, strategy, pyramid):   # (re-review P1) at the real price
+            return False
         # [2026-12-02 Codex round 4] a rule entry: the buying-power / order-book calls above took time - the entry window is
         # checked on the wall clock once more right before the broker call (the side strategies check their own window above)
         if SYMBOL_OWN_CLOCK and not edge and not pyramid and not is_new_entry_allowed(datetime.now(), nxt_tradeable):
             log(f"  [BUY SKIP    ] {_sym_label(code)} | ENTRY_WINDOW_CLOSED_AT_SUBMIT {datetime.now():%H:%M:%S}")
             return False
         self._mark_buy_inflight(norm_code)
+        _pre_bot = self._bot_held_qty(norm_code)
+        if not pyramid and not self.dry_run:      # [2026-12-30] counted before it is sent: a lost answer is a buy too
+            self.live_state["live_buy_at"] = r043.clean_times([*(self.live_state.get("live_buy_at") or []),
+                                                               now.isoformat(timespec="seconds")])
+            try:                                  # (re-review P1) on disk before the order: a restart right after it knows the buy
+                self.persist_live_state()
+            except Exception as exc:
+                log(f"  [BUY SKIP    ] {_sym_label(code)} | 매수 안 함 | 상태 저장 실패: {exc}")
+                self.live_state["live_buy_at"] = self.live_state["live_buy_at"][:-1]
+                self.buy_inflight_codes.discard(norm_code)
+                if edge:
+                    _eday["entries"] = max(0, int(_eday.get("entries", 0)) - 1)
+                    self._save_fills(now)
+                return False
         legs: list[dict] = []
         _answer_unknown = False
         for role, leg_qty in legs_spec:
@@ -8182,6 +8788,7 @@ class TradingAPI:
                 "reprice_pending": False,
                 "is_market_order": is_market_order,
                 "done": False,
+                **({} if min_price is None else {"min_price": float(min_price)}),
             }
             legs.append(leg)
             detail_suffix = f" | {buy_detail}" if buy_detail else ""
@@ -8211,6 +8818,9 @@ class TradingAPI:
             self.buy_inflight_codes.discard(norm_code)
             # an answer that became an A2 hold (empty / lost) is not a rejection, whatever the wrapper made of it
             _answer_unknown = _answer_unknown or norm_code in (getattr(self, "order_holds", None) or {})
+            if not pyramid and not self.dry_run and not _answer_unknown:
+                self.live_state["live_buy_at"] = (self.live_state.get("live_buy_at") or [])[:-1]
+                self._persist_quiet()
             if edge and not _answer_unknown:        # a definite rejection: nothing at the broker - the entry is free again
                 _eday["entries"] = max(0, int(_eday.get("entries", 0)) - 1)
                 self._save_fills(now)
@@ -8236,6 +8846,9 @@ class TradingAPI:
             "cancel_inflight": False,
             "reprice_pending": False,
             "legs": legs if len(legs) > 1 else None,
+            "pre_buy_qty": int((self.positions.get(norm_code) or {}).get("quantity", 0) or 0),
+            "pre_bot_qty": _pre_bot, "reserved_krw": float(_reserved) * total_qty / max(1, qty),
+            **({} if min_price is None else {"min_price": float(min_price)}),
             **({"strategy": strategy} if strategy else {}),
             **({"cancel_s": float(_lim_s)} if edge and _lim_s else {}),
         }
@@ -8280,8 +8893,11 @@ class TradingAPI:
         # 피라미딩 추가매수 주문이 대기 중이어도(side=buy) 이미 확정 체결된 기존 수량(pos["quantity"])에
         # 대한 매도(익절/손절)는 막지 않는다. 매도는 중복 제출 방지를 위해 대기 중인 매도 주문이
         # 있을 때만(side=sell) 차단한다.
+        # [2026-12-30] 매수 잔량이 열려 있으면 먼저 취소하고 확인한다 (_buy_open_before_sell)
         pending_order = self.pending_orders.get(norm_code)
         if pending_order is not None and pending_order.get("side") != "buy":
+            return False
+        if pending_order is not None and not self.dry_run and self._buy_open_before_sell(norm_code, pending_order, reason):
             return False
 
         order_spec = get_order_spec(now, nxt_tradeable)
@@ -8388,6 +9004,8 @@ class TradingAPI:
             "code_name": code_name,
             "buy_price": _cost,
             "buy_time": pos.get("buy_time"),
+            # (agy P3) the ledger's entry time now: a sale of all shares has taken it off the book when it is confirmed
+            **({"entry_at": r023.edge_entry_at(getattr(self, "_fills", None), norm_code)} if strategy in r023.SIDE else {}),
             "pre_submit_qty": int(pos.get("quantity", qty)),
             # [2026-10-06] NXT 지정가 매도만 미체결 재주문 대상(19:59:58 limit_price 1회 청산은 제외)
             "allow_reprice": (not use_market) and limit_price is None,
@@ -9310,7 +9928,8 @@ def _vrm_live_try_buy(api: TradingAPI, vrm_live: dict, vrm_runner, code: str, na
     log(f"  [VRM LIVE    ] {symbol_label} | 매수 신호 {sig.get('bar')} | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
     if api.place_buy_order(code, price, ctx.qty, current_dt, nxt_tradeable, ctx.session,
                            buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy,
-                           deadline=_deadline, guard=_vrm_guard):
+                           deadline=_deadline, guard=_vrm_guard,
+                           **({} if sig.get("trend_ma5") is None else {"min_price": float(sig["trend_ma5"])})):   # [2026-12-30]
         return _done("live_ordered", f"{ctx.qty}주 이하 · 상한 {_sp.order_krw:,.0f}원")
     traded_today.discard(norm)                    # the reservation of _025 is released
     api.live_state["traded_today"] = traded_today
@@ -9401,35 +10020,129 @@ def _poll_side_held(api: TradingAPI, watch_map: dict, nxt_map: dict, every_s: fl
         return 0
     last = api.__dict__.setdefault("_side_managed_at", {})
     mono = time.monotonic()
-    if mono < api.__dict__.get("_side_poll_wait", 0.0):
-        return 0
-    due = sorted((last.get(c, 0.0), c) for c in api.edge_codes()
-                 if (c not in last or mono - last[c] >= every) and not _side_buy_open_stop_only(api, c))
-    if not due:
-        return 0
-    code = due[0][1]
+    codes = list(api.edge_codes())
+    # [2026-12-30] a failed sell: at its retry time, whatever the spacing below
+    code, _retry = _exit_retry_due(api, [c for c in codes if not _side_buy_open_stop_only(api, c)], now)
+    if code is None:
+        if mono < api.__dict__.get("_side_poll_wait", 0.0):
+            return 0
+        due = sorted((last.get(c, 0.0), c) for c in codes
+                     if (c not in last or mono - last[c] >= every) and not _side_buy_open_stop_only(api, c))
+        if not due:
+            return 0
+        code = due[0][1]
     name = watch_map.get(code) or _SYMBOL_NAME_MAP.get(code) or code
     last[code] = mono                             # also when the call fails: never the same symbol at every step
+    judged = False
     try:
-        _edge_live_manage(api, code, name, now, nxt_map[code] if code in nxt_map else is_nxt_tradeable(code),
-                          live_only=True)
+        judged = _edge_live_manage(api, code, name, now, nxt_map[code] if code in nxt_map else is_nxt_tradeable(code),
+                                   live_only=True) is not False
     except Exception as exc:
         log(f"  [EDGE LIVE   ] {_symbol_log_label(code, name)} held poll error: {exc}")
+    _exit_retry_done(api, code, _retry, judged)
     end = time.monotonic()
     if end - mono > 2.0:
-        api.__dict__["_side_poll_wait"] = end + 5.0 * (end - mono)
+        # [2026-12-30] (user: late stops) at most HELD_POLL_REST_SECONDS - a 3 s time-out used to stop every stop check for 15 s
+        api.__dict__["_side_poll_wait"] = end + min(end - mono, every, HELD_POLL_REST_SECONDS)
+    return 1
+
+
+HELD_POLL_REST_SECONDS = 2.0                      # (Codex P1) after a slow answer; every symbol keeps its own spacing anyway
+EXIT_RETRY_SECONDS = 5.0                          # as r027 RETRY_S
+
+
+def _exit_retry_due(api: TradingAPI, codes, now: datetime, managers=None) -> tuple:
+    """[2026-12-30] (code, its retry moment) of a holding whose failed / unfilled sell may be tried again now: the adaptive
+    engine's (r027 retry_at) or, for the side strategies, a refused fixed exit (_exit_failed). (None, None) = none. The moment is
+    used up by _exit_retry_done, after the look really judged the holding."""
+    seen = api.__dict__.setdefault("_exit_retry_seen", {})
+    wait = api.__dict__.setdefault("_exit_retry_wait", {})
+    side = managers is None
+    fns = [getattr(m, "retry_at", None) for m in ((getattr(api, "_side_exit_mgrs", None) or {}).values() if side else managers)]
+    if side:
+        fns.append(api.__dict__.setdefault("_exit_retry_at", {}).get)
+    for fn in fns:
+        if not callable(fn):
+            continue
+        for c in codes:
+            at = fn(c)
+            if at is not None and at <= now and at not in seen.get(c, ()) and not (c in wait and now < wait[c]):
+                return c, at
+    return None, None
+
+
+def _exit_retry_done(api: TradingAPI, code: str, at, judged: bool) -> None:
+    """(Codex P1) the retry is used up only by a real judgement; no quote / an error: again after EXIT_RETRY_SECONDS"""
+    if at is None:
+        return
+    if judged:
+        api.__dict__.setdefault("_exit_retry_seen", {})[code] = (api.__dict__["_exit_retry_seen"].get(code, ()) + (at,))[-4:]
+        api.__dict__.setdefault("_exit_retry_wait", {}).pop(code, None)
+    else:
+        api.__dict__.setdefault("_exit_retry_wait", {})[code] = datetime.now() + timedelta(seconds=EXIT_RETRY_SECONDS)
+
+
+def _exit_failed(api: TradingAPI, norm: str) -> None:
+    """(Codex P1) a side strategy's fixed exit (SL / TP / time / net stop) that was certainly not sent: tried again after
+    EXIT_RETRY_SECONDS. An order that is out or unknown (pending / order hold) is followed elsewhere, never repeated."""
+    if not api.has_pending_order(norm):
+        api.__dict__.setdefault("_exit_retry_at", {})[norm] = datetime.now() + timedelta(seconds=EXIT_RETRY_SECONDS)
+
+
+def _exit_retry_waits(api: TradingAPI, norm: str) -> bool:
+    """[2026-12-30] (Codex P1) a fixed exit just failed: not again before its retry time, on the turn's path either"""
+    at = api.__dict__.get("_exit_retry_at", {}).get(norm)
+    return at is not None and datetime.now() < at
+
+
+def _poll_rule_held(api: TradingAPI, mgr, eligible, judge, every_s: float | None = None) -> int:
+    """[2026-12-30] (user "손절 지연도 수정해줘") as _poll_side_held, for the rule trade's holdings: between two symbols of a turn the
+    one that waited longest gets its exit judgement once RULE_HELD_POLL_SECONDS passed, a failed sell at its retry time. At most one
+    per call. judge = the turn's own sell conditions (r006 evaluate_sell_without_frame, the adaptive engine), so no second exit
+    rule and no second order path. Only with the adaptive engine on (mgr): the other sell modes count their confirmations per turn.
+    Regular session before 15:20 only. Returns 1 when one was judged."""
+    every = float(RULE_HELD_POLL_SECONDS if every_s is None else every_s)
+    if mgr is None or not every > 0 or getattr(api, "stopping", False):
+        return 0
+    now = datetime.now()
+    if not is_regular_session(now) or is_regular_call_auction(now) or now.time() >= REGULAR_FORCE_EXIT:
+        return 0
+    last = api.__dict__.setdefault("_rule_managed_at", {})
+    mono = time.monotonic()
+    held = [c for c, p in list(api.get_open_positions().items()) if int((p or {}).get("quantity", 0) or 0) > 0]
+    code, _retry = _exit_retry_due(api, [c for c in held if eligible(c, now)], now, [mgr])
+    if code is None:
+        if mono < api.__dict__.get("_rule_poll_wait", 0.0):
+            return 0
+        due = sorted((last.get(c, 0.0), c) for c in held if (c not in last or mono - last[c] >= every) and eligible(c, now))
+        if not due:
+            return 0
+        code = due[0][1]
+    last[code] = mono                             # also when the call fails: never the same symbol at every step
+    judged = False
+    try:
+        judged = judge(code, now) is not False
+        if judged:
+            api.note_exit_judged(code)
+    except Exception as exc:
+        log(f"  [SELL        ] {_sym_label(code)} held poll error: {exc}")
+    _exit_retry_done(api, code, _retry, judged)
+    end = time.monotonic()
+    if end - mono > 2.0:
+        api.__dict__["_rule_poll_wait"] = end + min(end - mono, every, HELD_POLL_REST_SECONDS)
     return 1
 
 
 def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_tradeable: bool = False,
-                      live_only: bool = False) -> None:
+                      live_only: bool = False) -> bool | None:
     """[2026-11-25] Everything r003 does with a symbol the edge strategy holds or is buying - the rule paths never see it.
     Exits use the current price only (no watchlist, no 3-minute bars, no "bought today"): stop loss / take profit / time limit
     (r006 edge_exit_values) and the 15:20 close, which is tried every turn until nothing is left. Quantity = the edge book's
     (fills of edge orders), cost = its own average - shares bought by hand on the symbol are never sold here."""
     norm = str(code).zfill(6)
     label = _symbol_log_label(norm, name)
-    api.__dict__.setdefault("_side_managed_at", {})[norm] = time.monotonic()   # [2026-12-29] _poll_side_held
+    _t0 = time.monotonic()
+    api.__dict__.setdefault("_side_managed_at", {})[norm] = _t0   # [2026-12-29] _poll_side_held
     st = getattr(api, "_fills", None)
     if st is None:
         return
@@ -9451,7 +10164,10 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         api._edge_cancel_buy(norm, pending, now)  # no new shares after 15:20: the rest of the buy is cancelled
     if qty_e <= 0:
         api.__dict__.get("_side_exit_latch", {}).pop(norm, None)   # [2026-12-03] nothing held: no kept exit
+        api.__dict__.get("_exit_retry_at", {}).pop(norm, None)
         return
+    _judged_before = api.__dict__.setdefault("_exit_judged_at", {}).get(norm)
+    api.note_exit_judged(norm)                    # [2026-12-30] taken back below when there is no price to judge on
     if pending is not None and pending.get("side") == "sell":
         return                                    # its sell is out: refresh_pending_orders follows it
     if pending is None and api.has_pending_order(norm):
@@ -9480,7 +10196,10 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         log(f"{_sp.tag} {label} | 현재가 조회 오류: {exc}")
     if px is None or px <= 0:
         if live_only:                             # [2026-12-29] _poll_side_held: no judgement on the account's old price
-            return
+            api.__dict__["_exit_judged_at"].pop(norm, None)
+            if _judged_before is not None:
+                api.__dict__["_exit_judged_at"][norm] = _judged_before
+            return False
         px, src = float(pos.get("current_price") or 0.0), "account"
     if live_only and datetime.now().time() >= REGULAR_FORCE_EXIT:
         return                                    # the quote came back after 15:20: the day's close decides
@@ -9488,20 +10207,38 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     priced = px > 0 and avg > 0
     if priced and nxt_px and not is_regular_session(now) and (src != "live" or _LAST_QUOTE_MKT.get(norm) == "J"):
         priced = False
+    if priced and src == "live":
+        api.note_held_price(norm, px)
+    else:                                         # no price just received: the stop was not really judged (r043 late exits)
+        api.__dict__["_exit_judged_at"].pop(norm, None)
+        if _judged_before is not None:
+            api.__dict__["_exit_judged_at"][norm] = _judged_before
     if not priced:
         _edge_note(api, norm, "noprice", f"{_sp.tag} {label} | 가격 미상(현재가 {px:,.0f} / Edge 원가 {avg:,.0f}) - "
                                          f"익절·손절 판정 보류, 시간 상한·당일 청산은 그대로")
     pnl = px / avg - 1.0 if priced else 0.0
     mgr = (getattr(api, "_side_exit_mgrs", None) or {}).get(_sp.key)
     buy_open = pending is not None and pending.get("side") == "buy"
+    if (buy_open and (pending.get("cancel_inflight") or pending.get("sell_wait_first") is not None)   # (agy P1) once begun: to its end
+            and not api._buy_open_before_sell(norm, pending, "매수 잔량 취소")):
+        pending, buy_open = None, False           # (re-review P1) its end cannot be read: the exits go on after the same time limit
+    from r001_define_config import stop_loss_on as _stop_loss_on
+    import r001_define_config as _cfg_ls
+    last_stop = _cfg_ls.last_stop_loss_pct() / 100.0   # [2026-12-30] (review) what stays with the loss stop switched off
+    stop_on = _stop_loss_on(_sp.key)              # [2026-12-30] (user) r001 <M>_STOP_LOSS_ON (VRM shares: VWAP book)
     if mode == "stop_only":
         import r006_sell_conditions as _r006
         net_stop = float(getattr(_r006, "AUTO_SELL_STOP_NET_PCT", 0.02) or 0.02)
-        if priced and _r006.net_pnl_pct(avg, px) <= -net_stop:
+        if not stop_on:
+            net_stop = last_stop
+        if net_stop > 0 and priced and _r006.net_pnl_pct(avg, px) <= -net_stop:
+            if _exit_retry_waits(api, norm):
+                return
             reason = f"{_sp.prefix}_NET_STOP_{net_stop * 100:.1f}PCT"
             log(f"{_sp.tag} {label} | 청산 {reason} | qty={sell_qty} 원가={avg:,.0f} 현재가={px:,.0f}({src})")
-            api.place_sell_order(norm, sell_qty, now, reason, nxt_px, price=px if px > 0 else None,
-                                 code_name=name, strategy=_sp.key, bypass_edge_cap=(scope == "all"))
+            if not api.place_sell_order(norm, sell_qty, now, reason, nxt_px, price=px if px > 0 else None,
+                                        code_name=name, strategy=_sp.key, bypass_edge_cap=(scope == "all")):
+                _exit_failed(api, norm)
         return
 
     if _sp.key == r023.EDGE and mgr is not None and is_regular_session(now):
@@ -9509,6 +10246,8 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         tp, sl, hold = _r006.edge_common_exit_values()
     else:
         tp, sl, hold = _sp.exits()
+    if not stop_on:
+        sl = last_stop
     try:
         held_min = (now - datetime.fromisoformat(r023.edge_entry_at(st, norm))).total_seconds() / 60.0
     except (TypeError, ValueError):
@@ -9529,6 +10268,8 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     latch = api.__dict__.setdefault("_side_exit_latch", {})
     if reason is None and not buy_open and norm in latch:
         reason = latch[norm]
+    if reason is None and mgr is not None and _exit_retry_waits(api, norm):
+        return                                    # [2026-12-30] (re-review P1) one submit time for the fixed and the engine's sells
     if reason is None and mgr is not None and is_regular_session(now) and not buy_open and avg > 0:
         if _sp.key == r023.EDGE:
             try:
@@ -9550,14 +10291,21 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
         if order is not None:
             # [2026-12-29] as below: without it a stop within 3 minutes of the buy (or a part sale) was refused without a log
             lock = api.trade_lock_until.pop(norm, None)
-            ok = api.place_sell_order(norm, int(order.qty), now, order.reason, nxt_px,
-                                      price=px if px > 0 else None, code_name=name, market_order=True,
-                                      strategy=_sp.key, bypass_edge_cap=(scope == "all"))
+            ok = False
+            try:
+                ok = api.place_sell_order(norm, int(order.qty), now, order.reason, nxt_px,
+                                          price=px if px > 0 else None, code_name=name, market_order=True,
+                                          strategy=_sp.key, bypass_edge_cap=(scope == "all"))
+            except Exception as exc:              # [2026-12-30] (agy P2) a failed order: the engine gets its retry time
+                log(f"{_sp.tag} {label} | order error: {type(exc).__name__}: {exc}")
             if not ok and lock is not None:
                 api.trade_lock_until.setdefault(norm, lock)   # no sale: the old lock stays (no earlier buy)
             after = api.get_pending_order(norm) if hasattr(api, "get_pending_order") else None
             unknown = (not ok) and after is not None and str(after.get("side", "")).lower() == "sell"
-            mgr.submitted(order, ok, unknown, now)
+            # [2026-12-30] (agy P1) a failure is dated when it ended: its 5 s start there, not before a slow answer
+            mgr.submitted(order, ok, unknown, now if ok else now + timedelta(seconds=max(0.0, time.monotonic() - _t0)))
+            if not ok:
+                _exit_failed(api, norm)
             if ok and order.kind == "STOP":
                 day = r023.edge_day(st, now.strftime("%Y%m%d"), _sp.key)
                 if norm not in day["sl_codes"]:
@@ -9565,10 +10313,13 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
                 api._save_fills(now)
             return
     if reason is None:
+        if not _exit_retry_waits(api, norm):      # (agy P2) one tick back up does not end the retry time
+            api.__dict__.get("_exit_retry_at", {}).pop(norm, None)
         return
-    if buy_open:
+    if _exit_retry_waits(api, norm):
+        return
+    if buy_open and api._buy_open_before_sell(norm, pending, reason):
         latch.setdefault(norm, reason)
-        api._edge_cancel_buy(norm, pending, now)
         _edge_note(api, norm, "wait_buy", f"{_sp.tag} {label} | 청산 {reason} 대기 - 매수 잔량 취소 확인 뒤 매도", 10.0)
         return
     api.trade_lock_until.pop(norm, None)          # the buy's cooldown never delays an exit
@@ -9576,11 +10327,14 @@ def _edge_live_manage(api: TradingAPI, code: str, name: str, now: datetime, nxt_
     if api.place_sell_order(norm, sell_qty, now, reason, nxt_px, price=px if px > 0 else None, code_name=name,
                             strategy=_sp.key, bypass_edge_cap=(scope == "all")):
         latch.pop(norm, None)
+        api.__dict__.get("_exit_retry_at", {}).pop(norm, None)
         if reason.startswith(f"{_sp.prefix}_SL"):
             day = r023.edge_day(st, now.strftime("%Y%m%d"), _sp.key)
             if norm not in day["sl_codes"]:
                 day["sl_codes"].append(norm)
             api._save_fills(now)
+    else:
+        _exit_failed(api, norm)
 
 
 _EDGE_REJECT_NO_CASH = ("INSUFFICIENT_BUYING_POWER_OR_BUDGET",)                          # [2026-12-03] repeats until cash comes in
@@ -9809,6 +10563,8 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
     if strategy == r023.VWAP:                     # [2026-12-30] (Codex P2) the trend gate still holds at the order
         _min_price, _dl_1m = _vwap_trend_limits(getattr(ctx, "side_eval", None))
         _deadline = _deadline if isinstance(last_bar, tuple) else _dl_1m
+        if _min_price is not None and not isinstance(last_bar, tuple):
+            _guard = _vwap_1m_order_guard(last_bar)   # [2026-12-30] (review) the trend was judged on the newest bar there is
     log(f"{_sp.tag} {symbol_label} | 매수 신호 | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
     if api.place_buy_order(code, price, ctx.qty, current_dt, nxt_tradeable, ctx.session,
                            buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy,
@@ -9848,6 +10604,17 @@ def _vwap_trend_limits(side_eval) -> tuple[float | None, datetime | None]:
         return float(ma5), end.to_pydatetime() + timedelta(seconds=VWAP_TREND_1M_ORDER_SECONDS)
     except Exception:
         return float(ma5), datetime.min
+
+
+def _vwap_1m_order_guard(last_bar):
+    """[2026-12-30] (Copilot P1) a guard for place_buy_order: once a newer 1-minute bar is complete, the judged one no longer says
+    whether the chart falls - no order, the new bar gets its own judgement"""
+    def _guard() -> str | None:
+        newest = pd.Timestamp(_wall_now() - timedelta(seconds=CANDLE_CONFIRM_DELAY_SECONDS)).floor("1min")
+        if newest > pd.Timestamp(last_bar):
+            return f"새 1분봉 {newest:%H:%M} 완성 (판정 봉 {pd.Timestamp(last_bar):%H:%M})"
+        return None
+    return _guard
 
 
 def _vwap_tick_order_guard(norm: str, last_bar: tuple):
@@ -9970,6 +10737,25 @@ def _liq_open_buys(api: TradingAPI, held: set) -> list[tuple[str, dict]]:
             if isinstance(p, dict) and p.get("side") == "buy" and str(c).zfill(6) not in held]
 
 
+def _stray_codes(api: TradingAPI) -> set:
+    """symbols sold while a buy of them may still be open (live_state stray_buys)"""
+    state = getattr(api, "live_state", None)
+    rows = state.get("stray_buys") if isinstance(state, dict) else None
+    return set(rows) if isinstance(rows, dict) else set()
+
+
+def _liq_buy_ended(api: TradingAPI, code: str, pending: dict) -> bool:
+    """[2026-12-30] (re-review P1) the day's close cancels the rest of a rule buy itself (was: only waited for it). True = its end is
+    known / the time limit is over, the shares can be sold now"""
+    if getattr(api, "dry_run", False) or not hasattr(api, "_buy_open_before_sell"):
+        return False
+    try:
+        return api._buy_open_before_sell(str(code).zfill(6), pending, "당일 청산") is False
+    except Exception as exc:
+        log(f"  [REG CLS WAIT] {_sym_label(code)} | 매수 잔량 취소 오류: {exc}")
+        return False
+
+
 def _close_1520_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch_map: dict, state: dict, date_str: str,
                      today_buy_codes: set) -> None:
     """[2026-12-04] one pass of the 15:20 rule close (KRX market order). A holding is settled when it was sold (order accepted),
@@ -9994,10 +10780,14 @@ def _close_1520_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
         return
     state["pass_1520_at"] = current_dt
     settled: set = state.setdefault("settled_1520", set())
+    # (agy P1) a buy that may still fill after its symbol was sold (stray_buys): the close is not over, a late fill is sold too
+    strays = _stray_codes(api)
+    state.setdefault("stray_1520", set()).update(strays)
+    settled -= state["stray_1520"]
     retry: list[str] = []
     positions = list(api.get_open_positions().items())
     for code, pos in positions:
-        if code in settled or code not in watch_map:
+        if code in settled or (code not in watch_map and not MANAGE_POSITIONS_OUTSIDE_WATCHLIST):
             continue
         if getattr(api, "is_edge_symbol", lambda _c: False)(code) is True:
             continue                          # [2026-11-25] Edge AI live: closed (and retried) by _edge_live_manage
@@ -10009,7 +10799,7 @@ def _close_1520_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
             _liq_note(state, f"1520:old:{code}", f"  [REG CLS SKIP] {_sym_label(code)} | NOT_TODAY_BUY_POSITION")
             settled.add(code)
             continue
-        if nxt_trading_for("rule") and nxt_map.get(code, False):   # [2026-12-04] 규칙 매매의 매매 시간
+        if nxt_trading_for("rule") and (nxt_map[code] if code in nxt_map else is_nxt_tradeable(code)):   # [2026-12-04] 규칙 매매의 매매 시간
             # [2026-10-05] NXT 운용 시 NXT 가능 종목은 NXT 청산(AFTERNOON_NXT_FORCE_EXIT)으로 넘긴다.
             # [2026-11-23] 자동매매 시간이 정규장만(ENABLE_NXT_TRADING=False)이면 넘기지 않고 여기서 청산한다.
             _liq_note(state, f"1520:defr:{code}", f"  [REG CLS DEFR] {_sym_label(code)} | NXT_SESSION_CLOSE_AT {AFTERNOON_NXT_FORCE_EXIT:%H:%M:%S}")
@@ -10017,14 +10807,19 @@ def _close_1520_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
             continue
         if api.has_pending_order(code):
             _pending = api.pending_orders.get(str(code).zfill(6)) or {}
-            if _pending.get("side") == "buy":
+            if _pending.get("side") == "buy" and _liq_buy_ended(api, code, _pending):
+                pass                              # [2026-12-30] (re-review P1) its rest is over: sold below
+            elif _pending.get("side") == "buy":
                 # [2026-12-04] a buy still open: the close is tried again (was: skipped for the day)
                 _liq_note(state, f"1520:pbuy:{code}", f"  [REG CLS WAIT] {_sym_label(code)} | pending_buy_order - 다시 시도")
                 retry.append(code)
             else:
                 _liq_note(state, f"1520:psell:{code}", f"  [REG CLS SKIP] {_sym_label(code)} | pending_order_active")
                 settled.add(code)
-            continue
+            if api.has_pending_order(code):
+                if code not in settled and code not in retry:     # (agy P1) an unresolved order beside it: not closed yet
+                    retry.append(code)
+                continue
         price = float(pos.get("current_price") or pos["buy_price"])
         buy_price = float(pos.get("buy_price") or 0)
         if buy_price <= 0 or price <= 0:
@@ -10048,10 +10843,12 @@ def _close_1520_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
     # [Codex] a rule buy still open with no shares yet: wait for it (a fill opens a holding to close)
     held = {c for c, p in positions if int(p.get("quantity", 0) or 0) > 0}
     for code, pend in _liq_open_buys(api, held):
-        if pend.get("strategy") in r023.SIDE or code not in watch_map:
+        if pend.get("strategy") in r023.SIDE or (code not in watch_map and not MANAGE_POSITIONS_OUTSIDE_WATCHLIST):
             continue
+        _liq_buy_ended(api, code, pend)
         _liq_note(state, f"1520:obuy:{code}", f"  [REG CLS WAIT] {_sym_label(code)} | 미체결 매수 (보유 0주) - 체결되면 청산")
         retry.append(code)
+    retry += [c for c in sorted(strays) if c not in retry]
     state["retry_1520"] = retry
     if retry:
         log(f"  [REG CLS RTRY] {len(retry)}종목 청산 다시 시도 ({LIQ_RETRY_1520_SECONDS:.0f}초 뒤, 15:30 까지) | {', '.join(retry)}")
@@ -10073,6 +10870,10 @@ def _close_1959_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
         return
     state["pass_1959_at"] = current_dt
     settled: set = state.setdefault("settled_1959", set())
+    # (agy P1) a buy that may still fill after its symbol was sold (stray_buys): the close is not over, a late fill is sold too
+    strays = _stray_codes(api)
+    state.setdefault("stray_1959", set()).update(strays)
+    settled -= state["stray_1959"]
     retry: list[str] = []
     positions = list(api.get_open_positions().items())
     for code, pos in positions:
@@ -10091,7 +10892,7 @@ def _close_1959_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
                     log(f"  [NXT CLS MISS] {_sym_label(code)} | side close error: {exc}")
                     retry.append(code)
             continue
-        if not rule or code not in watch_map:
+        if not rule or (code not in watch_map and not MANAGE_POSITIONS_OUTSIDE_WATCHLIST):
             continue
         if not nxt_trading_for("rule"):       # [2026-12-04] 규칙 매매 시간 = 정규장만: its holdings were closed at 15:20
             _liq_note(state, f"1959:rnxt:{code}", f"  [NXT CLS SKIP] {_sym_label(code)} | RULE_NXT_OFF (규칙 매매 시간 = 정규장만)")
@@ -10117,7 +10918,8 @@ def _close_1959_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
         if submit_dt.time() >= AFTERNOON_NXT_END:
             log(f"  [NXT CLS MISS] {_sym_label(code)} | DEADLINE_PASSED now={submit_dt:%H:%M:%S.%f}")
             continue
-        if not nxt_map.get(code, False):
+        _nxt_ok = bool(nxt_map[code] if code in nxt_map else is_nxt_tradeable(code))   # (re-review P1) off the watch list: asked
+        if not _nxt_ok:
             _liq_note(state, f"1959:krx:{code}", f"  [NXT CLS HOLD] {_sym_label(code)} | NXT_NOT_TRADABLE")
             settled.add(code)
             continue
@@ -10156,7 +10958,7 @@ def _close_1959_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
             f"src={'live' if live_px else 'account'} qty={int(pos['quantity'])}"
         )
         if api.place_sell_order(
-            code, int(pos["quantity"]), submit_dt, reason, nxt_map.get(code, False),
+            code, int(pos["quantity"]), submit_dt, reason, _nxt_ok,
             price=price, code_name=watch_map.get(code, ""), limit_price=limit_px, deadline=AFTERNOON_NXT_END,
         ):
             settled.add(code)
@@ -10172,9 +10974,11 @@ def _close_1959_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
             api._edge_cancel_buy(code, pend, current_dt)
             _liq_note(state, f"1959:obuy:{code}", f"  [NXT CLS WAIT] {_sym_label(code)} | {_side_spec(side).ko} 미체결 매수 (보유 0주) - 잔량 취소, 체결분은 청산")
             retry.append(code)
-        elif rule and nxt_trading_for("rule") and code in watch_map:
+        elif rule and nxt_trading_for("rule") and (code in watch_map or MANAGE_POSITIONS_OUTSIDE_WATCHLIST):
+            _liq_buy_ended(api, code, pend)
             _liq_note(state, f"1959:obuy:{code}", f"  [NXT CLS WAIT] {_sym_label(code)} | 미체결 매수 (보유 0주) - 체결되면 청산")
             retry.append(code)
+    retry += [c for c in sorted(strays) if c not in retry]
     state["retry_1959"] = retry
     if retry:
         log(f"  [NXT CLS RTRY] {len(retry)}종목 청산 다시 시도 (20:00 전까지) | {', '.join(retry)}")
@@ -10271,6 +11075,11 @@ def _ensure_log_date_for(now: datetime | None = None) -> None:
 
 
 def _log_pending_orders_on_shutdown(api: TradingAPI | None) -> None:
+    with contextlib.suppress(Exception):          # [2026-12-30] (review) there is no stop order at the broker
+        held = [c for c, p in (api.positions if api is not None else {}).items()
+                if int((p or {}).get("quantity", 0) or 0) > 0 and api.bot_quantity(c) > 0]
+        if held:
+            log(f"SHUTDOWN | 봇 보유 {len(held)}종목은 봇이 꺼진 동안 손절되지 않음: {', '.join(_sym_label(c) for c in held)}")
     if api is None or not getattr(api, "pending_orders", None):
         log("SHUTDOWN | no pending orders")
         return
@@ -11060,7 +11869,12 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
         log("  [R003 MODE   ] 규칙 매매 NXT 신규 매수 끔 (RULE_NXT_NEW_ENTRY=False) - NXT 세션은 보유분 매도 / 청산만")
     if int(RULE_BUY_FLOW_WAIT_SECONDS or 0) > 0:
         log(f"  [BUY WAIT    ] 규칙 매수 체결·잔량 대기 켜짐 | 최대 {int(RULE_BUY_FLOW_WAIT_SECONDS)}초, 10초 체결 불균형 >= "
-            f"{float(RULE_BUY_FLOW_OFI10_MIN):g}, 1호가 잔량 >= {float(RULE_BUY_FLOW_L1IMB_MIN):g} (안 되면 대기 끝에 주문)")
+            f"{float(RULE_BUY_FLOW_OFI10_MIN):g}, 1호가 잔량 >= {float(RULE_BUY_FLOW_L1IMB_MIN):g} "
+            f"({'안 되면 대기 끝에 주문' if RULE_BUY_FLOW_TIMEOUT_BUY is True else '안 되면 주문 안 함'})")
+    _rl = r043.limits_from(sys.modules["r001_define_config"])
+    log("  [RISK GUARD  ] " + (f"신규 매수 공통 한도 | 하루 손실 {_rl.daily_loss:,.0f}원 (평가손실 포함), 총 투입 {_rl.max_cost:,.0f}원, "
+        f"보유 {_rl.max_positions}종목, 연속 손실 {_rl.loss_streak}회, {_rl.burst_seconds:.0f}초 안에 {_rl.burst_max}종목, "
+        f"손절 점검 지연 {_rl.exit_late_seconds:.0f}초" if _rl.on else "꺼짐 (LIVE_RISK_GUARD=False)"))
 
     def _rule_buy_order(p: dict, order_dt: datetime, price: float, flow_note: str = "") -> bool:
         """[2026-12-06] the rule buy order + its bookkeeping (was inline at the signal; also called when a flow wait ends)"""
@@ -11076,7 +11890,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             signal_buy_bar.pop(code, None)
             return False
         ok = api.place_buy_order(code, price, p["qty"], order_dt, p["nxt_tradeable"], p["session"],
-                                 buy_detail=p["buy_detail"], code_name=p["name"])
+                                 buy_detail=p["buy_detail"], code_name=p["name"],
+                                 **({} if (p.get("trigger_info") or {}).get("trend_ma5") is None   # [2026-12-30] the falling-chart gate
+                                    else {"min_price": float(p["trigger_info"]["trend_ma5"])}))
         if ok:
             log(p["eval_msg"])
             log(f"  [BUY EXEC    ] {p['symbol_label']} | {p['buy_reason']} | qty={p['qty']} price={price:,.0f} "
@@ -11139,6 +11955,79 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
             date_str=date_str, api=api, state=sell_state, risk=risk, services=sell_services,
         ))
 
+    def _rule_poll_mgr():
+        """(agy P2) only the plain adaptive exits of the rule trade: not the armed trailing, not the edge-only mode"""
+        if sell_services.trailing is not None or str(TRADING_STRATEGY_MODE).lower() == "edge":
+            return None
+        return sell_services.exit_live
+
+    def _rule_poll_eligible(code: str, now: datetime) -> bool:
+        """[2026-12-30] _poll_rule_held: the turn's own reasons to leave a holding alone (HOLD SKIP ...), without the log lines"""
+        norm = str(code).zfill(6)
+        pos = api.get_open_positions().get(code) or {}
+        if api.is_edge_symbol(code) or rule_off_holds():
+            return False
+        # (review) a partly filled buy is a holding too: place_sell_order cancels its rest first
+        if api.has_pending_order(norm) and (api.get_pending_order(norm) or {}).get("side") != "buy":
+            return False
+        if not can_trade_code_now(now, nxt_map.get(code, False)):
+            return False
+        if not MANAGE_POSITIONS_OUTSIDE_WATCHLIST and code not in watch_map:
+            return False
+        if not getattr(api, "dry_run", False) and r023.handed_today(getattr(api, "_fills", None), code, date_str):
+            return False
+        bot_only = api.sells_bot_quantity_only()
+        if bot_only and api.bot_quantity(code) <= 0:
+            return False
+        return (_is_today_buy_position(code, pos, date_str, traded_today)
+                or (not day_close_on() and bot_only and api.bot_quantity(code) > 0))
+
+    def _rule_poll_judge(code: str, now: datetime) -> bool:
+        """[2026-12-30] one exit judgement between two symbols. No quote: a stale price source, as _sell_without_frame - the engine
+        then runs on the tick file and every price-based fallback holds off. False = not judged"""
+        nxt = nxt_map.get(code, False)
+        price = fetch_live_price(code, now, nxt)
+        done = datetime.now()
+        if (done + timedelta(seconds=15)).time() >= REGULAR_FORCE_EXIT:   # (agy P2) an order takes seconds: none into the auction
+            return False
+        pos = api.get_open_positions().get(code)
+        if pos is None or int(pos.get("quantity", 0) or 0) <= 0:
+            return False
+        source = "live"
+        if price is not None and price > 0:
+            live_price_cache[code] = float(price)
+            live_price_cache_at[code] = done
+            api.note_held_price(code, price)
+        else:
+            price, source = float(live_price_cache.get(code) or pos.get("current_price") or pos["buy_price"]), "no_frame(stale_live=held_poll)"
+        name = watch_map.get(code) or _SYMBOL_NAME_MAP.get(code) or code
+        evaluate_sell_without_frame(SellContext(
+            code=code, name=name, symbol_label=_symbol_log_label(code, name), current_dt=done, nxt_tradeable=nxt, pos=pos,
+            price=float(price), price_source=source, frame=None, cur=None, bar_time=None, cross_info={},
+            date_str=date_str, api=api, state=sell_state, risk=risk, services=sell_services,
+        ))
+        # (Codex P1) no quote: judged only when the engine had a price of its own (the tick file)
+        return source == "live" or getattr(sell_services.exit_live, "judged_at", lambda _c: None)(code) == done
+
+    api._rule_watch = lambda c, now: _rule_poll_mgr() is not None and _rule_poll_eligible(c, now)
+
+    def _poll_open_orders() -> None:
+        """[2026-12-30] between two symbols: every open order is followed at its own 5 s interval, not once a turn (a sell waits for
+        the cancel of a buy, a partly filled buy for its rest)"""
+        if api.pending_orders or api.live_state.get("stray_buys"):
+            try:
+                api.refresh_pending_orders(datetime.now())
+            except Exception as exc:
+                log(f"  [WARN        ] 주문 상태 확인 오류: {exc}")
+
+    def _drop_flow_wait(norm: str, p: dict, why: str, waited: float) -> None:
+        nonlocal traded_today
+        api.buy_flow_waits.pop(norm, None)
+        traded_today.discard(norm)
+        api.live_state["traded_today"] = traded_today
+        signal_buy_bar.pop(p["code"], None)
+        log(f"  [BUY WAIT    ] {p['symbol_label']} | 주문 안 함 | {why} | {waited:.0f}초 대기")
+
     def _poll_flow_waits(only: str | None = None) -> None:
         """[2026-12-06] rule buy signals waiting for trade flow (r032): order at the first moment the 10 s flow / L1 book
         condition holds, else when the wait ends; dropped (no order, reservation released) when new buys are no longer
@@ -11182,23 +12071,37 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                                   RULE_BUY_FLOW_STALE_SECONDS)
             except Exception as exc:
                 why, snap = "error", None
-                log(f"  [BUY WAIT    ] {p['symbol_label']} | 대기 판정 오류 - 바로 주문: {exc}")
+                log(f"  [BUY WAIT    ] {p['symbol_label']} | 대기 판정 오류: {exc}")
             if why is None:
                 continue
-            api.buy_flow_waits.pop(norm, None)
             waited = (now - w.started).total_seconds()
-            note = {"flow": "체결·잔량 충족", "timeout": "대기 끝 (조건 미충족)", "no_tick_file": "틱 파일 없음",
-                    "error": "판정 오류"}.get(why, why)
-            log(f"  [BUY FLOW    ] {p['symbol_label']} | {note} | {waited:.0f}초 대기, 확인 {w.checks}회 | {r032.describe(snap)}")
-            fresh = snap is not None and not r032.is_stale(snap, now, RULE_BUY_FLOW_STALE_SECONDS) and snap.price > 0
-            try:
-                _rule_buy_order(p, now, float(snap.price) if fresh else float(p["price"]),
-                                f" | flow={why} wait={waited:.0f}s")
+            try:   # [2026-12-30] (Codex P2) one block from here to the order: whatever fails, the reservation is released
+                note = {"flow": "체결·잔량 충족", "timeout": "대기 끝 (조건 미충족)", "no_tick_file": "틱 파일 없음",
+                        "error": "판정 오류"}.get(why, why)
+                log(f"  [BUY FLOW    ] {p['symbol_label']} | {note} | {waited:.0f}초 대기, 확인 {w.checks}회 | {r032.describe(snap)}")
+                if why != "flow" and RULE_BUY_FLOW_TIMEOUT_BUY is not True:   # (review) the condition was never met: no buy
+                    _drop_flow_wait(norm, p, note, waited)
+                    continue
+                fresh = snap is not None and not r032.is_stale(snap, now, RULE_BUY_FLOW_STALE_SECONDS) and snap.price > 0
+                px_now = float(snap.price) if fresh else fetch_live_price(p["code"], now, p["nxt_tradeable"])
+                if px_now is None or not px_now > 0:   # never the price of the signal up to a minute ago
+                    _drop_flow_wait(norm, p, "현재가 없음", waited)
+                    continue
+                order_dt = datetime.now()             # (Codex P2) the quote took time: the bar must be the newest one now
+                info = p.get("trigger_info")
+                down, ma5_now = rule_order_trend_why(buy_services, p["code"], order_dt, p["nxt_tradeable"], px_now, info)
+                if down:
+                    _drop_flow_wait(norm, p, f"대기 중 하락 추세로 바뀜 ({down})", waited)
+                    continue
+                if ma5_now is not None:
+                    p["trigger_info"] = dict(info, trend_ma5=ma5_now)
+                api.buy_flow_waits.pop(norm, None)
+                _rule_buy_order(p, order_dt, float(px_now), f" | flow={why} wait={waited:.0f}s")
             except Exception as exc:
-                traded_today.discard(norm)
-                api.live_state["traded_today"] = traded_today
-                signal_buy_bar.pop(p["code"], None)
                 log(f"  [BUY FLOW    ] {p['symbol_label']} | 주문 오류: {exc}")
+                if not api.has_pending_order(norm):   # an order that went out keeps its place
+                    _drop_flow_wait(norm, p, "오류", waited)
+                api.buy_flow_waits.pop(norm, None)
 
     while True:
         current_dt = datetime.now()
@@ -11507,7 +12410,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                 _fl_codes, _fl_start, _fl_used = vwap_fast_lane_take(
                     datetime.now(), _VWAP_FAST_STATE, CANDLE_CONFIRM_DELAY_SECONDS,
                     VWAP_FAST_LANE and vwap_live.get("enabled") and is_regular_session(datetime.now()),
-                    lambda: vwap_fast_lane_codes(iter_codes, _METHOD_TARGETS.get(r023.VWAP)))
+                    lambda: vwap_fast_lane_codes(iter_codes, _METHOD_TARGETS.get(r023.VWAP), live_price_cache))
                 _fl_yield = False
                 if _fl_codes is not None:
                     _fl_n = 0
@@ -11521,7 +12424,9 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         if _nxt_force_exit_pending(datetime.now(), liquidation_state, api):
                             break
                         if not _scan.recheck_due(5.0):
+                            _poll_open_orders()
                             _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] the lane takes ~20 s a minute: exits go on
+                            _poll_rule_held(api, _rule_poll_mgr(), _rule_poll_eligible, _rule_poll_judge)   # [2026-12-30]
                         if _scan.recheck_due():
                             vwap_fast_lane_defer(_VWAP_FAST_STATE, _fl_codes[_fi:], _fl_start,
                                                  _fl_used + (datetime.now() - _fl_chunk).total_seconds())
@@ -11569,10 +12474,13 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             continue
                         _vwap_paper_feed(*_fp)
                 # [2026-12-08 Codex] right after a yield the due re-check is taken first (the flow waits come in the next step)
-                if api.buy_flow_waits and not _fl_yield:   # [2026-12-06] rule buys waiting for trade flow: every symbol step
-                    _poll_flow_waits()
                 if not _fl_yield and not _scan.recheck_due(5.0):   # a rule re-check that is due goes first
+                    _poll_open_orders()
                     _poll_side_held(api, watch_map, nxt_map)   # [2026-12-29] (user) live side holdings: exit check every 10 s
+                    _poll_rule_held(api, _rule_poll_mgr(), _rule_poll_eligible, _rule_poll_judge)   # [2026-12-30]
+                # [2026-12-06] rule buys waiting for trade flow: every symbol step ([2026-12-30] Codex P1: after the exits)
+                if api.buy_flow_waits and not _fl_yield:
+                    _poll_flow_waits()
                 # [2026-12-12] (user, Edge AI paper review 12/09-12/11) the watched paper positions' tp / sl between two symbol
                 # steps (KRX quote at most every r022 HELD_POLL_S per symbol, HELD_POLL_MAX per step) - before, only once a turn.
                 # [2026-12-12 Codex review] never while a rule re-check waits (a slow paper quote must not push it past its deadline)
@@ -12004,12 +12912,16 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                         # 조건이 이 종목의 이번 틱 처리를 끝내면(주문 시도/보류) 평가가 거기서 멈춘다.
                         buy_confirm_state.pop(code, None)
                         buy_trigger_age_state.pop(code, None)
+                        api.__dict__.setdefault("_rule_managed_at", {})[code] = time.monotonic()   # [2026-12-30] _poll_rule_held
                         evaluate_sell_conditions(SellContext(
                             code=code, name=name, symbol_label=symbol_label, current_dt=current_dt,
                             nxt_tradeable=nxt_tradeable, pos=pos, price=price, price_source=price_source,
                             frame=frame, cur=cur, bar_time=bar_time, cross_info=cross_info, date_str=date_str,
                             api=api, state=sell_state, risk=risk, services=sell_services,
                         ))
+                        if price_source == "live":   # [2026-12-30] r043: when the exit was last judged, and its price
+                            api.note_exit_judged(code)
+                            api.note_held_price(code, price)
                     else:
                         # 신규 진입: 번호 붙은 매수 조건(r005_buy_conditions)을 순서대로 평가한다. 하이브리드 매수 경로가
                         # 유일한 신규 매수 경로다(2026-09-20 1분봉 골든크로스 단독/1분봉 Entry Score/3분봉 단독 경로 삭제):
@@ -12169,7 +13081,7 @@ def run(target_date: str | None = None, env_dv: str | None = None, dry_run: bool
                             )
                             _buy_p = dict(code=code, norm_code=norm_code, name=name, symbol_label=symbol_label, price=price, qty=qty,
                                           session=session, buy_detail=buy_detail, buy_reason=buy_reason, nxt_tradeable=nxt_tradeable,
-                                          turn_key=turn_session_key(current_dt), eval_msg=_eval_msg, is_reentry=_is_reentry, re_st=_re_st)
+                                          turn_key=turn_session_key(current_dt), trigger_info=getattr(buy_ctx, "trigger_info", None), eval_msg=_eval_msg, is_reentry=_is_reentry, re_st=_re_st)
                             # [2026-12-06] (user) regular-session rule buy: wait up to RULE_BUY_FLOW_WAIT_SECONDS for the 10 s trade flow / L1 book
                             # (r032) - the traded_today reservation of _024 stays while it waits; the order goes out from _poll_flow_waits
                             if int(RULE_BUY_FLOW_WAIT_SECONDS or 0) > 0 and is_regular_session(current_dt):

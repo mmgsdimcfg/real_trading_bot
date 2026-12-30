@@ -24,6 +24,10 @@ on_submitted / on_fill / on_order_closed. Stage flags (ladder step, trail stage)
 rejected submission is simply re-evaluated on the next step.
 
 Update log (append only):
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) ExitConfig.sl_last_pct: sl_on False 여도 최후 손절선은
+      확인 대기 없이 매도 (STOP_LAST_*). 끄기 전에 결정된 손절의 남은 수량은 끝까지 판다
+    impact: live (r003 재시작 후)
 - [2026-12-18] type=feat owner=copilot
     summary: (사용자 2026-12-18 "r001 이외의 다른 설정값들도 설정") adaptive_exit_config_for 가 방식별 필드 덮어쓰기 dict 를 쓴다 -
       rule = EXIT_ENGINE_CONFIG, edge = EDGE_EXIT_ENGINE_CONFIG, vwap = VWAP_EXIT_ENGINE_CONFIG (r001, 기본 {}). 익절 사다리 /
@@ -198,6 +202,8 @@ class ExitConfig:
     quality_max_gap: float = 0.10
     quality_min_coverage: float = 0.8
     # stop loss
+    sl_on: bool = True          # [2026-12-30] r001 <M>_STOP_LOSS_ON: False = no sale at the initial loss stop (see StopLoss.evaluate)
+    sl_last_pct: float = 5.0    # [2026-12-30] r001 LAST_STOP_LOSS_PCT: the loss sold at even with sl_on False, 0 = none
     sl_atr_mult: float = 2.5
     sl_min_pct: float = 1.2
     sl_max_pct: float = 2.0
@@ -357,7 +363,8 @@ def r001_managed_fields(strategy: str) -> dict[str, str]:
 
     strat = str(strategy or "rule").strip().lower()
     keys = _r001.adaptive_exit_keys(strat)
-    out = {"sl_min_pct": keys["sl_min"], "sl_max_pct": keys["sl_max"]}
+    out = {"sl_min_pct": keys["sl_min"], "sl_max_pct": keys["sl_max"], "sl_on": f"{strat.upper() if strat in ('edge', 'vwap') else 'RULE'}_STOP_LOSS_ON",
+           "sl_last_pct": "LAST_STOP_LOSS_PCT"}
     if strat == "vwap":
         out.update({"time_stop_min": "VWAP_ADAPTIVE_TIME_STOP_MIN", "max_hold_min": "VWAP_ADAPTIVE_MAX_HOLD_MIN"})
     return out
@@ -448,6 +455,8 @@ def adaptive_exit_config_for(strategy: str = "rule", cfg_mod=None, *, crash_open
         tp_surge_pct=(s1, max(s1, s2), max(s1, s2, s3)),
         sl_min_pct=sl_min,
         sl_max_pct=sl_max,
+        sl_on=_r001.stop_loss_on(strat, cfg),
+        sl_last_pct=_r001.last_stop_loss_pct(cfg),
         **extra,
     )
     out.validate()
@@ -946,6 +955,10 @@ class StopLoss:
         sl = c.sl_max_pct if not _finite(atr1m_pct) else _clamp(c.sl_atr_mult * float(atr1m_pct), c.sl_min_pct, c.sl_max_pct)
         return ceil_tick(price_for_pnl(c, entry, -sl)), sl
 
+    def active(self, st: ExitState) -> bool:
+        """[2026-12-30] (user) sl_on False: the loss stop never sells; a level raised after a profit (break-even, end of a surge) does"""
+        return self.cfg.sl_on is not False or st.sl_source in ("BREAKEVEN", "REGIME")
+
     @staticmethod
     def _raise(st: ExitState, price: float, source: str) -> bool:
         """The ONLY place the stop level changes: ratchet up, never down."""
@@ -981,7 +994,12 @@ class StopLoss:
         sl_pnl = pnl_pct(c, st.entry_price, st.sl_price)
         catastrophic = price <= floor_tick(price_for_pnl(c, st.entry_price, sl_pnl - c.sl_catastrophic_pp))
         confirm = (c.be_confirm_s if st.sl_source == "BREAKEVEN" else c.sl_confirm_s) * confirm_mult
-        if price <= st.sl_price + 1e-9:
+        if not self.active(st):
+            st.timers.pop("STOP", None)           # [2026-12-30] stop loss switched off: the last line only, at once
+            last = max(float(c.sl_last_pct), 0.0)
+            if last > 0 and price <= ceil_tick(price_for_pnl(c, st.entry_price, -last)) + 1e-9:
+                return "STOP", f"STOP_LAST_{-last:+.2f}PCT"
+        elif price <= st.sl_price + 1e-9:
             if catastrophic or _timer_hit(st, "STOP", now, confirm):
                 return "STOP", f"STOP_{st.sl_source}_{sl_pnl:+.2f}PCT"
         else:

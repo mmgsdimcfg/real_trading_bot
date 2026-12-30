@@ -46,11 +46,11 @@ class LiveExitWhenOff(unittest.TestCase):
         self.assertFalse(check(True, "paper", False))
         self.assertFalse(check(False, "off", False, strategy="edge"))   # TRADING_STRATEGY_MODE=edge: the Edge AI trade is the real trade
 
-    def test_defaults_hold_once_real_is_off(self):
-        # (user 2026-12-02) OFF / 가상 = no real trading: the shares bought with real orders are not sold by the bot
-        self.assertFalse(cfg.VWAP_LIVE_EXIT_WHEN_OFF)
-        self.assertFalse(cfg.EDGE_LIVE_EXIT_WHEN_OFF)
-        self.assertTrue(cfg.METHOD_OFF_HOLDS)
+    def test_defaults_keep_the_exits_once_real_is_off(self):
+        # [2026-12-30] (user "지적사항 전부 수정", three reviews) off = no new buys; what the bot holds keeps its stop. Was: held (12-02)
+        self.assertTrue(cfg.VWAP_LIVE_EXIT_WHEN_OFF)
+        self.assertTrue(cfg.EDGE_LIVE_EXIT_WHEN_OFF)
+        self.assertFalse(cfg.METHOD_OFF_HOLDS)
 
     def test_rule_off_holds(self):
         def check(holds, rule_on, strategy="normal"):

@@ -34,6 +34,13 @@ Order [numbers = evaluation order since 2026-11-08, old number in brackets]
     번호는 재사용하지 않는다(로그/문서 호환).
 
 Update log (append only):
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) 손절을 꺼도 LAST_STOP_LOSS_PCT 에서 전량 매도,
+      _015 / _b12 는 손절이 꺼져 있으면 손실 중에 팔지 않음, _x10 은 부분 익절도 거래 잠금을 풀고 매도
+    impact: live (r003 재시작 후)
+- [2026-12-30] type=fix owner=claude
+    summary: _x10 (적응형 엔진) 규칙 매도가 매수 / 부분 매도 뒤 3분 거래 잠금에 막히지 않게 매도 직전에 잠금을 푼다 (실패하면 되돌림)
+    impact: live (r003 재시작 후)
 - [2026-12-09] type=fix owner=claude
     summary: (사용자 승인, 규칙 조건 검토 20261209 결함 1) evaluate_sell_without_frame - 3분봉이 없을 때(조회 실패 / 워밍업 미달)
       보유 종목은 지금 매도 목록 중 3분봉이 필요 없는 조건만 그 순서대로 돈다(FRAME_FREE_SELL_FUNCS: stale 가드, 하드 손절, 순손익
@@ -148,8 +155,9 @@ Update log (append only):
 
 from __future__ import annotations
 
+
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable
 
 import pandas as pd
@@ -510,7 +518,33 @@ def _003_peak_next_bar_bearish_exit(ctx: SellContext) -> bool:
     return False
 
 
+def _stop_loss_off() -> bool:
+    """[2026-12-30] (user) the loss stops of this holding are switched off (r001 RULE_STOP_LOSS_ON; EDGE_STOP_LOSS_ON in edge mode)"""
+    import r001_define_config as _cfg
+    return not _cfg.stop_loss_on("edge" if str(TRADING_STRATEGY_MODE).lower() == "edge" else "rule")
+
+
+def _last_stop(ctx: SellContext) -> bool:
+    """[2026-12-30] (review) the loss stop is switched off: r001 LAST_STOP_LOSS_PCT (net of costs) still sells everything"""
+    import r001_define_config as _cfg
+    last = _cfg.last_stop_loss_pct()
+    if not last > 0 or not ctx.entry_price > 0 or net_pnl_pct(float(ctx.entry_price), float(ctx.price)) * 100.0 > -last + 1e-9:
+        return False
+    if ctx.services.is_stale_live_price_source(ctx.price_source):
+        return False
+    reason = f"LAST_STOP_LOSS_{last:.1f}PCT"
+    ctx.log(f"  [SELL TRIGGER] {ctx.symbol_label} | {reason} | price={ctx.price:,.0f} entry={ctx.entry_price:,.0f}")
+    if ctx.api.place_sell_order(ctx.code, int(ctx.pos["quantity"]), ctx.current_dt, reason, ctx.nxt_tradeable, price=ctx.price,
+                                code_name=ctx.name, market_order=True):
+        ctx.log(f"  [SELL EXEC   ] {ctx.symbol_label} | {reason} | qty={ctx.pos['quantity']} price={ctx.price:,.0f}")
+        _register_hard_stop(ctx, "HARD_STOP")
+    ctx.state.signal_sell_bar[ctx.code] = ctx.bar_time
+    return True
+
+
 def _004_hard_stop_loss(ctx: SellContext) -> bool:
+    if _stop_loss_off():
+        return _last_stop(ctx)
     # 매수 후 HARD_STOP_MIN_HOLD_SECONDS 경과 후 활성화(초기 구간은 POST_BUY guard가 담당)
     code, pos, price, api = ctx.code, ctx.pos, ctx.price, ctx.api
     held_for_hard_sl = (
@@ -747,6 +781,8 @@ def _clear_timed_guard_states(ctx: SellContext) -> None:
 
 
 def _009_post_buy_entry_drop_guard(ctx: SellContext) -> bool:
+    if _stop_loss_off():
+        return False
     code, pos, price, api, entry_price = ctx.code, ctx.pos, ctx.price, ctx.api, ctx.entry_price
     _buy_time, buy_token, held_for_guard = _hold_info(ctx)
     if held_for_guard <= POST_BUY_BB_DROP_ARMED_SECONDS:
@@ -779,6 +815,8 @@ def _009_post_buy_entry_drop_guard(ctx: SellContext) -> bool:
 
 
 def _010_breakeven_fail_guard(ctx: SellContext) -> bool:
+    if _stop_loss_off():
+        return False
     code, pos, price, api, entry_price = ctx.code, ctx.pos, ctx.price, ctx.api, ctx.entry_price
     _buy_time, buy_token, held_for_guard = _hold_info(ctx)
     if not ctx.is_startup_position:
@@ -855,6 +893,8 @@ def _011_no_trend_time_exit(ctx: SellContext) -> bool:
 
 
 def _012_atr_stop_loss(ctx: SellContext) -> bool:
+    if _stop_loss_off():
+        return False
     code, pos, price, api = ctx.code, ctx.pos, ctx.price, ctx.api
     buy_time, buy_token, _held_for_guard = _hold_info(ctx)
     held_sl = (ctx.current_dt - buy_time).total_seconds()
@@ -969,6 +1009,9 @@ def _015_shared_reversal_sell(ctx: SellContext) -> bool:
     # 직전 봉이 없으면 현재 봉으로 대체.
     prev_bar = frame.iloc[-2] if len(frame) >= 2 else cur
     sell_ok, sell_reason = ctx.services.check_sell_condition(frame, ctx.pnl_pct, price, ctx.cross_info)
+    if sell_ok and ctx.pnl_pct < 0 and _stop_loss_off():
+        ctx.log(f"  [SELL HOLD   ] {ctx.symbol_label} | STOP_LOSS_OFF {sell_reason} pnl={ctx.pnl_pct*100:.2f}%")
+        return True                               # [2026-12-30] (review) a reversal sale at a loss is a loss sale too
     if sell_ok:
         aux_score = ctx.services.extract_aux_score_from_reason(sell_reason)
         if aux_score is not None:
@@ -1201,7 +1244,7 @@ def _b12_basic_3min_dead_cross(ctx: SellContext) -> bool:
     그 이탈 봉이 매수 이후에 확정된 경우 잔량 전량 매도. ctx.frame은 r003이 넘기는 확정 3분봉 프레임."""
     frame = ctx.frame
     found, cross_reason, bars_since = check_1min_dead_cross(frame, BASIC_EXIT_3MIN_DEADCROSS_LOOKBACK_BARS)
-    if not found:
+    if not found or (ctx.pnl_pct < 0 and _stop_loss_off()):   # [2026-12-30] (review) as _015
         return False
     try:
         cross_bar_time = pd.Timestamp(frame.index[-(int(bars_since) + 1)])
@@ -1320,6 +1363,8 @@ def _e10_edge_take_profit(ctx: SellContext) -> bool:
 
 
 def _e11_edge_stop_loss(ctx: SellContext) -> bool:
+    if _stop_loss_off():
+        return _last_stop(ctx)
     _, sl, _ = edge_exit_values()
     crash = False
     crash_fn = getattr(getattr(ctx, "services", None), "market_crash_open", None)
@@ -1370,6 +1415,8 @@ def common_exit_values() -> tuple[float, float, float]:
 
 def _c03_common_exit_bounds(ctx: SellContext, *, include_tp: bool = True) -> bool:
     tp, sl, hold = common_exit_values()
+    if sl and _stop_loss_off():
+        sl = 0.0
     if not (tp or sl or hold) or ctx.services.is_stale_live_price_source(ctx.price_source):
         return False
     is_regular = getattr(ctx.services, "is_regular_session", None)
@@ -1452,6 +1499,8 @@ def net_pnl_pct(entry_price: float, price: float) -> float:
 
 
 def _s04_net_stop_loss(ctx: SellContext) -> bool:
+    if _stop_loss_off():
+        return _last_stop(ctx)
     net = net_pnl_pct(float(ctx.entry_price), float(ctx.price))
     if net > -float(AUTO_SELL_STOP_NET_PCT) + _BASIC_EPS:
         return False
@@ -1524,11 +1573,26 @@ def _x10_adaptive_exit(ctx: SellContext) -> bool:
         f"  [SELL TRIGGER] {ctx.symbol_label} | {order.reason} | qty={order.qty}/{int(ctx.pos['quantity'])} "
         f"price={ctx.price:,.0f} entry={ctx.entry_price:,.0f} pnl={ctx.pnl_pct*100:.2f}% engine_pnl={order.pnl:+.2f}%"
     )
-    ok = api.place_sell_order(code, int(order.qty), ctx.current_dt, order.reason, ctx.nxt_tradeable, price=ctx.price,
-                              code_name=ctx.name, market_order=True)
+    # [2026-12-30] (as the side strategies since 12-29) the 3-minute trade lock of the buy / of a part sale never delays an exit
+    locks = getattr(api, "trade_lock_until", None)
+    # with the rest of a buy still open place_sell_order cancels that first (no sale yet) and the engine asks again
+    # [2026-12-30] (review) part take-profits too, as the side strategies: a double sale is stopped by the pending order and the
+    # confirmed quantity (r003 _settle_part_sell), not by this lock
+    lock = locks.pop(norm, None) if isinstance(locks, dict) else None
+    ok = False
+    try:
+        ok = api.place_sell_order(code, int(order.qty), ctx.current_dt, order.reason, ctx.nxt_tradeable, price=ctx.price,
+                                  code_name=ctx.name, market_order=True)
+    except Exception as exc:                      # (Codex P2) handled as a failed order: the engine gets its retry time
+        ctx.log(f"  [SELL        ] {ctx.symbol_label} | order error: {type(exc).__name__}: {exc}")
+    if not ok and lock is not None:
+        locks.setdefault(norm, lock)              # no sale: the old lock stays
     after = api.get_pending_order(code) if hasattr(api, "get_pending_order") else None
     unknown = (not ok) and after is not None and str(after.get("side", "")).lower() == "sell"
-    mgr.submitted(order, ok, unknown, ctx.current_dt)
+    # (review) ctx.current_dt can be old in the main loop: the wall clock, except in a replay (its own time)
+    wall = datetime.now()
+    failed_at = wall if timedelta(0) <= wall - ctx.current_dt < timedelta(minutes=10) else ctx.current_dt
+    mgr.submitted(order, ok, unknown, ctx.current_dt if ok else failed_at)
     if ok:
         ctx.log(f"  [SELL EXEC   ] {ctx.symbol_label} | {order.reason} | qty={order.qty} price={ctx.price:,.0f}")
         if order.kind == "STOP":

@@ -8,6 +8,11 @@ Overview
   the same point, with the same text, as the old inline code did.
 - The numeric logic of the 1-min trigger and of the 3-min context gates stays in r002 (shared with the g003
   backtester); the `_009`..`_014` conditions (numbers as of 2026-11-08) only delegate to it. The refactor itself changed no threshold.
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) VWAP / VRM 실매수에 규칙 매매의 공통 안전 조건
+      (10, 15, 16, 18, 19, 21) 추가 (SIDE_COMMON_BUY_CONDITIONS). 하락 차단은 당일 정규장 봉 21개가 있어야 판정 (today_bars_short).
+    impact: live (r003 재시작 후)
+    compatibility: breaking (매수 감소)
 - [2026-09-22] `_021`(당시 `_020`) now also requires the same 3-min bar and a bounded price drift between the two consecutive
   passes, and its gap window is 45 s (r001 BUY_CONFIRM_MAX_GAP_SECONDS / _REQUIRE_SAME_BAR / _MAX_PRICE_DRIFT_PCT).
   That is the only behavior change in this file since the refactor.
@@ -132,6 +137,11 @@ Behavior notes kept from the old inline code (do not "fix" them here - they are 
   order-book query (_025) are API calls: they run only when reached, in this order.
 
 Update log (append only):
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "VRM, 규칙 매매에도 하락 차단") 규칙 triple 트리거에 RULE_ENTRY_TREND_GATE (rule_trend_why - r029 falling_why 와 같은 판정,
+      사유 TRIPLE_CROSS_FALLING_*), 체결 흐름 대기 뒤 재확인 rule_order_trend_why (r003 이 부름), VRM 주문가 >= MA5 재확인
+    impact: live (r003 재시작 후 매수 감소)
+    compatibility: breaking, 롤백 RULE_ENTRY_TREND_GATE / VRM_ENTRY_TREND_GATE False
 - [2026-12-25] type=fix owner=claude
     summary: (rule-60t-on, agy 검토 P2-1 A안, 사용자 "크로스 시각 모르면 매수 안 하게") 60틱 판정의 MA5 / MA20 크로스는 전일 60틱봉에
       이어 붙인 당일 60틱봉 종가에서 창이 다 찬 평균으로만 찾는다(_t60_cross_frame -> ctx.rule_t60_cross; 봉 20개 미만 / 무효봉이 낀
@@ -1176,12 +1186,20 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
         if not chase_ok:
             _reject_hybrid(ctx, f"TRIPLE_CROSS_{chase_reason}{_basis_tag(ctx)}")
             return False
+    trend_ma5 = None
+    if rule_trend_gate_on():                      # [2026-12-30] (user) no rule buy on a falling MA5
+        # 60-tick basis: the closes the MA cross was judged on (prior day joined, an invalid bar = unknown)
+        trend_why, trend_ma5 = rule_trend_why(cross_src["close"], ctx.price)
+        if trend_why:
+            _reject_hybrid(ctx, f"TRIPLE_CROSS_FALLING_{trend_why}{_basis_tag(ctx)}")
+            return False
     trigger_info = {
         "path": "triple", "cross_bar_time": ma["cross_bar_time"], "bars_since_cross": trig["bars_since_cross"],
         "run_start_time": guard_info.get("run_start_time"),
         "tick_cross_times": {n: _ts_text(t) for n, t in tick_cross_times.items()},
         "one_min": "below_turn" if below_pass else "above",  # [2026-11-17]
         "basis": getattr(ctx, "rule_basis", "1m"),           # [2026-12-25] rule-60t: the bars of the MA / guards above
+        "trend_ma5": trend_ma5,                              # [2026-12-30] None = the falling-chart gate is off
     }
     _record_trigger_age(
         ctx, "TRIPLE_CROSS_PASS", ma["cross_bar_time"], path="triple", trigger=guard_reason, one_min=trigger_info["one_min"],
@@ -1195,6 +1213,74 @@ def _008_triple_cross_trigger(ctx: BuyContext, frame_1min: pd.DataFrame) -> bool
     ctx.trigger_reason = f"{guard_reason}{_basis_tag(ctx)}"
     ctx.trigger_info = trigger_info
     return True
+
+
+def rule_trend_gate_on() -> bool:
+    import r001_define_config as _cfg
+    return getattr(_cfg, "RULE_ENTRY_TREND_GATE", True) is not False
+
+
+def rule_trend_why(closes: pd.Series, price: float) -> tuple[str, float | None]:
+    """[2026-12-30] (user "규칙 매매에도 하락 차단") (why the short trend is not up, "" = up; the last MA5): r029 falling_why, the VWAP
+    trade's own rule, on the closes the trigger judged. The below-turn path (TRIPLE_1MIN_BELOW_TURN_PASS, buys under MA20) is refused
+    too while the gate is on."""
+    import r029_vwap_trade as r029
+    short = today_bars_short(closes.index)
+    if short:
+        return short, None
+    c = pd.to_numeric(closes, errors="coerce").astype(float)
+    if len(c) < 20:
+        return "no_history", None
+    ma5, prev = float(c.iloc[-5:].mean(skipna=False)), float(c.iloc[-6:-1].mean(skipna=False))
+    ma20 = float(c.iloc[-20:].mean(skipna=False))
+    return r029.falling_why(float(c.iloc[-1]), float(price), ma5, prev, ma20), ma5
+
+
+TREND_MIN_TODAY_BARS = 21     # MA20 now and one bar ago
+
+
+def today_bars_short(index) -> str:
+    """[2026-12-30] (review: Antigravity P1) "" = the averages of the falling-chart gate come from the day's own regular-session bars,
+    "today_bars_<n>" = too few yet: with bars of the day before in the window a gap-up symbol that falls since the open still
+    shows a rising MA5 over MA20. r001 ENTRY_TREND_TODAY_BARS_ONLY False = not asked. An index without times = not known."""
+    if _cfg_value("ENTRY_TREND_TODAY_BARS_ONLY", True) is False:
+        return ""
+    if not isinstance(index, pd.DatetimeIndex) or not len(index):
+        return "today_bars_unknown"
+    n = int((index > index[-1].normalize() + pd.Timedelta(hours=9)).sum())
+    return "" if n >= TREND_MIN_TODAY_BARS else f"today_bars_{n}"
+
+
+def rule_order_trend_why(services, code: str, now, nxt_tradeable: bool, price, trigger_info) -> tuple[str, float | None]:
+    """[2026-12-30] the same gate once more right before a rule order that waited for trade flow (r003, up to 60 s): the newest bars
+    and the price now. (why, the MA5 now); why "" = order. A signal without trend_ma5 was not gated (gate off / legacy path). Fail-closed; never raises."""
+    info = trigger_info if isinstance(trigger_info, dict) else {}
+    if info.get("trend_ma5") is None or not rule_trend_gate_on():
+        return "", None
+    try:
+        if price is None or not float(price) > 0:
+            return "no_price", None
+        if info.get("basis") == "60t":
+            import r041_tick_basis as r041
+            day, warm, why = r041.frames(str(code).zfill(6), now, float(_cfg_value("RULE_60T_BAR_STALE_SECONDS", 90.0)))
+            if why or day is None or not len(day):
+                return f"no_bars:{why}", None
+            closes = _t60_cross_frame(day, warm)["close"]
+        else:
+            frame = services.get_frame_1min(code, now, nxt_tradeable)
+            if frame is None or not len(frame):
+                return "no_bars", None
+            # (Codex P0) as _load_entry_frame_1min: a failed fetch leaves the bar before in the cache - its rising MA5 is no answer
+            want = pd.Timestamp(now - timedelta(seconds=CANDLE_CONFIRM_DELAY_SECONDS)).floor("1min")
+            # (review) the broker serves a new bar a few seconds late: one bar behind is the newest there is for 10 s, no longer
+            age = (pd.Timestamp(now) - want).total_seconds()
+            if pd.Timestamp(frame.index[-1]) != want and not (
+                    age < 10.0 and pd.Timestamp(frame.index[-1]) == want - pd.Timedelta(minutes=1)):
+                return "stale_bars", None
+            closes = frame["close"]
+        return rule_trend_why(closes, float(price))
+    except Exception as exc:
+        return f"error:{type(exc).__name__}", None
 
 
 def _009_hybrid_1min_trigger(ctx: BuyContext) -> bool:
@@ -1212,6 +1298,10 @@ def _009_hybrid_1min_trigger(ctx: BuyContext) -> bool:
         return False
     if str(ENTRY_TRIGGER_MODE).lower() == "triple":
         return _008_triple_cross_trigger(ctx, frame_1min)
+
+    trend_ma5 = _legacy_trend_ok(ctx, frame_1min)   # [2026-12-30] (re-review P2) the falling-chart gate on this path too
+    if trend_ma5 is False:
+        return False
 
     # [2026-09-09] 3분 컨텍스트가 이미 uptrend_continuation으로 판정한 상태면 그 신호를 1분 트리거에도
     # 그대로 전달한다 - 452190 한빛레이저 사례(1분 트리거가 룩백 밖의 오래/강하게 지속된 랠리를 계속 놓침)
@@ -1268,7 +1358,7 @@ def _009_hybrid_1min_trigger(ctx: BuyContext) -> bool:
         reject_reason = _1min_candidate_reject(ctx, frame_1min, trigger_info, trigger_age_seconds)
         if reject_reason is None:
             ctx.trigger_reason = trigger_reason
-            ctx.trigger_info = trigger_info
+            ctx.trigger_info = dict(trigger_info, trend_ma5=trend_ma5)
             return True
     if tick_ok:
         # 틱 경로 실시간 가드: 하락폭 조건만(1분 BB중심선 조건은 r001 TICK_TRIGGER_REQUIRE_1MIN_ABOVE_MID일 때만).
@@ -1285,11 +1375,22 @@ def _009_hybrid_1min_trigger(ctx: BuyContext) -> bool:
                 one_min_reject=reject_reason, last_1min_label=frame_1min.index[-1], last_3min_label=ctx.bar_time,
             )
             ctx.trigger_reason = tick_reason
-            ctx.trigger_info = tick_info
+            ctx.trigger_info = dict(tick_info, trend_ma5=trend_ma5)
             return True
         reject_reason = reject_reason or f"HYBRID_1MIN_TRIGGER_{live_reason}"
     _reject_hybrid(ctx, reject_reason)
     return False
+
+
+def _legacy_trend_ok(ctx: BuyContext, frame_1min):
+    """[2026-12-30] rule_trend_why on the 1-minute closes for the legacy / basic triggers: the MA5 (None = gate off), False = refused"""
+    if not rule_trend_gate_on():
+        return None
+    why, ma5 = rule_trend_why(frame_1min["close"], ctx.price)
+    if why:
+        _reject_hybrid(ctx, f"TRIPLE_CROSS_FALLING_{why}")
+        return False
+    return ma5
 
 
 def _1min_candidate_reject(ctx: BuyContext, frame_1min: pd.DataFrame, trigger_info: dict,
@@ -1717,6 +1818,10 @@ def _b09_basic_1min_golden_cross(ctx: BuyContext) -> bool:
             f"  [REJECT      ] {ctx.symbol_label} | BASIC_LIVE_BELOW_1MIN_MID | live={ctx.price:,.0f} mid={cur_m:,.1f}"
         )
         return False
+    trend_ma5 = _legacy_trend_ok(ctx, frame_1min)   # [2026-12-30] (re-review P2)
+    if trend_ma5 is False:
+        return False
+    ctx.trigger_info = {"path": "basic", "basis": "1m", "trend_ma5": trend_ma5}
     ctx.trigger_flag = "P"
     ctx.trigger_reason = "BASIC_1MIN_BB_MID_GOLDEN_CROSS"
     ctx.buy_reason = (
@@ -1906,6 +2011,9 @@ def _r09_vrm_signal(ctx: BuyContext) -> bool:
     gap = (price / vwap - 1.0) * 100.0
     if not (lo - 1e-9 <= gap <= hi + 1e-9):
         return reject(f"GAP_RECHECK_{gap:+.2f}%")
+    ma5 = sig.get("trend_ma5")                    # [2026-12-30] None = VRM_ENTRY_TREND_GATE off
+    if ma5 is not None and not price >= float(ma5):
+        return reject("BELOW_MA5")
     ctx.trigger_flag = "P"
     ctx.buy_reason = f"{sig.get('reason') or 'VRM'}_order{gap:+.2f}%"
     return True
@@ -2435,6 +2543,17 @@ BASIC_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
     + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
 )
 
+# [2026-12-30] (review: the VWAP / VRM real buys had none of these) the rule trade's shared safety conditions after the method's
+# own signal. r001 SIDE_COMMON_BUY_CONDITIONS False = not asked, as before.
+def _side_common(cond: BuyCondition) -> BuyCondition:
+    def check(ctx: BuyContext) -> bool:
+        return True if _cfg_value("SIDE_COMMON_BUY_CONDITIONS", True) is False else cond.check(ctx)
+    return replace(cond, check=check)
+
+
+SIDE_COMMON_NOS = (10, 15, 16, 18, 19, 21)
+_SIDE_COMMON = [_side_common(_NORMAL_BY_NO[n]) for n in SIDE_COMMON_NOS]
+
 # [2026-11-12] edge 모드 매수 조건(사용자 요청: Edge AI 메타 모델만으로 매매) - basic 과 같은 구성 방식:
 # 운영 안전 조건(_001~_008, _023~_025)은 normal 함수를 그대로 쓰고, 전략 필터는 Edge AI 신호 하나로 대체한다.
 EDGE_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
@@ -2456,7 +2575,7 @@ VWAP_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
                     ("VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_TICK_CROSS_MAX_AGE_SECONDS", "VWAP_TRADE_CHASE_MAX_PCT",
                      "VWAP_TRADE_MAX_VWAP_GAP_PCT", "VWAP_TRADE_LIVE_DROP_MAX_PCT", "VWAP_TRADE_MIN_PRINTS_PER_MIN",
                      "VWAP_TRADE_MIN_OPEN_GAP_PCT", "VWAP_TRADE_TICK_TRIGGER", "VWAP_ENTRY_TREND_GATE"), _v09_vwap_signal)]
-    + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
+    + _SIDE_COMMON + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
 )
 
 # [2026-12-20] VWAP recovery momentum live orders (user, the VWAP live book / limits shared): the same shared state conditions and
@@ -2467,5 +2586,5 @@ VRM_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
                     "r038 이 넘긴 이번 턴의 신호 (완성봉 전환 1회) + 주문 현재가로 신호 봉 VWAP 이격 재확인 (VRM_VWAP_GAP_MIN ~ _MAX). "
                     "정규장만, 값 없음 / 오류는 매수 안 함",
                     ("VRM_ENABLED", "VRM_MODE", "VRM_VWAP_GAP_MIN", "VRM_VWAP_GAP_MAX"), _r09_vrm_signal)]
-    + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
+    + _SIDE_COMMON + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
 )

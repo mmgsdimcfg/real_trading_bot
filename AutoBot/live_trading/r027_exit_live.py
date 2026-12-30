@@ -38,6 +38,8 @@ Files (runtime/data/live_runtime)
 - exit_live_YYYYMMDD.json           restart checkpoint (engine states, closed keys)
 
 Update log:
+- [2026-12-30] type=feat owner=claude
+    summary: retry_at(code) - 실패한 매도의 재시도 시각 (r003 보유분 판정이 이 시각에 바로 다시 봄). 판정은 그대로
 - [2026-11-15] type=feat owner=claude
     summary: 신규 - 적응형 청산 엔진(r024) 실주문 관리자. 사용자 요청 "오늘 만든 매도 엔진을 바로 적용"(2주 shadow 생략).
     impact: live (EXIT_ENGINE_MODE="live" + AUTO_SELL_MODE="all" 일 때 매도 판정을 r024 엔진이 한다)
@@ -100,6 +102,7 @@ class _LPos:
         self.reasons: list[str] = []
         self.last_log_at: datetime | None = None
         self.last_price = 0.0
+        self.judged_at: datetime | None = None   # [2026-12-30] the last look that had a price
         self.flag_at: datetime | None = None     # receive time of the quote that carried the halt / VI flags
         self.restored_inflight = False           # restored with an order whose end r003 no longer tracks
         self.restore_deadline: datetime | None = None
@@ -196,6 +199,17 @@ class LiveExitManager:
         except Exception as exc:  # noqa: BLE001
             self._error(f"submitted {order.code}", exc)
 
+    def retry_at(self, code: str) -> datetime | None:
+        """[2026-12-30] when the last failed / unfilled sell of the symbol may be tried again (None = nothing to retry) - r003's
+        held polls look again at that moment instead of one poll interval / one turn later"""
+        lp = self.positions.get(self.by_code.get(str(code).zfill(6), ""))
+        return lp.retry_after if lp is not None else None
+
+    def judged_at(self, code: str) -> datetime | None:
+        """[2026-12-30] the time of the last decide() that had a price (REST or tick file) - r003's poll without a quote"""
+        lp = self.positions.get(self.by_code.get(str(code).zfill(6), ""))
+        return lp.judged_at if lp is not None else None
+
     def managed_codes(self) -> set[str]:
         return set(self.by_code)
 
@@ -248,6 +262,7 @@ class LiveExitManager:
         if snap.price <= 0:
             return None
         lp.last_price = snap.price
+        lp.judged_at = now
         res = self.engine.step(lp.state, snap, now, AIAdjust.neutral("off"))
         prev_phase = lp.state.phase
         lp.state = res.state

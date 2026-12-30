@@ -1179,9 +1179,46 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 
 - r001 `VWAP_ENTRY_TREND_GATE` (bool, 기본 True): MA5 상승 AND 현재가 / 마지막 종가 >= MA5 AND MA5 >= 20봉 평균일 때만 매수. 아니면 기존 단계
   `no_trend`, 판정 기록에 `trend_why` (`ma5_not_rising` / `below_ma5` / `ma5_below_ma20`). 1분봉 · 60틱봉 · NXT, 가상 / 실제 공통.
-  저점 반등 모드에는 적용 안 함. r003 재시작 후 적용. 롤백: `r016 set VWAP_ENTRY_TREND_GATE=false`.
+  저점 반등 모드에도 적용 (12-30 검토 반영). r003 재시작 후 적용. 롤백: `r016 set VWAP_ENTRY_TREND_GATE=false`.
 - 주문 직전 재확인 (r003): 매도1호가가 판정한 MA5 아래면 주문하지 않는다. 1분봉 판정은 판정 봉 + 70초를 넘기면 주문하지 않는다.
   trace 행에 `trend_ma5`, `bar_end` 추가.
+
+## 방식별 손절 on / off · VRM / 규칙 하락 차단 · 손절 지연 (2026-12-30, 사용자)
+
+- r001 `RULE_STOP_LOSS_ON` / `EDGE_STOP_LOSS_ON` / `VWAP_STOP_LOSS_ON` (bool, 기본 True, r016 get / set). False = 그 방식은 손실 가격에
+  닿았다는 이유로 팔지 않는다 (엔진 초기 손절선, 추가 손절 %, 순손익 손절, 규칙의 하드 / ATR / 매수 직후 하락 / 본전 실패).
+  그대로 남는 매도: 익절, 트레일링, 수익 뒤 올린 손절선, 시간 청산, 당일 청산. VRM 은 VWAP 장부 · 청산을 같이 쓰므로 VWAP 값을 따른다
+  (`stop_loss_ready` 는 사용자가 끈 경우를 허용). 가상 · 실전 공통, r003 재시작 후 적용. r024 `ExitConfig.sl_on`, `engine_schema` 의 `r001_fields` 에 추가.
+- 앱: 매매 방식 카드의 "손절" 줄 (`shared/stopLoss.ts`, `StopLossRow`). 봇 실행 중에도 저장 가능 (재시작 후 적용 표시).
+- r001 `VRM_ENTRY_TREND_GATE` / `RULE_ENTRY_TREND_GATE` (bool, 기본 True): VWAP 과 같은 하락 차단. 판정 단계 VRM `no_trend` (`trend_why`),
+  규칙 거절 이유 `TRIPLE_CROSS_FALLING_<이유>`. 주문 직전 매도1호가 · 최종 지정가가 MA5 아래면 주문하지 않는다.
+- r001 `RULE_HELD_POLL_SECONDS` (초, 기본 10, 0 = 끔): 규칙 보유분도 종목 사이마다 청산 판정. 실패한 매도는 5초 뒤 다시 판정.
+
+### 검토 지적 반영 (같은 날, 사용자 "지적사항 전부 수정해줘")
+
+- `LAST_STOP_LOSS_PCT` (%, 기본 5.0, 0 = 없음): 위 손절 스위치를 꺼도 이 손실에서는 전량 매도한다. 사유 `LAST_STOP_LOSS_5.0PCT` (규칙),
+  `<방식>_SL_5.00PCT` (VWAP / Edge), 엔진 `STOP_LAST_-5.00PCT`. 이 값도 0 이고 손절이 꺼져 있으면 그 방식의 실전 신규 매수를 하지 않는다.
+- 계좌 전체 신규 매수 한도 (r043_risk_guard, 실전 규칙 / VWAP / VRM / Edge 공통. 매도에는 영향 없음). `LIVE_RISK_GUARD` (기본 True) 와
+  | 키 | 기본 | 신규 매수를 멈추는 때 |
+  |---|---|---|
+  | `LIVE_TOTAL_DAILY_LOSS_KRW` | 100,000 | 오늘 실현손익 + 봇 보유분의 평가손실이 이 손실에 닿음 (평가이익은 더하지 않음, 전날 산 보유분 포함) |
+  | `LIVE_TOTAL_MAX_COST_KRW` | 3,500,000 | 봇 보유 원가 + 나간 매수 주문 + 이번 주문이 넘음 |
+  | `LIVE_LOSS_STREAK_STOP` | 3 | 연속 손실 매도 횟수 (비용 뺀 손익) - 그날 끝까지 |
+  | `LIVE_BUY_BURST_MAX` / `_SECONDS` | 2 / 300 | 이 시간 안의 신규 매수 수 |
+  | `LIVE_EXIT_LATE_BLOCK_SECONDS` | 60 | 보유 종목의 매도 판정이 이만큼 늦음 |
+  각 값 0 = 그 한도만 끔. `MAX_OPEN_POSITIONS` 는 모든 방식 합계에도 적용한다. 가격 / 원가 / 실현손익을 모르면 매수하지 않는다.
+  로그: 시작 줄 `[RISK GUARD  ]`, 매수 거절 이유 `LOSS_STREAK_` / `EXIT_CHECK_LATE_` / `BUY_BURST_` / `TOTAL_POSITIONS_` / `TOTAL_COST_` / `TOTAL_DAILY_LOSS_` /
+  `HELD_PRICE_UNKNOWN` / `HELD_COST_UNKNOWN` / `REALIZED_PNL_UNKNOWN`. 기록은 live_state 에 있어 재시작 뒤에도 이어진다.
+- `SIDE_COMMON_BUY_CONDITIONS` (True): VWAP / VRM 실매수도 규칙의 공통 안전 조건 (지수, 당일 급등 추격, 틱 비용 등 10 · 15 · 16 · 18 · 19 · 21) 을 거친다.
+- `ENTRY_TREND_TODAY_BARS_ONLY` (True): 하락 차단은 당일 정규장 봉만 쓴다. 봉이 모자라면 매수하지 않는다 (`today_bars_<개수>`).
+  1분봉 기준 09:21 전에는 신규 매수가 없다. 저점 반등 모드에도 하락 차단이 적용된다.
+- `RULE_BUY_FLOW_TIMEOUT_BUY` (False): 체결 흐름 대기가 끝나도 조건이 안 되면 사지 않는다 (True = 종전, 주문).
+- 기본값 변경: `HARD_STOP_BLOCK_REENTRY_TODAY`, `MANAGE_POSITIONS_OUTSIDE_WATCHLIST`, `EDGE_LIVE_EXIT_WHEN_OFF`, `VWAP_LIVE_EXIT_WHEN_OFF` False -> True.
+  `METHOD_OFF_HOLDS`, `MARKET_REGIME_FAIL_OPEN` True -> False. 방식을 끄면 신규 매수만 멈추고 봇이 산 보유분의 청산은 계속한다.
+- 주문 처리: 매수 잔량이 열려 있으면 먼저 취소 · 확정한 뒤 매도한다 (`[SELL WAIT   ]`). 취소가 접수됐는데 주문이 계속 열려 있으면 다시 취소하고, 90초가 지나면
+  매도를 먼저 내고 그 매수 주문은 live_state `stray_buys` 로 계속 추적한다 (그동안 같은 종목 매수 안 함: `STRAY_BUY_OPEN`). 한도는 신호가가 아니라 실제 주문가로,
+  재주문 때도 다시 본다. 상태 파일이 깨졌거나 재시작 사이에 끝난 규칙 매도의 손익을 모르면 그날 실전 신규 매수를 하지 않는다.
+  live_state 파일에 `realized_side_krw` / `sold_caps` / `stray_buys` 추가. r016 응답 형식 변경 없음.
 
 ## VWAP 매수 VWAP 기울기 조건 · VWAP 손절 0.5% (2026-12-23, 사용자 "VWAP 틱봉이 하락중인 경우에는 매수 지양", 수정안)
 
@@ -1209,3 +1246,7 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   `{market: krx|nxt, t: HHMMSS, qty, burst}` - burst = 1초 30건 초과, 전체 곳 수) 또는 `{ok:false, error}` (`no tick file` / `busy` / ...). `complete:false` = 시간이 다 됨 - 다시 부르면 이어서 채움.
 - 앱: 오늘 틱 / 분 차트를 보는 중에 빈 구간이 있으면 그 종목만 부르고, 원본과 `acml_vol` 순서로 합쳐 그린다 (`shared/tickFill.ts`).
   장 마감 뒤 사본 (`filled/`) 이 생기면 그것에 `live_fill` 행을 합쳐 그린다. 가격 응답에 `filling` (채우는 중) 추가.
+
+### Antigravity 재검토 반영 (2026-12-30, r003 업데이트 기록 9번)
+- `stray_buys` 행에 `late` (매도 뒤 체결됨), `ended` (종결로 보인 횟수) 가 더해짐. 두 번 종결로 보이고, 그 종목의 매도가 없고, 체결 / 계좌를 다시 읽은 뒤에만 지워짐. 그때까지 당일 매수 종목 유지, 15:20 / 19:59 청산은 완료로 처리하지 않음.
+- `realized_unknown` = true 가 되는 경우 추가: 체결 내역을 읽을 수 없는 매도 (미체결 목록에서 60초 이상 안 보임), 재시작 전 매도 주문 조회 5회 실패, 형식이 틀린 상태 파일. 그날 실전 신규 매수 없음 (매도는 계속).

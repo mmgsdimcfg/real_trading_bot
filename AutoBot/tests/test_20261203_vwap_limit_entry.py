@@ -189,7 +189,8 @@ class LiveLimitTest(unittest.TestCase):
         """[Codex] a stop seen while the rest of a partly filled buy is being cancelled sells after the cancel, even if the price
         came back meanwhile"""
         api = _api(_tvl.side_state(r023.VWAP), {"005930": {"quantity": 10, "buy_price": 10_000.0, "current_price": 10_000.0}})
-        api.pending_orders["005930"] = {"side": "buy", "strategy": r023.VWAP, "submitted_at": LNOW, "quantity": 20}
+        api.pending_orders["005930"] = {"side": "buy", "strategy": r023.VWAP, "submitted_at": LNOW, "quantity": 20,
+                                        "order_no": "300", "order_org_no": "91"}
         with mock.patch.object(api, "_edge_cancel_buy") as cancel:
             sell = self._manage(api, 9_870.0)
         self.assertEqual((cancel.call_count, sell.call_count), (1, 0))
