@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-30] type=fix owner=claude
+#     summary: (사용자 "분봉 MA5 가 우하향인데 매수됐다") VWAP_ENTRY_TREND_GATE = True 신설 - VWAP 추세 매수는 MA5 상승 + 현재가 / 종가 >= MA5 +
+#       MA5 >= 20봉 평균일 때만. 전에는 MA5 가 내려가도 20봉 평균만 오르면 샀다 (r029 vwap_signal).
+#     impact: live (r003 재시작 후 VWAP 매수 감소)
+#     compatibility: breaking. 롤백: r016 set VWAP_ENTRY_TREND_GATE=false
 # - [2026-12-29] type=feat owner=claude
 #     summary: (사용자 12-29 "장후 신규 매수만 끄기 설정도 추가해줘") VWAP_NXT_AFTER_NEW_ENTRY = False 신설 - VWAP 의 NXT 장후(15:35~19:30)
 #       신규 매수만 끈다. 보유분의 장후 손절 / 익절 / 청산은 VWAP_NXT_TRADING(애프터) 그대로. 근거: 38거래일 1분봉 재현에서 장후 매수 건당
@@ -2070,6 +2075,12 @@ VWAP_TURNOVER_MIN_PCT = 0.25            # 누적 회전율 하한 %
 #   (.ai-handoff/study-review-20261222.md). r003 재시작 후 적용. 롤백: VWAP_ENTRY_SLOPE_GATE False.
 VWAP_ENTRY_SLOPE_GATE = True
 VWAP_ENTRY_SLOPE_MIN_PCT = 0.0          # VWAP 기울기 (30분 전 대비 %) 가 이 값보다 커야 함
+# [2026-12-30] (사용자 "MA5 추세선이 우하향인데 왜 매수가 된건가") VWAP 추세 매수의 하락 차단 (r029 falling_why, 판정 봉 = VWAP_BAR_BASIS, NXT 도 공통):
+#   MA5 가 직전 봉보다 오르고, 현재가와 마지막 종가가 MA5 이상이고, MA5 가 20봉 평균 이상일 때만 산다 (아니면 stage no_trend).
+#   False = 이전 판정 (MA5 상승 또는 20봉 평균 상승). 저점 반등 모드 (VWAP_REBOUND_ENTRY) 에는 적용 안 함.
+#   25거래일 틱 재생: 매수 15% 감소, 건당 손익은 그대로 (-0.457 -> -0.454%) - 하락 중 매수를 막는 조건이지 수익 근거가 아님
+#   (.ai-handoff/vwap-falling-buy-20261230.md). r003 재시작 후 적용. 롤백: False.
+VWAP_ENTRY_TREND_GATE = True
 TICK_BASIS_FEED_STALE_SECONDS = 120.0   # 60틱 판정: 마지막 체결 수신이 이보다 오래되면 매수 안 함
 # [2026-12-23] (사용자 "Edge AI 도 60틱으로 전체 수정, 60틱으로 학습, 오늘 애프터장에도 적용") Edge AI 가상 매매 (r022 EdgeOnlyRunner) 의
 #   매수 판정 봉: "60t" = g011 틱 파일의 완성 60틱봉 (정규장 = r041 공유 피드 KRX, 애프터 = ticks/<날짜>/nxt 의 NXT 체결로 만든 60틱봉,

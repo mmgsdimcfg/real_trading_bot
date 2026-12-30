@@ -20,6 +20,11 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "우하향인데 매수", Codex P2) VWAP 추세 매수의 주문 직전 재확인 - 매도1호가가 판정한 MA5 아래면 주문 안 함 (place_buy_order
+      min_price), 1분봉 판정은 판정 봉 + 70초를 넘기면 주문 안 함 (_vwap_trend_limits). VWAP_ENTRY_TREND_GATE 가 꺼져 있으면 종전과 같음
+    impact: live (r003 재시작 후)
+    compatibility: backward-compatible
 - [2026-12-29] type=feat owner=claude
     summary: (사용자 요청) r001 VWAP_NXT_AFTER_NEW_ENTRY (기본 False) - VWAP 장후 신규 매수만 끔 (_vwap_nxt_after_entry_open, side_entry_closed 는
       14:30 마감으로, 가상 러너의 nxt_after 매수도). 보유분의 장후 매도 / 청산은 그대로. 시작 로그에 "장후 신규 매수 꺼짐"
@@ -7992,7 +7997,7 @@ class TradingAPI:
             log(f"  [BUY ERROR   ] {_sym_label(code)} | {exc}")
             return None
 
-    def place_buy_order(self, code: str, price: float, qty: int, now: datetime, nxt_tradeable: bool, session: str, buy_detail: str = "", code_name: str = "", pyramid: bool = False, strategy: str = "", deadline: datetime | None = None, guard=None) -> bool:
+    def place_buy_order(self, code: str, price: float, qty: int, now: datetime, nxt_tradeable: bool, session: str, buy_detail: str = "", code_name: str = "", pyramid: bool = False, strategy: str = "", deadline: datetime | None = None, guard=None, min_price: float | None = None) -> bool:
         """strategy "edge" ([2026-11-25] Edge AI live): one limit order at the best ask on KRX, at most EDGE_LIVE_ORDER_KRW at that
         price, no split and no reprice; the limits are checked once more here and the day's entry is on disk before the order."""
         norm_code = str(code).zfill(6)
@@ -8058,6 +8063,10 @@ class TradingAPI:
                 return False
             if not (ask_price and ask_price > 0):
                 log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 매도1호가 없음")
+                return False
+            # [2026-12-30] (Codex P2) VWAP trend entry: the best ask now, not the signal price, must still be at / over the judged MA5
+            if min_price is not None and not (float(ask_price) >= float(min_price)):
+                log(f"{_sp.tag} {_sym_label(code)} | 매수 안 함 | 주문 직전 매도1호가 {float(ask_price):,.0f} < MA5 {float(min_price):,.1f} (하락 추세)")
                 return False
             # [2026-12-03] (user decision) VWAP limit entry: the signal price - r001 VWAP_ENTRY_LIMIT_OFFSET_PCT (tick-floored),
             # resting VWAP_ENTRY_LIMIT_WAIT_MIN minutes; the best ask when that is already lower. 0 = the best ask as before
@@ -9796,10 +9805,14 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
             edge_live["signal_bar"].pop(code, None)
             return False
         _deadline, _guard = _why_late
+    _min_price = None
+    if strategy == r023.VWAP:                     # [2026-12-30] (Codex P2) the trend gate still holds at the order
+        _min_price, _dl_1m = _vwap_trend_limits(getattr(ctx, "side_eval", None))
+        _deadline = _deadline if isinstance(last_bar, tuple) else _dl_1m
     log(f"{_sp.tag} {symbol_label} | 매수 신호 | {ctx.buy_reason} | live={float(price):,.0f} qty<={ctx.qty}")
     if api.place_buy_order(code, price, ctx.qty, current_dt, nxt_tradeable, ctx.session,
                            buy_detail=f"{_sp.prefix}_LIVE {ctx.buy_reason}", code_name=name, strategy=strategy,
-                           deadline=_deadline, guard=_guard):
+                           deadline=_deadline, guard=_guard, **({} if _min_price is None else {"min_price": _min_price})):
         log(f"{_sp.tag} {symbol_label} | 매수 주문 접수 | 상한 {_sp.order_krw:,.0f}원")
         _side_trace(strategy, current_dt, norm, ctx, _bar_label, stage="ordered")
         return True
@@ -9815,6 +9828,26 @@ def _edge_live_try_buy(api: TradingAPI, edge_live: dict, code: str, name: str, s
         edge_live["signal_bar"].pop(code, None)
     _side_trace(strategy, current_dt, norm, ctx, _bar_label, stage="order_unknown" if _unknown else "order_refused")
     return False
+
+
+VWAP_TREND_1M_ORDER_SECONDS = 70.0   # a judged 1-minute bar is replaced by the next one after 60 s (+ 10 s to be served)
+
+
+def _vwap_trend_limits(side_eval) -> tuple[float | None, datetime | None]:
+    """[2026-12-30] (Codex P2) (lowest best ask, last moment) of a VWAP buy the trend gate passed (r029 trend_ma5 / bar_end):
+    the judged MA5, and - used by the 1-minute path only, the 60-tick path has its bar guard - the judged bar's end +
+    VWAP_TREND_1M_ORDER_SECONDS. (None, None) = the gate is off / the rebound entry. An unreadable bar time = already over."""
+    ev = side_eval if isinstance(side_eval, dict) else {}
+    ma5 = ev.get("trend_ma5")
+    if ma5 is None:
+        return None, None
+    try:
+        end = pd.Timestamp(ev.get("bar_end"))
+        if pd.isna(end) or end.tzinfo is not None:
+            raise ValueError("bar_end")
+        return float(ma5), end.to_pydatetime() + timedelta(seconds=VWAP_TREND_1M_ORDER_SECONDS)
+    except Exception:
+        return float(ma5), datetime.min
 
 
 def _vwap_tick_order_guard(norm: str, last_bar: tuple):

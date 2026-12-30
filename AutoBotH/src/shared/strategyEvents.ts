@@ -273,7 +273,7 @@ export const STAGE_ROWS: Record<SideStrategy, StageRow[]> = {
     { key: 'turnover', label: '누적 회전율 · VWAP 기울기', stages: ['low_turnover', 'no_shares', 'vwap_falling'] },
     { key: 'tick60', label: '60틱봉 데이터', stages: ['no_tick', 'invalid_bar', 'no_vwap'] },
     { key: 'gap', label: '시가 갭', stages: ['low_gap'] },
-    { key: 'trend', label: '1분 추세 (MA5 · BB 중심선)', stages: ['no_trend'] },
+    { key: 'trend', label: '추세 (MA5 상승 · 현재가 ≥ MA5 ≥ MA20)', stages: ['no_trend'] },
     { key: 'vwap', label: 'VWAP 위', stages: ['below_vwap'] },
     // [2026-12-19] low rebound entry (r001 VWAP_REBOUND_ENTRY) - replaces the two rows above when on
     { key: 'rebound', label: '저점 반등 (VWAP 아래 · RSI 과매도 · 반등)', stages: ['not_below_vwap', 'no_oversold', 'no_rebound'] },

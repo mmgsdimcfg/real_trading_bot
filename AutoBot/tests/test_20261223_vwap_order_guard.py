@@ -220,6 +220,21 @@ class VwapOrderGuard(_Base):
             self._one_minute(lambda api, a, k: False)
         self.assertEqual(self.edge_live["signal_bar"].get(CODE), NOW)
 
+    def test_the_trend_gate_holds_at_the_order(self):
+        """[2026-12-30] (Codex P2) the best ask under the judged MA5, or a replaced 1-minute bar = nothing sent"""
+        bar = NOW - timedelta(seconds=20)
+        for ma5, end, sent_n in ((15_010.0, bar, 1), (15_020.0, bar, 0), (15_000.0, NOW - timedelta(seconds=71), 0), (15_000.0, None, 0)):
+            ev = {"stage": "signal", "trend_ma5": ma5, "bar_end": None if end is None else str(end)}
+
+            def decide(ctx, conds, ev=ev):
+                r = self._decide(ctx, conds)
+                ctx.side_eval = dict(ev)
+                return r
+            with mock.patch.object(r001, "VWAP_BAR_BASIS", "1m"), mock.patch.object(r003, "check_buy_conditions", side_effect=decide):
+                out, api, sent, *_ = self._one_minute(None, wall=NOW)
+            self.assertEqual((bool(out), len(sent)), (bool(sent_n), sent_n), (ma5, end))
+            self.assertEqual(r023.edge_day(api._fills, DAY, r023.VWAP)["entries"], sent_n)
+
     def test_the_nxt_windows_carry_no_guard(self):
         seen: dict = {}
 

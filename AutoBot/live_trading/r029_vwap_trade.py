@@ -40,6 +40,13 @@ judged on the day's completed 60-tick bars (r041 - g011 tick files, VWAP = the e
 turnover >= VWAP_TURNOVER_MIN_PCT (tick_vwap_signal). The NXT sessions keep the 1-minute bars. "1m" = the earlier behaviour.
 
 Update log:
+- [2026-12-30] type=fix owner=claude
+    summary: (사용자 "분봉 MA5 가 우하향인데 매수됐다, 로직이 잘못됐다") VwapParams.trend_gate (r001 VWAP_ENTRY_TREND_GATE): vwap_signal 2단계가
+      "MA5 상승 또는 BB 중심선 상승" 이라 MA5 가 내려가도 20봉 평균만 오르면 샀다 (12-30 한라캐스트 등). 켜지면 falling_why 가 비어야 매수:
+      MA5 상승 AND 현재가 / 마지막 종가 >= MA5 AND MA5 >= 20봉 평균. 단계 이름은 no_trend 그대로, trace 에 trend_why.
+      데이터클래스 기본 off (테스트 · 재생), from_config 는 r001 값. 저점 반등 모드는 그대로
+    impact: live (실전 VWAP 매수 + 가상, 1분봉 · 60틱봉 · NXT 공통) - r003 재시작 후
+    compatibility: breaking (매수 감소), 롤백 VWAP_ENTRY_TREND_GATE False
 - [2026-12-23] type=feat owner=claude
     summary: (사용자 "VWAP 틱봉이 하락중인 경우에는 매수 지양", 수정안 승인) VwapParams.slope_gate / slope_min (r001
       VWAP_ENTRY_SLOPE_GATE / VWAP_ENTRY_SLOPE_MIN_PCT): 60t 경로에서 회전율 다음에 거래소 VWAP 30분 기울기 > 기준이어야 매수,
@@ -176,6 +183,8 @@ class VwapParams:
     # (nan = no buy). Dataclass default off (tests / replays); r001 VWAP_ENTRY_SLOPE_GATE = True
     slope_gate: bool = False
     slope_min: float = 0.0
+    # [2026-12-30] (user "MA5 우하향인데 매수") trend entry: no buy unless falling_why() is empty (False = MA5 OR middle rising)
+    trend_gate: bool = False
 
     @classmethod
     def from_config(cls, cfg) -> "VwapParams":
@@ -185,6 +194,7 @@ class VwapParams:
                    bar_basis=r041.basis_of(cfg, "VWAP_BAR_BASIS"),
                    turnover_min=max(0.0, g("VWAP_TURNOVER_MIN_PCT", 0.25)),
                    slope_gate=getattr(cfg, "VWAP_ENTRY_SLOPE_GATE", False) is True,
+                   trend_gate=getattr(cfg, "VWAP_ENTRY_TREND_GATE", True) is not False,   # missing / odd value = on
                    slope_min=g("VWAP_ENTRY_SLOPE_MIN_PCT", 0.0),
                    chase_max_pct=g("VWAP_TRADE_CHASE_MAX_PCT", 0.5), max_vwap_gap_pct=g("VWAP_TRADE_MAX_VWAP_GAP_PCT", 2.0),
                    live_drop_max_pct=g("VWAP_TRADE_LIVE_DROP_MAX_PCT", 0.4), bar_stale_s=g("VWAP_TRADE_BAR_STALE_SECONDS", 90.0),
@@ -255,6 +265,18 @@ def rebound_check(raw: pd.DataFrame, vwap: float, p: VwapParams, info: dict) -> 
     return None
 
 
+def falling_why(close: float, price: float, ma5: float, ma5_prev: float, ma20: float) -> str:
+    """[2026-12-30] "" = the short trend is up, else why not (nan anywhere = not up): MA5 not above its value one bar ago, the
+    order price or the last close under MA5, MA5 under the 20-bar average"""
+    if not ma5 > ma5_prev:
+        return "ma5_not_rising"
+    if not (price >= ma5 and close >= ma5):
+        return "below_ma5"
+    if not ma5 >= ma20:
+        return "ma5_below_ma20"
+    return ""
+
+
 def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapParams,
                 vwap: float | None = None, open_gap_pct: float | None = None, session: str = "regular") -> tuple[bool, str, dict]:
     """(buy?, stage or reason, info). `raw` = the day's regular 1-minute bars up to the last completed one (index = bar end),
@@ -293,7 +315,13 @@ def vwap_signal(raw: pd.DataFrame, price: float, now: datetime, tick, p: VwapPar
         ma_up = bool(ma.iloc[-1] > ma.iloc[-2])
         mid_up = bool(mid.iloc[-1] > mid.iloc[-2])
         info.update(ma5_up=ma_up, bb_mid_up=mid_up)
-        if not (ma_up or mid_up):
+        if p.trend_gate:                       # [2026-12-30] a rising 20-bar average alone let falling charts through
+            why = falling_why(last, float(price), float(ma.iloc[-1]), float(ma.iloc[-2]), float(mid.iloc[-1]))
+            if why:
+                info["trend_why"] = why
+                return False, "no_trend", info
+            info["trend_ma5"] = float(ma.iloc[-1])      # the floor of the order price (r003 place_buy_order min_price)
+        elif not (ma_up or mid_up):
             return False, "no_trend", info
     if p.min_open_gap_pct > 0:                 # [2026-11-28] gap-up symbols only; an unknown gap is not a pass
         gap_ok = isinstance(open_gap_pct, (int, float)) and not isinstance(open_gap_pct, bool) and math.isfinite(open_gap_pct)
@@ -376,7 +404,8 @@ def trace_fields(stage: str, info: dict | None) -> dict:
     i = info or {}
     out = {"stage": str(stage)}
     for src, dst in (("vwap", "vwap"), ("vwap_gap_pct", "gap"), ("bar_age_s", "bar_age"), ("tick", "tick"), ("open_gap_pct", "open_gap"),
-                     ("tick_cross", "tick_cross"), ("cross_close", "cross_close"), ("ma5_up", "ma5_up"), ("bb_mid_up", "mid_up"),
+                     ("tick_cross", "tick_cross"), ("cross_close", "cross_close"), ("ma5_up", "ma5_up"), ("bb_mid_up", "mid_up"), ("trend_why", "trend_why"),
+                     ("trend_ma5", "trend_ma5"), ("bar", "bar_end"),
                      ("entry", "entry"), ("rsi", "rsi"), ("rsi_signal", "rsi_sig"), ("rsi_min", "rsi_min"),
                      # [2026-12-22] 60-tick basis
                      ("basis", "basis"), ("tick_basis", "tick_basis"), ("turn_pct", "turn_pct"), ("tick_bar", "tick_bar"),

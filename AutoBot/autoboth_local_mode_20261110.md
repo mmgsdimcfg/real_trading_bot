@@ -1175,6 +1175,14 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (무작위 진입에서도 같음 = 비용 효과). 손실을 줄일 뿐 수익화 근거는 아님.
 - 앱 (AutoBotHtsH 1.1.97_003): 매매 방식 설정 VWAP "가상 · 실제 주문 한도" 에 `VWAP_LIVE_MAX_TICK_PCT` 한 줄. 응답 형식 변경 없음.
 
+## VWAP 추세 매수 하락 차단 (2026-12-30)
+
+- r001 `VWAP_ENTRY_TREND_GATE` (bool, 기본 True): MA5 상승 AND 현재가 / 마지막 종가 >= MA5 AND MA5 >= 20봉 평균일 때만 매수. 아니면 기존 단계
+  `no_trend`, 판정 기록에 `trend_why` (`ma5_not_rising` / `below_ma5` / `ma5_below_ma20`). 1분봉 · 60틱봉 · NXT, 가상 / 실제 공통.
+  저점 반등 모드에는 적용 안 함. r003 재시작 후 적용. 롤백: `r016 set VWAP_ENTRY_TREND_GATE=false`.
+- 주문 직전 재확인 (r003): 매도1호가가 판정한 MA5 아래면 주문하지 않는다. 1분봉 판정은 판정 봉 + 70초를 넘기면 주문하지 않는다.
+  trace 행에 `trend_ma5`, `bar_end` 추가.
+
 ## VWAP 매수 VWAP 기울기 조건 · VWAP 손절 0.5% (2026-12-23, 사용자 "VWAP 틱봉이 하락중인 경우에는 매수 지양", 수정안)
 
 - r001 `VWAP_ENTRY_SLOPE_GATE` (bool, 기본 True) / `VWAP_ENTRY_SLOPE_MIN_PCT` (float %, 기본 0.0, r016 `VWAP_LIVE_RANGES` -5..5).

@@ -1913,7 +1913,8 @@ def _r09_vrm_signal(ctx: BuyContext) -> bool:
 
 def _v09_vwap_signal(ctx: BuyContext) -> bool:
     """[2026-11-27] VWAP trade live buy signal (user request): the same four steps as the paper runner (r029.vwap_signal) on the
-    latest confirmed 1-minute bar of the regular session - above the day's VWAP, 1-minute MA5 or Bollinger middle rising, a
+    latest confirmed 1-minute bar of the regular session - above the day's VWAP, MA5 rising with price / last close >= MA5 >= MA20 (r001 VWAP_ENTRY_TREND_GATE;
+    off = MA5 or Bollinger middle rising), a
     60-tick MA5 / MA15 golden cross within its window with enough prints, chase / drop / freshness guards. Any error or
     missing data: no buy (fail-closed)."""
     ctx.trigger_flag = "-"
@@ -1994,7 +1995,7 @@ def _v09_vwap_signal(ctx: BuyContext) -> bool:
     except Exception:
         ctx.side_eval = None
     if not ok:
-        return reject(f"{stage.upper()} | {info.get('tick_basis') or info.get('tick') or ''}".rstrip(" |"))
+        return reject(f"{stage.upper()} | {info.get('tick_basis') or info.get('trend_why') or info.get('tick') or ''}".rstrip(" |"))
     ctx.trigger_flag = "P"
     ctx.trigger_reason = "VWAP_SIGNAL"
     if info.get("entry") == "rebound":           # [2026-12-19] r001 VWAP_REBOUND_ENTRY: the low rebound entry ("VWAP_SIGNAL_" kept:
@@ -2450,11 +2451,11 @@ EDGE_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
 VWAP_BUY_CONDITIONS: tuple[BuyCondition, ...] = tuple(
     [_NORMAL_BY_NO[n] for n in range(1, 9)]
     + [BuyCondition(9, "_v09_vwap_signal", "TRIGGER", "[vwap] VWAP 매매 신호",
-                    "정규장 + 최신 확정 1분봉: 현재가·1분 종가 > 당일 VWAP, 1분 MA5 또는 BB 중심선 상승, 60틱 MA5/MA15 골든크로스 "
-                    "(VWAP_TRADE_TICK_CROSS_MAX_AGE_SECONDS 이내, 체결 밀도), 추격 / 급락 / 최신성 가드. 데이터 없음/오류는 매수 안 함",
+                    "최신 확정봉 (정규장 VWAP_BAR_BASIS 1분 / 60틱, NXT 1분): 현재가·종가 > 당일 VWAP, MA5 상승 · 현재가와 종가 >= MA5 >= MA20 "
+                    "(VWAP_ENTRY_TREND_GATE), 틱 조건을 켠 경우 60틱 MA5/MA15 골든크로스 (VWAP_TRADE_TICK_CROSS_MAX_AGE_SECONDS 이내, 체결 밀도), 추격 / 급락 / 최신성 가드. 데이터 없음/오류는 매수 안 함",
                     ("VWAP_TRADE_LIVE_ORDERS", "VWAP_TRADE_TICK_CROSS_MAX_AGE_SECONDS", "VWAP_TRADE_CHASE_MAX_PCT",
                      "VWAP_TRADE_MAX_VWAP_GAP_PCT", "VWAP_TRADE_LIVE_DROP_MAX_PCT", "VWAP_TRADE_MIN_PRINTS_PER_MIN",
-                     "VWAP_TRADE_MIN_OPEN_GAP_PCT", "VWAP_TRADE_TICK_TRIGGER"), _v09_vwap_signal)]
+                     "VWAP_TRADE_MIN_OPEN_GAP_PCT", "VWAP_TRADE_TICK_TRIGGER", "VWAP_ENTRY_TREND_GATE"), _v09_vwap_signal)]
     + [_NORMAL_BY_NO[n] for n in (23, 24, 25)]
 )
 

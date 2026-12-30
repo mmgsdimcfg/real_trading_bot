@@ -244,7 +244,7 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   candidate: '후보 기록 (신규 매수 꺼짐)',
   // [2026-11-27] VWAP trade (server r029 vwap_signal)
   below_vwap: 'VWAP 아래',
-  no_trend: '1분 MA5 · BB 중심선 상승 아님',
+  no_trend: '상승 추세 아님 (MA5 하락 · 현재가 < MA5 · MA5 < MA20)',
   low_gap: '시가 갭 부족 (전일 종가 대비 시가)',
   no_tick_cross: '60틱 골든크로스 없음 / 만료',
   chase: '추격 제한 (크로스·VWAP 대비 이격)',
@@ -821,7 +821,7 @@ export const VWAP_ENTRY_KINDS = ['trend', 'rebound'] as const;
 export type VwapEntryKind = (typeof VWAP_ENTRY_KINDS)[number];
 export const VWAP_ENTRY_KO: Record<VwapEntryKind, string> = { trend: '추세 매수', rebound: '저점 반등 매수' };
 export const VWAP_ENTRY_SHORT: Record<VwapEntryKind, string> = {
-  trend: 'VWAP 위 · 1분 MA5 / BB 중심선 상승',
+  trend: 'VWAP 위 · MA5 상승 추세',
   rebound: 'VWAP 1% 아래 · RSI 25 이하 뒤 반등 양봉 · 정규장만',
 };
 export const vwapEntryOf = (v: string | null | undefined): VwapEntryKind => (v === 'true' ? 'rebound' : 'trend');
@@ -920,7 +920,7 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
   vwap: [
     {
       title: '매수 신호 (60틱봉 · 안전장치)',
-      note: '1분 종가 · 현재가 > VWAP, 1분 MA5 또는 BB 중심선 상승은 고정 조건입니다 (저점 반등 매수를 켜면 이 두 조건 대신 아래 저점 반등 조건). 틱 조건을 끄면 아래 틱봉 · 체결 밀도 · 크로스 봉 추격 제한은 쓰이지 않습니다.',
+      note: '1분 종가 · 현재가 > VWAP, 1분 MA5 또는 BB 중심선 상승은 고정 조건입니다. 하락 추세 매수 안 함을 켜면 MA5 상승 · 현재가 ≥ MA5 ≥ MA20 이 모두 필요합니다 (저점 반등 매수를 켜면 이 두 조건 대신 아래 저점 반등 조건). 틱 조건을 끄면 아래 틱봉 · 체결 밀도 · 크로스 봉 추격 제한은 쓰이지 않습니다.',
       keys: [
         ['VWAP_TRADE_MIN_OPEN_GAP_PCT', '시가 갭 하한: 전일 종가 대비 당일 시가 (%, 0 = 미적용)'],
         ['VWAP_TRADE_TICK_TRIGGER', '틱 조건 사용 (60틱 골든크로스 · 기본 끔)'],
@@ -936,6 +936,8 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['VWAP_TRADE_BAR_STALE_SECONDS', '최신성: 마지막 확정 1분봉의 허용 지연 (초)'],
         ['VWAP_TRADE_TICK_FEED_STALE_SECONDS', '최신성: 마지막 체결의 허용 지연 (초)'],
         // [2026-12-23] (user "VWAP 틱봉이 하락중인 경우에는 매수 지양") r001 VWAP_ENTRY_SLOPE_GATE / _MIN_PCT - r029 60틱 경로, 추세 · 저점 반등 공통
+        // [2026-12-30] (user) r001 VWAP_ENTRY_TREND_GATE - r029 falling_why
+        ['VWAP_ENTRY_TREND_GATE', '하락 추세 매수 안 함 - MA5 상승, 현재가 ≥ MA5, MA5 ≥ MA20 을 모두 만족할 때만 매수 (끄면 MA5 또는 BB 중심선 하나만 올라도 매수)'],
         ['VWAP_ENTRY_SLOPE_GATE', 'VWAP 하락 중 매수 안 함 - 60틱 판정에서 거래소 VWAP 30분 기울기가 기준 이하이거나 모르면 매수 안 함 (추세 · 저점 반등 공통)'],
         ['VWAP_ENTRY_SLOPE_MIN_PCT', 'VWAP 30분 기울기 기준 (%) - 이 값보다 커야 매수'],
       ],
@@ -1001,7 +1003,7 @@ export const strategyKeys = (kind: StrategyKind): string[] => STRATEGY_SECTIONS[
 /** the four buy steps of the VWAP trade, as the control card lists them */
 export const VWAP_STEPS: [string, string][] = [
   ['VWAP', '1분 종가 · 현재가 > 당일 VWAP'],
-  ['1분봉', 'MA5 상승 또는 BB 중심선 상승'],
+  ['1분봉', 'MA5 상승, 현재가 ≥ MA5 ≥ MA20 (하락 추세 매수 안 함)'],
   ['60틱봉', 'MA5/MA15 골든크로스 60초 이내 + 체결 밀도'],
   ['안전장치', '추격 제한 · 급락 방지 · 데이터 최신성'],
 ];
