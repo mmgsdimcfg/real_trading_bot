@@ -999,7 +999,7 @@
 .bot-root .chartview .ind-bar { padding-top: 0; }
 .bot-root .sym-input { width: 170px; font-family: Consolas, monospace; }
 .bot-root .sym-name { font-weight: 600; min-width: 80px; }
-.bot-root .sym-select { max-width: 150px; }
+.bot-root .sym-select { width: 340px; max-width: 100%; }
 .bot-root .chartview .seg button { padding: 3px 12px; }
 .bot-root .chartview-body { flex: 1; min-height: 0; display: flex; gap: 0; border-top: 1px solid var(--border); }
 .bot-root .chart-area { flex: 1; min-width: 0; position: relative; background: var(--surface); overflow: hidden; }

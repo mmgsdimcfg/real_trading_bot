@@ -1,5 +1,6 @@
 /*
  * Update log
+ * - [2026-12-30] type=feat - (user 2026-12-30) the symbol list is the timeline's (SymbolPicker): price, change, colour and the ● of a held symbol
  * - [2026-12-29] type=feat owner=claude - (user: 종목별 빈 틱 채우기 표시) a badge says what the fill of this symbol's holes is doing
  * - [2026-12-25] type=fix - 52주 (N일) 최고 / 최저 row: label "52주 고/저" (최고 / 최저 + dates in the title) - "52주 최고 / 최저"
  *   pushed the row onto two lines once a price had 6 digits (AutoBotH: also at 5); the header price 16px / change 11px (AutoBotH)
@@ -58,6 +59,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { chartPriceFetch, quoteKey } from '../prefetch';
 import { NxtMark } from '../components/NxtTag';
 import { useStore } from '../store';
+import { SymbolPicker } from '../components/SymbolPicker';
 import { accountRow } from '../../../shared/accountHold';
 import { PriceChart, IndicatorLines, barWhen, kstDayStart, refCloseAt } from '../components/PriceChart';
 import { IndicatorToggles } from '../components/IndicatorToggles';
@@ -503,7 +505,7 @@ export function ChartView() {
   const symbolOptions = useMemo(() => {
     const seen = new Set<string>();
     const out: { code: string; label: string }[] = [];
-    for (const s of snap?.symbols || []) if (!seen.has(s.code)) (seen.add(s.code), out.push({ code: s.code, label: `${s.code} ${s.name}${s.nxt ? ' [NXT]' : ''}${s.position ? ' (보유)' : ''}` }));
+    for (const s of snap?.symbols || []) if (!seen.has(s.code)) (seen.add(s.code), out.push({ code: s.code, label: `${s.code} ${s.name}${s.nxt ? ' [NXT]' : ''}${s.position || accountRow(snap, s.code) ? ' (보유)' : ''}` }));
     for (const s of pending) if (!seen.has(s.code)) (seen.add(s.code), out.push({ code: s.code, label: `${s.code} ${s.name} (봇 시작 전)`.replace(/ +/g, ' ') }));
     for (const c of recent) if (!seen.has(c)) (seen.add(c), out.push({ code: c, label: `${c} (최근)` }));
     return out;
@@ -516,14 +518,7 @@ export function ChartView() {
         <div className="toolbar">
           {/* today's watched symbols (+ recent codes) like the timeline picker; it shows the current symbol when it is one of them.
               The code input next to it takes any 6-digit code (the datalist only offers entries matching the typed text) */}
-          <select className="picker sym-select" value={symbolOptions.some((o) => o.code === code) ? code : ''} title="감시 종목 / 최근 본 종목" onChange={(e) => e.target.value && choose(e.target.value)}>
-            <option value="">감시 종목 선택…</option>
-            {symbolOptions.map((o) => (
-              <option key={o.code} value={o.code}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <SymbolPicker className="sym-select" allowAll={false} value={code} onPick={choose} pending={pending} recent={recent} title="감시 종목 / 최근 본 종목 (● = 보유)" empty="감시 종목 선택…" />
           <input
             className="sym-input"
             list="chart-symbols"

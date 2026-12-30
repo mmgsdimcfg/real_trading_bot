@@ -18,15 +18,46 @@ const dirClass = (q: LiveQuote | undefined) => {
 
 /** [2026-11-30] `only`: list only the symbols it accepts (the timeline's method tab = that method's targets); the selected one stays
  *  [2026-12-28] `pending`: target symbols listed while the day's log names none (before r003 starts) */
-export function SymbolPicker({ allowAll = true, only, pending }: { allowAll?: boolean; only?: (code: string) => boolean; pending?: PendingSymbol[] }) {
+/** [2026-12-30] (user) the bot chart's list too: `value` / `onPick` = its own symbol (else the shared selection), `recent` = codes seen
+ *  lately that are not in the day's list, `className` / `title` / `empty` = its look */
+export function SymbolPicker({
+  allowAll = true,
+  only,
+  pending,
+  value,
+  onPick,
+  recent,
+  className = '',
+  title,
+  empty = '종목 선택…',
+}: {
+  allowAll?: boolean;
+  only?: (code: string) => boolean;
+  pending?: PendingSymbol[];
+  value?: string;
+  onPick?: (code: string) => void;
+  recent?: string[];
+  className?: string;
+  title?: string;
+  empty?: string;
+}) {
   const snap = useStore((s) => s.snapshot);
-  const selected = useStore((s) => s.selected);
+  const shared = useStore((s) => s.selected);
+  const selected = value ?? shared;
   const select = useStore((s) => s.select);
   const quotes = useStore((s) => s.quotes);
+  const listed = new Set([...(snap?.symbols || []).map((s) => s.code), ...(pending || []).map((s) => s.code)]);
+  const extra = (recent || []).filter((c) => !listed.has(c));
+  const shown = selected && onPick && !listed.has(selected) && !extra.includes(selected) ? '' : selected || '';
   return (
-    <select className={`picker ${selected ? dirClass(quotes[selected]) : ''}`.trim()} value={selected || ''} onChange={(e) => select(e.target.value || null)}>
+    <select
+      className={`picker ${className} ${selected ? dirClass(quotes[selected]) : ''}`.replace(/ +/g, ' ').trim()}
+      value={shown}
+      title={title}
+      onChange={(e) => (onPick ? e.target.value && onPick(e.target.value) : select(e.target.value || null))}
+    >
       {allowAll && <option value="" className="flat">전체 종목 (깔때기)</option>}
-      {!allowAll && <option value="" className="flat">종목 선택…</option>}
+      {!allowAll && <option value="" className="flat">{empty}</option>}
       {snap?.symbols.filter((s) => !only || only(s.code) || s.code === selected).map((s) => (
         <option key={s.code} value={s.code} className={dirClass(quotes[s.code]) || 'flat'}>
           {s.position || accountRow(snap, s.code) ? '● ' : ''}
@@ -38,6 +69,13 @@ export function SymbolPicker({ allowAll = true, only, pending }: { allowAll?: bo
       {pending?.filter((s) => !only || only(s.code) || s.code === selected).map((s) => (
         <option key={s.code} value={s.code} className="flat">
           {`${s.code} ${s.name} (봇 시작 전)`.replace(/ +/g, ' ')}
+        </option>
+      ))}
+      {extra.map((c) => (
+        <option key={c} value={c} className={dirClass(quotes[c]) || 'flat'}>
+          {accountRow(snap, c) ? '● ' : ''}
+          {`${c} ${accountRow(snap, c)?.name || ''} (최근)`.replace(/ +/g, ' ')}
+          {quotes[c] ? `  ${quoteLine(quotes[c])}` : ''}
         </option>
       ))}
     </select>
