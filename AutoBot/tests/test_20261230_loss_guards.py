@@ -300,6 +300,31 @@ class OrderState(Base):
         self.assertEqual(sell.call_args[0][:2], (C, 5))
         self.assertTrue(state["done_1520"])
 
+    def test_a_stray_buy_made_by_the_close_itself_keeps_it_open(self):
+        """(agy P1) the pass gives up waiting for the buy, sells what the account shows by then, and is not over"""
+        self.buy()
+        state, t = {"done_1520": False}, datetime(2026, 12, 30, 15, 20, 1)
+        self.api.positions = {C: {"quantity": 5, "buy_price": 10_000.0, "current_price": 10_000.0}}
+
+        def grown(force=False):
+            if force:
+                self.api.positions = {C: {"quantity": 9, "buy_price": 10_000.0, "current_price": 10_000.0}}
+        self.api.sync_positions_from_account = grown
+        self.api.pending_orders[C]["sell_wait_first"] = self.mono - 91
+        self.b.status_down = self.b.list_down = True
+        with mock.patch.object(r003, "rule_off_holds", return_value=False), mock.patch.object(r003, "nxt_trading_for", return_value=False), \
+                mock.patch.object(self.api, "is_edge_symbol", return_value=False), \
+                mock.patch.object(r003, "_session_exit_plan", return_value=("sell", "CLOSE")), \
+                mock.patch.object(self.api, "place_sell_order", return_value=True) as sell:
+            r003._close_1520_pass(t, self.api, {}, {C: "S"}, state, DAY, {C})
+            self.assertEqual(sell.call_args[0][:2], (C, 9))
+            self.assertFalse(state["done_1520"])
+            self.api.live_state["stray_buys"] = {}
+            self.api.positions[C]["quantity"] = 3                   # filled after that sale
+            r003._close_1520_pass(t + timedelta(seconds=60), self.api, {}, {C: "S"}, state, DAY, {C})
+        self.assertEqual(sell.call_args[0][:2], (C, 3))
+        self.assertTrue(state["done_1520"])
+
     def test_the_result_of_a_sale_nobody_followed(self):
         """(agy P1 / P2) a sell without a number beside a known buy; one failed query is asked again"""
         hold = {"side": "both", "order_detail": {"5": {"side": "buy", "date": DAY, "qty": 3}}, "submission_unknown": True,

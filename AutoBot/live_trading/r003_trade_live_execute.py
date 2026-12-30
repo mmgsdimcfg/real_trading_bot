@@ -36,7 +36,7 @@ Update log:
       수량 상한 300초 유지 · 저장, 15:20 청산이 매수 잔량을 직접 취소, 모든 미체결 주문을 종목 사이에서 5초마다 확인.
     (9) (Antigravity 재검토) 매도를 기다리는 매수는 재주문하지 않음, 남은 매수는 두 번 종결 확인 + 체결 / 계좌 재조회 뒤에만 추적 종료 (그동안
       당일 매수 종목으로 유지), 계좌에 아직 안 보이는 체결분도 한도에 포함, 체결 내역 없는 매도 확정은 60초 뒤 + 그날 신규 매수 중단,
-      15:20 / 19:59 청산은 남은 매수가 끝날 때까지 완료하지 않음, 형식이 틀린 상태 파일도 안전 상태로 시작.
+      15:20 / 19:59 청산은 남은 매수 (청산 도중 생긴 것도) 가 끝날 때까지 완료하지 않음, 형식이 틀린 상태 파일도 안전 상태로 시작.
     impact: live (r003 재시작 후)
     compatibility: 롤백 RULE_HELD_POLL_SECONDS 0, RULE_ENTRY_TREND_GATE / VRM_ENTRY_TREND_GATE False
 - [2026-12-30] type=fix owner=claude
@@ -8050,7 +8050,7 @@ class TradingAPI:
         new_price = float(_extract_order_price(order_result) or price_for_log or reference_price)
         _pend = self.pending_orders.get(norm_code)
         if _pend and _pend.get("reserved_krw"):   # (agy P2) a dearer re-order takes more of the money limit
-            _pend["reserved_krw"] = float(_pend["reserved_krw"]) + qty * max(
+            _pend["reserved_krw"] = float(_pend["reserved_krw"]) + max(qty, int(_pend.get("quantity", 0) or 0)) * max(
                 0.0, max(new_price, float(candidate_floor)) - float(leg.get("requested_price", 0.0) or 0.0))
         leg.setdefault("ordered_total", order_total)
         leg.update({
@@ -10695,7 +10695,8 @@ def run_scheduled_liquidations(
         state["auto_sell_skip_logged"] = False
         state["day_close_off_logged"] = False
         state["liq_logged"] = set()
-        for k in ("pass_1520_at", "pass_1959_at", "retry_1520", "retry_1959", "settled_1520", "settled_1959"):
+        for k in ("pass_1520_at", "pass_1959_at", "retry_1520", "retry_1959", "settled_1520", "settled_1959",
+                  "stray_1520", "stray_1959"):
             state.pop(k, None)
 
     # [2026-12-03] (user 2026-12-03) 당일 청산 off (r001 DAY_CLOSE_ENABLED False): no 15:20 / 19:59 close - the holdings stay and are
@@ -10808,7 +10809,7 @@ def _close_1520_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
         if api.has_pending_order(code):
             _pending = api.pending_orders.get(str(code).zfill(6)) or {}
             if _pending.get("side") == "buy" and _liq_buy_ended(api, code, _pending):
-                pass                              # [2026-12-30] (re-review P1) its rest is over: sold below
+                pos = api.get_open_positions().get(code) or pos   # [2026-12-30] (re-review P1) its rest is over: all of it is sold below
             elif _pending.get("side") == "buy":
                 # [2026-12-04] a buy still open: the close is tried again (was: skipped for the day)
                 _liq_note(state, f"1520:pbuy:{code}", f"  [REG CLS WAIT] {_sym_label(code)} | pending_buy_order - 다시 시도")
@@ -10848,6 +10849,8 @@ def _close_1520_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
         _liq_buy_ended(api, code, pend)
         _liq_note(state, f"1520:obuy:{code}", f"  [REG CLS WAIT] {_sym_label(code)} | 미체결 매수 (보유 0주) - 체결되면 청산")
         retry.append(code)
+    strays = _stray_codes(api)                # (agy P1) read again: a sell of this very pass can have left one
+    state["stray_1520"].update(strays)
     retry += [c for c in sorted(strays) if c not in retry]
     state["retry_1520"] = retry
     if retry:
@@ -10978,6 +10981,8 @@ def _close_1959_pass(current_dt: datetime, api: TradingAPI, nxt_map: dict, watch
             _liq_buy_ended(api, code, pend)
             _liq_note(state, f"1959:obuy:{code}", f"  [NXT CLS WAIT] {_sym_label(code)} | 미체결 매수 (보유 0주) - 체결되면 청산")
             retry.append(code)
+    strays = _stray_codes(api)                # (agy P1) read again: a sell of this very pass can have left one
+    state["stray_1959"].update(strays)
     retry += [c for c in sorted(strays) if c not in retry]
     state["retry_1959"] = retry
     if retry:
