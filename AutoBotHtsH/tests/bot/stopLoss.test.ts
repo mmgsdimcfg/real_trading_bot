@@ -3,7 +3,7 @@ import { pctHint } from '../../src/bot/shared/control';
 import { strategyKeys } from '../../src/bot/shared/paper';
 import { reasonKo } from '../../src/bot/shared/reasonKo';
 import { blockReasonKo } from '../../src/bot/shared/strategyEvents';
-import { parseStopLoss, stopLossPending, stopLossPlan, stopMethodOf } from '../../src/bot/shared/stopLoss';
+import { parseStopLoss, stopLossPending, stopLossPlan, stopLossText, stopMethodOf } from '../../src/bot/shared/stopLoss';
 
 describe('손절 on / off', () => {
   it('reads r016 get, null on an older server', () => {
@@ -23,6 +23,20 @@ describe('손절 on / off', () => {
   });
   it('says that the last stop line stays', () => {
     expect(stopLossPlan('rule', { effective: true, running: null }).confirm).toContain('최후 손절선');
+  });
+  it('shows the value of the last stop line', () => {
+    const s = parseStopLoss({ values: { VWAP_STOP_LOSS_ON: { effective: false, running: null }, LAST_STOP_LOSS_PCT: { effective: 4.5, running: null } } });
+    expect(s?.last).toEqual({ effective: 4.5, running: null });
+    expect(parseStopLoss({ values: { LAST_STOP_LOSS_PCT: { effective: 5 } } })).toBeNull();
+    const on = { effective: true, running: null };
+    const off = { effective: false, running: null };
+    expect(stopLossText(off, s?.last)).toEqual({ state: '꺼짐 - 최후 손절선 -4.5%만', note: '' });
+    expect(stopLossText(on, s?.last)).toEqual({ state: '켜짐', note: '최후 손절선 -4.5%' });
+    expect(stopLossText(off, { effective: 3, running: 5 }).state).toContain('실행 중: -5%');
+    expect(stopLossText(off, { effective: 0, running: null }).state).toContain('새로 사지 않음');
+    expect(stopLossText(off).state).toBe('꺼짐 - 최후 손절선만');
+    expect(stopLossPlan('vwap', on, s?.last).confirm).toContain('최후 손절선(-4.5%)');
+    expect(stopLossPlan('vwap', on, { effective: 0, running: null }).confirm).toContain('새로 사지 않습니다');
   });
   it('lists and names the account-wide buy limits', () => {
     for (const k of ['LIVE_RISK_GUARD', 'LIVE_TOTAL_DAILY_LOSS_KRW', 'LIVE_BUY_BURST_MAX', 'LAST_STOP_LOSS_PCT']) expect(strategyKeys('vwap')).toContain(k);
