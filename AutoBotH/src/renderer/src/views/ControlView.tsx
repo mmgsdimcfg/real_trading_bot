@@ -123,7 +123,8 @@ import { TrainingHistory } from './TrainingHistory';
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, VWAP_REBOUND_KEY, VWAP_REBOUND_ON_WARNING, VWAP_ENTRY_KINDS, VWAP_ENTRY_KO, VWAP_ENTRY_SHORT, vwapEntryOf, type VwapEntryKind, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
+import { edgePlanRows, edgeSplitResultText, type EdgeSplitInfo } from '../../../shared/edgePlan';
+import { AUTO_SELL_KEY, AUTO_SELL_KO, AUTO_SELL_MODES, AUTO_SELL_SCOPE_KEY, AUTO_SELL_SCOPE_KO, AUTO_SELL_SCOPES, autoSellOf, autoSellScopeOf, type AutoSellScope, edgeLabelKo, edgeCutText, VWAP_MODE_KEY, VWAP_STEPS, vwapExitNote, VWAP_LIVE_KEY, VWAP_LIVE_ON_WARNING, parseVwapLiveSummary, VWAP_REBOUND_KEY, VWAP_REBOUND_ON_WARNING, VWAP_ENTRY_KINDS, VWAP_ENTRY_KO, VWAP_ENTRY_SHORT, vwapEntryOf, type VwapEntryKind, RULE_BUY_KEY, RULE_VARIANT_KEY, RULE_VARIANTS, RULE_VARIANT_KO, RULE_VARIANT_NOTE, ruleVariantOf, type RuleVariant, TRADE_MODE_KO, tradeModeChanges, tradeModeOf, PAPER_LOG_ONLY_KEY, type AutoSellMode, type EdgeModelInfo, type TradeMode, PAPER_EXIT_KINDS, paperExitInput, edgeExitLearnedText, type PaperExitKind, type PaperExitState, comboLabel, TRADE_KIND_KO, EDGE_LIVE_KEY, EDGE_LIVE_ON_WARNING, edgeLiveExitNote, COMMON_EXIT_NOTE, EDGE_LIVE_LIMIT_KINDS, EDGE_LIVE_LIMIT_KO, EDGE_LIVE_LIMIT_UNIT, edgeBookSummaries, edgeLiveSummaryText, parseEdgeLiveSummary, type EdgeLiveLimitKind, type EdgeLiveLimits, closeTextOf, closeChipOf, DAY_CLOSE_KEY, type ControlStrategy, CONTROL_STRATEGY_KO, ADAPTIVE_EXIT_FIELDS, type AdaptiveExitField, type AdaptiveExitState, adaptiveExitInput, adaptiveExitError, adaptiveExitChanges, strategyExitChanges, strategyExtraExitNote, type StrategyLimitsPair, limitRangeFor, strategyLimitInput, strategyLimitChanges, parseRuleLiveSummary, parsePaperSummary, STRATEGY_SELL_KEYS, type StrategySellState } from '../../../shared/paper';
 import { useStore } from '../store';
 import { useMethodWriteBusy } from '../components/methodWriteLock';
 import { VRM_DEFAULTS, VRM_FIELDS, VRM_KEYS, VRM_LAB, VRM_RANGE, VRM_UNIT, vrmChanges, vrmDetailTag, vrmError, vrmInput, vrmPendingFields, vrmPendingNote, vrmSame, vrmShow, vrmTimeKo, type VrmField, type VrmState } from '../../../shared/vrm';
@@ -748,12 +749,18 @@ export function ControlView() {
   };
   // [2026-11-12] the Edge AI model in use (current_meta.json of the connected host), re-read every minute like the bot does
   const [edgeModel, setEdgeModel] = useState<EdgeModelInfo | null | undefined>(() => peek<EdgeModelInfo | null>('control:edge'));
+  const [edgeSplit, setEdgeSplit] = useState<EdgeSplitInfo | null>(() => peek<EdgeSplitInfo | null>('control:edge-split') ?? null);
   useEffect(() => {
-    if (!connected) return setEdgeModel(undefined);
+    if (!connected) {
+      setEdgeSplit(null);
+      return setEdgeModel(undefined);
+    }
     let alive = true;
     const load = () =>
       void window.api.getEdgeModel().then((r) => {
         if (r.ok) put('control:edge', r.model);
+        if (r.ok) put('control:edge-split', r.split ?? null);
+        if (alive && r.ok) setEdgeSplit(r.split ?? null);
         if (alive) setEdgeModel(r.ok ? r.model : peek<EdgeModelInfo | null>('control:edge'));
       });
     load();
@@ -896,6 +903,8 @@ export function ControlView() {
     return { mode: ss?.mode ?? control.autoSell ?? null, scope: ss?.scope ?? control.autoSellScope ?? null, dayClose: ss?.dayClose ?? control.dayClose ?? null };
   };
   const sellModeVal = (s: ControlStrategy): AutoSellMode => autoSellOf(sellStateOf(s).mode?.effective);
+  // [2026-12-31] the server uses the learned split exits only with 자동 매도 = 전체
+  const edgePlanOn = !!control.edgePlan?.split && sellModeVal('edge') === 'all' && control.edgeLive?.effective !== 'true' && control.edgeLive?.running !== 'true';
   const dayCloseVal = (s: ControlStrategy): boolean => {
     const dc = sellStateOf(s).dayClose;
     return dc ? dc.effective !== 'false' : true;
@@ -1585,6 +1594,10 @@ export function ControlView() {
                       </div>
                     )}
                   </div>
+                  {edgePlanOn && control.edgePlan && (
+                    <EdgePlanBox plan={control.edgePlan} split={edgeSplit} limits={edgeLimitPair?.paper} books={edgeBookSummaries(st)} />
+                  )}
+                  {!edgePlanOn && (<>
                   <div className="tm-sec tm-engine">
                     <div className="tm-lab">
                       청산 방식 <i>기본 엔진 · Edge AI 매도 설정에 따름</i>
@@ -1634,27 +1647,32 @@ export function ControlView() {
                     disabled={busy || !connected || modeBusy || !strategy}
                     onChanged={bumpHistory}
                   />
+                  </>)}
                 </div>
                 <div className="tm-detail-footer">
                   {hoursRow('edge')}
                   <div className="chips">
-                    <button
-                      type="button"
-                      className="chip link"
-                      title="Edge AI 매매 세부 설정 창 열기 (신호 · 한도 · 청산 등 설정값)"
-                      onClick={() => window.dispatchEvent(new CustomEvent('strategy-settings', { detail: 'edge' }))}
-                    >
-                      세부 설정 →
-                    </button>
+                    {!edgePlanOn && (
+                      <button
+                        type="button"
+                        className="chip link"
+                        title="Edge AI 매매 세부 설정 창 열기 (신호 · 한도 · 청산 등 설정값)"
+                        onClick={() => window.dispatchEvent(new CustomEvent('strategy-settings', { detail: 'edge' }))}
+                      >
+                        세부 설정 →
+                      </button>
+                    )}
                     <button type="button" className="chip link" title="Edge AI 매매의 감시 · 기록 종목, 종목별 지금 상태, 오늘 결과를 한 화면에서 봅니다" onClick={() => openMethod('edge')}>
                       대상 종목 · 현황 →
                     </button>
                     <button type="button" className="chip link" title="가상 매매 탭의 Edge AI 장부 (주문 없는 가상 매수 / 매도)" onClick={() => openResults('edge', 'paper')}>
                       가상 결과 →
                     </button>
-                    <button type="button" className="chip link" title="매매 결과 탭에서 Edge AI 매매의 실제 주문 내역만 봅니다" onClick={() => openResults('edge', 'live')}>
-                      실제 결과 →
-                    </button>
+                    {!edgePlanOn && (
+                      <button type="button" className="chip link" title="매매 결과 탭에서 Edge AI 매매의 실제 주문 내역만 봅니다" onClick={() => openResults('edge', 'live')}>
+                        실제 결과 →
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2343,6 +2361,47 @@ function useCloseText(m: NxtMethod): string {
  *  label of the Edge AI model in use (trade model, else the filter model) - the server's g062 walk-forward search chose it and g014
  *  trained on it; the paper runner (r022) and the edge sells (r006 _e10~_e12) read the same label. No model: the server's safety
  *  values (EDGE_TP_PCT / EDGE_SL_PCT / EDGE_MAX_HOLD_MINUTES) for held positions, no new buys. */
+/** [2026-12-31] (user "edge ai 매매는 on/off 로만", "모든 정보가 직관적이고 쉽게") what the server does for Edge AI - nothing to set here */
+function EdgePlanBox({ plan, split, limits, books }: {
+  plan: import('../../../shared/edgePlan').EdgePlanState;
+  split: EdgeSplitInfo | null;
+  limits: import('../../../shared/paper').EdgeLiveLimits | null | undefined;
+  books: ReturnType<typeof edgeBookSummaries>;
+}) {
+  const n = (k: 'order' | 'entries' | 'loss') => Number(limits?.[k]?.effective) || undefined;
+  const result = edgeSplitResultText(split);
+  return (
+    <div className="tm-sec">
+      <div className="tm-lab">
+        매매 방법 <i>학습으로 정함 · 켜기 / 끄기만 설정</i>
+      </div>
+      <dl className="edge-plan">
+        {edgePlanRows(plan, split, { order: n('order'), entries: n('entries'), loss: n('loss') }).map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {split && (
+        <p className="muted small" title={`익절 · 손절 폭은 30분에 보통 1% 움직이는 종목 기준입니다. 더 많이 움직이는 종목은 그만큼 넓게(최대 3배), 조용한 종목은 좁게(0.6배) 잡습니다.\n매일 장 마감 뒤 다시 학습합니다 (마지막 ${split.created.replace('T', ' ')}).`}>
+          표시한 %는 30분에 1% 움직이는 종목 기준이며, 종목 변동성에 비례해 바뀝니다.
+        </p>
+      )}
+      {result && (
+        <p className={split!.net!.normal > 0 ? 'small' : 'small badge-warn'} title={`최근 ${split!.days}거래일 (${split!.dateRange}) 매수 후보 전체에 이 청산을 적용한 거래당 평균, 수수료 · 세금 포함.\n좋을 때 = 호가 손해 없음, 보통 = 살 때 · 팔 때 1틱씩, 나쁠 때 = 2틱씩.`}>
+          최근 {split!.days}일 거래당 평균: {result}{split!.net!.normal > 0 ? '' : ' - 아직 수익이 확인되지 않아 가상으로만 매매합니다'}
+        </p>
+      )}
+      {books.map(({ name, s }) => (
+        <p key={name ?? 'one'} className="muted small">
+          오늘 가상 현황{name ? ` (${name})` : ''}: {edgeLiveSummaryText(s, limits?.entries?.effective ?? null)}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 function EdgeExitLearned({ model }: { model: EdgeModelInfo | null | undefined }) {
   const text = edgeExitLearnedText(model);
   return (

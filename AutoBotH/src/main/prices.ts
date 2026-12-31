@@ -409,6 +409,17 @@ export class PriceService {
     return job;
   }
 
+  /** [2026-12-31] text of the learned split exits (server g078); null = none yet */
+  splitPolicy(): Promise<string | null> {
+    const job = this.tail.then(async () => {
+      const path = `${this.root()}/runtime/edge_ai/split_policy.json`;
+      const st = await this.host.stat(path).catch(() => null);
+      return st && st.size && st.size < 200_000 ? (await this.host.readRange(path, 0, st.size)).toString('utf8') : null;
+    });
+    this.tail = job.catch(() => undefined);
+    return job.catch(() => null);
+  }
+
   async trainingHistory(role: EdgeRole) {
     const dir = this.root() + '/runtime/edge_ai/' + (role === 'trade' ? 'trade/' : '') + 'models';
     const names = (await this.host.readdir(dir))

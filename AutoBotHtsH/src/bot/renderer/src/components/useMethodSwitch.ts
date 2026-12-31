@@ -19,6 +19,7 @@
  *   states are read back (~0.4 s); the condition JSON / status / NXT are re-read in the background
  */
 
+import { EDGE_BOTH_KO, EDGE_BOTH_SET } from '../../../shared/barBasis';
 import { useStore } from '../store';
 import {
   AUTO_SELL_KO,
@@ -185,6 +186,8 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
     // [2026-11-25] Edge AI 매매 off: its live orders go off with it (stored too - nothing stays on out of sight)
     // ... and on: it starts with the live orders off too - they are switched on by their own checkbox and its warning only
     if (kind === 'paper' && control.edgeLive?.effective === 'true') changes[EDGE_LIVE_KEY] = false;
+    // [2026-12-31] (user) Edge AI on = the 60-tick and the 1 + 3-minute basis together
+    if (kind === 'paper' && on && control.barBasis?.edge) Object.assign(changes, EDGE_BOTH_SET);
     const sellMode = autoSellOf(control.autoSell?.effective);
     const text =
       kind === 'rules'
@@ -193,7 +196,7 @@ export function useMethodSwitch(opts: { setBusy: (b: boolean) => void; edgeModel
           : '규칙 매매를 끕니다. 규칙 매수 조건을 통과해도 신규 매수 주문을 내지 않고(로그만),\n' +
             '이미 보유한 규칙 매매 종목도 팔지 않습니다 (익절 · 손절 · 트레일링 · 당일 청산 모두) - 직접 관리해야 합니다.'
         : on
-          ? 'Edge AI 매매를 가상으로 켭니다 - 실제 주문 없이 가상 매수 / 매도만 하고 가상 매매 탭에 기록합니다.' +
+          ? `Edge AI 매매를 가상으로 켭니다 - 실제 주문 없이 가상 매수 / 매도만 하고 가상 매매 탭에 기록합니다.${control.barBasis?.edge ? `\n판정 봉: ${EDGE_BOTH_KO} 동시` : ''}` +
             (control.edgeLive?.effective === 'true' ? '\n저장돼 있던 Edge AI 실제 매매 설정은 끈 상태로 시작합니다 (켜려면 "실제 매매" 체크).' : '')
           : 'Edge AI 매매를 끕니다. 신규 매수도, 보유분 매도도 하지 않습니다 (가상 · 실전 모두).' +
             (control.edgeLive?.effective === 'true'

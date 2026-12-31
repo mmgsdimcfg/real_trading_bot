@@ -1816,3 +1816,9 @@
 .bot-root .fill-badge.wait { color: var(--st-hold); }
 .bot-root .fill-badge.fail { color: var(--st-fail, #d05050); }
 .bot-root .fill-badge.done { color: var(--text-3); font-weight: 500; }
+
+/* [2026-12-31] Edge AI card: what the server does, label + text rows */
+.bot-root .edge-plan { display: grid; gap: 6px; margin: 6px 0; font-size: var(--fs); }
+.bot-root .edge-plan > div { display: grid; grid-template-columns: 64px 1fr; gap: 10px; }
+.bot-root .edge-plan dt { color: var(--text-3); }
+.bot-root .edge-plan dd { margin: 0; color: var(--text-1, inherit); line-height: 1.5; word-break: keep-all; }

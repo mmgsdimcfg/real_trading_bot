@@ -19,6 +19,9 @@ export const BASIS_DUAL_READY: BasisMethod[] = ['edge'];   // [2026-12-25] step 
 /** the plan step that brings both bases at once to a method */
 export const BASIS_DUAL_STEP: Record<BasisMethod, string> = { edge: '3단계', vwap: '4단계', vrm: '4단계', rule: '5단계' };
 export const BASIS_KO: Record<BasisSide, string> = { m1: '1분봉', t60: '60틱봉' };
+/** [2026-12-31] (user) Edge AI: on = both bases, there is nothing to choose */
+export const EDGE_BOTH_KO = '60틱봉 + 1분·3분봉';
+export const EDGE_BOTH_SET: Record<string, boolean> = { EDGE_BASIS_1M: true, EDGE_BASIS_60T: true };
 
 export interface BasisFlag {
   effective: boolean;
@@ -69,7 +72,7 @@ export function basisClickPlan(m: BasisMethod, s: BasisState, side: BasisSide): 
   const where = LIVE[m] ? '실전 매수 판정' : '가상 매수 판정';
   const restart = 'r003 다음 시작부터 적용됩니다.';
   if (on) {
-    if (!otherOn) return { refuse: `${METHOD_KO[m]}는 봉 기준이 하나는 켜져 있어야 합니다. 방식을 끄려면 자동매매 스위치를 끄세요.` };
+    if (!otherOn) return { refuse: `${METHOD_KO[m]}는 판정 봉이 하나는 켜져 있어야 합니다. 방식을 끄려면 자동매매 스위치를 끄세요.` };
     return {
       set: { [k[side]]: false, [k[other]]: true },
       confirm: `${METHOD_KO[m]} ${BASIS_KO[side]} 기준을 끄고 ${BASIS_KO[other]} 기준만 씁니다 (${where}). ${restart} 바꿀까요?`,

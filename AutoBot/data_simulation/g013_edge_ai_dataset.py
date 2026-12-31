@@ -32,6 +32,9 @@ Run:
   ~/venv/bin/python data_simulation/g013_edge_ai_dataset.py --edge-codes 20260604 --out codes.txt   # codes a partial g001 needs
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자 edge-paper-dual-policy-20261231) VWAP 특징 7개를 넣어 저장 (r011 FEATURE_VERSION 4, 새 v4_ 폴더)
+    impact: 학습 데이터
 - [2026-12-07] type=feat owner=claude
     summary: g063 이 압축한 날짜(_archive_D.json)는 원본 종목 파일이 없으므로 만들지 않는다(날짜마다 skip 줄 대신 한 줄 요약).
       다시 쓰려면 r021 unarchive(g063 --restore)로 풀면 된다.
@@ -117,7 +120,7 @@ import r019_platform as r019  # noqa: E402  [2026-11-10] Linux/Windows file lock
 import r001_define_config as cfg  # noqa: E402
 from r008_strategy_v2 import krx_tick_size  # noqa: E402
 from r011_edge_ai import (  # noqa: E402
-    DEFAULT_CRASH_OPEN_GAP_PCT, FEATURE_HISTORY_BARS, FEATURE_NAMES, FEATURE_VERSION, MIN_SESSION_BARS,
+    DEFAULT_CRASH_OPEN_GAP_PCT, FEATURE_HISTORY_BARS, FEATURE_NAMES, FEATURE_VERSION, MIN_SESSION_BARS, vwap_feature_table, vwap_features,
     build_strategy_config, completed_3min, compute_features, compute_market_features, daily_features_from_frame,
     fast_indicators, feature_frames, find_prev_data_dir, history_window_start,
     hybrid_trigger_with_context, is_market_crash_open, prev_close_from_daily, session_raw_1min,
@@ -453,6 +456,7 @@ def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily
     day_open = o[0]
     cum_pv = np.cumsum(c * v)
     cum_v = np.cumsum(v)
+    vw_table = vwap_feature_table(l, c, v)     # [2026-12-31] r011 VWAP_FEATURE_NAMES of every bar
     events = []
     last_event = -10**9
     for i in range(MIN_SESSION_BARS - 1, len(m1) - 1):
@@ -490,7 +494,8 @@ def build_symbol_day(code: str, trade_date: str, minute_file: Path | None, daily
             continue
         vwap = cum_pv[i] / cum_v[i] if cum_v[i] > 0 else float("nan")
         feats = compute_features(frames[0], frames[1], now, float(c[i]), prev_close, day_open, vwap, daily_feats,
-                                 config, trigger_info=info, market_feats=mkt_feats)
+                                 config, trigger_info=info, market_feats=mkt_feats,
+                                 vwap_feats={k: x[i] for k, x in vw_table.items()})
         rec = {"date": trade_date, "code": code, "ts": now.strftime("%Y-%m-%d %H:%M:%S"), "price": c[i],
                "trigger": reason}
         rec.update(feats)
@@ -628,7 +633,8 @@ def build_live_day(trade_date: str, args) -> int:
                 frames = offline_feature_frames(raw, m1, m3_all, pos)
                 if frames is not None:
                     off = compute_features(frames[0], frames[1], now, price, prev_close, o[0], vwap, daily_feats,
-                                           config, trigger_info=info, market_feats=mkt_feats)
+                                           config, trigger_info=info, market_feats=mkt_feats,
+                                           vwap_feats=vwap_features(raw.iloc[: pos + 1]))
                     out.update({f"off_{k}": val for k, val in off.items()})
         rows.append(out)
     out_dir = EDGE_AI_DIR / "live_labeled" / dataset_tag(args)

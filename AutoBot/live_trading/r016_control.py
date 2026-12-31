@@ -619,6 +619,7 @@ EDGE_LIVE_RANGES = {
     # [2026-12-12] (Codex review) the fixed exits of the Edge AI paper buys (0 = the model label): a stop of 100 % or more never fires
     "EDGE_PAPER_EXIT_TP_PCT": (0.0, 30.0),
     "EDGE_PAPER_EXIT_SL_PCT": (0.0, 30.0),
+    "EDGE_PAPER_MAX_TICK_PCT": (0.0, 1.0),          # [2026-12-31]
     # [2026-12-16] index crash-open defense settings for Edge AI (0 = disabled)
     "EDGE_CRASH_OPEN_GAP_PCT": (0.0, 20.0),
     "EDGE_CRASH_OPEN_SL_PCT": (0.0, 20.0),
@@ -766,7 +767,7 @@ def _summarize_paper_ledger(path: Path, is_rule: bool = False) -> dict | None:
                 if ev == "ENTRY":
                     entries += 1
                 entry_px = float(rec.get("entry") or 0.0)
-                qty = int(rec.get("qty") or 0)
+                qty = int((rec.get("rem_qty") if ev == "CARRY" else None) or rec.get("qty") or 0)
                 if qty <= 0 and entry_px > 0:
                     qty = max(1, int(500_000 // entry_px))
                 held[code] = {"code": code, "qty": qty, "avg_price": entry_px, "entry_at": str(rec.get("ts") or "")}
@@ -802,6 +803,9 @@ def paper_summary(paths: ControlPaths, strategy: str, overrides: dict | None = N
         _e60 = live / f"edge_only_{today}.jsonl"
         _e1m = live / f"edge_only_1m_{today}.jsonl"
         return _summarize_paper_ledger(_e60 if (_e60.exists() or not _e1m.exists()) else _e1m, is_rule=False)
+    if strat == "edge_1m":     # [2026-12-31] the 1-minute book of a dual run (None = no second book: "edge" already is the only one)
+        _e1m = live / f"edge_only_1m_{today}.jsonl"
+        return _summarize_paper_ledger(_e1m) if _e1m.exists() and (live / f"edge_only_{today}.jsonl").exists() else None
     if strat == "vwap":
         return _summarize_paper_ledger(live / f"vwap_paper_{today}.jsonl", is_rule=False)
     ov = overrides if overrides is not None else read_overrides(paths)
@@ -2231,6 +2235,7 @@ def status(paths: ControlPaths, runner: Runner = _run) -> dict:
         "vwap_live": edge_live_summary(paths, "vwap"),   # [2026-11-27] VWAP trade live orders, the same shape
         "rule_paper": paper_summary(paths, "rule", overrides),
         "edge_paper": paper_summary(paths, "edge", overrides),
+        "edge_paper_1m": paper_summary(paths, "edge_1m", overrides),   # [2026-12-31] both books side by side
         "vwap_paper": paper_summary(paths, "vwap", overrides),
         "last_exit": read_last_exit(paths),   # [2026-11-28] why the last start ended before trading (null: none)
         "last_run": read_last_run(paths),     # [2026-12-13] the last run's real-order state (null: none)

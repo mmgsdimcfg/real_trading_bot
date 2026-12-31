@@ -64,6 +64,7 @@
  *   logged net results and open positions net of the selling costs; off = before costs (paperTradesFor / paperEval)
  */
 
+import { splitRuleText } from '../../../shared/edgePlan';
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../store';
 import { ColGrip, ColGroup, ColReset, colTable, useColWidths, ColTr } from '../components/useColWidths';
@@ -802,7 +803,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
           ))}
         </div>
         {book === 'edge' && (
-          <div className="seg" title="Edge AI 가상 매매 장부의 봉 기준 (제어 탭 Edge AI 카드 봉 기준 - 둘 다 켜면 장부 2개). 60틱봉 = 예전 장부 그대로">
+          <div className="seg" title="Edge AI 가상 매매 장부의 판정 봉 (켜면 두 기준이 동시에 돌아 장부가 2개입니다)">
             {(['60t', '1m'] as EdgeBasisView[]).map((b) => (
               <button key={b} type="button" className={edgeBasis === b ? 'on' : ''} onClick={() => setEdgeBasis(b)}>
                 {EDGE_BASIS_VIEW_KO[b]}
@@ -940,10 +941,12 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
             {paperExploring(pst)
               ? `확률 기준 ${pst.threshold!.toFixed(3)} (탐색: 상위 ${pst.exploreTopPct}% - 모델 기준 없음, 가상 매매만)`
               : `확률 기준 ${edgeCutText(pst.threshold)}`}
-            {trailRuleText(pst.trail)
+            {splitRuleText(pst.splitExit)
+              ? ` · ${splitRuleText(pst.splitExit)}` // [2026-12-31]
+              : trailRuleText(pst.trail)
               ? ` · ${trailRuleText(pst.trail)}${pst.timeExit === false || pst.label?.horizon === undefined ? '' : ` / ${pst.label.horizon}분`}` // [2026-12-12]
               : pst.label?.tp !== undefined ? ` · 목표 +${pst.label.tp}% / 손절 -${pst.label.sl}% / ${pst.timeExit === false ? '시간 청산 꺼짐' : `${pst.label.horizon}분`}` : ''}
-            {!pst.trail && exitDiffers(pst) ? ` (직접 설정 - 모델 +${pst.modelLabel!.tp}% / -${pst.modelLabel!.sl}% / ${pst.modelLabel!.horizon}분)` : ''}
+            {!pst.splitExit && !pst.trail && exitDiffers(pst) ? ` (직접 설정 - 모델 +${pst.modelLabel!.tp}% / -${pst.modelLabel!.sl}% / ${pst.modelLabel!.horizon}분)` : ''}
             {pst.entryWindow ? ` · 매수 ${pst.entryWindow[0]}~${pst.entryWindow[1]}` : ''}
             {pst.nxt && pst.nxtSessions?.nxt_pre ? ` · NXT 장전 ${pst.nxtSessions.nxt_pre.entryWindow.join('~')}` : ''}
             {pst.nxt && pst.nxtSessions?.nxt_after ? ` · NXT 장후 ${pst.nxtSessions.nxt_after.entryWindow.join('~')}` : ''}
@@ -1210,7 +1213,7 @@ function SidePaperBookView({ book, pickBook }: { book: PaperBook; pickBook: (b: 
                     {t.group === 'collector' && <span className="code-tag">수집기</span>}
                     {t.session !== 'regular' && <span className="code-tag">{PAPER_SESSION_KO[t.session]}</span>}
                     {t.partial && (
-                      <span className="code-tag" title={`트레일링: ${Math.round(t.partial.frac * 100)}%를 ${fmtInt(t.partial.px)}원에 먼저 팔았습니다. 평가 수익률·손익은 그 매도와 남은 수량의 현재가를 합친 값입니다.`}>
+                      <span className="code-tag" title={`분할 매도: ${Math.round(t.partial.frac * 100)}%를 ${fmtInt(t.partial.px)}원에 먼저 팔았습니다. 평가 수익률·손익은 그 매도와 남은 수량의 현재가를 합친 값입니다.`}>
                         {Math.round(t.partial.frac * 100)}% 매도 {fmtInt(t.partial.px)}
                       </span>
                     )}

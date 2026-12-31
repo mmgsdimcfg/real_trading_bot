@@ -25,6 +25,9 @@ current_meta.json whose "model_file" points at it. The meta file alone selects t
 publish interrupted at any point) never pairs a new booster with an old threshold/promoted flag.
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자 edge-paper-dual-policy-20261231) --role trade 는 v4 (VWAP 포함), gate 는 v3 특징으로 학습. --no-vwap-features 비교용
+    impact: 학습
 - [2026-12-07] type=feat owner=claude
     summary: 사용자 결정(매수 기준이 없어도 가상 매매는 확률 상위 20% 탐색) - meta 에 prob_quantiles(배포 모델의 학습 마지막 20일 신호
       확률 분위수, r022 탐색 기준)와 oos_top(검증 구간에서 날마다 확률 상위 5/10/20/30% 신호의 평균 순손익 / 승률 / 이익 난 날 비율) 추가.
@@ -96,7 +99,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "live_trading"))
 
 import r001_define_config as cfg  # noqa: E402
-from r011_edge_ai import FEATURE_NAMES, FEATURE_VERSION, NO_TRADE_THRESHOLD, TRADE_MODEL_SUBDIR, fund_codes_in  # noqa: E402
+import r011_edge_ai as r011  # noqa: E402
+from r011_edge_ai import NO_TRADE_THRESHOLD, TRADE_MODEL_SUBDIR, fund_codes_in  # noqa: E402
+
+DATASET_VERSION = r011.FEATURE_VERSION             # the dataset folders to read (g013 writes every feature)
+# [2026-12-31] the features / version of the model being trained: the rule-trade filter keeps its own (v3), --role trade reads the
+# VWAP features too (v4) - main() switches them
+FEATURE_NAMES, FEATURE_VERSION = r011.V3_FEATURE_NAMES, r011.GATE_FEATURE_VERSION
 
 sys.path.insert(0, str(HERE))
 from g013_edge_ai_dataset import chosen_label, exit_choice, gate_label  # noqa: E402
@@ -581,6 +590,7 @@ def write_report(path: Path, meta: dict, folds: list[dict], rel: list[dict]) -> 
 
 
 def main() -> None:
+    global FEATURE_NAMES, FEATURE_VERSION
     p = argparse.ArgumentParser(description="Walk-forward train + publish the Edge AI meta-label model")
     p.add_argument("--tag", default=None, help="dataset tag (default: newest folder under edge_ai/dataset)")
     p.add_argument("--min-train-days", type=int, default=30)
@@ -608,6 +618,7 @@ def main() -> None:
     p.add_argument("--role", choices=("gate", "trade"), default="gate",
                    help="[2026-11-27] gate = the rule-trade filter model (as before, edge_ai/current_meta.json); trade = the Edge AI "
                         "trade model: live-label dataset, target y, 'positive expectancy or no trade' cut, edge_ai/trade/")
+    p.add_argument("--no-vwap-features", action="store_true", help="[2026-12-31] --role trade without the VWAP features (comparison)")
     p.add_argument("--no-require-positive", dest="require_positive", action="store_false",
                    help="promote on uplift alone (default: the kept entries' mean net must be > 0 at the 95%% day-bootstrap bound)")
     p.add_argument("--crash-open-loss-weight", type=float, default=2.5,
@@ -618,13 +629,15 @@ def main() -> None:
                    help="fallback threshold bonus on crash-open days when validation fold has no crash samples")
     args = p.parse_args()
     trade = args.role == "trade"
+    FEATURE_NAMES, FEATURE_VERSION = ((r011.FEATURE_NAMES, r011.FEATURE_VERSION) if trade and not args.no_vwap_features
+                                      else (r011.V3_FEATURE_NAMES, r011.GATE_FEATURE_VERSION))
     trade_choice = exit_choice("trade") if trade else {}
     args.target = args.target or ("y" if trade else "y_tp")
     args.positive_only = args.all_scope = trade
     out_dir = EDGE_AI_DIR / TRADE_MODEL_SUBDIR if trade else EDGE_AI_DIR   # models + current_meta.json + reports
 
     root = EDGE_AI_DIR / "dataset"
-    tags = sorted((d for d in root.iterdir() if d.is_dir() and d.name.startswith(f"v{FEATURE_VERSION}_")),
+    tags = sorted((d for d in root.iterdir() if d.is_dir() and d.name.startswith((f"v{DATASET_VERSION}_",) if trade else (f"v{DATASET_VERSION}_", "v3_"))),   # gate: v3 columns, in both
                   key=lambda d: d.stat().st_mtime) if root.is_dir() else []
     if args.tag:
         tags = [root / args.tag]
@@ -639,7 +652,7 @@ def main() -> None:
     else:
         tags = label_tags(tags, gate_label()) or tags
     if not tags:
-        raise SystemExit(f"no dataset for feature v{FEATURE_VERSION} under {root}")
+        raise SystemExit(f"no dataset for feature v{DATASET_VERSION} under {root}")
     ds_dir = tags[-1]
     params_path = ds_dir / "params.json"
     label = json.loads(params_path.read_text(encoding="utf-8")) if params_path.exists() else {}

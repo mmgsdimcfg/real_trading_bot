@@ -28,6 +28,7 @@ import { EditorActions, ValuesEditor, useValueEditing } from './ValuesEditor';
 import type { Condition } from '../../../shared/types';
 import { COND_APPLY_KO, condApplyInfo, type SchemaDoc } from '../../../shared/control';
 import { useCondApply } from './useCondApply';
+import { EDGE_SPLIT_KEY, edgeKeyUsed } from '../../../shared/edgePlan';
 import { STRATEGY_KO, STRATEGY_SECTIONS, strategyKeys, type StrategyKind } from '../../../shared/paper';
 import { peek, put } from '../dataCache';
 import type { EditItem } from './ValuesEditor';
@@ -267,8 +268,10 @@ export function StrategySettingsPanel({ kind }: { kind: StrategyKind }) {
   }, [doc, kind]);
   const byKey = useMemo(() => new Map(all.map((i) => [i.key, i])), [all]);
   const ed = useValueEditing(all);
+  // [2026-12-31] the learned split exits: values they do not read are not offered
+  const planOn = kind === 'edge' && String((doc?.keys || []).find((k) => k.key === EDGE_SPLIT_KEY)?.effective).toLowerCase() === 'true';
   const sections = STRATEGY_SECTIONS[kind]
-    .map((sec) => ({ ...sec, rows: sec.keys.filter(([k]) => byKey.has(k)) }))
+    .map((sec) => ({ ...sec, rows: sec.keys.filter(([k]) => byKey.has(k) && (kind !== 'edge' || edgeKeyUsed(k, planOn))) }))
     .filter((sec) => sec.rows.length > 0);
   // what each key does, under its row (the editor's own note line)
   const notes = useMemo(() => Object.fromEntries(STRATEGY_SECTIONS[kind].flatMap((sec) => sec.keys)), [kind]);
@@ -282,6 +285,7 @@ export function StrategySettingsPanel({ kind }: { kind: StrategyKind }) {
         {err && <span className="muted small">{err}</span>}
       </div>
       <div className="strat-set-body">
+        {planOn && <p className="rs-desc">익절 · 손절 · 보유 시간은 서버가 매일 학습해 정합니다. 가상매매만 하므로 실제 주문 한도도 여기에 없습니다.</p>}
         {sections.map((sec) => (
           <section key={sec.title}>
             <h3>{sec.title}</h3>

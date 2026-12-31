@@ -24,6 +24,9 @@ Run:
   python data_simulation/g072_edge_60t_dataset.py --market-features on      # with the market features (own dataset tag)
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자 edge-paper-dual-policy-20261231) VWAP 특징 7개 포함 (r011 v4)
+    impact: 학습 데이터
 - [2026-12-23] type=feat owner=claude
     summary: (사용자 결정 (c)) --market-features off|on (기본 off) - 시장 피처 5개를 비워(NaN) 저장, 모델이 쓰지 않음. ETF 문맥은 그대로 읽어
              급락 개장 손절 축소 라벨은 유지. off 면 generation_params 에 market_features "off" (새 태그), on 은 종전 태그 그대로.

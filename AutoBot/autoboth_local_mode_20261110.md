@@ -1250,3 +1250,25 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
 ### Antigravity 재검토 반영 (2026-12-30, r003 업데이트 기록 9번)
 - `stray_buys` 행에 `late` (매도 뒤 체결됨), `ended` (종결로 보인 횟수) 가 더해짐. 두 번 종결로 보이고, 그 종목의 매도가 없고, 체결 / 계좌를 다시 읽은 뒤에만 지워짐. 그때까지 당일 매수 종목 유지, 15:20 / 19:59 청산은 완료로 처리하지 않음.
 - `realized_unknown` = true 가 되는 경우 추가: 체결 내역을 읽을 수 없는 매도 (미체결 목록에서 60초 이상 안 보임), 재시작 전 매도 주문 조회 5회 실패, 형식이 틀린 상태 파일. 그날 실전 신규 매수 없음 (매도는 계속).
+
+## Edge AI 가상매매: 두 기준 동시 + 학습된 분할 청산 (2026-12-31, 사용자 "edge ai 매매는 on/off 로만 설정")
+
+- 켜면 60틱봉 장부 (`edge_only_*`) 와 1분봉 장부 (`edge_only_1m_*`, 신호 = 1분봉, 문맥 = 완성된 3분봉) 가 같이 돈다. r001 `EDGE_BASIS_1M` /
+  `EDGE_BASIS_60T` 기본 둘 다 True. 저장된 `EDGE_BAR_BASIS` 만으로는 한쪽을 고르지 않는다. 앱은 켤 때 두 키를 True 로 저장한다. 실주문은 계속 잠겨 있다.
+- `EDGE_PAPER_SPLIT_EXIT` (기본 True): 새 가상 매수의 청산 = r044. 종목의 직전 30분 변동성 (0.6~3%) x 배수. 손절 1차에 절반, 2차 (최대 -5%) 에 나머지,
+  익절 1차 40% / 2차 30%, 1차 익절 뒤 본전 보호, 고점 추적, 보유 시간. 켜져 있으면 EDGE_ADAPTIVE_* / EDGE_PAPER_EXIT_* / EDGE_PAPER_TRAIL_* / EDGE_EXIT_* 는 쓰지 않는다.
+- 배수는 매일 저녁 g078 이 최근 60거래일로 8개 정책 중에서 고른다: `<runtime>/edge_ai/split_policy.json`
+  `{created, policy: {name, sl1, sl2, tp1, tp2, arm, give, hold}, days, date_range, events, net_pct: {best, normal, worst}, net_se, candidates}`.
+  파일이 없거나 틀리면 r044 기본값. r021 `edge_ai` 작업 끝에 `split_policy`, `edge60_dataset`, `edge60_train` 단계 추가 (60틱 모델도 매일 다시 학습).
+- 장부 기록: ENTRY 에 `split` (그 포지션의 폭 %), PARTIAL 에 `split_state`, 새 이벤트 `SPLIT_STATE` (수량이 안 바뀐 단계 · 고점). EXIT `fill` =
+  `split_sl1 / split_sl2 / split_trail / split_even / split_tp2 / split_time`. 상태 파일에 `split_policy`, 보유 종목에 `split / split_state / qty / rem_qty`.
+- 매수 모델 입력에 VWAP 특징 7개 추가 (r011 `FEATURE_VERSION` 4, Edge AI 매매 모델만). 규칙 매매 필터 모델은 v3 그대로.
+- `EDGE_PAPER_MAX_TICK_PCT` (0.10): 1틱이 가격의 0.10% 이상이면 가상 매수 안 함 (종목 선별은 읽지 않음).
+- 매수 기준: 모델에 매수 기준이 없으면 점수 상위 5% (`EDGE_PAPER_EXPLORE_TOP_PCT` 10 -> 5. 검증 구간 거래당 1분봉 -0.43%, 60틱 -0.46%).
+- 한도 (장부마다): 100만원 x 하루 10회, 동시 10개, 실현 손실 5만원에서 신규 매수 중단 -> 두 장부 합 최대 2,000만원 / 10만원 (0.5%).
+  2차 손절 폭이 큰 종목은 그 손절 한 번이 하루 손실 한도의 절반을 넘지 않는 금액만 산다 (r044 `order_krw`. 예: 2차 손절 -5% = 50만원).
+  오늘 실현 손실 + 지금 보유가 모두 2차 손절될 때의 손실이 한도에 닿으면 새로 사지 않는다 (판정 단계 `risk_cap`, 1주 값이 큰 경우 `price_cap`). 1차 익절한 종목은 0 으로 센다. ENTRY `qty` 가 실제 수량.
+- r016 `status`: `edge_paper_1m` 추가 (두 장부가 같이 돌 때 1분봉 장부 요약, `edge_paper` 와 같은 형식. 장부가 하나면 null). `edge_paper` 는 그대로.
+- 근거와 한계: g076 / g077 (119일, 시험 59일). 매수 점수 x 기준 x 정책 960개 조합 중 비용 뒤 플러스는 0개. 급등 예측 AUC 0.77 이지만 방향 예측은 0.49.
+  실제 가상 매수 822건 재생: 기존 청산 -0.347%, 분할 청산 -0.344% / 거래. 손실을 작게 묶고 기록을 모으기 위한 설정이며 수익 근거가 아니다.
+- 앱 (AutoBotHtsH 1.1.119_001 / AutoBotH 2.4.8_001): Edge AI 카드 = 켜기 / 끄기와 "매매 방법" 설명만. 서버가 키를 모르면 예전 카드.

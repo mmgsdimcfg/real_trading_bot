@@ -20,6 +20,9 @@ Update log format (append only):
     compatibility: <backward-compatible|breaking>
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자 edge-paper-dual-policy-20261231) Edge AI 가상 장부에 분할 청산 정책 (EDGE_PAPER_SPLIT_EXIT) 과 EDGE_PAPER_MAX_TICK_PCT 연결
+    impact: paper (Edge AI). 실주문 / 규칙 / VWAP / VRM 무변경
 - [2026-12-30] type=fix owner=claude
     summary: (사용자 "VRM, 규칙 매매에도 하락 차단 넣고 손절 지연도 수정해줘") (1) _poll_rule_held - 규칙 보유분도 종목 사이마다 확인해 RULE_HELD_POLL_SECONDS
       (10초) 마다 r006 매도 조건 (적응형 엔진) 으로 판정. 전에는 한 바퀴에 한 번 (12-30 디아이씨: 손절선 도달 뒤 184초). (2) 실패한 매도는 r027 재시도
@@ -3933,7 +3936,9 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
                                     # [2026-12-07] the model has no cut: paper trading explores the top N % (live orders never do)
                                     explore_top_pct=float(getattr(_cfg_mod, "EDGE_PAPER_EXPLORE_TOP_PCT", 0.0) or 0.0),
                                     # [2026-12-08] (user) no entry when one tick is >= this % of the price (0 = off)
-                                    max_tick_pct=float(getattr(_cfg_mod, "EDGE_MAX_TICK_PCT", 0.0) or 0.0),
+                                    # [2026-12-31] + the paper trades' own limit (the smaller one that is on)
+                                    max_tick_pct=min([v for v in (float(getattr(_cfg_mod, k, 0.0) or 0.0) for k in
+                                                                  ("EDGE_MAX_TICK_PCT", "EDGE_PAPER_MAX_TICK_PCT")) if v > 0], default=0.0),
                                     # [2026-12-08] (user) time exit on / off, default off
                                     time_exit=bool(getattr(_cfg_mod, "EDGE_TIME_EXIT", False)),
                                     # [2026-12-12] (user) trailing exits of the paper buys (r001 EDGE_PAPER_TRAIL_*; None = label tp / sl)
@@ -3958,6 +3963,12 @@ def _make_edge_only_runner(date_str: str, market_frames_source=None, confirmed_o
                                     entry_window=_r022_win(_cfg_mod),
                                     file_prefix=_prefix, trace_strategy=EDGE_TRACE_STRATEGY[_prefix])
             runner.stop_on = _cfg_mod.stop_loss_on("edge")   # [2026-12-30] r001 EDGE_STOP_LOSS_ON
+            # [2026-12-31] (user) learned split exits (r044, policy file of g078); off, or 자동 매도 not "all" = the exits as before
+            if bool(getattr(_cfg_mod, "EDGE_PAPER_SPLIT_EXIT", False)) and _e_sell_mode == "all":
+                import r044_edge_split_exit as _r044
+                _pol, _src = _r044.load_policy(Path(EDGE_AI_DIR) / _r044.POLICY_FILE)
+                runner.split_policy = {"policy": _pol, "source": _src}
+                log(f"  [EDGE ONLY   ] split exits {_pol['name']} ({_src})")
             runner._adaptive_tick_dir = Path(_cfg_mod.TICK_DATA_DIR)
             runner._adaptive_data_dir = Path(DATA_DIR)
             if _e_60t:

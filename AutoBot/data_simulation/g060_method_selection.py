@@ -23,6 +23,9 @@ Usage:
     (g002 calls run() after it wrote the picks)
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자 edge-paper-dual-policy-20261231) Edge AI 점수 계산에 VWAP 특징 전달 (모델 버전이 v4 일 때만 쓰임)
+    impact: Edge AI 선별 점수
 - [2026-12-21] type=feat owner=claude
     summary: 사용자 요청 "VWAP 관심종목이 2개뿐 - 최대 20개가 될 수 있도록" - VWAP 목록 = 엄격 통과(지금 조건 그대로) 먼저, 남는 자리를
       보충 후보로 채움: 하드 조건(데이터 · 가격 · 거래대금 · 수집률 · 전일 종가 · 상한가 · 호가 비용 · 200일선) 통과 + 종가 > VWAP 이고
@@ -382,7 +385,7 @@ def edge_score(task: tuple[str, str, str, str | None]) -> tuple[str, dict | None
     try:
         from g013_edge_ai_dataset import ENTRY_END, ENTRY_START, TRIGGER_CACHE_BARS, load_minute_bars, offline_feature_frames
         from r011_edge_ai import (MIN_SESSION_BARS, NO_TRADE_THRESHOLD, completed_3min, compute_features, daily_features_from_frame, fast_indicators,
-                                  hybrid_trigger_with_context, session_raw_1min, valid_prob)
+                                  hybrid_trigger_with_context, session_raw_1min, valid_prob, vwap_features)
 
         raw = session_raw_1min(load_minute_bars(Path(minute_file)), pd.Timestamp(date))
         if raw is None or len(raw) < MIN_SESSION_BARS + 2:
@@ -420,7 +423,7 @@ def edge_score(task: tuple[str, str, str, str | None]) -> tuple[str, dict | None
                 continue
             vwap = cum_pv[i] / cum_v[i] if cum_v[i] > 0 else float("nan")
             feats = compute_features(frames[0], frames[1], now, float(c[i]), prev_close, o[0], vwap, daily_feats, _CONFIG,
-                                     trigger_info=info)
+                                     trigger_info=info, vwap_feats=vwap_features(m1.iloc[: i + 1]))
             p, meta = _MODEL.predict_with_meta(feats)
             if p is None or not valid_prob(p):
                 continue

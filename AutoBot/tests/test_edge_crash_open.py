@@ -153,9 +153,9 @@ class EdgeCrashOpenTest(unittest.TestCase):
             self.assertEqual(d_crash.reason, "crash_open_block")
 
     def test_edge_ai_model_reloads_v2_v3_v2(self) -> None:
-        self.assertEqual(r011.FEATURE_VERSION, 3)
+        self.assertEqual((r011.GATE_FEATURE_VERSION, r011.FEATURE_VERSION), (3, 4))
         self.assertEqual(len(r011.V2_FEATURE_NAMES), 55)
-        self.assertEqual(len(r011.FEATURE_NAMES), 60)
+        self.assertEqual((len(r011.V3_FEATURE_NAMES), len(r011.FEATURE_NAMES)), (60, 67))
         rng = np.random.default_rng(7)
         with tempfile.TemporaryDirectory() as td:
             mdir = Path(td) / "edge"
@@ -176,7 +176,8 @@ class EdgeCrashOpenTest(unittest.TestCase):
             loaded = r011.EdgeAIModel(mdir, reload_check_seconds=0.0)
             for fv, fnames, mid in (
                 (r011.LEGACY_FEATURE_VERSION, list(r011.V2_FEATURE_NAMES), "m_v2_a"),
-                (r011.FEATURE_VERSION, list(r011.FEATURE_NAMES), "m_v3"),
+                (r011.GATE_FEATURE_VERSION, list(r011.V3_FEATURE_NAMES), "m_v3"),
+                (r011.FEATURE_VERSION, list(r011.FEATURE_NAMES), "m_v4"),
                 (r011.LEGACY_FEATURE_VERSION, list(r011.V2_FEATURE_NAMES), "m_v2_b"),
             ):
                 write_gen(fv, fnames, mid)

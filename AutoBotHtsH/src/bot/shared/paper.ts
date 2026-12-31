@@ -237,6 +237,8 @@ export const PAPER_STAGE_KO: Record<string, string> = {
   no_history: '이력 부족 (늦게 시작)',
   no_model: '모델 없음',
   below_threshold: '확률 미달',
+  risk_cap: '보유 종목이 모두 손절되면 하루 손실 한도에 닿음 (새 매수 안 함)',   // [2026-12-31]
+  price_cap: '1주 가격이 1회 매수 금액보다 큼',   // [2026-12-31]
   tick_cost: '호가 단위 비용 큼 (1틱 / 가격 >= EDGE_MAX_TICK_PCT)',   // [2026-12-08]
   bought: '가상 매수',
   sold: '가상 매도',
@@ -370,6 +372,8 @@ export interface PaperStatus {
   modelLabel?: { tp?: number; sl?: number; horizon?: number };
   /** [2026-12-08] r001 EDGE_TIME_EXIT as the runner uses it (false = no time exit; absent on an older server = on) */
   timeExit?: boolean;
+  /** [2026-12-31] new buys of this book use the learned split exits (server status split_policy, r044) */
+  splitExit?: boolean;
   /** [2026-12-12] the trailing rule of new paper buys (null / absent = the label tp / sl) */
   trail?: PaperTrailRule | null;
   /** [2026-12-07] r001 EDGE_PAPER_EXPLORE_TOP_PCT (0 = off); set together with exploring = the paper cut is the top N % of the model's
@@ -449,6 +453,7 @@ export function parsePaperStatus(text: string): PaperStatus | null {
     label: (j.label as PaperStatus['label']) || undefined,
     modelLabel: (j.model_label as PaperStatus['modelLabel']) || undefined,
     timeExit: typeof j.time_exit === 'boolean' ? j.time_exit : undefined,
+    splitExit: !!j.split_policy && typeof j.split_policy === 'object',
     trail: j.trail && typeof j.trail === 'object' ? (j.trail as PaperTrailRule) : null,
     exploreTopPct: num(j.explore_top_pct),
     modelThreshold: num(j.model_threshold),
@@ -874,6 +879,7 @@ export const STRATEGY_SECTIONS: Record<StrategyKind, StrategySection[]> = {
         ['EDGE_ONLY_MIN_PROB', '매수 확률 기준 (0 = 모델과 함께 배포된 기준)'],
         ['EDGE_PAPER_EXPLORE_TOP_PCT', '모델 기준이 없을 때 가상 매매 탐색: 확률 상위 N% (0 = 끔, 실주문은 항상 차단)'],
         // [2026-12-08] (user) tick-cost filter, default off - r001 EDGE_MAX_TICK_PCT
+        ['EDGE_PAPER_MAX_TICK_PCT', '호가 단위 비용 필터: 1틱이 가격의 N% 이상인 종목은 가상 매수 안 함 (0 = 끔, 기본 0.10)'],
         ['EDGE_MAX_TICK_PCT', '호가 단위 비용 필터: 1틱이 가격의 N% 이상인 종목은 매수 안 함 (가상 · 실제, 0 = 끔, 권장 0.16)'],
         // [2026-12-08] (user) time exit on / off, default off - r001 EDGE_TIME_EXIT
         ['EDGE_TIME_EXIT', '시간 경과 청산: 모델 라벨의 보유 시간(분)이 지나면 매도 (가상 · 실제, 기본 꺼짐 = 익절 / 손절 / 장 마감만)'],
@@ -1048,7 +1054,7 @@ export const VRM_PAPER_PREFIX = 'vrm_paper';
  *  timeline trace strategy 'edge_1m'. The 60-tick book keeps edge_only_* / 'edge' */
 export const EDGE_1M_PAPER_PREFIX = 'edge_only_1m';
 export type EdgeBasisView = '60t' | '1m';
-export const EDGE_BASIS_VIEW_KO: Record<EdgeBasisView, string> = { '60t': '60틱봉', '1m': '1분봉' };
+export const EDGE_BASIS_VIEW_KO: Record<EdgeBasisView, string> = { '60t': '60틱봉', '1m': '1분·3분봉' };
 export const EDGE_BASIS_VIEW_KEY = 'autoboth.edgeBasisView';
 export const edgeBasisViewOf = (v: unknown): EdgeBasisView => (v === '1m' ? '1m' : '60t');
 /** the paper book key / trace strategy of the Edge AI book of a basis ('edge' = 60-tick as before) */
@@ -1286,7 +1292,7 @@ export interface EdgeLiveSummary {
 }
 
 /** r016 status -> the summary; null on a server without it / before the fill ledger exists */
-export type StatusSummaryField = 'rule_live' | 'rule_paper' | 'edge_live' | 'edge_paper' | 'vwap_live' | 'vwap_paper';
+export type StatusSummaryField = 'rule_live' | 'rule_paper' | 'edge_live' | 'edge_paper' | 'edge_paper_1m' | 'vwap_live' | 'vwap_paper';
 export function parseEdgeLiveSummary(status: unknown, field: StatusSummaryField = 'edge_live'): EdgeLiveSummary | null {
   const e = (status as Record<string, unknown> | null)?.[field] as
     | { held?: unknown; open_buys?: unknown; today?: Record<string, unknown> }
@@ -1309,6 +1315,14 @@ export function parseEdgeLiveSummary(status: unknown, field: StatusSummaryField 
 export const parseRuleLiveSummary = (status: unknown): EdgeLiveSummary | null => parseEdgeLiveSummary(status, 'rule_live');
 export const parsePaperSummary = (status: unknown, strategy: ControlStrategy): EdgeLiveSummary | null =>
   parseEdgeLiveSummary(status, strategy === 'edge' ? 'edge_paper' : strategy === 'vwap' ? 'vwap_paper' : 'rule_paper');
+
+/** [2026-12-31] both Edge AI paper books, 60-tick first; one book (or an older server) = one row without a name */
+export function edgeBookSummaries(status: unknown): { name: string | null; s: EdgeLiveSummary }[] {
+  const a = parseEdgeLiveSummary(status, 'edge_paper');
+  const b = parseEdgeLiveSummary(status, 'edge_paper_1m');
+  if (a && b) return [{ name: EDGE_BASIS_VIEW_KO['60t'], s: a }, { name: EDGE_BASIS_VIEW_KO['1m'], s: b }];
+  return a ? [{ name: null, s: a }] : [];
+}
 
 /** "오늘 매수 1/1회 · 실현 -1,200원 · 보유 005930 9주" */
 export function edgeLiveSummaryText(s: EdgeLiveSummary, maxEntries: number | null): string {

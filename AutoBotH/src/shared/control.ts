@@ -448,6 +448,8 @@ export interface ControlState {
   barBasis?: import('./barBasis').BarBasisState;
   /** [2026-12-30] RULE_ / EDGE_ / VWAP_STOP_LOSS_ON - undefined until read / older server */
   stopLoss?: import('./stopLoss').StopLossState;
+  /** [2026-12-31] the Edge AI plan (server r001 EDGE_PAPER_SPLIT_EXIT) - undefined until read / older server */
+  edgePlan?: import('./edgePlan').EdgePlanState;
   vwapLiveLimits?: EdgeLiveLimits;
   /** [2026-12-02] server EDGE_ / VWAP_LIVE_EXIT_WHEN_OFF (shares of a side strategy once its real orders are off: exits go on /
    *  left to the user) - a method the server does not know is left out */

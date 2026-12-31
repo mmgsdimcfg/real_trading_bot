@@ -38,7 +38,10 @@ class ResolveTest(unittest.TestCase):
         def literal(key: str) -> str:
             return next(line.split("=", 1)[1].split("#")[0].strip() for line in src.splitlines() if line.startswith(f"{key} ="))
 
+        self.assertEqual((literal("EDGE_BASIS_1M"), literal("EDGE_BASIS_60T")), ("True", "True"))   # [2026-12-31] (user) both together
         for m, old in r001._BASIS_OLD_KEYS.items():
+            if m == "EDGE":
+                continue
             b = r001.basis_of_old_key(m, literal(old).strip('"'))
             self.assertEqual((literal(f"{m}_BASIS_1M"), literal(f"{m}_BASIS_60T")), (str(b == "1m"), str(b == "60t")), m)
 
@@ -94,6 +97,8 @@ class ResolveTest(unittest.TestCase):
     def test_module_state_is_consistent(self):
         for m, old in r001._BASIS_OLD_KEYS.items():
             on1, on6 = getattr(r001, f"{m}_BASIS_1M"), getattr(r001, f"{m}_BASIS_60T")
+            if m == "EDGE" and on1 and on6:      # [2026-12-31] both bases
+                continue
             self.assertNotEqual(on1, on6, m)
             self.assertEqual(r001.basis_of_old_key(m, getattr(r001, old)), "1m" if on1 else "60t", m)
 

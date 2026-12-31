@@ -72,6 +72,9 @@ CPU 를 많이 쓰는 일이다.
 파일: <runtime>/data/jobs/<NAME>.json (상태), <NAME>.stop (정지 요청), <runtime>/log/jobs/<YYYYMMDD>/<NAME>_<HHMMSS>.log
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자 edge-paper-dual-policy-20261231) edge_ai 작업 끝에 split_policy (g078), edge60_dataset (g072), edge60_train (g073) 추가 - 두 기준의 모델과 분할 청산 정책을 매일 갱신
+    impact: 장 마감 뒤 학습 시간 증가, 주문 무변경
 - [2026-12-16] type=feat owner=claude
     summary: (사용자 결정) postclose 새 단계 edgesplit = g070_edge_split_shadow.py --date D (vwaplog 다음, scan 앞, required=False,
       collect 스위치) - Edge AI 가상 매수의 분할 익절 / 손절 병행 비교 보고서. 주문 / 가상 장부 무변경
@@ -294,6 +297,11 @@ STEPS: dict[str, Step] = {
                           required=False),
     "trade_train": Step("trade_train", lambda a, rc: _py("g014_edge_ai_train.py", "--threads", _workers(a, 2), "--role", "trade"),
                         required=False),
+    # [2026-12-31] (user) the split-exit policy of the Edge AI paper trades (r044) and the 60-tick model, every evening
+    "split_policy": Step("split_policy", lambda a, rc: _py("g078_edge_split_policy.py", "--workers", _workers(a, 2)), required=False),
+    "edge60_dataset": Step("edge60_dataset", lambda a, rc: _py("g072_edge_60t_dataset.py", "--workers", _workers(a, 2)), required=False),
+    "edge60_train": Step("edge60_train", lambda a, rc: _py("g073_edge_60t_train.py", "--role", "trade", "--min-train-days", "20",
+                                                           "--test-days", "3", "--threads", _workers(a, 2)), required=False),
     "edge_check": Step("edge_check", lambda a, rc: _py("g024_ops_check.py", "--edge-ai", "--rc-dataset",
                                                        str(rc.get("edge_dataset", 0)), "--rc-train",
                                                        str(rc.get("edge_train", 0))), required=False),
@@ -317,7 +325,7 @@ JOBS: dict[str, dict] = {
     "scan": {"title": "감시 종목 선별 (g002 -> r004)", "steps": ["scan", "apply"]},
     # [2026-12-06] exit_search first: g062 chooses the exits (tp / sl / horizon) both models are labelled and trained with
     "edge_ai": {"title": "Edge AI 재학습 (g062/g013/g014/g024)", "steps": ["exit_search", "edge_dataset", "edge_train", "edge_check",
-                                                                       "trade_dataset", "trade_train"]},
+                                                                       "trade_dataset", "trade_train", "split_policy", "edge60_dataset", "edge60_train"]},
     "universe": {"title": "유니버스 갱신 (g010)", "steps": ["universe"]},
     "postclose": {"title": "장 마감 파이프라인 (데이터 수집(g001) -> 종목 선별(g002) -> 감시목록 반영(r004))",
                   "steps": ["collect", "history", "hi52", "gh52", "hi52acct", "vwaplog", "edgesplit", "scan", "picklog", "s1log",

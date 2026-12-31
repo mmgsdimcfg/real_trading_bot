@@ -35,6 +35,9 @@ Modes (r001 EDGE_AI_MODE)
 Any error / missing model / missing lightgbm -> fail-open (entry allowed, reason logged).
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자 edge-paper-dual-policy-20261231) FEATURE_VERSION 4 = v3 60개 + VWAP 7개 (vwap_feature_table / vwap_features). 모델은 자기 버전의 특징만 받는다 (MODEL_FEATURES), 규칙 필터(gate)는 v3 그대로
+    impact: Edge AI 매매 모델 입력
 - [2026-12-08] type=feat owner=claude
     summary: tick_cost_over(price, max_tick_pct) - 호가 단위 / 가격 % 가 기준 이상이면 그 값 (r001 EDGE_MAX_TICK_PCT, r022 가상 · r005 _e09 실전 공용).
     impact: 헬퍼 추가 (기본 꺼짐 0 이면 아무 것도 막지 않음)
@@ -92,7 +95,8 @@ from r002_strategy_core_shared import (
 from r008_strategy_v2 import krx_tick_size
 
 LEGACY_FEATURE_VERSION = 2
-FEATURE_VERSION = 3
+GATE_FEATURE_VERSION = 3     # [2026-12-31] the rule-trade filter model keeps the features it had
+FEATURE_VERSION = 4          # [2026-12-31] + VWAP_FEATURE_NAMES (Edge AI trade model)
 DEFAULT_CRASH_OPEN_GAP_PCT = 2.0
 SESSION_OPEN = dt_time(9, 0)
 SESSION_LAST_BAR = dt_time(15, 20)   # end label of the last continuous-session 1m bar
@@ -131,7 +135,16 @@ MARKET_FEATURE_NAMES: tuple[str, ...] = (
     "mkt_crash_open",
 )
 
-FEATURE_NAMES: tuple[str, ...] = V2_FEATURE_NAMES + MARKET_FEATURE_NAMES
+V3_FEATURE_NAMES: tuple[str, ...] = V2_FEATURE_NAMES + MARKET_FEATURE_NAMES
+
+# [2026-12-31] (user "매매 조건에 VWAP 값을 적용해서 매수 조건을 학습") the day's VWAP seen from the judged bar (vwap_features)
+VWAP_FEATURE_NAMES: tuple[str, ...] = (
+    "vwap_z", "vwap_slope10_pct", "vwap_slope30_pct", "vwap_above_share30", "vwap_cross_age", "vwap_touch5_pct", "vwap_gap_change5",
+)
+
+FEATURE_NAMES: tuple[str, ...] = V3_FEATURE_NAMES + VWAP_FEATURE_NAMES
+MODEL_FEATURES: dict[int, tuple[str, ...]] = {LEGACY_FEATURE_VERSION: V2_FEATURE_NAMES, GATE_FEATURE_VERSION: V3_FEATURE_NAMES,
+                                              FEATURE_VERSION: FEATURE_NAMES}
 
 
 def _f(value: Any) -> float:
@@ -665,6 +678,41 @@ def context_3min_features(m3: pd.DataFrame | None, now: pd.Timestamp, price: flo
     return out
 
 
+def vwap_feature_table(low, close, volume) -> dict[str, np.ndarray]:
+    """[2026-12-31] VWAP_FEATURE_NAMES for every bar of a session (each value uses that bar and earlier ones only)"""
+    lo, c, v = (np.asarray(x, dtype=float) for x in (low, close, volume))
+    n = len(c)
+    v = np.nan_to_num(v)
+    cv = np.cumsum(v)
+    with np.errstate(all="ignore"):
+        vw = np.where(cv > 0, np.cumsum(c * v) / np.where(cv > 0, cv, 1.0), np.nan)
+        sd = np.sqrt(np.maximum(np.cumsum(v * c * c) / np.where(cv > 0, cv, 1.0) - vw * vw, 0.0))
+        gap = (c / vw - 1.0) * 100.0
+
+        def back(x, k):
+            y = np.full(n, np.nan)
+            if n > k:
+                y[k:] = x[:-k]
+            return y
+        above = (c > vw).astype(float)
+        turn = np.zeros(n)
+        chg = np.flatnonzero(np.diff(above) != 0) + 1
+        turn[chg] = chg
+        age = (np.arange(n) - np.maximum.accumulate(turn)) * np.where(above > 0, 1.0, -1.0) if n else np.zeros(0)
+        return {"vwap_z": (c - vw) / np.maximum(sd, 1e-4 * c),
+                "vwap_slope10_pct": (vw / back(vw, 10) - 1.0) * 100.0, "vwap_slope30_pct": (vw / back(vw, 30) - 1.0) * 100.0,
+                "vwap_above_share30": pd.Series(above).rolling(30, min_periods=5).mean().to_numpy(), "vwap_cross_age": age,
+                "vwap_touch5_pct": pd.Series(np.abs(lo / vw - 1.0) * 100.0).rolling(5, min_periods=1).min().to_numpy(),
+                "vwap_gap_change5": gap - back(gap, 5)}
+
+
+def vwap_features(store: pd.DataFrame | None) -> dict[str, float]:
+    """the last bar's row of vwap_feature_table for a frame that starts at the session's open"""
+    if store is None or len(store) == 0:
+        return {}
+    return {k: float(x[-1]) for k, x in vwap_feature_table(store["low"], store["close"], store["volume"]).items()}
+
+
 def compute_features(
     m1: pd.DataFrame,
     m3: pd.DataFrame | None,
@@ -677,6 +725,7 @@ def compute_features(
     config: StrategyConfig,
     trigger_info: dict | None = None,
     market_feats: dict[str, float] | None = None,
+    vwap_feats: dict[str, float] | None = None,
 ) -> dict[str, float]:
     """m1: prepare_session_1min() output ending at the latest confirmed bar; m3: completed_3min() of the same.
     trigger_info: info dict already filled by check_buy_condition_1min_hybrid_trigger on the same
@@ -748,6 +797,8 @@ def compute_features(
     mkt = market_feats or {}
     for k in MARKET_FEATURE_NAMES:
         feats[k] = _f(mkt.get(k))
+    for k in VWAP_FEATURE_NAMES:                # [2026-12-31] missing (NaN) for a caller without the day's bars
+        feats[k] = _f((vwap_feats or {}).get(k))
     return {k: _f(feats.get(k)) for k in FEATURE_NAMES}
 
 
@@ -840,9 +891,9 @@ class EdgeAIModel:
         import lightgbm as lgb  # lazy: r003 must still start without lightgbm installed
         meta = json.loads(meta_text)
         fv = int(meta.get("feature_version", -1))
-        if fv not in (FEATURE_VERSION, LEGACY_FEATURE_VERSION):
+        if fv not in MODEL_FEATURES:
             raise ValueError(f"feature_version {meta.get('feature_version')} != {FEATURE_VERSION}")
-        model_features = V2_FEATURE_NAMES if fv == LEGACY_FEATURE_VERSION else FEATURE_NAMES
+        model_features = MODEL_FEATURES[fv]
         if list(meta.get("features", [])) != list(model_features):
             raise ValueError("feature list mismatch")
         threshold = meta.get("threshold")
@@ -974,7 +1025,9 @@ class EdgeAIGate:
             self._daily_cache[dkey] = load_daily_features(self.data_root, dkey[0], trade_date)
         feats = compute_features(m1, m3, pd.Timestamp(now), float(price), prev_close, day_open, day_vwap,
                                  self._daily_cache[dkey], self.config, trigger_info=trigger_info,
-                                 market_feats=market_feats)
+                                 market_feats=market_feats,
+                                 # [2026-12-31] the trade model (v4) reads the VWAP features; the rule filter (v3) does not
+                                 vwap_feats=vwap_features(raw) if getattr(self.model, "prefer_subdir", None) else None)
         prob, meta = self.model.predict_with_meta(feats)
         threshold = self._threshold(meta)
         if crash_open and threshold is not None:

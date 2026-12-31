@@ -41,6 +41,10 @@ rc_train=0
   nice -n 10 "$PY" "$HERE/g013_edge_ai_dataset.py" --workers "${EDGE_AI_WORKERS:-2}" --live-label || true
   echo "=== $(date '+%F %T') g014 trade train ==="
   nice -n 10 "$PY" "$HERE/g014_edge_ai_train.py" --threads "${EDGE_AI_WORKERS:-2}" --role trade || true
+  echo "=== $(date '+%F %T') g078 split policy / g072 g073 60-tick model ==="
+  nice -n 10 "$PY" "$HERE/g078_edge_split_policy.py" --workers "${EDGE_AI_WORKERS:-2}" || true
+  nice -n 10 "$PY" "$HERE/g072_edge_60t_dataset.py" --workers "${EDGE_AI_WORKERS:-2}" || true
+  nice -n 10 "$PY" "$HERE/g073_edge_60t_train.py" --role trade --min-train-days 20 --test-days 3 --threads "${EDGE_AI_WORKERS:-2}" || true
   echo "=== $(date '+%F %T') done (g014 rc=$rc_train) ==="
 } >>"$LOG" 2>&1
 "$PY" "$HERE/g024_ops_check.py" --edge-ai --rc-dataset "$rc_dataset" --rc-train "$rc_train" --log "$LOG" >>"$LOG" 2>&1 || true

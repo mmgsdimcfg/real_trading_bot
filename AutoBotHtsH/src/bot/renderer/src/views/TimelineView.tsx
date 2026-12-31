@@ -1144,7 +1144,7 @@ export function TimelineView({ showReplay = true }: { showReplay?: boolean } = {
           );
         })}
         {sideKind === 'edge' && (
-          <span className="seg tl-edge-basis" title="Edge AI 기록의 봉 기준 (제어 탭 Edge AI 카드 봉 기준 - 둘 다 켜면 기록 2개)">
+          <span className="seg tl-edge-basis" title="Edge AI 기록의 판정 봉 (켜면 두 기준이 동시에 돌아 기록이 2개입니다)">
             {(['60t', '1m'] as EdgeBasisView[]).map((b) => (
               <button key={b} type="button" className={edgeBasis === b ? 'on' : ''} onClick={() => setEdgeBasis(b)}>
                 {EDGE_BASIS_VIEW_KO[b]}

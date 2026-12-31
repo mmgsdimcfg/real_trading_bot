@@ -381,6 +381,7 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit, ex
   extra?: ReactNode;
 }) {
   const control = useStore((s) => s.control);
+  const edgePlanOn = !!control.edgePlan?.split && control.stopLoss?.edge?.effective !== false;
   const lock = methodLock(botRunning);
   const card = (m: TradeStrategy): ReactNode => {
     const [ka, kb] = PAIR[m];
@@ -448,7 +449,8 @@ export function MethodCards({ units, botRunning, disabled, modeLock, setUnit, ex
           )}
           {/* [2026-12-25] (user dual-basis-swing-20261225 step 2) 1분봉 / 60틱봉 */}
           <BasisRow m={m} botRunning={botRunning} disabled={disabled} />
-          <StopLossRow m={m} disabled={disabled} />
+          {/* [2026-12-31] (user) Edge AI = on / off only: its learned stop has no switch (shown only while one is stored off) */}
+          {!(m === 'edge' && edgePlanOn) && <StopLossRow m={m} disabled={disabled} />}
           {on === false && (
             <p className="mc-off-note">
               {holdNote} 켜면 {METHOD_FIXED_MODE[m] === 'live' ? '실전' : '가상'} 모드로 다시 시작합니다.

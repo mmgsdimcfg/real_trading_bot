@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 
 # Update log
+# - [2026-12-31] type=feat owner=claude
+#     summary: (사용자 edge-paper-dual-policy-20261231) Edge AI 가상매매: 60틱봉 + 1분봉(3분봉 문맥) 동시가 기본 (EDGE_BASIS_1M / _60T True),
+#       EDGE_PAPER_SPLIT_EXIT (학습된 분할 청산 r044), EDGE_PAPER_MAX_TICK_PCT 0.10 신설. 기본값 변경: EDGE_ONLY_MAX_POSITIONS 30 -> 10,
+#       EDGE_ONLY_MAX_ENTRIES_PER_DAY 300 -> 10, EDGE_ONLY_COLLECTOR_MAX_ENTRIES_PER_DAY 100 -> 0, EDGE_PAPER_DAILY_LOSS_KRW 500,000 -> 50,000, EDGE_PAPER_EXPLORE_TOP_PCT 10 -> 5
+#     impact: Edge AI 가상매매만 (실주문 / 규칙 / VWAP / VRM 무변경). r003 재시작 후 적용
+#     compatibility: 저장된 EDGE_BAR_BASIS 하나로는 Edge 기준을 고르지 않음 (두 키로 저장). 롤백: 각 키를 앞의 값으로
 # - [2026-12-30] type=fix owner=claude
 #     summary: (사용자 "검토 끝나면 지적사항 전부 수정해줘", Codex / Antigravity / Copilot 검토 buy-loss-critical-review-20261230) 신설: LAST_STOP_LOSS_PCT 5.0 (손절을 꺼도 남는 최후 손절선),
 #       LIVE_RISK_GUARD 와 LIVE_* 6개 (계좌 전체 신규 매수 한도, r043), SIDE_COMMON_BUY_CONDITIONS, ENTRY_TREND_TODAY_BARS_ONLY, RULE_BUY_FLOW_TIMEOUT_BUY False.
@@ -2112,7 +2118,9 @@ EDGE_BAR_BASIS = "60t"                  # "60t" | "1m"
 #   계산 결과는 BASIS_SWITCH_APPLIED (설정 키 아님). r016 은 새 키를 저장할 때 *_BAR_BASIS 도 같이 쓴다. r003 재시작 후 적용.
 RULE_BASIS_1M = False   # [2026-12-25] = RULE_BAR_BASIS "60t" (was True)
 RULE_BASIS_60T = True   # [2026-12-25] (was False)
-EDGE_BASIS_1M = False
+# [2026-12-31] (사용자 "edge ai 매매는 on/off 로만, on 이면 60틱봉과 1분봉+3분봉 2가지를 동시에") Edge AI 는 두 기준이 기본 (1M = 1분봉 신호 + 3분봉
+#   문맥). 저장된 EDGE_BAR_BASIS 는 Edge 에서 더 이상 기준을 고르지 않는다. 한쪽만: 두 키를 r016 set 으로 저장.
+EDGE_BASIS_1M = True    # (was False)
 EDGE_BASIS_60T = True
 VWAP_BASIS_1M = False
 VWAP_BASIS_60T = True
@@ -2837,13 +2845,22 @@ EDGE_ONLY_MIN_PROB = 0.0            # 매수 확률 기준 (0 = 모델 메타의
 # 비율(%)의 신호로 산다 - 가상 성능 확인용 탐색. 기준값 = 모델과 함께 배포된 확률 분포(g014 meta prob_quantiles, 학습 마지막 20일
 # 신호)의 상위 N% 지점. 가상 매수 기록에 explore 표시. 실주문은 이 값을 읽지 않는다(모델 기준 그대로 = 차단). 0 = 끔(종전).
 # 90일 검증(2026-12-06 모델): 상위 20% 평균 -0.50% / 거래, 전체 -0.56% - 이익 기대가 아니라 성능 확인용이다.
-EDGE_PAPER_EXPLORE_TOP_PCT = 10.0
+EDGE_PAPER_EXPLORE_TOP_PCT = 5.0   # [2026-12-31] 10 -> 5: smaller loss per trade out of sample in both models (1m -0.43 vs -0.45, 60t -0.46 vs -0.48)
 # [2026-12-08] 사용자 결정: 호가 단위 비용 필터. 트리거 봉 종가에서 1틱이 가격의 이 % 이상이면 Edge AI 가 매수하지 않는다 (가상 r022 +
 # 실전 r005 _e09). 매수 · 매도마다 1틱씩 손해라 저가주일수록 비용이 크다. 79일 검증(직전 20일 컷, 보유 중 중복 제외, 뒤 절반 검증):
 # 0.161 % 이상 진입은 남는 진입보다 0.18~0.25 %p 나빴다(4구간 모두) - 다만 남는 진입도 평균 손실이라 수익 필터는 아니다. 0 = 끔(기본).
 # 켜려면 r016 set EDGE_MAX_TICK_PCT=0.16 후 r003 재시작.
 # [2026-12-20] (user) g060 Edge AI 선별 풀도 이 값을 읽는다 - 매수 필터가 막는 종목은 Edge AI 목록에 넣지 않는다 (다음 선별부터).
 EDGE_MAX_TICK_PCT = 0.0
+# [2026-12-31] (사용자 edge-paper-dual-policy) Edge AI 가상 매수만의 호가 비용 한도 - 1틱이 가격의 이 % 이상이면 안 산다. 종목 선별(g060)과 실주문은
+#   읽지 않는다. 근거 g076: 119일 매수 후보에서 1틱 비용이 작을수록 손실이 고르게 작다 (0.05~0.07% -0.41, 0.07~0.10% -0.48, 0.13~0.20% -0.61,
+#   0.20% 이상 -0.74% / 거래). 손실을 줄이는 값이지 수익 근거가 아니다. 0 = 끔.
+EDGE_PAPER_MAX_TICK_PCT = 0.10
+# [2026-12-31] (사용자 "익절, 손절 기준은 내가 정하지 않고 학습데이터로", 분할 익절 / 분할 손절 / 급등 트레일링) Edge AI 가상 매수의 청산 = r044 분할 청산.
+#   배수는 장 마감 뒤 g078 이 최근 60거래일로 고르고 (<runtime>/edge_ai/split_policy.json), 폭은 그 종목의 직전 30분 변동성에 비례한다.
+#   켜져 있으면 새 가상 매수는 EDGE_ADAPTIVE_* / EDGE_PAPER_EXIT_* / EDGE_PAPER_TRAIL_* / EDGE_EXIT_* 를 쓰지 않는다. 실주문은 읽지 않는다.
+#   시험 59일(g077)에서 비용 뒤 플러스인 조합은 없었다 - 가상매매 확인용. r003 재시작 후 적용. 롤백: False.
+EDGE_PAPER_SPLIT_EXIT = True
 # [2026-12-08] 사용자 결정: Edge AI 시간 경과 청산 (모델 라벨 horizon 분이 지나면 잔량 매도) 켜기 / 끄기. 기본 False = 끔 - 익절 / 손절 /
 # 장 마감 청산(당일 청산이 켜져 있으면)으로만 판다. 가상 r022 + 실전 r006 _e12 모두. 모델은 라벨의 horizon 으로 학습됐으므로 끄면 학습
 # 조건과 실제 보유가 달라진다(사용자 확인). 켜려면 r016 set EDGE_TIME_EXIT=true 후 r003 재시작.
@@ -2875,15 +2892,17 @@ EDGE_CRASH_OPEN_GAP_PCT = 2.0
 EDGE_CRASH_OPEN_SL_PCT = 1.5
 EDGE_CRASH_OPEN_EXPLORE_TOP_PCT = 2.0
 EDGE_CRASH_OPEN_MIN_PROB_BONUS = 0.05
-EDGE_ONLY_MAX_POSITIONS = 30        # 동시 가상 보유 종목 수
-EDGE_ONLY_MAX_ENTRIES_PER_DAY = 300  # 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
+# [2026-12-31] (사용자 "하루 매매대금 2000만원 기준", "어려운 날은 최소한으로 / -0.5% 까지") 기준(장부)마다 하루 10회 x 100만원 = 두 기준 합 2,000만원.
+#   하루 손실 한도 EDGE_PAPER_DAILY_LOSS_KRW 도 장부마다 5만원 = 두 장부 합 10만원(0.5%)에서 신규 매수 중단 (열린 보유의 손실은 더 커질 수 있음).
+EDGE_ONLY_MAX_POSITIONS = 10        # 동시 가상 보유 종목 수 (was 30)
+EDGE_ONLY_MAX_ENTRIES_PER_DAY = 10  # (was 300) 하루 가상 매수 횟수 상한 ([2026-11-20] 10 -> 100, 사용자 결정)
 # [2026-11-19] 틱 수집기 종목도 가상 매매(사용자 요청). 감시목록 밖의 수집 종목(g011 선별 채움 scan / extra)은 r003 이 KIS 분봉을
 # 받지 않으므로 그날 틱 파일(runtime/data/ticks/<날짜>/<종목>.csv, KRX 정규장 체결)로 1분봉과 현재가를 만들어 같은 규칙으로 판단한다
 # (KIS 호출 추가 없음). 상한은 감시 종목과 따로 센다(사용자 결정). 기록에 "group": "collector" (감시 종목은 "watch").
 # EDGE_ONLY_MODE="paper" 일 때만. 롤백: False.
 EDGE_ONLY_COLLECTOR = True
 EDGE_ONLY_COLLECTOR_MAX_POSITIONS = 20        # 수집기 종목 동시 가상 보유 수
-EDGE_ONLY_COLLECTOR_MAX_ENTRIES_PER_DAY = 100  # 수집기 종목 하루 가상 매수 횟수 상한 ([2026-11-20] 20 -> 100)
+EDGE_ONLY_COLLECTOR_MAX_ENTRIES_PER_DAY = 0  # [2026-12-31] 하루 2,000만원 한도를 넘지 않게 끔 (was 100) 수집기 종목 하루 가상 매수 횟수 상한 ([2026-11-20] 20 -> 100)
 EDGE_ONLY_COLLECTOR_POLL_SECONDS = 5          # 수집기 종목 평가 간격(r003 루프 한 바퀴보다 길면 그 바퀴는 건너뜀)
 # [2026-11-20] 가상 매매 분석(20261120 청산 28건 중 손절 24, Codex 검토) 후 사용자 결정. 가상 매매에만 적용(주문 없음).
 # ETF·ETN(이름으로 판별, r011.is_fund_product) 가상 매수 제외 - 모델은 보통주 대상(g014 학습에서도 제외). 롤백: False.
@@ -3050,7 +3069,7 @@ RULE_PAPER_MAX_ENTRIES_PER_DAY = 20
 RULE_PAPER_DAILY_LOSS_KRW = 150_000
 
 EDGE_PAPER_ORDER_KRW = 1_000_000
-EDGE_PAPER_DAILY_LOSS_KRW = 500_000
+EDGE_PAPER_DAILY_LOSS_KRW = 50_000   # [2026-12-31] 장부마다 (was 500_000)
 
 VWAP_PAPER_ORDER_KRW = 500_000
 VWAP_PAPER_DAILY_LOSS_KRW = 150_000
@@ -3614,6 +3633,12 @@ def _apply_basis_switches(namespace: dict | None = None, stored=None) -> dict[st
 		if k1 not in ns or k6 not in ns or old not in ns:
 			continue
 		cur = basis_of_old_key(m, ns[old])
+		if m == "EDGE" and not ({k1, k6} & stored):      # [2026-12-31] Edge AI: both bases unless a switch is stored
+			on1, on6 = bool(ns[k1]), bool(ns[k6])
+			if on1 or on6:
+				if on1 != on6:
+					put(old, "1m" if on1 else "60t")
+				continue
 		on1 = bool(ns[k1]) if k1 in stored else cur == "1m"
 		on6 = bool(ns[k6]) if k6 in stored else cur == "60t"
 		if on1 and on6 and m not in _BASIS_DUAL_READY:

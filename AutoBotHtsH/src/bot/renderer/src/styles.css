@@ -1824,3 +1824,9 @@ button.pick-chip:disabled { cursor: default; opacity: .6; }
 .fill-badge.wait { color: var(--st-hold); }
 .fill-badge.fail { color: var(--st-fail, #d05050); }
 .fill-badge.done { color: var(--text-3); font-weight: 500; }
+
+/* [2026-12-31] Edge AI card: what the server does, label + text rows */
+.edge-plan { display: grid; gap: 6px; margin: 6px 0; font-size: 12.5px; }
+.edge-plan > div { display: grid; grid-template-columns: 64px 1fr; gap: 10px; }
+.edge-plan dt { color: var(--text-3); }
+.edge-plan dd { margin: 0; color: var(--text-1, inherit); line-height: 1.5; word-break: keep-all; }

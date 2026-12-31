@@ -1,5 +1,6 @@
 {
   "_updateLog": [
+    "[2026-12-31] type=feat owner=claude - v2.4.8_001: Edge AI 매매를 켜기 / 끄기만으로 단순화 - 켜면 60틱봉과 1분·3분봉 두 기준이 동시에 가상매매를 합니다. 카드에는 손으로 넣던 청산 · 한도 · 매도 설정 대신 '매매 방법'(매수 · 익절 · 급등 · 손절 · 시간 · 하루 한도)과 최근 60일 결과(좋을 때 / 보통 / 나쁠 때)를 풀어서 보여 줍니다. 청산 폭은 서버가 매일 학습해 정하고 종목 변동성에 비례합니다(r044 / g078). 방식 카드의 '봉 기준'은 '판정 봉'으로 이름을 바꿨습니다",
     "[2026-12-30] type=feat owner=claude - v2.4.7_004: 봇 차트의 종목 목록을 타임라인과 같은 모양으로 변경 - 종목마다 현재가 · 전일 대비 · 등락률과 상승 / 하락 색, 보유 종목 ● 표시(실제 계좌 잔고 기준)가 나옵니다",
     "[2026-12-30] type=fix owner=claude - v2.4.7_003: 직접 매도한 종목이 타임라인에 계속 '보유 · 원가'로 남던 문제 수정 - 봇이 꺼져 있을 때 직접 판 종목은 다음 시작 때 봇이 '직접 매도 N주 -> 봇 몫 0'으로만 기록하는데, 앱이 이 기록을 보유 종료로 읽지 않았습니다. 직접 추가매수로 직접 관리로 넘어간 종목도 봇 보유 표시를 끝냅니다. 타임라인 · 봇 차트 · 종목 보드 · 파이프라인 · 보유 현황이 실제 계좌 잔고와 맞춰집니다 - 직접 산 종목도 '계좌 보유 N주 · 평단'과 차트의 보유 평단이 나오고, 다 판 종목은 사라집니다(봇의 계좌 동기화 기준, 5분 넘게 오래되면 봇 기록만 표시). 봇 재시작은 필요 없습니다",
     "[2026-12-30] type=feat owner=claude - v2.4.7_002: 매매 방식 카드의 '손절' 줄에 최후 손절선 값을 함께 표시 - 꺼짐이면 '꺼짐 - 최후 손절선 -5%만', 켜짐이면 옆에 '최후 손절선 -5%'. 손절을 끌 때 확인 창에도 설정된 값을 보여 줍니다(값은 VWAP 매매 세부 설정 > 손실 방지)",
@@ -381,7 +382,7 @@
     "[2026-09-27] type=feat - Add npm run dist script, add electron-builder and build config (appId/productName/npmRebuild:false/files/win nsis+portable), output names changed to AutoBotH_Setup_v<version>.exe / AutoBotH_Setup_v<version>_Portable.exe"
   ],
   "name": "autoboth",
-  "version": "2.4.7",
+  "version": "2.4.8",
   "description": "r003 매수/매도 조건 파이프라인 뷰어 + 원격 제어 (SSH, r016_control.py)",
   "author": "xgraph <xgraph.kr@gmail.com>",
   "license": "UNLICENSED",
@@ -429,7 +430,7 @@
       "provider": "generic",
       "url": "https://update.iccid.dev/AutoBotH/"
     },
-    "buildNumber": "004",
+    "buildNumber": "001",
     "appId": "kr.xgraph.autoboth",
     "productName": "AutoBotH",
     "copyright": "Copyright © 2026 xgraph",

@@ -60,6 +60,7 @@ import { DayEngine } from '../shared/engine';
 import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, shell } from 'electron';
 import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperPrefixOf } from '../shared/paper';
+import { parseSplitPolicy } from '../shared/edgePlan';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -943,8 +944,9 @@ ipcMain.handle('edge:model', async () => {
   const g = hostGen;
   try {
     const text = await pricesFor(mode).edgeMeta();
+    const split = parseSplitPolicy(await pricesFor(mode).splitPolicy());
     if (g !== hostGen) return { ok: false, model: null, error: '실행 위치가 바뀌었습니다.' };
-    return { ok: true, model: text ? parseEdgeMeta(text) : null };
+    return { ok: true, model: text ? parseEdgeMeta(text) : null, split };
   } catch (e) {
     return { ok: false, model: null, error: errMsg(e) };
   }
