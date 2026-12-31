@@ -59,6 +59,36 @@ class Compare(unittest.TestCase):
             (live / f"compare_{DAY}.json").write_text(json.dumps(res), encoding="utf-8")
             self.assertIn("아직 판단하지 않습니다", g079.summary_md(live))
 
+    def test_a_buy_held_while_the_bot_was_off_is_marked_and_not_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / DAY).mkdir()
+
+            def log(name, a, b):              # one line a minute, minutes a..b after 09:00
+                lines = [f"2027-01-04 {9 + m // 60:02d}:{m % 60:02d}:00,1 [INFO] x" for m in range(a, b + 1)]
+                (root / DAY / name).write_text("\n".join(lines), encoding="utf-8")
+            log(f"r003_trade_live_execute_{DAY}_080000.log", 0, 70)
+            log(f"r003_trade_live_execute_{DAY}_103000.log", 90, 380)
+            log(f"r003_trade_live_execute_{DAY}_103000_buy_sell.log", 70, 90)       # not the bot's own log
+            spans = g079.off_times(DAY, root)
+            self.assertEqual([f"{a:%H%M}-{b:%H%M}" for a, b in spans], ["1010-1030"])
+            self.assertIsNone(g079.off_times("20270105", root))
+            ex = lambda t: {"event": "EXIT", "code": "000001", "ts": f"2027-01-04T{t}"}  # noqa: E731
+            self.assertEqual(g079.off_while_held(ENTRY, ex("10:05:00"), spans), [])
+            self.assertEqual(g079.off_while_held(ENTRY, ex("10:31:00"), spans), ["10:10-10:30"])
+            self.assertEqual(g079.off_while_held(ENTRY, None, spans), ["10:10-10:30"])
+            self.assertEqual(g079.off_while_held(ENTRY, None, None), [])
+            for book, t in (("edge_only_", "10:05:00"), ("edge_only_1m_", "10:31:00")):
+                (root / f"{book}{DAY}.jsonl").write_text(json.dumps(ENTRY) + "\n" + json.dumps(ex(t)) + "\n", encoding="utf-8")
+            with patch.object(g079.g074, "replay_one", side_effect=replay):
+                res = g079.run_day(DAY, root, log_dir=root)
+            self.assertEqual({r["basis"]: r["off"] for r in res["rows"]}, {"60t": [], "1m": ["10:10-10:30"]})
+            self.assertIn("봇 꺼짐 10:10-10:30", g079.day_md(res))
+            (root / f"compare_{DAY}.json").write_text(json.dumps(res), encoding="utf-8")
+            text = g079.summary_md(root)
+            self.assertIn("1/1건 (보유 중 봇이 꺼져 있던 1건 제외)", text)
+            self.assertIn("전체 1일 2건", text)            # the split / previous comparison keeps it
+
     def test_no_book_and_no_price(self):
         with tempfile.TemporaryDirectory() as d:
             self.assertIsNone(g079.run_day(DAY, Path(d)))

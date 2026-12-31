@@ -10,12 +10,17 @@ better (822 past paper buys: -0.344 % vs -0.347 % a trade). This keeps a daily r
 - both sides go through g074's replay of the live exit path (r022 _check_exit) with the same buy, quantity and prices. "이전" = the
   same ENTRY without its split rule and with the r001 EDGE_PAPER_EXIT_TP_PCT / _SL_PCT levels an ENTRY had before
 - "실제" = what the book recorded; its distance to the split replay shows how far the replay can be trusted
+- a buy held while the bot was off (no r003 log line for OFF_S seconds: stopped, restarted, PC asleep) is marked "봇 꺼짐": its real
+  exit came late, so it is left out of the replay accuracy. Both replays assume a running bot, so their comparison keeps it
 Limits: same buys and quantity on both sides - a slot freed earlier or the day's loss limit would have changed later buys.
 
 Run:  python g079_edge_exit_compare.py --date 20270104      (r021 postclose step "edgesplit")
 Output: <runtime>/research/edge_exit_compare/compare_<D>.json / .md, summary.md (all days so far)
 
 Update log:
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자) 보유 중 봇이 꺼져 있던 매수 표시, 재생 정확도 계산에서 제외 (12-30 큰 차이 3건 = 봇 정지 시간, 그 시간을 넣어 재생하면 실제와 같음)
+    impact: research only
 - [2026-12-31] type=feat owner=claude
     summary: (사용자) 신규 - Edge AI 가상 두 장부의 분할 청산 vs 이전 청산(r024 엔진) 매일 비교 기록. r021 edgesplit 단계가 g070 대신 실행
     impact: research only (보고서만, 주문 / 가상 장부 무변경)
@@ -27,7 +32,7 @@ import argparse
 import json
 import math
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,7 +44,41 @@ import r022_edge_only as r022  # noqa: E402
 import g074_edge_exit_replay as g074  # noqa: E402
 
 BOOKS = {"60t": ("edge_only_", "60틱봉"), "1m": ("edge_only_1m_", "1분·3분봉")}
+OFF_S = 90                    # r003 writes its log at least once a minute in the session (12-14 ~ 12-30: up to 55 s apart)
 MIN_DAYS = 20                 # fewer days with buys = no verdict
+
+
+def off_times(day: str, log_dir: Path) -> list[tuple[datetime, datetime]] | None:
+    """09:00 - 15:20 spans without a line of the day's r003 logs; None = no log of the day here (unknown)"""
+    head = f"{day[:4]}-{day[4:6]}-{day[6:]} ".encode()
+    seen, files = set(), 0
+    for p in Path(log_dir, day).glob(f"r003_trade_live_execute_{day}_*.log"):
+        if p.name.endswith("_buy_sell.log"):
+            continue
+        files += 1
+        with open(p, "rb") as fh:
+            seen.update(line[:19] for line in fh if line.startswith(head))
+    if not files:
+        return None
+    start, end = (datetime.strptime(day + t, "%Y%m%d%H%M%S") for t in ("090000", "152000"))
+    marks = [start]
+    for raw in sorted(seen):
+        try:
+            t = datetime.strptime(raw.decode("ascii"), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        if start < t < end:
+            marks.append(t)
+    marks.append(end)
+    return [(a, b) for a, b in zip(marks, marks[1:]) if b - a > timedelta(seconds=OFF_S)]
+
+
+def off_while_held(e: dict, exit_rec: dict | None, spans: list | None) -> list[str]:
+    """the spans that overlap the real holding time, as "09:40-10:06" """
+    t0 = datetime.fromisoformat(str(e["ts"])).replace(tzinfo=None)
+    t1 = (datetime.fromisoformat(str(exit_rec["ts"])).replace(tzinfo=None) if exit_rec and exit_rec.get("ts")
+          else t0.replace(hour=15, minute=20, second=0))
+    return [f"{a:%H:%M}-{b:%H:%M}" for a, b in spans or [] if a < t1 and b > t0]
 
 
 def before_entry(e: dict) -> dict:
@@ -66,8 +105,9 @@ def _side(rec: dict, kind: str) -> dict | None:
             "exit_ts": rec.get(f"{kind}_exit_ts") or ""}
 
 
-def run_day(day: str, live_dir: Path, poll_s: float = 3.0) -> dict | None:
+def run_day(day: str, live_dir: Path, poll_s: float = 3.0, log_dir: Path | None = None) -> dict | None:
     rows, skipped, old, files = [], [], 0, 0
+    spans = off_times(day, log_dir) if log_dir else None
     for basis, (prefix, _ko) in BOOKS.items():
         path = Path(live_dir) / f"{prefix}{day}.jsonl"
         if not path.is_file():
@@ -85,11 +125,12 @@ def run_day(day: str, live_dir: Path, poll_s: float = 3.0) -> dict | None:
                 skipped.append({"basis": basis, "code": e["code"], "why": new.get("rep_reason") or prev.get("rep_reason")})
                 continue
             rows.append({"basis": basis, "code": e["code"], "name": e.get("name") or "", "ts": e["ts"], "entry": new["entry"],
-                         "qty": new["qty"], "src": new["src"], "real": _side(new, "real"), "split": a, "before": b})
+                         "qty": new["qty"], "src": new["src"], "real": _side(new, "real"), "split": a, "before": b,
+                         "off": off_while_held(e, t["exit"], spans)})
     if not files:
         return None
     rows.sort(key=lambda r: r["ts"])
-    return {"date": day, "rows": rows, "skipped": skipped, "without_split": old,
+    return {"date": day, "rows": rows, "skipped": skipped, "without_split": old, "bot_log": spans is not None,
             "made_at": datetime.now().isoformat(timespec="seconds")}
 
 
@@ -119,8 +160,15 @@ def day_md(res: dict) -> str:
         out += ["", "| 매수 | 장부 | 종목 | 매수가 x 수량 | 실제 | 분할 재생 | 이전 재생 | 차이 |", "|---|---|---|---|---|---|---|---|"]
         for r in rows:
             cell = [f"{r[k]['krw']:+,.0f}원 {r[k]['why']} {str(r[k]['exit_ts'])[11:16]}" if r[k] else "-" for k in ("real", "split", "before")]
+            if r.get("off"):
+                cell[0] += f" (봇 꺼짐 {', '.join(r['off'])})"
             out.append(f"| {r['ts'][11:16]} | {BOOKS[r['basis']][1]} | {r['code']} {r['name']} | {r['entry']:,.0f} x {r['qty']} | "
                        + " | ".join(cell) + f" | {r['split']['krw'] - r['before']['krw']:+,.0f}원 |")
+        n_off = sum(bool(r.get("off")) for r in rows)
+        if n_off:
+            out += ["", f"- 보유 중 봇이 꺼져 있던 매수 {n_off}건: 실제 청산이 늦어져 재생과 다를 수 있습니다 (재생 정확도 계산에서 제외)"]
+        if not res.get("bot_log", True):
+            out += ["", "- 그날 봇 로그가 없어 봇이 꺼져 있던 시간은 확인하지 못했습니다"]
     if res["without_split"]:
         out += ["", f"- 분할 청산 규칙 없이 산 매수 {res['without_split']}건 제외 (이전 청산으로 실제 매매한 기록)"]
     if res["skipped"]:
@@ -161,9 +209,11 @@ def summary_md(out_dir: Path) -> str:
     if rows:
         out += ["", f"- 전체 {len(days)}일 {len(rows)}건: 분할 {total(rows, 'split'):+,.0f}원 (건당 {_mean(rows, 'split'):+.3f}%) · "
                     f"이전 {total(rows, 'before'):+,.0f}원 (건당 {_mean(rows, 'before'):+.3f}%) · 분할이 나은 날 {sum(x > 0 for x in diffs)}일"]
-        gap = [abs(r["split"]["net"] - r["real"]["net"]) for r in rows if r["real"]]
-        if gap:
-            out.append(f"- 재생 정확도: 실제 기록과 분할 재생의 차이가 0.3%p 이내 {sum(g <= 0.3 for g in gap)}/{len(gap)}건")
+        gap = [abs(r["split"]["net"] - r["real"]["net"]) for r in rows if r["real"] and not r.get("off")]
+        n_off = sum(bool(r["real"] and r.get("off")) for r in rows)
+        if gap or n_off:
+            out.append(f"- 재생 정확도: 실제 기록과 분할 재생의 차이가 0.3%p 이내 {sum(g <= 0.3 for g in gap)}/{len(gap)}건"
+                       + (f" (보유 중 봇이 꺼져 있던 {n_off}건 제외)" if n_off else ""))
     out.append(f"- 판단: {verdict(diffs)}")
     return "\n".join(out) + "\n"
 
@@ -178,6 +228,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--date", default=None, help="YYYYMMDD (default today)")
     ap.add_argument("--live-dir", default=str(Path(cfg.RUNTIME_DATA_DIR) / "live_runtime"))
+    ap.add_argument("--log-dir", default=str(cfg.RUNTIME_LOG_DIR), help="r003 logs (<dir>/<date>/), to mark buys held while the bot was off")
     ap.add_argument("--out-dir", default=str(Path(cfg.RUNTIME_ROOT) / "research" / "edge_exit_compare"))
     a = ap.parse_args()
     try:
@@ -188,7 +239,7 @@ def main() -> int:
     day = a.date or datetime.now().strftime("%Y%m%d")
     out_dir = Path(a.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    res = run_day(day, Path(a.live_dir))
+    res = run_day(day, Path(a.live_dir), log_dir=Path(a.log_dir))
     if res is None:
         print(f"{day}: Edge AI 가상 장부 없음 (봇이 돌지 않은 날)")
     else:
