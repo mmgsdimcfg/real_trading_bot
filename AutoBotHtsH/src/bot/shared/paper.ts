@@ -67,6 +67,8 @@ export interface PaperTrade {
   /** [2026-11-19] which symbols the trade came from */
   group: PaperGroup;
   /** [2026-11-23] regular | nxt_pre | nxt_after */
+  /** [2026-12-31] the Edge AI book it came from, where both are read together (book 'edge_all') */
+  basis?: EdgeBasisView;
   session: PaperSession;
   name: string;
   /** epoch ms of the virtual buy */
@@ -1059,6 +1061,26 @@ export const EDGE_BASIS_VIEW_KEY = 'autoboth.edgeBasisView';
 export const edgeBasisViewOf = (v: unknown): EdgeBasisView => (v === '1m' ? '1m' : '60t');
 /** the paper book key / trace strategy of the Edge AI book of a basis ('edge' = 60-tick as before) */
 export const edgeBookOf = (b: EdgeBasisView): 'edge' | 'edge_1m' => (b === '1m' ? 'edge_1m' : 'edge');
+/** [2026-12-31] both Edge AI paper books as one list (they run together), each trade marked with its book, in entry order */
+export function mergeEdgeTrades(t60: PaperTrade[], t1m: PaperTrade[]): PaperTrade[] {
+  const mark = (ts: PaperTrade[], basis: EdgeBasisView) => ts.map((t) => ({ ...t, basis }));
+  return [...mark(t60, '60t'), ...mark(t1m, '1m')].sort((a, b) => a.entryTs - b.entryTs);
+}
+/** both books' status as one: a symbol held in either is held, else its later judgement; model / exits = the newer file's */
+export function mergeEdgeStatus(a: PaperStatus | null, b: PaperStatus | null): PaperStatus | null {
+  if (!a || !b) return a || b;
+  const [older, newer] = a.asof > b.asof ? [b, a] : [a, b];
+  const by = new Map(older.symbols.map((s) => [s.code, s]));
+  for (const s of newer.symbols) {
+    const o = by.get(s.code);
+    const keepOld = !!o && (o.position ? !s.position || (o.at ?? 0) > (s.at ?? 0) : !s.position && (o.at ?? 0) > (s.at ?? 0));
+    if (!keepOld) by.set(s.code, s);
+  }
+  return { ...newer, symbols: [...by.values()] };
+}
+/** the files behind a book key of the 'paper:*' / 'strategy:evalLatest' channels: 'edge_all' = both Edge AI books */
+export const edgeBooksOf = (book: unknown): string[] | null => (book === 'edge_all' ? ['edge', 'edge_1m'] : null);
+
 /** the file prefix of a book key the main process is asked for ('vrm', 'edge_1m' or a PaperBook) */
 export function paperPrefixOf(book: unknown): string {
   if (book === 'vrm') return VRM_PAPER_PREFIX;

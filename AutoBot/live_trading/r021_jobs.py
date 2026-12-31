@@ -75,6 +75,9 @@ Update log:
 - [2026-12-31] type=feat owner=claude
     summary: (사용자 edge-paper-dual-policy-20261231) edge_ai 작업 끝에 split_policy (g078), edge60_dataset (g072), edge60_train (g073) 추가 - 두 기준의 모델과 분할 청산 정책을 매일 갱신
     impact: 장 마감 뒤 학습 시간 증가, 주문 무변경
+- [2026-12-31] type=feat owner=claude
+    summary: (사용자) postclose 단계 edgesplit = g079_edge_exit_compare.py --date D (g070 대신) - Edge AI 가상 두 장부의 분할 청산과 이전 청산을 같은 매수로 매일 비교
+    impact: ops (보고서만, 주문 / 가상 장부 무변경). 단계 이름과 순서는 그대로
 - [2026-12-16] type=feat owner=claude
     summary: (사용자 결정) postclose 새 단계 edgesplit = g070_edge_split_shadow.py --date D (vwaplog 다음, scan 앞, required=False,
       collect 스위치) - Edge AI 가상 매수의 분할 익절 / 손절 병행 비교 보고서. 주문 / 가상 장부 무변경
@@ -274,7 +277,8 @@ STEPS: dict[str, Step] = {
     "vwaplog": Step("vwaplog", lambda a, rc: _py("g055_vwap_reclaim_log.py", "--date", a.date), required=False),
     # [2026-12-16] (user) Edge AI paper buys of D replayed with the split take-profit / stop beside the paper's 6 / 3.5 (g070, needs
     # the day's 10 s bars of collect; research report only, no orders); a failure never stops the pipeline
-    "edgesplit": Step("edgesplit", lambda a, rc: _py("g070_edge_split_shadow.py", "--date", a.date), required=False),
+    # [2026-12-31] (user) now g079: both paper books, the learned split exits beside the previous exits (was g070, fixed levels)
+    "edgesplit": Step("edgesplit", lambda a, rc: _py("g079_edge_exit_compare.py", "--date", a.date), required=False),
     "scan": Step("scan", lambda a, rc: _py("g002_data_scan_trade_candidates.py", "--date", a.date, "--no-export-watchlist",
                                            *(["--notify-email"] if a.email else []))),
     # r004 <- <runtime>/data/D/_D_picks.txt through r016 (write lock, backup, history, for_trading_day header, collector note)

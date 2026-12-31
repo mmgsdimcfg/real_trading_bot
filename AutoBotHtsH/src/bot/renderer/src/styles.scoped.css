@@ -1728,6 +1728,7 @@
 .bot-root .mv-sub.static { cursor: inherit; }
 .bot-root .mv-sub:not(.static):hover { border-color: var(--text-3); }
 /* [2026-12-21] (user) only what runs can be picked: the other tiles / card heads are dimmed and inert */
+.bot-root .mv-sub.off b { color: var(--text-2); }
 .bot-root .mv-sub.disabled, .bot-root .mv-sub:disabled { cursor: not-allowed; opacity: 0.5; }
 .bot-root .mv-sub:disabled:hover { border-color: var(--border); }
 .bot-root .mv-card-head.disabled { cursor: default; }

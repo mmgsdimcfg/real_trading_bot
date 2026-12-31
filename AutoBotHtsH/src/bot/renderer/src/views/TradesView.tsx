@@ -64,7 +64,7 @@ const RANGE_REFRESH_MS = 15000;
 
 type PaperRes = { day: string; ok: boolean; trades: PaperTrade[]; error?: string };
 /** the day's paper trades of one book (same cache entry as the 가상 매매 tab) */
-function usePaperTrades(book: PaperBook, day: string | undefined, tick: number | undefined, conn: string): PaperTrade[] | null {
+function usePaperTrades(book: PaperBook | 'edge_all', day: string | undefined, tick: number | undefined, conn: string): PaperTrade[] | null {
   const key = `paper:${book}:${day}`;
   const [res, setRes] = useState<PaperRes | null>(() => (day ? peek<PaperRes>(key) || null : null));
   useEffect(() => {
@@ -185,7 +185,7 @@ export function TradesView() {
   // [2026-11-28, Codex review] in a replay the paper books are cut at the cursor like the real trades (a buy / an exit after it
   // has not happened yet)
   const replayAt = daySnap?.replay?.cursor ?? null;
-  const paperEdgeAll = usePaperTrades('edge', day, tick, status.conn);
+  const paperEdgeAll = usePaperTrades('edge_all', day, tick, status.conn);
   const paperVwapAll = usePaperTrades('vwap', day, tick, status.conn);
   const paperEdge = useMemo(() => (paperEdgeAll ? paperAsOf(paperEdgeAll, replayAt) : paperEdgeAll), [paperEdgeAll, replayAt]);
   const paperVwap = useMemo(() => (paperVwapAll ? paperAsOf(paperVwapAll, replayAt) : paperVwapAll), [paperVwapAll, replayAt]);

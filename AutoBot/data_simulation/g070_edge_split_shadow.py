@@ -22,6 +22,8 @@ Run:  python g070_edge_split_shadow.py --date 20261215          one day (r021 po
 Output: <runtime>/research/edge_split_shadow/split_<D>.json + split_<D>.md, and summary.md (all days so far)
 
 Update log:
+- [2026-12-31] type=chore owner=claude
+    summary: r021 edgesplit 단계는 이제 g079 (학습 분할 청산 vs 이전 청산, 두 장부) 를 실행 - 이 스크립트는 손으로 돌리는 옛 고정 단계 비교로 남김
 - [2026-12-16] type=feat owner=claude
     summary: 신규 - Edge AI 가상 매수의 분할 익절 / 분할 손절 병행 비교 (사용자 결정: 가상매매는 6/3.5 유지, 분할 규칙은 나란히 비교).
       r021 postclose 단계 edgesplit (데이터 수집 뒤, 실패해도 계속).

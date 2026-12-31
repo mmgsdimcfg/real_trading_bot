@@ -494,6 +494,10 @@ r003을 돌리고 AutoBotH가 로컬 파일을 직접 읽는다. 노트북을 �
   (2/3.5/5% : 50/30/20%) 로 다시 계산해 가상매매 현행 익절 / 손절(6 / 3.5)과 나란히 비교 (사용자 결정 12-16: 가상매매는 6/3.5 유지). 주문 /
   가상 장부 / r003 불변, KIS 호출 없음. steps 에 `"edgesplit"` 추가 - 앱 단계 라벨 "Edge AI 분할 청산 비교(g070)". 산출물
   `<runtime>/research/edge_split_shadow/{split_D.json, split_D.md, summary.md}` (같은 날짜는 다시 쓰면 덮어씀).
+- [2026-12-31] `edgesplit` 단계가 실행하는 스크립트를 `data_simulation/g079_edge_exit_compare.py --date D` 로 바꿈 (단계 이름 · 순서 · 실패 처리 그대로,
+  앱 단계 라벨 "Edge AI 청산 비교(g079)"). 그날 Edge AI 가상 매수(60틱봉 + 1분·3분봉 장부, ENTRY 에 `split` 이 있는 것)를 같은 가격으로 두 번 재생해
+  지금의 분할 청산(r044)과 이전 청산(r024 엔진)을 비교. 주문 / 가상 장부 불변, KIS 호출 없음. 산출물
+  `<runtime>/research/edge_exit_compare/{compare_D.json, compare_D.md, summary.md}`, 판단 문구는 매수가 있는 날 20일부터.
 
 ## Edge AI 모델 분리: 규칙 매매 필터 모델 / Edge AI 매매 모델 (2026-11-27)
 - 모델 파일이 둘이다(사용자 결정: 규칙 매매 필터는 지금처럼 유지).

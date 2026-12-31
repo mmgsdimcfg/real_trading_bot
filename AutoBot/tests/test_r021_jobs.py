@@ -104,12 +104,12 @@ class TestStepsAndArgv(unittest.TestCase):
         self.assertEqual(argv[1:], ["--date", "20261127"])
         self.assertNotIn("vwaplog", [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261127", collect=False))])
 
-    def test_edgesplit_step_runs_g070_for_the_job_date(self):
-        """[2026-12-16] edgesplit = g070 --date D, not required, after vwaplog / before scan, on and off with collect."""
+    def test_edgesplit_step_runs_g079_for_the_job_date(self):
+        """[2026-12-31] edgesplit = g079 --date D, not required, after vwaplog / before scan, on and off with collect."""
         st = r021.STEPS["edgesplit"]
         self.assertFalse(st.required)
         argv = st.build(r021.JobArgs(date="20261216"), {})
-        self.assertTrue(argv[0].endswith("g070_edge_split_shadow.py"), argv)
+        self.assertTrue(argv[0].endswith("g079_edge_exit_compare.py"), argv)
         self.assertEqual(argv[1:], ["--date", "20261216"])
         self.assertNotIn("edgesplit", [s.name for s in r021.job_steps("postclose", r021.JobArgs(date="20261216", collect=False))])
 

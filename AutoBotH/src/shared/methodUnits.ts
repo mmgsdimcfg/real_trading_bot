@@ -513,6 +513,23 @@ export function activeRuleUnit(c: Pick<ControlState, 'ruleVariant'>, botRunning:
   return RULE_UNIT[ruleVariantOf(botRunning && v && v.running !== null ? v.running : v?.effective)];
 }
 
+/** [2026-12-31] (user "각 매매 방식별로 보이도록") the tile a method opens with - every tile can be picked, running or not: the picked one,
+ *  the running one (live day), the path with records on that day, the one switched on, else the path the method is fixed to */
+export function viewUnitOf(
+  m: TradeStrategy,
+  units: UnitInfo[],
+  o: { picked: UnitKey | null; liveNow: boolean; ruleUnit: UnitKey; records: { live: number; paper: number } },
+): UnitKey {
+  if (o.picked && UNIT_METHOD[o.picked] === m) return o.picked;
+  const mine = units.filter((u) => u.method === m);
+  const run = mine.find((u) => u.entryRunning === true)?.key;
+  if (o.liveNow && run) return run;
+  if (m === 'rule') return o.ruleUnit;            // the log keeps the rule records under the variant in use
+  if (o.records.live > 0) return m === 'edge' ? 'edge_live' : 'vwap_live';
+  if (o.records.paper > 0) return m === 'edge' ? 'edge_paper' : 'vwap_paper';
+  return run ?? mine.find((u) => u.switchOn === true)?.key ?? METHOD_FIXED_UNIT[m];
+}
+
 /** units whose new entries the running bot confirmed */
 export const runningUnits = (units: UnitInfo[]): number => units.filter((u) => u.entryRunning === true).length;
 /** [2026-12-13, Codex re-review] "n / total", or '확인 불가' when no unit's state is known (the running bot's snapshot is not there

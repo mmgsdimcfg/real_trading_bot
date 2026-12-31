@@ -59,7 +59,7 @@
 import { DayEngine } from '../shared/engine';
 import { dayResults, hasFilledQuantity, isYmd, RANGE_MAX_DAYS, type DayResults, type RangeResults } from '../shared/rangeResults';
 import { app, BrowserWindow, dialog, ipcMain, Menu, powerSaveBlocker, shell } from 'electron';
-import { parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperPrefixOf } from '../shared/paper';
+import { edgeBooksOf, mergeEdgeStatus, mergeEdgeTrades, parseEdgeMeta, parsePaperLines, parsePaperStatus, PAPER_BOOK_PREFIX, paperPrefixOf } from '../shared/paper';
 import { parseSplitPolicy } from '../shared/edgePlan';
 import { evalLatestByCode } from '../shared/sideTimeline';
 import { createRequire } from 'node:module';
@@ -740,6 +740,12 @@ ipcMain.handle('paper:get', async (_e, date: string, book?: string) => {
   try {
     // [2026-12-20] book 'vrm' = the VWAP 회복 모멘텀 paper book (r038), asked by the timeline
     // [2026-12-25] (dual-basis step 3) book 'edge_1m' = the 1-minute Edge AI book (edge_only_1m)
+    const both = edgeBooksOf(book);             // [2026-12-31] the method board / results: both Edge AI books
+    if (both) {
+      const [a, b] = await Promise.all(both.map((k) => pricesFor(mode).paperLog(String(date), paperPrefixOf(k))));
+      if (g !== hostGen) return { ok: false, trades: [], error: '실행 위치가 바뀌었습니다.' };
+      return { ok: true, trades: mergeEdgeTrades(a ? parsePaperLines(a) : [], b ? parsePaperLines(b) : []) };
+    }
     const text = await pricesFor(mode).paperLog(String(date), paperPrefixOf(book));
     if (g !== hostGen) return { ok: false, trades: [], error: '실행 위치가 바뀌었습니다.' };
     return { ok: true, trades: text ? parsePaperLines(text) : [] };
@@ -752,6 +758,12 @@ ipcMain.handle('paper:status', async (_e, date: string, book?: string) => {
   if (!files.connected) return { ok: false, status: null, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;
   try {
+    const both = edgeBooksOf(book);
+    if (both) {
+      const [a, b] = await Promise.all(both.map((k) => pricesFor(mode).paperStatus(String(date), paperPrefixOf(k))));
+      if (g !== hostGen) return { ok: false, status: null, error: '실행 위치가 바뀌었습니다.' };
+      return { ok: true, status: mergeEdgeStatus(a ? parsePaperStatus(a) : null, b ? parsePaperStatus(b) : null) };
+    }
     const text = await pricesFor(mode).paperStatus(String(date), paperPrefixOf(book === 'vrm' ? 'edge' : book));
     if (g !== hostGen) return { ok: false, status: null, error: '실행 위치가 바뀌었습니다.' };
     return { ok: true, status: text ? parsePaperStatus(text) : null };
@@ -780,7 +792,7 @@ ipcMain.handle('strategy:evalLatest', async (_e, date: string, strategy: string,
   if (!files.connected) return { ok: false, last: {}, count: {}, total: 0, error: `${hostLabel()}에 연결되어 있지 않습니다.` };
   const g = hostGen;
   try {
-    const rows = await pricesFor(mode).strategyEvals(String(date), String(strategy));
+    const rows = (await Promise.all((edgeBooksOf(strategy) ?? [String(strategy)]).map((k) => pricesFor(mode).strategyEvals(String(date), k)))).flat();
     if (g !== hostGen) return { ok: false, last: {}, count: {}, total: 0, error: '실행 위치가 바뀌었습니다.' };
     const cut = typeof upTo === 'number' && Number.isFinite(upTo) ? upTo : null;
     // [2026-12-07] (Gemini review) real + paper rows of the same bar (VWAP real orders with the paper book beside them) are not
@@ -904,6 +916,10 @@ ipcMain.handle('results:range', async (_e, from: string, to: string, budget?: nu
         if (log) eng.feedBuySellLines(log.split(/\r?\n/));
         const paper = async (book: 'edge' | 'vwap') => {
           try {
+            if (book === 'edge') {              // [2026-12-31] both Edge AI books
+              const [a, b] = await Promise.all((edgeBooksOf('edge_all') ?? []).map((k) => svc.paperLog(d, paperPrefixOf(k))));
+              return mergeEdgeTrades(a ? parsePaperLines(a) : [], b ? parsePaperLines(b) : []);
+            }
             const text = await svc.paperLog(d, PAPER_BOOK_PREFIX[book]);
             return text ? parsePaperLines(text) : [];
           } catch {
