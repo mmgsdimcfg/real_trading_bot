@@ -693,6 +693,51 @@ class CodexSecondPassTest(Base):
 
 
 class ChartContextTest(unittest.TestCase):
+    def setUp(self):      # [2027-01-01] older 캐시가 실제 runtime 에 쓰이지 않게
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"AUTO_TRADING_RUNTIME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_older_index_bars(self):
+        """[2027-01-01] 분봉의 이전 구간: 10분 / 60분 / 일봉, 캐시 재사용, 실패하면 이전 캐시 + error"""
+        calls = []
+
+        def get(tr, params):
+            calls.append((tr, params.get("FID_INPUT_ISCD"), params.get("FID_INPUT_HOUR_1")))
+            row = {"stck_bsop_date": "20261230", "stck_cntg_hour": "100000", "bstp_nmix_prpr": "2500",
+                   "optn_prpr": "20000", "ovrs_nmix_prpr": "21000"}
+            return ({"output2": [row, dict(row, stck_bsop_date="bad")]} if "FID_INPUT_ISCD" in params and "index" in tr or tr.startswith("nq")
+                    else {"output": []}), ""
+        fake = mock.Mock()
+        fake.get.side_effect = get
+        out = r018.chart_context("005930", fake)
+        self.assertEqual([sorted(o) for o in out["older"]], [["day", "error", "min10", "min60"]] * 2 + [["day", "error"]])
+        kst9 = 9 * 3600 * 1000
+        self.assertEqual((out["older"][0]["min10"][0]["t"] + kst9) % 86400000, 10 * 3600 * 1000)
+        self.assertEqual((out["older"][0]["day"][0]["t"] + kst9) % 86400000, 0)
+        self.assertEqual(out["older"][2]["day"][0]["c"], 21000)
+        self.assertIn(("index_minutes", "0001", "600"), calls)
+        self.assertIn(("index_minutes", "1001", "3600"), calls)
+        n = len(calls)
+        self.assertEqual(r018.chart_context("005930", fake)["older"], out["older"])
+        self.assertEqual(len(calls) - n, n - 7)                       # older 7건은 캐시
+
+        path = r018._cache_dir() / "index_ctx" / "0001_min10.json"    # 손상된 캐시는 다시 조회
+        good = path.read_text(encoding="utf-8")
+        for broken in ('{"at": "1", "bars": []}', '{"at": 9e9, "bars": [null]}', '{"at": NaN, "bars": []}', "x"):
+            path.write_text(broken, encoding="utf-8")
+            self.assertEqual(r018.chart_context("005930", fake)["older"][0], out["older"][0])
+        path.write_text(good, encoding="utf-8")
+
+        fake.get.side_effect = r018.KisError("rate_busy", "x")
+        with mock.patch.object(r018, "_OLDER_TTL", {"min10": 0, "min60": 0, "day": 0}):
+            bad = r018.chart_context("005930", fake)["older"]
+        self.assertEqual(bad[0]["min10"], out["older"][0]["min10"])
+        self.assertEqual(bad[0]["error"], "KIS: rate_busy (이전 캐시)")
+        self.assertNotIn("older", r018.chart_context("005930", fake, period="day"))
+
     def test_context_period(self):
         fake = mock.Mock()
         fake.get.return_value = ({"output2": [{"stck_bsop_date": "20261217", "bstp_nmix_prpr": "2500",
@@ -713,7 +758,7 @@ class ChartContextTest(unittest.TestCase):
             ({"output": [{"bsop_hour": "093500", "glob_ntby_qty": "-1,200"}, {"bsop_hour": "x", "glob_ntby_qty": "1"}]}, ""),
             ({"output2": [{"bsop_hour_gb": "1", "frgn_fake_ntby_qty": "300", "orgn_fake_ntby_qty": "0"},
                           {"bsop_hour_gb": "3", "frgn_fake_ntby_qty": "0", "orgn_fake_ntby_qty": "0"}]}, ""),
-        ]
+        ] + [r018.KisError("unavailable", "test")] * 7
         buf = io.StringIO()
         with mock.patch.object(r018, "shared_client", return_value=fake), contextlib.redirect_stdout(buf):
             self.assertEqual(r016.main(["chart-context", "--code", "005930"]), 0)
@@ -727,10 +772,11 @@ class ChartContextTest(unittest.TestCase):
         self.assertEqual(data["intraday"], [{"hms": "093000", "foreign": 300, "institution": 0},
                                             {"hms": "093500", "global": -1200}])
         self.assertEqual([c.args[1].get("FID_INPUT_ISCD", c.args[1].get("MKSC_SHRN_ISCD")) for c in fake.get.call_args_list],
-                         ["0001", "1001", "ENXH", "005930", "005930", "005930"])
+                         ["0001", "1001", "ENXH", "005930", "005930", "005930"] + ["0001"] * 3 + ["1001"] * 3 + ["ENXH"])
+        self.assertEqual(data["older"][0], {"min10": [], "min60": [], "day": [], "error": "KIS: unavailable"})
         with self.assertRaises(ValueError):
             r018.chart_context("bad", fake)
-        self.assertEqual(fake.get.call_count, 6)
+        self.assertEqual(fake.get.call_count, 13)
 
 
 class RateLimitTest(unittest.TestCase):

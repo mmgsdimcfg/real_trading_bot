@@ -1,17 +1,21 @@
 // Update log
+// - [2027-01-01] type=fix (차트+지수 minute bars drew no index line (user): KIS gives only the newest ~100 index minute bars and they end
+//   at 15:30, while the stock's bars run to 20:00 (NXT) and days back - no common minute, no line. indexPoints joins the minute bars
+//   with coarser ones and the daily closes in front of them, valueAt reads the last value known at a bar's end)
 // - [2026-12-18] type=feat owner=copilot (차트+지수 intraday investor flows (user 2026-12-18): IntraFlow rows of the newest trading
 //   day - 외국인 / 기관 추정가집계 (investor-trend-estimate, HHPTJ04160200) and 외국계 순매수추이 (frgnmem-pchs-trend, FHKST644400C0),
 //   running totals by time - parsed by estimateRows / foreignMemberRows, merged by mergeIntra, read as of a bar's end by intraAt;
 //   dayNets turns the daily gross volumes into per-day net buying)
 import type { ChartKind } from './price';
-export type Point = {t:number; c:number};
+/** `to`: when c is known (the end of the index bar), `span`: its length; without `to` the point is joined by period (D / W / M / Y) */
+export type Point = {t:number; c:number; to?:number; span?:number; /** the day's closing value */ last?:boolean};
 export type Flows = {date:string; gross?: {buy:number|null; sell:number|null}[]};
 /** one time of the newest trading day: running net buying (shares) as of hms (HHMMSS, KST) */
 export type IntraFlow = {hms:string; foreign?:number|null; institution?:number|null; global?:number|null};
-export type ContextData = {ok:boolean; series:Point[][]; flows:Flows[]; errors:string[]; error?:string; intraday?:IntraFlow[]};
+export type ContextData = {ok:boolean; series:Point[][]; refs?:Point[][]; flows:Flows[]; errors:string[]; error?:string; intraday?:IntraFlow[]};
 export type MarketSelection = {code:string; kind:ChartKind; n:number};
 export type PaneProps = MarketSelection & {
-  slots: {x:number; b:{t:number}}[]; cursor?:number; left:number; width:number; top:number; height:number;
+  slots: {x:number; b:{t:number; t2?:number}}[]; cursor?:number; /** index of the cursor bar (tick bars can share a start second) */ cursorI?:number; mouseY?:number; left:number; width:number; top:number; height:number;
 };
 export function grossVolumes(row: Record<string, unknown>) {
   const read = (key: string) => {
@@ -104,3 +108,42 @@ export function dayNets(flows: Flows[]): Map<number, (number|null)[]> {
   for (const [day, v] of flowMap(flows, 'day')) out.set(day, [0,1,2].map(i => v[2*i] == null || v[2*i+1] == null ? null : v[2*i]! - v[2*i+1]!));
   return out;
 }
+
+const MIN = 60000;
+const DAY_SPAN = 1440*MIN;
+const kstMidnight = (t:number) => Math.floor((t+9*3600000)/dayMs)*dayMs-9*3600000;
+/**
+ * [2027-01-01] index bars of one size -> points that say when their close is known. Domestic: a bar that reaches past the close (the
+ * 15:00 hour bar, a day bar) is known at 15:31, the end of the closing minute. The futures index (`futures`): a day row is the US trading
+ * day, known at 07:00 KST of the next day (the later of the summer / winter closes - never before it is known).
+ */
+export function barPoints(bars:{t:number;c:number}[], n:number, unit:'min'|'day', futures=false): Point[] {
+  const span = unit==='day' ? DAY_SPAN : Math.max(1,n)*MIN;
+  return bars.filter(b=>b.c>0).map(({t,c})=>{
+    let to = t+span, last = false;
+    if (futures) { if (unit==='day') to = kstMidnight(t)+31*60*MIN; }
+    else { const close = kstMidnight(t)+931*MIN; if (t<close && to>=close) { to = close; last = true; } }
+    return last ? {t,c,to,span,last} : {t,c,to,span};
+  });
+}
+/** the finest bars, with coarser ones only in front of them (lists from fine to coarse) */
+export function indexPoints(...tiers:Point[][]): Point[] {
+  let out:Point[] = [];
+  for (const tier of tiers) {
+    const first = out[0]?.t ?? Infinity;
+    out = [...tier.filter(p=>(p.to??p.t)<=first).sort((a,b)=>a.t-b.t), ...out];
+  }
+  return out;
+}
+/** the end of a chart bar: a tick bar ends with its last trade */
+export const slotEnd = (b:{t:number;t2?:number}, kind:ChartKind, n:number) =>
+  kind==='tick' ? b.t2??b.t : b.t+Math.max(1,n)*MIN;
+/** the newest point known at `end`. points: in time order with `to` */
+export function pointAt(points:Point[], end:number): Point|undefined {
+  let lo=0, hi=points.length;
+  while (lo<hi) { const m=(lo+hi)>>1; if ((points[m].to??points[m].t)<=end) lo=m+1; else hi=m; }
+  return points[lo-1];
+}
+/** the index did not trade up to `end` (after 15:30, a holiday, the delayed futures): the value is the day's close, or older
+ *  than one of its own bars */
+export const isHeld = (p:Point, end:number) => p.last ? end>(p.to??p.t) : end-(p.to??p.t) >= (p.span??0);

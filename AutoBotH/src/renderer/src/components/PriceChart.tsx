@@ -375,6 +375,7 @@ export function PriceChart(props: Props) {
   const [width, setWidth] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [hoverY, setHoverY] = useState<number | null>(null);
+  const [marketY, setMarketY] = useState<number | null>(null); // [2027-01-01] mouse height inside the 차트+지수 rows
   /** [2026-11-12] the hover currently comes from props.hoverTime (another chart), not from the mouse on this chart */
   const extHoverRef = useRef(false);
   /** index mode viewport: last visible index (exclusive) + bar count; null = follow the newest bars */
@@ -765,6 +766,7 @@ export function PriceChart(props: Props) {
     }
     if (mx < L || mx > L + W) return setHov(null);
     setHoverY(my >= TOP && my <= TOP + priceH ? my : null);
+    setMarketY(marketH && my >= bottom - marketH && my <= bottom ? my - (bottom - marketH) : null);
     setHov(nearest(mx));
   };
   const onDown = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -955,8 +957,8 @@ export function PriceChart(props: Props) {
   return (
     <div className={`price-chart ${interactive ? 'interactive' : ''}`} ref={ref} style={{ height }}>
       {model && !model.empty && width > 0 && (
-        <svg className={tool !== 'pointer' ? 'drawing' : undefined} width={width} height={height} onMouseMove={onMove} onMouseDown={onDown} onMouseLeave={() => (setHov(null), setHoverY(null))} onDoubleClick={() => (mode === 'time' ? props.onZoom?.(null) : interactive && setView(null))}>
-          {props.market && <ChartContext {...props.market} slots={model.slots} cursor={h?.b.t}
+        <svg className={tool !== 'pointer' ? 'drawing' : undefined} width={width} height={height} onMouseMove={onMove} onMouseDown={onDown} onMouseLeave={() => (setHov(null), setHoverY(null), setMarketY(null))} onDoubleClick={() => (mode === 'time' ? props.onZoom?.(null) : interactive && setView(null))}>
+          {props.market && <ChartContext {...props.market} slots={model.slots} cursor={h?.b.t} cursorI={h ? model.slots.indexOf(h) : undefined} mouseY={h ? marketY ?? undefined : undefined}
             left={L} width={W} top={bottom-marketH} height={marketH}/>}
           <defs>
             <clipPath id={`pc-clip-${L}-${R}`}>

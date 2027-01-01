@@ -24,6 +24,11 @@ AutoBotH 차트 탭용 KIS 시세 조회(읽기 전용) - r016 `quote` 명령과
 - names.json: 종목명/시장(search_stock_info, 종목당 1회).
 
 Update log:
+- [2027-01-01] type=feat owner=claude
+    summary: chart_context(period="min") 에 older 추가 - 지수별 10분봉 / 60분봉 / 일봉 종가. 1분봉은 최근 약 100개뿐이라 AutoBotH
+      차트+지수 분봉에서 이전 구간과 장 마감 뒤가 비었다. 캐시 index_ctx/<지수>_<단위>.json (10 / 20 / 30분), 실패하면 이전 캐시 + error.
+    impact: tooling (AutoBotH 차트+지수, 조회 전용)
+    compatibility: backward-compatible (chart-context JSON 에 older 키 추가)
 - [2026-12-18] type=feat owner=copilot
     summary: chart_context(period="min") 에 intraday 추가 - 종목별 외인기관 추정가집계(investor_trend_estimate, HHPTJ04160200)
       와 종목별 외국계 순매수추이(frgnmem_pchs_trend, FHKST644400C0)의 당일 누적 순매수를 시각(hms)별 행으로 합친다.
@@ -446,6 +451,62 @@ def _quote_market(code: str, client: Client | None, now: datetime | None = None)
         return MARKET
 
 
+# [2027-01-01] 차트+지수 분봉의 이전 구간: 이름 -> 캐시 유효 시간(초)
+_OLDER_TTL = {"min10": 600, "min60": 1200, "day": 1800}
+
+
+def _older_params(symbol: str, kind: str, now: datetime) -> tuple[str, dict, str]:
+    """(TR, params, 종가 필드). 나스닥 선물(ENXH)은 일봉만 있다(분봉은 최근 1분봉 한 묶음이 전부)."""
+    nq = symbol == "ENXH"
+    base = {"FID_COND_MRKT_DIV_CODE": "N" if nq else "U", "FID_INPUT_ISCD": symbol}
+    if kind == "day":
+        return ("nq_period" if nq else "index_period",
+                dict(base, FID_INPUT_DATE_1="19900101", FID_INPUT_DATE_2=now.strftime("%Y%m%d"), FID_PERIOD_DIV_CODE="D"),
+                "ovrs_nmix_prpr" if nq else "bstp_nmix_prpr")
+    return ("index_minutes", dict(base, FID_PW_DATA_INCU_YN="Y", FID_ETC_CLS_CODE="0",
+                                  FID_INPUT_HOUR_1="600" if kind == "min10" else "3600"), "bstp_nmix_prpr")
+
+
+def _older_cache(path: Path) -> dict | None:
+    """형식이 맞는 캐시만 {at, bars}. 손상된 파일은 없는 것으로 본다(다시 조회)."""
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e15   # nan / inf 도 걸러진다
+    hit = _read_json(path)
+    if not isinstance(hit, dict) or not num(hit.get("at")) or not isinstance(hit.get("bars"), list):
+        return None
+    if not all(isinstance(b, dict) and num(b.get("t")) and num(b.get("c")) for b in hit["bars"]):
+        return None
+    return hit
+
+
+def _index_older(symbol: str, client, parse) -> dict:
+    """지수 하나의 이전 구간 종가 {min10, min60, day, error}. parse(rows, 종가 필드, 일봉 여부) -> [{t, c}]."""
+    from datetime import timezone
+
+    out: dict = {"error": ""}
+    for kind in (("day",) if symbol == "ENXH" else ("min10", "min60", "day")):
+        path = _cache_dir() / "index_ctx" / f"{symbol}_{kind}.json"
+        hit = _older_cache(path)
+        if hit and 0 <= time.time() - hit["at"] < _OLDER_TTL[kind]:
+            out[kind] = hit["bars"]
+            continue
+        bars, why = [], ""
+        try:
+            tr, params, field = _older_params(symbol, kind, datetime.now(timezone(timedelta(hours=9))))
+            body, _ = client.get(tr, params)
+            data = body.get("output2")
+            bars = parse([r for r in data if isinstance(r, dict)] if isinstance(data, list) else [], field, kind == "day")
+            why = "" if bars else "no data"
+        except KisError as exc:
+            why = f"KIS: {exc.code}"
+        if bars:
+            _write_json(path, {"at": time.time(), "bars": bars})
+        else:
+            out["error"] = out["error"] or why + (" (이전 캐시)" if hit else "")
+        out[kind] = bars or (hit["bars"] if hit else [])
+    return out
+
+
 def chart_context(code: str, client: Client | None = None, period: str = "min") -> dict:
     """Read-only recent period closes (KST) and daily gross investor volumes."""
     from datetime import timezone
@@ -465,6 +526,21 @@ def chart_context(code: str, client: Client | None = None, period: str = "min") 
         data = body.get(field)
         return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
 
+    def closes(data, field, daily):
+        points = {}
+        for r in data:
+            date = str(r.get("stck_bsop_date") or "")
+            hour = "000000" if daily else str(r.get("stck_cntg_hour") or "").zfill(6)
+            close = _f(r.get(field))
+            if not close or not math.isfinite(close) or close <= 0 or len(date+hour) != 14:
+                continue
+            try:
+                t = datetime.strptime(date+hour, "%Y%m%d%H%M%S").replace(tzinfo=kst)
+            except ValueError:
+                continue
+            points[int(t.timestamp()*1000)] = close
+        return [{"t": t, "c": points[t]} for t in sorted(points)[-100:]]
+
     series = []
     for i, symbol in enumerate(("0001", "1001", "ENXH")):
         nq = i == 2
@@ -474,27 +550,14 @@ def chart_context(code: str, client: Client | None = None, period: str = "min") 
             params["FID_HOUR_CLS_CODE"] = "0"
         else:
             params.update(FID_ETC_CLS_CODE="0", FID_INPUT_HOUR_1="60")
-        points = {}
         tr = "nq_minutes" if nq else "index_minutes"
         if period != "min":
             tr = "nq_period" if nq else "index_period"
             params = {"FID_COND_MRKT_DIV_CODE": "N" if nq else "U", "FID_INPUT_ISCD": symbol,
                       "FID_INPUT_DATE_1": "19900101", "FID_INPUT_DATE_2": datetime.now(kst).strftime("%Y%m%d"),
                       "FID_PERIOD_DIV_CODE": {"day": "D", "week": "W", "month": "M", "year": "Y"}[period]}
-        for r in rows(i, tr, params, "output2"):
-            date = str(r.get("stck_bsop_date") or "")
-            hour = str(r.get("stck_cntg_hour") or "").zfill(6)
-            if period != "min":
-                hour = "000000"
-            close = _f(r.get(("optn_prpr" if period == "min" else "ovrs_nmix_prpr") if nq else "bstp_nmix_prpr"))
-            if not close or not math.isfinite(close) or close <= 0 or len(date+hour) != 14:
-                continue
-            try:
-                t = datetime.strptime(date+hour, "%Y%m%d%H%M%S").replace(tzinfo=kst)
-            except ValueError:
-                continue
-            points[int(t.timestamp()*1000)] = close
-        series.append([{"t": t, "c": points[t]} for t in sorted(points)[-100:]])
+        field = ("optn_prpr" if period == "min" else "ovrs_nmix_prpr") if nq else "bstp_nmix_prpr"
+        series.append(closes(rows(i, tr, params, "output2"), field, period != "min"))
 
     def volume(v):
         s = str(v).strip().replace(",", "")
@@ -510,6 +573,7 @@ def chart_context(code: str, client: Client | None = None, period: str = "min") 
     out = {"ok": True, "series": series, "flows": flows, "errors": errors}
     if period == "min":
         out["intraday"] = _intraday_flows(code, client, errors)
+        out["older"] = [_index_older(symbol, client, closes) for symbol in ("0001", "1001", "ENXH")]
     return out
 
 

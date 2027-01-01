@@ -1050,6 +1050,9 @@ table.sig td:first-child { color: var(--text-3); width: 90px; }
 .pc-tag-dn rect { fill: var(--loss); }
 .pc-tag-cross rect { fill: var(--surface-2); stroke: var(--text-3); }
 .pc-tag-cross text { fill: var(--text); }
+/* [2027-01-01] 차트+지수 rows: value box beside the crosshair */
+.mp-box rect { fill: var(--surface-2); stroke: var(--text-3); fill-opacity: .94; }
+.mp-box text { fill: var(--text); }
 
 /* ---- chart tab: KIS quote / order book (2026-11-06) ---- */
 .q-flag { margin-left: 6px; padding: 0 5px; border-radius: 4px; background: var(--st-hold); color: #1a1a19; font-size: 10.5px; }
