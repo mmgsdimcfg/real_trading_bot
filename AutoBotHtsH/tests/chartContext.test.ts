@@ -62,3 +62,64 @@ it('adds each bar net from the first bar on screen (investorCum)',()=>{
   expect(m.lines[2]).toEqual([0,7,7]);
   expect([compactQty(12345),compactQty(-123456),compactQty(250000000),compactQty(999)]).toEqual(['+1.2만','-12만','+2.5억','+999']);
 });
+
+// [2027-01-01] index rows of minute bars
+import {barPoints,indexPoints,pointAt,slotEnd,isHeld} from '../src/shared/chartContext';
+import {indexAt} from '../src/renderer/src/components/MarketPanes';
+const kst=(day:number,h:number,m:number)=>Date.UTC(2026,11,day,h-9,m);
+it('draws the index over after-hours minute bars (held at the 15:30 close)',()=>{
+  const fine=barPoints([0,1,2].map(k=>({t:kst(30,15,28+k),c:100+k})),1,'min');
+  const daily=barPoints([{t:kst(29,0,0),c:90},{t:kst(30,0,0),c:102}],1,'day');
+  const slots=[{x:10,b:{t:kst(30,18,0)}},{x:20,b:{t:kst(30,18,1)}}];
+  const at=indexAt(slots,'min',1,indexPoints(fine,daily),daily);
+  expect(at.map(p=>p?.v)).toEqual([102,102]);
+  expect(at[0]).toMatchObject({held:true,ref:90,when:'12-30 15:30 기준'});
+  const html=renderToStaticMarkup(createElement(MarketPanes,{code:'005930',kind:'min',n:1,slots,left:0,width:800,top:0,height:400,cursor:slots[0].b.t,
+    data:{ok:true,series:[indexPoints(fine,daily),[],[]],refs:[daily],flows:[],errors:[]}}));
+  expect(html).toContain('12-30 15:30 기준');
+  expect(html).toContain('+12.00 (+13.33%)');
+  expect(html).toContain('stroke-dasharray="4 2"');
+  expect(html).toContain('mp-box');
+});
+it('never shows an index value before it is known',()=>{
+  const ten=barPoints([{t:kst(30,10,0),c:1},{t:kst(30,10,10),c:2}],10,'min');
+  const one=barPoints([{t:kst(30,10,20),c:3}],1,'min');
+  const pts=indexPoints(one,ten);
+  expect(pts.map(p=>p.c)).toEqual([1,2,3]);
+  const v=(h:number,m:number)=>pointAt(pts,slotEnd({t:kst(30,h,m)},'min',1))?.c;
+  expect(v(10,8)).toBeUndefined();
+  expect(v(10,9)).toBe(1);
+  expect(v(10,18)).toBe(1);
+  expect(v(10,19)).toBe(2);
+  expect(v(10,20)).toBe(3);
+  // a coarse bar overlapping the fine ones is dropped
+  expect(indexPoints(barPoints([{t:kst(30,10,15),c:9}],1,'min'),ten).map(p=>p.c)).toEqual([1,9]);
+  // today's day row is known after the close, an hour bar over the close at 15:31
+  expect(barPoints([{t:kst(30,0,0),c:5}],1,'day')[0].to).toBe(kst(30,15,31));
+  expect(barPoints([{t:kst(30,15,0),c:5}],60,'min')[0].to).toBe(kst(30,15,31));
+  expect(barPoints([{t:kst(30,0,0),c:5}],1,'day',true)[0].to).toBe(kst(31,7,0));
+  expect(isHeld(one[0],kst(30,10,21))).toBe(false);
+  expect(isHeld(one[0],kst(30,10,22))).toBe(true);
+  // the hour bar cut at the close is held right after it
+  expect(isHeld(barPoints([{t:kst(30,15,0),c:5}],60,'min')[0],kst(30,15,40))).toBe(true);
+  // tick bars end with their last trade: a minute that closes later is not read
+  expect(slotEnd({t:kst(30,10,0),t2:kst(30,10,3)+5000},'tick',30)).toBe(kst(30,10,3)+5000);
+  const mins=barPoints([{t:kst(30,10,2),c:7},{t:kst(30,10,3),c:8}],1,'min');
+  const tick=(t2:number)=>indexAt([{x:0,b:{t:kst(30,10,0),t2}}],'tick',30,mins)[0]?.v;
+  expect(tick(kst(30,10,3)+5000)).toBe(7);
+  expect(tick(kst(30,10,4))).toBe(8);
+});
+it('measures a futures day row against the row before it and says coarse bars',()=>{
+  const fd=barPoints([{t:kst(28,0,0),c:10},{t:kst(29,0,0),c:20},{t:kst(30,0,0),c:30}],1,'day',true);
+  const at=indexAt([{x:0,b:{t:kst(31,8,0)}}],'min',1,fd,fd)[0];
+  expect(at).toMatchObject({v:30,ref:20,held:true,when:'12-30 일봉 종가'});
+  const ten=barPoints([{t:kst(30,10,0),c:1}],10,'min');
+  expect(indexAt([{x:0,b:{t:kst(30,10,12)}}],'min',1,ten)[0]).toMatchObject({held:false,when:'10분봉 값'});
+});
+it('puts the box on the cursor bar when tick bars share a start second',()=>{
+  const t0=kst(30,10,0), slots=[{x:10,b:{t:t0,t2:t0}},{x:90,b:{t:t0,t2:t0+120000}}];
+  const html=renderToStaticMarkup(createElement(MarketPanes,{code:'005930',kind:'tick',n:30,slots,left:0,width:800,top:0,height:400,cursor:t0,cursorI:1,
+    data:{ok:true,series:[barPoints([{t:t0-60000,c:5},{t:t0,c:6}],1,'min'),[],[]],refs:[],flows:[],errors:[]}}));
+  expect(html).toContain('cx="90"');
+  expect(html).not.toContain('cx="10"');
+});

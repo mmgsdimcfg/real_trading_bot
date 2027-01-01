@@ -565,6 +565,9 @@ input, select { background: var(--surface); border: 1px solid var(--border); bor
 .pc-tag .pc-tag-sub { font-weight: 500; }
 .pc-tag-cross rect { fill: var(--surface-2); stroke: var(--text-3); }
 .pc-tag-cross text { fill: var(--text); }
+/* [2027-01-01] 차트+지수 rows: value box beside the crosshair */
+.mp-box rect { fill: var(--surface-2); stroke: var(--text-3); fill-opacity: .94; }
+.mp-box text { fill: var(--text); }
 .pc-ind { font-size: calc(var(--fs) - 2px); color: var(--text-2); font-variant-numeric: tabular-nums; }
 .pc-ohlc { display: flex; flex-wrap: wrap; gap: 2px 8px; }
 .tip { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: var(--fs); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3); }
