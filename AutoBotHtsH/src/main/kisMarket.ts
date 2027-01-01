@@ -1194,7 +1194,8 @@ export class KisMarket implements MarketBackend {
         return rows;
       })()
         .catch((e) => {
-          if (hit?.rows.length) return hit.rows;
+          // [2027-01-01] the rows carry no date: only a recent answer stands in for a failed call
+          if (hit?.rows.length && Date.now() - hit.at < 300_000) return hit.rows;
           throw e;
         })
         .finally(() => this.intraBusy.delete(code));

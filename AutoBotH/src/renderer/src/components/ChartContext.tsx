@@ -30,7 +30,7 @@ export function ChartContext(props:PaneProps) {
     async function run(){
       const data=await window.api.chartContext(code,period).catch(()=>null);
       if(!alive)return;
-      set({key,data:data??{ok:false,error:'조회 실패',series:[],flows:[],errors:[]}});
+      set({key,data:data?{...data,intradayAt:Date.now()}:{ok:false,error:'조회 실패',series:[],flows:[],errors:[]}});
       timer=setTimeout(run,60000);
     }
     timer=setTimeout(run,300);

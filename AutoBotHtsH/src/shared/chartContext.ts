@@ -12,7 +12,7 @@ export type Point = {t:number; c:number; to?:number; span?:number; /** the day's
 export type Flows = {date:string; gross?: {buy:number|null; sell:number|null}[]};
 /** one time of the newest trading day: running net buying (shares) as of hms (HHMMSS, KST) */
 export type IntraFlow = {hms:string; foreign?:number|null; institution?:number|null; global?:number|null};
-export type ContextData = {ok:boolean; series:Point[][]; refs?:Point[][]; flows:Flows[]; errors:string[]; error?:string; intraday?:IntraFlow[]};
+export type ContextData = {ok:boolean; series:Point[][]; refs?:Point[][]; flows:Flows[]; errors:string[]; error?:string; intraday?:IntraFlow[]; /** when `intraday` was fetched (epoch ms) */ intradayAt?:number};
 export type MarketSelection = {code:string; kind:ChartKind; n:number};
 export type PaneProps = MarketSelection & {
   slots: {x:number; b:{t:number; t2?:number}}[]; cursor?:number; /** index of the cursor bar (tick bars can share a start second) */ cursorI?:number; mouseY?:number; left:number; width:number; top:number; height:number;

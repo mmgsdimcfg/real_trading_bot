@@ -2,7 +2,7 @@ import {it,expect} from 'vitest';
 import {flowMap,periodKey,grossVolumes,estimateRows,foreignMemberRows,mergeIntra,intraAt,dayNets} from '../src/shared/chartContext';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {MarketPanes,investorCum,compactQty} from '../src/renderer/src/components/MarketPanes';
+import {MarketPanes,investorCum,liveDay,compactQty} from '../src/renderer/src/components/MarketPanes';
 const t=Date.UTC(2026,11,17,0);
 const flows=['20261216','20261217'].map(date=>({date,gross:grossVolumes({prsn_shnu_vol:'12345',prsn_seln_vol:'7000',orgn_seln_vol:0})}));
 it('joins KST dates and aggregates unique trading days by period',()=>{
@@ -19,7 +19,7 @@ it('shares stock slots, shows selected values and does not synthesize minute flo
   const html=renderToStaticMarkup(createElement(MarketPanes,{...props,kind:'day'}));
   for(const text of ['코스피','코스닥','나스닥100 선물','101.00','누적 순매수','일봉별','개인','외국인','기관','+5,345','M50,','L90,']) expect(html).toContain(text);
   const min=renderToStaticMarkup(createElement(MarketPanes,{...props,kind:'min'}));
-  expect(min).toContain('1분봉 · 지난 날은 일합계');
+  expect(min).toContain('날짜별) · 지난 날은 하루 합계 · 1분봉');
   expect(min).toContain('일합계');
   expect(min).toContain('+5,345');
 });
@@ -39,7 +39,7 @@ it('draws the newest day running totals on minute bars',()=>{
   const day=Date.UTC(2026,11,17,0,30); // 09:30 KST
   const slots=[0,1,2].map(k=>({x:10+k*20,b:{t:day+k*30*60000}}));
   const html=renderToStaticMarkup(createElement(MarketPanes,{code:'005930',kind:'min',n:30,slots,left:0,width:800,top:0,height:260,cursor:slots[2].b.t,
-    data:{ok:true,series:[[],[],[]],flows:[],errors:[],intraday:[{hms:'093000',foreign:100,institution:-20},{hms:'100000',global:55}]}}));
+    data:{ok:true,series:[[{t:day,c:1}],[],[]],flows:[],errors:[],intraday:[{hms:'093000',foreign:100,institution:-20},{hms:'100000',global:55}]}}));
   expect(html).toContain('12-17 10:30');
   expect(html).toContain('외국계 +55');
   expect(html).toContain('+100');
@@ -53,13 +53,31 @@ it('adds each bar net from the first bar on screen (investorCum)',()=>{
   const d=investorCum(slots,'day',1,{ok:true,series:[],flows:fl,errors:[]});
   expect(d.lines).toEqual([[6,8,8],[-4,-6,-6],[0,7,7]]);
   expect(d.own[1]).toEqual([2,-2,7]);
-  // minute bars: a past day adds its 일합계 at its last bar, the newest day follows the running estimates
+  // [2027-01-01] minute bars: a past day is its own 일합계, the newest trading day follows the running estimates
   const m0=Date.UTC(2026,11,16,6,0); // 12-16 15:00 KST
-  const ms=[{x:0,b:{t:m0}},{x:5,b:{t:m0+60000}},{x:10,b:{t:Date.UTC(2026,11,17,0,40)}}]; // 12-17 09:40
-  const m=investorCum(ms,'min',1,{ok:true,series:[],flows:fl,errors:[],intraday:[{hms:'093000',foreign:50,institution:null}]});
-  expect(m.lines[0]).toEqual([0,2,2]);
-  expect(m.lines[1]).toEqual([0,-2,48]);
-  expect(m.lines[2]).toEqual([0,7,7]);
+  const ms=[{x:0,b:{t:m0-86400000}},{x:2,b:{t:m0}},{x:5,b:{t:m0+60000}},{x:10,b:{t:Date.UTC(2026,11,17,0,40)}}]; // .. 12-17 09:40
+  const data={ok:true,series:[[{t:Date.UTC(2026,11,17,0,40),c:1}]],flows:fl,errors:[],intraday:[{hms:'093000',foreign:50,institution:null}]};
+  const now=Date.UTC(2026,11,17,1,0);
+  const m=investorCum(ms,'min',1,data,now);
+  expect(m.days).toEqual([{from:0,to:0,net:[6,-4,0]},{from:1,to:2,net:[2,-2,7]}]);
+  expect(m.lines[1]).toEqual([undefined,undefined,undefined,50]);
+  expect(m.own[3]).toEqual([undefined,50,undefined]);
+  expect(m.live[3]).toBe(true);
+  // the chart moved to the past: the running rows are not drawn on the last day on screen
+  const past=investorCum(ms.slice(0,3),'min',1,data,now);
+  expect(past.lines[1].every(v=>v==null)).toBe(true);
+  expect(past.days.length).toBe(2);
+  // rows fetched before today's session stay out of today, and today's unfinished total is not a 일합계
+  const noon=Date.UTC(2026,11,17,6,0), late=[...fl,{date:'20261217',gross:[g(9,1),g(1,9),g(0,0)]}];
+  const old=investorCum(ms,'min',1,{...data,flows:late,intradayAt:Date.UTC(2026,11,17,0,5)},noon);
+  expect(old.live[3]).toBeUndefined();
+  expect(old.own[3]).toBeUndefined();
+  expect(old.days.length).toBe(2);
+  expect(investorCum(ms,'min',1,{...data,flows:late,intraday:[]},Date.UTC(2026,11,17,7,0)).days[2].net).toEqual([8,-8,0]);
+  // rows later than now are still the session before; no day known = nothing drawn
+  expect(liveDay(data,Date.UTC(2026,11,17,0,10))).toBeUndefined();
+  expect(liveDay({...data,series:[],flows:[]},now)).toBeUndefined();
+  expect(liveDay(data,Date.UTC(2026,11,19,3,0))).toBe(Math.floor(Date.UTC(2026,11,17)/86400000));
   expect([compactQty(12345),compactQty(-123456),compactQty(250000000),compactQty(999)]).toEqual(['+1.2만','-12만','+2.5억','+999']);
 });
 

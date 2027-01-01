@@ -39,7 +39,7 @@ export function ChartContext(props:PaneProps) {
   const flows=[...(recent.data??[]),...(daily.data??[])].filter(r=>r.gross?.some(v=>v.buy!=null||v.sell!=null));
   const intraday=intra?live.data??[]:[];
   const loading=!flows.length&&!intraday.length&&(recent.loading||(intra&&live.loading));
-  return <MarketPanes {...props} data={{ok:true,series:indices.map(r=>r.series),refs:indices.map(r=>r.ref??[]),flows,intraday,
+  return <MarketPanes {...props} data={{ok:true,series:indices.map(r=>r.series),refs:indices.map(r=>r.ref??[]),flows,intraday,intradayAt:live.at||undefined,
     errors:[...indices.map(r=>[r.error||r.data?.note||(r.data?.cached?'캐시':!r.data&&r.loading?'조회 중…':''),r.extra].filter(Boolean).join(' · ')),
       (intra&&live.error&&!intraday.length?'장중: '+live.error+'  ':'')+(daily.error||recent.error||(loading?'조회 중…':''))]}}/>;
 }

@@ -1,4 +1,7 @@
 // Update log
+// - [2027-01-01] type=fix (user: past days showed 0 / a fixed value) investor row of tick / minute bars: every day by itself - a past day is
+//   its own 일합계 (dashed, labelled), the newest trading day its running estimates from 0. The running rows carry no date: they belong to
+//   the newest day of the index / daily investor data (liveDay), not to the last day on screen (a chart moved to the past drew them there)
 // - [2027-01-01] type=feat (user) the values at the crosshair, like the price chart: a dot on each line, a value box beside the vertical
 //   line, a value tag on the right axis (the newest value without a cursor), the level under the mouse; change against the previous
 //   close. Minute / tick bars read the last index value known at the bar's end; a held value (after 15:30, a holiday) is dashed and
@@ -139,17 +142,34 @@ export const compactQty = (v:number|null|undefined, sign=true) => {
 const SHORT = ['개인','외인','기관'];
 
 /**
- * [2026-12-18] (user 2026-12-18: the investor row was hard to read) 투자자 누적 순매수: one line per investor (개인 / 외국인 / 기관),
- * 0 at the first bar on screen and adding each bar's net buying, so the investor who keeps buying climbs and the one who sells
- * falls; the end of each line carries its name and total. D / W / M / Y: the bar's period net (buy - sell). Tick / minute: each
- * past day adds its 일합계 at the day's last bar; the newest day follows the running 외국인 / 기관 추정가집계 by bar end (개인 has
- * no intraday figure). Header line 2: the cursor bar's own net buying (+ today's 외국계 running total on minute bars).
+ * [2027-01-01] the KST day the running intraday rows belong to, undefined = not known / none. KIS sends them without a date, for the
+ * newest session: the newest day of the index bars and the daily investor rows. A row later than `now` on today's date is still the
+ * session before (KIS has not started the new day).
  */
-export function investorCum(slots:PaneProps['slots'], kind:PaneProps['kind'], n:number, data:ContextData) {
+export function liveDay(data:ContextData, now=Date.now()): number|undefined {
+  const rows = data.intraday ?? [];
+  if (!rows.length) return undefined;
+  const days = [0,1].flatMap(j=>{ const p=data.series[j]?.[data.series[j].length-1]; return p ? [kstDay(p.t)] : []; });
+  for (const f of data.flows) if (/^\d{8}$/.test(f.date)) days.push(Math.floor(Date.UTC(+f.date.slice(0,4),+f.date.slice(4,6)-1,+f.date.slice(6))/86400000));
+  if (!days.length) return undefined;
+  const day = Math.max(...days);
+  return day>kstDay(now) || (day===kstDay(now) && rows[rows.length-1].hms>hmsAt(now)) ? undefined : day;
+}
+/** a past day on screen: slots from .. to, its net buying 개인 / 외국인 / 기관 */
+export type DaySpan = {from:number; to:number; net:(number|null)[]};
+/**
+ * [2026-12-18] 투자자 순매수, one line per investor. D / W / M / Y: running total from 0 at the first bar on screen, adding each bar's
+ * period net (buy - sell). [2027-01-01] Tick / minute: each day by itself - `days` = the past days' 일합계 (KIS has no earlier times),
+ * lines = the newest day's running 외국인 / 기관 추정가집계 by bar end (개인 has no intraday figure). own = the bar's own value, live =
+ * it is a running estimate.
+ */
+export function investorCum(slots:PaneProps['slots'], kind:PaneProps['kind'], n:number, data:ContextData, now=Date.now()) {
   const intra = kind==='min'||kind==='tick';
   const lines:(number|undefined)[][] = [[],[],[]];
   /** the bar's own net buying (D/W/M/Y: its period; minute: the day's 일합계 or today's running estimate) */
   const own:((number|null|undefined)[]|undefined)[] = [];
+  const live:boolean[] = [];
+  const days:DaySpan[] = [];
   const cum = [0,0,0];
   const seen = [false,false,false];
   if (!intra) {
@@ -167,37 +187,33 @@ export function investorCum(slots:PaneProps['slots'], kind:PaneProps['kind'], n:
       }
       prevKey = key;
     });
-    return {lines, own};
+    return {lines, own, live, days};
   }
   const rows:IntraFlow[] = data.intraday ?? [];
   const nets = dayNets(data.flows);
-  const lastDay = slots.length ? kstDay(slots[slots.length-1].b.t) : NaN;
+  // the day of the rows is judged at the time they were fetched: an old answer must not become today's when its clock times come round
+  const today = liveDay(data,data.intradayAt??now);
+  // today's own total is a running figure until the market has closed: not a 일합계
+  const open = hmsAt(now)<'154000' ? kstDay(now) : undefined;
   const span = kind==='tick' ? 0 : Math.max(1,n)*60000;
   slots.forEach((s,i)=>{
     const day = kstDay(s.b.t);
-    const dayEnd = i===slots.length-1 || kstDay(slots[i+1].b.t)!==day;
-    const net = nets.get(day);
-    if (day===lastDay && rows.length) {
-      const hms = hmsAt(span ? s.b.t+span-1000 : s.b.t);
-      const live = [undefined, intraAt(rows,hms,'foreign'), intraAt(rows,hms,'institution')];
-      own[i] = live;
-      for (let g=0; g<3; g++) {
-        const x = live[g];
-        if (x!=null) seen[g]=true;
-        lines[g][i] = seen[g] ? cum[g]+(x??0) : undefined;
-      }
+    if (day===today) {
+      const hms = hmsAt(span ? s.b.t+span-1000 : s.b.t2??s.b.t);
+      const v = [undefined, intraAt(rows,hms,'foreign'), intraAt(rows,hms,'institution')];
+      own[i] = v; live[i] = true;
+      for (let g=0; g<3; g++) lines[g][i] = v[g];
       return;
     }
+    const net = day===open ? undefined : nets.get(day);
     own[i] = net;
-    for (let g=0; g<3; g++) {
-      const x = net?.[g];
-      if (dayEnd && x!=null) { cum[g]+=x; seen[g]=true; }
-      lines[g][i] = seen[g] ? cum[g] : undefined;
-    }
+    if (!net) return;
+    const last = days[days.length-1];
+    if (last?.to===i-1 && kstDay(slots[i-1].b.t)===day) last.to = i;
+    else days.push({from:i,to:i,net});
   });
-  // a minute chart adds a past day at its last bar: the bars before it are 0 so far (when the line has data at all)
-  for (const ln of lines) if (ln.some(v=>v!=null)) for (let i=0; i<ln.length && ln[i]==null; i++) ln[i]=0;
-  return {lines, own};
+  for (const ln of lines) ln.length = slots.length;
+  return {lines, own, live, days};
 }
 
 function InvestorRow({slots,ci,kind,n,left,width,row,fontSize,code,data,label,trace,box,hover}:{
@@ -206,39 +222,52 @@ function InvestorRow({slots,ci,kind,n,left,width,row,fontSize,code,data,label,tr
   box:(rows:{text:string;color?:string;value:string;tone?:string}[],y:number,h:number)=>ReactElement; hover:boolean;
 }) {
   const intra = kind==='min'||kind==='tick';
-  const {lines, own} = investorCum(slots,kind,n,data);
-  const all = lines.flat().filter((v):v is number=>v!=null);
+  const {lines, own, live, days} = investorCum(slots,kind,n,data);
+  const all = [...lines.flat(),...days.flatMap(d=>d.net)].filter((v):v is number=>v!=null);
   const lo = Math.min(0,...all), hi = Math.max(0,...all);
   const y0 = HEAD+3, y1 = row-5;
   const y = (v:number) => hi===lo ? (y0+y1)/2 : y1-(v-lo)/(hi-lo)*(y1-y0);
   const cur = slots[ci]?.b.t;
   const err = data.errors[3] || (!all.length ? '자료 없음' : '');
-  const unit = intra ? (kind==='tick'?'틱':n+'분')+'봉 · 지난 날은 일합계' : ({day:'일',week:'주',month:'월',year:'년'} as Record<string,string>)[kind]+'봉별';
-  const today = intra && cur!=null && slots.length && kstDay(cur)===kstDay(slots[slots.length-1].b.t) && !!data.intraday?.length;
+  const unit = intra ? (kind==='tick'?'틱':n+'분')+'봉' : ({day:'일',week:'주',month:'월',year:'년'} as Record<string,string>)[kind]+'봉별';
+  const today = !!live[ci];
   const when = cur==null ? '' : new Date(cur+KST).toISOString().slice(intra?5:2, intra?16:10).replace('T',' ');
-  const g0 = today && cur!=null ? intraAt(data.intraday!, hmsAt(kind==='tick'?cur:cur+Math.max(1,n)*60000-1000), 'global') : undefined;
+  const g0 = today && cur!=null ? intraAt(data.intraday!, hmsAt(kind==='tick'?slots[ci].b.t2??cur:cur+Math.max(1,n)*60000-1000), 'global') : undefined;
   // end labels: the last value of each line, pushed apart so they never overlap
   const ends = [0,1,2].map(g=>{
     let k = hover ? ci : lines[g].length-1; // the cursor bar's running total, else the newest
+    if (intra) {                            // each day by itself: no value of another day
+      const v = own[k]?.[g];
+      return v==null ? null : {g, v, y:y(v)};
+    }
     while (k>=0 && lines[g][k]==null) k--;
     return k<0 ? null : {g, v:lines[g][k]!, y:y(lines[g][k]!)};
   }).filter((e):e is {g:number;v:number;y:number}=>!!e).sort((a,b)=>a.y-b.y);
   const dots = ends.map(e=>({...e}));
   for (let k=1; k<ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k-1].y+11);
+  const over = ends.length ? ends[ends.length-1].y-y1 : 0;  // pushed below the pane: the whole group moves up
+  if (over>0) for (let k=ends.length-1, top=y1; k>=0; k--, top-=11) ends[k].y = Math.min(ends[k].y, top);
   return <>
-    {label(code+' 투자자 누적 순매수 (주, 화면 첫 봉부터) · '+unit+'   '+err)}
+    {label(code+(intra?' 투자자 순매수 (주, 날짜별) · 지난 날은 하루 합계 · ':' 투자자 누적 순매수 (주, 화면 첫 봉부터) · ')+unit+'   '+err)}
     <text x={left+5} y={26} fontSize={fontSize} fill="currentColor">
-      <tspan>{when}{intra&&!today?' 일합계':today?' (외인·기관 추정)':''}</tspan>
+      <tspan>{intra&&!today?when.slice(0,5)+(own[ci]?' 일합계':' 자료 없음'):when}{today?' (외인·기관 추정)':''}</tspan>
       {[0,1,2].map(g=><tspan key={g} dx={9} fill={colors[g]} fontWeight="600">{groups[g]} <tspan fill={(own[ci]?.[g]??0)>0?'#e55353':(own[ci]?.[g]??0)<0?'#338be5':undefined}>{compactQty(own[ci]?.[g])}</tspan></tspan>)}
       {g0!=null && <tspan dx={9} fill={GLOBAL_COLOR}>외국계 {compactQty(g0)}</tspan>}
     </text>
     {all.length>0 && <>
       <line x1={left} x2={left+width} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity=".35" strokeDasharray="2 3"/>
       {[0,1,2].map(g=><g key={g}>{trace(lines[g],y,colors[g])}</g>)}
+      {days.map(d=>{
+        const x1=slots[d.from].x, x2=Math.max(x1+2,slots[d.to].x);
+        return <g key={d.from}>
+          {d.net.map((v,g)=>v!=null && <line key={g} x1={x1} x2={x2} y1={y(v)} y2={y(v)} stroke={colors[g]} strokeWidth="1.6" strokeDasharray="4 2"/>)}
+          {x2-x1>70 && <text x={x1+3} y={y1} fontSize="10" className="pc-axis">{mdhm(slots[d.from].b.t).slice(0,5)} 일합계</text>}
+        </g>;
+      })}
       {ends.map(e=><text key={e.g} x={left+width+3} y={Math.min(y1+3,e.y+3)} fontSize="10" fontWeight="600" fill={colors[e.g]}>{SHORT[e.g]} {compactQty(e.v)}</text>)}
       {hover && dots.length>0 && <>
         {dots.map(e=><circle key={e.g} cx={slots[ci].x} cy={e.y} r="3" fill={colors[e.g]}/>)}
-        {box([...dots].sort((a,b)=>a.g-b.g).map(e=>({text:groups[e.g],color:colors[e.g],value:compactQty(e.v),tone:tone(e.v)})),(y0+y1)/2,row)}
+        {box([...(intra&&!today?[{text:when.slice(0,5)+' 일합계',value:''}]:[]),...[...dots].sort((a,b)=>a.g-b.g).map(e=>({text:groups[e.g],color:colors[e.g],value:compactQty(e.v),tone:tone(e.v)}))],(y0+y1)/2,row)}
       </>}
     </>}
   </>;
